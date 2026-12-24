@@ -1245,7 +1245,9 @@ export class LocalIndex implements Index {
       const canonical: Hit[] = [];
       const seen = new Set<string>();
       const read = await firstRead(asked, rankings, mode === "vector" ? "" : words, fields, pool);
-      const mix = { tops: read.tops, spaces: this.spaces, pictureOdds: this.o.pictureOdds };
+      const whole = { tops: read.tops, spaces: this.spaces, pictureOdds: this.o.pictureOdds };
+      // Documents that only a ranking without a share found follow all that the others find.
+      const mix = { ...whole, shared: true };
       let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 }, read.from);
       for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, mix))) {
         seen.add(documentOf(hit));
@@ -1262,6 +1264,9 @@ export class LocalIndex implements Index {
           canonical.push(hit);
         }
       }
+      if (canonical.length < needed)
+        for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, whole)))
+          if (!seen.has(documentOf(hit))) canonical.push(hit);
       lists = deep.lists;
       // The deeper rows only give a reranker passages: the ranking is the same with or without one.
       const leading = deep.leading;

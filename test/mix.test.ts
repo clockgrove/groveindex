@@ -68,6 +68,16 @@ describe("the mix of a words query's rankings", () => {
     const first = documents([keywords, many], [5, 5]).slice(0, 10);
     assert.ok(first.includes("rare"));
     assert.equal(first[0], "d0");
+    // A ranking without a share seats its first document and no other.
+    const clips = list(
+      "sound",
+      Array.from({ length: 50 }, (_, i) => [`clip${i}`, 0.9 - i / 100]),
+    );
+    const beside = documents([many, clips], []).slice(0, 10);
+    assert.deepEqual(
+      beside.filter((d) => d.startsWith("clip")),
+      ["clip0"],
+    );
   });
 
   it("puts a picture first only when the picture model says the words match it", () => {

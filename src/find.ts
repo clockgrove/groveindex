@@ -361,6 +361,8 @@ export interface WordsMix {
   spaces?: Embedder[];
   /** The factor on the picture model's match odds; the model's own when absent. */
   pictureOdds?: number;
+  /** Leave out the documents that only a ranking without a share found, but for its first. */
+  shared?: boolean;
 }
 
 const MIX_KIND = {
@@ -398,6 +400,7 @@ export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): 
       };
     }),
     words.tops,
+    words.shared,
   );
   return mixed.map(({ key, score }) => ({ row: rows.get(key) as StoredRow, score }));
 }
@@ -777,14 +780,21 @@ export async function rankAcross(
   const mix: WordsMix = { tops: read.tops, spaces, pictureOdds: q.pictureOdds };
   const first = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 }, read.from);
 
-  const fused = fuseInputs(first.leading, rankings, RRF_K, mix);
+  // Documents that only a ranking without a share found follow all that the others find.
+  const shared = { ...mix, shared: true };
+  const fused = fuseInputs(first.leading, rankings, RRF_K, shared);
   const seen = new Set(bestViewPerDocument(fused).map(documentOf));
-  if (first.done || seen.size >= q.limit) return fused;
-  const deep = await deepRankedLists(asked, rankings, fields, { pool, documents: q.limit }, first);
-  return [
-    ...fused,
-    ...fuseInputs(deep.leading, rankings, RRF_K, mix).filter((h) => !seen.has(documentOf(h))),
-  ];
+  if (seen.size >= q.limit) return fused;
+  const deep = first.done
+    ? first
+    : await deepRankedLists(asked, rankings, fields, { pool, documents: q.limit }, first);
+  for (const words of [shared, mix])
+    for (const hit of fuseInputs(deep.leading, rankings, RRF_K, words)) {
+      if (seen.has(documentOf(hit))) continue;
+      seen.add(documentOf(hit));
+      fused.push(hit);
+    }
+  return fused;
 }
 
 /**

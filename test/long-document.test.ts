@@ -207,9 +207,12 @@ describe("a search where no document has many passages", () => {
     assert.equal(r.hits.length, 8);
     assert.ok(reads.length > 0);
     assert.deepEqual(new Set(reads.map((x) => x.kind)), new Set(["text", "vector"]));
-    // The full text once at the pool, and once more for the word's own best score.
+    // The full text once at the pool, and once more for the word's own best score, in one pass.
     assert.deepEqual(
-      reads.filter((x) => x.kind === "text").map((x) => x.limit),
+      reads
+        .filter((x) => x.kind === "text")
+        .map((x) => x.limit)
+        .sort((a, b) => b - a),
       [poolFor(10), 1],
     );
     assert.ok(reads.every((x) => x.kind === "text" || x.limit === poolFor(10)));

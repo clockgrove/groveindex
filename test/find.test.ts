@@ -65,20 +65,23 @@ describe("find over the LanceDB store", () => {
     const want = mixWords(
       lists,
       signals.map((signal) => ({ signal, space: "scripted", query: { limit: 100 } })),
-      await firstRead(
-        [{ store: index.store, filter }],
-        [
-          {
-            signal: "words-text",
-            space: "scripted",
-            query: { vector: { space: "scripted", value: value! }, kinds: ["text"], limit: 1 },
-          },
-          { signal: "words-fulltext", query: { text: words, limit: 1 } },
-        ],
-        words,
-        {},
-        100,
-      ),
+      {
+        spaces: [embedder],
+        ...(await firstRead(
+          [{ store: index.store, filter }],
+          [
+            {
+              signal: "words-text",
+              space: "scripted",
+              query: { vector: { space: "scripted", value: value! }, kinds: ["text"], limit: 1 },
+            },
+            { signal: "words-fulltext", query: { text: words, limit: 1 } },
+          ],
+          words,
+          {},
+          100,
+        )),
+      },
     );
     assert.deepEqual(
       result.hits.map((h) => [h.uri, h.view, h.score]),
