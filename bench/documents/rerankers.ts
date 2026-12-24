@@ -118,6 +118,66 @@ async function remembering(score: Reranker, file: string): Promise<Reranker> {
   };
 }
 
+interface Stored {
+  id: string;
+  /** The passage with its title and headings before it, as it is embedded. */
+  whole: string;
+}
+
+/** Each passage's document and whole text. Two documents that hold the same text leave it out. */
+async function storedPassages(dir: string): Promise<Map<string, Stored | undefined>> {
+  const { connect } = await import("@lancedb/lancedb");
+  const db = await connect(dir);
+  const found = new Map<string, Stored | undefined>();
+  for (const name of (await db.tableNames()).filter((name) => name.startsWith("rows_"))) {
+    const rows = await (await db.openTable(name))
+      .query()
+      .select(["id", "text", "_searchText"])
+      .toArray();
+    for (const { id, text, _searchText: whole } of rows) {
+      if (!text) continue;
+      const had = found.get(text);
+      found.set(text, found.has(text) && had?.id !== id ? undefined : { id, whole: whole ?? text });
+    }
+  }
+  return found;
+}
+
+/**
+ * What decides the order of documents: the model alone, the model and the order before it alike, or
+ * that order alone. The model always picks each document's passage.
+ */
+type Order = "model" | "blend" | "passage";
+
+/** Orders documents by `order`, given each text's document. */
+function ordering(
+  score: Reranker,
+  order: Order,
+  passages: Map<string, Stored | undefined>,
+): Reranker {
+  if (order === "model") return score;
+  return async (query, texts) => {
+    const scores = await score(query, texts);
+    // The passages of a document follow each other. One of no known document stays with the one before.
+    let at = -1;
+    let last: string | undefined;
+    const groups = texts.map((text) => {
+      const id = passages.get(text)?.id;
+      if (at < 0 || (id !== undefined && id !== last)) at++;
+      last = id ?? last;
+      return at;
+    });
+    const best = Array.from({ length: at + 1 }, (_, group) =>
+      Math.max(...scores.filter((_, i) => groups[i] === group)),
+    );
+    const ranked = [...best.keys()].sort((a, b) => best[b]! - best[a]!);
+    const total = best.map(
+      (_, group) => 1 / (61 + group) + (order === "blend" ? 1 / (61 + ranked.indexOf(group)) : 0),
+    );
+    return scores.map((score, i) => total[groups[i]!]! + 1e-9 * (score - best[groups[i]!]!));
+  };
+}
+
 const { values } = parseArgs({
   options: {
     wikipedia: { type: "string" },
@@ -130,6 +190,8 @@ const { values } = parseArgs({
     questions: { type: "string" },
     details: { type: "string" },
     plain: { type: "boolean", default: false },
+    whole: { type: "boolean", default: false },
+    order: { type: "string", default: "model" },
     time: { type: "boolean", default: false },
     "index-only": { type: "boolean", default: false },
   },
@@ -220,7 +282,7 @@ try {
         }),
       );
     }
-    async function measure(name: string) {
+    async function measure(name: string, order: Order = "model") {
       if (values.time) return time(name);
       const rows: ({ half: string } & Record<
         "at" | "found" | "mrr" | "document" | "place" | "place3",
@@ -242,7 +304,15 @@ try {
           place3: Number(hits.slice(0, 3).some((hit) => place(hit))),
         });
       }
-      details.push({ name, documents: reads, passages, rows });
+      details.push({
+        name,
+        order,
+        whole: values.whole,
+        plain: values.plain,
+        documents: reads,
+        passages,
+        rows,
+      });
       if (values.details) await writeFile(values.details, JSON.stringify(details));
       const of = (kept: typeof rows) => ({
         count: kept.length,
@@ -259,6 +329,8 @@ try {
           text: values.text,
           reranker: name,
           plain: values.plain,
+          whole: values.whole,
+          order,
           documents: reads,
           passages,
           all: of(rows),
@@ -268,6 +340,7 @@ try {
       );
     }
     if (!values["index-only"]) await measure("none");
+    const passagesOf = await storedPassages(join(values.index ?? root, "index"));
     for (const id of values["index-only"] ? [] : values.reranker) {
       let loaded: Reranker;
       if (Object.hasOwn(HOSTED_RERANKERS, id)) {
@@ -289,19 +362,22 @@ try {
             : inBatches(await loadCandidate(values.models, manifest));
       }
       // Without its Markdown a passage is shorter, and a link's address is not read as words.
-      const model: Reranker = values.plain
-        ? (query, texts) => loaded(query, texts.map(markdownToText))
-        : loaded;
-      score = values.time
+      const read = (text: string) => {
+        const whole = values.whole ? (passagesOf.get(text)?.whole ?? text) : text;
+        return values.plain ? markdownToText(whole) : whole;
+      };
+      const model: Reranker = (query, texts) => loaded(query, texts.map(read));
+      const file = [id, values.whole && "whole", values.plain && "plain"].filter(Boolean).join("-");
+      const scored = values.time
         ? model
-        : await remembering(
-            model,
-            join(values.scores ?? root, `${id}${values.plain ? "-plain" : ""}.jsonl`),
-          );
-      for (const [documents = RERANK_LIMIT, perDocument = 1] of settings) {
-        reads = documents;
-        passages = perDocument;
-        await measure(id);
+        : await remembering(model, join(values.scores ?? root, `${file}.jsonl`));
+      for (const by of values.order.split(",") as Order[]) {
+        score = ordering(scored, by, passagesOf);
+        for (const [documents = RERANK_LIMIT, perDocument = 1] of settings) {
+          reads = documents;
+          passages = perDocument;
+          await measure(id, by);
+        }
       }
     }
   } finally {
