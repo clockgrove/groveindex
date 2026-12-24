@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { renameSync, rmSync, symlinkSync } from "node:fs";
+import { appendFile, chmod, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -172,6 +173,54 @@ describe("a plain folder as a source", () => {
     } finally {
       await index.close();
     }
+  });
+
+  it("lists on when a file can't be read, and keeps what the index has of it", async (t) => {
+    if (process.getuid?.() === 0 || process.platform === "win32")
+      return t.skip("needs a file it can't read");
+    const root = await folder({ "note.md": "a red lantern", "other.md": "a green boat" });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      await syncSource(index, folderSource(root));
+      for (const name of ["note.md", "new.md"]) {
+        await writeFile(join(root, name), "a blue harbour");
+        await chmod(join(root, name), 0);
+      }
+      const { unread } = await syncSource(index, folderSource(root));
+      assert.deepEqual(unread?.map((u) => u.id).sort(), ["new.md", "note.md"]);
+      assert.equal((await index.find({ words: "red lantern" })).hits[0]?.id, "note.md");
+
+      for (const name of ["note.md", "new.md"]) await chmod(join(root, name), 0o600);
+      const next = await syncSource(index, folderSource(root));
+      assert.deepEqual([next.written, next.unread], [2, undefined]);
+    } finally {
+      await index.close();
+    }
+  });
+
+  it("passes over a subfolder that is gone or replaced while the folder is listed", async () => {
+    const other = await folder({ "else.md": "another note" });
+    const root = await folder({
+      "a.md": "a",
+      ".a.md.public.json": "{",
+      "gone/b.md": "b",
+      "sub/c.md": "c",
+      "z.md": "z",
+    });
+    // The first file's sidecar is reported once the top folder has been read.
+    const docs = await folderSource(root).list(undefined, () => {
+      rmSync(join(root, "gone"), { recursive: true });
+      renameSync(join(root, "sub"), join(root, ".sub"));
+      symlinkSync(other, join(root, "sub"));
+    });
+    assert.deepEqual(
+      docs.map((d) => d.id),
+      ["a.md", "z.md"],
+    );
   });
 
   it("reports Git LFS pointers without indexing or embedding them", async () => {

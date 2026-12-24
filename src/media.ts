@@ -198,16 +198,24 @@ export async function mediaOf(
   path: string,
   opened: () => Promise<FileHandle> = () => open(path, "r"),
 ): Promise<"audio" | "video" | undefined> {
+  let file: FileHandle | undefined;
+  try {
+    return await mediaIn(path, async () => (file = await opened()));
+  } finally {
+    await file?.close();
+  }
+}
+
+/** As `mediaOf`, from a file the caller closes. What is read from it next starts where it did. */
+export async function mediaIn(
+  path: string,
+  opened: () => Promise<FileHandle>,
+): Promise<"audio" | "video" | undefined> {
   const kind = mediaKind(path);
   if (kind !== "unsure") return kind;
-  const file = await opened();
-  try {
-    const head = new Uint8Array(mediaHeadBytes);
-    const { bytesRead } = await file.read(head);
-    return mediaKind(path, head.subarray(0, bytesRead));
-  } finally {
-    await file.close();
-  }
+  const head = new Uint8Array(mediaHeadBytes);
+  const { bytesRead } = await (await opened()).read(head, 0, head.length, 0);
+  return mediaKind(path, head.subarray(0, bytesRead));
 }
 
 /** The samples of an audio view, which holds a WAV. */

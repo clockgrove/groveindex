@@ -331,7 +331,7 @@ describe("the HTTP MCP endpoint reads files only under its allowed roots", () =>
     });
     const { mcpHttpHandler } = await import("../src/mcp.ts");
     const { realpath } = await import("node:fs/promises");
-    const allowedRoots = [await realpath(rootDir)];
+    const allowedRoots = [join(rootDir, "gone"), await realpath(rootDir)];
     server = await startServer({
       indexes: [local],
       keys,
