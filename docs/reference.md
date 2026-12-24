@@ -808,6 +808,8 @@ interface IndexStatus {
     pushed: number;
     pushedIds: string[];
   };
+  /** What a server knows of its own run, when what runs it says so. */
+  server?: ServerRun;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
   /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */
@@ -1127,6 +1129,22 @@ type RemoveSelector =
   | {
       all: true;
     };
+```
+
+### ServerRun
+
+```ts
+interface ServerRun {
+  /** How many times the server stopped by itself and was started again. */
+  restarts?: number;
+  /** Where it runs, by the names of Cloudflare, or of another host that gives them. */
+  region?: string;
+  location?: string;
+  /** The region it was asked to run in, only when it runs in another. */
+  wantedRegion?: string;
+  /** When an update failed that the server goes on without, on Cloudflare. */
+  failedUpdate?: string;
+}
 ```
 
 ### Signal
@@ -4346,6 +4364,8 @@ interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   bodyBudget?: number;
   /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
+  /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
+  run?: ServerRun;
 }
 ```
 

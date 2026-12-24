@@ -25,8 +25,6 @@ export interface Deployed {
   vector?: (id: string) => Promise<Float32Array>;
   /** Sends a request with this key or none, and gives the status and the error's code. */
   knock?: (path: string, key?: string) => Promise<{ status: number; code?: string }>;
-  /** What Cloudflare says of the container. */
-  state?: () => Promise<string>;
   log?: (line: string) => void;
 }
 
@@ -415,29 +413,14 @@ export async function filtered(o: Deployed, minutes = 3, documents = 60): Promis
   return `Filter: ${searches} searches during ${moves} moves. None returned a document that had left before it began, or missed one that stayed. ${during} hits moved out during their search.`;
 }
 
-/**
- * Sends requests without a valid key all the time. The container must fall asleep all the same and stay
- * asleep, and wake for a request with a key.
- */
-export async function guarded(o: Required<Pick<Deployed, "client" | "knock" | "state">>) {
-  await o.client.status();
-  assert.ok(!(await o.state()).startsWith("stopped"), "a request with a key wakes the container");
-  const start = Date.now();
+/** Sends requests without a valid key: none is answered with anything else than that. */
+export async function guarded(o: Required<Pick<Deployed, "knock">>) {
   const wrong = `gidx_default_${randomUUID()}_${"0".repeat(64)}`;
   let knocks = 0;
-  let asleepAt: number | undefined;
-  while (asleepAt === undefined || Date.now() - asleepAt < 2 * 60_000) {
-    for (const path of ["/healthz", "/readyz", "/v1/collections", "/metrics"])
-      for (const key of [undefined, wrong]) {
-        assert.deepEqual(await o.knock(path, key), { status: 401, code: "unauthorized" }, path);
-        knocks++;
-      }
-    const stopped = (await o.state()).startsWith("stopped");
-    if (asleepAt !== undefined) assert.ok(stopped, "a request without a key woke the container");
-    else if (stopped) asleepAt = Date.now();
-    else assert.ok(Date.now() - start < 10 * 60_000, "requests without a key kept it awake");
-    await sleep(3_000);
-  }
-  await o.client.status();
-  return `Keys: ${knocks} requests without a valid key got 401. The container fell asleep after ${((asleepAt - start) / 1000).toFixed(0)} s all the same, stayed asleep for 2 minutes of them, and woke for a request with a key.`;
+  for (const path of ["/healthz", "/readyz", "/v1/collections", "/metrics"])
+    for (const key of [undefined, wrong]) {
+      assert.deepEqual(await o.knock(path, key), { status: 401, code: "unauthorized" }, path);
+      knocks++;
+    }
+  return `Keys: ${knocks} requests without a valid key got 401.`;
 }

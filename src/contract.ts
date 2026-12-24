@@ -654,6 +654,18 @@ export interface BaselineReadiness {
   pieces: Record<BaselinePieceName, BaselinePiece>;
 }
 
+export interface ServerRun {
+  /** How many times the server stopped by itself and was started again. */
+  restarts?: number;
+  /** Where it runs, by the names of Cloudflare, or of another host that gives them. */
+  region?: string;
+  location?: string;
+  /** The region it was asked to run in, only when it runs in another. */
+  wantedRegion?: string;
+  /** When an update failed that the server goes on without, on Cloudflare. */
+  failedUpdate?: string;
+}
+
 export interface IndexStatus {
   /** The persistent store's format and last writer, once initialized. */
   format?: IndexFormat;
@@ -685,6 +697,8 @@ export interface IndexStatus {
    * the source's again. `pushed` of them were pushed, so put those again: `pushedIds` holds the first 100.
    */
   heardOtherwise?: { documents: number; pushed: number; pushedIds: string[] };
+  /** What a server knows of its own run, when what runs it says so. */
+  server?: ServerRun;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
   /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */

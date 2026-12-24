@@ -85,7 +85,7 @@ This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 
 `index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since` is when the oldest removal with copies left was made. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
 
-- **A server** does both steps on its own and looks every 30 seconds, so it takes about 5 minutes. One that [sleeps](deploy.md) when idle continues after it wakes; asking it for its status keeps it awake.
+- **A server** does both steps on its own and looks every 30 seconds, so it takes about 5 minutes.
 - **In code or at the command line**, a later write does them, or `index.finishRemoval()`. `gidx erase` does both at once, for removals and for earlier versions of saved documents, without waiting for searches, which can then fail.
 
 To compare an index with your own records, `index.list({ limit: 1000, offset })` returns every document's id in pages. To ask about a few ids, use `index.list({ filter: [{ field: "id", op: "in", value: ids }] })`: an id it does not return is not stored.
