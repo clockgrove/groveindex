@@ -3477,6 +3477,7 @@ export class LanceStore implements Store {
     for (const name of names) {
       this.tables.get(name)?.close();
       this.tables.delete(name);
+      this.unshow(name);
       const folder = join(this.dir, `${name}.lance`);
       if (
         await stat(folder).then(

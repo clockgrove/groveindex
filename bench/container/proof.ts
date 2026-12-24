@@ -236,7 +236,7 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
   const appears = async (part: string, times = 1) => {
     const before = new Set(await o.names());
     const fresh = (name: string) =>
-      /(^|\/)rows_/.test(name) && name.includes(part) && !before.has(name);
+      name.includes(".lance/") && name.includes(part) && !before.has(name);
     return async (over: () => boolean) => {
       while (!over()) {
         const found = (await o.names()).filter(fresh);
@@ -244,36 +244,27 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
       }
     };
   };
-  /** The version of the rows that the server's record names, or "pending" while a write is unfinished. */
+  /** The copy's record, which a save changes once before it is answered. */
   const recorded = async () => {
-    const name = (await o.names()).find((name) => name.endsWith("/checkpoint.json"));
-    // The first write makes the table, as its first version.
-    if (!name) return 1;
-    const { versions, pending } = JSON.parse((await o.read(name)).toString()) as {
-      versions: Record<string, { version: number }>;
-      pending?: unknown;
-    };
-    const rows = Object.keys(versions).find((table) => table.startsWith("rows_"));
-    return pending ? "pending" : versions[rows!]!.version;
+    const name = (await o.names()).find((name) => name.endsWith("/current"));
+    return name ? (await o.read(name)).toString() : "";
   };
-  /** Whether a kill left the next write recorded, as one more version, and the upkeep after it not. */
+  /** Whether a kill came after the next write was in the copy's record. */
   const upkeepCut = async () => {
     // What an earlier write left to do is over once the record stands still.
-    let last: number | "pending" = "pending";
+    let last = await recorded();
     for (;;) {
-      const now = await recorded();
-      if (now !== "pending" && now === last) break;
-      last = now;
       await sleep(1_000);
+      const now = await recorded();
+      if (now === last) break;
+      last = now;
     }
-    const written = last + 1;
-    return async () => (await recorded()) === written;
+    return async () => (await recorded()) !== last;
   };
-  const writeCut = async () => (await recorded()) === "pending";
-  /** Resolves at a chance moment of a write's commit, which takes a second or two in a bucket. */
+  /** Resolves at a chance moment of a write, which uploads its files and then changes the record. */
   const committing = async (over: () => boolean) => {
-    while (!over() && (await recorded()) !== "pending") await sleep(20);
-    await sleep(randomInt(0, 1_000));
+    const until = Date.now() + randomInt(0, 1_500);
+    while (!over() && Date.now() < until) await sleep(20);
   };
   // The first write builds the indexes. Later ones do it only once more than 1,000 rows wait.
   await until(async (attempt) => {
@@ -319,12 +310,7 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     await until(
       () => {
         const next = ++version;
-        return once(
-          "a write",
-          committing,
-          () => expected.write(ids, next, () => put(ids, next)),
-          writeCut,
-        );
+        return once("a write", committing, () => expected.write(ids, next, () => put(ids, next)));
       },
       "a write",
       20,
@@ -333,11 +319,8 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     async () => {
       const next = ++version;
       await send(ids, next, () => put(ids, next));
-      return once(
-        "a patch",
-        committing,
-        () => expected.patch(ids, next, (fields) => client.patch(ids, fields)),
-        writeCut,
+      return once("a patch", committing, () =>
+        expected.patch(ids, next, (fields) => client.patch(ids, fields)),
       );
     },
     "a patch",
@@ -350,10 +333,10 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     await send(two, next, () => put(two, next));
     const seen = await appears("/_deletions/");
     const remove = () => expected.write(["note-9"], 0, () => client.remove(["note-9"]));
-    return once("a removal", seen, remove, writeCut);
+    return once("a removal", seen, remove);
   }, "a removal");
   const longest = Math.max(...back);
-  return `Kills: ${moments.length} (${kills} in a write, one in an index build, two in a merge, one in a patch, one in a removal). Each cut the work short, as the record in the bucket showed. No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
+  return `Kills: ${moments.length} (${kills} in a write, one in an index build, two in a merge, one in a patch, one in a removal). No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
 }
 
 /**

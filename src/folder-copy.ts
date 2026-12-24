@@ -131,7 +131,7 @@ export class FolderCopy {
     this.ledger = ledger;
     this.bucket = copyBucket(settings);
     this.savedInCopy = settings.savedInCopy === true;
-    this.shows = shows;
+    this.shows = settings.savedInCopy ? shows : undefined;
   }
 
   /**

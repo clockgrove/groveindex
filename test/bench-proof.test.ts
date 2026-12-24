@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { filtered, killed, loaded, removal, type Deployed } from "../bench/container/proof.ts";
@@ -6,20 +7,27 @@ import { growing, type Sample, soak, watched } from "../bench/container/soak.ts"
 import { GroveIndexClient } from "../src/client.ts";
 import { createKey, createMetricsKey } from "../src/keys.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { serveEnv } from "./helpers/serve.ts";
 
-/** A server on a bucket that starts again when it is killed, as a container does. */
+/** A server whose saves are in its copy in a bucket, and that starts again on an empty disk when it is killed, as a container does. */
 async function deployed(t: TestContext): Promise<Deployed> {
   const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
   const key = createKey({ scope: "write", label: "" });
   const metricsKey = createMetricsKey();
-  const start = () =>
-    serveEnv(t, {
+  const disks: string[] = [];
+  t.after(() => Promise.all(disks.map((disk) => cleanup(disk))));
+  const start = async () => {
+    // Each start has a new, empty disk.
+    disks.push(await tempDir("bench-proof"));
+    return serveEnv(t, {
       GROVEINDEX_EMBEDDER: "scripted",
       GROVEINDEX_PORT: "0",
-      GROVEINDEX_STORE: `s3://${bucket}/index`,
-      GROVEINDEX_STORE_ENDPOINT: endpoint,
-      GROVEINDEX_STORE_REGION: region,
+      GROVEINDEX_STORE: join(disks.at(-1)!, "index"),
+      GROVEINDEX_COPY: `s3://${bucket}/index`,
+      GROVEINDEX_COPY_ENDPOINT: endpoint,
+      GROVEINDEX_COPY_REGION: region,
+      GROVEINDEX_SAVED_IN_COPY: "true",
       GROVEINDEX_CONFIG_JSON: JSON.stringify({
         keys: [key.entry],
         metricsKeys: [metricsKey.entry],
@@ -29,6 +37,7 @@ async function deployed(t: TestContext): Promise<Deployed> {
       AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey,
       AWS_SESSION_TOKEN: undefined,
     });
+  };
   let server = await start();
   const s3 = new S3Client({ endpoint, region, credentials, forcePathStyle: true });
   t.after(() => s3.destroy());

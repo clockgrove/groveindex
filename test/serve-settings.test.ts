@@ -110,13 +110,14 @@ test("a server starts with the Cloudflare template's settings, with and without 
   const filled = {
     ...vars,
     GROVEINDEX_CONFIG_JSON: config,
-    GROVEINDEX_STORE: `s3://${bucket}/index`,
-    GROVEINDEX_STORE_ENDPOINT: endpoint,
+    GROVEINDEX_COPY: `s3://${bucket}/index`,
+    GROVEINDEX_COPY_ENDPOINT: endpoint,
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_PORT: "0",
     AWS_ACCESS_KEY_ID: credentials.accessKeyId,
     AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey,
   };
+  assert.equal(filled.GROVEINDEX_SAVED_IN_COPY, "true");
   const media = {
     GROVEINDEX_BLOB_SOURCE: `s3://${bucket}/media`,
     GROVEINDEX_BLOB_ENDPOINT: endpoint,
@@ -125,7 +126,8 @@ test("a server starts with the Cloudflare template's settings, with and without 
   for (const settings of [filled, { ...filled, ...media }]) {
     // The template's Worker hands on only the values that are not empty.
     const env = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== ""));
-    const { url } = await serveEnv(t, env);
+    // The image names the folder, on a disk that is new at each start.
+    const { url } = await serveEnv(t, { ...env, GROVEINDEX_STORE: join(await folder(t), "index") });
     assert.equal((await fetch(`${url}/healthz`)).status, 200);
   }
 });
