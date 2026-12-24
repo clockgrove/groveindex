@@ -351,3 +351,32 @@ it("calls no surface remote", async () => {
     code: "invalid_input",
   });
 });
+
+it("sends an unconfirmed sync again for up to 10 minutes, and nothing else", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  let sent = 0;
+  const client = (details: object, retries?: number) =>
+    new GroveIndexClient({
+      url: "http://groveindex.test",
+      key: bearer,
+      ...(retries !== undefined && { retries }),
+      fetch: async () => {
+        sent++;
+        t.mock.timers.tick(60_000);
+        const error = { code: "unavailable", message: "Not confirmed.", hint: "Again.", details };
+        return Response.json({ error }, { status: 503 });
+      },
+    });
+  const failed = { code: "unavailable", hint: "Again." };
+  await assert.rejects(client({ unconfirmed: true }).sync({ documents: [] }), failed);
+  assert.equal(sent, 10);
+  for (const refused of [
+    () => client({ unconfirmed: true }, 0).sync({ documents: [] }),
+    () => client({}).sync({ documents: [] }),
+    () => client({ unconfirmed: true }).put({ id: "a", markdown: "a" }),
+  ]) {
+    sent = 0;
+    await assert.rejects(refused(), failed);
+    assert.equal(sent, 1);
+  }
+});

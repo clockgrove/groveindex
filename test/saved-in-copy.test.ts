@@ -10,7 +10,6 @@ import { Follower } from "../src/folder-copy.ts";
 import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
-import { serverScope } from "../src/sandbox.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
@@ -93,7 +92,7 @@ const refused = async (work: Promise<unknown>) => {
 test("a save changes `current` once, and is answered and shown by a search only then", {
   timeout,
 }, async (t) => {
-  const { serve, swaps, hold } = await place(t);
+  const { s3, serve, swaps, hold } = await place(t);
   const server = await serve();
   await server.client.put(note("a"));
 
@@ -117,6 +116,11 @@ test("a save changes `current` once, and is answered and shown by a search only 
   assert.equal((await server.client.status()).copy?.publishing, false);
   assert.deepEqual(await ids(server.client), ["a", "b"]);
   assert.equal(swaps(), before + 1);
+  // A search reads the folder, and asks the bucket nothing.
+  const asked = s3.requests.length;
+  for (let i = 0; i < 50; i++)
+    assert.equal((await server.client.find({ words: "lantern" })).hits.length, 2);
+  assert.equal(s3.requests.length, asked);
 
   // A removal and a patch: one change each, and no job to ask about.
   before = swaps();
@@ -211,6 +215,34 @@ test("a server lost at any point of a save loses nothing it has answered", {
     await saving;
   }
   await server.stop();
+});
+
+test("a save is refused in time while the bucket takes requests and never answers, and nothing answered is lost", {
+  timeout,
+}, async (t) => {
+  const { s3, serve } = await place(t);
+  const server = await serve();
+  await server.client.put(note("answered"));
+
+  s3.silent(true);
+  const saving = refused(server.client.put(note("doubtful")));
+  // A proxy such as Cloudflare's gives a request up after 125 seconds.
+  const late = await Promise.race([saving, sleep(90_000, undefined, { ref: false })]);
+  assert.ok(late, "the save is still not answered after 90 s");
+  assert.equal(late.code, "unavailable");
+  assert.match(late.message, /may still be kept/);
+  // What was not confirmed is not shown, and searches go on.
+  assert.deepEqual(await ids(server.client), ["answered"]);
+  assert.equal((await server.client.find({ words: "lantern" })).hits.length, 1);
+
+  // The bucket is back: the same save is answered when it is sent again, and it is in the copy.
+  s3.silent(false);
+  await server.client.put(note("doubtful"));
+  assert.deepEqual(await ids(server.client), ["answered", "doubtful"]);
+  await server.lose();
+  const next = await serve();
+  assert.deepEqual(await ids(next.client), ["answered", "doubtful"]);
+  await next.stop();
 });
 
 test("a server whose copy another took over confirms nothing more", { timeout }, async (t) => {
@@ -412,10 +444,9 @@ test("saves made together share a change of `current`", {
   const before = swaps();
   const arrived = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
-  let first = true;
+  // Each one: a change that gets no answer in five seconds is sent again.
   s3.onPut(async (path) => {
-    if (!first || !path.endsWith("/current")) return;
-    first = false;
+    if (!path.endsWith("/current")) return;
     arrived.resolve();
     await held.promise;
   });
@@ -546,14 +577,14 @@ test("a reset is in the copy with the save after it, also on a follower that too
   t.after(() => last.index.close());
   assert.deepEqual(await found(last.index), ["f"]);
 
-  // The bucket is away for longer than a server gives a save: the save is refused, and sent again.
+  // The bucket is away for longer than a save waits: the save is refused, and sent again.
   s3.down(true);
-  const late = await refused(serverScope(() => last.index.put(note("g")), { timeoutMs: 5_000 }));
+  const late = await refused(last.index.put(note("g")));
   assert.equal(late.code, "unavailable");
   assert.match(late.message, /may still be kept/);
   assert.deepEqual(await found(last.index), ["f"]);
   s3.down(false);
-  await serverScope(() => last.index.put(note("g")), { timeoutMs: 5_000 });
+  await last.index.put(note("g"));
   await last.index.remove(["f"]);
   assert.deepEqual(await found(last.index), ["g"]);
 });

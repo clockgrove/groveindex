@@ -38,7 +38,7 @@ export async function everyFeature(dir: string): Promise<lancedb.Table> {
   const table = await db.createTable("documents", rows(0, 600), { schema });
   await table.createIndex("text", { config: lancedb.Index.fts() });
   await table.createIndex("vec", {
-    config: lancedb.Index.ivfFlat({ distanceType: "cosine", numPartitions: 2 }),
+    config: lancedb.Index.ivfRq({ distanceType: "cosine", numPartitions: 2 }),
   });
   await table.createIndex("id", { config: lancedb.Index.btree() });
   await merge(table, rows(590, 30));

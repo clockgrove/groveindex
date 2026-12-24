@@ -81,6 +81,8 @@ export interface SyncRequest {
   vectorsBy?: { id: string; revision: string }[];
   /** The id of a paid or off-machine transcriber the caller allows to run in this request. */
   transcriber?: string;
+  /** @internal The client's own id for one call, the same each time it sends the call again. */
+  callId?: string;
 }
 
 /** View content hashes of one kind. */

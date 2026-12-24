@@ -31,7 +31,7 @@ const index = await openIndex({
 | `reranker`      |          | The local cross-encoder for the [first ten documents](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order.                                                                   |
 | `transcriber`   |          | Turns the audio of changed documents into `transcript` views.                                                                                                                                                                                                      |
 | `language`      |          | The language of the collection's speech. Without it, the transcriber finds each recording's.                                                                                                                                                                       |
-| `store`         |          | Where the rows live: `{ dir }`, with an optional [`copy`](#stores) in a bucket, `{ memory: true }`, or an open `Store`. Default `{ dir }`.                                                                                                                         |
+| `store`         |          | Where the rows live: `{ dir }`, with an optional [`copy`](#stores) in a bucket, or `{ memory: true }`, exact and in memory, for tests and tiny collections. Default `{ dir }`.                                                                                     |
 | `convertWith`   |          | Ids of the converters that convert a folder's documents, besides those a call names. A hosted converter runs only when named here or in the call.                                                                                                                  |
 | `source`        |          | When given, `find` refreshes from it first and never waits for another writer.                                                                                                                                                                                     |
 | `unchanged`     |          | For an index without a `source`: given the recorded documents, whether what they came from is unchanged. `fresh` reports the answer.                                                                                                                               |
@@ -41,14 +41,6 @@ const index = await openIndex({
 | `onProgress`    |          | `(done, total) => void`, called as a refresh from `source` embeds documents.                                                                                                                                                                                       |
 
 With `backend: "local"` it returns a `LocalIndex`, which adds `close()`, [`jobs()`](#ingest-jobs) and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done, and await that: `close()` ends the calls in progress, which fail with `unavailable`, and waits only for a write that is being committed and for the document a job is at. A write that failed this way is not made later.
-
-#### Writing a store adapter
-
-A minor release can change the `Store` interface and its types. See [versions](concepts.md#versions).
-
-Every `Store` must implement `format(): Promise<IndexStatus["format"]>`. A persistent adapter returns `undefined` only for a new root before its first write. On that write, create the [format record](concepts.md#index-format) at the root. Update the writer versions on every later write. Return the record from `format()` without changing it. A nonpersistent adapter such as `MemoryStore` explicitly returns `undefined`.
-
-Refuse reads and writes if an existing index has a missing or unreadable record or an unsupported format. If the adapter lacks `format()` at runtime, `status()` raises a `GroveIndexError` with code `index_format_unsupported`, and served index operations return HTTP 409 with the same code.
 
 ### Server options
 
@@ -101,7 +93,7 @@ export default {
 
 - **Documents.** `put` and `submit` take documents with their content, or by `url` or `sha256` for the server to read. The client refuses a `file`; in Node, `readPutFile` from the main entry reads one. `waitForJob(index, job)` waits for a [job](#ingest-jobs).
 - **Deadlines.** Every read takes `deadlineMs` and `signal`. The client stops at the deadline and tells the server the time left. Either side fails with `deadline_exceeded`.
-- **Retries.** A read is tried again, with growing pauses, when the server cannot be reached, a gateway answers 502, 503 or 504, or the error is `store_locked`, `rate_limited`, `quota_exceeded` or `unavailable`. A write is tried again only on `store_locked`, which means the server did none of it. The pause is at least the error's `retryAfterMs`.
+- **Retries.** A read is tried again, with growing pauses, when the server cannot be reached, a gateway answers 502, 503 or 504, or the error is `store_locked`, `rate_limited`, `quota_exceeded` or `unavailable`. A write is tried again only on `store_locked`, which means the server did none of it. The pause is at least the error's `retryAfterMs`. A `sync` that the server has made and [its copy in a bucket](operations.md#a-disk-that-does-not-outlive-the-server) has not confirmed is sent again for up to 10 minutes, unless `retries` is 0, and it is made once.
 - **Several collections.** `findCollections(["photos", "notes"], query)` searches several of the server's collections in one request and ranks the results together.
 - **Tokens.** `mintToken` makes a short-lived [signed token](access.md#mint-from-code) to use as a `key`.
 - **Versions.** The client and the server tell each other their version. If they do not share a contract, the call fails with `version_unsupported`.
@@ -146,8 +138,6 @@ const result = await index.find({
 ```
 
 Zero expires immediately. If the budget expires or the signal aborts, the read rejects with a `GroveIndexError` whose code is `deadline_exceeded` (HTTP 504). A native operation already in progress may finish, but its result is discarded. If a source refresh has started writing a batch, it finishes that batch to keep the index consistent. You never get a partial ranking.
-
-A custom store needs `clearBuiltFrom` to refresh an existing build when a read has a deadline or signal. Without that hook, the refresh fails with `invalid_input` before replacing or removing documents so a cancelled refresh cannot leave new rows under an earlier build head.
 
 Call `warm` before the first query to pay the table and model startup cost in advance. Through a client, this warms the selected collection on the server. [Check readiness](server.md#warm-up-and-health) with `GET /readyz` before sending traffic. `GET /healthz` checks only that the process is up.
 
@@ -514,7 +504,7 @@ interface JobEmbedding {
 }
 ```
 
-A sync records each job's id in the store before it waits, so a sync that stops resumes the job instead of submitting again. Each ready segment with a span becomes its own row, anchored `startS`/`endS`; a single segment without one is the input's vector. A store keeps these records with its vector cache (`jobs`, `recordJobs`, `removeJobs` on `Store`, `JobRecord`), and drops them with it.
+A sync records each job's id in the store before it waits, so a sync that stops resumes the job instead of submitting again. Each ready segment with a span becomes its own row, anchored `startS`/`endS`; a single segment without one is the input's vector. A store keeps these records with its vector cache and drops them with it.
 
 For a hosted space, `pending()` reports `units` and `price` per space, and a total `price`: a figure in US dollars `{ usd }`, or `"unknown"` where the price is unpublished or the work is not measured. `units` is `{ texts, tokens?, images, pixels?, audio, audioS?, video, videoS? }`: `tokens` only when `hostedEmbedder` was given `countTokens` (the model's tokenizer), `pixels` when every image's header gives its size, and seconds when every clip has them, from its view's time anchor, else from the WAV or MP4, MOV or M4A header (a fragmented MP4, whose movie header gives no length, leaves seconds absent). A clip whose job a stopped sync left running is not counted: the next sync only polls its recorded id. The first write with a hosted space embeds one fixed sentence in it and stores the vector in the vector cache, which a rebuild keeps. `pending()` counts that text, and its tokens, in the space while it is missing, and the sync that embeds it counts it in `embeddedTexts`. `status({ checkDrift: true })` embeds the canary again in each hosted space and returns `drift: [{ space, cosine }]`, the cosine of the stored and fresh vectors as a number, or `null` when no canary is stored yet (nothing is sent then). Without `checkDrift` nothing is embedded and `drift` is absent. `describe()` lists a hosted space's `hosted` route, model, key variable name and published `prices`.
 
@@ -567,23 +557,21 @@ Pass your own `download` (a `Download`: `(file: PinnedDownload) => Promise<strin
 
 ## Stores
 
-| Export                                           | What it does                                                       |
-| ------------------------------------------------ | ------------------------------------------------------------------ |
-| `openStore(spec, { embedder, spaces?, fields })` | Opens a store: `{ dir, copy? }` or `{ memory: true }`              |
-| `MemoryStore`                                    | An exact in-memory store, for tests and tiny collections           |
-| `checkFields(fields)`                            | Returns the declaration, or `invalid_input` for a bad name or type |
+| Export                | What it does                                                       |
+| --------------------- | ------------------------------------------------------------------ |
+| `checkFields(fields)` | Returns the declaration, or `invalid_input` for a bad name or type |
 
 A store is a folder, `{ dir, copy? }`, or `{ memory: true }`. The folder's `copy` is `{ uri, options?, credentialsEnv?, env? }`, with an `s3://bucket/prefix` address as `uri`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field is `store_settings_invalid`, and an unset variable `credential_missing`. A copy is never opened with credentials it finds on the machine by itself.
 
 ### List collections
 
-`listCollections(store)` lists the collections in a store, sorted by name, without opening an index or loading a model. `store` is a store spec (`{ dir }`) or an open `Store`, `{ memory: true }` included. Each entry is `{ name, spaces, documents, builtFrom }`:
+`listCollections(store)` lists the collections in a store, sorted by name, without opening an index or loading a model. `store` is what the [`store` option](#local-options) takes. Each entry is `{ name, spaces, documents, builtFrom }`:
 
 - `spaces` are the store's recorded embedders, `{ id, revision, dimension, retention? }`, shared by every collection in the store.
-- `documents` is the count the store's sources ledger records, read without scanning rows. A store keeps one ledger per table layout (the index's embedders and fields), so the count is taken from one layout, never summed: `Index.collections()` and an open `Store` count in their own layout, what `status().documents` reports; a listing from a store spec takes, for each collection, the layout written last. `builtFrom` comes from the same layout.
+- `documents` is the count the store's sources ledger records, read without scanning rows. A store keeps one ledger per table layout (the index's embedders and fields), so the count is taken from one layout, never summed: `Index.collections()` counts in the index's own layout, what `status().documents` reports; `listCollections` takes, for each collection, the layout written last. `builtFrom` comes from the same layout.
 - `builtFrom` is `{ head, at }`, or `null` when none is recorded.
 
-It never writes: an empty store, or a folder that does not exist, lists `[]`. `Store.collections()` returns the `{ name, documents, builtFrom }` records, and `Index.collections()` the listing of the index's own store.
+It never writes: an empty store, or a folder that does not exist, lists `[]`. `Index.collections()` returns the listing of the index's own store.
 
 ## Server and blob source
 

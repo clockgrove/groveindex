@@ -13,6 +13,12 @@ SPDX-FileCopyrightText = "2025 k2-fsa sherpa-onnx project (csukuangfj/sherpa-onn
 SPDX-License-Identifier = "CC-BY-4.0"
 
 [[annotations]]
+path = "test/fixtures/vectors/captions-384.i8"
+precedence = "override"
+SPDX-FileCopyrightText = "2015 COCO Consortium (captions of COCO 2017, as vectors of all-MiniLM-L6-v2)"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+[[annotations]]
 path = "src/common-words.ts"
 precedence = "override"
 SPDX-FileCopyrightText = [

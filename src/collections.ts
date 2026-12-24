@@ -1,4 +1,4 @@
-/** Lists the collections an index store holds, for any store `openStore` can open, without writing. */
+/** Lists the collections an index store holds, without writing. */
 import { stat } from "node:fs/promises";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
@@ -29,15 +29,16 @@ async function describe(store: Store): Promise<CollectionInfo[]> {
   }));
 }
 
-/** Every collection of the store, sorted by name. A URL the store cannot open fails as `openStore` does. */
+/** Every collection of the store, sorted by name. */
+export function listCollections(store: StoreSpec, o?: ReadOptions): Promise<CollectionInfo[]>;
+/** @internal */
+export function listCollections(
+  store: StoreSpec | Store,
+  o?: ReadOptions & Pick<LanceStoreOptions, "platform" | "importLance">,
+): Promise<CollectionInfo[]>;
 export async function listCollections(
   store: StoreSpec | Store,
-  o: ReadOptions & {
-    /** @internal */
-    platform?: LanceStoreOptions["platform"];
-    /** @internal */
-    importLance?: LanceStoreOptions["importLance"];
-  } = {},
+  o: ReadOptions & Pick<LanceStoreOptions, "platform" | "importLance"> = {},
 ): Promise<CollectionInfo[]> {
   return withDeadline(o, async () => {
     if ("collections" in store) return describe(store);

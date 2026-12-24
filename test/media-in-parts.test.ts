@@ -18,7 +18,7 @@ import { syncSource } from "../src/sync-source.ts";
 import { partPath } from "../src/wire.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { picture, pictures } from "./helpers/pictures.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
 const MiB = 2 ** 20;
@@ -33,10 +33,8 @@ async function serve(t: TestContext) {
     embedder: "scripted",
     keys: [...keys, reader.entry],
   });
-  t.after(async () => {
-    await server.close();
-    await cleanup(dir);
-  });
+  t.after(() => server.close());
+  cleanupLast(t, dir);
   const sent: { method: string; path: string; bytes: number }[] = [];
   let fail: ((path: string) => boolean) | undefined;
   const counting: typeof fetch = async (input, init) => {

@@ -457,43 +457,67 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 ### Vector index
 
-From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. The index is LanceDB's `IVF_FLAT` with cosine distance and LanceDB's own settings: whole vectors, in groups of about 4,096.
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes). The index is LanceDB's `IVF_RQ` with cosine distance and LanceDB's own settings: 1 bit for each number of a vector, in groups of about 4,096. A search reads every group (`searchEffort` 1), takes three times the rows it asks for, and compares those again by their whole vectors (`refineFactor` 3), which gives each row its true score. No filter changes this.
 
-A search reads the groups nearest the question (`searchEffort` 0.9, no limit on the groups read when those do not fill the answer). When its filter and the kinds it searches keep less than half of the rows, or fewer rows than it asks for, it reads every group, which compares every vector they keep. What they keep is counted first, and the count is kept until the next write. A table too small for a vector index is not counted.
+These settings were measured on 2026-12-24 against comparing every vector, on 850,000 texts that people wrote about photos: the COCO 2017 captions, pairs of them, and Localized Narratives, embedded with `all-MiniLM-L6-v2` (384 numbers each). The 400 questions are other people's captions of the same photos. The table is a plain LanceDB table in a folder on a local disk with 207 groups, on a machine shared with other work, with 4 threads for each library. `IVF_FLAT`, which keeps whole vectors, is what the index was before.
 
-These settings were measured on 2026-12-23 against comparing every vector. The collection is 100,000 texts that people wrote about photos, from the COCO 2017 captions and Localized Narratives, embedded with `all-MiniLM-L6-v2` (384 numbers each). The 400 questions are other people's captions of the same photos. The index had 24 groups. It ran in a folder on a local disk, on a machine shared with other work, with 4 threads for each library.
+| Index      | Size on disk | Memory of the process |  Build |
+| ---------- | -----------: | --------------------: | -----: |
+| `IVF_RQ`   |       215 MB |                0.5 GB | 15.9 s |
+| `IVF_FLAT` |     1,249 MB |               1.65 GB | 15.0 s |
 
-Without a filter, by how much of the index a search reads:
+Without a filter, by the rows asked for. The share is of the rows that comparing every vector returns, and the time is the median. A default search asks the store for 100 rows.
 
-| `searchEffort` | Groups read | Same 10 | Same 100 | Median | 95th percentile | Processor time |
-| -------------- | ----------: | ------: | -------: | -----: | --------------: | -------------: |
-| 0.25           |   5.6 of 24 |  97.25% |   96.47% | 4.1 ms |          6.9 ms |         9.1 ms |
-| 0.5            |   9.2 of 24 |  99.25% |   98.94% | 5.8 ms |          9.0 ms |        12.7 ms |
-| 0.75           |  14.8 of 24 |  99.88% |   99.77% | 6.7 ms |          8.5 ms |        16.2 ms |
-| 0.9            |  20.3 of 24 |  99.92% |   99.95% | 8.3 ms |         10.1 ms |        20.4 ms |
-| 1              |    24 of 24 |    100% |     100% | 8.5 ms |         10.0 ms |        21.3 ms |
-| No index       |           – |    100% |        – |  56 ms |           62 ms |         196 ms |
+| Rows asked for | `IVF_RQ`    | `IVF_FLAT`, every group | `IVF_FLAT`, `searchEffort` 0.9 |
+| -------------: | ----------- | ----------------------- | ------------------------------ |
+|             10 | 100%, 11 ms | 100%, 55 ms             | 99.90%, 37 ms                  |
+|            100 | 100%, 28 ms | 100%, 54 ms             | 99.92%, 38 ms                  |
+|            500 | 100%, 82 ms | 100%, 61 ms             | 99.94%, 50 ms                  |
+|          2,000 | 197 ms      | 62 ms                   | 58 ms                          |
+|         10,000 | 814 ms      | 76 ms                   | 70 ms                          |
 
-The share of the same 10 falls as groups are added, as a larger collection has more of them. With the same texts in 97 and in 390 groups, 0.5 found 97.2% and 93.4%, 0.75 found 99.65% and 99.35%, and 0.9 found 99.92% and 99.95%, reading 64% and 49% of the vectors.
+The second look reads whole vectors from the table's files, which `IVF_FLAT` holds in memory, so a search that asks for more than about 300 rows is slower than it was. A search asks for that many when it pages far into its results, or when long documents fill the first rows with their own passages. Without the second look (factor 1) a search found 97.6% to 98.3% of the same rows, and its scores were the index's estimates.
 
-With a filter, the same 10 at `searchEffort` 0.75, which reads less than the setting in use. Reading every group found 100% for each.
+Reading only the nearest groups does not pay with this index: at `searchEffort` 0.9 a search for 10 rows took as long, and lost a fifth of the matches of a filter whose rows lie together.
 
-| Filter                 | Rows kept | Same 10 at 0.75 | A search reads |
-| ---------------------- | --------: | --------------: | -------------- |
-| All but one topic      |    95,595 |          99.80% | Nearest groups |
-| One kind of text       |    80,000 |          99.80% | Nearest groups |
-| Random half            |    50,000 |          99.78% | Nearest groups |
-| The other kind of text |    20,000 |          99.60% | Every group    |
-| Random tenth           |    10,000 |          99.75% | Every group    |
-| Three topics           |    10,180 |          97.22% | Every group    |
-| One topic              |     2,285 |          71.80% | Every group    |
-| Random thousandth      |       100 |          94.13% | Every group    |
+With a filter, 10 rows asked for.
 
-A topic is the texts with one word in them, so its matches lie together. A filter that matches fewer rows than a search asks for came back with rows that had no distance when only some groups were read (200 asked, 100 kept). Every row had one when every group was read.
+| Filter                           | Rows kept | `IVF_RQ`    | `IVF_FLAT`, every group | `IVF_FLAT`, `searchEffort` 0.9 |
+| -------------------------------- | --------: | ----------- | ----------------------- | ------------------------------ |
+| Random half                      |   425,000 | 100%, 44 ms | 100%, 95 ms             | 99.95%, 131 ms                 |
+| One kind of text, lying together |   591,871 | 100%, 40 ms | 100%, 72 ms             | 99.95%, 66 ms                  |
+| One collection of five           |   510,000 | 100%, 20 ms | 100%, 69 ms             | 99.95%, 35 ms                  |
+| Random tenth                     |    85,000 | 100%, 36 ms | 100%, 22 ms             | 99.7%, 35 ms                   |
+| A kind of 1%                     |     9,915 | 100%, 11 ms | 100%, 11 ms             | 99.8%, 7 ms                    |
+| One topic, lying together        |    18,528 | 100%, 33 ms | 100%, 32 ms             | 80.3%, 28 ms                   |
+| Random thousandth                |       850 | 100%, 33 ms | 100%, 31 ms             | 99.1%, 25 ms                   |
 
-Skipping the index (`bypassVectorIndex`) is not the fast way to compare the rows of a filter: it took 54 to 56 ms whatever the filter kept, because it reads the column. It is used only for a filter on named ids or hashes, where 100 rows took 10 ms.
+A topic is the texts with one word in them. A search that asked for 2,000 rows of a filter that keeps 850 got all 850, each with its distance.
 
-Counting what a filter keeps took 2 to 5 ms. The index is 147 MB on disk, was built in 1.9 s, and the measuring process held 390 to 450 MB.
+Rows that are almost equally near can change places. With 30 near copies of each of 1,000 texts added to 100,000 (cosine about 0.99 to the original), a search returned 100% of the same first 10, in 19 ms at 100 rows.
+
+Image vectors, where a text question lies outside the images' own cloud and its best scores are low and close together: the first 300,000 image vectors of LAION-400M (CLIP ViT-B/32, 512 numbers), asked with the text vectors and the image vectors of 400 further rows of that set. The true tenth score of a text question was 0.31 on average and the hundredth 0.28. A topic is the 3,000 images whose own texts are nearest one text.
+
+| Question | Filter                    | Rows kept | 10 rows asked for | 100 rows asked for |
+| -------- | ------------------------- | --------: | ----------------- | ------------------ |
+| Text     | None                      |   300,000 | 99.85%, 10 ms     | 99.97%, 30 ms      |
+| Text     | One topic, lying together |     3,000 | 100%, 20 ms       | 100%, 36 ms        |
+| Text     | Random 1%                 |     3,000 | 100%, 21 ms       | 100%, 39 ms        |
+| Image    | None                      |   300,000 | 100%, 7 ms        | 100%, 28 ms        |
+| Image    | One topic, lying together |     3,000 | 100%, 17 ms       | 100%, 41 ms        |
+| Image    | Random 1%                 |     3,000 | 100%, 19 ms       | 100%, 39 ms        |
+
+Of the 400 text questions for 10 rows, 5 got another row in place of one, and the worst of those scored 0.0016 lower than the one it stood in for. The built-in image model (`siglip2-base`, 768 numbers) scores a text against an image lower still, a true tenth of 0.12: on 4,700 COCO val2017 photos asked with 300 captions and 300 further photos, a text question got at least 99.9% of the same first 10 and 99.98% of the first 100, and an image question 100%, with a filter that keeps a tenth lying together and without one.
+
+Other text vectors, 100,000 texts each: `bge-base-en-v1.5` (768 numbers) and a model of 1,024 numbers returned 99.95% to 100% without a filter and with each of seven filters.
+
+Through `LanceStore`, after each of eleven rounds of change on 20,000 to 34,700 rows (new rows outside the index, rows written again, removals, three tidies, an erased removal, 40 small saves), 80 searches returned the same first 10 as comparing every vector, with the true scores and no removed row.
+
+With the process and its file cache held to 500 MB, less than the 1.3 GB of vectors, a search for 10 rows took 10.7 ms (95th percentile 12.5 ms) and one for 100 rows 30 ms (40 ms), on this machine's disk.
+
+At 4,000,000 made-up vectors of 384 numbers: 42 ms for 10 rows, 75 ms for 100 and 201 ms with a filter that keeps a random half. The index was 1.0 GB, the process held 1.2 GB, and the build took 74 s.
+
+A tidy that takes 10,000 new rows into the index took 6.1 s, and 6.4 s with `IVF_FLAT`. Below 10,000 vectors comparing each is as fast: at 5,000 it took 5.1 ms against 8.8 ms through an index, at 10,000 10.5 against 8.0 ms, and at 20,000 22 against 10 ms.
 
 ### Commits to a folder
 
