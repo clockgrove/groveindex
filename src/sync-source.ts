@@ -20,6 +20,8 @@ import {
   SourceOmitted,
   type UnreadDocument,
   contentHash,
+  keptVersion,
+  problemOf,
   heldBytes,
   sha256Hex,
   unreadable,
@@ -97,12 +99,7 @@ async function loadContent(
 ): Promise<{ content: SyncContent; size: number } | undefined> {
   try {
     const loaded = await source.load(doc, index.passageModel);
-    if (loaded.problem)
-      unread?.set(doc.id, {
-        id: doc.id,
-        code: loaded.problem.code,
-        message: loaded.problem.message,
-      });
+    if (loaded.problem) unread?.set(doc.id, { id: doc.id, ...loaded.problem });
     const views: SyncView[] = [];
     let failed: GroveIndexError | undefined;
     for (const v of loaded.views) {
@@ -113,7 +110,7 @@ async function loadContent(
         failed = error;
       }
     }
-    if (failed) unread?.set(doc.id, { id: doc.id, code: failed.code, message: failed.message });
+    if (failed) unread?.set(doc.id, { id: doc.id, ...problemOf(failed) });
     return {
       content: {
         sha256: contentHash(loaded.sha256 ?? sha256Hex(loaded.bytes), failed),
@@ -195,8 +192,18 @@ export async function syncSource(
     transcribedS: 0,
   };
   const jobs: string[] = [];
+  /** Lists a document as the index keeps it. */
+  const keep = (id: string, problem?: UnreadDocument) => {
+    if (problem?.again)
+      documents = documents.map((d) =>
+        d.id === id ? { ...d, version: keptVersion(d.version, problem) } : d,
+      );
+  };
   const add = (r: SyncResult) => {
-    for (const item of r.unread ?? []) unread.set(item.id, item);
+    for (const item of r.unread ?? []) {
+      unread.set(item.id, item);
+      keep(item.id, item);
+    }
     if ("job" in r) {
       jobs.push(r.job);
       return;
@@ -242,6 +249,7 @@ export async function syncSource(
       if (loaded === undefined) byId.delete(id);
       else {
         content.set(id, loaded.content);
+        keep(id, unread.get(id));
         size += loaded.size;
       }
     }

@@ -90,6 +90,8 @@ export interface LoadedView {
 export interface ReadProblem {
   code: string;
   message: string;
+  /** Set when the file changed or could not be opened: the next sync reads it again, whatever its version. */
+  again?: true;
 }
 
 /** A document whose content, or part of it, could not be read. Its name, its fields and what was read are indexed. */
@@ -191,6 +193,17 @@ export const unreadable = (error: unknown): error is GroveIndexError =>
   error.code === "decode_failed" &&
   error.details.started !== false;
 
+/** What is reported of a document that could not be read. */
+export const problemOf = (error: GroveIndexError): ReadProblem => ({
+  code: error.code,
+  message: error.message,
+  ...(["changed", "not_opened"].includes(String(error.details.reason)) && { again: true as const }),
+});
+
+/** The version a document is kept under: one that no listing has where it is to be read again. */
+export const keptVersion = (version: string, problem?: ReadProblem): string =>
+  problem?.again ? `${version}:unread` : version;
+
 /** A document's hash, or another one where a view is missing, so that the whole is not taken for known. */
 export const contentHash = (sha256: string, missing: unknown): string =>
   missing ? sha256Hex(`unread:${sha256}`) : sha256;
@@ -286,11 +299,13 @@ export async function withoutReads(
         failed = error;
       }
     }
-    if (failed) unread.push({ id: doc.id, code: failed.code, message: failed.message });
+    const problem = failed && problemOf(failed);
+    if (problem) unread.push({ id: doc.id, ...problem });
     documents.push(
       doc.content
         ? {
             ...doc,
+            version: keptVersion(doc.version, problem),
             content: { ...doc.content, sha256: contentHash(doc.content.sha256, failed), views },
           }
         : doc,

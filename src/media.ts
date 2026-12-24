@@ -38,7 +38,7 @@ import { imagePixels } from "./hosted/media.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { ffmpegPathFor, missingPiece } from "./pieces.ts";
 import { inServer, neverStarted, OPEN_FILES, openRegular, runSandbox, turn } from "./sandbox.ts";
-import { changed, type LoadedDocument, type LoadedView, sha256Hex } from "./source.ts";
+import { changed, type LoadedDocument, type LoadedView, problemOf, sha256Hex } from "./source.ts";
 
 export { mediaKind };
 
@@ -514,8 +514,8 @@ export async function mediaDocument(
       sha256: hash(`undecoded:${mediaRevision}`),
       views: [],
       problem: {
-        code: error.code,
-        message: error.details.reason === "output limit exceeded" ? TOO_LARGE : error.message,
+        ...problemOf(error),
+        ...(error.details.reason === "output limit exceeded" && { message: TOO_LARGE }),
       },
     };
   }

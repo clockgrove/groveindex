@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { openIndex } from "../src/index.ts";
@@ -243,6 +243,60 @@ test("a recording that is replaced while it is read is reported as changed", asy
   }
   const outside = await mediaDocument("audio", { path: wav, within: folder }, options);
   assert.deepEqual([outside.views, outside.problem?.code], [[], "decode_failed"]);
+});
+
+test("the next sync reads what could not be read, and nothing else", async (t) => {
+  const { wav, options } = await recordings();
+  const kept = await readFile(wav);
+  const { index, heard } = await open();
+  let spoil = false;
+  const loads: string[] = [];
+  const read = (id: string, path: string) => async () => {
+    loads.push(id);
+    const doc = await mediaDocument("audio", { path }, options, 10);
+    if (id === "changed" && spoil) await writeFile(path, "RIFF____WAVEfmt ");
+    return doc;
+  };
+  const paths = Object.fromEntries(
+    ["closed", "changed", "other"].map((id) => [id, join(wav, `../${id}.wav`)]),
+  );
+  const write = (id: string) =>
+    writeFile(paths[id]!, id === "other" ? kept : spokenWav(`${id} talk`, { leadS: 20 }));
+  for (const id of Object.keys(paths)) await write(id);
+  const documents = source(
+    Object.fromEntries(Object.entries(paths).map(([id, path]) => [id, read(id, path)])),
+  );
+  await chmod(paths.closed!, 0);
+  // A user who may read every file is not refused.
+  if (
+    await readFile(paths.closed!).then(
+      () => true,
+      () => false,
+    )
+  )
+    return t.skip("runs as root");
+  spoil = true;
+  const first = await syncSource(index, documents);
+  assert.deepEqual(failed(first)?.sort(), [
+    ["changed", "decode_failed"],
+    ["closed", "decode_failed"],
+  ]);
+  assert.deepEqual(loads.sort(), ["changed", "closed", "other"]);
+
+  await chmod(paths.closed!, 0o600);
+  await write("changed");
+  spoil = false;
+  loads.length = heard.length = 0;
+  const second = await syncSource(index, documents);
+  assert.deepEqual([second.unread, loads.sort()], [undefined, ["changed", "closed"]]);
+  assert.deepEqual(heard.map((h) => h.text).sort(), ["changed talk", "closed talk"]);
+  // The silence was embedded with the first document.
+  assert.equal(second.embeddedAudio, 2);
+  assert.equal((await index.find({ words: "closed" })).hits[0]?.view, "t0");
+
+  loads.length = 0;
+  await syncSource(index, documents);
+  assert.deepEqual(loads, []);
 });
 
 test("a batch ends by the size of its media", async () => {

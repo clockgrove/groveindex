@@ -1756,6 +1756,8 @@ type PutFormat = "firecrawl" | "workiq";
 interface ReadProblem {
   code: string;
   message: string;
+  /** Set when the file changed or could not be opened: the next sync reads it again, whatever its version. */
+  again?: true;
 }
 ```
 

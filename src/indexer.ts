@@ -27,7 +27,10 @@ import {
   checkDocument,
   documentMeta,
   documentInput,
+  contentHash,
   documentText,
+  keptVersion,
+  problemOf,
   viewInput,
   type LoadedView,
   originOf,
@@ -1042,7 +1045,8 @@ async function refreshBatch(
     checkDeadline();
     const sha256 = loaded.sha256 ?? memo?.sha256 ?? sha256Hex(loaded.bytes);
     const meta = listedMeta + metaSuffix(loaded.views, o);
-    sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
+    const version = keptVersion(item.version, loaded.problem);
+    sources.push({ tree, path: item.path, origin, version, sha256, meta });
     if (identical(sha256, meta)) continue;
     const pieces = piecesOf(loaded.views, item, fields, model);
     if (o.transcriber && !ownsTranscript(loaded.views)) {
@@ -1063,7 +1067,7 @@ async function refreshBatch(
           ),
         ).catch((error) => {
           if (!broken || !o.unread) throw error;
-          o.unread.push({ id: item.id, code: broken.code, message: broken.message });
+          o.unread.push({ id: item.id, ...problemOf(broken) });
         });
         if (!heard) continue;
         const { segments, audioS, warnings } = heard;
@@ -1151,7 +1155,13 @@ async function refreshBatch(
     const error = pieces.map((p) => damaged.get(p.sha256)).find((e) => e !== undefined);
     // The transcriber may have reported it.
     if (error && !o.unread?.some((u) => u.id === item.id && u.message === error.message))
-      o.unread?.push({ id: item.id, code: error.code, message: error.message });
+      o.unread?.push({ id: item.id, ...problemOf(error) });
+    const again = o.unread?.find((u) => u.id === item.id && u.again);
+    const kept = again && sources.find((row) => row.path === item.path);
+    if (kept) {
+      kept.version = keptVersion(kept.version, again);
+      kept.sha256 = contentHash(kept.sha256, again);
+    }
   }
   const fresh = new Map<string, CachedVector[]>();
   calls.forEach((c, i) => {
