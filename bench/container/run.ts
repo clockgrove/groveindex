@@ -49,6 +49,12 @@ export const SIZES: Record<Image, string[]> = {
 const SIZE_IN_NUMBERS: Record<string, object | undefined> = {
   "standard-2": { vcpu: 1, memoryMib: 6144, diskMb: 12_000 },
 };
+/** Where the caller's Worker runs for a region of the server: Cloudflare takes the place nearest to it. */
+const CALLER_BESIDE: Record<string, string | undefined> = {
+  WNAM: "aws:us-west-2",
+  ENAM: "aws:us-east-1",
+  WEUR: "aws:eu-west-1",
+};
 /** Warm searches: the slowest 95 of 100 end to end, at `CONCURRENCY` at a time. */
 export const CEILING_MS = 500;
 const CONCURRENCY = 4;
@@ -369,6 +375,8 @@ async function main() {
   const benchKey = randomBytes(32).toString("hex");
 
   let driver = "";
+  /** The airport code of the place where the caller's Worker ran, when Cloudflare placed it. */
+  let caller: string | undefined;
   const call = async <T>(path: string, body?: unknown): Promise<T> => {
     const ask = async () => {
       const response = await fetch(`${driver}${path}`, {
@@ -376,6 +384,7 @@ async function main() {
         headers: { authorization: `Bearer ${benchKey}` },
         ...(body !== undefined && { body: JSON.stringify(body) }),
       });
+      caller = response.headers.get("cf-placement")?.split("-").at(-1);
       return { response, text: await response.text() };
     };
     const { response, text } = await reached(path, ask);
@@ -423,6 +432,9 @@ async function main() {
       main: join(import.meta.dirname, "src/index.ts"),
       compatibility_date: config.compatibility_date,
       workers_dev: true,
+      ...(CALLER_BESIDE[values.region ?? ""] && {
+        placement: { region: CALLER_BESIDE[values.region ?? ""] },
+      }),
       vars: { SERVER_LOCATION: (await bucketPlace()).toLowerCase() },
       services: [{ binding: "API", service: SERVER }],
       durable_objects: {
@@ -817,7 +829,7 @@ async function main() {
         const [l50, l95] = [50, 95].map((p) => like && percentile(like.ms, p));
         rows.push({ image: kind, size, words: w95, ...(l95 !== undefined && { like: l95 }) });
         say(
-          `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${words.colo ?? ""} |`,
+          `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${caller ?? words.colo ?? ""} |`,
         );
         await explain("words", size);
         if (like) await explain("like", size);
