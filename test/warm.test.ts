@@ -46,7 +46,12 @@ test("authenticated CLI and remote warm load both spaces once and public probes 
     const response = await fetch(url + path);
     assert.equal(response.status, status);
     const text = await response.text();
-    if (why) assert.equal(JSON.parse(text).error.message, why);
+    if (why)
+      assert.deepEqual(JSON.parse(text).error, {
+        code: "unavailable",
+        message: `${why} The log says more.`,
+        details: {},
+      });
     else assert.equal(text, "");
   }
   await probe("/healthz", 200);

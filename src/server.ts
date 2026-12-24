@@ -462,13 +462,19 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   app.get("/readyz", async (c) => {
     const why = await operate(new Usage(), () => notReady(tenant));
     const reason = why && (why.reason ?? why.error.code);
-    if (reason && reason !== unready) log({ event: "unready", reason });
+    if (reason && reason !== unready) log({ event: "unready", reason, message: why.error.message });
     unready = reason;
     if (!why) {
       tenant.begin();
       return c.body(null, 200);
     }
-    return c.json(bodyOf(why.error), 503);
+    // The probe needs no key, so it answers a fixed sentence: the error's own words go to the log.
+    const sentence = why.reason ? REASONS[why.reason] : "The index cannot be searched as it is.";
+    const message = `${sentence} The log says more.`;
+    return c.json(
+      { error: { code: why.error.code, message, details: {} } } satisfies ErrorBody,
+      503,
+    );
   });
   app.use("*", async (c, next) => {
     const op = new Usage();

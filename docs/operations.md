@@ -113,7 +113,7 @@ The copy is in the same form as the folder, and only GroveIndex reads it: downlo
 
 The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), and one, `unready`, when `/readyz` begins to answer 503 for a new reason. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
 
-A line never holds query text, a document's id or content, a file name, or a credential. A collection the server does not have is left out, because its name is the caller's text.
+A line never holds query text, a document's id or content, a file name, or a credential. An `unready` line holds the error's message, which can name the index folder, an embedder or a bucket. A collection the server does not have is left out, because its name is the caller's text.
 
 ```json
 {
@@ -150,6 +150,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `outcome`           | both    | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                                                                                 |
 | `failure`           | both    | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
 | `reason`            | unready | What keeps the server from being ready: `starting`, `models`, `store`, or an [error code](errors.md).                                                                                    |
+| `message`           | unready | The reason in words: the error's own message when the reason is an error code.                                                                                                           |
 | `usage`             | both    | The units used, below.                                                                                                                                                                   |
 
 Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search each of its stages. Stages can overlap.
