@@ -52,7 +52,7 @@ test("serve takes every setting from the environment, and loads its models at on
   await writeFile(join(blobs, "sha256", sha256), "A stone bridge.");
   const { url } = await serveEnv(t, {
     GROVEINDEX_CONFIG_JSON: config,
-    GROVEINDEX_STORE: join(dir, "store"),
+    GROVEINDEX_INDEX: join(dir, "store"),
     GROVEINDEX_COLLECTION: "photos",
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_BLOB_SOURCE: blobs,
@@ -87,7 +87,7 @@ test("serve reads media from a second bucket with the store's credentials", asyn
   await put(`media/sha256/${sha256}`, Buffer.from(body));
   const { url } = await serveEnv(t, {
     GROVEINDEX_CONFIG_JSON: config,
-    GROVEINDEX_STORE: await folder(t),
+    GROVEINDEX_INDEX: await folder(t),
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_BLOB_SOURCE: `s3://${bucket}/media`,
     GROVEINDEX_BLOB_ENDPOINT: endpoint,
@@ -127,7 +127,7 @@ test("a server starts with the Cloudflare template's settings, with and without 
     // The template's Worker hands on only the values that are not empty.
     const env = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== ""));
     // The image names the folder, on a disk that is new at each start.
-    const { url } = await serveEnv(t, { ...env, GROVEINDEX_STORE: join(await folder(t), "index") });
+    const { url } = await serveEnv(t, { ...env, GROVEINDEX_INDEX: join(await folder(t), "index") });
     assert.equal((await fetch(`${url}/healthz`)).status, 200);
   }
 });
@@ -136,7 +136,7 @@ test("a hosted embedder's key is read from one fixed variable, and runs only whe
   const dir = await folder(t);
   const base = {
     GROVEINDEX_CONFIG_JSON: config,
-    GROVEINDEX_STORE: join(dir, "store"),
+    GROVEINDEX_INDEX: join(dir, "store"),
     GROVEINDEX_PORT: "0",
     GROVEINDEX_EMBEDDER_KEY: "secret",
   };
@@ -190,7 +190,7 @@ test("serve declares the configuration's fields, and tokens are limited by them"
       tokenLifetimeCeilingS: 300,
       fields: { state: "string", groupId: "string" },
     }),
-    GROVEINDEX_STORE: join(await folder(t), "store"),
+    GROVEINDEX_INDEX: join(await folder(t), "store"),
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_PORT: "0",
   });
@@ -223,7 +223,7 @@ test("serve refuses a configuration with a wrong field or an unknown entry", asy
   ] as const) {
     const error = await refused(t, {
       GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys, ...entry }),
-      GROVEINDEX_STORE: store,
+      GROVEINDEX_INDEX: store,
       GROVEINDEX_EMBEDDER: "scripted",
       GROVEINDEX_PORT: "0",
     });

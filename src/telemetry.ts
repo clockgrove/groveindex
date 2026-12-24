@@ -1,5 +1,6 @@
 /** What one operation of a server used: a request, or one step of an ingest job. */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { outside } from "./deadline.ts";
 import type { EmbedderInput } from "./embedder.ts";
 
 /** The usage units an operation is measured in. */
@@ -139,10 +140,10 @@ export async function embedding<T>(
   run: () => Promise<T>,
 ): Promise<T> {
   const op = operation();
-  if (!op) return run();
+  if (!op) return outside(run);
   const began = performance.now();
   try {
-    const made = await run();
+    const made = await outside(run);
     op.add(
       embedUnit[input],
       input === "image" || input === "text"

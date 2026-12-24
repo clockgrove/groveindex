@@ -115,7 +115,8 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   run?: ServerRun;
 }
 
-export interface GroveIndexServer {
+/** What `startServer` returns: a server in this process. */
+export interface RunningServer {
   /** Where it listens; `http://localhost` when it does not. */
   url: string;
   /** Answers one request in this process, as a request to `url` is answered. */
@@ -132,7 +133,7 @@ export interface GroveIndexServer {
 
 /** Warms the server until that succeeds, with a growing pause, and says why when it does not. */
 export async function keepWarming(
-  server: Pick<GroveIndexServer, "warm">,
+  server: Pick<RunningServer, "warm">,
   say: (reason: string) => void,
   signal: AbortSignal,
 ): Promise<void> {
@@ -340,7 +341,7 @@ const bodyOf = (e: GroveIndexError): ErrorBody => ({
 
 const bearer = (header = "") => /^Bearer (.+)$/i.exec(header)?.[1] ?? "";
 
-export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
+export async function startServer(o: ServerOptions): Promise<RunningServer> {
   const authenticate = credentials(o.keys, o.signingKeys, o.tokenLifetimeCeilingS, o.clockSkewS);
   const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > DEFAULT_BODY_LIMIT) {

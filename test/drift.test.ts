@@ -10,7 +10,7 @@ import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import type { Source } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -63,7 +63,7 @@ function scripted() {
 describe("status reports drift only when asked", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
-  const servers: GroveIndexServer[] = [];
+  const servers: RunningServer[] = [];
   after(async () => {
     for (const s of servers) await s.close();
     for (const l of locals) await l.close();

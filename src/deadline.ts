@@ -49,6 +49,39 @@ export function readFetch(adapter?: typeof fetch): typeof fetch {
   };
 }
 
+/** The signal that ends the running call, if one can. */
+export const endSignal = (): AbortSignal | undefined => reads.getStore()?.signal;
+
+/**
+ * Runs a call that `signal` can end: its waits and its work outside end then, and what it writes is
+ * written whole or not at all. Answers once the call has ended, not when it is told to.
+ */
+export function endedBy<T>(signal: AbortSignal, call: () => Promise<T>): Promise<T> {
+  const parent = reads.getStore();
+  return reads.run(
+    {
+      end: parent?.end ?? Number.POSITIVE_INFINITY,
+      signal: parent ? AbortSignal.any([parent.signal, signal]) : signal,
+    },
+    call,
+  );
+}
+
+/** Work outside the index, such as a model's: the running call does not wait for it once it is ended. */
+export async function outside<T>(work: () => Promise<T>): Promise<T> {
+  const signal = endSignal();
+  if (!signal) return work();
+  checkDeadline();
+  const ended = Promise.withResolvers<never>();
+  const end = () => ended.reject(expired());
+  signal.addEventListener("abort", end, { once: true });
+  try {
+    return await Promise.race([work(), ended.promise]);
+  } finally {
+    signal.removeEventListener("abort", end);
+  }
+}
+
 const views = new AsyncLocalStorage<number>();
 
 /**

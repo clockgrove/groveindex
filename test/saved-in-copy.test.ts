@@ -385,7 +385,7 @@ test("saves made together share a change of `current`", {
   const { url } = await serveEnv(t, {
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_PORT: "0",
-    GROVEINDEX_STORE: dir,
+    GROVEINDEX_INDEX: dir,
     GROVEINDEX_COPY: `s3://${s3.bucket}/copy`,
     GROVEINDEX_COPY_ENDPOINT: s3.endpoint,
     GROVEINDEX_SAVED_IN_COPY: "true",

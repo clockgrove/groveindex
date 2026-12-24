@@ -89,14 +89,16 @@ export const topicOf = (id: string) =>
   numberOf(id) % 10 ? "none" : String((numberOf(id) / 10) % TOPICS);
 export const partOf = (id: string) => String(Math.floor(numberOf(id) / 10) % 100);
 
+const isText = (n: number) => n % 5 < TEXT_OF_FIVE;
+export const idOf = (n: number) => `${isText(n) ? "text" : "image"}-${n}`;
+
 /** `documents` documents: three texts of three passages for every two images. */
 export function collection(documents: number, lines: string[]): Source {
-  const isText = (n: number) => n % 5 < TEXT_OF_FIVE;
   return {
     origin: "bench",
     list: async () =>
       Array.from({ length: documents }, (_, n) => {
-        const id = `${isText(n) ? "text" : "image"}-${n}`;
+        const id = idOf(n);
         const title = pick(lines, random(`title-${n}`));
         return {
           id,

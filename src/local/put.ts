@@ -1,4 +1,5 @@
 /** Writes pushed documents. */
+import { outside } from "../deadline.ts";
 import type { PutDocument, PutOptions, PutWritten } from "../contract/documents.ts";
 import { sourceChanges, heardBy, refreshTree } from "../indexer.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "../push.ts";
@@ -42,15 +43,17 @@ export async function put(
   const unread: UnreadDocument[] = [];
   const sent: Awaited<ReturnType<typeof readPut>>[] = [];
   for (const d of given) {
-    const read = await readPut(d, limit, within);
+    const read = await outside(() => readPut(d, limit, within));
     sent.push(read);
-    const { source, loaded, warnings } = await canonicalizePut(
-      read.doc,
-      index.o.fields,
-      options,
-      limit,
-      read.sourcePath,
-      index.passageModel,
+    const { source, loaded, warnings } = await outside(() =>
+      canonicalizePut(
+        read.doc,
+        index.o.fields,
+        options,
+        limit,
+        read.sourcePath,
+        index.passageModel,
+      ),
     );
     docs.push(source);
     canonical.set(source.id, loaded);
