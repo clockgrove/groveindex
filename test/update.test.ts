@@ -89,5 +89,10 @@ test("a new version that never becomes ready changes nothing", { timeout }, asyn
   await until(async () => traffic.counts().saves > 10);
   assert.equal(await ready(url), false);
   t.diagnostic(await traffic.stop());
-  assert.equal(lines.length, 1, lines[1]);
+  // It did no step of a job: after its address it printed only why the probe found it not ready.
+  assert.deepEqual(
+    lines.slice(1).map((line) => JSON.parse(line).event),
+    ["unready"],
+    lines[1],
+  );
 });

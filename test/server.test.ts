@@ -40,10 +40,14 @@ interface Recorded {
 function recordingFetch() {
   const requests: Recorded[] = [];
   const fetcher: typeof fetch = (input, init) => {
-    requests.push({
-      op: String(input).split("/").pop() as string,
-      body: JSON.parse(String(init?.body ?? "null")),
-    });
+    // Media goes as raw bytes in requests of its own: each is counted as a part.
+    const part = /\/parts\/[0-9a-f]{64}$/.test(String(input));
+    if (part && init?.method === "PUT") requests.push({ op: "part", body: { documents: [] } });
+    else if (!part)
+      requests.push({
+        op: String(input).split("/").pop() as string,
+        body: JSON.parse(String(init?.body ?? "null")),
+      });
     return globalThis.fetch(input, init);
   };
   return { requests, fetcher };
@@ -424,7 +428,8 @@ describe("a GroveIndex server over loopback HTTP", () => {
 
     const first = await syncSource(remote, await project());
     assert.equal(first.written, COUNT);
-    assert.ok(requests.some((r) => r.op === "sync" && contentViews(r).some((v) => v.image)));
+    assert.ok(requests.some((r) => r.op === "part"));
+    assert.ok(requests.some((r) => r.op === "sync" && contentViews(r).some((v) => v.part)));
     assert.ok(serverEmbedder.images > 0);
 
     const views = { current: { front: "turntable front", side: "turntable side" } };
@@ -446,8 +451,10 @@ describe("a GroveIndex server over loopback HTTP", () => {
     assert.deepEqual(sent.map((v) => v.view).sort(), ["back", "front", "side"]);
     for (const v of sent) {
       assert.equal(v.sha256, sha256Hex(Buffer.from(`turntable ${v.view}`)));
-      assert.equal("image" in v, v.view === "back");
+      assert.equal("image" in v, false);
+      assert.equal("part" in v, v.view === "back");
     }
+    assert.equal(requests.filter((r) => r.op === "part").length, 1);
     const asked = requests.filter((r) => r.op === "held-views");
     assert.equal(asked.length, 1);
     assert.deepEqual([...(asked[0]?.body.views ?? [])].sort(), sent.map((v) => v.sha256).sort());
@@ -463,7 +470,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
       );
     }
     assert.equal(
-      requests.some((r) => r.op === "held-views"),
+      requests.some((r) => r.op === "held-views" || r.op === "part"),
       false,
     );
     assert.equal(serverEmbedder.images + serverEmbedder.texts, 0);

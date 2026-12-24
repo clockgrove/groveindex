@@ -60,7 +60,7 @@ A client holds no vendor key. The server embeds audio and its hosted spaces from
 
 ## The GroveIndex client
 
-`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It has the same methods, results and errors as a local index. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
+`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It has the same methods, results and errors as a local index. Like a local index it `readsViews`: a `sync` takes a view's `read`, and sends media to a server that keeps its index in a folder [in parts](server.md#media-in-parts), one part at a time. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
 
 ```ts
 import { GroveIndexClient } from "@clockgrove/groveindex/client";

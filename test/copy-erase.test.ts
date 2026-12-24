@@ -5,12 +5,14 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   CreateMultipartUploadCommand,
   GetObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
+import { connect } from "@lancedb/lancedb";
 import { adopt, type Current, follow, restore } from "../src/bucket-copy.ts";
 import { normalize } from "../src/embedder.ts";
 import { adoptCopy, copyBucket, Follower } from "../src/folder-copy.ts";
@@ -20,9 +22,14 @@ import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { FolderSaves } from "../src/step.ts";
+import { syncSource } from "../src/sync-source.ts";
+import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { startServer } from "../src/index.ts";
+import { bearer, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { picture, pictures } from "./helpers/pictures.ts";
 import { until } from "./helpers/until.ts";
 
 const WORD = "zebrafishpassphrase";
@@ -71,7 +78,7 @@ async function place(t: TestContext) {
   t.after(() => bucket.close());
   const dir = await tempDir("copy-erase");
   t.after(() => cleanup(dir));
-  const open = async (at = dir, to = copy) => {
+  const open = async (at = dir, to: typeof copy & { savedInCopy?: true } = copy) => {
     const index = (await openIndex({
       backend: "local",
       dir: at,
@@ -366,6 +373,129 @@ test("an erasure leaves in a waiting job's queue file only what still waits", {
   assert.equal(await owner("removed"), undefined);
 });
 
+test("an erasure takes a removed document's media out of a waiting job, and the rest stays", {
+  timeout,
+}, async (t) => {
+  const { dir, copy, objects, restored } = await place(t);
+  const store = { dir, copy };
+  const holding = async (at = dir) =>
+    [...(await filesOf(at)), ...(await objects())]
+      .filter(({ bytes }) => bytes.includes(WORD))
+      .map(({ name }) => name);
+  // Media reaches a job in parts, over HTTP.
+  const server = await startServer({ store, embedder: "scripted", keys });
+  t.after(() => server.close());
+  const client = new GroveIndexClient({ url: server.url, key: bearer });
+  const queued = await syncSource(
+    client,
+    pictures({ removed: [picture(WORD, 3000)], waits: [picture("copper kettle", 3000)] }),
+    { wait: false },
+  );
+  assert.ok("jobs" in queued);
+  const job = queued.jobs.at(-1)!;
+  const paused = await client.controlJob(job, "pause");
+  assert.deepEqual([paused.outcome, paused.committed], ["paused", 0]);
+  // The source lists it no more.
+  const listed = await syncSource(client, pictures({ waits: [picture("copper kettle", 3000)] }), {
+    wait: false,
+  });
+  assert.ok("jobs" in listed);
+  assert.equal((await waitForJob(client, listed.jobs.at(-1)!)).outcome, "committed");
+  await server.close();
+
+  const open = async () => {
+    const index = (await openIndex({
+      backend: "local",
+      dir,
+      store,
+      embedder: new ScriptedEmbedder(),
+      fields: {},
+    })) as LocalIndex;
+    t.after(() => index.close());
+    const { store: opened } = index as unknown as { store: LanceStore };
+    return { index, published: () => opened.copy!.reach(true) };
+  };
+  const first = await open();
+  assert.ok(await first.published());
+  for (let looks = 0; !(await first.index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes while the job waits");
+  assert.ok(await first.published());
+  assert.deepEqual(await holding(), []);
+  assert.deepEqual(await holding(await restored()), []);
+  // The job goes on in a program started since, and the other document has its media.
+  first.index.close();
+  const { index } = await open();
+  await index.controlJob(job, "resume");
+  const done = await (await index.jobs()).wait(job);
+  assert.deepEqual([done.committed, done.failed], [1, 0]);
+  assert.deepEqual(
+    (await index.find({ words: "copper kettle", limit: 1 })).hits.map(({ id }) => id),
+    ["waits"],
+  );
+  assert.equal(await index.get({ id: "removed" }), null);
+});
+
+test("a server that saves in its copy has a clean folder when a removal is complete", {
+  timeout,
+}, async (t) => {
+  const { dir, copy, open } = await place(t);
+  const { index, store } = await open(dir, { ...copy, savedInCopy: true });
+  t.after(() => index.close());
+  const holding = async () =>
+    (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
+  await index.put([
+    ...ordinary,
+    { id: "removed", markdown: WORD },
+    { id: "patched", markdown: "about bridges", fields: { owner: WORD } },
+  ]);
+  await index.remove("removed");
+  await index.patch("patched", { owner: "someone" });
+  const { pins, layout } = store as unknown as {
+    pins: Map<string, number>;
+    layout: { rowsName: string };
+  };
+  const shown = () => (store as unknown as { pins: typeof pins }).pins.get(layout.rowsName)!;
+  /** A search that goes on until it is let go, and then reads the version it began with. */
+  const search = () => {
+    const held = Promise.withResolvers<void>();
+    const began = Promise.withResolvers<void>();
+    const found = store.published(async () => {
+      const table = await (await connect(dir)).openTable(layout.rowsName);
+      await table.checkout(shown());
+      began.resolve();
+      await held.promise;
+      return (await table.query().where("_row = 'part'").toArray()).length;
+    });
+    found.catch(() => {});
+    return { began: began.promise, found, letGo: held.resolve };
+  };
+  const first = search();
+  await first.began;
+  const before = shown();
+  let over = false;
+  const erasing = index.finishRemoval({ now: true }).finally(() => {
+    over = true;
+  });
+  await until(async () => (await store.removals()).every((r) => r.rewrittenAt > 0));
+  await until(async () => shown() > before);
+  // Searches have moved on. Another one begins, on a version whose file of deleted rows the next
+  // save replaces.
+  await index.put({ ...ordinary[0]!, markdown: "about other bridges" });
+  const second = search();
+  await second.began;
+  await index.put({ ...ordinary[1]!, markdown: "about more bridges" });
+  assert.equal(over, false);
+  first.letGo();
+  // Two parts for each document.
+  assert.equal(await first.found, 62);
+  await Promise.race([erasing, sleep(1500)]);
+  second.letGo();
+  assert.equal(await second.found, 62);
+  assert.deepEqual(await erasing, { complete: true });
+  assert.deepEqual(await holding(), []);
+  assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 31);
+});
+
 test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {
   timeout,
 }, async (t) => {
@@ -498,6 +628,129 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
     (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name),
     [],
   );
+});
+
+test("a takeover writes nothing again when no removal is open, and erases a removal that reached the tables after the ledger was cut", {
+  timeout,
+}, async (t) => {
+  const { s3, bucket, copy, open, reader, objects, current } = await place(t);
+  const tables = async () =>
+    (await objects())
+      .map(({ name }) => name)
+      .filter((name) => /\.lance\/(data|_indices)\//.test(name));
+  const holding = async () =>
+    (await objects()).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
+  const adopted = async () => {
+    const dir = await tempDir("copy-erase");
+    t.after(() => cleanup(dir));
+    await adoptCopy(dir, copy);
+    return dir;
+  };
+  const found = async (index: LocalIndex) =>
+    (await index.find({ words: "bridges" })).hits.map(({ id }) => id).sort();
+  const first = await open();
+  await first.index.put([
+    ...ordinary.slice(0, 3),
+    { id: "gone", markdown: `${WORD} gone, about bridges` },
+  ]);
+  await first.index.close();
+  assert.equal((await current()).ahead, false);
+  // What the writer before left: an object that `current` does not name, as after a kill between
+  // an upload and its swap, and in a folder a queue file that its ledger does not name.
+  const stray = { ...bucket.target(""), Key: "copy/queue/stray" };
+  await bucket.client.send(new PutObjectCommand({ ...stray, Body: WORD }));
+  const again = await tempDir("copy-restored");
+  t.after(() => cleanup(again));
+  await mkdir(join(again, "queue"), { recursive: true });
+  await writeFile(join(again, "queue", "stray"), WORD);
+  await restore(bucket, again, { format });
+  assert.deepEqual(await readdir(join(again, "queue")), []);
+
+  // Nothing is left to erase: the folder that takes over writes no table file again.
+  const before = await tables();
+  const quiet = await open(await adopted());
+  // Its first publish has nothing to send, and deletes what the record does not name.
+  assert.ok(await quiet.store.copy!.reach());
+  assert.equal(
+    (await objects()).some(({ name }) => name === stray.Key),
+    false,
+  );
+  assert.equal((await quiet.index.finishRemoval()).complete, true);
+  await quiet.published();
+  assert.deepEqual(await tables(), before);
+
+  // A removal's rows go after a publish has cut the ledger and before it reads the tables, and
+  // the disk is lost before the next publish: the copy holds the rows' files and no record.
+  const publisher = (
+    quiet.store.copy as unknown as { copy: { options: { afterCut?: () => Promise<void> } } }
+  ).copy;
+  // A search of the index shows what the copy holds; this one shows the folder.
+  const folder = await reader(quiet.store.dir);
+  t.after(() => folder.close());
+  let removing: Promise<unknown> | undefined;
+  publisher.options.afterCut = async () => {
+    publisher.options.afterCut = undefined;
+    removing = quiet.index.remove(["gone"]).catch(() => {});
+    await until(async () => !(await found(folder)).includes("gone"));
+  };
+  const held = Promise.withResolvers<void>();
+  let swapped = false;
+  s3.onPut(async (path) => {
+    if (path.endsWith("/current")) swapped = true;
+    else if (swapped) await held.promise;
+  });
+  const saving = quiet.store.copy!.reach().catch(() => {});
+  await until(async () => (await current()).ahead === true);
+  assert.ok((await holding()).length > 0);
+  const dir = await adopted();
+  s3.onPut(undefined);
+  held.resolve();
+  await Promise.all([saving, removing]);
+  await Promise.resolve(quiet.index.close()).catch(() => {});
+  const next = await open(dir);
+  t.after(() => next.index.close());
+
+  assert.deepEqual(await found(next.index), ["note-0", "note-1", "note-2"]);
+  for (let looks = 0; !(await next.index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes");
+  assert.deepEqual(await holding(), []);
+  assert.deepEqual(
+    (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name),
+    [],
+  );
+  assert.equal((await current()).ahead, false);
+});
+
+test("a value that a patch took out is erased by the folder that takes the copy over", {
+  timeout,
+}, async (t) => {
+  const { copy, open, objects, current } = await place(t);
+  const first = await open();
+  await first.index.put([
+    ...ordinary,
+    { id: "kept", markdown: "about bridges", fields: { owner: WORD } },
+  ]);
+  await first.index.patch("kept", { owner: "someone" });
+  await first.index.close();
+  // The copy's ledger records it, so the folder that takes over erases this and nothing else.
+  assert.equal((await current()).ahead, false);
+  const dir = await tempDir("copy-erase");
+  t.after(() => cleanup(dir));
+  await adoptCopy(dir, copy);
+  const { index, published } = await open(dir);
+  t.after(() => index.close());
+  const holding = async () => {
+    assert.ok(await published());
+    const all = [...(await filesOf(dir)), ...(await objects())];
+    return all.filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
+  };
+  assert.ok((await holding()).length > 0, "it waits");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 24 * 60 * 60_000 });
+  for (let i = 0; i < 3; i++) {
+    await index.finishRemoval();
+    t.mock.timers.tick(121_000);
+  }
+  assert.deepEqual(await holding(), []);
 });
 
 test("a follower goes on after the writer's reset, and answers from the new index", {

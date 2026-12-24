@@ -55,6 +55,33 @@ test("content in two collections is embedded for each, and a rebuild of one leav
   assert.equal(await cached(cacheKey("first", embedder), text), 1);
 });
 
+test("a reset that is killed has recorded what the cached vectors and vendor jobs leave behind", async (t) => {
+  const { store, second } = await two(t);
+  await second.put({ id: "b", markdown: text });
+  const killed = new Error("killed");
+  const inside = store as unknown as {
+    clearBuild(): Promise<void>;
+    ledger(): Promise<{ clearVendorJobs(): void }>;
+  };
+  const cleared = t.mock.method(inside, "clearBuild", async () => {
+    throw killed;
+  });
+  await assert.rejects(store.resetTree("second", { keepVectors: false }), killed);
+  const [collection] = await store.removals();
+  assert.deepEqual([collection?.unused, collection?.unusedIn], [true, ["second"]]);
+  cleared.mock.restore();
+  await second.finishRemoval({ now: true });
+  assert.deepEqual(await store.removals(), []);
+
+  await second.put({ id: "b", markdown: text });
+  t.mock.method(await inside.ledger(), "clearVendorJobs", () => {
+    throw killed;
+  });
+  await assert.rejects(store.reset({ keepVectors: false }), killed);
+  const [whole] = await store.removals();
+  assert.deepEqual([whole?.unused, whole?.unusedIn], [true, undefined]);
+});
+
 test("a view that does not match its sha256 is refused", async (t) => {
   const { first } = await two(t);
   const views = [{ kind: "text" as const, view: "main", sha256: sha256Hex("else"), text }];
