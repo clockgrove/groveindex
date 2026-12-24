@@ -13,7 +13,7 @@ export interface DriverEnv {
   /** The server's Worker. */
   API: { fetch: typeof fetch };
   /** The two Durable Objects that run its container, with what server.js adds to them. */
-  SERVER: {
+  GROVEINDEX_SERVER: {
     getByName(
       name: string,
       options: { locationHint: string },
@@ -24,7 +24,7 @@ export interface DriverEnv {
     };
   };
   /** The one that decides which of them serves. */
-  ROUTER: {
+  GROVEINDEX_ROUTER: {
     getByName(
       name: string,
       options: { locationHint: string },
@@ -168,8 +168,8 @@ async function add(env: DriverEnv, id: string) {
 
 /** The first to name an object places it, so this asks as the template does. */
 const near = (env: DriverEnv) => ({ locationHint: env.SERVER_LOCATION });
-const routerOf = (env: DriverEnv) => env.ROUTER.getByName("router", near(env));
-const slotOf = (env: DriverEnv, slot: string) => env.SERVER.getByName(slot, near(env));
+const routerOf = (env: DriverEnv) => env.GROVEINDEX_ROUTER.getByName("router", near(env));
+const slotOf = (env: DriverEnv, slot: string) => env.GROVEINDEX_SERVER.getByName(slot, near(env));
 /** The one that serves. */
 const serverOf = async (env: DriverEnv) => slotOf(env, await routerOf(env).serving());
 

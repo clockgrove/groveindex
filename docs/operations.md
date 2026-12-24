@@ -61,7 +61,7 @@ The index folder must be on a disk attached to the machine, not a network drive:
 An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
 1. **Stop the server** and wait until it has exited. In the Docker recipe, finish an interrupted [update](deploy.md#update-without-a-gap) first, or a second server can still write. A copy made while it writes can hold files from different moments, and may not open.
-2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. Include `_groveindex/`, `ingest/`, `queue/`, the `ledger.db` files and folders that start with a dot.
+2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. For R2, [set the AWS CLI up](deploy.md#back-up) first. Include `_groveindex/`, `ingest/`, `queue/`, the `ledger.db` files and folders that start with a dot.
 3. **Start the server.**
 
 To restore:
