@@ -737,9 +737,9 @@ export function build(io: Io): Command {
       throw invalid(`Use valid JSON for ${flag}.`);
     }
   };
-  type Restrictions = { collections?: string; baseFilter?: string; fieldTypes?: string };
+  type Restrictions = { collections?: string[]; baseFilter?: string; fieldTypes?: string };
   const restrictions = (o: Restrictions) => ({
-    collections: o.collections?.split(","),
+    collections: o.collections,
     baseFilter: parseJsonOption("--base-filter", o.baseFilter),
     fieldTypes: parseJsonOption("--field-types", o.fieldTypes),
   });
@@ -748,7 +748,11 @@ export function build(io: Io): Command {
       .description(description)
       .command("new")
       .exitOverride()
-      .option("--collections <names>", "comma-separated collection names")
+      .option(
+        "--collections <name>",
+        "a collection it opens (repeatable; default every one)",
+        collect,
+      )
       .option("--base-filter <json>", "array of structured filter terms")
       .option("--field-types <json>", "access field types");
 
@@ -777,12 +781,12 @@ export function build(io: Io): Command {
 
   newKey("signing-keys", "manage signing keys")
     .description("print a signing key and its public server entry as JSON")
-    .requiredOption("--max-token-lifetime-seconds <seconds>", "maximum signed token lifetime")
+    .requiredOption("--max-token-lifetime <seconds>", "the longest a token signed with it may last")
     .option("--expires-at <seconds>", "signing key expiry in Unix seconds")
-    .action((o: Restrictions & { maxTokenLifetimeSeconds: string; expiresAt?: string }) => {
+    .action((o: Restrictions & { maxTokenLifetime: string; expiresAt?: string }) => {
       const generated = createSigningKeyPair({
         ...restrictions(o),
-        maxTokenLifetimeS: parseCount("--max-token-lifetime-seconds", o.maxTokenLifetimeSeconds),
+        maxTokenLifetimeS: parseCount("--max-token-lifetime", o.maxTokenLifetime),
         expiresAt: o.expiresAt === undefined ? undefined : parseCount("--expires-at", o.expiresAt),
       });
       io.stdout(`${JSON.stringify(generated)}\n`);
@@ -793,7 +797,11 @@ export function build(io: Io): Command {
     .requiredOption("--private-key <file>", "Ed25519 private key PEM")
     .requiredOption("--key-id <id>", "the keyId of the signing key's entry")
     .requiredOption("--expires-at <seconds>", "token expiry in Unix seconds")
-    .option("--collections <names>", "comma-separated collection names")
+    .option(
+      "--collections <name>",
+      "a collection it opens (repeatable; default the signing key's)",
+      collect,
+    )
     .option("--filter <json>", "array of structured filter terms")
     .option("--sub <id>", "opaque user id")
     .option("--jti <id>", "token id")
@@ -802,7 +810,7 @@ export function build(io: Io): Command {
         privateKey: string;
         keyId: string;
         expiresAt: string;
-        collections?: string;
+        collections?: string[];
         filter?: string;
         sub?: string;
         jti?: string;
@@ -814,7 +822,7 @@ export function build(io: Io): Command {
           privateKey: key,
           keyId: o.keyId,
           expiresAt: parseCount("--expires-at", o.expiresAt),
-          collections: o.collections?.split(","),
+          collections: o.collections,
           filter: parseJsonOption("--filter", o.filter),
           sub: o.sub,
           jti: o.jti,
@@ -1353,12 +1361,12 @@ export function build(io: Io): Command {
         if (o.media !== "image" && o.media !== "audio" && o.media !== "video") {
           throw invalid(`--media is ${o.media}.`, "Use image, audio or video.");
         }
-        const example =
+        const like =
           o.like === undefined ? undefined : await exampleFromFile(o.like, folderOptions(g));
         const query: PublicQuery = {
           words: words.join(" "),
           media: o.media,
-          ...(example !== undefined && { example: example as PublicQuery["example"] }),
+          ...(like !== undefined && { like: like as PublicQuery["like"] }),
           ...(o.provider !== undefined && { providers: o.provider }),
           ...(o.licence !== undefined && { licences: o.licence as PublicLicence[] }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
@@ -1407,11 +1415,12 @@ export function build(io: Io): Command {
         throw invalid("save-public copies into this machine's folder.", "Drop --server.");
       }
       const hit = await hitFromFile(file);
-      const { saved, indexed } = await publicSurface(g).save(hit);
+      const saved = await publicSurface(g).save(hit);
+      const { indexed } = saved;
       const { licence, attribution } = saved.fields;
       print(
         g,
-        { saved, indexed },
+        saved,
         `saved ${saved.id}\nlicence: ${licence}\n${attribution}\nindexed: ${indexed.written} written, ${indexed.removed} removed`,
       );
     });
@@ -1680,16 +1689,7 @@ export function build(io: Io): Command {
         },
         ...(surface !== undefined && {
           public: surface.search,
-          savePublic: async (hit: PublicHit) => {
-            const { saved, indexed } = await surface.save(hit);
-            return {
-              id: saved.id,
-              path: saved.path,
-              fields: saved.fields,
-              calls: saved.calls,
-              indexed,
-            };
-          },
+          savePublic: surface.save,
         }),
       });
       await new Promise<void>((resolve) => process.stdin.once("close", resolve));

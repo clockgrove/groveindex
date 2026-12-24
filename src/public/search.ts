@@ -30,7 +30,7 @@ export interface PublicQuery {
   /** default "image" */
   media?: PublicMedia;
   /** Re-ranks the candidates the words found; never adds any. Base64 image (image, video) or audio (audio), or a vector of the space the kind ranks in. */
-  example?: { image: string } | { audio: string } | { vector: number[] };
+  like?: { image: string } | { audio: string } | { vector: number[] };
   /** Provider ids to call; default every provider that is neither paid nor keyed. A paid or keyed one is called only when named here. */
   providers?: string[];
   /** default 10 */
@@ -38,7 +38,7 @@ export interface PublicQuery {
   licences?: PublicLicence[];
   /** Validate and report what would be requested, without any request or embedding. */
   dryRun?: boolean;
-  /** With a paid (hosted) embedder: send the words, every thumbnail and the example image to it. Without it such an embedder is refused before any request. */
+  /** With a paid (hosted) embedder: send the words, every thumbnail and the `like` image to it. Without it such an embedder is refused before any request. */
   embedQuery?: boolean;
 }
 
@@ -120,7 +120,7 @@ export async function searchPublic(
   if (!(PUBLIC_MEDIA as readonly string[]).includes(media)) {
     invalid(`unknown media "${media}"`, `Use one of: ${PUBLIC_MEDIA.join(", ")}.`, { media });
   }
-  const example = query.example;
+  const example = query.like;
   if (example && "audio" in example && media !== "audio") {
     invalid("an audio example needs media audio", "Pass an image example for image and video.", {
       media,

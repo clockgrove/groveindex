@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -218,7 +218,7 @@ describe("put and remove over the MCP stdio server", () => {
 describe("put and remove through an MCP server over a remote index", () => {
   let dir: string;
   let local: LocalIndex;
-  let server: GroveIndexServer;
+  let server: RunningServer;
   before(async () => {
     dir = await tempDir("push-mcp-remote");
     local = await LocalIndex.open({
@@ -247,7 +247,7 @@ describe("put and remove through an MCP server over a remote index", () => {
 describe("the HTTP MCP endpoint", () => {
   let dir: string;
   let local: LocalIndex;
-  let server: GroveIndexServer;
+  let server: RunningServer;
   before(async () => {
     dir = await tempDir("push-mcp-http");
     local = await LocalIndex.open({
@@ -295,9 +295,11 @@ describe("the HTTP MCP endpoint", () => {
       assert.equal(mixed.data.error.code, "invalid_input");
       const update = await call(client, "patch", { filter, fields: { folder: "private" } });
       assert.deepEqual(update.data, { patched: 1, queued: 0 });
-      const removed = await call(client, "remove", {
-        filter: [{ field: "folder", op: "=", value: "private" }],
-      });
+      const none = await call(client, "remove", { where: [] });
+      assert.equal(none.data.error.code, "invalid_input");
+      const both = await call(client, "remove", { where: ["folder=private"], filter });
+      assert.equal(both.data.removed, 0);
+      const removed = await call(client, "remove", { where: ["folder=private"] });
       assert.equal(removed.data.removed, 1);
     } finally {
       await client.close();
@@ -308,8 +310,8 @@ describe("the HTTP MCP endpoint", () => {
 describe("the HTTP MCP endpoint reads files only under its allowed roots", () => {
   let dir: string;
   let local: LocalIndex;
-  let server: GroveIndexServer;
-  let bare: GroveIndexServer;
+  let server: RunningServer;
+  let bare: RunningServer;
   let rootDir: string;
   let outside: string;
   before(async () => {

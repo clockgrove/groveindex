@@ -25,7 +25,7 @@ async function run(...args: string[]) {
 
 test("generated CLI entries configure remote get and paged list", async (t) => {
   const key = await run("keys", "new", "--scope", "write", "--label", "indexer");
-  const signing = await run("signing-keys", "new", "--max-token-lifetime-seconds", "300");
+  const signing = await run("signing-keys", "new", "--max-token-lifetime", "300");
   assert.equal(key.entry.label, "indexer");
   assert.equal(signing.secret.startsWith("-----BEGIN PRIVATE KEY-----"), true);
   const dir = await tempDir("access-cli");
@@ -67,10 +67,12 @@ test("offline CLI signs structured read claims with the generated Ed25519 key", 
   const { entry, secret } = await run(
     "signing-keys",
     "new",
-    "--max-token-lifetime-seconds",
+    "--max-token-lifetime",
     "300",
     "--collections",
-    "one,two",
+    "one",
+    "--collections",
+    "two",
     "--base-filter",
     JSON.stringify(baseFilter),
     "--expires-at",

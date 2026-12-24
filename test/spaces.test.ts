@@ -11,7 +11,7 @@ import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { openClient } from "./helpers/client.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import type { Store } from "../src/store.ts";
 import { spokenWav } from "./helpers/wav.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -37,7 +37,7 @@ for (const backend of ["local", "json", "server"] as const) {
   describe(`two vector spaces and timed views over the ${backend} backend`, () => {
     const dirs: string[] = [];
     const locals: LocalIndex[] = [];
-    const servers: GroveIndexServer[] = [];
+    const servers: RunningServer[] = [];
 
     after(async () => {
       for (const s of servers) await s.close();
@@ -373,7 +373,7 @@ for (const backend of ["local", "json", "server"] as const) {
       it("takes vectors from a caller that embeds both spaces, and the server embeds nothing", async () => {
         const { local, server, reset, work } = await open("caller");
         const remote = await openClient({
-          url: (server as GroveIndexServer).url,
+          url: (server as RunningServer).url,
           keyVariable: KEY_VARIABLE,
           collection: "caller",
           embedder: new ScriptedEmbedder(768),
@@ -405,7 +405,7 @@ for (const backend of ["local", "json", "server"] as const) {
       it("refuses a caller whose spaces differ from the server's", async () => {
         const { server } = await open("mismatch");
         const remote = await openClient({
-          url: (server as GroveIndexServer).url,
+          url: (server as RunningServer).url,
           keyVariable: KEY_VARIABLE,
           collection: "mismatch",
           embedder: new ScriptedEmbedder(768),
