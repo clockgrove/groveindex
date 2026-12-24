@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { unstable_readConfig } from "wrangler";
 import { bucketArea } from "./bucket.ts";
 import { sizeProblem } from "./size.ts";
+import { values } from "./src/plan.ts";
 
 const wrangler = (args: string[], quiet: boolean) =>
   spawnSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args], {
@@ -52,7 +53,13 @@ const area = await bucketArea(bucket, wanted, ask, located).catch((error: Error)
 console.log(`The bucket "${bucket}" is in ${area}, so the server is asked for there.`);
 if (wanted && wanted !== area) console.log(`SERVER_LOCATION names ${wanted}. It is not followed.`);
 const { status } = wrangler(
-  ["deploy", "--var", `SERVER_LOCATION:${area}`, ...process.argv.slice(2)],
+  [
+    "deploy",
+    ...["--var", `SERVER_LOCATION:${area}`],
+    // The settings a Durable Object may keep. It counts every other value as a secret.
+    ...["--var", `OPEN_SETTINGS:${JSON.stringify(Object.fromEntries(values(vars)))}`],
+    ...process.argv.slice(2),
+  ],
   false,
 );
 process.exitCode = status ?? 1;

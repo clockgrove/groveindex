@@ -1,0 +1,396 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { registerHooks } from "node:module";
+import { test, type TestContext } from "node:test";
+import { createKey } from "../src/keys.ts";
+
+registerHooks({
+  resolve: (specifier, context, next) =>
+    specifier === "cloudflare:workers"
+      ? {
+          url: "data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }",
+          shortCircuit: true,
+        }
+      : next(specifier, context),
+});
+
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+const key = createKey({ scope: "read", label: "" });
+
+/** The template's Worker and Durable Objects as they are, on a Cloudflare of its own with its own clock. */
+async function cloudflare(t: TestContext) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000_000 });
+  for (const method of ["log", "error"] as const) t.mock.method(console, method, () => {});
+  t.mock.method(crypto.subtle, "digest", async (_: string, bytes: Uint8Array) => {
+    const { buffer, byteOffset, length } = createHash("sha256").update(bytes).digest();
+    return buffer.slice(byteOffset, byteOffset + length);
+  });
+  const begin = () => import(`../deploy/cloudflare/src/index.ts?${Math.random()}`);
+  const { default: worker, GroveIndexServer, Router } = await begin();
+  const objects = new Map<string, ReturnType<typeof object>>();
+  const cf = {
+    env: {
+      GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys: [key.entry] }),
+      GROVEINDEX_A: "1",
+      SERVER_SIZE: "standard-2",
+      SERVER_LOCATION: "wnam",
+      // A secret of the same name has replaced the empty one.
+      OPEN_SETTINGS: JSON.stringify({ GROVEINDEX_A: "1", GROVEINDEX_SECRET: "" }),
+      GROVEINDEX_SECRET: "old",
+      DEPLOY: { id: "1" },
+    } as Record<string, unknown>,
+    image: "one",
+    /** Images whose server never gets ready. */
+    bad: new Set<string>(),
+    /** The image whose server does not answer, and the method no slot can be reached for. */
+    dead: "",
+    unreachable: "",
+    /** How often the router did something that others can see, and before which of them it is lost. */
+    acts: 0,
+    lostAt: Number.POSITIVE_INFINITY,
+    object: (name: string) => objects.get(name)!,
+    running: () => [...objects.values()].flatMap((o) => (o.container.on ? [o.container.on] : [])),
+    /** A deploy begins every object anew. */
+    deploy(change: { image?: string; env?: Record<string, unknown> }) {
+      cf.image = change.image ?? cf.image;
+      cf.env = { ...cf.env, ...change.env, DEPLOY: { id: String(Math.random()) } };
+      for (const o of objects.values()) o.lose();
+    },
+    /** Asks through the same Worker each time, or through one that has just begun. */
+    async ask(
+      anew = false,
+    ): Promise<{ status: number; image?: string; server?: { failedUpdate?: string } }> {
+      const request = new Request("https://index.example/v1/indexes/default/status", {
+        method: "POST",
+        headers: { authorization: `Bearer ${key.secret}`, "content-length": "2" },
+        body: "{}",
+      });
+      const { fetch } = anew ? (await begin()).default : worker;
+      const response = await fetch(request, bindings());
+      return { status: response.status, ...((await response.json()) as object) };
+    },
+    async pass(ms: number, each?: () => Promise<void>) {
+      for (const until = Date.now() + ms; Date.now() < until; ) {
+        t.mock.timers.tick(SECOND);
+        for (const o of [...objects.values()]) o.due();
+        if (Date.now() % MINUTE === 0) void worker.scheduled({}, bindings()).catch(() => {});
+        for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+        await each?.();
+      }
+    },
+  };
+  const bindings = () => ({
+    ...cf.env,
+    SERVER: namespace(GroveIndexServer),
+    ROUTER: namespace(Router),
+  });
+  const namespace = (Class: new (ctx: unknown, env: unknown) => object) => ({
+    idFromName: (name: string) => ({ equals: (id: { name: string }) => id.name === name }),
+    getByName(name: string) {
+      const o = objects.get(name) ?? object(name, Class);
+      objects.set(name, o);
+      return new Proxy(
+        {},
+        {
+          get:
+            (_, method) =>
+            (...args: unknown[]) =>
+              o.call(String(method), args),
+        },
+      );
+    },
+  });
+  function object(name: string, Class: new (ctx: unknown, env: unknown) => object) {
+    let made: Record<string, (...args: unknown[]) => unknown> | undefined;
+    let alarm: number | null = null;
+    const kept = new Map<string, unknown>();
+    const container = fake(cf);
+    const act = () => {
+      if (name !== "router" || cf.acts++ !== cf.lostAt) return;
+      made = undefined;
+      throw new Error("The Durable Object was lost.");
+    };
+    const o = {
+      container,
+      kept,
+      get alarm() {
+        return alarm;
+      },
+      lose() {
+        made = undefined;
+      },
+      due() {
+        if (alarm === null || alarm > Date.now()) return;
+        alarm = null;
+        // Cloudflare runs an alarm that failed again.
+        void o.call("alarm", []).catch(() => {
+          alarm ??= Date.now() + 2 * SECOND;
+        });
+      },
+      async call(method: string, args: unknown[]) {
+        if (method === cf.unreachable) throw new Error("Network connection lost.");
+        made ??= new Class(
+          {
+            blockConcurrencyWhile: (work: () => Promise<void>) => void work(),
+            id: { name },
+            ...(name !== "router" && { container }),
+            storage: {
+              getAlarm: async () => alarm,
+              setAlarm: async (at: number) => {
+                act();
+                alarm = at;
+              },
+              deleteAlarm: async () => {
+                act();
+                alarm = null;
+              },
+              kv: {
+                get: (key: string) => structuredClone(kept.get(key)),
+                put: (key: string, value: unknown) => {
+                  act();
+                  kept.set(key, structuredClone(value));
+                },
+                delete: (key: string) => kept.delete(key),
+              },
+            },
+          },
+          { ...bindings(), SERVER: seen(act) },
+        ) as unknown as typeof made;
+        return made![method]!(...args);
+      },
+    };
+    return o;
+  }
+  /** The slots as an object sees them: each call of the router's counts as something it did. */
+  const seen = (act: () => void) => ({
+    ...namespace(GroveIndexServer),
+    getByName: (name: string) => {
+      const stub = namespace(GroveIndexServer).getByName(name) as Record<
+        string,
+        (...a: unknown[]) => Promise<unknown>
+      >;
+      return new Proxy(
+        {},
+        {
+          get:
+            (_, method) =>
+            async (...args: unknown[]) => {
+              act();
+              return stub[String(method)]!(...args);
+            },
+        },
+      );
+    },
+  });
+  return cf;
+}
+
+interface On {
+  image: string;
+  env: Record<string, string>;
+  since: number;
+  version: string;
+}
+
+/** A Container whose server answers after 3 s, and is ready after 20 s. */
+function fake(cf: { image: string; bad: Set<string>; dead: string }) {
+  let end = (_: Error) => {};
+  let ended = Promise.resolve();
+  const container = {
+    on: undefined as On | undefined,
+    get running() {
+      return container.on !== undefined;
+    },
+    get images() {
+      return { server: cf.image };
+    },
+    start(options: { image: string; env: Record<string, string>; labels: { version: string } }) {
+      assert.equal(container.on, undefined, "two servers in one Container");
+      container.on = { ...options, version: options.labels.version, since: Date.now() };
+      const { promise, reject } = Promise.withResolvers<void>();
+      promise.catch(() => {});
+      [end, ended] = [reject, promise];
+    },
+    monitor: () => ended,
+    inspect: async () =>
+      container.on && { image: container.on.image, labels: { version: container.on.version } },
+    setInactivityTimeout: async () => {},
+    signal: () => container.stop(),
+    destroy: async () => container.stop(),
+    stop() {
+      container.on = undefined;
+      end(new Error("exit code 137"));
+    },
+    getTcpPort: () => ({
+      async fetch(url: string) {
+        const { on } = container;
+        const age = on ? Date.now() - on.since : 0;
+        if (!on || age < 3 * SECOND || on.image === cf.dead)
+          throw new Error("The container is not listening");
+        if (url.endsWith("/readyz"))
+          return new Response(null, {
+            status: age < 20 * SECOND || cf.bad.has(on.image) ? 503 : 200,
+          });
+        return Response.json({ image: on.image });
+      },
+    }),
+  };
+  return container;
+}
+
+test("a deploy starts the server without a request, and costs one Container", async (t) => {
+  const cf = await cloudflare(t);
+  // The first cron trigger makes the objects.
+  await cf.pass(3 * MINUTE);
+  assert.equal(cf.running().length, 1);
+  assert.equal((await cf.ask()).image, "one");
+  assert.equal(cf.object("b"), undefined, "nothing wakes the other slot");
+  assert.equal(cf.object("router").alarm, null);
+});
+
+test("an update moves the requests once the new server is ready, wherever the router is lost", async (t) => {
+  let steps = Number.POSITIVE_INFINITY;
+  for (let lostAt = -1; lostAt < steps; lostAt++) {
+    await t.test(`lost before step ${lostAt}`, async (t) => {
+      const cf = await cloudflare(t);
+      await cf.pass(3 * MINUTE);
+      cf.deploy({ image: "two" });
+      cf.acts = 0;
+      if (lostAt >= 0) cf.lostAt = lostAt;
+      const images: (string | undefined)[] = [];
+      await cf.pass(5 * MINUTE, async () => {
+        const { status, image } = await cf.ask();
+        assert.equal(status, 200);
+        if (images.at(-1) !== image) images.push(image);
+        const { serving } = cf.object("router").kept.get("route") as { serving: string };
+        assert.ok(cf.object(serving).container.on, "the slot that serves has a server");
+      });
+      if (lostAt < 0) steps = cf.acts;
+      assert.deepEqual(images, ["one", "two"]);
+      assert.deepEqual(
+        cf.running().map(({ image }) => image),
+        ["two"],
+      );
+      assert.equal(cf.object("a").alarm, null, "nothing wakes the old slot");
+      assert.equal(cf.object("a").kept.size, 0, [...cf.object("a").kept.keys()].join());
+      // And back again.
+      cf.deploy({ image: "one" });
+      await cf.pass(3 * MINUTE);
+      assert.deepEqual(
+        cf.running().map(({ image }) => image),
+        ["one"],
+      );
+    });
+  }
+});
+
+test("a Worker that has just begun finds the slot that serves, whichever it is", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  let serving = "one";
+  for (const next of ["two", "three", "four"]) {
+    cf.bad.add(next);
+    cf.deploy({ image: next });
+    await cf.pass(MINUTE, async () => {
+      const { status, image } = await cf.ask(true);
+      assert.deepEqual([status, image], [200, serving]);
+    });
+    cf.bad.clear();
+    await cf.pass(MINUTE);
+    assert.equal((await cf.ask(true)).image, next);
+    serving = next;
+  }
+});
+
+test("a version that never gets ready changes nothing, and the status says so", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  cf.bad.add("two");
+  cf.deploy({
+    image: "two",
+    env: {
+      GROVEINDEX_A: "2",
+      GROVEINDEX_SECRET: "new",
+      OPEN_SETTINGS: JSON.stringify({ GROVEINDEX_A: "2", GROVEINDEX_SECRET: "" }),
+    },
+  });
+  await cf.pass(5 * MINUTE);
+  assert.equal(cf.running().length, 2);
+  // The old server also comes back as it was. Only its secrets are the ones in force.
+  cf.object("a").container.stop();
+  await cf.pass(10 * SECOND);
+  const { image, env } = cf.object("a").container.on!;
+  assert.deepEqual([image, env.GROVEINDEX_A, env.GROVEINDEX_SECRET], ["one", "1", "new"]);
+  assert.ok(!JSON.stringify([...cf.object("a").kept, ...cf.object("b").kept]).match(/new|old/));
+
+  await cf.pass(8 * MINUTE);
+  assert.deepEqual(
+    cf.running().map(({ image }) => image),
+    ["one"],
+  );
+  const { status, image: serving, server } = await cf.ask();
+  assert.deepEqual([status, serving], [200, "one"]);
+  assert.match(server?.failedUpdate ?? "", /^\d{4}-/);
+  await cf.pass(20 * MINUTE);
+  assert.equal(cf.running().length, 1, "the same deploy is not tried again");
+
+  // Another deploy of it is.
+  cf.bad.clear();
+  cf.deploy({});
+  await cf.pass(3 * MINUTE);
+  assert.deepEqual(
+    cf.running().map(({ image }) => image),
+    ["two"],
+  );
+  assert.equal((await cf.ask()).server, undefined);
+});
+
+test("a deploy during an update takes its place", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  cf.bad.add("two");
+  cf.deploy({ image: "two" });
+  await cf.pass(2 * MINUTE);
+  cf.deploy({ image: "three" });
+  await cf.pass(3 * MINUTE);
+  assert.deepEqual(
+    cf.running().map(({ image }) => image),
+    ["three"],
+  );
+});
+
+test("a request that waits for the old server gets its answer from the new one", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  cf.bad.add("two");
+  cf.dead = "one";
+  cf.deploy({ image: "two" });
+  await cf.pass(90 * SECOND);
+  const asked = cf.ask();
+  await cf.pass(5 * SECOND);
+  cf.bad.clear();
+  const from = Date.now();
+  let took = Number.POSITIVE_INFINITY;
+  void asked.then(() => {
+    took = Date.now() - from;
+  });
+  await cf.pass(40 * SECOND);
+  assert.equal((await asked).image, "two");
+  assert.ok(took <= 10 * SECOND, `${took} ms`);
+});
+
+test("a new server that can no longer be reached is given up too", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  cf.bad.add("two");
+  cf.deploy({ image: "two" });
+  await cf.pass(2 * MINUTE);
+  assert.equal(cf.running().length, 2);
+  cf.unreachable = "run";
+  await cf.pass(12 * MINUTE);
+  assert.deepEqual(
+    cf.running().map(({ image }) => image),
+    ["one"],
+  );
+});

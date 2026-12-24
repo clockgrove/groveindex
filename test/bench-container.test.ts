@@ -164,6 +164,13 @@ it("times searches of a server through the caller's Worker", async (t) => {
         kill: async () => {},
       }),
     },
+    ROUTER: {
+      getByName: () => ({
+        serving: async () => "a",
+        route: async () => ({}),
+        lose: async () => {},
+      }),
+    },
     BENCH_KEY: "bench",
     SIGNING_KEY_ID: signing.entry.keyId,
     SIGNING_KEY: signing.secret,

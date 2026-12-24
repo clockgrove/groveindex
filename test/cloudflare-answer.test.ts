@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answered } from "../deploy/cloudflare/src/answer.ts";
+import { answered, repeated, STARTING } from "../deploy/cloudflare/src/answer.ts";
 import { GroveIndexClient } from "../src/client.ts";
 
 const gone = async (): Promise<Response> => {
@@ -22,6 +22,33 @@ test("a server that is not up yet costs a read a retry and nothing else", async 
   // A write may have reached the server, so it is the caller's to repeat.
   asks.push(gone);
   await assert.rejects(client.remove(["doc"]), { code: "unavailable" });
+});
+
+test("a read that is cut off is sent once more, and a write is not", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const cut = new ReadableStream({ start: (c) => c.error(new Error("reset")) });
+  const send = async (path: string, ...answers: (Response | Error)[]) => {
+    const bodies: string[] = [];
+    const request = new Request(`https://index.example/v1/indexes/x/${path}`, {
+      method: "POST",
+      body: "words",
+    });
+    const response = repeated(request, async (request) => {
+      bodies.push(await request.text());
+      const answer = answers.shift()!;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    return { bodies, text: await response.then((r) => r.text()).catch(() => "failed") };
+  };
+  for (const lost of [new Error("reset"), new Response(cut)])
+    assert.deepEqual(await send("find", lost, new Response("found")), {
+      bodies: ["words", "words"],
+      text: "found",
+    });
+  assert.deepEqual(await send("put", new Error("reset")), { bodies: ["words"], text: "failed" });
+  // It has waited long enough.
+  assert.equal((await send("find", new Error(STARTING))).bodies.length, 1);
 });
 
 test("the server's own answers pass through", async () => {
