@@ -133,11 +133,6 @@ interface LocalIndex extends Index {
 ### LocalIndexOptions
 
 ```ts
-/**
- * The local backend of the index contract: the existing embedders and stores behind `Index`, the
- * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
- * by document id: the engine's `path` for a document is its id.
- */
 interface LocalIndexOptions {
   /** The backend's folder. S3 stores coordinate writers in the bucket. */
   dir: string;
@@ -197,6 +192,15 @@ interface Reranker {
   readonly documents?: number;
   /** How many passages of each document it reads; 1 when absent. The best one becomes the hit. */
   readonly passages?: number;
+  /** Whether it reads each passage as plain text after its title and headings, and not the passage alone. */
+  readonly headings?: boolean;
+  /**
+   * The one language it reads; any when absent. A document in another keeps its place, and a search
+   * in another, or that finds no document in this one, keeps its order.
+   */
+  readonly language?: "en";
+  /** What a result calls it. */
+  readonly id?: string;
   /** The service the query and passages are sent to; absent for a local model. */
   readonly hosted?: {
     readonly id: string;
@@ -538,10 +542,15 @@ interface FindResult {
   };
   nextCursor?: string;
   hits: IndexHit[];
-  /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
+  /**
+   * Set when a hosted reranker was asked, or a reranker was left out. With `error` it failed; with
+   * `skipped` it does not read the language of the query or of what was found. Either way the hits
+   * keep the order they had without it.
+   */
   reranked?: {
     by: string;
     error?: string;
+    skipped?: "language";
   };
   /** Spaces that ranked nothing for part of the search; absent when none was left out. */
   spacesLeftOut?: SpaceLeftOut[];
@@ -2292,7 +2301,15 @@ function loadClap(
 function loadReranker(
   modelsDir: string,
   manifest?: ModelManifest,
-): Promise<(query: string, texts: string[]) => Promise<number[]>>;
+): Promise<
+  ((query: string, texts: string[]) => Promise<number[]>) & {
+    readonly id: string;
+    readonly documents: 10;
+    readonly passages: 3;
+    readonly headings: true;
+    readonly language: "en";
+  }
+>;
 ```
 
 ### loadSiglip2
@@ -3293,7 +3310,7 @@ interface Store {
   /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
   /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
-  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors">): AsyncIterable<Hit[]>;
+  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors" | "searchText">): AsyncIterable<Hit[]>;
   /** Visit the names of matching rows once, in storage order, reading nothing else of them. */
   names?(filter: FilterTerm[]): AsyncIterable<RowName[]>;
   /** When supported, look up sidecars without reading vectors or text. */
@@ -3404,6 +3421,8 @@ interface StoreQuery {
    * come back with neither.
    */
   vectors?: boolean;
+  /** Read `searchText` without the vectors. */
+  searchText?: boolean;
   /**
    * Rank without reading what the rows hold: a store may then return only what names each row
    * (`RowName`). A ranking reads many more rows than a search answers with.
