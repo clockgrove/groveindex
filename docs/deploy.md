@@ -124,6 +124,8 @@ The Durable Object keeps the image, the size and the `vars` its server was start
 
 **API keys** are checked twice. The Worker uses the deployed ones at once, so a key you took out stops working with the deploy. The server learns new keys when it is replaced: until the switch, a new key can get 401.
 
+**A new major version** (before 1.0, a new minor version) needs the client of the same version: the server refuses another one with `version_unsupported`. An app that takes both in one deploy, as [your own Worker](#in-your-own-worker) does, has the new client at once and the new server only when it is ready. Until then its searches fail. If that update fails, they go on failing: deploy the app's previous version. Other versions work together, so an update to them has no gap.
+
 **To change the embedder,** change `GROVEINDEX_STORE` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index only works with the embedders it was built with: on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
 
 An update costs a second Container, from its start until the old one has stopped: a few minutes, or 10 for one that fails. For `standard-2` that is 1 to 2 cents. The rest of the time there is only one.
@@ -202,7 +204,7 @@ The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedde
 
 ### In your own Worker
 
-An app that is a Worker already can run the server itself, and call it without a second Worker or a public address. The package has the template's own Durable Objects, so [Always on](#always-on) and [Updates](#updates) hold here too. A deploy of your app replaces the server only when its image, size, settings or secrets changed.
+An app that is a Worker already can run the server itself, and call it without a second Worker or a public address. The package has the template's own Durable Objects, so [Always on](#always-on) and [Updates](#updates) hold here too, with what is said there of a new major version. A deploy of your app replaces the server only when its image, size, settings or secrets changed.
 
 1. Install the package, and make a bucket in the [area](#choose-a-region) your app is used from:
 
@@ -382,7 +384,7 @@ An image is named by its version and its digest. The version says which release 
 5. **Name it and start it.**
    - On a Docker host, set `GROVEINDEX_IMAGE` in `.env` to `ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>` and run `docker compose up --detach --wait`.
    - On Cloudflare, set the version and digest of both images in the template's `Dockerfile` and run `npm run deploy -- --secrets-file secrets.env`.
-   - In your own Worker, set them in `groveindex/Dockerfile`, install the same version of the package, and deploy.
+   - In your own Worker, set them in `groveindex/Dockerfile`, install the same version of the package, and deploy. For a [new major version](#updates), choose a quiet time.
 6. **[Check it](#check-it).**
 7. **[Remove old images](#remove-old-images)** on Cloudflare.
 
