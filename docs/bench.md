@@ -485,7 +485,7 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. The index is LanceDB's `IVF_FLAT` with cosine distance and LanceDB's own settings: whole vectors, in groups of about 4,096.
 
-A search reads the groups nearest the question (`searchEffort` 0.75, no limit on the groups read when those do not fill the answer). Under a filter that keeps less than half of the rows of the kinds searched, it reads every group, which compares every vector the filter keeps. What a filter keeps is counted first, and the count is kept until the next write.
+A search reads the groups nearest the question (`searchEffort` 0.9, no limit on the groups read when those do not fill the answer). When its filter and the kinds it searches keep less than half of the rows, or fewer rows than it asks for, it reads every group, which compares every vector they keep. What they keep is counted first, and the count is kept until the next write. A table too small for a vector index is not counted.
 
 These settings were measured on 2026-12-23 against comparing every vector. The collection is 100,000 texts that people wrote about photos, from the COCO 2017 captions and Localized Narratives, embedded with `all-MiniLM-L6-v2` (384 numbers each). The 400 questions are other people's captions of the same photos. The index had 24 groups. It ran in a folder on a local disk, on a machine shared with other work, with 4 threads for each library.
 
@@ -500,9 +500,9 @@ Without a filter, by how much of the index a search reads:
 | 1              |    24 of 24 |    100% |     100% | 8.5 ms |         10.0 ms |        21.3 ms |
 | No index       |           – |    100% |        – |  56 ms |           62 ms |         196 ms |
 
-0.5 is enough with 24 groups, but not with more of them, as a larger collection has. With the same texts in 97 groups it found 97.2% of the same 10 and in 390 groups 93.4%. 0.75 found 99.65% and 99.35% there, reading 32% and 18% of the vectors.
+The share of the same 10 falls as groups are added, as a larger collection has more of them. With the same texts in 97 and in 390 groups, 0.5 found 97.2% and 93.4%, 0.75 found 99.65% and 99.35%, and 0.9 found 99.92% and 99.95%, reading 64% and 49% of the vectors.
 
-With a filter, the same 10 at `searchEffort` 0.75. Reading every group found 100% for each.
+With a filter, the same 10 at `searchEffort` 0.75, which reads less than the setting in use. Reading every group found 100% for each.
 
 | Filter                 | Rows kept | Same 10 at 0.75 | A search reads |
 | ---------------------- | --------: | --------------: | -------------- |
@@ -520,6 +520,14 @@ A topic is the texts with one word in them, so its matches lie together. A filte
 Skipping the index (`bypassVectorIndex`) is not the fast way to compare the rows of a filter: it took 54 to 56 ms whatever the filter kept, because it reads the column. It is used only for a filter on named ids or hashes, where 100 rows took 10 ms.
 
 Counting what a filter keeps took 2 to 5 ms. The index is 147 MB on disk, was built in 1.9 s, and the measuring process held 390 to 450 MB.
+
+### Commits to a folder
+
+A folder store forces every commit to the disk before it returns, as [what saved means](concepts.md#what-saved-means) describes. In four runs on 2026-12-23, each with 100 commits of one row of 768 numbers, the median was 21 to 57 ms. It was 8 to 13 ms when LanceDB left the writing to the system, as it does by default.
+
+A `put` of one short document into an index of 300 makes about 12 commits and updates the indexes, with some 240 sync calls in all. Its median rose from 0.56 to 1.9 seconds, and that of a `put` of 60 documents from 0.9 to 2.3 seconds, so send documents together. Searches took the same time.
+
+The machine was busy with other work, which slows every sync call. A disk that is slower to sync costs more, and a faster one less. To measure yours, set `TMPDIR` to a folder on it and run `node --test-name-pattern folder scripts/measure-commit.ts` from the repository root.
 
 ## Remote store round trip
 

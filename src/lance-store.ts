@@ -274,13 +274,13 @@ const VECTOR_INDEX_ROWS = 10_000;
  */
 const BUCKET_VECTOR_INDEX_ROWS = 256;
 /**
- * How much of a vector index a search reads, from 0 to 1, when no filter applies or one that keeps
- * most rows: the groups nearest the question, which hold nearly all of the nearest rows.
+ * How much of a vector index a search reads, from 0 to 1, when no filter or kind applies or they
+ * keep most rows: the groups nearest the question, which hold nearly all of the nearest rows.
  */
-const SEARCH_EFFORT = 0.75;
+const SEARCH_EFFORT = 0.9;
 /**
- * The share of the rows a filter keeps from which it counts as keeping most. Under one that keeps
- * fewer a search reads every group, as the nearest rows left may lie in any of them.
+ * The share of the rows that a filter and the kinds searched keep from which they count as keeping
+ * most. With fewer a search reads every group, as the nearest rows left may lie in any of them.
  */
 const BROAD_FILTER = 0.5;
 /** The filters whose counts are kept between two writes. */
@@ -1347,24 +1347,24 @@ export class LanceStore implements Store {
   private counted?: { version: number; rows: Map<string, Promise<number>> };
 
   /**
-   * How much of a vector index a search reads: all of it under a filter that keeps few of the rows
-   * of the kinds searched, which compares every vector the filter keeps.
+   * How much of a vector index a search reads: all of it under a filter, or kinds, that keep few of
+   * the rows or fewer than the search asks for, which compares every vector they keep.
    */
-  private async searchEffort(t: Lance.Table, kinds: string | undefined, where: string) {
-    if (where === (kinds ?? "")) return SEARCH_EFFORT;
+  private async searchEffort(t: Lance.Table, where: string, limit: number): Promise<number> {
+    if (!where) return SEARCH_EFFORT;
+    const all = await this.countParts(t);
+    // A table too small for a vector index is not counted.
+    if (all < (this.remote ? BUCKET_VECTOR_INDEX_ROWS : VECTOR_INDEX_ROWS)) return 1;
     const version = await t.version();
     if (this.counted?.version !== version || this.counted.rows.size >= COUNTED_FILTERS)
       this.counted = { version, rows: new Map() };
     const { rows } = this.counted;
-    const count = (filter = "") => {
-      const found = rows.get(filter) ?? this.countParts(t, filter);
-      rows.set(filter, found);
-      // A count that failed is made again.
-      found.catch(() => rows.delete(filter));
-      return found;
-    };
-    const [kept, of] = await Promise.all([count(where), count(kinds)]);
-    return kept < of * BROAD_FILTER ? 1 : SEARCH_EFFORT;
+    const found = rows.get(where) ?? this.countParts(t, where);
+    rows.set(where, found);
+    // A count that failed is made again.
+    found.catch(() => rows.delete(where));
+    const kept = await found;
+    return kept < limit || kept < all * BROAD_FILTER ? 1 : SEARCH_EFFORT;
   }
 
   async query(q: StoreQuery): Promise<Hit[]> {
@@ -1375,12 +1375,10 @@ export class LanceStore implements Store {
     const columns = q.names
       ? [...NAME_COLUMNS, ...(q.fields ?? []).filter((name) => !missing.includes(name))]
       : this.columns(missing, q.vectors);
-    const kinds = q.kinds
-      ? q.kinds.length > 0
-        ? `viewKind IN (${sqlList(q.kinds)})`
-        : "1 = 0"
-      : undefined;
-    const where = [kinds, compileFilter(q.filter ?? [], this.layout.fields, missing)]
+    const where = [
+      q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
+      compileFilter(q.filter ?? [], this.layout.fields, missing),
+    ]
       .filter((w) => w !== undefined)
       .join(" AND ");
     let hits: Hit[];
@@ -1396,7 +1394,7 @@ export class LanceStore implements Store {
         .limit(q.limit);
       if (named(q.filter)) vq = vq.bypassVectorIndex();
       // More groups are read when the nearest ones do not fill the limit.
-      else vq = vq.searchEffort(await this.searchEffort(t, kinds, where)).maximumNprobes(0);
+      else vq = vq.searchEffort(await this.searchEffort(t, where, q.limit)).maximumNprobes(0);
       if (where) vq = vq.where(where);
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
