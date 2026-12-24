@@ -123,28 +123,39 @@ The attribution files under `bench/documents/` double as download manifests. Eac
 
 Each matching `*-queries.json` pairs written questions with the file and location containing the answer. Labels come from reading the sources and checking converted locations, using the transcription for the scan. Literal questions use words from the source. Paraphrases ask for the same sort of information in different language, often with little vocabulary in common. Where the paper and slides overlap, the question can specify which one to consult.
 
+[keyword-queries.json](../bench/documents/keyword-queries.json) holds 135 short searches for words that stand in the documents: names, ids, codes, rare words, phrases and single words. In `name-many` and `code-many`, the word stands in several places. In `name-plus`, a name comes with other words.
+
 ### Document bars
 
 Every question searches the entire index. Recall@10 averages the fraction of relevant documents in the first ten distinct documents. MRR averages the reciprocal rank of the first relevant document across the full ranking, with zero for a miss. Anchor accuracy counts questions whose first hit has both the right document and the answering page, section path or slide, or an overlapping cell range on the right sheet. A missing anchor misses. Format groups use the answer's format and keep the global ranking.
 
-The baseline below used the default local setup on Linux with Node 26.15.0 and GroveConvert 1.7.1. MiniLM embeds each passage with its title and heading path. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
+The baseline below used the default local setup on Linux with Node 26.15.0 and GroveConvert 1.7.1. Bekko embeds each passage with its title and heading path. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
 
 | Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
 | ---------- | --------: | --------: | -----: | --------------: |
-| Overall    |       200 |    0.9750 | 0.7967 |          0.6300 |
-| literal    |       101 |    1.0000 | 0.9583 |          0.8911 |
-| paraphrase |        99 |    0.9495 | 0.6318 |          0.3636 |
-| docx       |        24 |    1.0000 | 0.7079 |          0.5000 |
-| pptx       |        15 |    1.0000 | 0.6322 |          0.4000 |
-| xlsx       |        31 |    0.8387 | 0.7746 |          0.6774 |
-| scan       |        14 |    1.0000 | 0.9286 |          0.8571 |
-| pdf        |        36 |    1.0000 | 0.8813 |          0.6111 |
-| md         |        60 |    1.0000 | 0.7863 |          0.6333 |
-| html       |        20 |    1.0000 | 0.8479 |          0.7500 |
+| Overall    |       335 |    0.9970 | 0.8865 |          0.7701 |
+| literal    |       101 |    1.0000 | 0.9736 |          0.9208 |
+| paraphrase |        99 |    0.9899 | 0.6750 |          0.4646 |
+| name       |        13 |    1.0000 | 1.0000 |          1.0000 |
+| id         |        17 |    1.0000 | 0.9608 |          0.9412 |
+| code       |        18 |    1.0000 | 1.0000 |          0.8889 |
+| rare       |        25 |    1.0000 | 0.9600 |          0.9200 |
+| phrase     |        22 |    1.0000 | 1.0000 |          1.0000 |
+| name-many  |        11 |    1.0000 | 1.0000 |          0.5455 |
+| code-many  |         5 |    1.0000 | 1.0000 |          1.0000 |
+| one-word   |        11 |    1.0000 | 0.8636 |          0.5455 |
+| name-plus  |        13 |    1.0000 | 1.0000 |          0.9231 |
+| docx       |        35 |    0.9714 | 0.8077 |          0.6571 |
+| pptx       |        23 |    1.0000 | 0.7678 |          0.6957 |
+| xlsx       |        40 |    1.0000 | 0.9135 |          0.8500 |
+| scan       |        25 |    1.0000 | 0.9213 |          0.8800 |
+| pdf        |        72 |    1.0000 | 0.9316 |          0.7778 |
+| md         |       105 |    1.0000 | 0.8786 |          0.7619 |
+| html       |        35 |    1.0000 | 0.9190 |          0.7714 |
 
 The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
 
-Another run measured 11,633 ms per MB of input during sync, including conversion and indexing, and 4,306 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
+The same run took 9,909 ms per MB of input during sync, including conversion and indexing, and 4,628 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
 ### Rerankers
 

@@ -1961,6 +1961,12 @@ class ScriptedAudioEmbedder implements Embedder {
 class ScriptedEmbedder implements Embedder {
   readonly id = "scripted";
   readonly revision = "1";
+  /** Words and a picture of the same words score near 1, unrelated ones near 0. */
+  readonly match: {
+    logitScale: number;
+    logitBias: number;
+    odds: number;
+  };
   readonly inputs: readonly EmbedderInput[];
   readonly dimension: number;
   readonly paid?: boolean;
@@ -2065,6 +2071,8 @@ interface Embedder {
   /** The pinned revision of the weights (a commit), or a version for scripted embedders. */
   readonly revision: string;
   readonly dimension: number;
+  /** For a picture model: how its cosine similarity becomes the probability that words match a picture. Without it, pictures have no share of a words search beside text. */
+  readonly match?: MatchScale;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
   /** True when a hosted space embeds a search's words with a local copy of its model: they go nowhere and cost nothing. */

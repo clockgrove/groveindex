@@ -201,7 +201,7 @@ describe("a hosted text space beside a local image-text space", () => {
     assert.ok(signals.some((s) => s.signal === "words-fulltext"));
 
     const top = asked.hits[0] as IndexHit;
-    assert.ok(Math.abs(top.score - rrfSum(top)) < 1e-12);
+    assert.ok(top.score > rrfSum(top) && top.score <= 1);
   });
 
   it("ranks the segment that shares no word with the query first; full text alone does not", async () => {

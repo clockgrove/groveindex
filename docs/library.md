@@ -422,16 +422,16 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 ## Search across indexes
 
-| Export                       | What it does                                                                                                                                                                                                                                                                                        |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `findAcross(indexes, query)` | One query over several indexes, local or on a server, merged per signal by score, then fused per input and across inputs like a single `find`. Ties break by the order the indexes are given, then each index's own order. They must describe the same spaces, or it fails with `embedder_changed`. |
-| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                     |
+| Export                       | What it does                                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findAcross(indexes, query)` | One query over several indexes, local or on a server, merged per signal by score, then fused by rank per input and across inputs. A single index mixes its words' signals by score, which is anchored in that index, so several indexes fuse by rank. Ties break by the order the indexes are given, then each index's own order. They must describe the same spaces, or it fails with `embedder_changed`. |
+| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                                                                                                                            |
 
 The indexes must have the same spaces: the same embedders at the same revisions, whichever machine each index is on. `findAcross` checks this before it searches. A server's index works with a key or token that sees only some documents. Such a credential cannot read an example's vector, so an example must be one that another of the indexes holds, or a `{ vector }`.
 
 Several collections of one server are searched in a single request, as `findCollections` does.
 
-Each example counts as one input across all its spaces. When only one index has hits, `findAcross` preserves the order of a direct `find` with the same inputs and limit.
+Each example counts as one input across all its spaces. Its order comes from the signals' ranks, so it can differ from a direct `find` on the one index that has hits.
 
 With multiple indexes, `findAcross` uses Reciprocal Rank Fusion even when only one index has hits. For a single ranking, the first hit scores 1/61 and the second scores 1/62. With just one index supplied, `findAcross` returns its `find` result directly.
 
