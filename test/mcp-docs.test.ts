@@ -7,7 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer } from "../src/mcp.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-it("docs/mcp.md lists every tool with its inputs, and no others", async (t) => {
+it("describes every tool and input, and docs/mcp.md lists them and no others", async (t) => {
   const dir = await tempDir("mcp-docs");
   t.after(() => cleanup(dir));
   const server = createMcpServer({
@@ -26,6 +26,11 @@ it("docs/mcp.md lists every tool with its inputs, and no others", async (t) => {
   t.after(() => client.close());
 
   const { tools } = await client.listTools();
+  for (const { name, description, inputSchema } of tools) {
+    assert.ok(description, name);
+    for (const [input, schema] of Object.entries(inputSchema.properties ?? {}))
+      assert.ok((schema as { description?: string }).description, `${name} ${input}`);
+  }
   const text = await readFile(join(import.meta.dirname, "../docs/mcp.md"), "utf8");
   const section = text.split("\n## Tools\n")[1]!.split("\n## ")[0]!;
   const listed = [...section.matchAll(/^\| `(\w+)` +\| (.*?) +\|/gm)].map(([, name, inputs]) => [
