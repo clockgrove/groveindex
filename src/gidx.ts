@@ -7,6 +7,4 @@ if (old !== undefined) {
   process.stderr.write(`${old}\n`);
   process.exit(1);
 }
-void import("./cli.ts").then(async ({ main }) => {
-  process.exitCode = await main(process.argv.slice(2));
-});
+void import("./cli.ts").then(({ run }) => run());
