@@ -16,6 +16,11 @@ say() { echo "$*" >&2; }
 compose() { docker compose --profile update "$@"; }
 in_proxy() { compose exec -T proxy "$@"; }
 container() { compose ps --all --quiet "$1" | head -n 1; }
+healthy() {
+  [ "$(docker inspect --format '{{.State.Health.Status}}' "$(container "$1")" 2>/dev/null)" = healthy ]
+}
+# Linux shows each process in /proc, also where `ps` is not installed.
+runs() { [ -e "/proc/$1" ] || ps -p "$1" >/dev/null 2>&1; }
 
 # The folder or volume of a server's index, and which index in it.
 place() {
@@ -75,7 +80,7 @@ leave() {
 # One update at a time. The lock names the process that holds it, so a killed one's is taken over.
 if ! ln -s $$ $lock 2>/dev/null; then
   holder=$(readlink $lock || true)
-  if [ -n "$holder" ] && ps -p "$holder" >/dev/null 2>&1; then
+  if [ -n "$holder" ] && runs "$holder"; then
     say "Another update runs, as process $holder. If that is another program, delete $lock."
     exit 1
   fi
@@ -85,14 +90,13 @@ fi
 trap leave EXIT
 trap 'exit 1' HUP INT TERM
 
-# An earlier update was interrupted after the switch. This one goes on from there when the second
-# server still answers, and begins again when it does not.
+# An earlier update was interrupted after the switch. This one goes on from there. It begins again
+# when only the first server is healthy, and never removes the second one while the first is not.
 if in_proxy test -e $flag; then
-  next=$(container groveindex-next)
-  if [ -n "$next" ] && [ "$(docker inspect --format '{{.State.Health.Status}}' "$next")" = healthy ]; then
-    phase=switched
-  else
+  if ! healthy groveindex-next && healthy groveindex; then
     remove_next
+  else
+    phase=switched
   fi
 fi
 

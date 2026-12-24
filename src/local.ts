@@ -421,10 +421,12 @@ export class LocalIndex implements Index {
     );
   }
 
-  /** Fails as every request would on an index of another format, or built by other embedders. */
+  /** Fails as every search would on an index of another format, or built by other embedders. */
   private async usable(): Promise<true> {
     await this.store.format?.();
-    await this.engine.assertSameEmbedder();
+    // Another collection of the store may have been rebuilt with other embedders.
+    await this.engine.assertSameEmbedder({ sameTablesOnly: true });
+    await this.engine.assertNotElsewhere();
     return true;
   }
 

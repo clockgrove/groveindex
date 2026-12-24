@@ -41,6 +41,14 @@ it("is not ready on an index of other embedders, and takes a rebuild", async (t)
   const built = await LocalIndex.open({ dir, fields: {}, embedder: new ScriptedEmbedder() });
   await built.put({ id: "a", markdown: "A red lantern." });
   await built.close();
+  const other = await LocalIndex.open({
+    dir,
+    collection: "other",
+    fields: {},
+    embedder: new ScriptedEmbedder(),
+  });
+  t.after(() => other.close());
+  await other.put({ id: "b", markdown: "A green gate." });
   const embedder = Object.assign(new ScriptedEmbedder(), { revision: "2" });
   const server = await startServer({ store: { dir }, embedder, keys });
   t.after(() => server.close());
@@ -66,6 +74,9 @@ it("is not ready on an index of other embedders, and takes a rebuild", async (t)
   if ("job" in queued) await waitForJob(client, queued.job);
   assert.equal(await ready(), 200);
   assert.equal((await client.find({ words: "lantern" })).hits[0]?.id, "a");
+  // The other collection still has its tables, and its searches work.
+  assert.equal(await other.ready(), true);
+  assert.equal((await other.find({ words: "gate" })).hits[0]?.id, "b");
 });
 
 it("tries again when its models do not load, then goes on with a waiting job", async (t) => {
