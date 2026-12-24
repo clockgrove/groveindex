@@ -361,8 +361,7 @@ export function feedSource(o: FeedSourceOptions): Source {
       // With no FFmpeg a video is never fetched: its text, fields and transcript index it.
       if (kind === "audio" || (kind === "video" && resolveFfmpeg(decodeOptions) !== null)) {
         const got = await cache.get(meta.enclosure.url);
-        const file = { bytes: await cache.read(got), path: got.path };
-        base = await mediaDocument(kind, file, { ...decodeOptions, ...videoOptions });
+        base = await mediaDocument(kind, { path: got.path }, { ...decodeOptions, ...videoOptions });
         enclosureSha = base.sha256 ?? got.sha256;
       }
       const transcript = await transcriptViews(meta.transcripts);

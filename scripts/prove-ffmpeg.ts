@@ -12,7 +12,13 @@ import {
   videoFrames,
 } from "@clockgrove/groveconvert/media";
 import { GroveIndexError } from "../src/errors.ts";
-import { audioDecoders, resolveFfmpeg, sandboxRunner } from "../src/media.ts";
+import {
+  audioDecoders,
+  checkVideoOptions,
+  mediaDocument,
+  resolveFfmpeg,
+  sandboxRunner,
+} from "../src/media.ts";
 import { ffmpegPathFor } from "../src/pieces.ts";
 import { runSandbox, serverScope } from "../src/sandbox.ts";
 
@@ -212,4 +218,31 @@ test("the server reads compressed audio in the sandbox", async (t) => {
   );
   assert.equal(samples.length, 48_000);
   assert.ok(samples.some((v) => Math.abs(v) > 0.05));
+});
+
+test("sound whose rate and channels change midway is the same in parts as whole", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "gi-midway-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const halves = [];
+  for (const [rate, channels] of [
+    [44_100, 1],
+    [48_000, 2],
+  ]) {
+    const path = join(dir, `${rate}.aac`);
+    const tone = `sine=frequency=${rate! / 100}:duration=15`;
+    const args = ["-f", "lavfi", "-i", tone, "-ar", `${rate}`, "-ac", `${channels}`, path];
+    assert.equal((await make(dir, args)).code, 0);
+    halves.push(await readFile(path));
+  }
+  const path = join(dir, "both.aac");
+  await writeFile(path, Buffer.concat(halves));
+  const views = (partS: number) =>
+    serverScope(async () => {
+      const { views, problem } = await mediaDocument("audio", { path }, checkVideoOptions(), partS);
+      assert.equal(problem, undefined);
+      return views.map(({ view, anchor, sha256 }) => ({ view, anchor, sha256 }));
+    });
+  const whole = await views(1800);
+  assert.ok(whole.length >= 3);
+  assert.deepEqual(await views(10), whole);
 });

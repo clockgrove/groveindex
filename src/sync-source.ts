@@ -11,7 +11,7 @@ import type {
 import { type ReadOptions, checkDeadline, readOptions, withDeadline } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
-import { toBase64, waitForJob } from "./portable.ts";
+import { modalityOf, toBase64, waitForJob } from "./portable.ts";
 import {
   type ListingOmission,
   type LoadedView,
@@ -19,7 +19,13 @@ import {
   type SourceDocument,
   SourceOmitted,
   type UnreadDocument,
+  contentHash,
+  keptVersion,
+  problemOf,
+  heldBytes,
   sha256Hex,
+  unreadable,
+  viewBytes,
   viewKind,
   viewSha256,
 } from "./source.ts";
@@ -48,8 +54,15 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
   });
 }
 
-/** A loaded view as sent: its media as base64 only when `withMedia`; its text and anchor always. */
-function syncView(v: LoadedView, withMedia: boolean): SyncView {
+/** What one sync request holds at most of its documents' media, unless a single document has more. */
+const BATCH_BYTES = 128 * 1024 * 1024;
+
+const sizeOf = (v: LoadedView): number | undefined => v.size ?? heldBytes(v)?.length;
+
+/** How a view's image, audio or video is sent: not at all, as base64, or as a way to read it. */
+type Media = "none" | "base64" | "read";
+
+async function syncView(v: LoadedView, send: Media): Promise<SyncView> {
   const out: SyncView = { view: v.view, kind: viewKind(v), sha256: viewSha256(v) };
   if (v.anchor !== undefined) out.anchor = v.anchor;
   const pixels = v.pixels ?? (v.image === undefined ? undefined : imagePixels(v.image));
@@ -61,9 +74,15 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
       : (v.seconds ??
         (media === undefined || media.length === 0 ? undefined : mediaSeconds(media)));
   if (seconds !== undefined) out.seconds = seconds;
-  if (withMedia && v.image !== undefined) out.image = toBase64(v.image);
-  if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
-  if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
+  if (send === "read" && (v.read || heldBytes(v))) {
+    out.read = async () => (await viewBytes(v))!;
+    const size = sizeOf(v);
+    if (size !== undefined) out.size = size;
+  } else if (send === "base64") {
+    const kind = modalityOf(viewKind(v));
+    const bytes = await viewBytes(v);
+    if (kind !== "text" && bytes !== undefined) out[kind] = toBase64(bytes);
+  }
   if (v.text !== undefined) out.text = v.text;
   if (v.plain !== undefined) out.plain = v.plain;
   if (v.context !== undefined) out.context = v.context;
@@ -74,21 +93,30 @@ async function loadContent(
   index: Index,
   source: Source,
   doc: SourceDocument,
-  includeBytes: boolean,
+  send: Media,
   leftOut?: ListingOmission[],
   unread?: Map<string, UnreadDocument>,
-): Promise<SyncContent | undefined> {
+): Promise<{ content: SyncContent; size: number } | undefined> {
   try {
     const loaded = await source.load(doc, index.passageModel);
-    if (loaded.problem)
-      unread?.set(doc.id, {
-        id: doc.id,
-        code: loaded.problem.code,
-        message: loaded.problem.message,
-      });
+    if (loaded.problem) unread?.set(doc.id, { id: doc.id, ...loaded.problem });
+    const views: SyncView[] = [];
+    let failed: GroveIndexError | undefined;
+    for (const v of loaded.views) {
+      try {
+        views.push(await syncView(v, send));
+      } catch (error) {
+        if (!unread || !unreadable(error)) throw error;
+        failed = error;
+      }
+    }
+    if (failed) unread?.set(doc.id, { id: doc.id, ...problemOf(failed) });
     return {
-      sha256: loaded.sha256 ?? sha256Hex(loaded.bytes),
-      views: loaded.views.map((v) => syncView(v, includeBytes)),
+      content: {
+        sha256: contentHash(loaded.sha256 ?? sha256Hex(loaded.bytes), failed),
+        views,
+      },
+      size: loaded.views.reduce((sum, v) => sum + (sizeOf(v) ?? 0), 0),
     };
   } catch (error) {
     if (!(error instanceof SourceOmitted)) throw error;
@@ -164,12 +192,22 @@ export async function syncSource(
     transcribedS: 0,
   };
   const jobs: string[] = [];
+  /** Lists a document as the index keeps it. */
+  const keep = (id: string, problem?: UnreadDocument) => {
+    if (problem?.again)
+      documents = documents.map((d) =>
+        d.id === id ? { ...d, version: keptVersion(d.version, problem) } : d,
+      );
+  };
   const add = (r: SyncResult) => {
+    for (const item of r.unread ?? []) {
+      unread.set(item.id, item);
+      keep(item.id, item);
+    }
     if ("job" in r) {
       jobs.push(r.job);
       return;
     }
-    for (const item of r.unread ?? []) unread.set(item.id, item);
     if (r.failed) total.failed = (total.failed ?? 0) + r.failed;
     if (r.errors) total.errors = [...(total.errors ?? []), ...r.errors];
     total.written += r.written;
@@ -184,9 +222,12 @@ export async function syncSource(
 
   while ((result.needed ?? []).length > 0) {
     const needed = result.needed ?? [];
-    const ids = needed.slice(0, batch);
+    const ids: string[] = [];
     const content = new Map<string, SyncContent>();
-    for (const id of ids) {
+    let size = 0;
+    for (const id of needed.slice(0, batch)) {
+      if (size >= BATCH_BYTES) break;
+      ids.push(id);
       const doc = byId.get(id);
       if (doc === undefined) {
         throw new GroveIndexError(
@@ -197,9 +238,20 @@ export async function syncSource(
           },
         );
       }
-      const loaded = await loadContent(index, source, doc, true, leftOut, unread);
+      const loaded = await loadContent(
+        index,
+        source,
+        doc,
+        index.readsViews ? "read" : "base64",
+        leftOut,
+        unread,
+      );
       if (loaded === undefined) byId.delete(id);
-      else content.set(id, loaded);
+      else {
+        content.set(id, loaded.content);
+        keep(id, unread.get(id));
+        size += loaded.size;
+      }
     }
     if (byId.size !== documents.length) documents = documents.filter((d) => byId.has(d.id));
     const request: SyncRequest = {
@@ -294,8 +346,8 @@ async function pendingListing(
       continue;
     }
     checkDeadline();
-    const content = await loadContent(index, source, doc, false);
-    if (content !== undefined) withContent.push({ ...entry, content });
+    const loaded = await loadContent(index, source, doc, "none");
+    if (loaded !== undefined) withContent.push({ ...entry, content: loaded.content });
   }
   const second: SyncRequest = { documents: withContent };
   if (o.rebuild !== undefined) second.rebuild = o.rebuild;

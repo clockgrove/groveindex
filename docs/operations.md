@@ -26,13 +26,13 @@ Files, recordings and web pages are read in processes beside the server. The lim
 | What is read                 | Memory it takes |
 | ---------------------------- | --------------: |
 | PDF of a few pages           |         0.3 GiB |
-| PDF of 50 pages with figures |         1.1 GiB |
+| PDF of 50 pages with figures |         0.6 GiB |
 | Sound, 90 minutes            |          12 MiB |
 | HD video                     |         0.2 GiB |
 | 4K video                     |  0.5 to 0.9 GiB |
 | Web page                     |  0.2 to 0.7 GiB |
 
-One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. A long video holds up those behind it. The decoded sound of a recording takes about 6 MB a minute on top, once in `/tmp`, which may be in memory, and once in the server. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait. One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
+One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. A recording is decoded half an hour at a time, and others may come in between, also while it is transcribed and embedded. Whatever its length, its sound takes about 0.4 GiB on top: up to 173 MB in `/tmp`, which may be in memory, and the rest in the server. The file itself stays on disk, so it may be larger than 2 GiB. Sound whose channels or sample rate change midway takes up to 0.7 GB in `/tmp`, and FFmpeg up to 1.6 GiB. Past about 90 minutes such a recording fails alone with `decode_failed`: convert it to one format first. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait. One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
 
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 

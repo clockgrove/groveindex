@@ -137,6 +137,34 @@ export async function startConditionalS3(t: TestContext) {
     await pipeline(reply, res);
   }
 
+  /** Runs what touches one object after what came before it for the same key. */
+  async function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const previous = pending.get(key);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    pending.set(key, promise);
+    try {
+      await previous;
+      return await run();
+    } finally {
+      resolve();
+      if (pending.get(key) === promise) pending.delete(key);
+    }
+  }
+
+  /** Reads an object. S3rver would send half of one that is written meanwhile, which no bucket does. */
+  async function whole(req: IncomingMessage, res: ServerResponse, key: string) {
+    const { reply, body } = await inTurn(key, async () => {
+      const upstream = request(endpoint + req.url, {
+        agent: false,
+        headers: { ...req.headers, connection: "close" },
+      });
+      upstream.end();
+      const [reply] = (await once(upstream, "response")) as [IncomingMessage];
+      return { reply, body: Buffer.concat(await reply.toArray()) };
+    });
+    res.writeHead(reply.statusCode!, reply.headers).end(body);
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const key = decodeURIComponent(req.url!.split("?")[0]!.slice(bucket.length + 2));
     requests.push(`${req.method} ${req.url}`);
@@ -149,6 +177,7 @@ export async function startConditionalS3(t: TestContext) {
       await forward(req, res);
       return late.read.resolve();
     }
+    if (req.method === "GET" && key && !dropped) return whole(req, res, key);
     if (req.method !== "PUT") return forward(req, res, !!dropped);
     await putting?.(`/${key}`);
     const ifNoneMatch = req.headers["if-none-match"];
@@ -174,11 +203,7 @@ export async function startConditionalS3(t: TestContext) {
       await read.promise;
       late = undefined;
     }
-    const previous = pending.get(key);
-    const { promise, resolve } = Promise.withResolvers<void>();
-    pending.set(key, promise);
-    try {
-      await previous;
+    await inTurn(key, async () => {
       if (ifNoneMatch || ifMatch) {
         const current = await etag(key);
         if ((ifNoneMatch === "*" && current) || (ifMatch && current !== ifMatch)) {
@@ -189,10 +214,7 @@ export async function startConditionalS3(t: TestContext) {
       }
       if (body) await send(req, body);
       else await forward(req, res, !!dropped);
-    } finally {
-      resolve();
-      if (pending.get(key) === promise) pending.delete(key);
-    }
+    });
   }
 
   const server = createServer((req, res) => {

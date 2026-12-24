@@ -8,7 +8,7 @@ import { syncSource } from "../../src/sync-source.ts";
 import type { Embedder } from "../../src/embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "../../src/folder.ts";
 import { openIndex } from "../../src/open-index.ts";
-import { type Source, sha256Hex } from "../../src/source.ts";
+import { type Source, sha256Hex, viewBytes, viewKind, viewSha256 } from "../../src/source.ts";
 import { type AudioInput, encodeWav, type Transcriber } from "@clockgrove/groveconvert/media";
 import { type Bar, passes } from "../bars.ts";
 import { MEDIA_KINDS, type MediaKind, type MediaManifest } from "./manifest.ts";
@@ -96,10 +96,17 @@ export async function runMediaBench(o: MediaBenchOptions): Promise<MediaReport> 
     async load(item) {
       const loaded = await folder.load(item);
       if (o.encodeFrame)
-        for (const v of loaded.views) if (v.image) v.image = o.encodeFrame(v.image);
+        for (const v of loaded.views) {
+          if (viewKind(v) !== "image") continue;
+          const image = o.encodeFrame((await viewBytes(v))!);
+          // Its hash and size were the first encoding's.
+          delete v.read;
+          delete v.size;
+          Object.assign(v, { image, sha256: sha256Hex(image) });
+        }
       const kind = kinds.get(item.id);
       if (kind !== undefined)
-        for (const v of loaded.views) if (v.audio) owner.set(sha256Hex(v.audio), kind);
+        for (const v of loaded.views) if (viewKind(v) === "audio") owner.set(viewSha256(v), kind);
       return loaded;
     },
   };

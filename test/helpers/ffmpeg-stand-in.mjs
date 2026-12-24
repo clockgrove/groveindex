@@ -29,16 +29,36 @@ if (map === "0:V:0" ? !video.video : !video.audio) {
   process.exit(1);
 }
 if (map === "0:V:0") {
-  video.frames.forEach((f, i) => {
-    writeFileSync(output.replace("%09d", String(i + 1).padStart(9, "0")), f.caption);
-    const pts = Math.round(f.t * 12800);
+  const { start = 0, end = Number.POSITIVE_INFINITY } = trimOf("-vf", /,trim=([^,]*)/);
+  const report = (filter, f, n) =>
     lines.push(
-      `[Parsed_showinfo_1 @ 0x5581] n:${String(i).padStart(4)} pts:${String(pts).padStart(7)} pts_time:${f.t}       duration:    512 duration_time:0.04    fmt:yuv420p cl:left sar:1/1 s:1280x720 i:P iskey:1 type:I`,
+      `[Parsed_showinfo_${filter} @ 0x5581] n:${String(n).padStart(4)} pts:${String(Math.round(f.t * 12800)).padStart(7)} pts_time:${f.t}       duration:    512 duration_time:0.04    fmt:yuv420p cl:left sar:1/1 s:1280x720 i:P iskey:1 type:I`,
     );
-  });
+  let written = 0;
+  for (const [i, f] of video.frames.entries()) {
+    report(1, f, i);
+    if (f.t >= end) break;
+    if (f.t < start) continue;
+    report(3, f, written++);
+    writeFileSync(output.replace("%09d", String(written).padStart(9, "0")), f.caption);
+  }
   process.stderr.write(`${lines.join("\n")}\n`);
 } else {
-  writeFileSync(output, readFileSync(video.wav).subarray(44));
+  const { start_sample: start = 0, end_sample: end } = trimOf("-af", /,atrim=([^,]*)/);
+  const samples = readFileSync(video.wav).subarray(44);
+  writeFileSync(output, samples.subarray(start * 2, end && end * 2));
+}
+
+/** The numbers a trim filter names, such as `start=0:end=5`. */
+function trimOf(option, filter) {
+  const named = filter.exec(args[args.indexOf(option) + 1])?.[1] ?? "";
+  return Object.fromEntries(
+    named
+      .split(":")
+      .filter(Boolean)
+      .map((pair) => pair.split("="))
+      .map(([name, value]) => [name, Number(value)]),
+  );
 }
 
 function clock(s) {

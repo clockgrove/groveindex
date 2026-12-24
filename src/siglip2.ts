@@ -80,6 +80,9 @@ export function checkPixels(bytes: Uint8Array, image: number): void {
   );
 }
 
+/** The model takes about 30 MiB for each picture it is given at once. */
+const IMAGES_AT_ONCE = 4;
+
 /** SigLIP2 base patch16-224: image part fp32, text part int8, remote models off. */
 export async function loadSiglip2(
   modelsDir: string,
@@ -144,7 +147,8 @@ export async function loadSiglip2(
     },
     async embedImages(images) {
       // Each picture is decoded and scaled down before the next: decoded, it is many times its size.
-      const prepared = [];
+      let prepared = [];
+      const vectors: Float32Array[] = [];
       for (const [image, bytes] of images.entries()) {
         checkPixels(bytes, image);
         const scaled = await oneAtATime(async () => {
@@ -164,10 +168,13 @@ export async function loadSiglip2(
           return pixel_values;
         });
         prepared.push(scaled);
+        if (prepared.length < IMAGES_AT_ONCE && image < images.length - 1) continue;
+        const inputs = { pixel_values: tjs.cat(prepared, 0) };
+        prepared = [];
+        const out = await session.run(({ visionModel }) => visionModel(inputs));
+        vectors.push(...rows(out.pooler_output ?? out.image_embeds));
       }
-      const inputs = { pixel_values: tjs.cat(prepared, 0) };
-      const out = await session.run(({ visionModel }) => visionModel(inputs));
-      return rows(out.pooler_output ?? out.image_embeds);
+      return vectors;
     },
   };
 }
