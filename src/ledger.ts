@@ -34,6 +34,10 @@ export const LOCAL = {
   deletes: "name TEXT PRIMARY KEY",
   /** Work that is done here and not yet in the copy, with the outbox number that carries each. */
   unpublished: "seq INTEGER PRIMARY KEY, n INTEGER NOT NULL, removal INTEGER NOT NULL",
+  /** The waiting saves that a caller's program is preparing, and which program. */
+  claims: "seq INTEGER PRIMARY KEY, holder TEXT NOT NULL",
+  /** How often a reset or a rebuild has dropped tables of this folder. */
+  resets: "name TEXT PRIMARY KEY, value INTEGER NOT NULL",
 } as const;
 
 const INDEXES = [
@@ -405,14 +409,15 @@ export class Ledger {
    * made with that patch. A patch or a removal waits only for an earlier patch: not for a
    * save, and not for a removal, which may be a paused job's. `skip` names work the caller leaves
    * waiting, such as work it lacks a key for; `only` names the work it wants, and `collection`
-   * the one it serves.
+   * the one it serves. A save that another `holder` has claimed is left to that one.
    */
   take(
     limit: number,
-    o: { skip?: number[]; collection?: string; only?: number[] } = {},
+    o: { skip?: number[]; collection?: string; only?: number[]; holder?: string } = {},
   ): Waiting[] {
     return this.all(
       `SELECT * FROM documents d WHERE state = 'waiting' AND seq NOT IN ${IN}
+       AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.seq = d.seq AND c.holder <> ?)
        AND collection = ifnull(?, collection) AND (? IS NULL OR seq IN ${IN})
        AND NOT EXISTS (SELECT 1 FROM documents e WHERE e.collection = d.collection AND e.id = d.id
          AND e.state = 'waiting' AND e.seq < d.seq
@@ -423,11 +428,70 @@ export class Ledger {
        AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job = d.job AND j.control = 'paused')
        ORDER BY seq LIMIT ?`,
       JSON.stringify(o.skip ?? []),
+      o.holder ?? "",
       o.collection ?? null,
       o.only ? 1 : null,
       JSON.stringify(o.only ?? []),
       limit,
     ).map(decode);
+  }
+
+  /**
+   * Claims the waiting saves among these numbers for `holder`, the program that prepares them: no
+   * other program takes them while that one lives. A claim ends with the save's waiting.
+   */
+  claim(seqs: number[], holder: string) {
+    this.write(() =>
+      this.all(
+        `INSERT OR REPLACE INTO claims SELECT seq, ? FROM documents
+         WHERE state = 'waiting' AND kind = 'put' AND seq IN ${IN}`,
+        holder,
+        JSON.stringify(seqs),
+      ),
+    );
+  }
+
+  /** Lets go of claims: those of these numbers, or all of a holder that has ended. */
+  unclaim(of: number[] | string) {
+    this.write(() =>
+      typeof of === "string"
+        ? this.all("DELETE FROM claims WHERE holder = ?", of)
+        : this.all(`DELETE FROM claims WHERE seq IN ${IN}`, JSON.stringify(of)),
+    );
+  }
+
+  /** The programs that hold a claim. */
+  claimers(): string[] {
+    return this.all("SELECT DISTINCT holder FROM claims").map(({ holder }) => String(holder));
+  }
+
+  /** How often a reset or a rebuild has dropped tables: work prepared across one is judged again. */
+  resets(): number {
+    return Number(this.get("SELECT value FROM resets WHERE name = 'resets'")?.value ?? 0);
+  }
+
+  /** Counts a reset or a rebuild that drops tables. */
+  dropping() {
+    this.write(() =>
+      this.all(
+        `INSERT INTO resets VALUES ('resets', 1)
+         ON CONFLICT (name) DO UPDATE SET value = value + 1`,
+      ),
+    );
+  }
+
+  /**
+   * The waiting patches and removals of the documents of these numbers that were queued `before`
+   * them, or `after` them.
+   */
+  beside(seqs: number[], where: "before" | "after"): number[] {
+    return this.all(
+      `SELECT DISTINCT e.seq FROM documents d JOIN documents e
+         ON e.collection = d.collection AND e.id = d.id AND e.state = 'waiting' AND e.kind <> 'put'
+         AND e.seq ${where === "before" ? "<" : ">"} d.seq
+       WHERE d.seq IN ${IN} ORDER BY e.seq`,
+      JSON.stringify(seqs),
+    ).map((row) => Number(row.seq));
   }
 
   /** Those of these numbers whose document has an earlier save or removal waiting. */
@@ -524,6 +588,7 @@ export class Ledger {
       json(error?.details),
       list,
     );
+    this.all(`DELETE FROM claims WHERE seq IN ${IN}`, list);
     const files = new Set(rows.flatMap(({ file }) => (file == null ? [] : [String(file)])));
     return {
       seqs: rows.map((row) => Number(row.seq)),

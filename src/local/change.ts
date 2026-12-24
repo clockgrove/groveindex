@@ -57,7 +57,9 @@ async function mutateDocuments(
       const chosen: Chosen[] = [];
       let queued = 0;
       const indexed = new Set(
-        (await selectDocuments(index, selector, remove)).map(({ path }) => path),
+        (await saves.steady(() => selectDocuments(index, selector, remove))).map(
+          ({ path }) => path,
+        ),
       );
       for (const id of indexed) {
         const pending = documents.get(id);
@@ -81,11 +83,15 @@ async function mutateDocuments(
           chosen.push(remove && !part ? { id } : { id, over, ...(part && { part }) });
           continue;
         }
-        const held = await readGet(index, { id });
+        const held = await saves.steady(() => readGet(index, { id }));
         if (!held) continue;
         const now = { ...held.fields, ...pending.patch } as Record<string, FieldValue>;
         if (byFilter && !meets(now, selector.filter, index.o.fields)) continue;
-        if (remove && !isAll(selector) && !(await selectDocuments(index, [id], true)).length)
+        if (
+          remove &&
+          !isAll(selector) &&
+          !(await saves.steady(() => selectDocuments(index, [id], true))).length
+        )
           continue;
         chosen.push({ id });
       }

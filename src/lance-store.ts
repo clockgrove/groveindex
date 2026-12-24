@@ -2472,6 +2472,8 @@ export class LanceStore implements Store {
     // In the ledger first: a reset that is killed in a drop is finished by the next step.
     const ledger = await this.ledger();
     ledger?.write(() => {
+      // A save prepared across the drop is judged again.
+      ledger.dropping();
       for (const name of names) {
         ledger.fact(HAS + name, false);
         if (existsSync(join(this.dir, `${name}.lance`))) ledger.fact(DROPPING + name);
@@ -2524,6 +2526,7 @@ export class LanceStore implements Store {
     ledger.write(() => {
       if (drop.has(rowsName) || !present.includes(rowsName)) ledger.fact(HAS + rowsName, false);
       for (const name of drop) ledger.fact(DROPPING + name);
+      if (drop.size) ledger.dropping();
       // A rebuild writes the tables that are gone again from nothing, in a copy of the folder too.
       ledger.dropped(known.filter((name) => !present.includes(name)));
     });

@@ -122,9 +122,10 @@ function unsynced(calls: Call[], root: string, before: Call[] = []) {
       names.delete(path);
     }
   }
-  // A lock file and the ledger's shared memory hold nothing: one that a power cut loses is made again.
+  // A lock file, its journal and the ledger's shared memory hold nothing: one that a power cut
+  // loses is made again.
   return [...new Set([...contents, ...names].flatMap(([path, done]) => (done ? [] : path)))].filter(
-    (path) => !/\.lock$|-shm$/.test(path),
+    (path) => !/\.lock(-journal)?$|-shm$/.test(path),
   );
 }
 

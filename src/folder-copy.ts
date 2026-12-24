@@ -346,6 +346,14 @@ export class FolderCopy {
     }
   }
 
+  /**
+   * Where a save waits for the copy: whether a landed publish, of this program or another one of
+   * the folder, is one that searches here do not show yet.
+   */
+  lags(): boolean {
+    return this.shows !== undefined && this.ledger.marks().landed !== this.shown;
+  }
+
   private show(copy: BucketCopy) {
     const { record } = copy;
     if (!record || !this.shows) return;

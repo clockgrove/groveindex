@@ -45,7 +45,7 @@ export interface FeedSourceOptions {
   feeds?: string[];
   /** The path of a local OPML file whose outlines' `xmlUrl` are feed URLs too. */
   opml?: string;
-  /** The folder `opml` must lie in, by its real path. */
+  /** @internal The folder `opml` must lie in, by its real path. */
   within?: string;
   /** Where fetched bodies are kept, content-addressed: `<state>/feeds`. */
   cacheDir: string;
