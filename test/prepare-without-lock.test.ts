@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
+import type { Table } from "@lancedb/lancedb";
 import type { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import type { FieldValue } from "../src/store.ts";
@@ -129,14 +130,29 @@ it("a document prepared across a pause, a cancel or a reset is not written befor
   assert.equal((await held("p"))?.text, "paused words");
   assert.equal(embedder.texts, embedded);
 
-  // Cancelled while it is prepared: it is never written.
+  // Cancelled while it is prepared: it is never written, and the vectors of the document that
+  // was made before the cancel leave the vector cache.
+  const cache = (store as unknown as { table(name: string, mode: "read"): Promise<Table> }).table;
+  const vectors = async () => (await cache.call(store, "vectors", "read")).countRows();
+  const before = await vectors();
   const cancelled = hold("cancelled");
-  const second = await jobs.submit({ documents: note("c", "cancelled words") });
+  const second = await jobs.submit({
+    documents: [note("made", "made words"), note("c", "cancelled words")],
+  });
   await cancelled.began;
   await jobs.control(second.job, "cancel");
   cancelled.go();
   assert.equal((await jobs.wait(second.job)).outcome, "cancelled");
   assert.equal(await held("c"), undefined);
+  // Removed while it is embedded: its vector is not kept either.
+  const removed = hold("removed");
+  const gone = await jobs.submit({ documents: note("e", "removed words") });
+  await removed.began;
+  assert.equal((await index.remove("e")).queued, 1);
+  removed.go();
+  await jobs.wait(gone.job);
+  await index.finishRemoval({ now: true });
+  assert.equal(await vectors(), before);
 
   // A reset while a job is prepared. The document found unchanged before it is written after it,
   // the one made across it is written without being embedded again, and a save during the reset

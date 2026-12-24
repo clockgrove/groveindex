@@ -349,9 +349,11 @@ export class FolderSaves {
   async known(job: string): Promise<IngestJobStatus | undefined> {
     const ledger = await this.host.store.ledger();
     const counts = ledger?.job(job);
-    // Where a save waits for the folder's copy, a job is done once the copy has all of its work.
-    const behind = this.host.store.copy?.savedInCopy
-      ? ledger!.unpublishedOf(job)
+    // Where a save waits for the folder's copy, a job is done once the copy has all of its work
+    // and a search here shows it.
+    const copy = this.host.store.copy;
+    const behind = copy?.savedInCopy
+      ? ledger!.unpublishedOf(job) || copy.lags()
       : ledger!.unpublishedRemovals(job).length > 0;
     return counts && this.statusOf(counts, behind);
   }
@@ -380,7 +382,33 @@ export class FolderSaves {
 
   async control(job: string, action: "pause" | "resume" | "cancel"): Promise<IngestJobStatus> {
     await this.status(job);
-    await this.drop((await this.ledger()).control(job, action).files);
+    const ledger = await this.ledger();
+    if (action === "cancel") {
+      // With the step lock: no vector of a cancelled document is cached after this, and what was
+      // cached of them while they were made is erased as a removed document's is.
+      const { store } = this.host;
+      const held = await store.hold();
+      try {
+        const taken = ledger.control(job, action);
+        if (taken.seqs.length) {
+          const id = randomUUID();
+          const tree = this.collection;
+          ledger.erasure(id, {
+            id,
+            at: Date.now(),
+            rewrittenAt: 0,
+            vectors: [],
+            media: [],
+            unused: true,
+            unusedIn: [tree],
+          } satisfies Removal);
+          store.tendLater();
+        }
+        await this.drop(taken.files);
+      } finally {
+        await held.release();
+      }
+    } else await this.drop(ledger.control(job, action).files);
     await this.confirmed();
     this.wake();
     return this.status(job);
@@ -1233,7 +1261,7 @@ export class FolderSaves {
       for (const { views } of spans) {
         const span = stagedStore(store, (write) => write());
         await refresh(span.store, { ...loaded, views }, false);
-        await this.cache(span.staged.vectors);
+        await this.cache(row.seq, span.staged.vectors);
         for (const [embedder, vectors] of span.staged.vectors)
           await store.cacheVectors(embedder, [...vectors.values()]);
       }
@@ -1244,7 +1272,7 @@ export class FolderSaves {
         if (vector.view === CANARY_VIEW) this.canaries.set(embedder, new Map([[key, vector]]));
     // A job's finished vectors are kept as each document is done: a program that is killed
     // before the commit leaves them to the one that makes the document again.
-    if (job) await this.cache(staged.vectors);
+    if (job) await this.cache(row.seq, staged.vectors);
     return {
       output: { source: staged.source!, rows: staged.rows, vectors: staged.vectors },
       counts,
@@ -1253,11 +1281,16 @@ export class FolderSaves {
     };
   }
 
-  /** Writes vectors to the folder's vector cache, in a short hold of the step lock. */
-  private async cache(vectors: StagedWrites["vectors"]) {
+  /**
+   * Writes the vectors of the waiting save `seq` to the folder's vector cache, in a short hold of
+   * the step lock. Not once the save no longer waits: a removal that took it away has then said
+   * what is to be erased, and vectors written after that would stay.
+   */
+  private async cache(seq: number, vectors: StagedWrites["vectors"]) {
     if (![...vectors.values()].some((cached) => cached.size)) return;
     const held = await this.host.store.hold();
     try {
+      if ((await this.ledger()).states([seq]).get(seq) !== "waiting") return;
       for (const [embedder, cached] of vectors)
         if (cached.size) await this.host.store.cacheVectors(embedder, [...cached.values()]);
     } finally {
