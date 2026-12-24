@@ -16,9 +16,11 @@ const clean = (text: string) =>
     .slice(0, 500);
 
 const texts = ["a red bicycle", "a quarterly budget"].slice(0, Number(process.argv[2] ?? 2));
-const media = (name: string) => [
-  readFileSync(new URL(`../test/fixtures/hosted/cloudflare-recorded/${name}`, import.meta.url)),
-];
+// Two of each, since indexing sends several in one request.
+const media = (name: string) => {
+  const url = new URL(`../test/fixtures/hosted/cloudflare-recorded/${name}`, import.meta.url);
+  return [readFileSync(url), readFileSync(url)];
+};
 for (const { vendor, model, vendorPath, inputs } of CATALOG) {
   if (vendorPath === undefined) continue;
   for (const input of inputs) {
