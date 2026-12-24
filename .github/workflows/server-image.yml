@@ -5,10 +5,25 @@ name: Server image
 # the app of docs/deploy.md that has the server in its own Worker. A run by hand also builds, runs and
 # scans the full image.
 # Not a required check. The release builds both images, proves them and publishes them (release.yml).
+#
+# A run by hand on main with `trial: push` does none of that. It builds both images from a commit
+# of main, proves and scans them as a release does, pushes them under `trial-<commit>` and
+# `trial-<commit>-slim`, and makes the branch `button-trial`, whose Cloudflare template names them:
+# the Deploy to Cloudflare button can then be tried before a release. `trial: remove` deletes the
+# branch and every image whose tags all begin with `trial-`.
 on:
   pull_request:
     paths: ["deploy/**", "docs/deploy.md", "bench/container/host.ts", "bench/container/src/**", "src/**", "scripts/image.ts", "scripts/prove-*.ts", "scripts/traffic.ts", "package.json", "tsconfig*.json", "pnpm-lock.yaml", ".github/workflows/server-image.yml"]
   workflow_dispatch:
+    inputs:
+      trial:
+        description: "push: publish trial images and the branch button-trial, from main only. remove: delete them"
+        type: choice
+        options: [none, push, remove]
+        default: none
+      commit:
+        description: The commit of main the trial images are built from. Empty for its newest
+        default: ""
 
 concurrency:
   group: server-image-${{ github.ref }}
@@ -23,6 +38,7 @@ env:
 jobs:
   image:
     name: slim image, Compose and Cloudflare templates
+    if: github.event_name != 'workflow_dispatch' || inputs.trial == 'none'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -119,7 +135,7 @@ jobs:
 
   full:
     name: full image
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.trial == 'none'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -185,3 +201,226 @@ jobs:
 
       - name: Refuse a high or critical vulnerability that is not accepted
         run: node scripts/image-findings.ts "$RUNNER_TEMP/findings.json"
+
+  # The trial images, built from the checkout as the jobs above build theirs, and gated as
+  # release.yml gates a release's: each is used and scanned before it is pushed.
+  trial:
+    name: trial ${{ matrix.image }} image
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.trial == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [slim, full]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Take the commit, which must be one of main
+        id: commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          commit=$(git rev-parse --verify "${COMMIT:-HEAD}^{commit}")
+          git merge-base --is-ancestor "$commit" HEAD || { echo "::error::$commit is not a commit of main"; exit 1; }
+          git checkout --detach "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      # The full image holds about 5 GB of models, several times over while it is built.
+      - name: Make room on the disk
+        if: matrix.image == 'full'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - name: Build
+        id: build
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          node scripts/image.ts "$IMAGE"
+          tag="ghcr.io/clockgrove/groveindex:$(node -p 'require("./package.json").version')"
+          if [ "$IMAGE" = slim ]; then tag="$tag-slim"; fi
+          echo "image=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Let containers make user namespaces
+        run: |
+          sudo cp deploy/docker/groveindex.apparmor /etc/apparmor.d/groveindex
+          sudo apparmor_parser --replace /etc/apparmor.d/groveindex
+          echo "GROVEINDEX_APPARMOR=groveindex" >> "$GITHUB_ENV"
+
+      - name: Start it, wait until it is ready, and use it
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: node scripts/prove-image.ts "$IMAGE"
+
+      - name: List what is in it
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.build.outputs.image }}
+          format: spdx-json
+          output-file: ${{ runner.temp }}/${{ matrix.image }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Check that the list has Node.js and FFmpeg
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          jq -e '[.packages[].name] | contains(["node", "ffmpeg"])' "$RUNNER_TEMP/$IMAGE.spdx.json"
+          size=$(stat -c %s "$RUNNER_TEMP/$IMAGE.spdx.json"); echo "$size bytes"; [ "$size" -lt 16000000 ]
+
+      - name: Scan for vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.build.outputs.image }}
+          severity-cutoff: high
+          fail-build: false # the next step does
+          output-format: json
+          output-file: ${{ runner.temp }}/findings.json
+
+      - name: Refuse a high or critical vulnerability that is not accepted
+        run: node scripts/image-findings.ts "$RUNNER_TEMP/findings.json"
+
+      # Never a version and never `latest`: the tag begins with `trial-`.
+      - name: Push it under the trial tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ matrix.image }}
+          BUILT: ${{ steps.build.outputs.image }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: |
+          tag="ghcr.io/clockgrove/groveindex:trial-${COMMIT:0:12}"
+          if [ "$IMAGE" = slim ]; then tag="$tag-slim"; fi
+          docker tag "$BUILT" "$tag"
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          docker push "$tag"
+          digest=$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -m1 '^ghcr.io/clockgrove/groveindex@' | cut -d@ -f2)
+          echo "$tag@$digest" > "$IMAGE.txt"
+          cat "$IMAGE.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trial-digest-${{ matrix.image }}
+          path: ${{ matrix.image }}.txt
+          if-no-files-found: error
+
+      - name: Keep the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trial-sbom-${{ matrix.image }}
+          path: ${{ runner.temp }}/${{ matrix.image }}.spdx.json
+          if-no-files-found: error
+
+  # Signs the pushed trial images, in a job of its own so that nothing the build runs can sign.
+  trial-attest:
+    name: attest the trial ${{ matrix.image }} image
+    needs: trial
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [slim, full]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the digest and the SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "trial-*-${{ matrix.image }}"
+          merge-multiple: true
+          path: ${{ runner.temp }}/image
+
+      - name: Read the digest
+        id: image
+        env:
+          FILE: ${{ runner.temp }}/image/${{ matrix.image }}.txt
+        run: echo "digest=$(cut -d@ -f2 "$FILE")" >> "$GITHUB_OUTPUT"
+
+      - name: Attest where it was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/clockgrove/groveindex
+          subject-digest: ${{ steps.image.outputs.digest }}
+
+      - name: Attest what is in it
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/clockgrove/groveindex
+          subject-digest: ${{ steps.image.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/image/${{ matrix.image }}.spdx.json
+
+  # The branch the button is tried on: the commit's template, naming the trial images by digest.
+  trial-branch:
+    name: make the branch button-trial
+    needs: trial
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.trial.outputs.commit }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Download the digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: trial-digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+
+      - name: Name the trial images in the template, and push the branch
+        env:
+          DIGESTS: ${{ runner.temp }}/digests
+        run: node scripts/trial-template.ts "$(cat "$DIGESTS/full.txt")" "$(cat "$DIGESTS/slim.txt")" --push >> "$GITHUB_STEP_SUMMARY"
+
+  trial-remove:
+    name: delete the trial images and the branch
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.trial == 'remove'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Delete them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/trial-template.ts --remove >> "$GITHUB_STEP_SUMMARY"

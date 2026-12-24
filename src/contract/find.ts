@@ -27,7 +27,7 @@ export interface FindQuery extends ReadOptions {
    * that matched. Absent or 0, a hit has only its `text`.
    */
   context?: number;
-  /** findAcross requests extra results while retaining the caller's limit and example grouping. */
+  /** @internal findAcross requests extra results while retaining the caller's limit and example grouping. */
   merge?: { limit?: number; examples: number[] };
   words?: string;
   like?: Example | Example[];
@@ -118,7 +118,7 @@ export interface SpaceLeftOut {
 }
 
 export interface FindResult {
-  /** Internal paging information for findAcross. Only unranked results have a total. */
+  /** @internal Paging information for findAcross. Only unranked results have a total. */
   merge?: { limit: number; total?: number };
   nextCursor?: string;
   hits: IndexHit[];

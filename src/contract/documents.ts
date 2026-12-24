@@ -35,7 +35,7 @@ export interface PutOptions {
   client?: { name: string; version: string };
   /** The id of a paid or off-machine transcriber the caller allows to run on this put's audio. */
   transcriber?: string;
-  /** Folders a document's `file` must lie in, by its real path. */
+  /** @internal Folders a document's `file` must lie in, by its real path. */
   within?: string[];
 }
 

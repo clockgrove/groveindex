@@ -227,6 +227,8 @@ describe("gidx over a local index", () => {
     ]);
     assert.equal(like.hits[0]?.id, "caves/crystal.jpg");
     assert.equal(like.hits.length, 2);
+    const cut = await gidx(["find", "lamp", ...c, "--collection", "pics", "--limit", "1"]);
+    assert.match(cut.stdout, /^note: there are more hits; raise --limit\.$/m);
 
     const both = await json([
       "find",
