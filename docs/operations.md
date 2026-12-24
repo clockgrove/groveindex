@@ -49,6 +49,8 @@ To restore:
 2. **Empty the folder or prefix**, then copy the backup into it. A file left from the newer index can keep it from opening.
 3. **Start the server**, of the same version or a later one that reads the [index format](concepts.md#index-format).
 
+Restore a folder's copy into a folder and a bucket's into a bucket. The two keep an index in different tables, so a copy put into the other is refused with `index_format_unsupported`.
+
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
 
 ## Logs

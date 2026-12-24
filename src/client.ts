@@ -29,8 +29,8 @@ import type {
   PutResult,
   Queued,
   StatusOptions,
-  RankRequest,
-  RankResult,
+  OutliersRequest,
+  OutliersResult,
   RemoveResult,
   RemoveSelector,
   SyncContent,
@@ -530,8 +530,8 @@ export class GroveIndexClient implements Index {
     return (await this.read<{ vector: number[] | null }>("example-vector", body)).vector;
   }
 
-  rank(request: RankRequest): Promise<RankResult> {
-    return this.read("rank", request);
+  outliers(request: OutliersRequest): Promise<OutliersResult> {
+    return this.read("outliers", request);
   }
 
   async sync(request: SyncRequest): Promise<SyncResult> {

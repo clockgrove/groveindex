@@ -33,7 +33,7 @@
     // { "vcpu": 1, "memoryMib": 6144, "diskMb": 20000 }. The full image needs standard-2 or more.
     "SERVER_SIZE": "standard-2",
     // Where the bucket is made, and with it the server. A bucket that is there already decides.
-    "SERVER_LOCATION": "enam",
+    "SERVER_LOCATION": "wnam",
     // Every GROVEINDEX_*, AWS_* and CLOUDFLARE_* value that is not empty reaches the server. The ones
     // that most deploys leave out are comments: the Deploy to Cloudflare button asks for each empty one.
     // Media read by hash, from sha256/<hash> under this root. It may be another bucket. For one in R2,
@@ -43,7 +43,7 @@
     // "GROVEINDEX_BLOB_REGION": "",
     // A hosted embedder, <route>/<vendor>/<model>. Without it: the full image's local models.
     // "GROVEINDEX_EMBEDDER": "",
-    // "GROVEINDEX_DIMENSION": "",
+    // "GROVEINDEX_EMBEDDER_DIMENSION": "",
     // A second, text space from a hosted embedder.
     // "GROVEINDEX_SPACE": "",
     // "GROVEINDEX_SPACE_DIMENSION": "",

@@ -167,7 +167,7 @@ it("routes a direct library MCP put through the tenant write queue", async (t) =
     await cleanup(dir);
   });
   const queued = t.mock.method(tenant, "queued");
-  await tool(tenant, "put", { document: { id: "note", markdown: "green lantern" } });
+  await tool(tenant, "put", { documents: [{ id: "note", markdown: "green lantern" }] });
   assert.equal(queued.mock.callCount(), 1);
   assert.equal((await index.status()).documents, 1);
 });
