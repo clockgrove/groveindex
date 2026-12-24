@@ -122,8 +122,9 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
 
   override async fetch(request: Request): Promise<Response> {
     const { kv } = this.ctx.storage;
-    // Having a plan is not enough: during an update, the slot that is getting ready has one too.
-    if (!kv.get("serves")) {
+    // Having a plan is not enough: during an update, the slot that is getting ready has one too. And
+    // the router's answer can be from before this slot was stopped, so it is asked again.
+    while (!this.#plan || !kv.get("serves")) {
       const serving = await router(this.env).serving();
       if (!this.env.SERVER.idFromName(serving).equals(this.ctx.id)) {
         const answer = await slot(this.env, serving).fetch(request);
@@ -131,7 +132,7 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
         told.headers.set(SERVING, serving);
         return told;
       }
-      kv.put("serves", true);
+      if (this.#plan) kv.put("serves", true);
     }
     if (!this.#container.running || this.#up !== this.#keeper.last?.at)
       await (this.#waiting ??= this.#wait().finally(() => {
@@ -170,6 +171,7 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
 
   async #wait(): Promise<void> {
     for (const until = Date.now() + WAIT_MS; Date.now() < until; ) {
+      if (!this.#plan) throw new Error("The other server took over.");
       await this.#keeper.wake();
       if (this.#container.running) {
         const start = this.#keeper.last?.at;

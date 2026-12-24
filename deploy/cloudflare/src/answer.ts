@@ -1,9 +1,8 @@
 /** Why a request got no answer after it waited for the server's start. */
 export const STARTING = "It did not start in time.";
 
-/** The operations that change nothing, by the last part of their path. */
-const READS =
-  /\/(warm|describe|status|pending|held-views|find|example-vector|outliers|get|list|media)$/;
+/** The operations that change nothing and have a short answer, by the last part of their path. */
+const READS = /\/(warm|describe|status|pending|held-views|find|example-vector|outliers|get|list)$/;
 /** The largest request that is kept to be sent again. */
 const REPEATED_BYTES = 1_000_000;
 

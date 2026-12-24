@@ -122,6 +122,10 @@ A deploy also cuts off the requests that are under way at that moment, even one 
 
 The Durable Object keeps the image, the size and the `vars` its server was started with. It does not keep secrets: a restart always uses the ones that were deployed last. So if you deploy a wrong secret and the old server crashes before you correct it, it cannot come back.
 
+**API keys** are checked twice. The Worker uses the deployed ones at once, so a key you took out stops working with the deploy. The server learns new keys when it is replaced: until the switch, a new key can get 401.
+
+**To change the embedder,** change `GROVEINDEX_STORE` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index only works with the embedders it was built with: on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
+
 An update costs a second Container, from its start until the old one has stopped: a few minutes, or 10 for one that fails. For `standard-2` that is 1 to 2 cents. The rest of the time there is only one.
 
 ### Choose a region
