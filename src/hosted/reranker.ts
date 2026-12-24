@@ -29,6 +29,7 @@ export const HOSTED_RERANKERS = {
     provider: "voyageai",
   },
   "openrouter/cohere/rerank-5-pro": { kind: "reranking", zeroRetention: true, provider: "cohere" },
+  "openrouter/cohere/rerank-5-fast": { kind: "reranking", zeroRetention: true, provider: "cohere" },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
 /** Short names for two of them. */
