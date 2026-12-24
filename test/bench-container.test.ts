@@ -10,6 +10,7 @@ import {
   bucketRead,
   percentile,
   perSearch,
+  redacted,
   remove,
   serverConfig,
   smallest,
@@ -118,6 +119,16 @@ it("removes the server's container and both Workers, and says what it could not"
   ]);
   assert.equal(failures.length, 1);
   assert.match(failures[0]!, /Worker groveindex-bench-server was not removed: .*403/);
+});
+
+it("leaves no part of the account's id in what it prints", () => {
+  const account = "0123456789abcdef0123456789abcdef";
+  const said = `env.STORE ("https://${account.slice(0, 29)}...") to registry/${account}/a, …${account.slice(-7)} at https://a-driver.name.workers.dev`;
+  assert.equal(
+    redacted(said, account),
+    'env.STORE ("https://<account>...") to registry/<account>/a, …<account> at https://<a Worker>',
+  );
+  assert.equal(redacted(said, ""), said.replace("a-driver.name.workers.dev", "<a Worker>"));
 });
 
 it("times searches of a server through the caller's Worker", async (t) => {
