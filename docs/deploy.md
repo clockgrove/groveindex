@@ -261,6 +261,8 @@ The size sets the largest document the server takes, because reading a large tex
 | `standard-3`  |          2 |   8 GB | 16 GB |                    128 MB |    64 MB |                             $56 |
 | `standard-4`  |          4 |  12 GB | 20 GB |                    192 MB |    64 MB |                             $83 |
 
+From `standard-3` on, the first save after a pause is as quick as the ones that follow it: the server [keeps a process ready](server.md#document-conversion-and-ocr) that reads the text.
+
 Memory and disk are paid for all the time, and a processor only while it works: $0.072 an hour, at most $53 a month for each. These are [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/) for 730 hours. On top come:
 
 - the Workers Paid plan, requests, logs and the bucket.
