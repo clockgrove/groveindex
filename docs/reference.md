@@ -2512,17 +2512,35 @@ interface SetupOptions {
 ### HOSTED_RERANKERS
 
 ```ts
-/** The rerankers served through Vercel AI Gateway, by the name a setting gives. */
+/** The hosted rerankers, by `<route>/<vendor>/<model>`. */
 const HOSTED_RERANKERS: {
-    readonly jev: {
-        readonly model: "typesafe-ai/jev-1.16.0";
+    readonly "gateway/typesafe-ai/jev-1.16.0": {
         readonly kind: "decision";
         readonly zeroRetention: true;
     };
-    readonly voyage: {
-        readonly model: "voyage/rerank-3";
+    readonly "gateway/voyage/rerank-3": {
         readonly kind: "reranking";
         readonly zeroRetention: false;
+    };
+    readonly "openrouter/typesafe/jev-1.16": {
+        readonly kind: "decision";
+        readonly zeroRetention: true;
+        readonly provider: "typesafe";
+    };
+    readonly "openrouter/mongodb/rerank-3": {
+        readonly kind: "reranking";
+        readonly zeroRetention: false;
+        readonly provider: "voyageai";
+    };
+    readonly "openrouter/mongodb/rerank-3-lite": {
+        readonly kind: "reranking";
+        readonly zeroRetention: false;
+        readonly provider: "voyageai";
+    };
+    readonly "openrouter/cohere/rerank-5-pro": {
+        readonly kind: "reranking";
+        readonly zeroRetention: true;
+        readonly provider: "cohere";
     };
 };
 ```
@@ -2537,7 +2555,7 @@ function hostedEmbedder(options: HostedOptions): HostedEmbedder;
 ### hostedReranker
 
 ```ts
-/** A reranker on Vercel AI Gateway: each words search sends it the query and the leading documents' passages. */
+/** A reranker on a hosted route: each words search sends it the query and the leading documents' passages. */
 function hostedReranker(name: HostedRerankerName, options?: HostedRerankerOptions): Reranker;
 ```
 
@@ -2623,7 +2641,7 @@ interface HostedOptions {
   /**
    * `"zero"` (default) asks the cloudflare, gateway and openrouter routes for zero data retention; a model with no such host fails with its typed error.
    * `"provider-terms"` omits that request, so inputs go under the serving host's own retention terms (openrouter pins the catalog's retaining host where it has one).
-   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`.
+   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`, as does Google's own model on the cloudflare route.
    */
   retention?: Retention;
   /** Called after each successful request with what it used and cost. An error it throws reaches the caller as thrown and stops the call; that request is already in `usage`. */
@@ -2634,24 +2652,38 @@ interface HostedOptions {
 ### HostedRerankerName
 
 ```ts
-type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
+type HostedRerankerName = keyof typeof HOSTED_RERANKERS | "jev" | "voyage";
 ```
 
 ### HostedRerankerOptions
 
 ```ts
 interface HostedRerankerOptions {
-  /** The environment variable holding the Vercel AI Gateway key; `AI_GATEWAY_API_KEY` when absent. */
+  /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`. */
   keyEnv?: string;
-  /** `"zero"` (default) asks for zero data retention. Voyage offers none there and needs `"provider-terms"`. */
+  /** `"zero"` (default) asks for zero data retention. A model that cannot be asked for it on its route needs `"provider-terms"`. */
   retention?: Retention;
   /** How long to wait for the scores, in milliseconds; 5,000 when absent. */
   timeoutMs?: number;
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
+  /** Another address for the route. */
   baseUrl?: string;
-  /** Called after each request with the dollars the gateway reported, if it did. */
-  onUsage?: (usage: { model: string; count: number; usd?: number }) => void;
+  /** Called after each request with what the route reported: the tokens read and the dollars charged. */
+  onUsage?: (usage: HostedRerankerUsage) => void;
+}
+```
+
+### HostedRerankerUsage
+
+```ts
+interface HostedRerankerUsage {
+  /** `<vendor>/<model>`. */
+  model: string;
+  /** Passages in the request. */
+  count: number;
+  promptTokens?: number;
+  usd?: number;
 }
 ```
 
