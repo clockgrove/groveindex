@@ -109,15 +109,17 @@ it("removes the server's container and both Workers, and says what it could not"
     calls.push(`${init.method} ${new URL(url).pathname.split("/").at(-1)}`);
     return new Response(null, { status: url.includes("driver") ? 404 : 403 });
   }) as unknown as typeof fetch;
-  const failures = await remove(wrangler, { account: "a", token: "t", fetcher });
+  const failures = await remove(wrangler, { account: "a", token: "t", fetcher, waitMs: 0 });
   assert.deepEqual(calls, [
-    "containers list --per-page",
-    "containers delete 1",
     "DELETE groveindex-bench-driver",
     "DELETE groveindex-bench-server",
+    "containers list --per-page",
+    "containers delete 1",
+    ...Array(6).fill("containers list --per-page"),
   ]);
-  assert.equal(failures.length, 1);
+  assert.equal(failures.length, 2);
   assert.match(failures[0]!, /Worker groveindex-bench-server was not removed: .*403/);
+  assert.match(failures[1]!, /still listed/);
 });
 
 it("times searches of a server through the caller's Worker", async (t) => {

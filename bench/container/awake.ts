@@ -25,6 +25,8 @@ export interface Awake {
   state: () => Promise<State>;
   /** Where the Container runs, what it has, and `server up <n> s`. */
   machine: () => Promise<string>;
+  /** Waits until the server has loaded its models and indexes. */
+  ready: () => Promise<unknown>;
   /** Deploys again with these variables over the ones before. */
   update: (vars: Record<string, unknown>) => Promise<void>;
   /** The area the bucket is in. */
@@ -170,6 +172,12 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   log(
     `Deployed again with the size in numbers: replaced ${seconds(now.at - deployed)} after the deploy ended, no answer for ${seconds(replaced.gap)}. Errors: ${listed(replaced.errors)}. ${await came()} The Container: ${await o.machine()}.`,
   );
+  await o.ready();
+  const loaded = Date.now();
+  await finds("windmill", "table");
+  log(
+    `Its first search, once it was ready ${seconds(loaded - now.at)} after its start, took ${seconds(Date.now() - loaded)}.`,
+  );
 
   await o.update({ GROVEINDEX_BODY_LIMIT: "wrong" });
   const broken: number[] = [];
@@ -191,8 +199,10 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   const first = Date.now();
   await finds("windmill", "table");
   const second = Date.now();
+  await o.ready();
+  const loadedAgain = Date.now();
   now = await o.state();
   log(
-    `Repaired: started ${seconds(now.at - repaired)} after the deploy ended, answered after ${seconds(answered - repaired)}. The first search took ${seconds(first - answered)}, the second ${seconds(second - first)}. Restarts ${failed} before, ${now.restarts} after. ${await came()}`,
+    `Repaired: started ${seconds(now.at - repaired)} after the deploy ended, answered after ${seconds(answered - repaired)}. The first search took ${seconds(first - answered)}, the second ${seconds(second - first)}. It was ready within ${seconds(loadedAgain - now.at)} of its start. Restarts ${failed} before, ${now.restarts} after. ${await came()}`,
   );
 }

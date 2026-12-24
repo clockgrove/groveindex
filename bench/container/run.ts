@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { GroveIndexClient } from "../../src/client.ts";
 import { packageVersion } from "../../src/version.ts";
+import { prepare } from "./account.ts";
 import { awake, type State, started } from "./awake.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { tableVector } from "./table-vector.ts";
@@ -41,6 +42,10 @@ const CONCURRENCY = 4;
 const NAME = process.env.BENCH_NAME || "groveindex-bench";
 const SERVER = `${NAME}-server`;
 const DRIVER = `${NAME}-driver`;
+/** The always-on check's own bucket, beside the ones that keep the collections. */
+const AWAKE_BUCKET = `${NAME}-awake`;
+/** What the checks write under. */
+const PROOFS = "groveindex-bench";
 
 export function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -142,12 +147,13 @@ function required(name: string): string {
 }
 
 /**
- * Deletes the server's container application, which outlives its Worker and bills while it runs, then
- * both Workers. The Workers go through the API, as `wrangler delete` also needs access to KV.
+ * Deletes both Workers, then the server's container application, which outlives its Worker and bills
+ * while it runs. The Worker goes first, as its cron trigger and its Durable Object's alarm would start the
+ * container again. The Workers go through the API, as `wrangler delete` also needs access to KV.
  */
 export async function remove(
   wrangler: (args: string[]) => string,
-  o: { account: string; token: string; fetcher?: typeof fetch },
+  o: { account: string; token: string; fetcher?: typeof fetch; waitMs?: number },
 ): Promise<string[]> {
   const failures: string[] = [];
   const attempt = async (what: string, work: () => unknown) => {
@@ -157,13 +163,6 @@ export async function remove(
       failures.push(`${what} was not removed: ${error}`);
     }
   };
-  await attempt("The container", async () => {
-    const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
-    const all: { id: string; name: string }[] = JSON.parse(listed.slice(listed.indexOf("[")));
-    for (const { id, name } of all.filter((c) => c.name.startsWith(SERVER))) {
-      await attempt(`The container ${name}`, () => wrangler(["containers", "delete", id]));
-    }
-  });
   for (const name of [DRIVER, SERVER]) {
     await attempt(`The Worker ${name}`, async () => {
       const { ok, status } = await (o.fetcher ?? fetch)(
@@ -173,6 +172,21 @@ export async function remove(
       if (!ok && status !== 404) throw new Error(`status ${status}`);
     });
   }
+  await attempt("The container", async () => {
+    const left = () => {
+      const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
+      const all: { id: string; name: string }[] = JSON.parse(listed.slice(listed.indexOf("[")));
+      return all.filter((c) => c.name.startsWith(SERVER));
+    };
+    const found = left();
+    for (const { id, name } of found) {
+      await attempt(`The container ${name}`, () => wrangler(["containers", "delete", id]));
+    }
+    for (let look = 1; found.length && left().length; look++) {
+      if (look === 6) throw new Error("it is still listed");
+      await sleep(o.waitMs ?? 5_000);
+    }
+  });
   return failures;
 }
 
@@ -233,8 +247,22 @@ async function main() {
       process.exitCode = 1;
     }
   };
+  /** Deletes the bucket that the always-on check makes, with what it holds. */
+  const removeBucket = async () => {
+    const url = `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${AWAKE_BUCKET}`;
+    const headers = { authorization: `Bearer ${token}` };
+    if ((await fetch(url, { headers })).status === 404) return;
+    const keys = await prepare({ ...process.env, IMAGES: "full" });
+    Object.assign(process.env, keys, { BENCH_REMOTE_BUCKET: AWAKE_BUCKET });
+    await bucketAt(PROOFS).empty();
+    const { ok, status } = await fetch(url, { method: "DELETE", headers });
+    if (ok) return console.log(`Removed the bucket ${AWAKE_BUCKET}.`);
+    console.error(`The bucket ${AWAKE_BUCKET} was not removed: status ${status}`);
+    process.exitCode = 1;
+  };
   if (values.remove) {
     await removeAll();
+    await removeBucket();
     const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
     const containers: { name: string }[] = JSON.parse(listed.slice(listed.indexOf("[")));
     const list = async (path: string) => {
@@ -259,7 +287,7 @@ async function main() {
   }
 
   // A bucket keeps the area it was made in, so the check that needs one beside the server has its own.
-  if (Number(values.awake)) process.env.BENCH_REMOTE_BUCKET = `${NAME}-${Date.now()}`;
+  if (Number(values.awake)) process.env.BENCH_REMOTE_BUCKET = AWAKE_BUCKET;
   const bucket = required("BENCH_REMOTE_BUCKET");
   const lines = await sentences();
 
@@ -507,7 +535,7 @@ async function main() {
 
   /** Checks and a long run against the deployed server, on an index of their own that is removed after. */
   async function prove(size: string, image: Image) {
-    const prefix = `groveindex-bench/proof-${randomBytes(6).toString("hex")}`;
+    const prefix = `${PROOFS}/proof-${randomBytes(6).toString("hex")}`;
     const objects = bucketAt(prefix);
     await deploy(image, size, prefix);
     try {
@@ -534,6 +562,7 @@ async function main() {
             kill: () => call("/kill"),
             state: () => call<State>("/state"),
             machine: () => call<string>("/machine"),
+            ready,
             update,
             bucket: await bucketPlace(),
             log: say,
@@ -649,17 +678,7 @@ async function main() {
   } finally {
     if (values.out) await writeFile(values.out, `${report.join("\n")}\n`);
     await removeAll();
-    if (Number(values.awake)) {
-      const { ok, status } = await fetch(
-        `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}`,
-        { method: "DELETE", headers: { authorization: `Bearer ${token}` } },
-      );
-      if (ok) console.log(`Removed the bucket ${bucket}.`);
-      else {
-        console.error(`The bucket ${bucket} was not removed: status ${status}`);
-        process.exitCode = 1;
-      }
-    }
+    await removeBucket();
     await rm(dir, { recursive: true, force: true });
   }
 }

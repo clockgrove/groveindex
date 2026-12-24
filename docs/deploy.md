@@ -109,7 +109,7 @@ The Container uses Cloudflare's [`durable_object` scheduling policy](https://dev
 
 ### Choose a region
 
-Each search and each write makes many requests to the bucket, so the server should run beside it. `npm run deploy` sees to that: it creates the bucket near `SERVER_LOCATION`, reads where Cloudflare put it, and asks for the server in that same area. A bucket that exists already decides, whatever `SERVER_LOCATION` says. When the deploy cannot tell where the bucket is, it stops.
+Each search and each write makes many requests to the bucket, so the server should run in the same area. `npm run deploy` asks Cloudflare for that, and `status` shows the result. The deploy creates the bucket near `SERVER_LOCATION`, reads where Cloudflare put it, and names that area for the server. A bucket that exists already decides, whatever `SERVER_LOCATION` says. When the deploy cannot tell where the bucket is, it stops.
 
 Set `SERVER_LOCATION` in `wrangler.jsonc` before the first deploy:
 
@@ -122,7 +122,7 @@ Set `SERVER_LOCATION` in `wrangler.jsonc` before the first deploy:
 | Asia-Pacific          | `apac`            |
 | Oceania               | `oc`              |
 
-The area is a wish, not a guarantee. Cloudflare [places the Durable Object](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) near it, once, when it is first made. It then [chooses a place for the Container](https://developers.cloudflare.com/containers/concepts/placement/) at each start, and that can be another region. `status` says where the server runs, and names the bucket's area as `wantedRegion` when the server is not in it. The server also logs that once, and stays where it is.
+The area is a wish, not a guarantee, and it places the Durable Object, not the Container. Cloudflare [puts the Durable Object](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) near it, once, when it is first made. It [chooses a place for the Container](https://developers.cloudflare.com/containers/concepts/placement/) at each start, and that can be another region. `status` says where the server runs, and names the bucket's area as `wantedRegion` when the server is not in it. The server also logs that once, and stays where it is.
 
 In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
 
