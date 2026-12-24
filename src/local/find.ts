@@ -1,0 +1,374 @@
+/** A search. */
+import { markdownToText } from "@clockgrove/groveconvert";
+import { checkDeadline } from "../deadline.ts";
+import {
+  CONTEXT_PASSAGES,
+  contextOf,
+  passage,
+  searchPage,
+  textRows,
+  wholeText,
+} from "../search-page.ts";
+import type {
+  FindQuery,
+  FindResult,
+  IndexHit,
+  Passage,
+  Signal,
+  SpaceLeftOut,
+} from "../contract/find.ts";
+import { rerank, RERANK_LIMIT } from "../rerank.ts";
+import { type Embedder, hostedOf, paidWords } from "../embedder.ts";
+import { GroveIndexError } from "../errors.ts";
+import {
+  bestViewPerDocument,
+  deepRankedLists,
+  documentOf,
+  fuseInputs,
+  hitRows,
+  readRows,
+  poolFor,
+  type QueryVectors,
+  rankAcross,
+  RRF_K,
+  firstRead,
+  bestWithin,
+  rowsWithin,
+  rankingsFor,
+} from "../find.ts";
+import { spacesNeedingTerms } from "../indexer.ts";
+import { embedding, staged } from "../telemetry.ts";
+import { DEFAULT_ORIGIN } from "../source.ts";
+import type { Hit } from "../store.ts";
+import type { IndexState } from "./state.ts";
+import { fromElsewhere, isFresh } from "./freshness.ts";
+import { filterTerms, storeTerms } from "./terms.ts";
+import { recordTerms, exampleVectors } from "./examples.ts";
+
+export async function readFind(index: IndexState, q: FindQuery): Promise<FindResult> {
+  const fields = index.o.fields;
+  const examples = q.like === undefined ? [] : [q.like].flat();
+  const page = searchPage(q);
+  const { limit, mode } = page;
+  await index.engine.assertSameEmbedder({ sameTablesOnly: true });
+  checkDeadline();
+  // A source is refreshed from before the search; comparing a folder can run beside it.
+  const freshness = staged("freshness", () => isFresh(index));
+  freshness.catch(() => {});
+  if (index.o.source !== undefined) await freshness;
+  checkDeadline();
+  const terms = await filterTerms(index, q);
+  checkDeadline();
+  const builtFrom = (await index.store.builtFrom(index.collection)) ?? null;
+
+  checkDeadline();
+  const words = q.words?.trim() ?? "";
+  const vectors: QueryVectors = {};
+  const left = new Map<string, SpaceLeftOut>();
+  if (words !== "" && mode !== "keyword") {
+    const paid = index.spaces.filter(paidWords);
+    const asked =
+      q.embedQuery === true || (q.embedQuery === undefined && index.o.embedWords !== false);
+    const reason = q.embedQuery === false ? "query" : "setting";
+    let skipped: Embedder[] = asked ? [] : paid;
+    let skipReason: SpaceLeftOut["reason"] = reason;
+    let free = index.spaces.filter((e) => !paidWords(e) || asked);
+    if (asked && q.embedQuery !== true && index.o.readOnly === true) {
+      const blocked = await spacesNeedingTerms(index.store, free.filter(paidWords));
+      if (blocked.length > 0) {
+        skipped = blocked;
+        skipReason = "read_only";
+        free = free.filter((e) => !blocked.includes(e));
+      }
+    }
+    for (const e of skipped)
+      left.set(`${e.id}\0words`, { space: e.id, input: "words", reason: skipReason });
+    await recordTerms(index, free.filter(paidWords));
+    checkDeadline();
+    const embedded = await staged("embed", () =>
+      Promise.all(
+        free.map((e) =>
+          embedding("text", [{}], async () => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+        ),
+      ),
+    );
+    if (free.length > 0) {
+      vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
+        string,
+        Float32Array
+      >;
+    }
+  }
+  checkDeadline();
+  if (examples.length > 0) {
+    // Result filters may exclude the example itself. Only access terms restrict its lookup.
+    const access = await storeTerms(index, { filter: q.filter?.filter((term) => term.access) });
+    vectors.examples = (
+      await staged("embed", () =>
+        Promise.all(
+          examples.map((ex, i) =>
+            exampleVectors(
+              index,
+              ex,
+              q.merge?.examples[i] ?? i,
+              q.embedQuery === true,
+              access,
+              left,
+            ),
+          ),
+        ),
+      )
+    ).flat();
+  }
+
+  checkDeadline();
+  const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
+  const chosen = index.o.reranker;
+  const classify =
+    words &&
+    !examples.length &&
+    !q.merge &&
+    (chosen?.hosted !== undefined || !index.spaces.some(hostedOf))
+      ? chosen
+      : undefined;
+  const pool = poolFor(candidateLimit);
+  const perDocument = classify?.passages ?? 1;
+  const reads = classify?.documents ?? RERANK_LIMIT;
+  const rankings = rankingsFor(
+    index.spaces,
+    mode === "vector" ? "" : words,
+    vectors,
+    Math.max(pool, poolFor(perDocument > 1 ? reads * perDocument : 0)),
+  );
+  const asked = [{ store: index.store, filter: terms }];
+  let ranked: Hit[];
+  let lists: Hit[][] = [];
+  let total: number | undefined;
+  const signals = new Map<string, Signal[]>();
+  if (rankings.length === 0 && mode === "vector") {
+    ranked = [];
+  } else if (rankings.length === 0) {
+    // Keep one extra document for nextCursor. Merges also need the full distinct count.
+    const documentIds = q.merge ? new Set<string>() : undefined;
+    const rows = await rankAcross(
+      asked,
+      { limit: page.offset + limit + 1, documentIds },
+      {},
+      fields,
+      index.spaces,
+    );
+    if (documentIds) total = (q.minScore ?? 0) > 0 ? 0 : documentIds.size;
+    ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
+  } else {
+    // The first pool's order stands as it always was. Documents only deeper reads find follow
+    // it, each level appending after the shallower ones, so a page's order does not depend
+    // on how deep it reads. A reranker reorders the leading `reads` documents, so with one
+    // every page builds the order at least that far and reranks the same window.
+    const step = candidateLimit + 1;
+    const needed = Math.max(page.offset + candidateLimit + 1, classify ? reads : 0);
+    const canonical: Hit[] = [];
+    const seen = new Set<string>();
+    const read = await firstRead(asked, rankings, mode === "vector" ? "" : words, fields, pool);
+    const whole = { tops: read.tops, spaces: index.spaces, pictureOdds: index.o.pictureOdds };
+    // Documents that only a ranking without a share found follow all that the others find.
+    const mix = { ...whole, shared: true };
+    let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 }, read.from);
+    for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, mix))) {
+      seen.add(documentOf(hit));
+      canonical.push(hit);
+    }
+    for (let target = step; canonical.length < needed && !deep.done; target *= 2) {
+      deep = await deepRankedLists(asked, rankings, fields, { pool, documents: target }, deep);
+      const finished = (): boolean => canonical.length >= needed || deep.done;
+      for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, mix))) {
+        const doc = documentOf(hit);
+        if (seen.has(doc)) continue;
+        if (canonical.length >= target && !finished()) break;
+        seen.add(doc);
+        canonical.push(hit);
+      }
+    }
+    if (canonical.length < needed)
+      for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, whole)))
+        if (!seen.has(documentOf(hit))) canonical.push(hit);
+    lists = deep.lists;
+    // The deeper rows only give a reranker passages: the ranking is the same with or without one.
+    const leading = deep.leading;
+    ranked = canonical;
+    leading.forEach((list, li) => {
+      const name = rankings[li] as (typeof rankings)[number];
+      bestViewPerDocument(list).forEach((h, i) => {
+        const doc = documentOf(h);
+        const signal: Signal = { signal: name.signal, rank: i + 1, score: h.score };
+        if (name.space !== undefined && name.signal !== "words-fulltext") signal.space = name.space;
+        if (name.example !== undefined) signal.example = name.example;
+        signals.set(doc, [...(signals.get(doc) ?? []), signal]);
+      });
+    });
+  }
+  checkDeadline();
+  const documents = bestViewPerDocument(ranked);
+  // Rerank the same leading window before slicing any page.
+  const resolved = new Map<Hit, Hit["row"]>();
+  let reranked: FindResult["reranked"];
+  if (classify) {
+    const groups = await staged("rows", async () => {
+      const ranked = documents.slice(0, reads);
+      const others = ranked.map((hit) => {
+        const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
+        return bestWithin(own, perDocument)
+          .map((h) => h.row)
+          .filter((row) => row.key !== hit.row.key);
+      });
+      const [rows, passages] = await Promise.all([
+        hitRows(
+          asked,
+          ranked.map((hit) => hit.row),
+          fields,
+          { searchText: classify.headings },
+        ),
+        readRows(asked, others.flat(), fields, { searchText: classify.headings }),
+      ]);
+      const byKey = new Map(passages.flatMap((row) => (row ? [[row.key, row]] : [])));
+      const read = ranked.flatMap((hit, i) => {
+        const row = rows[i];
+        const more = others[i]!.flatMap((name) => byKey.get(name.key) ?? []);
+        return row ? [{ hit, row, more }] : [];
+      });
+      // A document that is gone since it was ranked gives its place to the next.
+      documents.splice(0, ranked.length, ...read.map(({ hit }) => hit));
+      return read.map(({ hit, row, more }) => {
+        resolved.set(hit, row);
+        // A picture or sound has only its file name as text, which says nothing of what it holds.
+        return [row, ...more]
+          .filter((r) => r.viewKind === "text" || r.viewKind === "transcript")
+          .slice(0, perDocument)
+          .map((passage) => {
+            const own = passage === row ? hit : { ...hit, row: passage };
+            resolved.set(own, passage);
+            const text = classify.headings
+              ? markdownToText(passage.searchText ?? passage.text ?? "")
+              : passage.text;
+            return { hit: own, text };
+          });
+      });
+    });
+    checkDeadline();
+    // Documents without a passage to read keep their places; the others fill the rest.
+    const places = groups.flatMap((group, i) => (group.length > 0 ? [i] : []));
+    if (places.length > 0) {
+      try {
+        const read = places.map((i) => groups[i]!);
+        const reordered = await staged("rerank", () => rerank(words, read, classify));
+        reordered.forEach(({ hit }, i) => {
+          documents[places[i]!] = hit;
+        });
+        if (classify.hosted) reranked = { by: classify.hosted.id };
+      } catch (err) {
+        // A service that is down must not take search with it: the fused order stands.
+        if (!classify.hosted) throw err;
+        reranked = {
+          by: classify.hosted.id,
+          error: err instanceof GroveIndexError ? err.code : "rerank_failed",
+        };
+      }
+      checkDeadline();
+    }
+  }
+  const { hits: top, ...continuation } = page.slice(documents);
+  const overlaps = index.passageModel !== undefined;
+  // The whole text of a hit is wider than its view, but never than what the caller may read.
+  const readable = terms.filter((term) => term.access || term.field !== "view");
+  checkDeadline();
+  const hits = await staged("rows", async () => {
+    const unread = top.filter((hit) => !resolved.has(hit));
+    const rows = await hitRows(
+      asked,
+      unread.map((hit) => hit.row),
+      fields,
+    );
+    unread.forEach((hit, i) => {
+      if (rows[i]) resolved.set(hit, rows[i]);
+    });
+    const there = top.filter((hit) => resolved.has(hit));
+    return Promise.all(
+      there.map(async (candidate, i): Promise<IndexHit> => {
+        const { score } = candidate;
+        const row = resolved.get(candidate)!;
+        checkDeadline();
+        const hit: IndexHit = {
+          collection: index.collection,
+          id: row.id,
+          uri: row.uri,
+          rank: page.offset + i + 1,
+          score,
+          view: row.view,
+          media: row.viewKind,
+          fields: { ...row.fields, ...row.sidecar },
+          provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
+          signals: signals.get(documentOf({ row })) ?? [],
+        };
+        if (row.anchor !== undefined) hit.anchor = row.anchor;
+        const text = passage(row, words);
+        if (text !== undefined) hit.text = text;
+        const wanted = Math.max(q.passages ?? 0, q.context ? CONTEXT_PASSAGES : 0);
+        if (wanted > 0) {
+          const within = await rowsWithin(asked[0]!, row.id, rankings, fields, wanted + 1);
+          const own = within.find((h) => h.row.key === row.key);
+          const rest = within.filter((h) => h !== own);
+          const matched = [{ row, score: own?.score ?? rest[0]?.score ?? score }, ...rest];
+          if (q.passages !== undefined) {
+            hit.passages = matched.slice(0, q.passages).map((h): Passage => {
+              const { view, viewKind: media, anchor } = h.row;
+              const text = passage(h.row, words);
+              return {
+                view,
+                media,
+                ...(anchor !== undefined && { anchor }),
+                ...(text !== undefined && { text }),
+                score: h.score,
+              };
+            });
+          }
+          if (q.context) {
+            const rows = await textRows(index.store, row, fields, readable);
+            const best = matched.slice(0, CONTEXT_PASSAGES).map((h) => h.row);
+            const context = contextOf(rows, best, words, q.context, overlaps);
+            if (context.length > 0) hit.context = context;
+          }
+        }
+        if (q.include?.includes("documentText")) {
+          const documentText = await wholeText(index.store, row, fields, readable, overlaps);
+          if (documentText !== undefined) hit.documentText = documentText;
+        }
+        if (row.metadata !== undefined) hit.metadata = row.metadata;
+        return hit;
+      }),
+    );
+  });
+  const fresh = await freshness;
+  // A build that never finished still holds what a source wrote; `put` alone writes none.
+  const fromSource = !fresh && builtFrom === null && (await fromElsewhere(index));
+  return {
+    ...continuation,
+    ...(q.merge && {
+      merge: {
+        limit: candidateLimit,
+        ...(total !== undefined && { total }),
+      },
+    }),
+    hits,
+    ...(reranked && { reranked }),
+    ...(left.size > 0 && { spacesLeftOut: [...left.values()] }),
+    fresh,
+    indexes: [
+      {
+        collection: index.collection,
+        backend: "local",
+        fresh,
+        builtFrom,
+        ...(fromSource && { fromSource }),
+      },
+    ],
+  };
+}

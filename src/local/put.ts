@@ -1,0 +1,146 @@
+/** Writes pushed documents. */
+import type { PutDocument, PutOptions, PutWritten } from "../contract/documents.ts";
+import { sourceChanges, heardBy, refreshTree } from "../indexer.ts";
+import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "../push.ts";
+import {
+  type LoadedDocument,
+  PUSH_ORIGIN,
+  type SourceDocument,
+  viewKind,
+  type UnreadDocument,
+} from "../source.ts";
+import { readForWrite } from "../store.ts";
+import { gated, transcriberNotNamed } from "../transcriber.ts";
+import { type IndexState, invalid } from "./state.ts";
+import { upkeep } from "./upkeep.ts";
+import { folderSaves } from "./jobs.ts";
+
+export async function put(
+  index: IndexState,
+  documents: PutDocument | PutDocument[],
+  { within, ...options }: PutOptions = {},
+): Promise<PutWritten> {
+  if (index.o.readOnly) throw invalid("This index is read-only and never writes.");
+  const limit = index.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
+  const given = [documents].flat();
+  const seen = new Set<string>();
+  for (const d of given) {
+    if (seen.has(d?.id)) throw invalid(`Document id "${d.id}" is given twice.`, { id: d.id });
+    seen.add(d?.id);
+    if (d.collection !== undefined && d.collection !== index.collection) {
+      throw invalid(
+        `Document "${d.id}" names collection "${d.collection}", not "${index.collection}".`,
+        {
+          id: d.id,
+          collection: d.collection,
+        },
+      );
+    }
+  }
+  const canonical = new Map<string, LoadedDocument>();
+  const docs: SourceDocument[] = [];
+  const unread: UnreadDocument[] = [];
+  const sent: Awaited<ReturnType<typeof readPut>>[] = [];
+  for (const d of given) {
+    const read = await readPut(d, limit, within);
+    sent.push(read);
+    const { source, loaded, warnings } = await canonicalizePut(
+      read.doc,
+      index.o.fields,
+      options,
+      limit,
+      read.sourcePath,
+      index.passageModel,
+    );
+    docs.push(source);
+    canonical.set(source.id, loaded);
+    for (const { code, message } of warnings) unread.push({ id: source.id, code, message });
+  }
+  const folder = index.folderStore && (await folderSaves(index));
+  const lock = folder ? { release: async () => {} } : await index.engine.acquireWriter();
+  try {
+    const changes = await readForWrite(index.store, async () => {
+      await index.engine.assertSameEmbedder();
+      return sourceChanges(
+        index.store,
+        index.collection,
+        docs,
+        PUSH_ORIGIN,
+        index.o.fields,
+        false,
+        undefined,
+        heardBy(index.listening()),
+      );
+    });
+    const stale = new Set(changes.stale.map((d) => d.id));
+    const t = index.o.transcriber;
+    const named = t !== undefined && options.transcriber === t.id;
+    // Refused before anything is written, as sync refuses it.
+    if (t !== undefined && gated(t) && !named) {
+      const audible = docs.some(
+        (d) =>
+          stale.has(d.id) &&
+          (canonical.get(d.id) as LoadedDocument).views.some(
+            (v) => viewKind(v) === "audio" && (v.audio?.length ?? 0) > 0,
+          ),
+      );
+      if (audible) throw transcriberNotNamed(t, "put");
+    }
+    if (folder) {
+      // Written to the ledger first. A step, this program's or another's, commits them.
+      const saved = await folder.put(
+        docs.map((source, i) => ({
+          doc: sent[i]!.doc,
+          ...(sent[i]!.sourcePath !== undefined && { sourcePath: sent[i]!.sourcePath }),
+          prepared: {
+            doc: source,
+            loaded: canonical.get(source.id) as LoadedDocument,
+            warnings: unread.filter(({ id }) => id === source.id),
+          },
+        })),
+        options,
+      );
+      return {
+        writtenIds: saved.written,
+        unchangedIds: saved.unchanged,
+        embeddedImages: saved.counts.embeddedImages ?? 0,
+        embeddedTexts: saved.counts.embeddedTexts ?? 0,
+        embeddedAudio: saved.counts.embeddedAudio ?? 0,
+        transcribedS: saved.counts.transcribedS ?? 0,
+        ...(saved.unread.length > 0 && { unread: saved.unread }),
+      };
+    }
+    const stats = await refreshTree({
+      store: index.store,
+      embedders: index.spaces,
+      ...(t && {
+        transcriber: t,
+        transcriberNamed: named,
+        ...(index.language !== undefined && { language: index.language }),
+      }),
+      source: {
+        origin: PUSH_ORIGIN,
+        list: async () => docs,
+        load: async (doc) => canonical.get(doc.id) as LoadedDocument,
+      },
+      fields: index.o.fields,
+      tree: index.collection,
+      changes,
+      partial: true,
+      recordBuiltFrom: false,
+      partly: unread,
+    });
+    await upkeep(index, stats.written > 0);
+    return {
+      writtenIds: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
+      unchangedIds: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
+      embeddedImages: stats.embeddedImages,
+      embeddedTexts: stats.embeddedTexts,
+      embeddedAudio: stats.embeddedAudio,
+      transcribedS: stats.transcribedS,
+      ...(unread.length > 0 && { unread }),
+    };
+  } finally {
+    await lock.release();
+  }
+}
