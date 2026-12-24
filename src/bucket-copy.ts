@@ -927,7 +927,9 @@ export class BucketCopy {
       for (let missed: string | undefined; ; ) {
         const manifest = await newest(join(dir, folder));
         if (!manifest) break;
-        const published = last?.record.tables[table];
+        // A table made again after a reset can have a version of the old one's number: it is
+        // another table, and never taken for the published one.
+        const published = dropped.includes(table) ? undefined : last?.record.tables[table];
         if (published?.startsWith(`${folder}/_versions/${manifest}.`)) {
           tables[table] = published;
           for (const name of last!.names) if (name.startsWith(`${folder}/`)) names.add(name);
