@@ -68,6 +68,8 @@ const ASK_MS = 15;
 const PREPARE_ASK_MS = 1000;
 /** The most bytes of one document sent to a job. */
 const DOCUMENT_LIMIT = 64 * 1024 * 1024;
+/** How long a `sync` that the copy did not confirm is known when it is sent again. */
+const UNCONFIRMED_MS = 60_000;
 /** How long an ended job is kept. */
 const KEPT_MS = 30 * 24 * 60 * 60_000;
 const COUNTED = [
@@ -259,6 +261,12 @@ export class FolderSaves {
   private blocked?: IngestJobStatus["blocked"];
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
+
+  /** By origin, the last `sync` that was made and that the folder's copy did not confirm in time. */
+  private readonly unconfirmed = new Map<
+    string,
+    { callId: string; result: SyncResult; until: number }
+  >();
 
   /** The media of this collection's documents on their way in. */
   readonly parts: Parts;
@@ -518,8 +526,25 @@ export class FolderSaves {
   async sync(request: SyncRequest): Promise<SyncResult> {
     for (;;) {
       try {
-        const result = await this.syncNow(request);
-        await this.confirmed();
+        const origin = this.host.originOf(request);
+        const before = this.unconfirmed.get(origin);
+        const known = before && Date.now() < before.until && before.callId === request.callId;
+        const result = known ? before.result : await this.syncNow(request);
+        this.unconfirmed.delete(origin);
+        try {
+          await this.confirmed();
+        } catch (error) {
+          if (!(error instanceof GroveIndexError) || error.code !== "unavailable") throw error;
+          const until = Date.now() + UNCONFIRMED_MS;
+          const { callId } = request;
+          if (callId) this.unconfirmed.set(origin, { callId, result, until });
+          const { code, message, hint, details } = error;
+          throw new GroveIndexError(code, message, {
+            ...(hint !== undefined && { hint }),
+            details: { ...details, unconfirmed: true },
+            cause: error,
+          });
+        }
         return result;
       } catch (error) {
         // A job that ended took a part with it: the request is looked at again, and lacks it now.
