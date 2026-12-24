@@ -35,6 +35,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_SPEECH`                                    | no     | The [speech model](#the-language-of-recordings)                                                                |
 | `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                                                |
 | `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                                                   |
+| `GROVEINDEX_COPY`, `GROVEINDEX_COPY_ENDPOINT`          | no     | A [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket), and its endpoint                   |
 | `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket                             |
 | `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region. Only with a source                                                          |
 | `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET`     | no     | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory)                       |
@@ -67,7 +68,7 @@ docker compose up --detach --wait
 
 On a host that already uses port 80 or 443, set `GROVEINDEX_HTTP_PORT` and `GROVEINDEX_HTTPS_PORT` in `.env`. The public ports 80 and 443 must still reach them, or Caddy cannot obtain the certificate.
 
-The command returns once the server has loaded its models. The index is kept in the `index` volume. To keep it [on another disk](#make-the-disk-or-the-machine-bigger), set `GROVEINDEX_DATA` to a folder there. To keep it in object storage, set `GROVEINDEX_STORE` to an `s3://` root.
+The command returns once the server has loaded its models. The index is kept in the `index` volume. To also keep a [copy of it in a bucket](operations.md#a-copy-in-a-bucket), set `GROVEINDEX_COPY`. To keep it [on another disk](#make-the-disk-or-the-machine-bigger), set `GROVEINDEX_DATA` to a folder there. To keep it in object storage, set `GROVEINDEX_STORE` to an `s3://` root.
 
 The server runs without root and without capabilities, on a read-only file system. It can write to the index and to `/tmp`, which is in memory. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
 

@@ -54,6 +54,13 @@ export interface IndexStatus {
   /** Whether every copy of removed documents is gone from the store. */
   removal?: RemovalStatus;
   /**
+   * The index's copy in a bucket, on the server that publishes it. `writer` is false once another
+   * server has taken the copy over: this one then takes no saves. `lacking` counts the saves,
+   * patches and removals made here that the copy does not hold yet, and `error` says why the last
+   * publish failed, while it is tried again.
+   */
+  copy?: { writer: boolean; lacking: number; error?: { code: string; message: string } };
+  /**
    * Set when the disk of an index folder is almost full, with its free bytes. Make room: with
    * still fewer, saves fail with `disk_full`.
    */

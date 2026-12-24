@@ -136,6 +136,17 @@ export function openApi(): Json {
         default: other,
       };
     }
+    if (op === "remove") {
+      const { default: other, ...rest } = post.responses;
+      post.responses = {
+        ...rest,
+        "202": {
+          description: "Removed, and not yet in the index's copy in a bucket; wait for `job`",
+          content: answer,
+        },
+        default: other,
+      };
+    }
     paths[`/v1/collections/{collection}/${op}`] = { parameters: [inPath("collection")], post };
   }
   const status = json(ref("Job", JOB_ANSWER));

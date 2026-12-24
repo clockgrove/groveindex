@@ -259,7 +259,7 @@ For example, in a collection with a declared string field `state`, to make all d
 }
 ```
 
-`patch` sets only the declared fields supplied in `fields`, without receiving media, converting or embedding. Send just the selector to `remove`, or `{ "all": true }` to remove every document of the collection, whoever added it. [Removed documents](privacy.md#removed-documents) says how to learn when every copy is gone. An undeclared field in a filter or update fails with `invalid_input`.
+`patch` sets only the declared fields supplied in `fields`, without receiving media, converting or embedding. Send just the selector to `remove`, or `{ "all": true }` to remove every document of the collection, whoever added it. [Removed documents](privacy.md#removed-documents) says how to learn when every copy is gone. A server that keeps a [copy in a bucket](operations.md#a-copy-in-a-bucket) answers `remove` once the copy has the removal. If the bucket cannot be reached, it answers HTTP 202 with a `job`, whose status is `running` until the copy has it. An undeclared field in a filter or update fails with `invalid_input`.
 
 ## Put and files
 
