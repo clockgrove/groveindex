@@ -568,6 +568,12 @@ export class LanceStore implements Store {
     return (await this.ledger())?.facts(HAS).includes(name) ?? false;
   }
 
+  /** Whether a reset is dropping this table, or was killed while it did. */
+  private async dropping(name: string): Promise<boolean> {
+    if (!this.layout.documents || !existsSync(join(this.dir, "ledger.db"))) return false;
+    return (await this.bare()).facts(DROPPING).includes(name);
+  }
+
   /** Finishes the drop of tables that a reset was killed in. Called with the step lock held. */
   private async finishDrops(): Promise<void> {
     if (!this.layout.documents || !existsSync(join(this.dir, "ledger.db"))) return;
@@ -1053,10 +1059,16 @@ export class LanceStore implements Store {
     if (this.remote) return this.remoteTable(name, mode);
     await this.guard(mode);
     const folder = join(this.dir, `${name}.lance`);
-    const present = await stat(join(folder, "_versions")).then(
-      () => true,
-      () => false,
-    );
+    const files = (part: string) => readdir(join(folder, part)).catch(() => undefined);
+    // LanceDB makes the folder of a new table's versions before the first of them. Until that is
+    // there, for a moment or for good after a kill, there is no table. Rows come after it, so rows
+    // beside an empty folder of versions are damage, which opening the table reports, unless a
+    // reset is dropping the table.
+    const versions = await files("_versions");
+    const present =
+      versions !== undefined &&
+      (versions.some((file) => /^\w+\.manifest$/.test(file)) ||
+        (!!(await files("data"))?.length && !(await this.dropping(name))));
     checkDeadline();
     if (present) {
       const open = this.tables.get(name);
@@ -1065,8 +1077,10 @@ export class LanceStore implements Store {
     }
     this.tables.delete(name);
     if (name === this.layout.rowsName) this.stored.clear();
-    // A table that is gone altogether, as LanceDB says of one it cannot find: reported as damage.
-    if (!existsSync(folder) && (await this.has(name)))
+    // A table the folder has had and no reset dropped, as LanceDB says of one it cannot find:
+    // reported as damage when it is gone altogether or has no version left. One that lost the
+    // folder of its versions is made again.
+    if ((versions !== undefined || !existsSync(folder)) && (await this.has(name)))
       throw new Error(`Not found: ${folder}/_versions`);
     if (mode !== "write") return undefined;
     await rm(folder, { recursive: true, force: true });
@@ -2674,11 +2688,9 @@ export class LanceStore implements Store {
     const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
     const erasing = await this.eraseDue();
     if (!behind && !erasing) return;
-    const turn = tryLock(this.dir, "upkeep");
-    // Another program's call does it.
-    if (!turn) return;
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. It gives up
-    // when this store holds the step lock itself, or comes to need the tables to itself.
+    // when this store holds the step lock itself, or comes to need the tables to itself. The step
+    // lock is always the first of the two: a drop of tables holds it and waits for the upkeep's.
     let alone: { release(): Promise<void> } | undefined;
     if (this.lostUpkeep) {
       this.yielding = new AbortController();
@@ -2688,13 +2700,14 @@ export class LanceStore implements Store {
         const { signal } = this.yielding;
         alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs, signal }));
       } catch {
-        turn.release();
         return;
       } finally {
         this.yielding = undefined;
       }
     }
-    this.upkeeping = true;
+    this.turn = tryLock(this.dir, "upkeep");
+    // Another program's call does it.
+    if (!this.turn) return alone?.release();
     try {
       if (behind) {
         for (const column of await this.vectorsDue(behind))
@@ -2711,9 +2724,8 @@ export class LanceStore implements Store {
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
-      this.upkeeping = false;
+      this.letGo();
       await alone?.release();
-      turn.release();
     }
   }
 
@@ -2908,34 +2920,60 @@ export class LanceStore implements Store {
    * together. The replaced files go once no search can be reading them.
    */
   async erase(options: EraseOptions = {}): Promise<RemovalStatus> {
-    if (!this.layout.documents || this.upkeeping) return this.eraseNow(options);
+    if (!this.layout.documents || this.turn) return this.eraseNow(options);
     // One upkeep call runs per folder. A caller that holds the step lock never waits for it.
-    const turn = this.slot
+    this.turn = this.slot
       ? tryLock(this.dir, "upkeep")
       : await lock(this.dir, "upkeep", { timeoutMs: this.lockTimeoutMs });
-    if (!turn) return this.removal();
-    this.upkeeping = true;
+    if (!this.turn) return this.removal();
     try {
-      try {
-        return await this.eraseNow(options);
-      } catch (error) {
-        if (!isConflict(error)) throw error;
-        // A save won the commit. This try runs alone.
-        const alone = this.slot ? undefined : await this.hold();
-        try {
-          return await this.eraseNow(options);
-        } finally {
-          await alone?.release();
-        }
-      }
+      return await this.eraseNow(options);
+    } catch (error) {
+      if (!isConflict(error) || this.slot) throw error;
     } finally {
-      this.upkeeping = false;
-      turn.release();
+      this.letGo();
+    }
+    // A save won the commit. This try runs alone, and takes the step lock first, as every holder
+    // of both does.
+    const alone = await this.hold();
+    this.turn = tryLock(this.dir, "upkeep");
+    try {
+      if (!this.turn) return await this.removal();
+      return await this.eraseNow(options);
+    } finally {
+      this.letGo();
+      await alone.release();
     }
   }
 
-  /** Whether this store holds the folder's upkeep lock. */
-  private upkeeping = false;
+  /** The folder's upkeep lock, while this store holds it. */
+  private turn?: Held;
+
+  private letGo(): void {
+    this.turn?.release();
+    this.turn = undefined;
+  }
+
+  /**
+   * The step lock for upkeep that needs the tables to itself. A program that holds both locks took
+   * the step lock first, so when it is not free the upkeep's is given up and taken again after it.
+   * `false` when another program's upkeep came between.
+   */
+  private async alone(): Promise<{ release(): Promise<void> } | false | undefined> {
+    if (!this.layout.documents || this.slot) return undefined;
+    const free = await this.tryHold();
+    if (free) return free;
+    const held = this.turn !== undefined;
+    this.letGo();
+    // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
+    const alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs }));
+    if (!held) return alone;
+    this.turn = tryLock(this.dir, "upkeep");
+    if (this.turn) return alone;
+    await alone.release();
+    this.tendLater();
+    return false;
+  }
 
   private async eraseNow(options: EraseOptions = {}): Promise<RemovalStatus> {
     await this.commit();
@@ -2966,9 +3004,14 @@ export class LanceStore implements Store {
     if (done.length === 0 && !o.now && !this.pruning && !this.pruneDue())
       return removalStatus(held);
     if (!(await this.prune(cutoff, o.pause))) return removalStatus(held);
-    if (this.layout.documents) await this.sweepQueue(cutoff);
+    const strays = this.layout.documents && (await this.sweepQueue(cutoff));
     const swept = (await o.sweep?.(cutoff, done.at(-1)?.at ?? 0)) ?? true;
     if (!swept || done.length === 0) return removalStatus(held);
+    // A queue file too new to tell from one being written may hold a removed document.
+    if (strays) {
+      this.tendLater();
+      return removalStatus(held);
+    }
     await this.batch(() => this.unrecordRemovals(done));
     return removalStatus(held.filter((r) => !done.includes(r)));
   }
@@ -3129,18 +3172,25 @@ export class LanceStore implements Store {
     ledger.checkpoint();
   }
 
-  /** Deletes the queue files from before `cutoff` that no waiting work names. */
-  private async sweepQueue(cutoff: number): Promise<void> {
+  /**
+   * Deletes the queue files from before `cutoff` that no waiting work names. Answers whether one
+   * was left for being too new.
+   */
+  private async sweepQueue(cutoff: number): Promise<boolean> {
     // A file is written before the ledger names it, so a new one is never a stray, whatever the
     // caller's hurry. What a removed document was sent in went when its work was settled.
     const before = Math.min(cutoff, Date.now() - KEEP_VERSIONS_MS);
     const named = new Set((await this.ledger())?.files() ?? []);
     const folder = join(this.dir, QUEUE_FOLDER);
+    let left = false;
     for (const name of await readdir(folder).catch(() => [])) {
       if (named.has(name)) continue;
       const found = await stat(join(folder, name)).catch(() => undefined);
-      if (found && found.mtimeMs < before) await rm(join(folder, name), { force: true });
+      if (!found) continue;
+      if (found.mtimeMs < before) await rm(join(folder, name), { force: true });
+      else left = true;
     }
+    return left;
   }
 
   /** Every table but the format record, those of other declared fields and embedders included. */
@@ -3224,7 +3274,8 @@ export class LanceStore implements Store {
     const { remote } = this;
     if (!remote) {
       // Files no version names are deleted here, so no write may be in flight.
-      const alone = this.layout.documents && !this.slot ? await this.hold() : undefined;
+      const alone = await this.alone();
+      if (alone === false) return false;
       try {
         for (const name of await this.tablesHeld())
           await pruneTable((await this.table(name, "read"))!, cutoff);

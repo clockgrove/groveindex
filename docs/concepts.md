@@ -258,11 +258,11 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 | Field               | Meaning                                                                           |
 | ------------------- | --------------------------------------------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 3 in a folder and format 2 in a bucket. |
+| `formatVersion`     | The index format. GroveIndex reads format 4 in a folder and format 2 in a bucket. |
 | `groveIndexVersion` | The last writer's GroveIndex version.                                             |
 | `lanceVersion`      | The last writer's `@lancedb/lancedb` version.                                     |
 
-An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, is refused by a version that reads format 3.
+An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, or of format 3, which kept waiting work and removals in tables, is refused by a version that reads format 4.
 
 ## Versions
 
