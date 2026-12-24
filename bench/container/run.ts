@@ -587,7 +587,8 @@ async function main() {
     );
     const { result } = (await answer.json()) as { result?: { location?: string } };
     const place = result?.location?.toUpperCase() ?? "unknown";
-    if (values.region && place !== values.region)
+    // The always-on check's server follows its bucket, wherever Cloudflare made it.
+    if (values.region && !Number(values.awake) && place !== values.region)
       throw new Error(`The bucket's region is ${place}, and the container's ${values.region}.`);
     return place;
   }
@@ -640,7 +641,8 @@ async function main() {
   /** Checks and a long run against the deployed server, on an index of their own that is removed after. */
   async function prove(size: string, image: Image) {
     const objects = bucketAt(PREFIX);
-    await objects.empty();
+    // The always-on check's bucket is made by its deploy.
+    if (!Number(values.awake)) await objects.empty();
     await deploy(image, size, PREFIX);
     try {
       if (Number(values.awake)) await started(() => call<State>("/state"), say);
@@ -725,7 +727,6 @@ async function main() {
   }
 
   try {
-    // The always-on check's bucket is made by its deploy.
     if (!Number(values.awake)) await bucketPlace();
     const image = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
     await writeFile(

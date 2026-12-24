@@ -219,6 +219,8 @@ export default {
             await slotOf(env, ((await request.json()) as { slot: string }).slot).state(),
           );
         case "/state":
+          // To ask which slot serves would start the server, which is for the cron trigger to do.
+          if (!(await routerOf(env).route())) return Response.json({ running: false });
           return Response.json(await (await serverOf(env)).state());
         case "/machine":
           return Response.json(await (await serverOf(env)).machine());
