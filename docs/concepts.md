@@ -242,7 +242,7 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 | Field               | Meaning                                       |
 | ------------------- | --------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 4.  |
+| `formatVersion`     | The index format. GroveIndex reads format 5.  |
 | `groveIndexVersion` | The last writer's GroveIndex version.         |
 | `lanceVersion`      | The last writer's `@lancedb/lancedb` version. |
 

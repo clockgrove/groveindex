@@ -16,7 +16,7 @@ export const FORMAT_TABLE = "index_format";
  * not know, which is all that stops an older one from serving and writing tables a newer one has
  * left behind.
  */
-export const FOLDER_FORMAT_VERSION = 4;
+export const FOLDER_FORMAT_VERSION = 5;
 
 // LanceDB exports its dist entry point but not its package.json.
 const writer = {

@@ -55,7 +55,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type * as Arrow from "apache-arrow";
 import { arrowTable } from "./arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
@@ -189,23 +189,27 @@ const vectorColumn = (id: string): string =>
 
 type TableKey = { id: string; revision: string };
 
-/** LanceDB takes 128 characters: the longest prefix and the hash leave this much for the model. */
-const NAME_LIMIT = 128 - "sources_".length - 13;
 const DOCUMENTS = "documents_";
 
-const tableSuffix = (embedders: TableKey[], layout: string, prefix: string): string => {
+/**
+ * A folder's documents table: `documents_<start of the id and revision>_<hash of every space and
+ * the layout>`. The start is short, because Windows limits a path to 259 characters and LanceDB
+ * makes long ones under the table's name.
+ */
+export function documentsTableName(embedders: TableKey[]): string {
   const hash = sha256Hex(
-    JSON.stringify({ layout, spaces: embedders.map((e) => [e.id, e.revision]) }),
+    JSON.stringify({ layout: FOLDER_LAYOUT, spaces: embedders.map((e) => [e.id, e.revision]) }),
   );
   const first = embedders[0];
-  const name = `${safe(first?.id ?? "")}_${safe(first?.revision ?? "")}`;
-  return `${name.slice(0, NAME_LIMIT + "sources_".length - prefix.length)}_${hash.slice(0, 12)}`;
-};
-
-/** A folder's documents table: `documents_<id>_<revision>_<hash of every space and the layout>`. */
-export function documentsTableName(embedders: TableKey[]): string {
-  return `${DOCUMENTS}${tableSuffix(embedders, FOLDER_LAYOUT, DOCUMENTS)}`;
+  const name = safe(`${first?.id ?? ""}_${first?.revision ?? ""}`);
+  return `${DOCUMENTS}${name.slice(0, 24)}_${hash.slice(0, 12)}`;
 }
+
+/**
+ * The longest path of an index folder on Windows: a path has 259 characters there, and the longest
+ * file of an index is `/<documents table>.lance/_indices/<uuid>/bitmap_page_lookup.lance`.
+ */
+const WINDOWS_FOLDER = 134;
 
 type Mode = "read" | "modify" | "write";
 
@@ -811,6 +815,16 @@ export class LanceStore implements Store {
         { hint: "Run `gidx adopt` on the folder again." },
       );
     assertSupportedPlatform(options.platform);
+    const { length } = resolve(dir);
+    if ((options.platform ?? process).platform === "win32" && length > WINDOWS_FOLDER)
+      throw new GroveIndexError(
+        "store_settings_invalid",
+        `The path of the index folder has ${length} characters, and Windows allows it ${WINDOWS_FOLDER}: ${resolve(dir)}`,
+        {
+          hint: "Keep the index in a folder with a shorter path.",
+          details: { length, limit: WINDOWS_FOLDER },
+        },
+      );
     checkFields(options.fields);
     const m = await (options.importLance ?? importLanceDefault)();
     return new LanceStore(dir, m, options);
