@@ -162,6 +162,23 @@ export function required(name: string): string {
   return value;
 }
 
+/** Prints what the server's Worker logs of its starts, stops, failures and repeated requests. */
+export function followed(dir: string): ChildProcess {
+  const args = ["node_modules/wrangler/bin/wrangler.js", "tail", SERVER, "--format", "json"];
+  const tail = spawn(process.execPath, args, { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
+  tail.on("error", (error) => console.error(`The Worker's log is not followed. ${error}`));
+  tail.on("exit", (code) => {
+    if (code) console.error(`The Worker's log is no longer followed (${code}).`);
+  });
+  tail.stdout?.setEncoding("utf8").on("data", (text: string) => {
+    for (const [line] of text.matchAll(
+      /(Started|Stopping) the server[^"]*|The server (stopped|did not|could not)[^"]*|Asked again[^"]*/g,
+    ))
+      console.log(redacted(line));
+  });
+  return tail;
+}
+
 /** The images of a Worker's server in Cloudflare's registry, each with its tag, oldest first. */
 export function images(wrangler: (args: string[]) => string, worker: string): string[] {
   const own = `${worker.toLowerCase()}-groveindexserver-`;
@@ -282,20 +299,8 @@ async function main() {
   await cp(join(import.meta.dirname, "src/server.js"), join(dir, "src/bench.js"));
   run(dir, "npm", ["ci", "--ignore-scripts"]);
   let tail: ChildProcess | undefined;
-  /** Prints what the template's Worker logs of its server's starts, stops and failures. */
   const follow = () => {
-    const args = ["node_modules/wrangler/bin/wrangler.js", "tail", SERVER, "--format", "json"];
-    tail = spawn(process.execPath, args, { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
-    tail.on("error", (error) => console.error(`The Worker's log is not followed. ${error}`));
-    tail.on("exit", (code) => {
-      if (code) console.error(`The Worker's log is no longer followed (${code}).`);
-    });
-    tail.stdout?.setEncoding("utf8").on("data", (text: string) => {
-      for (const [line] of text.matchAll(
-        /(Started|Stopping) the server[^"]*|The server (stopped|did not|could not)[^"]*/g,
-      ))
-        console.log(line);
-    });
+    tail = followed(dir);
   };
   const removeAll = async () => {
     tail?.kill();

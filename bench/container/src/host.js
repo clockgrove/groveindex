@@ -4,10 +4,15 @@ import app from "./index.ts";
 
 export { GroveIndexRouter, GroveIndexServer } from "./server.js";
 
-/** Counts the runs of the host's own cron trigger. */
+/** Counts the runs of the host's own cron trigger, and keeps when the first of any trigger was. */
 export class Own extends DurableObject {
-  add() {
-    this.ctx.storage.kv.put("runs", this.runs() + 1);
+  add(own) {
+    if (!this.first()) this.ctx.storage.kv.put("first", Date.now());
+    if (own) this.ctx.storage.kv.put("runs", this.runs() + 1);
+  }
+
+  first() {
+    return this.ctx.storage.kv.get("first");
   }
 
   runs() {
@@ -17,8 +22,8 @@ export class Own extends DurableObject {
 
 export default {
   async scheduled(event, env, ctx) {
-    if (event.cron === "* * * * *") return app.scheduled(event, env, ctx);
-    await env.OWN.getByName("own").add();
+    await env.OWN.getByName("own").add(event.cron !== "* * * * *");
+    await app.scheduled(event, env, ctx);
   },
 
   async fetch(request, env, ctx) {
@@ -32,6 +37,7 @@ export default {
     const server = route && env.GROVEINDEX_SERVER.getByName(route.serving, near);
     if (pathname === "/bench/kill") await server.kill();
     return Response.json({
+      firstCron: await env.OWN.getByName("own").first(),
       ownRuns: await env.OWN.getByName("own").runs(),
       route,
       server: await server?.state(),

@@ -5,6 +5,7 @@
  * has wrangler build it. The slim image must be built (`node scripts/image.ts slim`).
  */
 import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +15,17 @@ import { parseArgs } from "node:util";
 import { GroveIndexClient } from "../../src/client.ts";
 import { packageVersion } from "../../src/version.ts";
 import { type Route, type State, started } from "./awake.ts";
-import { images, newKey, PREFIX, redacted, remove, required, run, SERVER } from "./run.ts";
+import {
+  followed,
+  images,
+  newKey,
+  PREFIX,
+  redacted,
+  remove,
+  required,
+  run,
+  SERVER,
+} from "./run.ts";
 import { bucketAt } from "./soak.ts";
 
 const root = join(import.meta.dirname, "../..");
@@ -163,7 +174,7 @@ async function main() {
   /** Deploys as the page says, with these settings over its own. */
   const deploy = async (path: string) => {
     await configure({
-      SERVER_SIZE: "standard-1",
+      SERVER_SIZE: "standard-2",
       GROVEINDEX_EMBEDDER: "scripted",
       GROVEINDEX_STORE: `s3://${bucket}/${PREFIX}/${path}`,
       GROVEINDEX_STORE_ENDPOINT: endpoint,
@@ -172,15 +183,22 @@ async function main() {
     return /https:\/\/\S+\.workers\.dev/.exec(said)?.[0] ?? "";
   };
 
+  let tail: ChildProcess | undefined;
   try {
     const url = await deploy("index");
+    tail = followed(dir);
     assert.ok(url, "The account has no workers.dev subdomain.");
     const bench = async (path: "state" | "kill") => {
       const answer = await fetch(`${url}/bench/${path}`, {
         headers: { authorization: `Bearer ${benchKey}` },
       });
       if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
-      return (await answer.json()) as { ownRuns: number; route?: Route; server?: State };
+      return (await answer.json()) as {
+        ownRuns: number;
+        firstCron?: number;
+        route?: Route;
+        server?: State;
+      };
     };
     const search = async () => {
       const answer = await fetch(`${url}/search?words=quillon`);
@@ -197,6 +215,11 @@ async function main() {
     };
 
     await started(async () => (await bench("state")).server ?? ({ running: false } as State), say);
+    const begun = await bench("state");
+    const waited = begun.server!.at - begun.firstCron!;
+    await say(
+      `That was ${(waited / 1000).toFixed(1)} s after Cloudflare first ran a cron trigger of it.`,
+    );
     const client = new GroveIndexClient({ url, key: writer.secret, retries: 10 });
     const warmed = async () => {
       await client.warm();
@@ -234,22 +257,30 @@ async function main() {
 
     /** Kills the server, and waits for the start that nobody asks for. */
     const killed = async () => {
+      const { server: old } = await bench("state");
+      assert.equal(old!.restarts, 0);
+      const start = Date.now();
       await bench("kill");
+      let again = old!;
       const restarted = async () => {
-        const { server } = await bench("state");
-        return server?.running === true && server.restarts === 1;
+        again = (await bench("state")).server!;
+        return again.running && again.at > old!.at && again.restarts === 1;
       };
-      const back = await until("the start after a kill", restarted, 5);
+      await until("the start after a kill", restarted, 5);
       assert.deepEqual(await search(), ["note"]);
-      return back;
+      const searched = Date.now() - start;
+      // The process that answers got this number when it was started.
+      assert.equal((await client.status()).server?.restarts, 1);
+      const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+      return `Its server had run since ${new Date(old!.at).toISOString()}. A new one started without a request at ${new Date(again.at).toISOString()}, answered a search ${seconds(searched)} after the kill, and says itself that it is restart 1.`;
     };
-    await say(`Killed, and started again without a request, seen after ${await killed()}.`);
+    await say(`Killed. ${await killed()}`);
 
     // An update to another image, on the backup.
     const before = (await bench("state")).route!;
     await appendFile(dockerfile, "LABEL bench=2\n");
     let on = true;
-    const seen = { searches: 0, slowest: 0, failed: [] as string[] };
+    const seen = { searches: 0, slow: [] as { at: number; ms: number }[], failed: [] as string[] };
     const searching = (async () => {
       while (on) {
         const start = Date.now();
@@ -259,12 +290,14 @@ async function main() {
         } catch (error) {
           seen.failed.push(String(error));
         }
-        seen.slowest = Math.max(seen.slowest, Date.now() - start);
+        seen.slow.push({ at: start, ms: Date.now() - start });
         await sleep(200);
       }
     })();
+    let deployed = 0;
     try {
       await deploy("backup");
+      deployed = Date.now();
       const took = await until(
         "the update",
         async () => {
@@ -279,8 +312,12 @@ async function main() {
       on = false;
       await searching;
     }
+    const slowest = seen.slow
+      .sort((a, b) => b.ms - a.ms)
+      .slice(0, 5)
+      .map(({ at, ms }) => `${ms} ms (sent at ${((at - deployed) / 1000).toFixed(1)} s)`);
     await say(
-      `Meanwhile: ${seen.searches} searches through the app, the slowest ${seen.slowest} ms, ${seen.failed.length} failed.`,
+      `Meanwhile: ${seen.searches} searches through the app, ${seen.failed.length} failed. The slowest, from the end of the deploy: ${slowest.join(", ")}.`,
     );
     assert.deepEqual(seen.failed, []);
     assert.notEqual((await bench("state")).route!.serving, before.serving);
@@ -288,12 +325,13 @@ async function main() {
     const pushed = images(wrangler, SERVER);
     assert.equal(pushed.length, 2, "not one image for each of the two");
     wrangler(["containers", "images", "delete", pushed[0]!, "-y"]);
-    assert.deepEqual(images(wrangler, SERVER), pushed.slice(1));
-    await killed();
-    await say("The older image was deleted, and the server still starts from the newer one.");
+    await say(
+      `The older image was deleted as the page says. Then the server was killed. ${await killed()}`,
+    );
   } catch (error) {
     throw new Error(redacted(String((error as Error).stack ?? error)));
   } finally {
+    tail?.kill();
     for (const failure of await remove(wrangler, { account, token })) {
       console.error(redacted(failure));
       process.exitCode = 1;

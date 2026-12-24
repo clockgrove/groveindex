@@ -359,7 +359,7 @@ An app that is a Worker already can run the server itself, and call it without a
    } satisfies ExportedHandler<Env>;
    ```
 
-5. Set the secrets with `npx wrangler secret put <name>`: `GROVEINDEX_CONFIG_JSON`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for the server, and `GROVEINDEX_API_KEY`, the `secret` of [a key](#make-a-key), for your app. Then run `npx wrangler types` and deploy as you always do.
+5. Set the secrets with `npx wrangler secret put <name>`: `GROVEINDEX_CONFIG_JSON`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for the server, and `GROVEINDEX_API_KEY`, the `secret` of [a key](#make-a-key), for your app. Then run `npx wrangler types` and deploy as you always do. The server starts with the first request your app sends it. Without one it starts when Cloudflare first runs the cron trigger, which can take 15 minutes after the first deploy.
 
 `code_update_strategy` holds for all Durable Objects of a Worker. Without it, the server's go on with the old code for up to 5 minutes after a deploy, and an update begins that much later.
 
@@ -478,7 +478,7 @@ Do this for one Worker at a time, and keep the last two of each: the one that ru
 npx wrangler containers images delete <repository>:<tag>
 ```
 
-If you went back to an older version, keep its image too: a server whose image is gone cannot start again.
+The list can still name a deleted image for a while. If you went back to an older version, keep its image too: a server whose image is gone cannot start again.
 
 ## Check it
 
