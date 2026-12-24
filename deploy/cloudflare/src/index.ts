@@ -94,6 +94,7 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
     const plan = await deployed(this.env, this.#container.images.server!);
     if (this.#plan?.version === plan.version) await this.#keeper.wake();
     else {
+      this.ctx.storage.kv.delete("serves");
       this.ctx.storage.kv.put("plan", plan);
       await this.ctx.storage.setAlarm(Date.now());
     }
@@ -115,20 +116,22 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
   }
 
   async retire(): Promise<boolean> {
-    for (const kept of ["plan", "failed"]) this.ctx.storage.kv.delete(kept);
+    for (const kept of ["plan", "serves", "failed"]) this.ctx.storage.kv.delete(kept);
     return this.#keeper.retire();
   }
 
   override async fetch(request: Request): Promise<Response> {
-    if (!this.#plan) {
+    const { kv } = this.ctx.storage;
+    // Having a plan is not enough: during an update, the slot that is getting ready has one too.
+    if (!kv.get("serves")) {
       const serving = await router(this.env).serving();
-      // The very first request has made this one the slot that serves.
-      if (!this.#plan) {
+      if (!this.env.SERVER.idFromName(serving).equals(this.ctx.id)) {
         const answer = await slot(this.env, serving).fetch(request);
         const told = new Response(answer.body, answer);
         told.headers.set(SERVING, serving);
         return told;
       }
+      kv.put("serves", true);
     }
     if (!this.#container.running || this.#up !== this.#keeper.last?.at)
       await (this.#waiting ??= this.#wait().finally(() => {

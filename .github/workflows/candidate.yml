@@ -1,0 +1,53 @@
+name: Release candidate
+
+# The long checks of a release candidate, each on its own servers on Cloudflare in western North America, side
+# by side. A commit pushed to the branch `candidate` starts them, and one pushed to `candidate-short` tries them
+# with small collections and little time. One that fails leaves the others running, and each keeps its rows as
+# an artifact and in the summary. It costs money on the bench account.
+on:
+  push:
+    branches: [candidate, candidate-short]
+  workflow_dispatch:
+    inputs:
+      short:
+        description: Small collections and little time, to try the runs themselves
+        type: boolean
+        default: true
+
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    uses: ./.github/workflows/release-suite.yml
+
+  bench:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: kills, proof: true }
+          - { name: mixed-work, soak: "240", short_soak: "10", documents: "1000", short_documents: "500" }
+          - { name: docs-1000, documents: "1000" }
+          - { name: docs-10000, documents: "10000", short_documents: "1200" }
+          - { name: docs-100000, documents: "100000", short_documents: "1400" }
+          - { name: full-image, documents: "10000", short_documents: "1200", images: full }
+          - { name: storage, storage_only: true }
+    uses: ./.github/workflows/container-bench.yml
+    secrets:
+      BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
+      BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
+      BENCH_CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
+    with:
+      name: ${{ matrix.name }}
+      documents: ${{ ((inputs.short || github.ref_name == 'candidate-short') && matrix.short_documents || matrix.documents) || '1000' }}
+      images: ${{ matrix.images || 'slim' }}
+      proof: ${{ matrix.proof || false }}
+      storage_only: ${{ matrix.storage_only || false }}
+      soak_minutes: ${{ ((inputs.short || github.ref_name == 'candidate-short') && matrix.short_soak || matrix.soak) || '0' }}
+      short: ${{ inputs.short || github.ref_name == 'candidate-short' }}

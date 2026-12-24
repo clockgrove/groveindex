@@ -26,11 +26,8 @@ async function cloudflare(t: TestContext) {
     const { buffer, byteOffset, length } = createHash("sha256").update(bytes).digest();
     return buffer.slice(byteOffset, byteOffset + length);
   });
-  const {
-    default: worker,
-    GroveIndexServer,
-    Router,
-  } = await import(`../deploy/cloudflare/src/index.ts?${Math.random()}`);
+  const begin = () => import(`../deploy/cloudflare/src/index.ts?${Math.random()}`);
+  const { default: worker, GroveIndexServer, Router } = await begin();
   const objects = new Map<string, ReturnType<typeof object>>();
   const cf = {
     env: {
@@ -38,7 +35,9 @@ async function cloudflare(t: TestContext) {
       GROVEINDEX_A: "1",
       SERVER_SIZE: "standard-2",
       SERVER_LOCATION: "wnam",
-      OPEN_SETTINGS: "SERVER_SIZE,SERVER_LOCATION,GROVEINDEX_A",
+      // A secret of the same name has replaced the empty one.
+      OPEN_SETTINGS: JSON.stringify({ GROVEINDEX_A: "1", GROVEINDEX_SECRET: "" }),
+      GROVEINDEX_SECRET: "old",
       DEPLOY: { id: "1" },
     } as Record<string, unknown>,
     image: "one",
@@ -55,13 +54,17 @@ async function cloudflare(t: TestContext) {
       cf.env = { ...cf.env, ...change.env, DEPLOY: { id: String(Math.random()) } };
       for (const o of objects.values()) o.lose();
     },
-    async ask(): Promise<{ status: number; image?: string; server?: { failedUpdate?: string } }> {
+    /** Asks through the same Worker each time, or through one that has just begun. */
+    async ask(
+      anew = false,
+    ): Promise<{ status: number; image?: string; server?: { failedUpdate?: string } }> {
       const request = new Request("https://index.example/v1/indexes/default/status", {
         method: "POST",
         headers: { authorization: `Bearer ${key.secret}`, "content-length": "2" },
         body: "{}",
       });
-      const response = await worker.fetch(request, bindings());
+      const { fetch } = anew ? (await begin()).default : worker;
+      const response = await fetch(request, bindings());
       return { status: response.status, ...((await response.json()) as object) };
     },
     async pass(ms: number, each?: () => Promise<void>) {
@@ -80,6 +83,7 @@ async function cloudflare(t: TestContext) {
     ROUTER: namespace(Router),
   });
   const namespace = (Class: new (ctx: unknown, env: unknown) => object) => ({
+    idFromName: (name: string) => ({ equals: (id: { name: string }) => id.name === name }),
     getByName(name: string) {
       const o = objects.get(name) ?? object(name, Class);
       objects.set(name, o);
@@ -125,6 +129,7 @@ async function cloudflare(t: TestContext) {
         made ??= new Class(
           {
             blockConcurrencyWhile: (work: () => Promise<void>) => void work(),
+            id: { name },
             ...(name !== "router" && { container }),
             storage: {
               getAlarm: async () => alarm,
@@ -155,6 +160,7 @@ async function cloudflare(t: TestContext) {
   }
   /** The slots as an object sees them: each call of the router's counts as something it did. */
   const seen = (act: () => void) => ({
+    ...namespace(GroveIndexServer),
     getByName: (name: string) => {
       const stub = namespace(GroveIndexServer).getByName(name) as Record<
         string,
@@ -274,11 +280,36 @@ test("an update moves the requests once the new server is ready, wherever the ro
   }
 });
 
+test("a Worker that has just begun finds the slot that serves, whichever it is", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  let serving = "one";
+  for (const next of ["two", "three", "four"]) {
+    cf.bad.add(next);
+    cf.deploy({ image: next });
+    await cf.pass(MINUTE, async () => {
+      const { status, image } = await cf.ask(true);
+      assert.deepEqual([status, image], [200, serving]);
+    });
+    cf.bad.clear();
+    await cf.pass(MINUTE);
+    assert.equal((await cf.ask(true)).image, next);
+    serving = next;
+  }
+});
+
 test("a version that never gets ready changes nothing, and the status says so", async (t) => {
   const cf = await cloudflare(t);
   await cf.pass(3 * MINUTE);
   cf.bad.add("two");
-  cf.deploy({ image: "two", env: { GROVEINDEX_A: "2", GROVEINDEX_SECRET: "new" } });
+  cf.deploy({
+    image: "two",
+    env: {
+      GROVEINDEX_A: "2",
+      GROVEINDEX_SECRET: "new",
+      OPEN_SETTINGS: JSON.stringify({ GROVEINDEX_A: "2", GROVEINDEX_SECRET: "" }),
+    },
+  });
   await cf.pass(5 * MINUTE);
   assert.equal(cf.running().length, 2);
   // The old server also comes back as it was. Only its secrets are the ones in force.
@@ -286,7 +317,7 @@ test("a version that never gets ready changes nothing, and the status says so", 
   await cf.pass(10 * SECOND);
   const { image, env } = cf.object("a").container.on!;
   assert.deepEqual([image, env.GROVEINDEX_A, env.GROVEINDEX_SECRET], ["one", "1", "new"]);
-  assert.ok(!JSON.stringify([...cf.object("a").kept, ...cf.object("b").kept]).includes("new"));
+  assert.ok(!JSON.stringify([...cf.object("a").kept, ...cf.object("b").kept]).match(/new|old/));
 
   await cf.pass(8 * MINUTE);
   assert.deepEqual(
