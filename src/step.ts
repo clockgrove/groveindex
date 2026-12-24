@@ -241,7 +241,7 @@ export class FolderSaves {
   /** The numbers of the documents a caller of this program waits for. They are tried once. */
   private readonly waited = new Set<number>();
   private readonly canaries: StagedWrites["vectors"] = new Map();
-  /** What this program made of saves whose commit has to wait, by number. */
+  /** What this program made of its callers' saves whose commit has to wait, by number. */
   private readonly kept = new Map<number, Made>();
   /** This program's name in the ledger's claims, and the lock that says it lives. */
   private readonly holder = randomUUID();
@@ -1025,7 +1025,7 @@ export class FolderSaves {
    * removals that were queued for its saves while they were made are committed first. Then each
    * save is read again: it is left waiting when its job was paused, when a patch or removal of it
    * still waits, or when it was found unchanged against a document that was written since. What
-   * was made of a save that waits is kept for its commit.
+   * was made of a caller's save that waits is kept for its commit.
    */
   private async ready(
     ledger: Ledger,
@@ -1062,7 +1062,9 @@ export class FolderSaves {
       const output = result !== "unchanged" && result.output;
       const fresh = now.get(row.seq);
       if (fresh && (output || stored.get(row.id) === taken.judged.get(row.id))) return [fresh];
-      if (output) this.kept.set(row.seq, result);
+      // A job's save has its vectors in the vector cache, and is made again from them: nothing
+      // of it stays in memory while it waits, which a paused job does until somebody resumes it.
+      if (output && this.waited.has(row.seq)) this.kept.set(row.seq, result);
       return [];
     });
   }
