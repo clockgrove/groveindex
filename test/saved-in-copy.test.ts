@@ -53,13 +53,7 @@ async function place(t: TestContext) {
   };
   const current = async (): Promise<Current | undefined> => {
     const reply = await fetch(`${s3.endpoint}/${s3.bucket}/copy/current`);
-    if (!reply.ok) return undefined;
-    try {
-      return (await reply.json()) as Current;
-    } catch {
-      // The test server was read while it wrote the record.
-      return current();
-    }
+    return reply.ok ? ((await reply.json()) as Current) : undefined;
   };
   const swaps = () =>
     s3.puts.filter(({ key, status }) => key === "copy/current" && status === 200).length;

@@ -24,6 +24,13 @@ export interface SyncView {
   image?: string;
   audio?: string;
   video?: string;
+  /**
+   * Reads the view's image, audio or video, as often as it is called: in place of base64, for an
+   * index that `readsViews`. JSON has no place for it.
+   */
+  read?: () => Promise<Uint8Array>;
+  /** How many bytes `read` gives. */
+  size?: number;
   text?: string;
   /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
   plain?: string;
@@ -103,6 +110,8 @@ export interface SyncWritten {
 export interface SyncQueued {
   job: string;
   needed?: string[];
+  /** Documents with a view that could not be read, which the job indexes without it. */
+  unread?: UnreadDocument[];
 }
 
 export type SyncResult = SyncWritten | SyncQueued;

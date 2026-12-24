@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -8,6 +8,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import { convert } from "@clockgrove/groveconvert";
+import type { MediaSource } from "@clockgrove/groveconvert/media";
 import { sandboxRunner } from "../src/media.ts";
 import { processMemory } from "../src/memory.ts";
 import { readDocument } from "../src/parser.ts";
@@ -143,6 +144,58 @@ test("work past what fits in memory waits, and its time limit does not run", {
   assert.ok(performance.now() - began < 6_000, "the sound of a search takes no turn");
   for (const { code } of await Promise.all(work)) assert.equal(code, 0);
   assert.ok((await file) > 6_000, "a file waits behind recordings and pages");
+});
+
+test("FFmpeg's output is checked to be regular files", { skip }, async (t) => {
+  // Node stands in for FFmpeg. It leaves a link or a folder.
+  const run = async (script: string, input: MediaSource = { bytes: new Uint8Array() }) => {
+    const outputDir = await mkdtemp(join(tmpdir(), "output-"));
+    t.after(() => rm(outputDir, { recursive: true }));
+    const result = await sandboxRunner(process.execPath)({
+      input,
+      args: () => ["-e", script],
+      outputDir,
+      maxOutputBytes: 1024,
+      timeoutMs: 20_000,
+    });
+    return { ...result, outputDir };
+  };
+  const link = `fs.symlinkSync("/input.mp4", "/frames/even.mov")`;
+  const folder = `fs.mkdirSync("/frames/a/b", { recursive: true }); fs.chmodSync("/frames/a", 0)`;
+  for (const script of [link, folder, `${link}; process.exit(1)`])
+    await assert.rejects(run(script), { code: "decode_failed", message: /regular files/ });
+  const { outputDir } = await run(`fs.writeFileSync("/frames/even.mov", "sound")`);
+  const next = { path: join(outputDir, "even.mov") };
+  const copy = `fs.copyFileSync("/input.mp4", "/frames/out")`;
+  assert.equal(await readFile(join((await run(copy, next)).outputDir, "out"), "utf8"), "sound");
+  await symlink(next.path, join(outputDir, "link"));
+  await assert.rejects(run(copy, { path: join(outputDir, "link") }), { code: "decode_failed" });
+});
+
+test("a run ends once every process in its sandbox has", { skip }, async (t) => {
+  const child = `const at = Date.now(); for (;;) fs.writeFileSync("/frames/late", String(Date.now() - at));`;
+  const start = `child_process.spawn("/parser", ["-e", ${JSON.stringify(child)}], { detached: true, stdio: "ignore" }).unref();
+    while (!fs.existsSync("/frames/late"));`;
+  for (const how of ["ends", "time limit", "cancel"]) {
+    const outputDir = await mkdtemp(join(tmpdir(), "late-"));
+    t.after(() => rm(outputDir, { recursive: true }));
+    const abort = new AbortController();
+    if (how === "cancel") setTimeout(() => abort.abort(new Error("cancelled")), 1500);
+    const done = sandboxRunner(process.execPath)({
+      input: { bytes: new Uint8Array() },
+      args: () => ["-e", how === "ends" ? start : `${start} for (;;);`],
+      outputDir,
+      maxOutputBytes: 1024,
+      timeoutMs: how === "time limit" ? 1500 : 20_000,
+      signal: abort.signal,
+    });
+    if (how === "ends") await done;
+    else await assert.rejects(done, how === "cancel" ? /cancelled/ : /timed out/);
+    const late = join(outputDir, "late");
+    const before = await stat(late, { bigint: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal((await stat(late, { bigint: true })).mtimeNs, before.mtimeNs, how);
+  }
 });
 
 test("a long text that starts the sandbox holds no other up", { skip }, async (t) => {

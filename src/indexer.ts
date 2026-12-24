@@ -27,7 +27,10 @@ import {
   checkDocument,
   documentMeta,
   documentInput,
+  contentHash,
   documentText,
+  keptVersion,
+  problemOf,
   viewInput,
   type LoadedView,
   originOf,
@@ -35,9 +38,11 @@ import {
   type Source,
   type SourceDocument,
   type ViewKind,
+  viewBytes,
   viewKind,
   viewSha256,
   type UnreadDocument,
+  unreadable,
 } from "./source.ts";
 import { readForWrite, tended, writeBatch } from "./store.ts";
 import { embedding, operation } from "./telemetry.ts";
@@ -280,6 +285,8 @@ interface Piece {
   sha256: string;
   /** What is embedded: bytes for an image or audio, a string for text; none when the view carries none. */
   content?: Uint8Array | string;
+  /** Reads the bytes, for a view that holds none. */
+  read?: () => Promise<Uint8Array | undefined>;
   context?: string;
   passage?: { sha256: string; content: string };
   /** Original passage text. */
@@ -319,6 +326,7 @@ function piecesOf(
           ? (viewInput(v) ?? "")
           : ((modality === "image" ? v.image : modality === "audio" ? v.audio : v.video) ??
             (counting ? new Uint8Array() : undefined)),
+      ...(v.read && { read: () => viewBytes(v) }),
       text: modality === "text" ? (v.text ?? "") : text,
       ...(modality === "text" && v.plain !== undefined && { markdown: true }),
       ...(v.pixels !== undefined && { pixels: v.pixels }),
@@ -353,8 +361,10 @@ interface Wanted {
   sha256: string;
   view: string;
   modality: EmbedderInput;
-  /** None for a view that names only its hash: its vector comes from the cache or not at all. */
+  /** With neither this nor `reads`, as for a view that names only its hash, its vector comes from the cache or not at all. */
   content?: Uint8Array | string;
+  /** Reads the bytes from each view that has them, for the next to be tried where one fails. */
+  reads?: (() => Promise<Uint8Array | undefined>)[];
   /** The view's length in seconds, for audio or video with a time anchor. */
   seconds?: number;
   pixels?: number;
@@ -370,13 +380,18 @@ function wantedBy(space: Embedder, spaces: Embedder[], pieces: Piece[]): Map<str
     const view = VECTOR_TAG[p.modality];
     const { sha256, content } = space.passageModel && p.passage ? p.passage : p;
     const key = vecKey(sha256, view);
-    if (content === undefined && out.has(key)) continue;
+    const known = out.get(key);
+    if (known && content === undefined) {
+      if (p.read && known.content === undefined) (known.reads ??= []).push(p.read);
+      continue;
+    }
     const seconds = secondsOf(p.anchor) ?? p.seconds;
     out.set(key, {
       sha256,
       view,
       modality: p.modality,
       ...(content !== undefined && { content }),
+      ...(p.read && { reads: [p.read] }),
       ...(seconds !== undefined && { seconds }),
       ...(p.pixels !== undefined && { pixels: p.pixels }),
     });
@@ -892,7 +907,7 @@ interface Recording {
 
 /** The document's recordings: every view with a time is a piece of one; each other view is its own. */
 function recordingsOf(views: LoadedView[]): Recording[] {
-  const audio = views.filter((v) => viewKind(v) === "audio" && v.audio?.length);
+  const audio = views.filter((v) => viewKind(v) === "audio" && (v.read || v.audio?.length));
   const timed = audio.filter((v) => secondsOf(v.anchor) !== undefined);
   timed.sort((a, b) => startOf(a.anchor) - startOf(b.anchor));
   return [
@@ -903,12 +918,27 @@ function recordingsOf(views: LoadedView[]): Recording[] {
   ];
 }
 
-/** The recording's samples, one piece at a time. What a piece repeats of the one before is dropped. */
-async function* samplesOf({ pieces }: Recording): AsyncIterable<AudioSamples> {
+/**
+ * The recording's samples, one piece at a time. What a piece repeats of the one before is dropped.
+ * `onUnreadable` hears of a piece that can't be read, before the error ends the samples.
+ */
+async function* samplesOf(
+  { pieces }: Recording,
+  onUnreadable: (error: GroveIndexError) => void,
+): AsyncIterable<AudioSamples> {
   let heardS = 0;
   for (const piece of pieces) {
     checkDeadline();
-    const { samples, sampleRate } = await viewSamples(piece.audio as Uint8Array);
+    let heard: AudioSamples;
+    try {
+      const wav = await viewBytes(piece);
+      if (!wav?.length) continue;
+      heard = await viewSamples(wav);
+    } catch (error) {
+      if (unreadable(error)) onUnreadable(error);
+      throw error;
+    }
+    const { samples, sampleRate } = heard;
     const startS = startOf(piece.anchor);
     const repeated = Math.max(0, Math.round((heardS - startS) * sampleRate));
     if (repeated >= samples.length) continue;
@@ -1015,7 +1045,8 @@ async function refreshBatch(
     checkDeadline();
     const sha256 = loaded.sha256 ?? memo?.sha256 ?? sha256Hex(loaded.bytes);
     const meta = listedMeta + metaSuffix(loaded.views, o);
-    sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
+    const version = keptVersion(item.version, loaded.problem);
+    sources.push({ tree, path: item.path, origin, version, sha256, meta });
     if (identical(sha256, meta)) continue;
     const pieces = piecesOf(loaded.views, item, fields, model);
     if (o.transcriber && !ownsTranscript(loaded.views)) {
@@ -1023,12 +1054,23 @@ async function refreshBatch(
         if (gate && gated(gate) && !o.transcriberNamed) throw transcriberNotNamed(gate);
         checkDeadline();
         const { signal } = readOptions();
-        const { segments, audioS, warnings } = await reading(() =>
-          (o.transcriber as Transcriber).transcribe(samplesOf(recording), {
-            ...(o.language !== undefined && { language: o.language }),
-            ...(signal && { signal }),
-          }),
-        );
+        let broken: GroveIndexError | undefined;
+        const heard = await reading(() =>
+          (o.transcriber as Transcriber).transcribe(
+            samplesOf(recording, (error) => {
+              broken = error;
+            }),
+            {
+              ...(o.language !== undefined && { language: o.language }),
+              ...(signal && { signal }),
+            },
+          ),
+        ).catch((error) => {
+          if (!broken || !o.unread) throw error;
+          o.unread.push({ id: item.id, ...problemOf(broken) });
+        });
+        if (!heard) continue;
+        const { segments, audioS, warnings } = heard;
         const { view } = recording;
         const unknown =
           segments.length > 0 && warnings.some((w) => w.code === "language_unsupported");
@@ -1089,7 +1131,9 @@ async function refreshBatch(
   const calls = asked.flatMap(({ space, wanted, cached, segmented }) => {
     bySpace.set(space.id, cached);
     const missing = [...wanted.entries()]
-      .filter(([k, w]) => !cached.has(k) && !segmented.has(k) && w.content !== undefined)
+      .filter(
+        ([k, w]) => !cached.has(k) && !segmented.has(k) && (w.content !== undefined || w.reads),
+      )
       .map(([, w]) => w);
     return (["image", "text", "audio", "video"] as const).flatMap((modality) => {
       const todo = missing.filter((w) => w.modality === modality);
@@ -1097,14 +1141,10 @@ async function refreshBatch(
       const call: () => Promise<(Float32Array | JobSegment[])[]> = space.jobs?.inputs.includes(
         modality,
       )
-        ? () => runJobs(store, tree, serial, space, modality, todo)
-        : modality === "image"
-          ? () => imageVectors(space, todo, o.unread && damaged)
-          : modality === "audio"
-            ? () => space.embedAudio!(todo.map((w) => w.content as Uint8Array))
-            : modality === "video"
-              ? () => space.embedVideo!(todo.map((w) => w.content as Uint8Array))
-              : () => space.embedTexts(todo.map((w) => w.content as string));
+        ? () => runJobs(store, tree, serial, space, modality, todo, o.unread && damaged)
+        : modality === "text"
+          ? () => space.embedTexts(todo.map((w) => w.content as string))
+          : () => mediaVectors(space, modality, todo, o.unread && damaged);
       return [{ space, modality, todo, result: embedding(modality, todo, call) }];
     });
   });
@@ -1113,7 +1153,15 @@ async function refreshBatch(
   for (const s of settled) if (s.status === "rejected") throw s.reason;
   for (const { item, pieces } of toWrite) {
     const error = pieces.map((p) => damaged.get(p.sha256)).find((e) => e !== undefined);
-    if (error) o.unread?.push({ id: item.id, code: error.code, message: error.message });
+    // The transcriber may have reported it.
+    if (error && !o.unread?.some((u) => u.id === item.id && u.message === error.message))
+      o.unread?.push({ id: item.id, ...problemOf(error) });
+    const again = o.unread?.find((u) => u.id === item.id && u.again);
+    const kept = again && sources.find((row) => row.path === item.path);
+    if (kept) {
+      kept.version = keptVersion(kept.version, again);
+      kept.sha256 = contentHash(kept.sha256, again);
+    }
   }
   const fresh = new Map<string, CachedVector[]>();
   calls.forEach((c, i) => {
@@ -1237,6 +1285,70 @@ async function refreshBatch(
   stats.written += toWrite.length;
 }
 
+/** What embedding holds at once of media it reads again, unless a single view has more. */
+const GROUP_BYTES = 32 * 1024 * 1024;
+
+/** The bytes to embed, or nothing where no view that has them can be read again, which goes into `damaged`. */
+async function bytesOf(
+  { sha256, content, reads = [] }: Wanted,
+  damaged?: Map<string, GroveIndexError>,
+): Promise<Uint8Array | undefined> {
+  if (content !== undefined) return content as Uint8Array;
+  let failed: GroveIndexError | undefined;
+  for (const read of reads) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!damaged || !unreadable(error)) throw error;
+      failed ??= error;
+    }
+  }
+  if (failed) damaged?.set(sha256, failed);
+  return undefined;
+}
+
+/**
+ * One vector per image, clip or video, read and embedded a group at a time. What can't be read or
+ * decoded goes into `damaged` and leaves `todo`.
+ */
+async function mediaVectors(
+  space: Embedder,
+  modality: "image" | "audio" | "video",
+  todo: Wanted[],
+  damaged?: Map<string, GroveIndexError>,
+): Promise<Float32Array[]> {
+  const vectors: Float32Array[] = [];
+  const done: Wanted[] = [];
+  let group: Wanted[] = [];
+  let size = 0;
+  const embed = async () => {
+    if (group.length === 0) return;
+    const bytes = () => group.map((w) => w.content as Uint8Array);
+    vectors.push(
+      ...(modality === "image"
+        ? await imageVectors(space, group, damaged)
+        : modality === "audio"
+          ? await space.embedAudio!(bytes())
+          : await space.embedVideo!(bytes())),
+    );
+    done.push(...group.map(({ content: _embedded, ...w }) => w));
+    group = [];
+    size = 0;
+  };
+  for (const w of todo) {
+    checkDeadline();
+    const content = await bytesOf(w, damaged);
+    if (content === undefined) continue;
+    group.push({ ...w, content });
+    // What is in memory anyway goes to the embedder at once.
+    if (w.content === undefined) size += content.length;
+    if (size >= GROUP_BYTES) await embed();
+  }
+  await embed();
+  todo.splice(0, todo.length, ...done);
+  return vectors;
+}
+
 /**
  * One vector per image. An image the embedder cannot decode goes into `damaged` in place of
  * stopping the others, and leaves `todo`.
@@ -1272,6 +1384,7 @@ async function runJobs(
   space: Embedder,
   modality: EmbedderInput,
   todo: Wanted[],
+  damaged?: Map<string, GroveIndexError>,
 ): Promise<(Float32Array | JobSegment[])[]> {
   const jobs = space.jobs!;
   const ek = cacheKey(tree, space);
@@ -1286,12 +1399,15 @@ async function runJobs(
     const key = vecKey(w.sha256, w.view);
     let id = recorded.get(key);
     if (id === undefined) {
-      const job = await jobs.submit(modality, w.content as Uint8Array);
+      const content = await bytesOf(w, damaged);
+      if (content === undefined) continue;
+      const job = await jobs.submit(modality, content);
       await serial(() => store.recordJobs(ek, [{ sha256: w.sha256, view: w.view, job }]));
       id = job;
     }
     ids.set(key, id);
   }
+  todo.splice(0, todo.length, ...todo.filter((w) => ids.has(vecKey(w.sha256, w.view))));
   const out = new Map<string, Float32Array | JobSegment[]>();
   const deadline = Date.now() + jobs.timeoutMs;
   let waiting = todo;

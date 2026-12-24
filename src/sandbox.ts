@@ -3,8 +3,10 @@ import { createRequire } from "node:module";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, mkdtemp, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { chmod, lstat, mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { basename, extname, join, posix, resolve, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 import { processMemory } from "./memory.ts";
@@ -170,8 +172,24 @@ export const turn = slots(Math.max(1, Math.floor(processMemory() / (4 * 1024 * M
  */
 export function runSandbox(command: string, args: string[], options: Options = {}) {
   const run = () =>
-    launch(command, args, options, (argv, filter) => execute(argv, options, filter));
+    launch(command, args, options, (argv, filter, input) => execute(argv, options, filter, input));
   return options.now ? run() : turn(run);
+}
+
+/** Where Linux lists a process's open files, each a way to open the same file again. */
+export const OPEN_FILES = "/proc/self/fd/";
+/** The numbers its input and the pipe that tells its process id have in a sandbox's launcher. */
+const INPUT_FD = 4;
+const INFO_FD = 5;
+
+/** Opens a regular file for reading. It follows no link at the end of its path, unless that is an open file's. */
+export async function openRegular(path: string) {
+  const { O_RDONLY, O_NONBLOCK = 0, O_NOFOLLOW = 0 } = fsConstants;
+  const follow = path.startsWith(OPEN_FILES);
+  const file = await open(path, O_RDONLY | O_NONBLOCK | (follow ? 0 : O_NOFOLLOW));
+  if ((await file.stat()).isFile()) return file;
+  await file.close();
+  throw new Error("It is not a regular file.");
 }
 
 /** Lays out the sandbox's folder for `run`, and removes it when that is done. */
@@ -179,7 +197,7 @@ async function launch<T>(
   command: string,
   args: string[],
   options: Options,
-  run: (argv: string[], filter: number) => Promise<T>,
+  run: (argv: string[], filter: number, input?: number) => Promise<T>,
 ): Promise<T> {
   if (process.platform !== "linux" || !process.getuid?.()) {
     throw failure("requires a non-root Linux user", undefined, false);
@@ -187,6 +205,7 @@ async function launch<T>(
   options.signal?.throwIfAborted();
   const filter = memoryFilter(options.browser);
   let dir: string | undefined;
+  let input: Awaited<ReturnType<typeof open>> | undefined;
   try {
     dir = await mkdtemp(join(tmpdir(), "groveindex-parser-"));
     const mounts: string[] = [];
@@ -215,14 +234,18 @@ async function launch<T>(
       );
     }
     if (options.input !== undefined) {
-      let input: string;
-      if (options.input instanceof Uint8Array) {
-        input = join(dir, "input");
-        await writeFile(input, options.input, { mode: 0o600 });
-      } else input = await realpath(options.input.path);
-      mounts.push("--ro-bind", input, "/input.mp4");
+      let path = join(dir, "input");
+      if (options.input instanceof Uint8Array)
+        await writeFile(path, options.input, { mode: 0o600 });
+      else path = options.input.path;
+      input = await openRegular(path).catch((cause) => {
+        throw failure("the input is not a file it can open", cause);
+      });
+      // The open file itself is bound.
+      mounts.push("--ro-bind", OPEN_FILES + INPUT_FD, "/input.mp4");
     }
-    if (options.outputDir) mounts.push("--bind", options.outputDir, "/frames");
+    if (options.outputDir)
+      mounts.push("--bind", options.outputDir, "/frames", "--info-fd", String(INFO_FD));
     // unshare leaves even loopback down. The nested user namespace prevents
     // the parser from acquiring capabilities in the network namespace.
     // GroveConvert starts a second V8 isolate with its own reserved code range.
@@ -311,7 +334,7 @@ async function launch<T>(
     await writeFile(path, filter, { mode: 0o600 });
     const rules = await open(path, "r");
     try {
-      return await run(argv, rules.fd);
+      return await run(argv, rules.fd, input?.fd);
     } finally {
       await rules.close();
     }
@@ -320,6 +343,7 @@ async function launch<T>(
     options.signal?.throwIfAborted();
     throw failure("could not start", cause, false);
   } finally {
+    await input?.close();
     if (dir) await rm(dir, { recursive: true, force: true });
   }
 }
@@ -451,22 +475,64 @@ export class OpenSandbox {
   }
 }
 
-/** The bytes held by the regular files under `dir`. */
-async function written(dir: string): Promise<number> {
+/** The bytes of the files in `dir`, and whether they are all regular files. */
+async function written(dir: string): Promise<{ bytes: number; regular: boolean }> {
   let bytes = 0;
-  for (const entry of await readdir(dir, { recursive: true })) {
+  let regular = true;
+  for (const entry of await readdir(dir)) {
     const stat = await lstat(join(dir, entry)).catch(() => undefined);
     if (stat?.isFile()) bytes += stat.size;
+    else if (stat) regular = false;
   }
-  return bytes;
+  return { bytes, regular };
 }
 
-function execute(argv: string[], options: Options, filterFd: number) {
+/** Lets the caller read and delete what a parser that has ended left in `dir`. */
+async function openUp(dir: string): Promise<void> {
+  await chmod(dir, 0o700);
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) await openUp(path);
+    else if (entry.isFile()) await chmod(path, 0o600);
+  }
+}
+
+/**
+ * Waits until every process of a sandbox has ended. `info` is what bubblewrap says of it: the id of
+ * the sandbox's first process, which ends only after all the others have.
+ */
+async function allEnded(info: string): Promise<void> {
+  const pid = /"child-pid":\s*(\d+)/.exec(info)?.[1];
+  if (!pid) return;
+  const until = performance.now() + 10_000;
+  for (;;) {
+    const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "");
+    const state = stat.slice(stat.lastIndexOf(")") + 2)[0];
+    if (!state || "ZX".includes(state)) return;
+    if (performance.now() > until) throw failure("did not end");
+    await sleep(2);
+  }
+}
+
+function execute(argv: string[], options: Options, filterFd: number, inputFd?: number) {
   return new Promise<{ code: number; stdout: Uint8Array; stderr: string }>((accept, reject) => {
     const child = spawn("/usr/bin/prlimit", argv, {
       env: {},
-      stdio: ["pipe", "pipe", "pipe", filterFd],
+      stdio: [
+        "pipe",
+        "pipe",
+        "pipe",
+        filterFd,
+        inputFd ?? "ignore",
+        ...(options.outputDir ? ["pipe" as const] : []),
+      ],
     });
+    let info = "";
+    (child.stdio as (NodeJS.ReadableStream | undefined)[])[INFO_FD]
+      ?.on("data", (chunk: Buffer) => {
+        info += chunk.toString("utf8");
+      })
+      .on("error", () => {});
     let stopped: GroveIndexError | undefined;
     const stop = (reason: string) => {
       if (stopped) return;
@@ -481,15 +547,18 @@ function execute(argv: string[], options: Options, filterFd: number) {
     // still seen to have passed it. The folder's total is watched while the parser runs, and
     // checked once more when it ends.
     const { outputDir, maxOutputBytes } = options;
-    const over = async () =>
-      outputDir !== undefined &&
-      maxOutputBytes !== undefined &&
-      (await written(outputDir)) > maxOutputBytes;
+    const wrong = async (): Promise<string | undefined> => {
+      if (outputDir === undefined) return undefined;
+      const { bytes, regular } = await written(outputDir);
+      if (!regular) return "it wrote something other than regular files";
+      return bytes > (maxOutputBytes ?? Infinity) ? "output limit exceeded" : undefined;
+    };
     let watching = false;
     const watch = setInterval(async () => {
       if (watching) return;
       watching = true;
-      if (await over().catch(() => false)) stop("output limit exceeded");
+      const reason = await wrong().catch(() => "its output cannot be read");
+      if (reason) stop(reason);
       watching = false;
     }, 200);
     const settle = () => {
@@ -522,12 +591,22 @@ function execute(argv: string[], options: Options, filterFd: number) {
     });
     child.on("close", async (code, signal) => {
       settle();
+      try {
+        // The output is complete once every process has ended.
+        if (outputDir && code === 0 && !info) throw failure("its process is not known");
+        await allEnded(info);
+        if (outputDir) await openUp(outputDir);
+      } catch (error) {
+        return reject(error);
+      }
       if (options.signal?.aborted) return reject(options.signal.reason);
-      if (
-        !stopped &&
-        (code === 128 + constants.signals.SIGXFSZ || (await over().catch(() => true)))
-      )
-        stop("output limit exceeded");
+      if (!stopped) {
+        const reason =
+          code === 128 + constants.signals.SIGXFSZ
+            ? "output limit exceeded"
+            : await wrong().catch(() => "its output cannot be read");
+        if (reason) stop(reason);
+      }
       if (stopped) return reject(stopped);
       const stderr = Buffer.concat(diagnostics).toString("utf8");
       // FFmpeg indents metadata (including arbitrary titles). Parser diagnostics
