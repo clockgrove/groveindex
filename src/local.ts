@@ -120,7 +120,7 @@ import {
 import type { JobHost } from "./ingest-jobs.ts";
 import type { CopySettings } from "./folder-copy.ts";
 import { LanceStore } from "./lance-store.ts";
-import type { FolderSaves, StepOptions } from "./step.ts";
+import type { Chosen, FolderSaves, StepOptions } from "./step.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, type StoreSpec } from "./open-store.ts";
 import { embedding, staged } from "./telemetry.ts";
@@ -254,6 +254,8 @@ export class LocalIndex implements Index {
   private readonly store: Store;
   private readonly root: string | Store;
   private readonly spaces: Embedder[];
+  readonly readsViews = true;
+
   get passageModel() {
     return passageModelOf(this.spaces);
   }
@@ -573,6 +575,9 @@ export class LocalIndex implements Index {
         if (kind === "text") {
           view.text = v.text ?? "";
           if (v.plain !== undefined) view.plain = v.plain;
+        } else if (v.read && v[kind] === undefined) {
+          view.read = v.read;
+          if (v.size !== undefined) view.size = v.size;
         } else {
           const bytes =
             withImages && v[kind] !== undefined ? fromBase64(v[kind]) : new Uint8Array();
@@ -703,7 +708,7 @@ export class LocalIndex implements Index {
       const views = contents.get(d.id)?.views ?? [];
       return (
         !views.some((v) => v.kind === "transcript") &&
-        views.some((v) => v.kind === "audio" && (v.audio ?? "").length > 0)
+        views.some((v) => v.kind === "audio" && (v.read || (v.audio ?? "").length > 0))
       );
     });
     if (audible) throw transcriberNotNamed(t);
@@ -834,7 +839,7 @@ export class LocalIndex implements Index {
       if (was?.sha256 === c.sha256) continue;
       for (const v of c.views) {
         const modality = modalityOf(v.kind);
-        if (modality === "text" || v[modality] !== undefined) continue;
+        if (modality === "text" || v[modality] !== undefined || v.read) continue;
         for (const space of this.spaces.filter((e) => inputsOf(e).includes(modality))) {
           const [hit] = await store.cachedVectors(cacheKey(this.collection, space), [
             { sha256: v.sha256, view: VECTOR_TAG[modality] },
@@ -1810,38 +1815,58 @@ export class LocalIndex implements Index {
     fields?: Record<string, FieldValue>,
   ): Promise<{ changed: number; queued: number; job?: string }> {
     if (this.folderStore) {
-      // Queued in the ledger, after every waiting write of the same documents. They are chosen
-      // from what the index holds and what the waiting writes will make of it.
+      // A document is chosen as the index holds it, as its waiting save will make it, or both.
+      // The indexed one is changed in this call's step. A waiting save is made with the patch,
+      // and not at all once a removal has chosen it.
       const saves = await this.saves();
       const remove = !fields;
+      const byFilter = isFilter(selector) && !isAll(selector);
       for (;;) {
         const { at, documents } = await saves.pending();
-        const ids = new Set<string>();
+        const chosen: Chosen[] = [];
         let queued = 0;
-        for (const { path } of await this.selectDocuments(selector, remove))
-          if (!documents.has(path)) ids.add(path);
+        const indexed = new Set(
+          (await this.selectDocuments(selector, remove)).map(({ path }) => path),
+        );
+        for (const id of indexed) {
+          const pending = documents.get(id);
+          if (!pending?.put && !pending?.patch)
+            chosen.push({ id, ...(pending?.gone && { counted: true }) });
+        }
         const named = isFilter(selector) ? undefined : new Set([selector as string[]].flat());
         for (const [id, pending] of documents) {
           if (pending.gone || (named && !isAll(selector) && !named.has(id))) continue;
-          const held = pending.put ? undefined : await this.readGet({ id });
-          if (!pending.put && !held) continue;
-          const now = { ...held?.fields, ...pending.put, ...pending.patch };
-          if (isFilter(selector) && !isAll(selector)) {
-            if (!meets(now as Record<string, FieldValue>, selector.filter, this.o.fields)) continue;
+          if (pending.put) {
+            const { put, seq: over, origin } = pending;
+            // A removal that is not of all leaves what another origin keeps.
+            const waiting =
+              !(remove && !isAll(selector) && origin !== PUSH_ORIGIN) &&
+              (!byFilter || meets(put, selector.filter, this.o.fields));
+            const held = indexed.has(id);
+            if (!waiting && !held) continue;
+            if (waiting) queued++;
+            if (remove) chosen.push(waiting ? { id } : { id, over, part: "held" });
+            else
+              chosen.push({
+                id,
+                over,
+                ...(!(waiting && held) && { part: held ? "held" : "waiting" }),
+              });
+            continue;
           }
-          // A removal by filter leaves what another origin keeps.
-          if (remove && !isAll(selector)) {
-            if (pending.put && pending.origin !== PUSH_ORIGIN) continue;
-            if (held && !(await this.selectDocuments([id], true)).length) continue;
-          }
-          ids.add(id);
-          if (pending.put) queued++;
+          const held = await this.readGet({ id });
+          if (!held) continue;
+          const now = { ...held.fields, ...pending.patch } as Record<string, FieldValue>;
+          if (byFilter && !meets(now, selector.filter, this.o.fields)) continue;
+          if (remove && !isAll(selector) && !(await this.selectDocuments([id], true)).length)
+            continue;
+          chosen.push({ id });
         }
-        if (!ids.size) {
+        if (!chosen.length) {
           await this.engine.assertNotElsewhere();
           return { changed: 0, queued: 0 };
         }
-        const made = await saves.change([...ids], at, fields, remove && isAll(selector));
+        const made = await saves.change(chosen, at, fields, remove && isAll(selector));
         if (made) return { ...made, queued };
       }
     }

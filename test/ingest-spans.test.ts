@@ -6,7 +6,7 @@ import { encodeWav } from "@clockgrove/groveconvert/media";
 import { folderSource } from "../src/folder.ts";
 import { checkVideoOptions, mediaDocument } from "../src/media.ts";
 import { ingestSpans } from "../src/ingest-spans.ts";
-import { sha256Hex } from "../src/source.ts";
+import { sha256Hex, viewBytes } from "../src/source.ts";
 import { pdf } from "./helpers/documents.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { videoStandIn } from "./helpers/video.ts";
@@ -34,8 +34,8 @@ test("audio spans share one decoded window and preserve the final partial window
       ["w5", "w6", "w7"],
     ],
   );
-  assert.equal(spans[0]?.views[5]?.audio, doc.views[5]?.audio);
-  assert.equal(spans[1]?.views[0]?.audio, doc.views[5]?.audio);
+  assert.equal(spans[0]?.views[5], doc.views[5]);
+  assert.equal(spans[1]?.views[0], doc.views[5]);
   assert.equal(ingestSpans({ ...doc, views: doc.views.slice(0, 6) }, versions).length, 1);
 });
 
@@ -68,7 +68,11 @@ test("video windows include scenes crossing a boundary with their original frame
     ],
   );
   assert.deepEqual(
-    spans.map((s) => s.views.map((v) => new TextDecoder().decode(v.image))),
+    await Promise.all(
+      spans.map((s) =>
+        Promise.all(s.views.map(async (v) => new TextDecoder().decode(await viewBytes(v)))),
+      ),
+    ),
     [
       ["first", "shared"],
       ["shared", "last"],

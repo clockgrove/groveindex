@@ -97,7 +97,7 @@ Two flags guard cost and privacy:
 
 - A find embeds its words in every space, a hosted one included, unless the request says `embedQuery: false` or the index or server turns it off (`embedWords: false`). An example picture or recording goes to a hosted space only with `embedQuery: true`; otherwise it is found by its content hash. Each space left out is named in `spacesLeftOut`.
 - The first sync or put that writes with a hosted space embeds one fixed text in it and keeps the vector with the space's cached vectors. `pending()` counts that text while it is missing, and the sync that embeds it counts it in `embeddedTexts`. `status({ checkDrift: true })` embeds the text again and reports the cosine of the two vectors per hosted space, so a model that changed behind the same name shows as a cosine below 1.
-- A transcriber marked `paid` or `leavesMachine` runs only when the sync or put names it (`transcriber: "<id>"`). Otherwise the request fails with `invalid_input` and `details.reason: "transcriber_not_named"`, before anything is written. `pending()` reports its `transcribeS` first, so you can see the work before you allow it.
+- A transcriber marked `paid` or `leavesMachine` runs only when the sync or put names it (`transcriber: "<id>"`). Otherwise the request fails with `invalid_input` and `details.reason: "transcriber_not_named"`, before anything is written. `pending()` reports its `transcribeS` first, so you can see the work before you allow it. A recording is transcribed again when its file changes, and when a new GroveIndex reads recordings in another way. Its sound and pictures are embedded again only where they differ.
 
 ## How a search ranks
 

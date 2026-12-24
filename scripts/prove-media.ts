@@ -43,10 +43,10 @@ await serverScope(async () => {
     const { views, problem } = await mediaDocument(kind, file, checkVideoOptions());
     assert.equal(problem, undefined, `${name}: ${problem?.message}`);
     assert.equal(
-      views.filter((v: { image?: unknown }) => v.image).length,
+      views.filter((v: { kind: string }) => v.kind === "image").length,
       kind === "video" ? 1 : 0,
     );
-    assert.equal(views.filter((v: { audio?: unknown }) => v.audio).length, 1);
+    assert.equal(views.filter((v: { kind: string }) => v.kind === "audio").length, 1);
     console.log(`read ${name}`);
   }
 });

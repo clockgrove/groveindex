@@ -41,6 +41,7 @@ import {
   sha256Hex,
   type SourceDocument,
   type UnreadDocument,
+  withoutReads,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, FieldValue, Row, SourceRow, Store } from "./store.ts";
@@ -69,10 +70,29 @@ type Counts = Partial<Record<(typeof COUNTED)[number] | "removed", number>>;
 
 /** What a waiting document's work needs beside the documents of its request. */
 type Facts =
-  | { kind: "put"; origin: string }
-  | { kind: "fetch"; origin: string }
-  | { kind: "sync"; origin: string; version: string; meta: string }
-  | { origin: string; whoever?: true };
+  | ({ kind: "put"; origin: string } & Patched)
+  | ({ kind: "fetch"; origin: string } & Patched)
+  | ({ kind: "sync"; origin: string; version: string; meta: string } & Patched)
+  | ({ origin: string; whoever?: true } & Pick<Chosen, "over" | "part">);
+
+/**
+ * The fields that patches set on a save while it waited, and the number of the last of them: the
+ * save is made with them, and is that patch's write.
+ */
+type Patched = { patched?: Record<string, FieldValue>; patchedBy?: number };
+
+/**
+ * A document a patch or a removal is for. `over` is the waiting save of the document when it was
+ * chosen, and `part` says which of the two was chosen when not both: the document as the index
+ * `held` it, or as the `waiting` save makes it.
+ */
+export interface Chosen {
+  id: string;
+  over?: number;
+  part?: "held" | "waiting";
+  /** The index held the document when it was chosen, and a removal of it waited: it counts. */
+  counted?: true;
+}
 
 /** A request's queue file: its documents as they were sent, and what was asked with them. */
 type QueueFile = {
@@ -123,7 +143,14 @@ export interface Saved {
 /** What the waiting writes of one document make of it. */
 export type Pending =
   | { gone: true; put?: undefined; patch?: undefined }
-  | { put: Record<string, FieldValue>; origin: string; gone?: undefined; patch?: undefined }
+  | {
+      put: Record<string, FieldValue>;
+      /** The number of the waiting save. */
+      seq: number;
+      origin: string;
+      gone?: undefined;
+      patch?: undefined;
+    }
   | { patch: Record<string, FieldValue>; gone?: undefined; put?: undefined };
 
 export interface StepOptions {
@@ -253,9 +280,10 @@ export class FolderSaves {
    */
   private statusOf(counts: JobCounts, behind: boolean): IngestJobStatus {
     const details = (counts.details ?? {}) as Details;
+    // A paused job with nothing left to do has ended, as what it is.
+    const control = counts.control === "paused" && !counts.waiting ? undefined : counts.control;
     const outcome =
-      counts.control ??
-      (counts.waiting || behind ? "running" : counts.failed ? "failed" : "committed");
+      control ?? (counts.waiting || behind ? "running" : counts.failed ? "failed" : "committed");
     const copy = behind && !counts.waiting ? this.host.store.copy?.status().error : undefined;
     const blocked = outcome === "running" ? (copy ?? this.blocked) : undefined;
     return {
@@ -392,9 +420,10 @@ export class FolderSaves {
     return result;
   }
 
-  private async syncNow(request: SyncRequest): Promise<SyncResult> {
+  private async syncNow(given: SyncRequest): Promise<SyncResult> {
     const { host } = this;
     this.admit();
+    const { request, unread } = await withoutReads(given);
     host.checkSync(request);
     const origin = host.originOf(request);
     const { changes, needed, gone } = await host.writing(async () => {
@@ -438,7 +467,7 @@ export class FolderSaves {
     const finish = needed.length ? undefined : { origin, head: request.head ?? "" };
     if (works.length) {
       const job = await this.enqueue(works, file, { ...(finish && { finish }) });
-      return { job, ...(needed.length && { needed }) };
+      return { job, ...(needed.length && { needed }), ...(unread.length && { unread }) };
     }
     // Nothing is left to do, so the listing is what the collection was built from.
     if (finish)
@@ -457,6 +486,7 @@ export class FolderSaves {
       embeddedAudio: 0,
       embeddedVideo: 0,
       transcribedS: 0,
+      ...(unread.length && { unread }),
     };
   }
 
@@ -609,31 +639,39 @@ export class FolderSaves {
    * chose them at `at`: else it answers nothing, and the caller chooses again. Answers how many
    * of them the index held at the commit. `whoever` removes them whichever origin added them.
    *
+   * The change holds when it is answered, also while a save of a document waits: the indexed
+   * document is changed in this step, and the waiting save is made with the patch, or not at all
+   * after a removal.
+   *
    * A removal waits for the folder's copy in a bucket, where it has one. When the copy does not
    * have the removal yet, the answer names its job, which is done once the copy has it.
    */
   async change(
-    ids: string[],
+    chosen: Chosen[],
     at: number,
     fields?: Record<string, FieldValue>,
     whoever = false,
   ): Promise<{ changed: number; job?: string } | undefined> {
     this.admit();
-    const works = ids.map(
-      (id): Work => ({
+    const works = chosen.map(
+      ({ id, over, part }): Work => ({
         id,
         kind: fields ? "patch" : "remove",
         ...(fields && { fields }),
-        details: { origin: PUSH_ORIGIN, ...(whoever && { whoever }) } satisfies Facts,
+        ...(!fields && part === "held" && { beside: true }),
+        details: {
+          origin: PUSH_ORIGIN,
+          ...(whoever && { whoever }),
+          ...(over !== undefined && { over }),
+          ...(part && { part }),
+        } satisfies Facts,
       }),
     );
     const queued = await this.queue(works, undefined, undefined, at);
     if (!queued) return;
-    // A change behind a paused job's write of its document stays in the ledger, and is made in
-    // its turn once that job goes on.
     const made = await this.settle(queued.job, queued.seqs, false);
     await this.confirmed();
-    const changed = made.filter((result) => result !== "unchanged").length;
+    const changed = made.filter((result, i) => result !== "unchanged" || chosen[i]?.counted).length;
     return { changed, ...(!fields && (await this.behind(queued.job)) && { job: queued.job }) };
   }
 
@@ -647,10 +685,18 @@ export class FolderSaves {
     const documents = new Map<string, Pending>();
     for (const row of rows) {
       const before = documents.get(row.id);
-      if (row.kind === "remove") documents.set(row.id, { gone: true });
-      else if (row.kind === "put")
-        documents.set(row.id, { put: row.fields ?? {}, origin: factsOf(row).origin });
-      else if (before?.put) before.put = { ...before.put, ...row.fields };
+      if (row.kind === "remove") {
+        // A removal of the indexed document alone leaves the save that waits.
+        const beside = (factsOf(row) as Pick<Chosen, "part">).part === "held" && before?.put;
+        if (!beside) documents.set(row.id, { gone: true });
+      } else if (row.kind === "put") {
+        const facts = factsOf(row) as Patched & { origin: string };
+        documents.set(row.id, {
+          put: { ...row.fields, ...facts.patched },
+          seq: row.seq,
+          origin: facts.origin,
+        });
+      } else if (before?.put) before.put = { ...before.put, ...row.fields };
       else if (!before?.gone) documents.set(row.id, { patch: { ...before?.patch, ...row.fields } });
     }
     return { at, documents };
@@ -818,12 +864,17 @@ export class FolderSaves {
         const ledger = await this.ledger();
         const now = Date.now();
         for (const [seq, at] of this.pauses) if (at <= now) this.pauses.delete(seq);
-        const rows = ledger.take(STEP_DOCUMENTS, {
+        const taken = ledger.take(STEP_DOCUMENTS, {
           skip: o.only ? [...this.pauses.keys()] : [...this.pauses.keys(), ...this.waited],
           collection: this.collection,
           ...(o.only && { only: o.only }),
         });
-        if (!rows.length) return false;
+        if (!taken.length) return false;
+        // One write of a document in a step: a removal is not held up by one before it.
+        const first = new Map<string, number>();
+        for (const { id, kind, seq } of taken)
+          if (kind !== "put" && !first.has(id)) first.set(id, seq);
+        const rows = taken.filter(({ id, seq }) => (first.get(id) ?? seq) === seq);
         for (const { job } of rows) jobs.add(job);
         await this.host.assertSameEmbedder();
         await this.priced(ledger, rows);
@@ -985,7 +1036,9 @@ export class FolderSaves {
     });
     const tree = this.collection;
     const facts = factsOf(row);
-    const { doc, loaded, seed, warnings = [] } = await this.read(row, files);
+    const { doc: sent, loaded, seed, warnings = [] } = await this.read(row, files);
+    const { patched } = facts as Patched;
+    const doc = patched ? { ...sent, fields: { ...sent.fields, ...patched } } : sent;
     const options = row.file ? (await this.load(row.file, files)).options : undefined;
     const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
     const held = known.held.get(doc.path);
@@ -1061,6 +1114,11 @@ export class FolderSaves {
    * The step's one commit, and then its record in the ledger. The stored number of each document
    * and the ledger's states are read just before: a write that is not newer than what the index
    * holds, or was replaced or cancelled meanwhile, changes nothing.
+   *
+   * A patch or a removal changes the document the index holds now, whatever waits. A patch is
+   * also added to the waiting save of its document, in the ledger write that marks it done, so
+   * the save is made with it. Such a patch keeps the document's number: the save or removal that
+   * waits is still the newer write.
    */
   private async commit(ledger: Ledger, rows: Waiting[], made: Map<number, Made | "unchanged">) {
     if (!rows.length) return;
@@ -1079,6 +1137,16 @@ export class FolderSaves {
     const gone: string[] = [];
     const outputs: NonNullable<Made["output"]>[] = [];
     const patched: [SourceRow, Record<string, FieldValue>][] = [];
+    /** The waiting saves that patches of this commit are added to. */
+    const amended: [number, Record<string, FieldValue>, number][] = [];
+    const overs = live.flatMap((row) => {
+      const { over } = factsOf(row) as Pick<Chosen, "over">;
+      return over === undefined ? [] : [over];
+    });
+    const saves = ledger.states(overs);
+    const passing = ledger.passing(
+      live.filter(({ kind }) => kind === "patch").map(({ seq }) => seq),
+    );
     for (const row of live) {
       try {
         // A patch changes fields of a document whoever added it, and so does a removal of all.
@@ -1090,12 +1158,23 @@ export class FolderSaves {
         continue;
       }
       const result = made.get(row.seq);
-      if (row.kind === "remove") {
-        if (held.has(row.id)) gone.push(row.id);
-      } else if (row.kind === "patch") {
-        if (held.has(row.id) && row.fields) patched.push([held.get(row.id)!, row.fields]);
-      } else applied.add(row.seq);
-      if (held.has(row.id)) applied.add(row.seq);
+      if (row.kind === "put") applied.add(row.seq);
+      else {
+        // The save that waited when the document was chosen: it still waits, it has landed, or
+        // it never will.
+        const { over, part } = factsOf(row) as Pick<Chosen, "over" | "part">;
+        const save = over === undefined ? undefined : saves.get(over);
+        const landed = over !== undefined && save === "done";
+        // The indexed document is the one chosen, unless the save has landed in its place.
+        const indexed = part === "waiting" ? landed : !(part === "held" && landed);
+        if (indexed && held.has(row.id)) {
+          applied.add(row.seq);
+          if (row.kind === "remove") gone.push(row.id);
+          else if (row.fields) patched.push([held.get(row.id)!, row.fields]);
+        }
+        if (row.kind === "patch" && row.fields && save === "waiting" && part !== "held")
+          amended.push([over!, row.fields, row.seq]);
+      }
       if (row.kind !== "put") continue;
       if (result && result !== "unchanged" && result.output) {
         outputs.push(result.output);
@@ -1104,44 +1183,56 @@ export class FolderSaves {
     }
     const finishing = this.finishing(ledger, rows, failures);
     if (paths.length || gone.length || patched.length || finishing.length)
-      await store.stamped(new Map(live.map((row) => [row.id, row.seq])), () =>
-        store.batch(async () => {
-          for (const [source, fields] of patched)
-            await patchIndexed(store, tree, [source], fields, this.host.fields);
-          if (paths.length || gone.length) {
-            await store.clearBuiltFrom(tree);
-            // Documents that hold the same picture or passage share its vector.
-            const vectors = new Map<string, Map<string, CachedVector>>();
-            for (const output of outputs)
-              for (const [embedder, cached] of output.vectors) {
-                const all = vectors.get(embedder) ?? new Map<string, CachedVector>();
-                vectors.set(embedder, all);
-                for (const [key, vector] of cached) all.set(key, vector);
-              }
-            for (const [embedder, all] of vectors)
-              if (all.size) await store.cacheVectors(embedder, [...all.values()]);
-            await store.replacePaths(
-              tree,
-              [...paths, ...gone],
-              outputs.flatMap(({ rows }) => rows),
-            );
-            if (gone.length) await store.removeSources(tree, gone);
-          }
-          if (outputs.length) {
-            await store.putSources(outputs.map(({ source }) => source));
-            const recorded = await store.embedders();
-            const current = spaces.map(embedderRecord);
-            const records = recorded.length ? widenedRecords(recorded, current) : current;
-            if (records) await store.recordEmbedders(records);
-          }
-          for (const { head } of finishing)
-            await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
-        }),
+      await store.stamped(
+        new Map(
+          live.map((row) => [
+            row.id,
+            passing.has(row.seq)
+              ? (stored.get(row.id) ?? 0)
+              : Math.max(row.seq, (factsOf(row) as Patched).patchedBy ?? 0),
+          ]),
+        ),
+        () =>
+          store.batch(async () => {
+            for (const [source, fields] of patched)
+              await patchIndexed(store, tree, [source], fields, this.host.fields);
+            if (paths.length || gone.length) {
+              await store.clearBuiltFrom(tree);
+              // Documents that hold the same picture or passage share its vector.
+              const vectors = new Map<string, Map<string, CachedVector>>();
+              for (const output of outputs)
+                for (const [embedder, cached] of output.vectors) {
+                  const all = vectors.get(embedder) ?? new Map<string, CachedVector>();
+                  vectors.set(embedder, all);
+                  for (const [key, vector] of cached) all.set(key, vector);
+                }
+              for (const [embedder, all] of vectors)
+                if (all.size) await store.cacheVectors(embedder, [...all.values()]);
+              await store.replacePaths(
+                tree,
+                [...paths, ...gone],
+                outputs.flatMap(({ rows }) => rows),
+              );
+              if (gone.length) await store.removeSources(tree, gone);
+            }
+            if (outputs.length) {
+              await store.putSources(outputs.map(({ source }) => source));
+              const recorded = await store.embedders();
+              const current = spaces.map(embedderRecord);
+              const records = recorded.length ? widenedRecords(recorded, current) : current;
+              if (records) await store.recordEmbedders(records);
+            }
+            for (const { head } of finishing)
+              await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
+          }),
       );
     // The commit is on the disk. Now the ledger says so, and what each job counts.
     const dropped: string[] = [];
-    const waited = live.filter((row) => row.kind === "remove" && !gone.includes(row.id));
+    const waited = live.filter(
+      (row) => row.kind === "remove" && !gone.includes(row.id) && !("over" in factsOf(row)),
+    );
     ledger.write(() => {
+      for (const amend of amended) ledger.amend(...amend);
       for (const [seq, error] of failures)
         dropped.push(...ledger.fail(seq, failureFor(error)).files);
       dropped.push(...ledger.done(rows.map(({ seq }) => seq)).files);

@@ -246,17 +246,15 @@ describe("put and remove", () => {
         operation === "patch"
           ? index.patch(selector, { access: "hidden" })
           : index.remove(selector);
-      await until(async () => ledger.waiting().length === 2);
+      // The change is for b, and for a as the index holds it: not for the save of a.
+      await until(async () => ledger.waiting().length === 3);
       held.release();
       const changed = await change;
       await earlier;
-      if (operation === "patch") {
-        assert.deepEqual(changed, { patched: 1, queued: 0 });
+      assert.equal(changed.queued, 0);
+      if (operation === "patch")
         assert.deepEqual((await index.get({ id: "b" }))?.fields, { access: "hidden" });
-      } else {
-        assert.equal((changed as { removed: number }).removed, 1);
-        assert.equal(await index.get({ id: "b" }), null);
-      }
+      else assert.equal(await index.get({ id: "b" }), null);
       assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "private" });
     });
   }

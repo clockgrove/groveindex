@@ -62,13 +62,18 @@ const SETTLED = ["done", "failed", "cancelled", "replaced"] as const;
 type Settled = (typeof SETTLED)[number];
 export type State = Settled | "waiting";
 
-/** One document's work. A put or a removal replaces the waiting work of its id; a patch waits for it. */
+/**
+ * One document's work. A put or a removal replaces the waiting work of its id. A patch or a
+ * removal is made at once, also while a save of its document waits.
+ */
 export interface Work {
   id: string;
   kind: "put" | "patch" | "remove";
   fields?: Record<string, FieldValue>;
-  /** What the work needs beside its queue file, such as its origin and version: names and hashes, held while it waits. */
+  /** What the work needs beside its queue file, such as its origin and version, held while it waits. */
   details?: unknown;
+  /** A removal of the indexed document alone: the waiting save of its id stays. */
+  beside?: true;
 }
 
 export interface Waiting extends Work {
@@ -320,8 +325,9 @@ export class Ledger {
 
   /**
    * Queues one request's documents as a job and numbers them in order. A put or a removal replaces
-   * the waiting saves and patches of its id; a waiting removal stays, and the put follows it. A
-   * known job is a request sent again: nothing changes, and the answer has its numbers.
+   * the waiting saves and patches of its id, unless the removal is `beside` them; a waiting removal
+   * stays, and the put follows it. A known job is a request sent again: nothing changes, and the
+   * answer has its numbers.
    */
   queue(request: {
     job: string;
@@ -359,8 +365,8 @@ export class Ledger {
       let seq = Number(count?.value) - documents.length;
       const first = seq + 1;
       const replaced: number[] = [];
-      for (const { id, kind, fields, details } of documents) {
-        if (kind !== "patch") {
+      for (const { id, kind, fields, details, beside } of documents) {
+        if (kind !== "patch" && !beside) {
           const older = this.all(
             "SELECT seq FROM documents WHERE collection = ? AND id = ? AND state = 'waiting' AND kind <> 'remove'",
             collection,
@@ -394,9 +400,12 @@ export class Ledger {
   }
 
   /**
-   * The next batch, in order: work with no earlier waiting work for its id, in a job that is not
-   * paused. `skip` names work the caller leaves waiting, such as work it lacks a key for; `only`
-   * names the work it wants, and `collection` the one it serves.
+   * The next batch, in order, of the jobs that are not paused. A save waits for the earlier
+   * waiting work of its id, and for a patch or removal that was queued while it waited: it is
+   * made with that patch. A patch or a removal waits only for an earlier patch: not for a
+   * save, and not for a removal, which may be a paused job's. `skip` names work the caller leaves
+   * waiting, such as work it lacks a key for; `only` names the work it wants, and `collection`
+   * the one it serves.
    */
   take(
     limit: number,
@@ -406,7 +415,11 @@ export class Ledger {
       `SELECT * FROM documents d WHERE state = 'waiting' AND seq NOT IN ${IN}
        AND collection = ifnull(?, collection) AND (? IS NULL OR seq IN ${IN})
        AND NOT EXISTS (SELECT 1 FROM documents e WHERE e.collection = d.collection AND e.id = d.id
-         AND e.state = 'waiting' AND e.seq < d.seq)
+         AND e.state = 'waiting' AND e.seq < d.seq
+         AND (d.kind = 'put' OR e.kind = 'patch'))
+       AND NOT (d.kind = 'put' AND EXISTS (SELECT 1 FROM documents l
+         WHERE l.collection = d.collection AND l.id = d.id AND l.state = 'waiting'
+         AND l.seq > d.seq AND l.kind <> 'put'))
        AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job = d.job AND j.control = 'paused')
        ORDER BY seq LIMIT ?`,
       JSON.stringify(o.skip ?? []),
@@ -415,6 +428,39 @@ export class Ledger {
       JSON.stringify(o.only ?? []),
       limit,
     ).map(decode);
+  }
+
+  /** Those of these numbers whose document has an earlier save or removal waiting. */
+  passing(seqs: number[]): Set<number> {
+    const rows = this.all(
+      `SELECT d.seq FROM documents d WHERE d.seq IN ${IN} AND EXISTS
+         (SELECT 1 FROM documents e WHERE e.collection = d.collection AND e.id = d.id
+          AND e.state = 'waiting' AND e.seq < d.seq AND e.kind <> 'patch')`,
+      JSON.stringify(seqs),
+    );
+    return new Set(rows.map((row) => Number(row.seq)));
+  }
+
+  /**
+   * Adds the fields of the patch numbered `by` to a waiting save, in `patched` of its details:
+   * the save is then made with them, under the patch's number. Answers whether the save still
+   * waited.
+   */
+  amend(seq: number, fields: Record<string, FieldValue>, by: number): boolean {
+    return this.write(() => {
+      const row = this.get(
+        "SELECT details FROM documents WHERE seq = ? AND state = 'waiting' AND kind = 'put'",
+        seq,
+      );
+      if (!row) return false;
+      const details = row.details == null ? {} : (parsed(row.details) as { patched?: object });
+      this.all(
+        "UPDATE documents SET details = ? WHERE seq = ?",
+        json({ ...details, patched: { ...details.patched, ...fields }, patchedBy: by }),
+        seq,
+      );
+      return true;
+    });
   }
 
   /** Marks committed work done. Work replaced or cancelled meanwhile stays as it is. */
