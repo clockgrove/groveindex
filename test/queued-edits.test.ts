@@ -84,6 +84,8 @@ it("sets a patch by filter or id on queued documents once they are indexed", asy
   assert.equal((await index.patch("a", { tags: ["x"] })).queued, 1);
   assert.equal((await run(job)).committed, 1);
   assert.equal((await run(missed)).committed, 1);
+  // The patches are made in their turn, after the save they waited behind.
+  await until(async () => (await held("a"))?.fields.tags !== undefined);
   assert.deepEqual((await held("a"))?.fields, { shelf: "c", size: 2, tags: ["x"] });
   assert.deepEqual((await held("b"))?.fields, { shelf: "b" });
   const back = await jobs.submit({ documents: first });
@@ -221,6 +223,7 @@ it("leaves the queued documents of a sync and of other collections alone", async
   assert.deepEqual([removed, queued], [0, 0]);
   assert.equal((await index.patch({ filter: shelf("a") }, { size: 3 })).queued, 1);
   assert.equal((await run(job)).committed, 1);
+  await until(async () => (await held("listed"))?.fields.size === 3);
   assert.deepEqual((await held("listed"))?.fields, { shelf: "a", size: 3 });
   assert.equal((await other.run(theirs)).committed, 1);
   assert.deepEqual((await other.held("a"))?.fields, { shelf: "a" });
@@ -272,6 +275,7 @@ it("keeps no field or patch of a queued document once it is indexed or removed",
   const job = await queue(note("a", "words", { shelf: `${SECRET}one` }));
   await index.patch("a", { tags: [`${SECRET}two`] });
   assert.equal((await run(job)).committed, 1);
+  await until(async () => (await held("a"))?.fields.tags !== undefined);
   assert.deepEqual((await held("a"))?.fields, { shelf: `${SECRET}one`, tags: [`${SECRET}two`] });
   await index.remove("a");
   assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
