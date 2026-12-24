@@ -114,6 +114,12 @@ type Made = {
   unread: UnreadDocument[];
 };
 
+/** What a step reads of the index once for all its documents. */
+interface Known {
+  held: Map<string, SourceRow>;
+  embedders?: ReturnType<JobHost["store"]["embedders"]>;
+}
+
 /** How a save that waited for its documents ended. */
 export interface Saved {
   written: string[];
@@ -813,12 +819,21 @@ export class FolderSaves {
         const began = performance.now();
         const files = new Map<string, QueueFile>();
         const made = new Map<number, Made | "unchanged">();
+        const puts = rows.filter(({ kind }) => kind === "put").map(({ id }) => id);
+        const known: Known = {
+          held: new Map(
+            (puts.length ? await store.sourcesByPaths(this.collection, puts) : []).map((row) => [
+              row.path,
+              row,
+            ]),
+          ),
+        };
         for (const row of rows) {
           if (this.stopping.signal.aborted) break;
           // Paused, cancelled or replaced since it was taken: nothing is spent on it.
           if (!ledger.take(1, { only: [row.seq] }).length) continue;
           try {
-            made.set(row.seq, await this.make(row, files));
+            made.set(row.seq, await this.make(row, files, known));
           } catch (error) {
             await this.failed(ledger, row, error);
           }
@@ -940,17 +955,29 @@ export class FolderSaves {
   }
 
   /** Converts and embeds one waiting document in memory. A removal and a patch have nothing to make. */
-  private async make(row: Waiting, files: Map<string, QueueFile>): Promise<Made | "unchanged"> {
+  private async make(
+    row: Waiting,
+    files: Map<string, QueueFile>,
+    known: Known,
+  ): Promise<Made | "unchanged"> {
     const none: Made = { counts: {}, unread: [] };
     if (row.kind !== "put") return none;
     const { host } = this;
-    const { store: base, fields } = host;
+    const { fields } = host;
+    // What every document of the step asks of the index is read once: the step holds the lock.
+    const base = new Proxy(host.store, {
+      get(target, key) {
+        if (key === "embedders") return () => (known.embedders ??= target.embedders());
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
     const tree = this.collection;
     const facts = factsOf(row);
     const { doc, loaded, seed, warnings = [] } = await this.read(row, files);
     const options = row.file ? (await this.load(row.file, files)).options : undefined;
     const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
-    const [held] = await base.sourcesByPaths(tree, [doc.path]);
+    const held = known.held.get(doc.path);
     checkOwner(doc.id, held, facts.origin);
     if (
       held?.version === doc.version &&
