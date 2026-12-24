@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "rootDir": "deploy/cloudflare/src",
+    "outDir": "dist/cloudflare",
+    "types": ["@cloudflare/workers-types", "node"]
+  },
+  "include": ["deploy/cloudflare/src/server.ts"]
+}

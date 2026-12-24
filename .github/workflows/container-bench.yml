@@ -30,6 +30,9 @@ on:
       short:
         type: boolean
         default: false
+      host:
+        type: boolean
+        default: false
       region:
         type: string
         default: WNAM
@@ -79,6 +82,10 @@ on:
       awake_minutes:
         description: In place of times, check that a deployed full server is always on, with this many minutes without requests
         default: "0"
+      host:
+        description: In place of times, run a slim server in the Worker of an app, as docs/deploy.md says, and check it
+        type: boolean
+        default: false
       size:
         description: The container size, or every size that holds an image
         type: choice
@@ -96,7 +103,7 @@ on:
 
 concurrency:
   # The storage check deploys nothing, and the others deploy under names of their own.
-  group: container-${{ inputs.name || (inputs.copy && format('folder-copy-{0}', github.run_id) || inputs.storage_only && 'storage' || inputs.awake_minutes != '0' && 'awake' || inputs.soak_minutes != '0' && 'soak' || inputs.proof && 'proof' || 'bench') }}
+  group: container-${{ inputs.name || (inputs.copy && format('folder-copy-{0}', github.run_id) || inputs.storage_only && 'storage' || inputs.awake_minutes != '0' && 'awake' || inputs.host && 'host' || inputs.soak_minutes != '0' && 'soak' || inputs.proof && 'proof' || 'bench') }}
   cancel-in-progress: false
 
 permissions:
@@ -156,8 +163,8 @@ jobs:
       BENCH_NAME: ${{ inputs.remove_only && inputs.name || format('groveindex-{0}-{1}', inputs.name || 'bench', github.run_id) }}
       SHORT: ${{ inputs.short && '--short --queries 40' || '' }}
       REGION: ${{ inputs.region != 'any' && inputs.region || '' }}
-      # The full image needs no gateway.
-      IMAGES: ${{ (inputs.storage_only || inputs.remove_only || inputs.awake_minutes != '0') && 'full' || inputs.images }}
+      # The full image needs no gateway, and neither does the check of an app.
+      IMAGES: ${{ (inputs.storage_only || inputs.remove_only || inputs.host || inputs.awake_minutes != '0') && 'full' || inputs.images }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
@@ -216,19 +223,19 @@ jobs:
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
 
       - name: Time the longest commits
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && !inputs.host && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
         run: node scripts/measure-commit.ts
 
       - name: Install the local models
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && !inputs.host && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
         run: node src/cli.ts setup --models "$RUNNER_TEMP/models"
 
       - name: Compare the two copies of the slim image's model
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' && contains(inputs.images, 'slim') }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && !inputs.host && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' && contains(inputs.images, 'slim') }}
         run: node bench/container/same-model.ts --models "$RUNNER_TEMP/models" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build the collections
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && !inputs.host && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
         run: |
           for image in $IMAGES; do
             node bench/container/build.ts --image "$image" --documents "$DOCUMENTS" --models "$RUNNER_TEMP/models"
@@ -237,10 +244,10 @@ jobs:
 
       - name: Build the server's images
         if: ${{ !inputs.remove_only && !inputs.storage_only }}
-        run: node scripts/image.ts ${{ inputs.awake_minutes != '0' && 'full' || '' }}
+        run: node scripts/image.ts ${{ inputs.awake_minutes != '0' && 'full' || inputs.host && 'slim' || '' }}
 
       - name: Measure each container size
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && !inputs.host && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
         timeout-minutes: 180
         env:
           SIZE: ${{ inputs.size }}
@@ -255,6 +262,11 @@ jobs:
           AWAKE_MINUTES: ${{ inputs.awake_minutes }}
           SIZE: ${{ inputs.size }}
         run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --awake "$AWAKE_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+
+      - name: Check the server in an app's own Worker
+        if: ${{ inputs.host }}
+        timeout-minutes: 75
+        run: node bench/container/host.ts --out "$RUNNER_TEMP/rows.md"
 
       # A cancelled run stops before it removes its server and its index.
       - name: Remove the server and its index

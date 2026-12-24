@@ -57,7 +57,7 @@ const { status } = wrangler(
     "deploy",
     ...["--var", `SERVER_LOCATION:${area}`],
     // The settings a Durable Object may keep. It counts every other value as a secret.
-    ...["--var", `OPEN_SETTINGS:${JSON.stringify(Object.fromEntries(values(vars)))}`],
+    ...["--var", `GROVEINDEX_SETTINGS:${JSON.stringify(Object.fromEntries(values(vars)))}`],
     ...process.argv.slice(2),
   ],
   false,
