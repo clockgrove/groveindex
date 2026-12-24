@@ -34,9 +34,8 @@ const merge = (table: lancedb.Table, data: unknown[]) =>
  * merges, deletions, and upkeep that rewrote files and indexes, with rows and deletions since.
  */
 export async function everyFeature(dir: string): Promise<lancedb.Table> {
-  const table = await (await lancedb.connect(dir)).createTable("documents", rows(0, 600), {
-    schema,
-  });
+  const db = await lancedb.connect(dir);
+  const table = await db.createTable("documents", rows(0, 600), { schema });
   await table.createIndex("text", { config: lancedb.Index.fts() });
   await table.createIndex("vec", {
     config: lancedb.Index.ivfFlat({ distanceType: "cosine", numPartitions: 2 }),
@@ -47,14 +46,25 @@ export async function everyFeature(dir: string): Promise<lancedb.Table> {
   await table.optimize();
   await merge(table, rows(700, 5));
   await table.delete("id = 'd3'");
+  // Every table of the folder is copied, whatever it is for.
+  const settings = await db.createTable("settings", [{ name: "format", value: "1" }]);
+  settings.close();
   return table;
 }
 
 /** What searches of every kind answer, and the indexes. */
 export async function answers(dir: string): Promise<unknown> {
-  const table = await (await lancedb.connect(dir)).openTable("documents");
+  const db = await lancedb.connect(dir);
+  const tables: Record<string, number> = {};
+  for (const name of await db.tableNames()) {
+    const other = await db.openTable(name);
+    tables[name] = await other.countRows();
+    other.close();
+  }
+  const table = await db.openTable("documents");
   const ids = (found: Record<string, unknown>[]) => found.map(({ id }) => id);
   const found = {
+    tables,
     version: await table.version(),
     rows: await table.countRows(),
     words: ids(await table.search("topic7", "fts").limit(1000).toArray()).sort(),

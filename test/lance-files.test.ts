@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import * as lancedb from "@lancedb/lancedb";
@@ -12,6 +12,7 @@ test("a table that uses every feature is restored from its manifest's list alone
   const [from, to] = [await tempDir("listed"), await tempDir("listed-copy")];
   t.after(() => cleanup(from, to));
   (await everyFeature(from)).close();
+  await rm(join(from, "settings.lance"), { recursive: true });
   const folder = join(from, "documents.lance");
   // The newest manifest has the smallest name.
   const manifest = (await readdir(join(folder, "_versions"))).sort()[0]!;

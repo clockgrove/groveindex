@@ -12,13 +12,18 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFile, mkdir, mkdtemp, truncate, writeFile } from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
   ListMultipartUploadsCommand,
   ListObjectsV2Command,
   PutObjectCommand,
@@ -53,9 +58,29 @@ async function cloudflare(path: string, method = "GET", body?: unknown) {
   return { status: response.status, ...answer.result };
 }
 
-// The default client: a body read from disk gets the checksum the client appends.
+/** How many connections the clients have opened. */
+let connections = 0;
+const counting = <T extends http.Agent>(agent: T) => {
+  const connect = agent.createConnection.bind(agent);
+  agent.createConnection = (...args: Parameters<typeof connect>) => {
+    connections++;
+    return connect(...args);
+  };
+  return agent;
+};
+const agents = {
+  httpAgent: counting(new http.Agent({ keepAlive: true, maxSockets: 50 })),
+  httpsAgent: counting(new https.Agent({ keepAlive: true, maxSockets: 50 })),
+};
+// The default client: a body read from disk gets the checksum the client appends, and a download
+// is checked against the checksum the bucket returns.
 const client = () =>
-  new S3Client({ endpoint: env("GROVEINDEX_TEST_ENDPOINT"), region: "auto", forcePathStyle: true });
+  new S3Client({
+    endpoint: env("GROVEINDEX_TEST_ENDPOINT"),
+    region: "auto",
+    forcePathStyle: true,
+    requestHandler: agents,
+  });
 const all = (prefix = "") => ({ Bucket: env("GROVEINDEX_TEST_BUCKET"), Prefix: prefix });
 
 async function keys(s3: S3Client, prefix = ""): Promise<string[]> {
@@ -208,6 +233,61 @@ if (mode === "prepare") {
     );
     const open = (await unfinished(s3, Key)).length;
     check("The refused upload is ended by the bucket", open === 0, `${open} left open`);
+
+    // Checksums: what the bucket returns for an object sent in one request and for one sent in
+    // parts, and whether the client refuses a download that does not match.
+    const One = `raw/${randomUUID()}/one`;
+    await s3.send(new PutObjectCommand({ Bucket, Key: One, Body: part }));
+    const kinds = async (key: string) => {
+      const head = await s3.send(
+        new HeadObjectCommand({ Bucket, Key: key, ChecksumMode: "ENABLED" }),
+      );
+      const found = Object.entries(head)
+        .filter(([name, value]) => /^Checksum(CRC|SHA)/.test(name) && value)
+        .map(
+          ([name, value]) =>
+            `${name.slice(8)}${/-\d+$/.test(String(value)) ? " of the parts" : ""}`,
+        );
+      return found.join(", ") || "none";
+    };
+    const damaging = client();
+    const whole = damaging.config.requestHandler;
+    const damaged = Object.create(whole) as typeof whole;
+    damaged.handle = async (request, options) => {
+      const sent = await whole.handle(request, options);
+      if (request.method === "GET" && sent.response.statusCode === 200) {
+        const body = sent.response.body as Readable;
+        sent.response.body = Readable.from(
+          (async function* () {
+            let first = true;
+            for await (const chunk of body) {
+              if (first) chunk[0] ^= 1;
+              first = false;
+              yield chunk;
+            }
+          })(),
+        );
+      }
+      return sent;
+    };
+    damaging.config.requestHandler = damaged;
+    const refusedDamage = async (key: string) =>
+      (await damaging.send(new GetObjectCommand({ Bucket, Key: key })))
+        .Body!.transformToByteArray()
+        .then(
+          () => false,
+          () => true,
+        );
+    const [one, parts] = [await kinds(One), await kinds(Key)];
+    check(
+      "The bucket returns a checksum for an object sent in one request, and the client refuses a download that does not match it",
+      one !== "none" && (await refusedDamage(One)),
+      one,
+    );
+    const partsRefused = await refusedDamage(Key);
+    rows.push(
+      `| For an object sent in parts the bucket returns | ${parts} | a download that does not match is ${partsRefused ? "refused" : "not refused"} by the client |`,
+    );
   }
 
   // A listing shows a write at once, and a delete at once.
@@ -268,7 +348,7 @@ if (mode === "prepare") {
     `${seenBefore} files up, ${(await unfinished(s3, `${prefix}/`)).length} uploads unfinished`,
   );
   ledger = new Ledger(dir);
-  check("Its mark is the one being sent", Object.keys(ledger.marks()).join() === "sending");
+  check("Its mark is the one being sent", "sending" in ledger.marks() && !ledger.marks().landed);
   const bucket = bucketAt(s3, prefix);
   const copy = await BucketCopy.open({ dir, ledger, bucket, format });
   // What the process holds while files go up, a large one among them, 16 at a time.
@@ -279,6 +359,7 @@ if (mode === "prepare") {
   const before = process.memoryUsage().rss;
   const first = await timed(() => copy.publish());
   clearInterval(sampler);
+  await copy.deleted();
   await copy.tidy();
   check(
     "The next program completes the publish, and its tidy leaves no unfinished upload",
@@ -294,9 +375,14 @@ if (mode === "prepare") {
 
   // Times, as the runner sees them: it is not beside the bucket.
   const saves: number[] = [];
+  const opened: number[] = [];
   for (let n = 1; n <= 10; n++) {
     await save(n);
+    const before = connections;
     saves.push((await timed(() => copy.publish())).ms);
+    opened.push(connections - before);
+    // The deletes come after the answer; they are over before the next save is timed.
+    await copy.deleted();
   }
   const again = await mkdtemp(join(tmpdir(), "copy-restored-"));
   const small = await timed(() => restore(bucket, again, { format }));
@@ -318,6 +404,7 @@ if (mode === "prepare") {
     "| Time, from the GitHub runner | |",
     "| --- | --- |",
     `| A publish after one save, median of 10 | ${median([...saves])} ms (${Math.min(...saves)} to ${Math.max(...saves)}) |`,
+    `| New connections in each of those publishes | ${opened.join(", ")} |`,
     `| The publish after the kill, ${files} files with one of 200 MiB | ${first.ms} ms |`,
     `| Memory of the process before that publish, and its peak during it | ${Math.round(before / 2 ** 20)} MiB, ${Math.round(peak / 2 ** 20)} MiB |`,
     `| A restore of those files | ${restored.ms} ms |`,
