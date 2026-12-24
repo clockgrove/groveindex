@@ -192,6 +192,10 @@ After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP
 
 Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9394) and MRR (0.5832 before reranking, 0.6389 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and the fastest sync. After reranking, anchor accuracy differs by at most four questions of 200. The sync times are from a run with GroveConvert 1.5.0.
 
+### Score a hosted embedder
+
+`node bench/documents/hosted.ts <route>/<vendor>/<model> --key-env <NAME>` scores a hosted embedder on the same files and questions, alone and with the local reranker, and reports the tokens and dollars the service says it used. It is billed to the key in that variable. `--dimension` and `--allow-retention` work as on the CLI. `--once` sends one request with two short texts and scores nothing. `node bench/documents/hosted.ts local` scores the default text encoder in the same way, for comparison.
+
 ### Compare a local text endpoint on the fixture
 
 After setup, start an [OpenAI-compatible local embedding server](hosted.md) and use its base URL and model name. The comparison builds two fresh indexes of the same two Markdown files, first with the installed default MiniLM and then with the endpoint. Both runs use only the selected text encoder and omit reranking. Each prints one JSON report with scores under `byMode`.

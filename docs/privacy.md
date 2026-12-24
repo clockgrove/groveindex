@@ -30,7 +30,7 @@ A local model server on loopback keeps the request on this machine. A server on 
 
 A hosted embedder sends these to its route:
 
-- `cloudflare`: the account id, gateway id, bearer token and text, plus image, audio or video bytes for EmbeddingGemma 2, to `api.cloudflare.com` for Workers AI through your AI Gateway. See [Cloudflare Workers AI](#cloudflare-workers-ai) below.
+- `cloudflare`: the account id, gateway id, bearer token and text, plus image, audio or video bytes for EmbeddingGemma 2, to `api.cloudflare.com` for Workers AI through your AI Gateway. For `gemini-embedding-2`, the same goes to `gateway.ai.cloudflare.com`, which passes the inputs on to Google. See [Cloudflare Workers AI](#cloudflare-workers-ai) below.
 - `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`). Under `retention: "zero"` (the default), every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options and pins no host, so the Gateway sends it to a host that serves the model with zero data retention, which may be another than the model's maker (such as Azure for OpenAI's models and Vertex for Google's). A model that no Gateway host serves with zero data retention fails as it does without the option. Under `retention: "provider-terms"`, `zeroDataRetention` is omitted and `disallowPromptTraining` is still sent.
 - `openrouter`: texts, and image, audio and video bytes for the kinds the model takes, to `openrouter.ai`, with `dimensions` unless the catalog lists one fixed size. The one provider [docs/openrouter.md](openrouter.md) lists as pinned is sent with fallbacks off and, under `retention: "zero"`, `zdr: true`; for open-weight models it is a host other than the model's maker.
 - `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts, and image bytes (data URIs) for `mistral-multimodal-embed`, to `api.mistral.ai`.
@@ -49,6 +49,8 @@ Public provider requests send the User-Agent `GroveIndex/<version> (https://gith
 All [catalogued Workers AI models](hosted.md#cloudflare-workers-ai) list zero data retention. Under the default `retention: "zero"`, GroveIndex sends `cf-aig-collect-log: false` to [skip gateway logging](https://developers.cloudflare.com/ai-gateway/observability/logging/) and `cf-aig-skip-cache: true` to [bypass caching](https://developers.cloudflare.com/ai-gateway/features/caching/). With `retention: "provider-terms"` (`--allow-retention`), GroveIndex omits both overrides. Your gateway settings then govern logging and caching, so logs can include inputs and responses. The index records the retention setting and `gidx status` reports it.
 
 [Workers AI's data policy](https://developers.cloudflare.com/workers-ai/platform/data-usage/) covers standard inference. Cloudflare discards inputs and embeddings once processing and delivery are complete, subject to safety, security and legal exceptions. It does not train models on this content. Cloudflare may retain operational metadata such as account and model ids, timestamps, request sizes, usage and status codes. AI Gateway always logs metadata and billing details for Unified Billing and Machine Payments requests, even when body logging is off.
+
+`gemini-embedding-2` on this route runs at Google, under the terms of the Google account whose key the gateway holds. It requires `retention: "provider-terms"`, and your gateway settings govern logging and caching.
 
 ## Media parsing
 
