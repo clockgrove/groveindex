@@ -29,9 +29,7 @@ import type {
 import { GroveIndexError } from "./errors.ts";
 import { checkCanonical } from "./canonical.ts";
 import type { Cut } from "./cut.ts";
-import { processMemory } from "./memory.ts";
 import type { Measure, ModelSpec, PassageModel } from "./passages.ts";
-import { slots } from "./several.ts";
 import {
   documentTimeout,
   inServer,
@@ -205,12 +203,6 @@ function textsWith(tokenizer?: string): TextSandboxes {
   return opened;
 }
 
-/**
- * How many files are read at once. The limits let a PDF use about 1.7 GiB, and a server with every
- * local model takes up to 4.2 GiB beside them, so in 6 GiB there is room for one.
- */
-const files = slots(Math.max(1, Math.floor(processMemory() / (4 * 1024 ** 3))));
-
 async function askOnce(bytes: Uint8Array, request: Request, tokenizer?: string): Promise<string> {
   const { stdout, stderr, code } = await runSandbox(process.execPath, WORKER, {
     input: bytes,
@@ -218,6 +210,8 @@ async function askOnce(bytes: Uint8Array, request: Request, tokenizer?: string):
     timeoutMs: documentTimeout(),
     runtime: runtime(tokenizer),
     env: ENV,
+    // The time of a hosted conversion already runs at these two steps.
+    now: request.op === "finish" || request.op === "child",
   });
   if (code !== 0) throw new Error(stderr);
   return Buffer.from(stdout).toString();
@@ -230,12 +224,7 @@ async function parse<T>(bytes: Uint8Array, request: Request, tokenizer?: string)
     const reply = (
       text
         ? await textsWith(tokenizer).ask({ request, text: Buffer.from(bytes).toString("utf8") })
-        : JSON.parse(
-            // The time of a hosted conversion already runs at these two steps, so they never wait.
-            await (request.op === "finish" || request.op === "child"
-              ? askOnce(bytes, request, tokenizer)
-              : files(() => askOnce(bytes, request, tokenizer))),
-          )
+        : JSON.parse(await askOnce(bytes, request, tokenizer))
     ) as { value: T; error?: { kind: string; code: never; message: string; details: never } };
     if (reply.error) {
       const { kind, code, message, details } = reply.error;

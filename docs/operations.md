@@ -21,7 +21,18 @@ The local models need room beside that. In a 6 GiB container with a small index,
 
 Both settings take a positive integer of bytes. Anything else stops the start with `invalid_input`.
 
-Files are read in processes beside the server. A PDF of a few pages takes about 0.3 GiB, one of 50 pages with figures about 1.1 GiB, and the limits leave one up to about 1.7 GiB. One file is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. The steps of a hosted conversion don't wait. When the container still runs out of memory, the kernel ends one of these processes before the server, and that file fails with `decode_failed`.
+Files, recordings and web pages are read in processes beside the server. The limits leave each up to about 1.8 GiB:
+
+| What is read                 | Memory it takes |
+| ---------------------------- | --------------: |
+| PDF of a few pages           |         0.3 GiB |
+| PDF of 50 pages with figures |         1.1 GiB |
+| Sound, 90 minutes            |          12 MiB |
+| HD video                     |         0.2 GiB |
+| 4K video                     |  0.5 to 0.9 GiB |
+| Web page                     |  0.2 to 0.7 GiB |
+
+One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. A long video holds up those behind it. The decoded sound of a recording takes about 6 MB a minute on top, once in `/tmp`, which may be in memory, and once in the server. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait. One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
 
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 

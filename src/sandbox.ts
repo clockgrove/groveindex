@@ -7,6 +7,8 @@ import { lstat, mkdtemp, open, readdir, realpath, rm, writeFile } from "node:fs/
 import { constants, tmpdir } from "node:os";
 import { basename, extname, join, posix, resolve, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
+import { processMemory } from "./memory.ts";
+import { slots } from "./several.ts";
 
 const requests = new AsyncLocalStorage<{ timeoutMs?: number }>();
 
@@ -80,6 +82,8 @@ interface Options {
   /** The parser's whole environment. Default none. */
   env?: Record<string, string>;
   runtime?: { files: [string, string][]; links: [string, string][] };
+  /** Starts at once, without waiting for its turn. */
+  now?: boolean;
 }
 
 const MiB = 1024 * 1024;
@@ -90,9 +94,9 @@ const memory = 2048 * MiB;
 function memoryFilter(browser = false) {
   const abi =
     process.arch === "x64"
-      ? { arch: 0xc000003e, mmap: 9, mremap: 25 }
+      ? { arch: 0xc000003e, mmap: 9, mremap: 25, memfd: 319 }
       : process.arch === "arm64"
-        ? { arch: 0xc00000b7, mmap: 222, mremap: 216 }
+        ? { arch: 0xc00000b7, mmap: 222, mremap: 216, memfd: 279 }
         : undefined;
   if (!abi) throw failure("unsupported Linux architecture");
 
@@ -128,6 +132,10 @@ function memoryFilter(browser = false) {
     load(0),
     instruction(0x35, 0, 1, 0x40000000),
     kill, // Reject x32 syscall numbers.
+    // Chromium then shares memory through files in /tmp, whose size is limited.
+    ...(browser
+      ? [equal(abi.memfd, 0, 1), instruction(0x06, 0, 0, 0x00050000 | constants.errno.ENOSYS)]
+      : []),
     equal(abi.mmap, 2, 0),
     equal(abi.mremap, 1 + mmap.length, 0),
     allow,
@@ -149,9 +157,22 @@ export const neverStarted = (error: unknown): boolean =>
   error.code === "decode_failed" &&
   error.details.started === false;
 
-/** The parent supplies a trusted binary, input bytes and optionally an empty private frame directory. */
-export const runSandbox = (command: string, args: string[], options: Options = {}) =>
-  launch(command, args, options, (argv, filter) => execute(argv, options, filter));
+/**
+ * How many files, recordings and web pages are read at once. The limits let each use up to about
+ * 1.8 GiB, and a server with every local model takes up to 4.2 GiB beside them, so in 6 GiB there is
+ * room for one.
+ */
+export const turn = slots(Math.max(1, Math.floor(processMemory() / (4 * 1024 * MiB))));
+
+/**
+ * The parent supplies a trusted binary, input bytes and optionally an empty private frame directory.
+ * The time limit starts when the work does, not while it waits for its turn.
+ */
+export function runSandbox(command: string, args: string[], options: Options = {}) {
+  const run = () =>
+    launch(command, args, options, (argv, filter) => execute(argv, options, filter));
+  return options.now ? run() : turn(run);
+}
 
 /** Lays out the sandbox's folder for `run`, and removes it when that is done. */
 async function launch<T>(
@@ -206,8 +227,8 @@ async function launch<T>(
     // the parser from acquiring capabilities in the network namespace.
     // GroveConvert starts a second V8 isolate with its own reserved code range.
     // Keep the 2 GiB single-mapping filter for both runtimes.
-    // Chromium reserves TiB of inaccessible virtual memory. Bound
-    // writable private data separately with RLIMIT_DATA for this job.
+    // Chromium reserves TiB of inaccessible virtual memory. Bound writable private data separately
+    // with RLIMIT_DATA for this job, low enough that its other processes fit beside the largest.
     const addressSpace = options.browser
       ? 2 * 1024 * 1024 * MiB
       : options.runtime
@@ -215,7 +236,7 @@ async function launch<T>(
         : memory;
     const argv = [
       `--as=${addressSpace}:${addressSpace}`,
-      ...(options.browser ? [`--data=${memory}:${memory}`] : []),
+      ...(options.browser ? [`--data=${1536 * MiB}:${1536 * MiB}`] : []),
       "--core=0:0",
       ...(options.maxOutputBytes === undefined
         ? []
@@ -230,6 +251,10 @@ async function launch<T>(
       "--user",
       "--map-current-user",
       "--net",
+      // Threads count too. Here, inside a user namespace of its own, only this sandbox's do.
+      "/usr/bin/prlimit",
+      "--nproc=1024:1024",
+      "--",
       "/usr/bin/bwrap",
       "--unshare-user",
       "--disable-userns",
@@ -264,7 +289,7 @@ async function launch<T>(
       "--dev",
       "/dev",
       "--size",
-      String(64 * MiB),
+      String((options.browser ? 512 : 64) * MiB),
       "--tmpfs",
       "/tmp",
       "--chdir",
@@ -507,7 +532,11 @@ function execute(argv: string[], options: Options, filterFd: number) {
       const stderr = Buffer.concat(diagnostics).toString("utf8");
       // FFmpeg indents metadata (including arbitrary titles). Parser diagnostics
       // start at the left margin, even when the parser recovers and exits zero.
-      if (/^(?=\S).*\b(?:ENOMEM|Cannot allocate memory|Out of memory)\b/im.test(stderr)) {
+      // FFmpeg says it cannot start a thread when there is no memory for one.
+      if (
+        /^(?=\S).*\b(?:ENOMEM|Cannot allocate memory|Out of memory)\b/im.test(stderr) ||
+        (code && /^(?=\S).*\bResource temporarily unavailable\b/im.test(stderr))
+      ) {
         return reject(failure("out of memory", stderr));
       }
       // Bubblewrap reports a parser killed by signal n as 128 + n. FFmpeg's own errors reach higher codes.

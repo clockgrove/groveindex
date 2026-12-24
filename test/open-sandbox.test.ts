@@ -8,8 +8,10 @@ import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import { convert } from "@clockgrove/groveconvert";
+import { sandboxRunner } from "../src/media.ts";
+import { processMemory } from "../src/memory.ts";
 import { readDocument } from "../src/parser.ts";
-import { OpenSandbox, serverScope } from "../src/sandbox.ts";
+import { OpenSandbox, runSandbox, serverScope, turn } from "../src/sandbox.ts";
 import { pdf } from "./helpers/documents.ts";
 
 // CI's `check` job allows the sandbox and sets this, so there it must start.
@@ -112,6 +114,35 @@ test("a PDF that needs too much memory fails alone", { skip }, async () => {
   assert.equal(refused.reason.code, "decode_failed");
   assert.match(refused.reason.message, /too much memory|out of memory/);
   assert.equal(other.status, "fulfilled");
+});
+
+test("work past what fits in memory waits, and its time limit does not run", {
+  skip,
+}, async (t) => {
+  const outputDir = await mkdtemp(join(tmpdir(), "room-"));
+  t.after(() => rm(outputDir, { recursive: true }));
+  const room = Math.max(1, Math.floor(processMemory() / (4 * 1024 ** 3)));
+  // Node stands in for FFmpeg and for the browser, at work that takes three seconds.
+  const args = ["-e", "setTimeout(() => {}, 3000)"];
+  const timeoutMs = 5_000;
+  const sound = () =>
+    sandboxRunner(process.execPath)({
+      input: { bytes: new Uint8Array() },
+      args: () => args,
+      outputDir,
+      maxOutputBytes: 1024,
+      timeoutMs,
+    });
+  const began = performance.now();
+  const work = [
+    ...Array.from({ length: room }, () => turn(sound)),
+    ...Array.from({ length: room }, () => runSandbox(process.execPath, args, { timeoutMs })),
+  ];
+  const file = readPdf(pdf(["one line"])).then(() => performance.now() - began);
+  await sound();
+  assert.ok(performance.now() - began < 6_000, "the sound of a search takes no turn");
+  for (const { code } of await Promise.all(work)) assert.equal(code, 0);
+  assert.ok((await file) > 6_000, "a file waits behind recordings and pages");
 });
 
 test("a long text that starts the sandbox holds no other up", { skip }, async (t) => {
