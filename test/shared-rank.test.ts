@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
-import { mergeByScore, rankAcross, rankingsFor, rrf, type SearchIndex } from "../src/find.ts";
+import {
+  mergeByScore,
+  mixWords,
+  rankAcross,
+  rankingsFor,
+  type SearchIndex,
+  wordTops,
+} from "../src/find.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { openStore } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -69,14 +76,11 @@ describe("rankings merged across stores by their own score", () => {
     assert.equal(mergeByScore([a]), a);
   });
 
-  it("answers a single store exactly as the fusion of its three lists", async () => {
+  it("answers a single store exactly as the mix of its three lists", async () => {
     const q = { words: "mossy rock", limit: 20 };
     const filter = [{ field: "tree", op: "=" as const, value: "t" }];
-    const lists = await Promise.all(
-      rankingsFor([embedder], "mossy rock", { words: { scripted: words } }, 100).map((r) =>
-        remote.query({ ...r.query, filter }),
-      ),
-    );
+    const rankings = rankingsFor([embedder], "mossy rock", { words: { scripted: words } }, 100);
+    const lists = await Promise.all(rankings.map((r) => remote.query({ ...r.query, filter })));
     assert.equal(lists.length, 3);
     const got = await rankAcross(
       [{ store: remote, filter }],
@@ -85,7 +89,8 @@ describe("rankings merged across stores by their own score", () => {
       {},
       [embedder],
     );
-    assert.deepEqual(got, rrf(lists));
+    const tops = await wordTops([{ store: remote, filter }], "mossy rock", {});
+    assert.deepEqual(got, mixWords(lists, rankings, { tops }));
   });
 });
 
