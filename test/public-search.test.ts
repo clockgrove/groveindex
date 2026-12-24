@@ -135,7 +135,7 @@ describe("searchPublic", () => {
     const q = {
       words: "blue sea",
       providers: ["alpha"],
-      example: { image: Buffer.from("green forest").toString("base64") },
+      like: { image: Buffer.from("green forest").toString("base64") },
     };
     await rejects(searchPublic(q, { embedder: paid, providers: counted }));
     assert.equal(calls.length, 0);
@@ -186,7 +186,7 @@ describe("searchPublic", () => {
     const q = { words: "blue sea", providers: ["alpha", "beta"], limit: 10 };
     const plain = await searchPublic(q, { embedder, providers });
     const withExample = await searchPublic(
-      { ...q, example: { image: Buffer.from("green forest").toString("base64") } },
+      { ...q, like: { image: Buffer.from("green forest").toString("base64") } },
       { embedder, providers },
     );
     assert.deepEqual(withExample.hits.map((h) => h.id).sort(), plain.hits.map((h) => h.id).sort());
@@ -205,7 +205,7 @@ describe("searchPublic", () => {
   it("requires words and makes no request without them", async () => {
     const { server, providers, embedder } = await setup();
     for (const words of ["", "   "]) {
-      await rejects(searchPublic({ words, example: { vector: [1, 0] } }, { embedder, providers }));
+      await rejects(searchPublic({ words, like: { vector: [1, 0] } }, { embedder, providers }));
     }
     assert.equal(server.requests.length, 0);
   });
@@ -612,7 +612,7 @@ describe("searchPublic media", () => {
 
     const example = Buffer.from(wavSaying("city traffic")).toString("base64");
     const withExample = await searchPublic(
-      { ...q, example: { audio: example } },
+      { ...q, like: { audio: example } },
       { audioEmbedder, providers },
     );
     assert.ok(withExample.hits.every((h) => h.signals.some((s) => s.signal === "example")));
@@ -678,8 +678,8 @@ describe("searchPublic media", () => {
     const o = { embedder, audioEmbedder, providers };
     const b64 = Buffer.from("x").toString("base64");
     await rejects(searchPublic({ words: "w", media: "music" as never }, o));
-    await rejects(searchPublic({ words: "w", media: "image", example: { audio: b64 } }, o));
-    await rejects(searchPublic({ words: "w", media: "audio", example: { image: b64 } }, o));
+    await rejects(searchPublic({ words: "w", media: "image", like: { audio: b64 } }, o));
+    await rejects(searchPublic({ words: "w", media: "audio", like: { image: b64 } }, o));
     await rejects(searchPublic({ words: "w", media: "audio" }, { providers }));
     await assert.rejects(
       searchPublic({ words: "w", media: "audio", providers: ["pic"] }, o),

@@ -14,10 +14,10 @@ First [configure keys](access.md). From the command line, over a folder:
 gidx serve --config server.json --folder ~/photos --port 7700
 ```
 
-To serve the store root directly, use `--store ~/photos/.gidx` or a `file://` URL. To keep a copy of the index in S3 or R2, add [`--copy`](operations.md#a-copy-in-a-bucket). The [blob source](#read-media-by-hash) is configured separately.
+To serve an index kept elsewhere, name its folder with `--index`. To keep a copy of the index in S3 or R2, add [`--copy`](operations.md#a-copy-in-a-bucket). The [blob source](#read-media-by-hash) is configured separately.
 
 ```sh
-gidx serve --config server.json --store /data/indexes/photos \
+gidx serve --config server.json --index /data/indexes/photos \
   --collection photos --host --body-limit 8388608
 ```
 

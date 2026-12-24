@@ -14,7 +14,7 @@ import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { openClient } from "./helpers/client.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir, writeFixture } from "./helpers/fixture.ts";
 import {
@@ -44,7 +44,7 @@ for (const backend of ["local", "json", "server"] as const) {
   describe(`the index contract over the ${backend} backend`, () => {
     const dirs: string[] = [];
     const locals: LocalIndex[] = [];
-    const servers: GroveIndexServer[] = [];
+    const servers: RunningServer[] = [];
     const embedder = new CountingEmbedder();
 
     async function open(collection?: string, e = embedder) {
@@ -465,7 +465,7 @@ for (const backend of ["local", "json", "server"] as const) {
   describe(`the index contract with a scripted hosted space over the ${backend} backend`, () => {
     const dirs: string[] = [];
     const locals: LocalIndex[] = [];
-    const servers: GroveIndexServer[] = [];
+    const servers: RunningServer[] = [];
     const bodies: string[] = [];
     const route = scriptedRoute();
 
@@ -620,7 +620,7 @@ describe("the local backend's own affordance", () => {
 describe("filtered findAcross on one server", () => {
   const keyVariable = "GIDX_FILTERED_CONTRACT_KEY";
   const locals: LocalIndex[] = [];
-  let server: GroveIndexServer;
+  let server: RunningServer;
   let dir: string;
   before(async () => {
     dir = await tempDir("filtered-contract");

@@ -13,7 +13,7 @@ import type { RouteFactory } from "../src/hosted/route.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import type { Source } from "../src/source.ts";
 import { defaultSpeechModel, speechModel } from "../src/speech.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -519,7 +519,7 @@ describe("gidx against a remote index with a hosted space", () => {
   );
   let dir: string;
   let local: LocalIndex;
-  let server: GroveIndexServer;
+  let server: RunningServer;
   before(async () => {
     process.env[KEY_VAR] = bearer;
     dir = await tempDir("cli-hosted");

@@ -7,11 +7,11 @@ import { listCollections } from "../src/collections.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { serveCli } from "./helpers/serve.ts";
 
-test("serve --store writes to that folder, binds all interfaces with --host and limits bodies", async (t) => {
+test("serve --index writes to that folder, binds all interfaces with --host and limits bodies", async (t) => {
   const folder = await tempDir("serve-cli");
   const dir = join(folder, "store");
   const url = await serveCli(t, [
-    "--store",
+    "--index",
     dir,
     "--folder",
     folder,

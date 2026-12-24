@@ -4138,7 +4138,7 @@ interface PublicQuery {
   /** default "image" */
   media?: PublicMedia;
   /** Re-ranks the candidates the words found; never adds any. Base64 image (image, video) or audio (audio), or a vector of the space the kind ranks in. */
-  example?:
+  like?:
     | {
         image: string;
       }
@@ -4155,7 +4155,7 @@ interface PublicQuery {
   licences?: PublicLicence[];
   /** Validate and report what would be requested, without any request or embedding. */
   dryRun?: boolean;
-  /** With a paid (hosted) embedder: send the words, every thumbnail and the example image to it. Without it such an embedder is refused before any request. */
+  /** With a paid (hosted) embedder: send the words, every thumbnail and the `like` image to it. Without it such an embedder is refused before any request. */
   embedQuery?: boolean;
 }
 ```
@@ -4340,26 +4340,7 @@ function mintToken(o: TokenOptions): Promise<string>;
 ### startServer
 
 ```ts
-function startServer(o: ServerOptions): Promise<GroveIndexServer>;
-```
-
-### GroveIndexServer
-
-```ts
-interface GroveIndexServer {
-  /** Where it listens; `http://localhost` when it does not. */
-  url: string;
-  /** Answers one request in this process, as a request to `url` is answered. */
-  fetch(request: Request): Promise<Response>;
-  /**
-   * Opens the stores and loads the query models, after which `/readyz` answers 200 and the waiting
-   * jobs go on. Fails with what keeps the server from being ready; call it again to retry.
-   */
-  warm(): Promise<void>;
-  /** Makes a follower whose saves wait for the copy the writer of that copy. `/writez` then answers 200. */
-  takeOver(): Promise<void>;
-  close(): Promise<void>;
-}
+function startServer(o: ServerOptions): Promise<RunningServer>;
 ```
 
 ### KeyEntry
@@ -4397,6 +4378,26 @@ interface QueryCaps {
   /** Ids one `outliers` compares. */
   maxOutlierIds: number;
   maxConcurrentReads: number;
+}
+```
+
+### RunningServer
+
+```ts
+/** What `startServer` returns: a server in this process. */
+interface RunningServer {
+  /** Where it listens; `http://localhost` when it does not. */
+  url: string;
+  /** Answers one request in this process, as a request to `url` is answered. */
+  fetch(request: Request): Promise<Response>;
+  /**
+   * Opens the stores and loads the query models, after which `/readyz` answers 200 and the waiting
+   * jobs go on. Fails with what keeps the server from being ready; call it again to retry.
+   */
+  warm(): Promise<void>;
+  /** Makes a follower whose saves wait for the copy the writer of that copy. `/writez` then answers 200. */
+  takeOver(): Promise<void>;
+  close(): Promise<void>;
 }
 ```
 

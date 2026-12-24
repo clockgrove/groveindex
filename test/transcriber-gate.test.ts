@@ -13,7 +13,7 @@ import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { openClient } from "./helpers/client.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import type { Source } from "../src/source.ts";
 import type { AudioInput, Transcriber, Transcript } from "@clockgrove/groveconvert/media";
 import { spokenWav } from "./helpers/wav.ts";
@@ -51,7 +51,7 @@ class Marked implements Transcriber {
 describe("a gated transcriber", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
-  const servers: GroveIndexServer[] = [];
+  const servers: RunningServer[] = [];
   after(async () => {
     for (const s of servers) await s.close();
     for (const l of locals) l.close();

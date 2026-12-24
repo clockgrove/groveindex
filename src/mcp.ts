@@ -8,6 +8,7 @@ import type { BaselineReadiness } from "./contract/baseline.ts";
 import type { PutDocument } from "./contract/documents.ts";
 import type { Example, FindQuery } from "./contract/find.ts";
 import type { Index } from "./contract/index-interface.ts";
+import type { SyncWritten } from "./contract/sync.ts";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
@@ -20,6 +21,7 @@ import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { resolveInside } from "./folder.ts";
 import { readInside } from "./inside.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
+import type { SavedPublic } from "./public/save.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
 import {
   exampleFromFile,
@@ -32,6 +34,7 @@ import {
 import type { Capture } from "./web/capture.ts";
 import type { ExampleSearch } from "./query-caps.ts";
 import { packageVersion } from "./version.ts";
+import { parseWhere } from "./where.ts";
 import { filterTerm, putDocument as wirePutDocument } from "./wire.ts";
 
 /** How many savable find_public hits the server remembers for save_public; the oldest go first. */
@@ -72,7 +75,7 @@ export interface McpContext {
   /** Searches public image libraries; the `find_public` tool exists only with it. */
   public?: (query: PublicQuery) => Promise<PublicResult>;
   /** Saves a hit that `public` returned into the folder and indexes it; the `save_public` tool exists only with it. */
-  savePublic?: (hit: PublicHit) => Promise<Record<string, unknown>>;
+  savePublic?: (hit: PublicHit) => Promise<SavedPublic & { indexed: SyncWritten }>;
 }
 
 const unreadable = (path: string) => new GroveIndexError("invalid_input", `Cannot read "${path}".`);
@@ -545,7 +548,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
             words,
             ...(media !== undefined && { media }),
             ...(like?.[0] && {
-              example: (await toExample(ctx, like[0])) as PublicQuery["example"],
+              like: (await toExample(ctx, like[0])) as PublicQuery["like"],
             }),
             ...(providers !== undefined && { providers }),
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),
@@ -621,8 +624,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
               { hint: "Find it with find_public first." },
             );
           }
-          const r = await savePublic(hit);
-          const { fields, ...rest } = r as { fields?: unknown };
+          const { fields, ...rest } = await savePublic(hit);
           return { notice: SHARED_NOTICE, ...rest, shared: { fields } };
         }),
     );
@@ -709,11 +711,18 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       .array(filterTerm)
       .optional()
       .describe("instead of ids: every document whose declared fields match all these terms"),
+    where: z
+      .array(z.string())
+      .optional()
+      .describe('the same as expressions, as in find: "state=draft" or "size<16000"'),
   });
-  function selector({ ids, filter }: z.infer<typeof selection>) {
-    if (ids !== undefined && filter === undefined) return ids;
-    if (ids === undefined && filter?.length) return { filter };
-    throw new GroveIndexError("invalid_input", "Give either ids or a nonempty filter.");
+  async function selector({ ids, filter, where }: z.infer<typeof selection>) {
+    if (ids !== undefined && filter === undefined && where === undefined) return ids;
+    if (ids === undefined && (filter?.length || where?.length)) {
+      const { fields } = where?.length ? await (await index()).describe() : { fields: {} };
+      return { filter: [...(filter ?? []), ...parseWhere(where ?? [], fields)] };
+    }
+    throw new GroveIndexError("invalid_input", "Give either ids or a nonempty filter or where.");
   }
 
   server.registerTool(
@@ -727,7 +736,8 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       }),
       outputSchema: loose,
     },
-    (args) => run(async () => ({ ...(await (await index()).patch(selector(args), args.fields)) })),
+    (args) =>
+      run(async () => ({ ...(await (await index()).patch(await selector(args), args.fields)) })),
   );
 
   server.registerTool(
@@ -746,9 +756,9 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     },
     ({ all, ...args }) =>
       run(async () => {
-        if (all && (args.ids !== undefined || args.filter !== undefined))
+        if (all && Object.values(args).some((given) => given !== undefined))
           throw new GroveIndexError("invalid_input", "Give `all` alone.");
-        return { ...(await (await index()).remove(all ? { all } : selector(args))) };
+        return { ...(await (await index()).remove(all ? { all } : await selector(args))) };
       }),
   );
 

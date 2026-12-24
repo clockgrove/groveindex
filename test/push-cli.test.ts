@@ -7,7 +7,7 @@ import { after, before, describe, test } from "node:test";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -311,7 +311,7 @@ suite("gidx put and remove against a remote index", async (dir) => {
     embedder: new ScriptedEmbedder(),
     fields: FOLDER_FIELDS,
   });
-  const server: GroveIndexServer = await startServer({
+  const server: RunningServer = await startServer({
     indexes: [local],
     keys,
     host: "127.0.0.1",

@@ -455,8 +455,8 @@ describe("gidx save-public", () => {
       const flags = ["--embedder", "scripted", "--folder", dir];
       const r = await gidx(["save-public", join(dir, "hit.json"), "--json", ...flags]);
       assert.equal(r.code, 0, r.stderr);
-      const saved = (JSON.parse(r.stdout) as { saved: { id: string; fields: { licence: string } } })
-        .saved;
+      const saved = JSON.parse(r.stdout);
+      assert.deepEqual(Object.keys(saved), ["id", "path", "fields", "calls", "indexed"]);
       assert.match(saved.id, /^public\/openverse\/.+\.jpg$/);
       assert.equal(existsSync(join(dir, saved.id)), true);
       assert.equal(saved.fields.licence, hit.licence);
