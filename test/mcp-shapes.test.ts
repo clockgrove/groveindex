@@ -21,8 +21,8 @@ it("reads a job by id, takes find_public's example as a list, and omits an absen
           return { job: id };
         },
       }) as never,
-    public: async ({ example }) => {
-      seen.push(example);
+    public: async ({ like }) => {
+      seen.push(like);
       return { hits: [], providers: [] } as never;
     },
   });

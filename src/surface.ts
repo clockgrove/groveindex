@@ -167,7 +167,7 @@ async function loadAudioSpace(g: SurfaceOptions): Promise<Embedder> {
 export interface PublicSurface {
   search: (query: PublicQuery) => Promise<PublicResult>;
   /** Copies a hit into the folder, then indexes the folder. */
-  save: (hit: PublicHit) => Promise<{ saved: SavedPublic; indexed: SyncWritten }>;
+  save: (hit: PublicHit) => Promise<SavedPublic & { indexed: SyncWritten }>;
 }
 
 /** Searching and saving public images, sounds and videos over one set of providers; the embedder loads on the first query and is kept. */
@@ -202,10 +202,10 @@ export function publicSurface(
     save: async (hit) => {
       const saved = await savePublic(hit, { folder: g.folder, providers });
       if (shared !== undefined)
-        return { saved, indexed: await indexFolder(await shared(), g.folder) };
+        return { ...saved, indexed: await indexFolder(await shared(), g.folder) };
       const index = await openSurfaceIndex(g);
       try {
-        return { saved, indexed: await indexFolder(index, g.folder) };
+        return { ...saved, indexed: await indexFolder(index, g.folder) };
       } finally {
         await closeIndex(index);
       }

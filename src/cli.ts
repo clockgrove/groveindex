@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
@@ -18,7 +18,7 @@ import { waitForJob } from "./portable.ts";
 import type { SourceSyncResult } from "./sync-source.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
-import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
+import type { ObjectStoreSettings } from "./open-store.ts";
 import { LocalIndex } from "./local.ts";
 import { GroveIndexClient } from "./client.ts";
 import { MAX_TEXT } from "./search-page.ts";
@@ -196,25 +196,9 @@ function parseCredentials(flag: string, credentials: string[]): Record<string, s
   return credentialsEnv;
 }
 
-export interface StoreFlags {
-  store?: string;
-}
-
-/** The store `--store` names: a folder, or a `file://` URL; undefined when no store flag is given. */
-export function storeSpecOptions(o: StoreFlags): (StoreSpec & { dir: string }) | undefined {
-  if (o.store === undefined) return undefined;
-  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(o.store)?.[1]?.toLowerCase();
-  if (scheme === undefined) return { dir: resolve(o.store) };
-  if (scheme === "file") return { dir: fileURLToPath(o.store) };
-  throw new GroveIndexError(
-    "store_settings_invalid",
-    `A ${scheme}:// store cannot be opened; a store is a folder path or a file:// URL.`,
-    {
-      details: { scheme, supported: ["file"] },
-      hint: "Give --store a folder. --copy keeps a copy of it in a bucket.",
-    },
-  );
-}
+/** The folder of the index on this machine. */
+const indexFolderOf = (g: Pick<Globals, "index" | "folder">): string =>
+  g.index ?? join(g.folder, ".gidx");
 
 export interface BlobFlags {
   blobSource?: string;
@@ -286,7 +270,7 @@ interface SetupFlags {
   localModels: boolean;
 }
 
-interface ServeFlags extends BlobFlags, StoreFlags, CopyFlags {
+interface ServeFlags extends BlobFlags, CopyFlags {
   follow?: boolean;
   config?: string;
   configJson?: string;
@@ -362,7 +346,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       `The server's configuration has an unknown entry "${unknown}".`,
       `It takes ${SERVER_CONFIG.join(", ")}.`,
     );
-  const store = storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") };
+  const store = { dir: indexFolderOf(o) };
   const copy = copyOptions(o);
   if (o.follow && !copy)
     throw invalid("--follow needs the copy to follow.", "Add --copy <s3 url>.");
@@ -647,6 +631,12 @@ export function build(io: Io): Command {
 
   const globals = (cmd: Command): Globals => {
     const g = cmd.optsWithGlobals<Globals>();
+    if (g.index !== undefined && /^[a-z][a-z0-9+.-]*:\/\//i.test(g.index)) {
+      throw invalid(
+        `--index is the path of a folder, not "${g.index}".`,
+        "To keep a copy of the folder in a bucket, give gidx serve --copy <s3 url>.",
+      );
+    }
     if (g.speech !== undefined && !isSpeechModel(g.speech)) {
       throw invalid(
         `Unknown speech model "${g.speech}".`,
@@ -747,9 +737,9 @@ export function build(io: Io): Command {
       throw invalid(`Use valid JSON for ${flag}.`);
     }
   };
-  type Restrictions = { collections?: string; baseFilter?: string; fieldTypes?: string };
+  type Restrictions = { collections?: string[]; baseFilter?: string; fieldTypes?: string };
   const restrictions = (o: Restrictions) => ({
-    collections: o.collections?.split(","),
+    collections: o.collections,
     baseFilter: parseJsonOption("--base-filter", o.baseFilter),
     fieldTypes: parseJsonOption("--field-types", o.fieldTypes),
   });
@@ -758,7 +748,11 @@ export function build(io: Io): Command {
       .description(description)
       .command("new")
       .exitOverride()
-      .option("--collections <names>", "comma-separated collection names")
+      .option(
+        "--collections <name>",
+        "a collection it opens (repeatable; default every one)",
+        collect,
+      )
       .option("--base-filter <json>", "array of structured filter terms")
       .option("--field-types <json>", "access field types");
 
@@ -787,12 +781,12 @@ export function build(io: Io): Command {
 
   newKey("signing-keys", "manage signing keys")
     .description("print a signing key and its public server entry as JSON")
-    .requiredOption("--max-token-lifetime-seconds <seconds>", "maximum signed token lifetime")
+    .requiredOption("--max-token-lifetime <seconds>", "the longest a token signed with it may last")
     .option("--expires-at <seconds>", "signing key expiry in Unix seconds")
-    .action((o: Restrictions & { maxTokenLifetimeSeconds: string; expiresAt?: string }) => {
+    .action((o: Restrictions & { maxTokenLifetime: string; expiresAt?: string }) => {
       const generated = createSigningKeyPair({
         ...restrictions(o),
-        maxTokenLifetimeS: parseCount("--max-token-lifetime-seconds", o.maxTokenLifetimeSeconds),
+        maxTokenLifetimeS: parseCount("--max-token-lifetime", o.maxTokenLifetime),
         expiresAt: o.expiresAt === undefined ? undefined : parseCount("--expires-at", o.expiresAt),
       });
       io.stdout(`${JSON.stringify(generated)}\n`);
@@ -803,7 +797,11 @@ export function build(io: Io): Command {
     .requiredOption("--private-key <file>", "Ed25519 private key PEM")
     .requiredOption("--key-id <id>", "the keyId of the signing key's entry")
     .requiredOption("--expires-at <seconds>", "token expiry in Unix seconds")
-    .option("--collections <names>", "comma-separated collection names")
+    .option(
+      "--collections <name>",
+      "a collection it opens (repeatable; default the signing key's)",
+      collect,
+    )
     .option("--filter <json>", "array of structured filter terms")
     .option("--sub <id>", "opaque user id")
     .option("--jti <id>", "token id")
@@ -812,7 +810,7 @@ export function build(io: Io): Command {
         privateKey: string;
         keyId: string;
         expiresAt: string;
-        collections?: string;
+        collections?: string[];
         filter?: string;
         sub?: string;
         jti?: string;
@@ -824,7 +822,7 @@ export function build(io: Io): Command {
           privateKey: key,
           keyId: o.keyId,
           expiresAt: parseCount("--expires-at", o.expiresAt),
-          collections: o.collections?.split(","),
+          collections: o.collections,
           filter: parseJsonOption("--filter", o.filter),
           sub: o.sub,
           jti: o.jti,
@@ -1363,12 +1361,12 @@ export function build(io: Io): Command {
         if (o.media !== "image" && o.media !== "audio" && o.media !== "video") {
           throw invalid(`--media is ${o.media}.`, "Use image, audio or video.");
         }
-        const example =
+        const like =
           o.like === undefined ? undefined : await exampleFromFile(o.like, folderOptions(g));
         const query: PublicQuery = {
           words: words.join(" "),
           media: o.media,
-          ...(example !== undefined && { example: example as PublicQuery["example"] }),
+          ...(like !== undefined && { like: like as PublicQuery["like"] }),
           ...(o.provider !== undefined && { providers: o.provider }),
           ...(o.licence !== undefined && { licences: o.licence as PublicLicence[] }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
@@ -1417,11 +1415,12 @@ export function build(io: Io): Command {
         throw invalid("save-public copies into this machine's folder.", "Drop --server.");
       }
       const hit = await hitFromFile(file);
-      const { saved, indexed } = await publicSurface(g).save(hit);
+      const saved = await publicSurface(g).save(hit);
+      const { indexed } = saved;
       const { licence, attribution } = saved.fields;
       print(
         g,
-        { saved, indexed },
+        saved,
         `saved ${saved.id}\nlicence: ${licence}\n${attribution}\nindexed: ${indexed.written} written, ${indexed.removed} removed`,
       );
     });
@@ -1541,24 +1540,16 @@ export function build(io: Io): Command {
       }
     });
 
-  const withStore = (command: Command) =>
-    command.option("--store <folder>", "the index's folder, or its file:// URL");
-
-  withStore(sub("collections").description("list an index's collections")).action(
-    async (o: StoreFlags, cmd: Command) => {
+  sub("collections")
+    .description("list an index's collections")
+    .action(async (_o, cmd: Command) => {
       const g = globals(cmd);
-      const spec = storeSpecOptions(o);
-      if (spec !== undefined && g.server !== undefined) {
-        throw invalid("--store lists a folder on this machine.", "Drop --server or --store.");
-      }
       let collections: CollectionInfo[];
-      if (spec !== undefined) {
-        collections = await listCollections(spec);
-      } else if (g.server !== undefined) {
+      if (g.server !== undefined) {
         const client = new GroveIndexClient({ url: g.server, key: serverKey(g.serverKeyEnv) });
         collections = await client.collections();
       } else {
-        collections = await listCollections({ dir: g.index ?? join(g.folder, ".gidx") });
+        collections = await listCollections({ dir: indexFolderOf(g) });
       }
       print(
         g,
@@ -1572,8 +1563,7 @@ export function build(io: Io): Command {
               )
               .join("\n"),
       );
-    },
-  );
+    });
 
   const withCopy = (command: Command) =>
     command
@@ -1598,7 +1588,7 @@ export function build(io: Io): Command {
     const copy = copyOptions(o);
     if (!copy) throw invalid("adopt needs the copy to take over.", "Add --copy <s3 url>.");
     const { adoptCopy } = await import("./folder-copy.ts");
-    const dir = g.index ?? join(g.folder, ".gidx");
+    const dir = indexFolderOf(g);
     const { record } = await adoptCopy(dir, serverStore(copy));
     print(
       g,
@@ -1607,7 +1597,7 @@ export function build(io: Io): Command {
     );
   });
 
-  const serve = withStore(sub("serve").description("serve a folder over HTTP"));
+  const serve = sub("serve").description("serve an index over HTTP");
   serve
     .option(
       "--config <file>",
@@ -1699,16 +1689,7 @@ export function build(io: Io): Command {
         },
         ...(surface !== undefined && {
           public: surface.search,
-          savePublic: async (hit: PublicHit) => {
-            const { saved, indexed } = await surface.save(hit);
-            return {
-              id: saved.id,
-              path: saved.path,
-              fields: saved.fields,
-              calls: saved.calls,
-              indexed,
-            };
-          },
+          savePublic: surface.save,
         }),
       });
       await new Promise<void>((resolve) => process.stdin.once("close", resolve));
