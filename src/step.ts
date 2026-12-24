@@ -37,6 +37,7 @@ import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
 import { type Held, holderEnded, holderLock, tryLock } from "./ledger-lock.ts";
 import { settled } from "./portable.ts";
+import { slots } from "./several.ts";
 import { canonicalizePut, readPut } from "./push.ts";
 import type { Removal } from "./removal.ts";
 import {
@@ -245,6 +246,7 @@ export class FolderSaves {
   /** This program's name in the ledger's claims, and the lock that says it lives. */
   private readonly holder = randomUUID();
   private alive?: Held;
+  private readonly callers = slots(1);
   private blocked?: IngestJobStatus["blocked"];
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
@@ -925,21 +927,26 @@ export class FolderSaves {
           await held.release();
           held = undefined;
           await this.priced(ledger, rows);
-          const began = performance.now();
-          const files = new Map<string, QueueFile>();
-          for (const row of rows) {
-            if (this.stopping.signal.aborted) break;
-            // Paused, cancelled or replaced since it was taken: nothing is spent on it.
-            if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
-            try {
-              made.set(row.seq, await this.make(row, files, taken.known, !o.only));
-            } catch (error) {
-              // A reset dropped the tables it read: it is made again, and no try is counted.
-              if (ledger.resets() !== taken.resets) continue;
-              await this.failed(ledger, row, error);
+          const prepare = async () => {
+            const began = performance.now();
+            const files = new Map<string, QueueFile>();
+            for (const row of rows) {
+              if (this.stopping.signal.aborted) break;
+              // Paused, cancelled or replaced since it was taken: nothing is spent on it.
+              if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
+              try {
+                made.set(row.seq, await this.make(row, files, taken.known, !o.only));
+              } catch (error) {
+                // A reset dropped the tables it read: it is made again, and no try is counted.
+                if (ledger.resets() !== taken.resets) continue;
+                await this.failed(ledger, row, error);
+              }
             }
-          }
-          op.computeMs += performance.now() - began;
+            op.computeMs += performance.now() - began;
+          };
+          // The callers' saves are made one after another, as under the lock before, beside the
+          // one step of the jobs: the models hold two documents' work at most.
+          await (o.only ? this.callers(prepare) : prepare());
           held = await store.hold();
         } else for (const row of rows) made.set(row.seq, { counts: {}, unread: [] });
         const ready = await this.ready(ledger, taken, made);

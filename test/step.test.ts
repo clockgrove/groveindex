@@ -100,6 +100,30 @@ for (const at of ["before", "after"])
     );
   });
 
+test("a program killed while it prepares a job loses none of it, and its finished document is not embedded again", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  assert.deepEqual(await saver(t, dir, "job", "prepare").ended, [null, "SIGKILL"]);
+
+  const embedder = new ScriptedEmbedder();
+  const asked: string[] = [];
+  const embedTexts = embedder.embedTexts.bind(embedder);
+  embedder.embedTexts = async (texts) => {
+    asked.push(...texts);
+    return embedTexts(texts);
+  };
+  const { index, ledger } = await program(t, dir, { embedder });
+  (await index.jobs()).start();
+  await until(async () => ledger.waiting().length === 0);
+  assert.deepEqual(await ids(index), ["first", "second"]);
+  assert.ok(asked.some((text) => text.includes("second")));
+  assert.deepEqual(
+    asked.filter((text) => text.includes("first")),
+    [],
+  );
+});
+
 test("the next step finishes a reset that was killed while it dropped a table", {
   timeout,
 }, async (t) => {
