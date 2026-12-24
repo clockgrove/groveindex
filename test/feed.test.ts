@@ -138,7 +138,8 @@ describe("a podcast feed source", () => {
   after(async () => {
     for (const l of locals) await l.close();
     server.close();
-    await cleanup(...dirs);
+    // A folder that was opened twice is in the list twice.
+    await cleanup(...new Set(dirs));
   });
 
   const feedAXml = () => `<?xml version="1.0"?>

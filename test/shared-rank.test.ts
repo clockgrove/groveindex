@@ -129,7 +129,7 @@ describe("find over a shared store", () => {
   });
   after(async () => {
     for (const ix of open) await ix.close();
-    await cleanup(...roots, remoteDir, join(remoteDir, ".."));
+    await cleanup(...roots, join(remoteDir, ".."));
   });
 
   it("find over a shared store puts the relevant remote documents first", async () => {
