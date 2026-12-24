@@ -143,6 +143,30 @@ test("a save changes `current` once, and is answered and shown by a search only 
   await next.stop();
 });
 
+test("a job makes at most two requests to the bucket for each short document, and a search after it none", {
+  timeout,
+}, async (t) => {
+  const { s3, serve } = await place(t);
+  const server = await serve();
+  await server.client.put(note("first"));
+  // Counts until the server has been silent for two seconds, so the upkeep after the job is in it.
+  const silent = async () => {
+    for (let last = -1; last !== s3.requests.length; await sleep(2_000)) last = s3.requests.length;
+    return s3.requests.length;
+  };
+  const before = await silent();
+  const documents = Array.from({ length: 100 }, (_, i) => note(`short-${i}`));
+  const { job } = await server.client.submit({ documents });
+  assert.equal((await waitForJob(server.client, job)).committed, documents.length);
+  const after = await silent();
+  t.diagnostic(`${after - before} requests for ${documents.length} documents`);
+  assert.ok(after - before <= 2 * documents.length, `${after - before} requests`);
+  for (let i = 0; i < 20; i++)
+    assert.equal((await server.client.find({ words: "lantern", limit: 5 })).hits.length, 5);
+  assert.equal(s3.requests.length, after);
+  await server.stop();
+});
+
 test("a server lost at any point of a save loses nothing it has answered", {
   timeout,
 }, async (t) => {
