@@ -71,7 +71,7 @@ async function place(t: TestContext) {
   t.after(() => bucket.close());
   const dir = await tempDir("copy-erase");
   t.after(() => cleanup(dir));
-  const open = async (at = dir, to = copy) => {
+  const open = async (at = dir, to: typeof copy & { savedInCopy?: true } = copy) => {
     const index = (await openIndex({
       backend: "local",
       dir: at,
@@ -364,6 +364,40 @@ test("an erasure leaves in a waiting job's queue file only what still waits", {
   assert.deepEqual(await owner("patched"), { owner: "someone" });
   assert.deepEqual(await owner("waits"), { owner: "theirs" });
   assert.equal(await owner("removed"), undefined);
+});
+
+test("a server that saves in its copy has a clean folder when a removal is complete", {
+  timeout,
+}, async (t) => {
+  const { dir, copy, open } = await place(t);
+  const { index, store } = await open(dir, { ...copy, savedInCopy: true });
+  t.after(() => index.close());
+  const holding = async () =>
+    (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
+  await index.put([
+    ...ordinary,
+    { id: "removed", markdown: WORD },
+    { id: "patched", markdown: "about bridges", fields: { owner: WORD } },
+  ]);
+  await index.remove("removed");
+  await index.patch("patched", { owner: "someone" });
+  // While a search runs, the files it may read stay. Later searches read the new version.
+  const running = Promise.withResolvers<void>();
+  const search = store.published(() => running.promise);
+  let over = false;
+  const erasing = index.finishRemoval({ now: true }).finally(() => {
+    over = true;
+  });
+  const prunes = store as unknown as { showsNewest(): Promise<boolean> };
+  await until(async () => (await store.removals()).every((r) => r.rewrittenAt > 0));
+  await until(() => prunes.showsNewest());
+  assert.ok((await holding()).length > 0);
+  assert.equal(over, false);
+  running.resolve();
+  await search;
+  assert.deepEqual(await erasing, { complete: true });
+  assert.deepEqual(await holding(), []);
+  assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 31);
 });
 
 test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {

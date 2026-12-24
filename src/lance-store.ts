@@ -475,7 +475,27 @@ export class LanceStore implements Store {
 
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
-    return this.pins ? this.showing.run(true, work) : work();
+    if (!this.pins) return work();
+    const read = this.showing.run(true, work);
+    const over = read.then(
+      () => {},
+      () => {},
+    );
+    this.reads.add(over);
+    void over.then(() => this.reads.delete(over));
+    return read;
+  }
+
+  /** The reads of callers that are running, where they see what the folder's copy holds. */
+  private readonly reads = new Set<Promise<void>>();
+
+  /** Whether searches read the newest version of every table the copy holds. */
+  private async showsNewest(): Promise<boolean> {
+    for (const [name, version] of this.pins ?? []) {
+      const t = await this.table(name, "read");
+      if (t && (await t.version()) !== version) return false;
+    }
+    return true;
   }
 
   /** The table at the version the copy holds, or nothing when the copy does not hold it. */
@@ -2267,7 +2287,10 @@ export class LanceStore implements Store {
     const cutoff = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
     if (done.length === 0 && !o.now) return removalStatus(held);
-    if (!(await this.prune(cutoff))) return removalStatus(held);
+    if (!(await this.prune(cutoff))) {
+      this.tendLater();
+      return removalStatus(held);
+    }
     const strays = await this.sweepQueue(cutoff);
     // A copy in a bucket lets go of the files first: the record stays until it has.
     const swept = done.length === 0 || !this.copy || (await this.copy.reach(true));
@@ -2490,16 +2513,24 @@ export class LanceStore implements Store {
 
   /**
    * Deletes every table version replaced before `cutoff`, and the files only they used. Answers
-   * whether it is through.
+   * whether it is through. Where searches read what the copy holds, they move to the newest version
+   * first: LanceDB always keeps that one, and any other would keep files that hold what was removed.
    */
   private async prune(cutoff: number): Promise<boolean> {
+    if (this.pins) {
+      if (!(await this.copy?.reach())) return false;
+      // Without the step lock, which a search by example can need. Later ones read the new version.
+      await Promise.all(this.reads);
+    }
     // Files no version names are deleted here, so no write may be in flight.
     const alone = await this.alone();
     if (alone === false) return false;
     try {
-      const kept = await this.keptFrom(cutoff);
+      // A save can have come between. No other does now.
+      if (!(await this.showsNewest()))
+        if (!(await this.copy?.reach()) || !(await this.showsNewest())) return false;
       for (const name of await this.tablesHeld())
-        await pruneTable((await this.table(name, "read"))!, kept);
+        await pruneTable((await this.table(name, "read"))!, cutoff);
     } finally {
       await alone?.release();
     }
