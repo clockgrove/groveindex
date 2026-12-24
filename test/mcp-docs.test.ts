@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer } from "../src/mcp.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 it("describes every tool and input, and docs/mcp.md lists them and no others", async (t) => {
   const dir = await tempDir("mcp-docs");
@@ -48,7 +48,7 @@ it("describes every tool and input, and docs/mcp.md lists them and no others", a
 
 it("docs/mcp.md shows a find hit with the keys a hit has", async (t) => {
   const dir = await tempDir("mcp-docs-hit");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await mkdir(join(dir, "media/lamps"), { recursive: true });
   await writeFile(join(dir, "media/lamps/lantern.png"), "a red lantern");
   const client = new Client({ name: "test", version: "0" });

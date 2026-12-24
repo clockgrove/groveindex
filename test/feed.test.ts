@@ -334,7 +334,7 @@ describe("a podcast feed source", () => {
     const source = () =>
       feedSource({ feeds: [feedA, `${base}/r.xml`], cacheDir, env: { PATH: noPath } });
     await syncSource(await open(new Recording(), dir), source());
-    locals.pop()?.close();
+    await locals.pop()?.close();
 
     const other = Object.assign(new Recording(), { id: "another-transcriber" });
     const local = await open(other, dir);

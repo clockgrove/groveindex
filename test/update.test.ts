@@ -84,7 +84,8 @@ test("a new version that never becomes ready changes nothing", { timeout }, asyn
   const lines: string[] = [];
   createInterface(child.stdout).on("line", (line) => lines.push(line));
   // Work waits when the new version opens the folder. It could only fail it.
-  while (!lines.length) await traffic.queueJob();
+  for (let jobs = 0; jobs < 3; jobs++) await traffic.queueJob();
+  await until(async () => lines.length > 0);
   const { url } = JSON.parse(lines[0]!) as { url: string };
   await until(async () => traffic.counts().saves > 10);
   assert.equal(await ready(url), false);
