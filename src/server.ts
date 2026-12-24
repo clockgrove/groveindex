@@ -21,7 +21,7 @@ import { setCacheLimit } from "./lance-store.ts";
 import { defaultBodyBudget, defaultDocumentLimit } from "./memory.ts";
 import { LocalIndex } from "./local.ts";
 import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
-import { type BlobSource, checkSize, readBlob } from "./blob-source.ts";
+import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
 import type { PutDocument } from "./contract/documents.ts";
 import type { Index } from "./contract/index-interface.ts";
@@ -37,6 +37,7 @@ import { failureOf, operate, Operation as Usage, operation, serverTiming } from 
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openApi } from "./openapi.ts";
+import { partRoutes, partsOf } from "./parts-routes.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 import { checkTerms, parseWhere } from "./where.ts";
 import type { ViewKind } from "./source.ts";
@@ -226,7 +227,10 @@ async function resolvePut(
   return resolved;
 }
 
-/** The request with each byte-less view's bytes read from the source and checked against its hash. */
+/**
+ * The request with a way to read each byte-less view from the source, which checks it against its
+ * hash. A view is read when its document's turn comes, so a request holds one at a time.
+ */
 async function resolveViews(
   request: SyncRequest,
   index: Index,
@@ -248,47 +252,41 @@ async function resolveViews(
     for (const h of (await index.heldViews({ views: hashes, kind })).views)
       held.add(`${kind}\0${h}`);
   }
-  const blobs = new Map<string, string>();
-  // A document's views together take no more than a document may.
-  const left = new Map<string, number>();
-  const sizes = new Map<string, number>();
-  for (const p of pending) {
-    const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
-    if (held.has(mine)) continue;
-    const room = left.get(p.id) ?? limit;
-    if (!blobs.has(p.sha256)) {
-      const bytes = await readView(source, p, room);
-      sizes.set(p.sha256, bytes.length);
-      blobs.set(p.sha256, toBase64(bytes));
-    }
-    const size = sizes.get(p.sha256)!;
-    checkSize(size, room);
-    left.set(p.id, room - size);
-  }
   return {
     ...request,
-    documents: request.documents.map((d) =>
-      d.content === undefined
-        ? d
-        : {
-            ...d,
-            content: {
-              ...d.content,
-              views: d.content.views.map((v) => {
-                const bytes = blobs.get(v.sha256);
-                if (!byteless(v) || bytes === undefined) return v;
-                return blobKindOf(v.kind) === "audio"
-                  ? { ...v, audio: bytes }
-                  : { ...v, image: bytes };
-              }),
-            },
-          },
-    ),
+    documents: request.documents.map((d) => {
+      if (d.content === undefined) return d;
+      // A document's views together take no more than a document may.
+      let left = limit;
+      return {
+        ...d,
+        content: {
+          ...d.content,
+          views: d.content.views.map((v) => {
+            if (!byteless(v) || held.has(`${blobKindOf(v.kind)}\0${v.sha256}`)) return v;
+            const { mediaType: _mediaType, ...view } = v;
+            return {
+              ...view,
+              kind: v.kind ?? blobKindOf(v.kind),
+              read: async () => {
+                const bytes = await readView(
+                  source,
+                  { id: d.id, view: v.view, sha256: v.sha256 },
+                  left,
+                );
+                left -= bytes.length;
+                return bytes;
+              },
+            };
+          }),
+        },
+      };
+    }),
   };
 }
 
 /** What a request asks for, as logged: a path outside the API is never repeated. */
-function asked(path: string) {
+function asked(path: string, method = "POST") {
   if (path === CAPABILITIES_PATH) return { operation: "capabilities" };
   if (path === COLLECTIONS_PATH) return { operation: "collections" };
   if (path === "/mcp") return { operation: "mcp" };
@@ -304,6 +302,8 @@ function asked(path: string) {
         : "job",
       collection,
     };
+  if (name !== undefined && op === "parts")
+    return { operation: method === "PUT" ? "put-part" : "part", collection };
   return { operation: name !== undefined && isOperation(op) ? op : "unknown", collection };
 }
 
@@ -480,7 +480,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     const op = new Usage();
     const requestId = randomUUID();
     await operate(op, next);
-    const { operation: name, collection } = asked(c.req.path);
+    const { operation: name, collection } = asked(c.req.path, c.req.method);
     const key = c.var.key as Access | undefined;
     metrics.request(name, op);
     c.res.headers.set("X-Request-Id", requestId);
@@ -720,8 +720,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       switch (op) {
         case "warm":
           return c.json(await index.warm(options));
-        case "describe":
-          return c.json(await index.describe(options));
+        case "describe": {
+          const held = await partsOf(raw, Math.min(limit, budget));
+          return c.json({
+            ...(await index.describe(options)),
+            ...(held && { partLimit: held.partLimit }),
+          });
+        }
         case "status":
           return c.json({
             ...(await index.status(request)),
@@ -798,6 +803,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     fail("invalid_input", invalidBodyMessage(issues), 400, { issues });
   const unknownCollection = (collection: string) =>
     fail("not_found", `No collection "${collection}" is served here.`, 404, { collection });
+  partRoutes(
+    app,
+    (c, collection) => permits(c.var.key, "sync", collection),
+    forbidden,
+    (c, error) => c.json(errorBody(error), 400),
+    Math.min(limit, budget),
+  );
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
     const read = await parsed(c);

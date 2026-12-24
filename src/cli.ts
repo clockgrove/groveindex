@@ -114,7 +114,8 @@ function unreadLines(unread: UnreadDocument[] = []): string[] {
 
 const queuedLines = (r: SourceSyncResult): string[] => [
   ...unreadLines(r.unread),
-  ...("jobs" in r ? r.jobs.map((job) => `job: ${job}`) : (r.errors ?? []).map(failedLine)),
+  ...("jobs" in r ? r.jobs.map((job) => `job: ${job}`) : []),
+  ...(r.errors ?? []).map(failedLine),
 ];
 
 function jobLines(s: IngestJobStatus): string[] {

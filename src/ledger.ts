@@ -23,6 +23,8 @@ export const COPIED = {
    * its erasure has come, and the row goes only once it is done everywhere.
    */
   erasures: "id TEXT PRIMARY KEY, record TEXT NOT NULL",
+  /** The media a queue file's documents are read from: files of their own beside it. */
+  parts: "file TEXT NOT NULL, part TEXT NOT NULL, PRIMARY KEY (file, part)",
 } as const;
 
 /** This folder's own book-keeping, which no copy carries. */
@@ -33,6 +35,10 @@ export const LOCAL = {
   marks: "name TEXT PRIMARY KEY, mark TEXT NOT NULL",
   /** Files of the copy that nothing names any more. */
   deletes: "name TEXT PRIMARY KEY",
+  /** This folder's own mark, which a folder restored from its copy does not get. */
+  home: "mark TEXT NOT NULL",
+  /** Parts sent to the copy ahead of the job that names them, and whether each is there. */
+  ahead: "name TEXT PRIMARY KEY, done INTEGER NOT NULL",
   /** Work that is done here and not yet in the copy, with the outbox number that carries each. */
   unpublished: "seq INTEGER PRIMARY KEY, n INTEGER NOT NULL, removal INTEGER NOT NULL",
   /** The waiting saves that a caller's program is preparing, and which program. */
@@ -47,6 +53,11 @@ const INDEXES = [
   "documents_file ON documents(file) WHERE state = 'waiting'",
   "documents_job ON documents(job, state)",
 ];
+
+/** The queue files that waiting work names, and the parts of those. */
+export const WAITING_FILES = `SELECT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL
+  UNION SELECT part FROM parts WHERE file IN
+    (SELECT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL)`;
 
 /** How long a transaction waits for another program's. Each is a few statements, with no `await`. */
 const BUSY_MS = 10_000;
@@ -349,6 +360,8 @@ export class Ledger {
     documents: Work[];
     /** The request's queue file. */
     file?: string;
+    /** The files that hold the media of the queue file's documents. */
+    parts?: string[];
     details?: unknown;
   }): Queued {
     const { job, collection, documents, file } = request;
@@ -403,6 +416,9 @@ export class Ledger {
           json(details),
         );
       }
+      if (file !== undefined)
+        for (const part of new Set(request.parts))
+          this.all("INSERT OR IGNORE INTO parts VALUES (?, ?)", file, part);
       const { files } = this.settle("replaced", replaced);
       this.outdated(resaved);
       return { seqs: documents.map((_, i) => first + i), files, known: false };
@@ -604,10 +620,18 @@ export class Ledger {
       list,
     );
     this.all(`DELETE FROM claims WHERE seq IN ${IN}`, list);
-    const files = new Set(rows.flatMap(({ file }) => (file == null ? [] : [String(file)])));
+    const files = [
+      ...new Set(rows.flatMap(({ file }) => (file == null ? [] : [String(file)]))),
+    ].filter((file) => !this.named(file));
+    // A queue file's parts go with it, unless another waiting queue file names them too.
+    const parts = new Set<string>();
+    for (const file of files) {
+      for (const { part } of this.all("DELETE FROM parts WHERE file = ? RETURNING part", file))
+        parts.add(String(part));
+    }
     return {
       seqs: rows.map((row) => Number(row.seq)),
-      files: [...files].filter((file) => !this.named(file)),
+      files: [...files, ...[...parts].filter((part) => !this.named(part))],
     };
   }
 
@@ -636,16 +660,14 @@ export class Ledger {
     } satisfies Removal);
   }
 
-  /** Whether waiting work names this queue file. */
+  /** Whether waiting work names this queue file, or names it as a part of its own. */
   named(file: string): boolean {
-    return !!this.get("SELECT 1 FROM documents WHERE state = 'waiting' AND file = ?", file);
+    return !!this.get(`SELECT 1 FROM (${WAITING_FILES}) WHERE file = ?`, file);
   }
 
-  /** The queue files that waiting work names. */
+  /** The queue files that waiting work names, and their parts. */
   files(): string[] {
-    return this.all(
-      "SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL ORDER BY file",
-    ).map(({ file }) => String(file));
+    return this.all(`${WAITING_FILES} ORDER BY file`).map(({ file }) => String(file));
   }
 
   /** The queue file of a waiting document. An erasure can have written it again under a new name. */
@@ -676,8 +698,11 @@ export class Ledger {
     return found;
   }
 
-  /** Names `to` in place of the queue file `from`. Answers whether waiting work still named it. */
-  refile(from: string, to: string): boolean {
+  /**
+   * Names `to` in place of the queue file `from`, with `parts`, the parts its documents name.
+   * Answers whether waiting work still named `from`, and the parts that nothing names now.
+   */
+  refile(from: string, to: string, parts: string[]): { named: boolean; gone: string[] } {
     return this.write(() => {
       const rows = this.all(
         "SELECT seq, fields, details FROM documents WHERE state = 'waiting' AND file = ?",
@@ -693,7 +718,12 @@ export class Ledger {
           Number(seq),
         );
       }
-      return rows.length > 0;
+      if (!rows.length) return { named: false, gone: [] };
+      const before = this.all("DELETE FROM parts WHERE file = ? RETURNING part", from);
+      for (const part of new Set(parts))
+        this.all("INSERT OR IGNORE INTO parts VALUES (?, ?)", to, part);
+      const gone = before.map(({ part }) => String(part)).filter((part) => !this.named(part));
+      return { named: true, gone };
     });
   }
 
@@ -913,6 +943,54 @@ export class Ledger {
     });
   }
 
+  /** This folder's own mark, which no copy carries: a folder restored from one has another. */
+  home(): string {
+    return this.write(() => {
+      const held = this.get("SELECT mark FROM home")?.mark;
+      if (held != null) return String(held);
+      const made = crypto.randomUUID();
+      this.all("INSERT INTO home VALUES (?)", made);
+      return made;
+    });
+  }
+
+  /** The parts sent ahead, and whether each is in the copy. */
+  ahead(): Map<string, boolean> {
+    return new Map(
+      this.all("SELECT name, done FROM ahead").map(({ name, done }) => [String(name), !!done]),
+    );
+  }
+
+  /**
+   * Lists parts as being sent ahead, so that nothing deletes them from the copy meanwhile. Answers
+   * those that are not known to be there, and of those the ones listed just now and the ones that
+   * wait to be deleted.
+   */
+  sendAhead(names: string[]): { left: string[]; fresh: string[]; deleting: string[] } {
+    return this.write(() => {
+      const fresh = names.filter(
+        (name) =>
+          this.all("INSERT OR IGNORE INTO ahead VALUES (?, 0) RETURNING name", name).length > 0,
+      );
+      const held = this.ahead();
+      const deleting = new Set(this.deletes());
+      const left = names.filter((name) => !held.get(name));
+      return { left, fresh, deleting: left.filter((name) => deleting.has(name)) };
+    });
+  }
+
+  /** Records that parts sent ahead are in the copy. */
+  sentAhead(names: string[]) {
+    this.write(() =>
+      this.all(`UPDATE ahead SET done = 1 WHERE name IN ${IN}`, JSON.stringify(names)),
+    );
+  }
+
+  /** Forgets parts sent ahead: a landed record names them, or they are to be deleted. */
+  dropAhead(names: string[]) {
+    this.write(() => this.all(`DELETE FROM ahead WHERE name IN ${IN}`, JSON.stringify(names)));
+  }
+
   /** Whether the folder has a copy in a bucket: it has published, or adopted one. */
   copied(): boolean {
     return !!this.get("SELECT 1 FROM marks");
@@ -1008,10 +1086,17 @@ export class Ledger {
     return this.all("SELECT name FROM deletes ORDER BY name").map(({ name }) => String(name));
   }
 
-  /** Lists files of the copy for deletion, so a crash does not forget them. */
+  /**
+   * Lists files of the copy for deletion, so a crash does not forget them. A part that is being
+   * sent ahead of its job is left: its job will name it.
+   */
   toDelete(names: string[]) {
     this.write(() => {
-      for (const name of names) this.all("INSERT OR IGNORE INTO deletes VALUES (?)", name);
+      for (const name of names)
+        this.all(
+          "INSERT OR IGNORE INTO deletes SELECT ? WHERE NOT EXISTS (SELECT 1 FROM ahead WHERE name = ?1)",
+          name,
+        );
     });
   }
 
