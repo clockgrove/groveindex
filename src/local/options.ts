@@ -1,4 +1,3 @@
-/** What `LocalIndex.open` takes. */
 import type { Reranker } from "../rerank.ts";
 import type { Embedder } from "../embedder.ts";
 import type { SearchIndexOptions } from "../find.ts";
