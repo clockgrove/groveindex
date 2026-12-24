@@ -1,5 +1,5 @@
-// Scores one hosted embedder on the document bench, alone and with the local reranker, and adds what
-// the service reported it used. `local` scores the default text encoder the same way. See docs/bench.md.
+// Scores one hosted embedder on the document bench, and adds what the service reported it used.
+// `local` scores the default text encoder the same way. See docs/bench.md.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { hostedEmbedder } from "../../src/hosted/embedder.ts";
 import type { RouteName } from "../../src/hosted/route.ts";
 import { defaultModelsDir } from "../../src/paths.ts";
-import { loadReranker, loadTextModel } from "../../src/text-model.ts";
+import { loadTextModel } from "../../src/text-model.ts";
 import { prepare, run } from "./run.ts";
 
 const { values, positionals } = parseArgs({
@@ -48,7 +48,6 @@ if (values.once) {
     const prepared = await prepare(folder, false);
     const report = await run(root, folder, prepared, {
       embedder: hosted ?? (await loadTextModel(defaultModelsDir())),
-      reranker: await loadReranker(defaultModelsDir()),
     });
     let promptTokens: number | "unknown" = 0;
     for (const u of hosted?.usage ?? [])
