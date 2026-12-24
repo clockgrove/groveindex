@@ -6,14 +6,14 @@ import { GroveIndexClient } from "../src/client.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { killedAgainAndAgain, killedAt } from "./helpers/killed-server.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
 test("a killed server on a folder loses nothing it answered", { timeout: 600_000 }, async (t) => {
   const dir = await tempDir("killed");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await killedAgainAndAgain(t, 12, [0, 1_500], ["--index", dir], {});
 });
 
@@ -21,7 +21,7 @@ test("a server on a folder killed in an index build or a removal recovers", {
   timeout: 300_000,
 }, async (t) => {
   const dir = await tempDir("killed-at");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await killedAt(t, ["--index", dir], {}, (seen) => {
     const watcher = watchFiles(dir, { recursive: true }, (_event, path) =>
       seen(`/${path?.replaceAll("\\", "/")}/`),
@@ -34,7 +34,7 @@ test("a search always finds a document that is being replaced", {
   timeout: 300_000,
 }, async (t) => {
   const dir = await tempDir("replaced");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const index = await openIndex({
     backend: "local",
     dir,
@@ -65,7 +65,7 @@ test("a killed server never commits a version that a later one replaced", {
   timeout: 300_000,
 }, async (t) => {
   const dir = await tempDir("killed-held");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const start = async () => {
     const server = await serveProcess(t, ["--index", dir, "--collection", "a"], {});
     const remote = new GroveIndexClient({ url: server.url, collection: "a", key: bearer });

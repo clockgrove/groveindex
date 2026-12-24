@@ -8,7 +8,7 @@ import { GroveIndexClient } from "../src/client.ts";
 import { waitForJob } from "../src/portable.ts";
 import { keepWarming, startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
 it("requires a store probe for keyless readiness", async (t) => {
@@ -32,12 +32,15 @@ it("requires a store probe for keyless readiness", async (t) => {
   };
   const response = await fetch(url);
   assert.equal(response.status, 503);
-  assert.equal(await response.text(), "");
+  assert.match(
+    await response.text(),
+    /The index cannot be read where it is kept\. The log says more\./,
+  );
 });
 
 it("is not ready on an index of other embedders, and takes a rebuild", async (t) => {
   const dir = await tempDir("other-embedder");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const built = await LocalIndex.open({ dir, fields: {}, embedder: new ScriptedEmbedder() });
   await built.put({ id: "a", markdown: "A red lantern." });
   await built.close();
@@ -81,7 +84,7 @@ it("is not ready on an index of other embedders, and takes a rebuild", async (t)
 
 it("tries again when its models do not load, then goes on with a waiting job", async (t) => {
   const dir = await tempDir("warm-again");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const settings = { dir, fields: {}, embedder: new ScriptedEmbedder() };
   const index = await LocalIndex.open(settings);
   await index.put({ id: "first", markdown: "A green gate." });

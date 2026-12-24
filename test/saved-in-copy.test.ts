@@ -14,7 +14,7 @@ import { serverScope } from "../src/sandbox.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveEnv, serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
@@ -31,7 +31,7 @@ async function place(t: TestContext) {
   const serve = async (flags: string[] = [], on?: string, place = "copy") => {
     const copy = ["--copy", `s3://${s3.bucket}/${place}`, "--copy-endpoint", s3.endpoint];
     const dir = on ?? (await tempDir("saved-in-copy"));
-    t.after(() => cleanup(dir));
+    cleanupLast(t, dir);
     const server = await serveProcess(
       t,
       ["--index", dir, ...copy, "--saved-in-copy", ...flags],
@@ -243,8 +243,11 @@ test("a server whose copy another took over confirms nothing more", { timeout },
   await third.stop();
 });
 
+const noSignal = process.platform === "win32" && "Windows has no SIGUSR2 to tell a server with";
+
 test("a follower takes the copy over when told: no search fails, and no answered save is lost", {
   timeout,
+  skip: noSignal,
 }, async (t) => {
   const { s3, serve } = await place(t);
   const old = await serve();
@@ -309,13 +312,19 @@ test("a follower takes the copy over when told: no search fails, and no answered
   await search;
   assert.deepEqual(failed, []);
   assert.ok(searches > 0);
-  assert.deepEqual(await ids(next.client), [...answered, "new"].sort());
+  // The one save that was refused can have reached the copy just before the takeover.
+  const refusedId = `old-${answered.length - 2}`;
+  const held = await ids(next.client);
+  assert.deepEqual(
+    held.filter((id) => id !== refusedId),
+    [...answered, "new"].sort(),
+  );
   await old.stop();
 
   // The new writer's copy holds it all.
   await next.lose();
   const third = await serve();
-  assert.deepEqual(await ids(third.client), [...answered, "new"].sort());
+  assert.deepEqual(await ids(third.client), held);
   await third.stop();
 });
 
@@ -356,7 +365,7 @@ test("a server on another place for the index is one of its own beside the first
   // An update that moves the index: the new server follows nothing, and writes from its start.
   const moved = await serve([], undefined, "copy-2");
   assert.equal((await fetch(`${moved.url}/writez`)).status, 200);
-  moved.child.kill("SIGUSR2");
+  if (!noSignal) moved.child.kill("SIGUSR2");
   await moved.client.put(note("new"));
   assert.deepEqual(await ids(moved.client), ["new"]);
   // The old one answers and takes saves until it is stopped, into its own place.
@@ -381,7 +390,7 @@ test("saves made together share a change of `current`", {
 }, async (t) => {
   const s3 = await startConditionalS3(t);
   const dir = await tempDir("saved-in-copy");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const { url } = await serveEnv(t, {
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_PORT: "0",
@@ -435,7 +444,7 @@ test("a reset is in the copy with the save after it, also on a follower that too
   const embedder = new ScriptedEmbedder();
   const open = async (store: (dir: string) => object, readOnly = false) => {
     const dir = await tempDir("saved-in-copy");
-    t.after(() => cleanup(dir));
+    cleanupLast(t, dir);
     const index = (await openIndex({
       backend: "local",
       dir,
@@ -494,7 +503,7 @@ test("a reset is in the copy with the save after it, also on a follower that too
 
   // A follower of it goes on after another reset, takes the copy over, and resets itself.
   const dir = await tempDir("saved-in-copy");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   let following: LocalIndex | undefined;
   const follower = await Follower.start(
     dir,
@@ -551,7 +560,7 @@ test("a reset is in the copy with the save after it, also on a follower that too
 
 test("an index opens its tables again while searches read them", { timeout }, async (t) => {
   const dir = await tempDir("saved-in-copy");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const index = (await openIndex({
     backend: "local",
     dir,
@@ -583,7 +592,7 @@ test("an index opens its tables again while searches read them", { timeout }, as
 
 test("an index is reset while searches read its tables", { timeout }, async (t) => {
   const dir = await tempDir("saved-in-copy");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const index = (await openIndex({
     backend: "local",
     dir,
@@ -611,6 +620,40 @@ test("an index is reset while searches read its tables", { timeout }, async (t) 
     (await index.find({ words: "lantern", limit: 50 })).hits.map(({ id }) => id),
     ["b"],
   );
+});
+
+test("a table that a search was opening when the tables were replaced is not kept", {
+  timeout,
+}, async (t) => {
+  const dir = await tempDir("saved-in-copy");
+  cleanupLast(t, dir);
+  const embedder = new ScriptedEmbedder();
+  const open = async () =>
+    (await openIndex({ backend: "local", dir, embedder, fields: {} })) as LocalIndex;
+  const writer = await open();
+  await writer.put(note("a"));
+  await writer.close();
+  const index = await open();
+  t.after(() => index.close());
+  const store = (index as unknown as { store: LanceStore }).store as unknown as {
+    openTable(name: string): Promise<unknown>;
+    missing(table: unknown): Promise<string[]>;
+    layout: { rowsName: string };
+  };
+  const { missing } = store;
+  const opening = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  store.missing = async function (table) {
+    opening.resolve();
+    await go.promise;
+    return missing.call(this, table);
+  };
+  const { rowsName } = store.layout;
+  const before = store.openTable(rowsName);
+  await opening.promise;
+  index.reopen();
+  go.resolve();
+  assert.notEqual(await store.openTable(rowsName), await before);
 });
 
 test("a bucket that holds an index of an older version is refused", { timeout }, async (t) => {

@@ -30,7 +30,7 @@ describe("a shared store in a folder", () => {
   });
   after(async () => {
     for (const ix of open) ix.close();
-    await cleanup(root, localDir, lockDir, remoteDir, join(remoteDir, ".."));
+    await cleanup(root, localDir, lockDir, join(remoteDir, ".."));
   });
 
   const local = async (state: SourceState = head1) => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,14 +9,15 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { COPIED, Ledger, type Work } from "../src/ledger.ts";
 import { lock, tryLock } from "../src/ledger-lock.ts";
+import { cleanupLast } from "./helpers/fixture.ts";
 
 function folder(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "gi-ledger-"));
   const opened: Ledger[] = [];
   t.after(() => {
     for (const ledger of opened) ledger.close();
-    rmSync(dir, { recursive: true, force: true });
   });
+  cleanupLast(t, dir);
   const open = () => opened[opened.push(new Ledger(dir)) - 1]!;
   return { dir, open };
 }

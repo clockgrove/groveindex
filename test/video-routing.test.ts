@@ -61,7 +61,7 @@ describe("views reach only the spaces whose inputs take their kind", () => {
   const dirs: string[] = [];
   const opened: LocalIndex[] = [];
   after(async () => {
-    for (const l of opened) l.close();
+    for (const l of opened) await l.close();
     await cleanup(...dirs);
   });
 

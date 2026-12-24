@@ -137,6 +137,9 @@ export function serverStore<
   };
 }
 
+/** How long a server that stops still waits for the upkeep and the last publish to the copy. */
+const LAST_MS = 5_000;
+
 export class Tenant {
   readonly name = "default";
   readonly indexes = new Map<string, Index>();
@@ -578,13 +581,25 @@ export class Tenant {
     };
   }
 
+  /** Ends the requests in progress. */
+  readonly ending = new AbortController();
+
+  /** The jobs start nothing more. Answers once the document each is at is done. */
+  async rest(): Promise<void> {
+    await Promise.all([...this.working.values()].map((jobs) => jobs.rest()));
+  }
+
+  /** Ends the requests and the jobs' documents in progress, then closes what this server opened. */
   async close(): Promise<void> {
     this.stop();
+    this.ending.abort();
+    await Promise.all([...this.working.values()].map((jobs) => jobs.cut()));
     await Promise.all([...this.working.keys()].map((index) => (index as LocalIndex).stopJobs()));
     await Promise.all([this.draining, this.idle.promise]);
     try {
       await this.follower?.close();
-      if (this.owned) await closeIndex(this.owned);
+      if (this.owned instanceof LocalIndex) await this.owned.close({ lastMs: LAST_MS });
+      else if (this.owned) await closeIndex(this.owned);
     } finally {
       if (this.scratch) await rm(this.scratch, { recursive: true, force: true });
     }

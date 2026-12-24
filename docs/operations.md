@@ -15,7 +15,7 @@ The server works within the memory the process may use: the container's memory l
 | `--cache-limit <bytes>` | `GROVEINDEX_CACHE_LIMIT` | A quarter of that memory | The LanceDB caches, shared by every store in the process.                                                        |
 | `--body-budget <bytes>` | `GROVEINDEX_BODY_BUDGET` | An eighth of that memory | The request bodies held at once. In code: `cacheLimit` and `bodyBudget` of [`startServer`](server.md#from-code). |
 
-One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size.
+One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size. Pictures, sound and video that reach a job [in parts](server.md#media-in-parts), or that an index in the same process reads a view at a time, do not count: they are kept in files beside the job, and one part may be as large as one document.
 
 The local models need room beside that. In a 6 GiB container with a small index, a server with all the default local models peaked at 3.4 GiB while it took files, four at once, and answered searches. That includes the separate process that parses the files, about 0.6 GiB. After it had transcribed recordings too, it peaked at 4.2 GiB. Give such a server 6 GiB, and more for a large index.
 
@@ -42,26 +42,26 @@ A body counts against the budget as its bytes arrive, until its response is read
 
 ## Stopping
 
-On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does this, as a process sent SIGTERM there is ended at once. A new request, on a connection already open too, gets 503 `unavailable` with `Connection: close`, health probes included, so `/readyz` fails. Requests in progress may finish for up to the stop timeout. Then the server closes the remaining connections, releases the store and exits with code 0. The same signal sent again ends the process at once.
+On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does this, as a process sent SIGTERM there is ended at once. A new request, on a connection already open too, gets 503 `unavailable` with `Connection: close`, health probes included, so `/readyz` fails. Requests in progress, and the document each collection's jobs are at, may finish for up to the stop timeout. What is not done then is ended: a job's document stays queued and the next server makes it again, from the vectors that were already made. The server then closes the remaining connections, gives the upkeep and the last publish to a [copy in a bucket](#a-copy-in-a-bucket) up to 5 seconds, releases the store and exits with code 0. The same signal sent again ends the process at once.
 
-| Setting               | Variable                  | Default | What it bounds                                                                        |
-| --------------------- | ------------------------- | ------- | ------------------------------------------------------------------------------------- |
-| `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long requests in progress may finish, from 0 to 600000. In code: `stopTimeoutMs`. |
+| Setting               | Variable                  | Default | What it bounds                                                                                           |
+| --------------------- | ------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long the work in progress may finish, from 0 to 600000. 0 ends it at once. In code: `stopTimeoutMs`. |
 
-`server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`, and its [update script](deploy.md#update-without-a-gap) stops a server only after another one has its traffic.
+`server.close()` from the library drains the same way. Give the container a stop grace period at least 8 seconds longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`, and its [update script](deploy.md#update-without-a-gap) stops a server only after another one has its traffic.
 
 ## Disk space
 
 An index folder checks the free space of its disk before each batch of saves. `status()` and `gidx status` say when the disk is almost full: fewer bytes are free than the documents table takes, which its upkeep can need for a time. With still fewer, a save is refused with [`disk_full`](errors.md) before anything of it is written, while searches go on. A removal always goes through, and room is kept for writing the files again without what was removed. Make room, then send the refused saves again.
 
-The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine.
+The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine. On Windows its full path can have 134 characters at most, as the files in it have long names.
 
 ## Back up and restore
 
-An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
+An index is its folder, and nothing outside it. A [copy in a bucket](#a-copy-in-a-bucket) is everything under its prefix. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
 1. **Stop the server** and wait until it has exited. In the Docker recipe, finish an interrupted [update](deploy.md#update-without-a-gap) first, or a second server can still write. A copy made while it writes can hold files from different moments, and may not open.
-2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. For R2, [set the AWS CLI up](deploy.md#back-up) first. Include `_groveindex/`, `ingest/`, `queue/`, the `ledger.db` files and folders that start with a dot.
+2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. For R2, [set the AWS CLI up](deploy.md#back-up) first. Include every file and folder: the tables (`*.lance`), `ledger.db` and `queue/`.
 3. **Start the server.**
 
 To restore:
@@ -70,7 +70,7 @@ To restore:
 2. **Empty the folder or prefix**, then copy the backup into it. A file left from the newer index can keep it from opening.
 3. **Start the server**, of the same version or a later one that reads the [index format](concepts.md#index-format).
 
-Restore a folder's copy into a folder and a bucket's into a bucket. The two keep an index in different tables, so a copy put into the other is refused with `index_format_unsupported`.
+Restore a folder's backup into a folder and a bucket's into a bucket. To make a folder from a copy in a bucket, use [`gidx adopt`](cli.md#gidx-adopt), not a file sync.
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
 
@@ -91,7 +91,7 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 
 **After a lost disk**, run [`gidx adopt`](cli.md#gidx-adopt) with a new, empty folder, then start the server on it. If the command ends early, run it again on the same folder: no program opens a folder that was not taken over completely. The folder then holds what the copy held: every save the old disk made after its last publish is lost, which is what `lacking` counted.
 
-**A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy does not have. It still answers searches. Stop it, and send the writes to the new server. Files it was uploading at that moment can stay in the bucket until the new server next completes a removal.
+**A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy did not confirm; the last of them may be in it. It still answers searches. Stop it, and send the writes to the new server. Files it was uploading at that moment can stay in the bucket until the new server next completes a removal.
 
 **A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. Each start needs an empty folder. After the writer resets its index, a follower answers from the new index as soon as the copy holds it.
 
@@ -100,10 +100,11 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 Where the disk goes with the server, as in a container, start it with `--saved-in-copy`. The copy is then what stays:
 
 - **A save, a patch, a removal and a job** are answered once the copy has them: the files are uploaded, and one small record in the bucket, `current`, is changed to name them. A small save changes it once. While the bucket cannot be reached, writes wait and searches go on.
+- **The media of a document sent [in parts](server.md#media-in-parts)** is in the bucket before the job that names it is answered, a file for each part. It is uploaded beside other saves, which do not wait for it. A request that ended meanwhile is sent again and goes on: what the bucket has is not uploaded twice, and one job results. The parts leave the bucket when their job is done, cancelled or replaced, and those of a request that never became a job once the server no longer keeps their bytes. The server's disk keeps a job's parts as long: they are deleted with the job.
 - **A search** shows a document only once the copy has it, so it never shows what a lost disk would take away again.
-- **A start** takes the copy over and then makes the folder what the copy holds. What the folder held beside that was never answered, and is discarded. A folder with an index that never had a copy is refused, not replaced. With no copy in the bucket yet, the folder is published as it is.
-- **A server that another one took the copy from** notices at its next save. That save and every later one is refused with `store_locked`, and nothing it had not answered is in the copy.
-- **A follower** started with `--follow --saved-in-copy` takes the copy over when it gets `SIGUSR2`, and goes on answering searches meanwhile. It takes over from the record it holds, so it holds every save the writer before has answered, and that writer's later saves are refused. A server that follows nothing goes on as it is when it gets the signal. `GET /writez` answers 200 from a server that takes saves, and 503 from a follower.
+- **A start** takes the copy over and then makes the folder what the copy holds. What the folder held beside that was never answered, and is discarded. A removal that was not finished goes on from what the copy records of it, so a start with none open writes no file of the index again. A folder with an index that never had a copy is refused, not replaced. With no copy in the bucket yet, the folder is published as it is.
+- **A server that another one took the copy from** notices at its next save. That save and every later one is refused with `store_locked`, and everything it had answered is in the copy. A save it was still sending may be in the copy too: sending it again to the new server is safe.
+- **A follower** started with `--follow --saved-in-copy` takes the copy over when it gets `SIGUSR2`, which needs Linux or macOS, and goes on answering searches meanwhile. It takes over from the record it holds, so it holds every save the writer before has answered, and that writer's later saves are refused. A server that follows nothing goes on as it is when it gets the signal. `GET /writez` answers 200 from a server that takes saves, and 503 from a follower.
 
 A bucket that holds an index as earlier versions kept it there, written by LanceDB itself, is refused at the start, with `index_format_unsupported`: build the index again under an empty prefix.
 
@@ -111,9 +112,9 @@ The copy is in the same form as the folder, and only GroveIndex reads it: downlo
 
 ## Logs
 
-The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region). Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
+The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), and one, `unready`, when `/readyz` begins to answer 503 for a new reason. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
 
-A line never holds query text, a document's id or content, a file name, or a credential. A collection the server does not have is left out, because its name is the caller's text.
+A line never holds query text, a document's id or content, a file name, or a credential. An `unready` line holds the error's message, which can name the index folder, an embedder or a bucket. A collection the server does not have is left out, because its name is the caller's text.
 
 ```json
 {
@@ -134,13 +135,13 @@ A line never holds query text, a document's id or content, a file name, or a cre
 
 | Field               | On      | What it is                                                                                                                                                                               |
 | ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `event`             | both    | `request`, `step` or `elsewhere`.                                                                                                                                                        |
+| `event`             | both    | `request`, `step`, `elsewhere` or `unready`.                                                                                                                                             |
 | `requestId`         | request | A new id, also returned in the `X-Request-Id` response header.                                                                                                                           |
 | `tenant`            | both    | Always `default`.                                                                                                                                                                        |
 | `keyId`             | request | The API key's id.                                                                                                                                                                        |
 | `kid`, `sub`, `jti` | request | A [signed token](access.md#signed-tokens)'s signing key and claims.                                                                                                                      |
 | `job`               | step    | The job's id.                                                                                                                                                                            |
-| `operation`         | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`.                                                             |
+| `operation`         | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`.                                         |
 | `collection`        | both    | The collection, when the path names one.                                                                                                                                                 |
 | `collections`       | request | The collections a find over several named.                                                                                                                                               |
 | `hits`              | request | Hits returned, for a find.                                                                                                                                                               |
@@ -149,6 +150,8 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `status`            | request | The HTTP status.                                                                                                                                                                         |
 | `outcome`           | both    | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                                                                                 |
 | `failure`           | both    | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
+| `reason`            | unready | What keeps the server from being ready: `starting`, `models`, `store`, or an [error code](errors.md).                                                                                    |
+| `message`           | unready | The reason in words: the error's own message when the reason is an error code.                                                                                                           |
 | `usage`             | both    | The units used, below.                                                                                                                                                                   |
 
 Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search each of its stages. Stages can overlap.

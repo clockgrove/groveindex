@@ -16,7 +16,7 @@ const SHORT = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"];
 const dirs: string[] = [];
 const locals: LocalIndex[] = [];
 after(async () => {
-  for (const l of locals) l.close();
+  for (const l of locals) await l.close();
   await cleanup(...dirs);
 });
 
