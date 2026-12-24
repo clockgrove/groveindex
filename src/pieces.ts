@@ -14,7 +14,7 @@ export const BASELINE_PIECES: BaselinePieceName[] = [
 
 export const BASELINE_TITLES: Record<BaselinePieceName, string> = {
   siglip2: "SigLIP 2 image and text model",
-  text: "MiniLM text model",
+  text: "Bekko text model",
   reranker: "MiniLM cross-encoder",
   clap: "CLAP audio and text model",
   speech: "the chosen speech model",

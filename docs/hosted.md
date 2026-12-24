@@ -11,7 +11,7 @@ The optional SDK versions shown here are the versions GroveIndex tests. Each pee
 
 ## Local model servers
 
-For a local index, you can replace the MiniLM passage encoder with a model served by Ollama, LM Studio, vLLM or llama.cpp. The server must accept a batch of strings at `POST /embeddings` relative to its OpenAI-compatible base URL and return one floating-point vector per input. Use the model name shown by the server.
+For a local index, you can replace the Bekko passage encoder with a model served by Ollama, LM Studio, vLLM or llama.cpp. The server must accept a batch of strings at `POST /embeddings` relative to its OpenAI-compatible base URL and return one floating-point vector per input. Use the model name shown by the server.
 
 Install the optional OpenAI SDK provider alongside GroveIndex. For example, in a project with GroveIndex installed, start Ollama, then run:
 

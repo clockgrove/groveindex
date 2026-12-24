@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadClap } from "../../src/clap.ts";
 import { localTextEmbedder } from "../../src/local-endpoint.ts";
+import { TEXT_MANIFEST } from "../../src/model-manifest.ts";
 import { defaultModelsDir } from "../../src/paths.ts";
 import { setupModel } from "../../src/setup.ts";
 import { loadSiglip2 } from "../../src/siglip2.ts";
@@ -34,7 +35,7 @@ try {
     const embedder = await loadSiglip2(modelsDir);
     const clap = await loadClap(modelsDir);
     const reranker = await loadReranker(modelsDir, candidates.reranker);
-    for (const manifest of candidates.encoders) {
+    for (const manifest of [TEXT_MANIFEST, ...candidates.encoders]) {
       await setupModel({ modelsDir, manifest });
       const candidate = await loadTextModel(modelsDir, manifest);
       const dir = await mkdtemp(join(root, "candidate-"));
