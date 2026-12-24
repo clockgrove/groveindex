@@ -16,9 +16,6 @@ export const BUCKET = "groveindex-bench";
 const EMBED_TRIES = 5;
 const NEEDED = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID"] as const;
 
-/** The S3 secret key R2 takes for an API token. */
-export const secretKey = (token: string) => createHash("sha256").update(token).digest("hex");
-
 export async function prepare(
   env: Record<string, string | undefined>,
   fetcher: typeof fetch = fetch,
@@ -90,7 +87,7 @@ export async function prepare(
     BENCH_REMOTE_ENDPOINT: `https://${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
     BENCH_REMOTE_REGION: "auto",
     AWS_ACCESS_KEY_ID: id,
-    AWS_SECRET_ACCESS_KEY: secretKey(token),
+    AWS_SECRET_ACCESS_KEY: createHash("sha256").update(token).digest("hex"),
   };
 }
 

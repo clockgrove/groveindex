@@ -1,12 +1,10 @@
 /**
  * Proves the copy of a folder index on a real R2 bucket made for the run, and times it.
  *
- * `node bench/container/bucket-copy.ts prepare` creates the bucket in western North America and writes its
- * settings to `$GITHUB_ENV`. R2 takes an API token as S3 credentials: the token's id is the access
- * key, and the SHA-256 of its value is the secret key. `run` checks what the local bucket of the
- * tests cannot show, kills a publishing process, and prints the times. `remove` aborts every
- * unfinished upload, deletes every object and deletes the bucket. Nothing prints a key or the
- * account.
+ * `node bench/container/bucket-copy.ts prepare` creates the bucket in western North America and
+ * writes its settings to `$GITHUB_ENV`. `run` checks what the local bucket of the tests cannot show,
+ * kills a publishing process, and prints the times. `remove` aborts every unfinished upload, deletes
+ * every object and deletes the bucket. Nothing prints a key or the account.
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -32,7 +30,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { type Bucket, BucketCopy, restore } from "../../src/bucket-copy.ts";
 import { Ledger } from "../../src/ledger.ts";
-import { secretKey } from "./account.ts";
+import { prepare } from "./account.ts";
 import { everyFeature, stateOf } from "../../test/helpers/copied-folder.ts";
 
 const API = "https://api.cloudflare.com/client/v4";
@@ -118,27 +116,22 @@ const refused = async (work: Promise<unknown>) =>
   );
 
 if (mode === "prepare") {
-  const id =
-    (await cloudflare("/tokens/verify")).id ??
-    (
-      (await (
-        await fetch(`${API}/user/tokens/verify`, {
-          headers: { authorization: `Bearer ${env("CLOUDFLARE_API_TOKEN")}` },
-        })
-      ).json()) as { result?: { id?: string } }
-    ).result?.id;
-  if (!id) throw new Error("Cloudflare does not accept the token for this account");
+  // The bench's account step knows the token's S3 credentials. With no image named it embeds nothing.
+  const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY } = await prepare({
+    ...process.env,
+    IMAGES: "",
+  });
   const name = `groveindex-copy-${env("GITHUB_RUN_ID")}-${env("GITHUB_RUN_ATTEMPT")}`;
   const made = await cloudflare("/r2/buckets", "POST", { name, locationHint: "wnam" });
   if (made.status !== 200) throw new Error(`Creating the bucket failed with ${made.status}`);
-  const secret = secretKey(env("CLOUDFLARE_API_TOKEN"));
-  for (const value of [id, secret]) console.log(`::add-mask::${value}`);
+  for (const value of [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY])
+    console.log(`::add-mask::${value}`);
   const settings = {
     GROVEINDEX_TEST_BUCKET: name,
     GROVEINDEX_TEST_ENDPOINT: `https://${env("CLOUDFLARE_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
     GROVEINDEX_TEST_PREFIX: "tests",
-    AWS_ACCESS_KEY_ID: id,
-    AWS_SECRET_ACCESS_KEY: secret,
+    AWS_ACCESS_KEY_ID,
+    AWS_SECRET_ACCESS_KEY,
   };
   const lines = Object.entries(settings).map(([key, value]) => `${key}=${value}\n`);
   await appendFile(env("GITHUB_ENV"), lines.join(""));
