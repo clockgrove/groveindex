@@ -23,7 +23,6 @@ import {
   isDocumentTextRow,
 } from "./indexer.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
-import { LeaseContention } from "./lease.ts";
 import { findOutliers, type Member, type RankedMember } from "./outliers.ts";
 import {
   DEFAULT_ORIGIN,
@@ -1047,17 +1046,13 @@ export class SearchIndex {
     }
   }
 
-  get leasedStore() {
-    return this.store instanceof LanceStore && this.store.usesLease ? this.store : undefined;
-  }
-
   /**
-   * The store's writer: a bucket's slot, or the step lock of the folder, which the operating
-   * system holds. A store that is no folder locks the index's own folder the same way.
+   * The store's writer: the step lock of the folder, which the operating system holds. A store
+   * that is no folder locks the index's own folder the same way.
    */
   async acquireWriter(): Promise<{ release(): Promise<void> }> {
     const { store } = this;
-    if (store instanceof LanceStore) return store.usesLease ? store.writerSlot() : store.hold();
+    if (store instanceof LanceStore) return store.hold();
     await mkdir(this.dir, { recursive: true });
     const held = await lockFolder(this.dir, "step", { timeoutMs: this.o.lockTimeoutMs });
     return { release: async () => held.release() };
@@ -1066,7 +1061,7 @@ export class SearchIndex {
   /** As `acquireWriter`, or nothing when another program is writing. */
   private async tryWriter(): Promise<{ release(): Promise<void> } | undefined> {
     const { store } = this;
-    if (store instanceof LanceStore) return store.usesLease ? store.writerSlot() : store.tryHold();
+    if (store instanceof LanceStore) return store.tryHold();
     await mkdir(this.dir, { recursive: true });
     const held = tryLock(this.dir, "step");
     return held && { release: async () => held.release() };
@@ -1087,18 +1082,9 @@ export class SearchIndex {
    */
   async refresh(): Promise<{ fresh: boolean; stats?: RefreshStats }> {
     if (this.o.readOnly) return { fresh: await this.sharedFreshness() };
-    const remote = this.leasedStore;
-    if (remote?.writing) return { fresh: false };
     const lock = await this.tryWriter();
     if (!lock) return { fresh: false };
-    try {
-      return { fresh: true, stats: await this.refreshUnder(lock) };
-    } catch (error) {
-      if (remote && error instanceof LeaseContention) {
-        return { fresh: false };
-      }
-      throw error;
-    }
+    return { fresh: true, stats: await this.refreshUnder(lock) };
   }
 
   /**

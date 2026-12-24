@@ -20,14 +20,13 @@ import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
 import type { RemoveSelector } from "./contract/removal.ts";
 import { findAcross } from "./find-across.ts";
-import type { IngestJobs } from "./ingest-jobs.ts";
 import type { FolderSaves } from "./step.ts";
 import type { Follower } from "./folder-copy.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
-import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
+import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
 import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, operate, Operation, operation, recordTableRequests } from "./telemetry.ts";
@@ -83,9 +82,6 @@ export interface TenantOptions
     | "embedWords"
   > {
   queryCaps?: Partial<QueryCaps>;
-  /** How long a job waits for a worker that stopped answering before another takes over, in
-   * milliseconds; 60,000 when absent. */
-  jobClaimMs?: number;
   /** How long the sandbox may take to read one file or pushed document and cut it into passages, in
    * milliseconds; 600,000 when absent. */
   documentTimeoutMs?: number;
@@ -125,9 +121,12 @@ function known(status: IngestJobStatus | undefined): IngestJobStatus {
 }
 
 /** An `s3://` place without credentials of its own takes the standard AWS variables. */
-export function serverStore<T extends StoreSpec | BlobSourceSettings>(store: T): T {
-  if (!("uri" in store) || !store.uri.startsWith("s3://") || store.credentialsEnv !== undefined)
-    return store;
+export function serverStore<
+  T extends
+    | (ObjectStoreSettings & { env?: Record<string, string | undefined> })
+    | BlobSourceSettings,
+>(store: T): T {
+  if (!store.uri.startsWith("s3://") || store.credentialsEnv !== undefined) return store;
   return {
     ...store,
     credentialsEnv: {
@@ -152,7 +151,7 @@ export class Tenant {
   private background?: () => void;
   private readonly idle = Promise.withResolvers<void>();
   private readonly stores = new Set<LanceStore>();
-  private readonly working = new Map<Index, IngestJobs | FolderSaves>();
+  private readonly working = new Map<Index, FolderSaves>();
   private owned?: Index;
   private scratch?: string;
   private follower?: Follower;
@@ -205,13 +204,11 @@ export class Tenant {
     );
     try {
       if (o.store !== undefined) {
-        const given = withServerHttp(serverStore(o.store));
+        const given = o.store;
         const store =
           "dir" in given && given.copy ? { ...given, copy: serverStore(given.copy) } : given;
-        const place = "memory" in store ? undefined : storeLocation(store);
-        // Keep conversion state out of the bucket and separate across tenants.
-        if (!place || place.remote) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
-        const dir = tenant.scratch ?? place!.dir;
+        if ("memory" in store) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
+        const dir = "memory" in store ? tenant.scratch! : store.dir;
         if (o.follow) {
           if (!("dir" in store) || !store.copy)
             throw new GroveIndexError("invalid_input", "A follower needs a folder and a copy.", {
@@ -279,7 +276,7 @@ export class Tenant {
         tenant.mcp = (request) => tenant.queued(() => handler(request));
       }
       for (const index of tenant.indexes.values()) {
-        if (index instanceof LocalIndex && index.leasedStore) tenant.stores.add(index.leasedStore);
+        if (index instanceof LocalIndex && index.lanceStore) tenant.stores.add(index.lanceStore);
       }
       const work = () =>
         serverScope(
@@ -289,9 +286,7 @@ export class Tenant {
               recordTableRequests(await import("@lancedb/lancedb"));
               const jobs = await index.queue({
                 ...(tenant.blobs && { blobs: tenant.blobs }),
-                ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
                 ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
-                exclusive: (work) => tenant.enqueued(work, index),
               });
               tenant.working.set(index, jobs);
             }
@@ -322,51 +317,22 @@ export class Tenant {
   }
 
   /**
-   * The upkeep of a bucket or folder, in turn with the writes and never beside one. What a write
-   * leaves to do follows it. Every so often it looks for copies of removed documents and for old
-   * versions that can go; while writes wait, one table of that is done between them.
+   * The upkeep of a folder. Every so often it looks for copies of removed documents and for old
+   * versions that can go.
    */
   private tend() {
-    const pause = () => this.stopped || this.waiting > 0;
     // An operation of its own, so that a search beside it does not count its requests.
-    const tended = (index: LocalIndex, o: Parameters<LocalIndex["tend"]>[0]) =>
-      operate(new Operation(), () => index.tend(o));
-    for (const index of this.indexes.values()) {
-      if (!(index instanceof LocalIndex) || !index.leasedStore) continue;
-      let due = false;
-      const soon = () => {
-        if (due) return;
-        due = true;
-        const work = () => {
-          due = false;
-          return tended(index, { written: true, pause });
-        };
-        // The write stands. What goes wrong here, a later one does.
-        this.queued(work, index).then(
-          (left) => {
-            if (left && !this.stopped) soon();
-          },
-          () => {
-            due = false;
-          },
-        );
-      };
-      index.afterWrite = soon;
-    }
+    const tended = (index: LocalIndex) => operate(new Operation(), () => index.tend());
     // Collections opened apart each count the writes that went through them.
     const kept = new Map<unknown, LocalIndex>();
     for (const index of this.indexes.values())
-      if (index instanceof LocalIndex && index.durable)
-        kept.set(index.leasedStore ?? "folder", index);
+      if (index instanceof LocalIndex && index.durable) kept.set("folder", index);
     if (!kept.size) return;
     const again = (ms: number) => {
       this.erasing = setTimeout(async () => {
-        let left = false;
         // A refusal, as while another server is the writer, waits for the next look.
-        for (const index of kept.values())
-          left =
-            (await this.queued(() => tended(index, { pause }), index).catch(() => false)) || left;
-        if (!this.stopped) again(left ? 0 : REMOVAL_LOOK_MS);
+        for (const index of kept.values()) await this.queued(() => tended(index)).catch(() => {});
+        if (!this.stopped) again(REMOVAL_LOOK_MS);
       }, ms);
       this.erasing.unref();
     };
@@ -388,28 +354,22 @@ export class Tenant {
     this.begin();
   }
 
-  async queued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
+  async queued<T>(work: () => Promise<T>): Promise<T> {
     this.admit();
     return this.enqueued(async () => {
       this.admit();
       return work();
-    }, index);
+    });
   }
 
   /** Jobs still record the document in progress while the tenant stops. */
-  private async enqueued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
+  private async enqueued<T>(work: () => Promise<T>): Promise<T> {
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     const run = carried(work);
     this.waiting++;
     this.pending.push(async () => {
       this.waiting--;
       try {
-        // Separately opened collections can have distinct handles to the same S3 root.
-        if (index instanceof LocalIndex && index.leasedStore) {
-          for (const store of this.stores) {
-            if (store !== index.leasedStore) await store.releaseLease();
-          }
-        }
         resolve(await run());
       } catch (error) {
         reject(error);
@@ -420,7 +380,7 @@ export class Tenant {
   }
 
   private async drain() {
-    // Share one paced lease across waiting jobs, preserving request order and individual errors.
+    // Waiting jobs run in request order, each with its own error.
     while (this.pending.length) {
       const batch = this.pending.splice(0, 64);
       for (const job of batch) await job();
@@ -431,8 +391,6 @@ export class Tenant {
   stop() {
     this.stopped = true;
     clearTimeout(this.erasing);
-    for (const index of this.indexes.values())
-      if (index instanceof LocalIndex) index.afterWrite = undefined;
     if (!this.reads) this.idle.resolve();
   }
 
@@ -452,12 +410,10 @@ export class Tenant {
     }
   }
 
-  /** The store's lease and ingest queue, which every collection shares. */
+  /** The store's ingest queue, which every collection shares. */
   async state() {
-    const [store] = this.stores;
     const [jobs] = this.working.values();
-    const [lease, backlog] = await Promise.all([store?.lease(), jobs?.backlog()]);
-    return { lease, backlog };
+    return { backlog: await jobs?.backlog() };
   }
 
   /** The files of the indexes searches rank with, over every collection. */
@@ -556,14 +512,14 @@ export class Tenant {
         }),
       sync: async (request) => {
         const result = await (this.jobsOf(index)?.sync(request) ??
-          this.queued(() => index.sync(request), index));
+          this.queued(() => index.sync(request)));
         if (!("job" in result)) used(result.written);
         return result;
       },
       put: async (documents, options) => {
         const jobs = this.jobsOf(index);
         if (!jobs || [documents].flat().length < LARGE_PUT) {
-          const result = await this.queued(() => index.put(documents, options), index);
+          const result = await this.queued(() => index.put(documents, options));
           if (!("job" in result)) used(result.writtenIds.length);
           return result;
         }
@@ -582,13 +538,13 @@ export class Tenant {
       controlJob: async (id, action) => known(await this.job(id, collection(), action)),
       patch: async (selector, fields) => {
         checkSelector(selector);
-        const result = await this.queued(() => index.patch(selector, fields), index);
+        const result = await this.queued(() => index.patch(selector, fields));
         used(result.patched);
         return result;
       },
       remove: async (selector) => {
         checkSelector(selector);
-        const result = await this.queued(() => index.remove(selector), index);
+        const result = await this.queued(() => index.remove(selector));
         used(result.removed);
         return result;
       },
@@ -600,12 +556,8 @@ export class Tenant {
     await Promise.all([...this.working.keys()].map((index) => (index as LocalIndex).stopJobs()));
     await Promise.all([this.draining, this.idle.promise]);
     try {
-      try {
-        for (const store of this.stores) await store.releaseLease();
-      } finally {
-        this.follower?.close();
-        if (this.owned) await closeIndex(this.owned);
-      }
+      this.follower?.close();
+      if (this.owned) await closeIndex(this.owned);
     } finally {
       if (this.scratch) await rm(this.scratch, { recursive: true, force: true });
     }

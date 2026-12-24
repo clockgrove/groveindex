@@ -468,19 +468,7 @@ export async function publishCheckpoint(
   end: number,
   publish: (from: number, end: number) => Promise<void>,
 ): Promise<void> {
-  try {
-    await publish(from, end);
-  } catch (error) {
-    // Only capacity rejection before intent publication is safe to subdivide.
-    if (
-      end - from < 2 ||
-      !(error instanceof (await import("./commit-intent.ts")).CheckpointTooLarge)
-    )
-      throw error;
-    const middle = Math.floor((from + end) / 2);
-    await publishCheckpoint(from, middle, publish);
-    await publishCheckpoint(middle, end, publish);
-  }
+  await publish(from, end);
 }
 
 async function publishBatch(

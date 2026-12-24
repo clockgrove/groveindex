@@ -1,7 +1,5 @@
 import { readFileSync } from "node:fs";
 import type { Connection, Table } from "@lancedb/lancedb";
-import { z } from "zod";
-import type { CommitStep } from "./commit-intent.ts";
 import { GroveIndexError } from "./errors.ts";
 import { packageVersion } from "./version.ts";
 
@@ -13,13 +11,10 @@ export interface IndexFormat {
 
 export const FORMAT_TABLE = "index_format";
 /**
- * Every version reads this record at each table access and refuses a number it does not know, which
- * is all that stops an older one from serving and writing tables a newer one has left behind.
- */
-export const FORMAT_VERSION = 2;
-/**
- * The number of an index in a folder, which keeps a document in one table, and its waiting work
- * and removals in the ledger.
+ * The number of an index, which keeps a document in one table, and its waiting work and removals
+ * in the ledger. Every version reads this record at each table access and refuses a number it does
+ * not know, which is all that stops an older one from serving and writing tables a newer one has
+ * left behind.
  */
 export const FOLDER_FORMAT_VERSION = 4;
 
@@ -50,26 +45,10 @@ export function unsupportedFormat(cause?: unknown, found?: [number, number]): Gr
   );
 }
 
-const current = { formatVersion: FORMAT_VERSION, ...writer };
-/** What this version records in an index of the format `formatVersion`. */
-export const formatRecord = (formatVersion: number): IndexFormat => ({ ...current, formatVersion });
-const formatPayload = z.strictObject({
-  formatVersion: z.literal(FORMAT_VERSION),
-  groveIndexVersion: z.string().regex(/\S/),
-  lanceVersion: z.string().regex(/\S/),
-});
+const current = { formatVersion: FOLDER_FORMAT_VERSION, ...writer };
 
 function sameWriter(a: IndexFormat, b: IndexFormat) {
   return a.groveIndexVersion === b.groveIndexVersion && a.lanceVersion === b.lanceVersion;
-}
-
-export function formatStep(record: IndexFormat | undefined): CommitStep | undefined {
-  if (record && sameWriter(record, current)) return;
-  return { table: FORMAT_TABLE, kind: record ? "update" : "create", payload: current };
-}
-
-export function verifyFormatCreation(record: IndexFormat, payload: unknown) {
-  if (!sameWriter(record, formatPayload.parse(payload))) throw unsupportedFormat();
 }
 
 export async function initializeFormat(
@@ -79,23 +58,6 @@ export async function initializeFormat(
   const table = await db.createTable(FORMAT_TABLE, [record], { mode: "create" });
   table.close();
   return record;
-}
-
-export async function applyFormat(db: Connection, step: CommitStep, guard: () => number) {
-  const record = formatPayload.parse(step.payload);
-  if (step.kind === "create") {
-    guard();
-    await initializeFormat(db, record);
-  } else if (step.kind === "update") {
-    const table = await db.openTable(FORMAT_TABLE);
-    try {
-      guard();
-      await updateWriter(table, record);
-    } finally {
-      table.close();
-    }
-  } else throw unsupportedFormat();
-  return true;
 }
 
 async function updateWriter(
@@ -113,8 +75,8 @@ export async function checkFormat(
   db: Connection,
   writing: boolean,
   handles?: Map<string, Table>,
-  version = FORMAT_VERSION,
 ): Promise<IndexFormat> {
+  const version = FOLDER_FORMAT_VERSION;
   let table: Table | undefined;
   try {
     let rows;
@@ -150,8 +112,8 @@ export async function checkFormat(
     const { formatVersion, groveIndexVersion, lanceVersion } = row;
     const record = { formatVersion, groveIndexVersion, lanceVersion };
     if (writing && !sameWriter(record, current)) {
-      await updateWriter(table, { ...current, formatVersion: version });
-      return { ...current, formatVersion: version };
+      await updateWriter(table, current);
+      return { ...current };
     }
     return record;
   } finally {

@@ -2,7 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
@@ -198,40 +198,22 @@ function parseCredentials(flag: string, credentials: string[]): Record<string, s
 
 export interface StoreFlags {
   store?: string;
-  storeEndpoint?: string;
-  storeRegion?: string;
-  storeCredential?: string[];
 }
 
-/** The store `--store` names: a `scheme://` URL, or else a folder; undefined when no store flag is given. */
-export function storeSpecOptions(o: StoreFlags): StoreSpec | undefined {
-  const credentials = o.storeCredential ?? [];
-  if (o.store === undefined) {
-    if (o.storeEndpoint !== undefined || o.storeRegion !== undefined || credentials.length > 0) {
-      throw invalid(
-        "--store-endpoint, --store-region and --store-credential need --store.",
-        "Add --store <url>.",
-      );
-    }
-    return undefined;
-  }
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(o.store)) {
-    if (o.storeEndpoint !== undefined || o.storeRegion !== undefined || credentials.length > 0) {
-      throw invalid("--store-* options apply to a store URL.", "Give --store a scheme:// URL.");
-    }
-    return { dir: resolve(o.store) };
-  }
-  const options = {
-    ...(o.storeEndpoint !== undefined && { endpoint: o.storeEndpoint }),
-    ...(o.storeRegion !== undefined && { region: o.storeRegion }),
-  };
-  return {
-    uri: o.store,
-    ...(Object.keys(options).length > 0 && { options }),
-    ...(credentials.length > 0 && {
-      credentialsEnv: parseCredentials("--store-credential", credentials),
-    }),
-  };
+/** The store `--store` names: a folder, or a `file://` URL; undefined when no store flag is given. */
+export function storeSpecOptions(o: StoreFlags): (StoreSpec & { dir: string }) | undefined {
+  if (o.store === undefined) return undefined;
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(o.store)?.[1]?.toLowerCase();
+  if (scheme === undefined) return { dir: resolve(o.store) };
+  if (scheme === "file") return { dir: fileURLToPath(o.store) };
+  throw new GroveIndexError(
+    "store_settings_invalid",
+    `A ${scheme}:// store cannot be opened; a store is a folder path or a file:// URL.`,
+    {
+      details: { scheme, supported: ["file"] },
+      hint: "Give --store a folder. --copy keeps a copy of it in a bucket.",
+    },
+  );
 }
 
 export interface BlobFlags {
@@ -382,8 +364,6 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     );
   const store = storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") };
   const copy = copyOptions(o);
-  if (copy && !("dir" in store))
-    throw invalid("--copy keeps a copy of an index folder.", "Give the folder with --index.");
   if (o.follow && !copy)
     throw invalid("--follow needs the copy to follow.", "Add --copy <s3 url>.");
   if (o.savedInCopy && !copy)
@@ -404,10 +384,9 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   if (o.follow && o.savedInCopy && process.platform !== "win32") process.on("SIGUSR2", told);
   const server = await startServer({
     log: (line) => (early ? early.push(line) : io.stdout(`${line}\n`)),
-    store:
-      copy && "dir" in store
-        ? { ...store, copy: { ...copy, ...(o.savedInCopy && { savedInCopy: true }) } }
-        : store,
+    store: copy
+      ? { ...store, copy: { ...copy, ...(o.savedInCopy && { savedInCopy: true }) } }
+      : store,
     ...(o.follow && {
       follow: true,
       onFollowEnd: (error) => {
@@ -1558,18 +1537,7 @@ export function build(io: Io): Command {
     });
 
   const withStore = (command: Command) =>
-    command
-      .option("--store <url>", "the store root: a folder, file:// or s3:// URL")
-      .option(
-        "--store-endpoint <url>",
-        "the s3:// store's endpoint: an S3-compatible store such as R2",
-      )
-      .option("--store-region <region>", "the s3:// store's region")
-      .option(
-        "--store-credential <field=VARIABLE>",
-        "a credential of the s3:// store: field is accessKeyId, secretAccessKey or sessionToken; VARIABLE names an environment variable (repeatable)",
-        collect,
-      );
+    command.option("--store <folder>", "the store root: a folder or a file:// URL");
 
   withStore(sub("collections").description("list the collections in a store")).action(
     async (o: StoreFlags, cmd: Command) => {
@@ -1634,7 +1602,7 @@ export function build(io: Io): Command {
     );
   });
 
-  const serve = withStore(sub("serve").description("serve a folder or object store over HTTP"));
+  const serve = withStore(sub("serve").description("serve a folder over HTTP"));
   serve
     .option("--config <file>", "server JSON with keys and optional signingKeys")
     .option("--config-json <json>", "the same JSON itself, to pass as a secret in the environment")

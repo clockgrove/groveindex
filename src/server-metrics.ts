@@ -177,30 +177,7 @@ export class ServerMetrics {
     ];
     let up = 1;
     try {
-      const { lease, backlog } = await tenant.state();
-      if (lease) {
-        const held = lease.expiresAt > Date.now();
-        families.push(
-          {
-            name: "groveindex_lease_epoch",
-            type: "gauge",
-            help: "Epoch of the writer lease.",
-            samples: [["", {}, lease.epoch]],
-          },
-          {
-            name: "groveindex_lease_held",
-            type: "gauge",
-            help: "Whether this server holds the writer lease.",
-            samples: [["", {}, held && lease.own ? 1 : 0]],
-          },
-          {
-            name: "groveindex_lease_holder",
-            type: "info",
-            help: "The server that holds the writer lease.",
-            samples: held ? [["_info", { holder: lease.holder }, 1]] : [],
-          },
-        );
-      }
+      const { backlog } = await tenant.state();
       if (backlog) {
         const { states, oldest, stagedBytes } = backlog;
         families.push(
