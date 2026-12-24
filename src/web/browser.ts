@@ -102,7 +102,14 @@ export async function renderInSandbox(
         ),
       },
     );
-    if (code) throw new Error(stderr);
+    if (code) {
+      const starved = /\b(?:Target crashed|Unable to capture screenshot)\b/.test(stderr);
+      throw new GroveIndexError(
+        "decode_failed",
+        `Could not render page in sandbox${starved ? ": it may need too much memory" : ""}.`,
+        { cause: new Error(stderr) },
+      );
+    }
     const { html, title, shot, full, tiles } = JSON.parse(Buffer.from(stdout).toString());
     if (
       typeof html !== "string" ||

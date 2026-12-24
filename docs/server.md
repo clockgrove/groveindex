@@ -135,9 +135,13 @@ Before sending traffic, call `POST /v1/collections/{collection}/warm` with the A
 Both probes return an empty body and require no API key.
 
 - `GET /healthz` returns 200 while the process is up.
-- `GET /readyz` returns 200 when the store root is reachable and all served collections' query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
+- `GET /readyz` returns 200 when the store root is reachable, this version can read the [index format](concepts.md#index-format), the served collections were built by the same embedders, and their query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.
+
+A server goes on with the waiting [jobs](#ingest-jobs) and the index's upkeep once it is ready or gets a request with a valid key, whichever comes first. So a server that starts beside another one on the same index, and never becomes ready, changes nothing. `gidx serve` loads the models itself, tries again until that succeeds, and prints what keeps it from being ready. From code, call `await server.warm()`, and call it again when it fails.
+
+A server started with other embedders, to rebuild the index with them, is not ready until then and still takes requests: send a [`sync`](#sync-modes) with `rebuild: true`.
 
 ## Query caps
 
@@ -194,7 +198,7 @@ The first write creates the [format record](concepts.md#index-format) in the sto
 
 ## Ingest jobs
 
-A server whose store is a folder or a bucket indexes in durable jobs. The request returns as soon as every document is recorded, and the job continues by itself after a crash, a restart or a [power cut](concepts.md#what-saved-means). These requests make a job:
+A server whose store is a folder or a bucket indexes in durable jobs. The request returns as soon as every document is recorded, and after a crash, a restart or a [power cut](concepts.md#what-saved-means) the job continues once the server is [ready](#warm-up-and-health). These requests make a job:
 
 - `sync`, whenever it carries content to index or documents to remove.
 - `put` with 64 documents or more, with a document given by `url`, with `job: true`, or with a `runId`.
@@ -271,7 +275,7 @@ If the sandbox cannot start, the FFmpeg invocation fails with `decode_failed`. T
 
 The parent reads the input and collects the results. Each FFmpeg process gets an environment with nothing of the server's, a private temporary directory, read-only access to its input, its executable and runtime libraries, a private output directory with a size limit, and no network access. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation.
 
-The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. When allocations together exhaust that space, the kernel can refuse an allocation with `ENOMEM`. The seccomp filter kills the process if a single `mmap` or `mremap` request exceeds 2 GiB. The parent returns `decode_failed` if the process is killed or if it recognizes an allocation error such as `ENOMEM` on standard error, even when the process exits with status zero. The kernel limit alone cannot tell the parent that a parser handled a refused allocation silently and returned success.
+The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. When allocations together exhaust that space, the kernel can refuse an allocation with `ENOMEM`. The seccomp filter kills the process if a single `mmap` or `mremap` request exceeds 2 GiB. How many run at once depends on the [server's memory](operations.md#memory). The parent returns `decode_failed` if the process is killed or if it recognizes an allocation error such as `ENOMEM` on standard error, even when the process exits with status zero. The kernel limit alone cannot tell the parent that a parser handled a refused allocation silently and returned success.
 
 FFmpeg may open only files, and only as one of a fixed list of media containers, so a playlist cannot make it read others. The isolated filesystem also keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
 

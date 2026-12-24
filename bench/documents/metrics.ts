@@ -40,7 +40,7 @@ function bounds(range: string) {
   return { start: cell(start), end: cell(end) };
 }
 
-function matches(anchor: Anchor | undefined, answer: Anchor): boolean {
+export function matches(anchor: Anchor | undefined, answer: Anchor): boolean {
   if (!anchor) return false;
   if ("page" in answer) return "page" in anchor && anchor.page === answer.page;
   if ("slide" in answer) return "slide" in anchor && anchor.slide === answer.slide;
@@ -87,7 +87,7 @@ function summarize(rows: Scores): Metrics {
   };
 }
 
-const letters = (text: string) =>
+export const letters = (text: string) =>
   text
     .toLowerCase()
     .normalize("NFKC")

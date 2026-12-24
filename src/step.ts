@@ -10,17 +10,9 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { BlobSource } from "./blob-source.ts";
 import { CANARY_VIEW } from "./canary.ts";
-import type {
-  IngestJobStatus,
-  IngestRequest,
-  Price,
-  PutDocument,
-  PutOptions,
-  SourceReference,
-  SyncDocument,
-  SyncRequest,
-  SyncResult,
-} from "./contract.ts";
+import type { PutDocument, PutOptions } from "./contract/documents.ts";
+import type { IngestJobStatus, IngestRequest, SourceReference } from "./contract/jobs.ts";
+import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sync.ts";
 import { syncFolders } from "./durable.ts";
 import { patchIndexed } from "./edits.ts";
 import { embedderKey } from "./embedder.ts";

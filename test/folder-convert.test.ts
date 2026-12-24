@@ -6,7 +6,7 @@ import { after, before, describe, it } from "node:test";
 import { type Converter, defaultRegistry } from "@clockgrove/groveconvert";
 import groveConvertPackage from "@clockgrove/groveconvert/package.json" with { type: "json" };
 import { main } from "../src/cli.ts";
-import { pendingSource, syncSource } from "../src/contract.ts";
+import { pendingSource, syncSource } from "../src/sync-source.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";

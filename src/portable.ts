@@ -1,5 +1,7 @@
 /** Helpers the client shares with the rest of the package. Loads no `node:` module. */
-import type { IngestJobStatus, Index, SyncDocument } from "./contract.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobStatus } from "./contract/jobs.ts";
+import type { SyncDocument } from "./contract/sync.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { SourceDocument, ViewKind } from "./source.ts";

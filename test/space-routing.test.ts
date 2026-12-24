@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { CANARY_TEXT } from "../src/canary.ts";
 import { wrapMarkdown } from "../src/canonical.ts";
-import { pendingSource, syncSource } from "../src/contract.ts";
+import { pendingSource, syncSource } from "../src/sync-source.ts";
 import { indexedInputs, type Embedder } from "../src/embedder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MODEL_MANIFEST } from "../src/model-manifest.ts";

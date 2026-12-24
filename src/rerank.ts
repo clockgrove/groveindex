@@ -1,3 +1,5 @@
+import { RRF_K } from "./find.ts";
+
 export const RERANK_LIMIT = 10;
 
 /** Scores each text against the query; a higher score ranks first. */
@@ -7,6 +9,13 @@ export interface Reranker {
   readonly documents?: number;
   /** How many passages of each document it reads; 1 when absent. The best one becomes the hit. */
   readonly passages?: number;
+  /** Whether it reads each passage as plain text after its title and headings, and not the passage alone. */
+  readonly headings?: boolean;
+  /**
+   * Whether its order and the search's count alike in the result; its order replaces the search's
+   * when absent.
+   */
+  readonly blend?: boolean;
   /** The service the query and passages are sent to; absent for a local model. */
   readonly hosted?: { readonly id: string };
 }
@@ -32,11 +41,20 @@ export async function rerank<T extends { text?: string }>(
     query,
     flat.map(({ item }) => item.text ?? ""),
   );
-  const best = new Map<number, { item: T; score: number }>();
+  const best = new Map<number, { at: number; item: T; score: number }>();
   flat.forEach(({ at, item }, i) => {
     const score = scores[i] as number;
     const had = best.get(at);
-    if (had === undefined || score > had.score) best.set(at, { item, score });
+    if (had === undefined || score > had.score) best.set(at, { at, item, score });
   });
-  return [...best.values()].sort((a, b) => b.score - a.score).map(({ item }) => item);
+  const order = [...best.values()].sort((a, b) => b.score - a.score);
+  if (!classify.blend) return order.map(({ item }) => item);
+  return order
+    .map(({ at, item }, i) => ({
+      at,
+      item,
+      score: 1 / (RRF_K + 1 + at) + 1 / (RRF_K + 1 + i),
+    }))
+    .sort((a, b) => b.score - a.score || a.at - b.at)
+    .map(({ item }) => item);
 }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { main } from "../src/cli.ts";
-import { syncSource } from "../src/contract.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";

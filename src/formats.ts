@@ -7,7 +7,7 @@ import type { LookupAddress } from "node:dns";
 import { promises as dns } from "node:dns";
 import { get } from "node:https";
 import { isIP } from "node:net";
-import type { PutDocument } from "./contract.ts";
+import type { PutDocument } from "./contract/documents.ts";
 import { GroveIndexError } from "./errors.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import type { Fields } from "./store.ts";

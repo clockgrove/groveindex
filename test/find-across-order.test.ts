@@ -1,7 +1,10 @@
 import { bearer, keys as serverKeys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { findAcross, type FindQuery, type Index, syncSource } from "../src/contract.ts";
+import type { FindQuery } from "../src/contract/find.ts";
+import type { Index } from "../src/contract/index-interface.ts";
+import { findAcross } from "../src/find-across.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";

@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - reranker: local
+          - reranker: bundled
           - reranker: gateway/typesafe-ai/jev-1.16.0
           - reranker: gateway/voyage/rerank-3
             retention: allow
@@ -95,9 +95,8 @@ jobs:
         run: |
           export GROVEINDEX_MODELS="$RUNNER_TEMP/models"
           mkdir reports
-          args=()
-          if [ "$RERANKER" != local ]; then
-            args+=(--reranker "$RERANKER")
+          args=(--reranker "$RERANKER")
+          if [ "$RERANKER" != bundled ]; then
             if [ "$RETENTION" = allow ]; then args+=(--allow-retention); fi
             # Two searches show whether the route answers, before the models are downloaded.
             node bench/documents/run.ts --fixture "${args[@]}"

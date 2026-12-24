@@ -4,7 +4,7 @@ How to check that a GroveIndex [HTTP server](server.md) is healthy, read its log
 
 ## Health
 
-`GET /healthz` and `GET /readyz` need no credential and return an empty body. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
+`GET /healthz` and `GET /readyz` need no credential and return an empty body. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable, the index can be read, was built by the same embedders, and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
 
 ## Memory
 
@@ -21,7 +21,18 @@ The local models need room beside that. In a 6 GiB container with a small index,
 
 Both settings take a positive integer of bytes. Anything else stops the start with `invalid_input`.
 
-Files are read in processes beside the server. A PDF of a few pages takes about 0.3 GiB, one of 50 pages with figures about 1.1 GiB, and the limits leave one up to about 1.7 GiB. One file is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. The steps of a hosted conversion don't wait. When the container still runs out of memory, the kernel ends one of these processes before the server, and that file fails with `decode_failed`.
+Files, recordings and web pages are read in processes beside the server. The limits leave each up to about 1.8 GiB:
+
+| What is read                 | Memory it takes |
+| ---------------------------- | --------------: |
+| PDF of a few pages           |         0.3 GiB |
+| PDF of 50 pages with figures |         1.1 GiB |
+| Sound, 90 minutes            |          12 MiB |
+| HD video                     |         0.2 GiB |
+| 4K video                     |  0.5 to 0.9 GiB |
+| Web page                     |  0.2 to 0.7 GiB |
+
+One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. A long video holds up those behind it. The decoded sound of a recording takes about 6 MB a minute on top, once in `/tmp`, which may be in memory, and once in the server. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait. One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
 
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 
@@ -37,7 +48,7 @@ On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does 
 | --------------------- | ------------------------- | ------- | ------------------------------------------------------------------------------------- |
 | `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long requests in progress may finish, from 0 to 600000. In code: `stopTimeoutMs`. |
 
-`server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`.
+`server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`, and its [update script](deploy.md#update-without-a-gap) stops a server only after another one has its traffic.
 
 ## Disk space
 
@@ -47,9 +58,9 @@ The index folder must be on a disk attached to the machine, not a network drive:
 
 ## Back up and restore
 
-An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
+An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
-1. **Stop the server** and wait until it has exited. A copy made while it writes can hold files from different moments, and may not open.
+1. **Stop the server** and wait until it has exited. In the Docker recipe, finish an interrupted [update](deploy.md#update-without-a-gap) first, or a second server can still write. A copy made while it writes can hold files from different moments, and may not open.
 2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. Include `_groveindex/`, `ingest/`, `queue/`, the `ledger.db` files and folders that start with a dot.
 3. **Start the server.**
 

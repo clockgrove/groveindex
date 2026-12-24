@@ -14,7 +14,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { loadClap } from "../../src/clap.ts";
-import { syncSource } from "../../src/contract.ts";
+import { syncSource } from "../../src/sync-source.ts";
 import { FORMAT_VERSION } from "../../src/index-format.ts";
 import type { Embedder } from "../../src/embedder.ts";
 import { hostedEmbedder, listCollections, openIndex, type StoreSpec } from "../../src/index.ts";

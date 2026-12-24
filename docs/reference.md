@@ -133,11 +133,6 @@ interface LocalIndex extends Index {
 ### LocalIndexOptions
 
 ```ts
-/**
- * The local backend of the index contract: the existing embedders and stores behind `Index`, the
- * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
- * by document id: the engine's `path` for a document is its id.
- */
 interface LocalIndexOptions {
   /** The backend's folder. S3 stores coordinate writers in the bucket. */
   dir: string;
@@ -199,6 +194,13 @@ interface Reranker {
   readonly documents?: number;
   /** How many passages of each document it reads; 1 when absent. The best one becomes the hit. */
   readonly passages?: number;
+  /** Whether it reads each passage as plain text after its title and headings, and not the passage alone. */
+  readonly headings?: boolean;
+  /**
+   * Whether its order and the search's count alike in the result; its order replaces the search's
+   * when absent.
+   */
+  readonly blend?: boolean;
   /** The service the query and passages are sent to; absent for a local model. */
   readonly hosted?: {
     readonly id: string;
@@ -778,14 +780,6 @@ interface IndexStatus {
   /** Whether every copy of removed documents is gone from the store. */
   removal?: RemovalStatus;
   /**
-   * Set when the disk of an index folder is almost full, with its free bytes. Make room: with
-   * still fewer, saves fail with `disk_full`.
-   */
-  disk?: {
-    freeBytes: number;
-    low: boolean;
-  };
-  /**
    * The index's copy in a bucket, on the server that publishes it. `writer` is false once another
    * server has taken the copy over: this one then takes no saves. `lacking` counts the saves,
    * patches and removals made here that the copy does not hold yet, and `error` says why the last
@@ -798,6 +792,14 @@ interface IndexStatus {
       code: string;
       message: string;
     };
+  };
+  /**
+   * Set when the disk of an index folder is almost full, with its free bytes. Make room: with
+   * still fewer, saves fail with `disk_full`.
+   */
+  disk?: {
+    freeBytes: number;
+    low: boolean;
   };
   builtFrom: BuiltFrom | null;
   fresh: boolean;
@@ -1949,7 +1951,7 @@ interface SurfaceOptions {
   speech?: string;
   /** The collection's speech language; detected per document when absent. */
   language?: string;
-  /** Whether the local text models rerank; "bundled" when absent. */
+  /** "bundled" reranks with the local model, and is refused with a server, or a hosted embedder or space; "none" when absent. */
   reranker?: "bundled" | "none";
   /** What reranks in place of the bundled model. */
   rerankWith?: Reranker;
@@ -2340,7 +2342,14 @@ function loadClap(
 function loadReranker(
   modelsDir: string,
   manifest?: ModelManifest,
-): Promise<(query: string, texts: string[]) => Promise<number[]>>;
+): Promise<
+  ((query: string, texts: string[]) => Promise<number[]>) & {
+    readonly documents: 10;
+    readonly passages: 3;
+    readonly headings: true;
+    readonly blend: true;
+  }
+>;
 ```
 
 ### loadSiglip2
@@ -2707,7 +2716,7 @@ interface HostedOptions {
 ### HostedRerankerName
 
 ```ts
-type HostedRerankerName = keyof typeof HOSTED_RERANKERS | "jev" | "voyage";
+type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
 ```
 
 ### HostedRerankerOptions
@@ -3394,7 +3403,7 @@ interface Store {
   /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
   /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
-  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors">): AsyncIterable<Hit[]>;
+  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors" | "searchText">): AsyncIterable<Hit[]>;
   /** Visit the names of matching rows once, in storage order, reading nothing else of them. */
   names?(filter: FilterTerm[]): AsyncIterable<RowName[]>;
   /** When supported, look up sidecars without reading vectors or text. */
@@ -3507,6 +3516,8 @@ interface StoreQuery {
    * come back with neither.
    */
   vectors?: boolean;
+  /** Read `searchText` without the vectors. */
+  searchText?: boolean;
   /**
    * Rank without reading what the rows hold: a store may then return only what names each row
    * (`RowName`). A ranking reads many more rows than a search answers with.
@@ -4304,7 +4315,10 @@ interface GroveIndexServer {
   url: string;
   /** Answers one request in this process, as a request to `url` is answered. */
   fetch(request: Request): Promise<Response>;
-  /** Opens the stores and loads the query models, after which `/readyz` answers 200. */
+  /**
+   * Opens the stores and loads the query models, after which `/readyz` answers 200 and the waiting
+   * jobs go on. Fails with what keeps the server from being ready; call it again to retry.
+   */
   warm(): Promise<void>;
   close(): Promise<void>;
 }

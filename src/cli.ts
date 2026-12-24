@@ -7,19 +7,15 @@ import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
 import { currentDevice, type Device, withDevice } from "./device.ts";
-import {
-  type BaselinePiece,
-  type Example,
-  type FindQuery,
-  type Index,
-  type CaptureForecast,
-  type IndexStatus,
-  type IngestJobStatus,
-  type PutDocument,
-  type ServerRun,
-  type SourceSyncResult,
-  waitForJob,
-} from "./contract.ts";
+import type { BaselinePiece } from "./contract/baseline.ts";
+import type { CaptureForecast } from "./contract/conversion.ts";
+import type { PutDocument } from "./contract/documents.ts";
+import type { Example, FindQuery } from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobStatus } from "./contract/jobs.ts";
+import type { IndexStatus, ServerRun } from "./contract/status.ts";
+import { waitForJob } from "./portable.ts";
+import type { SourceSyncResult } from "./sync-source.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
@@ -38,7 +34,7 @@ import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "./keys.ts";
 import { readSettings } from "./serve-settings.ts";
-import { type ServerOptions, startServer } from "./server.ts";
+import { keepWarming, type ServerOptions, startServer } from "./server.ts";
 import { serverStore } from "./tenant.ts";
 import { defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
 import { mintToken } from "./token.ts";
@@ -449,10 +445,14 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   for (const line of early) io.stdout(`${line}\n`);
   early = undefined;
   // Until then /readyz answers 503.
-  server
-    .warm()
-    .catch((error: Error) => io.stderr(`The query models did not load: ${error.message}\n`));
+  const stopping = new AbortController();
+  void keepWarming(
+    server,
+    (reason) => io.stderr(`The server is not ready: ${reason}\n`),
+    stopping.signal,
+  );
   await Promise.race([stopped, ended.promise]);
+  stopping.abort();
   // Takes no new request, finishes those in progress up to the stop timeout, then exits.
   await server.close();
 }
@@ -550,10 +550,10 @@ export function build(io: Io): Command {
     .addOption(
       new Option(
         "--reranker <name>",
-        "what reorders the best hits of a words search; a hosted one sends the query and passages to its route, and jev and voyage run on Vercel AI Gateway",
+        "what reorders the best hits of a words search; a hosted one is <route>/<vendor>/<model>, and gets the query and passages",
       )
         .choices(["bundled", "none", ...RERANKER_NAMES])
-        .default("bundled"),
+        .default("none"),
     )
     .option(
       "--reranker-key-env <name>",

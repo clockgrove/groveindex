@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { connect } from "@lancedb/lancedb";
-import type { FindQuery } from "../../src/contract.ts";
+import type { FindQuery } from "../../src/contract/find.ts";
 import type { FilterTerm } from "../../src/store.ts";
 import { partOf, TOPICS, topicLines, topicOf, random } from "./collection.ts";
 

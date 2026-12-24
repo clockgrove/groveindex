@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { connect } from "@lancedb/lancedb";
 import pkg from "../package.json" with { type: "json" };
 import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
-import type { IndexStatus } from "../src/contract.ts";
+import type { IndexStatus } from "../src/contract/status.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";

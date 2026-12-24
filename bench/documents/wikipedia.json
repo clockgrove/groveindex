@@ -1,0 +1,10 @@
+{
+  "dataset": "google-research-datasets/natural_questions",
+  "title": "Natural Questions, validation split, first of seven parts",
+  "url": "https://huggingface.co/datasets/google-research-datasets/natural_questions/resolve/e8103d566bef4154c2c12b17c6095ec5275840cc/default/validation-00000-of-00007.parquet",
+  "sha256": "6566a5b9ac5dbe569f77cd7e565908a4194b538353d5dcd6243d7ea15e8e29fa",
+  "bytes": 193231423,
+  "author": "Google LLC (questions and answers), Wikipedia contributors (articles, each named with its revision in documents.json)",
+  "license": "CC BY-SA 3.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/"
+}

@@ -23,7 +23,7 @@ npx gidx index ~/documents --text-url http://127.0.0.1:11434/v1 --text-model qwe
 npx gidx find "quarterly budget" --folder ~/documents --text-url http://127.0.0.1:11434/v1 --text-model qwen3-embedding:4b
 ```
 
-Use the same options whenever you reopen the index. Add `--text-key-env MODEL_SERVER_KEY` if the server requires a bearer key, with the key in that variable. GroveIndex sends document and transcript passages and embeds word queries automatically. SigLIP 2 and CLAP still handle media search, and the default local cross-encoder still reranks hits.
+Use the same options whenever you reopen the index. Add `--text-key-env MODEL_SERVER_KEY` if the server requires a bearer key, with the key in that variable. GroveIndex sends document and transcript passages and embeds word queries automatically. SigLIP 2 and CLAP still handle media search.
 
 If the server is down, `unavailable` names the endpoint. After changing the URL, model or vector dimension, run `gidx index --rebuild` with the new options. Rebuild manually if the server replaces weights under the same model name and dimension.
 

@@ -28,7 +28,7 @@ const index = await openIndex({
 | `collection`    |          | The collection's name. Default `"default"`.                                                                                                                                                                                                                        |
 | `spaces`        |          | More embedders, one space each, with distinct ids.                                                                                                                                                                                                                 |
 | `pictureOdds`   |          | The factor on the picture model's match odds when a words search [mixes its rankings](concepts.md#how-a-search-ranks); 10 when absent. A higher factor brings pictures without text ahead of documents more readily, so a library of mostly pictures may raise it. |
-| `reranker`      |          | A local cross-encoder for the [top ten fused hits](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order.                                                                      |
+| `reranker`      |          | The local cross-encoder for the [first ten documents](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order.                                                                   |
 | `transcriber`   |          | Turns the audio of changed documents into `transcript` views.                                                                                                                                                                                                      |
 | `language`      |          | The language of the collection's speech. Without it, the transcriber finds each recording's.                                                                                                                                                                       |
 | `store`         |          | `{ memory: true }`, `{ dir }`, an object-store spec for `openStore`, or an open `Store`. Default `{ dir }`.                                                                                                                                                        |
@@ -539,11 +539,9 @@ A `Transcriber` is `{ id, revision, paid, leavesMachine, transcribe(audio, { lan
 ```ts
 import {
   CLAP_MANIFEST,
-  RERANKER_MANIFEST,
   TEXT_MANIFEST,
   installSpeechModel,
   loadClap,
-  loadReranker,
   loadSiglip2,
   loadSpeech,
   loadTextModel,
@@ -552,7 +550,7 @@ import {
 } from "@clockgrove/groveindex";
 
 const modelsDir = ".models";
-for (const manifest of [undefined, TEXT_MANIFEST, RERANKER_MANIFEST, CLAP_MANIFEST]) {
+for (const manifest of [undefined, TEXT_MANIFEST, CLAP_MANIFEST]) {
   await setupModel({ modelsDir, ...(manifest && { manifest }) });
 }
 await installSpeechModel({ modelsDir });
@@ -562,7 +560,6 @@ const index = await openIndex({
   collection: "media",
   embedder: await loadSiglip2(modelsDir),
   spaces: [await loadTextModel(modelsDir), await loadClap(modelsDir)],
-  reranker: await loadReranker(modelsDir),
   transcriber: await loadSpeech("parakeet-tdt-0.6b-v3", modelsDir),
   fields: {},
 });
@@ -592,11 +589,11 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. A 
 
 ## Server and blob source
 
-| Export                     | What it does                                                                                                                                                                                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, fetch(request), close() }`. With `listen: false` it opens no port and answers only through `fetch`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options.                                           |
-| `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
-| `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
+| Export                     | What it does                                                                                                                                                                                                                                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, fetch(request), warm(), close() }`. `warm()` loads the models, after which [waiting jobs go on](server.md#warm-up-and-health). With `listen: false` it opens no port and answers only through `fetch`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options. |
+| `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }`                                                          |
+| `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                                                                         |
 
 Give `startServer` either open `indexes` or a `store` to open. The server closes the index it opens. You close any indexes you supplied. Multiple indexes must be local collections opened on the same store root. The API key selects the only tenant, `default`. The collection name defaults independently to `default`.
 
