@@ -44,6 +44,10 @@ export async function deployed(env: Env, image: string): Promise<Plan> {
   };
 }
 
+/** Where a plan's server keeps its index: the copy in the bucket, and the bucket's endpoint. */
+export const placeOf = ({ settings }: Plan): string =>
+  `${settings.GROVEINDEX_COPY ?? ""} ${settings.GROVEINDEX_COPY_ENDPOINT ?? ""}`;
+
 /** The plan's own settings, and the secrets as they are now: a plan does not keep them. */
 export function plannedValues(plan: Plan, env: Env): Record<string, string> {
   const isOpen = open(env);

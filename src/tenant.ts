@@ -21,7 +21,7 @@ import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
 import type { RemoveSelector } from "./contract/removal.ts";
 import { findAcross } from "./find-across.ts";
 import type { FolderSaves } from "./step.ts";
-import type { Follower } from "./folder-copy.ts";
+import { confirmedLater, type Follower } from "./folder-copy.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
@@ -161,6 +161,14 @@ export class Tenant {
     return this.follower !== undefined;
   }
 
+  /** Whether the server takes saves: it neither follows a copy nor lost its own to another server. */
+  get writes(): boolean {
+    if (this.follows) return false;
+    for (const index of this.indexes.values())
+      if (index instanceof LocalIndex && index.replaced) return false;
+    return true;
+  }
+
   private promote?: () => Promise<void>;
   private promoting?: Promise<void>;
 
@@ -215,7 +223,12 @@ export class Tenant {
               hint: "Give --index and --copy.",
             });
           const { Follower } = await import("./folder-copy.ts");
-          tenant.follower = await Follower.start(dir, store.copy, o.onFollowEnd ?? (() => {}));
+          tenant.follower = await Follower.start(
+            dir,
+            store.copy,
+            o.onFollowEnd ?? (() => {}),
+            () => tenant.owned instanceof LocalIndex && tenant.owned.reopen(),
+          );
         }
         tenant.owned = await openSurfaceIndex(
           {
@@ -356,6 +369,16 @@ export class Tenant {
   private admit() {
     if (this.stopped) throw new GroveIndexError("unavailable", "The server is stopping.");
     this.begin();
+  }
+
+  /**
+   * A save in its turn. Where saves wait for the index's copy in a bucket, the wait comes after
+   * the turn, so that saves made one after the other share one change of the copy.
+   */
+  private async saved<T>(work: () => Promise<T>, index: Index): Promise<T> {
+    const result = await this.queued(() => confirmedLater(work));
+    if (index instanceof LocalIndex) await index.confirmed();
+    return result;
   }
 
   async queued<T>(work: () => Promise<T>): Promise<T> {
@@ -516,14 +539,14 @@ export class Tenant {
         }),
       sync: async (request) => {
         const result = await (this.jobsOf(index)?.sync(request) ??
-          this.queued(() => index.sync(request)));
+          this.saved(() => index.sync(request), index));
         if (!("job" in result)) used(result.written);
         return result;
       },
       put: async (documents, options) => {
         const jobs = this.jobsOf(index);
         if (!jobs || [documents].flat().length < LARGE_PUT) {
-          const result = await this.queued(() => index.put(documents, options));
+          const result = await this.saved(() => index.put(documents, options), index);
           if (!("job" in result)) used(result.writtenIds.length);
           return result;
         }
@@ -542,13 +565,13 @@ export class Tenant {
       controlJob: async (id, action) => known(await this.job(id, collection(), action)),
       patch: async (selector, fields) => {
         checkSelector(selector);
-        const result = await this.queued(() => index.patch(selector, fields));
+        const result = await this.saved(() => index.patch(selector, fields), index);
         used(result.patched);
         return result;
       },
       remove: async (selector) => {
         checkSelector(selector);
-        const result = await this.queued(() => index.remove(selector));
+        const result = await this.saved(() => index.remove(selector), index);
         used(result.removed);
         return result;
       },

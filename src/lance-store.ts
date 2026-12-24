@@ -776,6 +776,20 @@ export class LanceStore implements Store {
     return new LanceStore(dir, m, options);
   }
 
+  /**
+   * Lets go of every open table: the next read opens what the folder holds then. LanceDB's caches
+   * go too. They know a file by its path, and a new table has files of the old one's names, such
+   * as its first versions.
+   */
+  reopen(): void {
+    for (const table of this.tables.values()) table.close();
+    this.tables.clear();
+    this.stored.clear();
+    this.db = undefined;
+    this.usage = undefined;
+    shared = undefined;
+  }
+
   private schemas(name: string, layout = this.layout): Arrow.Schema {
     const { Schema, Field, Utf8, Float32, Float64, FixedSizeList, List } = this.m.arrow;
     const str = (n: string, nullable = true) => new Field(n, new Utf8(), nullable);

@@ -6,10 +6,16 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Current } from "../src/bucket-copy.ts";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
 import { GroveIndexError } from "../src/errors.ts";
-import { bearer } from "./helpers/access.ts";
+import { Follower } from "../src/folder-copy.ts";
+import type { LanceStore } from "../src/lance-store.ts";
+import type { LocalIndex } from "../src/local.ts";
+import { openIndex } from "../src/open-index.ts";
+import { serverScope } from "../src/sandbox.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { bearer, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
-import { serveProcess } from "./helpers/serve.ts";
+import { serveEnv, serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
 const timeout = 600_000;
@@ -22,8 +28,8 @@ async function place(t: TestContext) {
     AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
     AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
   };
-  const copy = ["--copy", `s3://${s3.bucket}/copy`, "--copy-endpoint", s3.endpoint];
-  const serve = async (flags: string[] = [], on?: string) => {
+  const serve = async (flags: string[] = [], on?: string, place = "copy") => {
+    const copy = ["--copy", `s3://${s3.bucket}/${place}`, "--copy-endpoint", s3.endpoint];
     const dir = on ?? (await tempDir("saved-in-copy"));
     t.after(() => cleanup(dir));
     const server = await serveProcess(
@@ -45,9 +51,15 @@ async function place(t: TestContext) {
     };
     return { ...server, dir, client, lose, stop };
   };
-  const current = async () => {
+  const current = async (): Promise<Current | undefined> => {
     const reply = await fetch(`${s3.endpoint}/${s3.bucket}/copy/current`);
-    return reply.ok ? ((await reply.json()) as Current) : undefined;
+    if (!reply.ok) return undefined;
+    try {
+      return (await reply.json()) as Current;
+    } catch {
+      // The test server was read while it wrote the record.
+      return current();
+    }
   };
   const swaps = () =>
     s3.puts.filter(({ key, status }) => key === "copy/current" && status === 200).length;
@@ -204,6 +216,7 @@ test("a server whose copy another took over confirms nothing more", { timeout },
   assert.equal((await refused(old.client.put(note("later")))).code, "store_locked");
   assert.equal((await refused(old.client.remove(["a"]))).code, "store_locked");
   assert.equal((await old.client.status()).copy?.writer, false);
+  assert.equal((await fetch(`${old.url}/writez`)).status, 503);
   await old.stop();
 
   // Nothing of the new one was deleted by the old.
@@ -217,7 +230,7 @@ test("a server whose copy another took over confirms nothing more", { timeout },
 test("a follower takes the copy over when told: no search fails, and no answered save is lost", {
   timeout,
 }, async (t) => {
-  const { serve } = await place(t);
+  const { s3, serve } = await place(t);
   const old = await serve();
   await old.client.put(["a", "b"].map(note));
 
@@ -252,6 +265,20 @@ test("a follower takes the copy over when told: no search fails, and no answered
   })();
 
   await sleep(500);
+  // A takeover that fails for want of the bucket leaves it following.
+  const failedOnce = new Promise<void>((resolve) => {
+    next.child.stderr?.on("data", (chunk) => {
+      if (String(chunk).includes("not taken over")) resolve();
+    });
+  });
+  s3.down(true);
+  next.child.kill("SIGUSR2");
+  await failedOnce;
+  s3.down(false);
+  assert.equal(await writes(), false);
+  const followed = (await ids(next.client)).length;
+  await until(async () => (await ids(next.client)).length > followed);
+
   next.child.kill("SIGUSR2");
   // Its status says that it sends while it takes the copy over.
   const sending: unknown[] = [];
@@ -301,6 +328,173 @@ test("a server starts again on its folder, also one that a killed start left hal
   await third.client.put(note("d"));
   assert.deepEqual(await ids(third.client), ["a", "b", "c", "d"]);
   await third.stop();
+});
+
+test("a server on another place for the index is one of its own beside the first, and goes back to an older index", {
+  timeout,
+}, async (t) => {
+  const { serve } = await place(t);
+  const old = await serve();
+  await old.client.put(note("a"));
+
+  // An update that moves the index: the new server follows nothing, and writes from its start.
+  const moved = await serve([], undefined, "copy-2");
+  assert.equal((await fetch(`${moved.url}/writez`)).status, 200);
+  moved.child.kill("SIGUSR2");
+  await moved.client.put(note("new"));
+  assert.deepEqual(await ids(moved.client), ["new"]);
+  // The old one answers and takes saves until it is stopped, into its own place.
+  await old.client.put(note("b"));
+  assert.deepEqual(await ids(old.client), ["a", "b"]);
+  await old.stop();
+  await moved.client.put(note("newer"));
+  await moved.lose();
+
+  // Going back: a server on the first place holds the index as the old one left it.
+  const back = await serve();
+  assert.deepEqual(await ids(back.client), ["a", "b"]);
+  await back.client.put(note("c"));
+  await back.stop();
+  const again = await serve([], undefined, "copy-2");
+  assert.deepEqual(await ids(again.client), ["new", "newer"]);
+  await again.stop();
+});
+
+test("saves made together share a change of `current`", {
+  timeout,
+}, async (t) => {
+  const s3 = await startConditionalS3(t);
+  const dir = await tempDir("saved-in-copy");
+  t.after(() => cleanup(dir));
+  const { url } = await serveEnv(t, {
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_PORT: "0",
+    GROVEINDEX_STORE: dir,
+    GROVEINDEX_COPY: `s3://${s3.bucket}/copy`,
+    GROVEINDEX_COPY_ENDPOINT: s3.endpoint,
+    GROVEINDEX_SAVED_IN_COPY: "true",
+    GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys }),
+    AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
+    AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
+    AWS_SESSION_TOKEN: undefined,
+  });
+  const client = new GroveIndexClient({ url, key: bearer, retries: 0 });
+  await client.put(note("a"));
+
+  // Four saves while a change of `current` is under way: they wait in turn, and share the next.
+  const swaps = () =>
+    s3.puts.filter(({ key, status }) => key === "copy/current" && status === 200).length;
+  const before = swaps();
+  const arrived = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  let first = true;
+  s3.onPut(async (path) => {
+    if (!first || !path.endsWith("/current")) return;
+    first = false;
+    arrived.resolve();
+    await held.promise;
+  });
+  const one = client.put(note("b"));
+  await arrived.promise;
+  const more = ["c", "d", "e", "f"].map((id) => client.put(note(id)));
+  await until(async () => (await client.status()).copy?.lacking === 5);
+  held.resolve();
+  await Promise.all([one, ...more]);
+  s3.onPut(undefined);
+  assert.equal(swaps(), before + 2);
+  assert.deepEqual(await ids(client), ["a", "b", "c", "d", "e", "f"]);
+});
+
+test("a reset is in the copy with the save after it, also on a follower that took the copy over, and a save the copy does not confirm in time is refused", {
+  timeout,
+}, async (t) => {
+  const s3 = await startConditionalS3(t);
+  const copy = {
+    uri: `s3://${s3.bucket}/copy`,
+    options: { endpoint: s3.endpoint },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey },
+    savedInCopy: true,
+  };
+  const embedder = new ScriptedEmbedder();
+  const open = async (store: (dir: string) => object, readOnly = false) => {
+    const dir = await tempDir("saved-in-copy");
+    t.after(() => cleanup(dir));
+    const index = (await openIndex({
+      backend: "local",
+      dir,
+      store: store(dir),
+      embedder,
+      fields: {},
+      readOnly,
+    } as Parameters<typeof openIndex>[0])) as LocalIndex;
+    return { dir, index, store: (index as unknown as { store: LanceStore }).store };
+  };
+  const found = async (index: LocalIndex) =>
+    (await index.find({ words: "lantern", limit: 50 })).hits.map(({ id }) => id).sort();
+
+  // The save after a reset is answered once the copy has the new tables, and a search shows it.
+  const first = await open((dir) => ({ dir, copy }));
+  await first.index.put(["a", "b"].map(note));
+  await first.store.reset({ keepVectors: false });
+  await first.index.put(note("c"));
+  assert.deepEqual(await found(first.index), ["c"]);
+
+  // A follower of it goes on after another reset, takes the copy over, and resets itself.
+  const dir = await tempDir("saved-in-copy");
+  t.after(() => cleanup(dir));
+  let following: LocalIndex | undefined;
+  const follower = await Follower.start(
+    dir,
+    copy,
+    () => {},
+    () => void following?.reopen(),
+  );
+  t.after(() => follower.close());
+  following = (await openIndex({
+    backend: "local",
+    dir,
+    store: { dir },
+    embedder,
+    fields: {},
+    readOnly: true,
+  })) as LocalIndex;
+  const next = following;
+  t.after(() => next.close());
+  await first.store.reset({ keepVectors: false });
+  await first.index.put(note("d"));
+  // A search can fail while the tables change; the last answer is shown if it never ends.
+  let seen: unknown;
+  await until(async () => {
+    seen = await found(next).catch((error) => error);
+    return String(seen) === "d";
+  }, 20_000).catch(() => assert.fail(`the follower holds ${seen}`));
+  await first.index.close();
+
+  await follower.takeOver();
+  await next.becomeWriter(copy);
+  await next.put(note("e"));
+  assert.deepEqual(await found(next), ["d", "e"]);
+  await (next as unknown as { store: LanceStore }).store.reset({ keepVectors: false });
+  await next.put(note("f"));
+  assert.deepEqual(await found(next), ["f"]);
+  await next.close();
+
+  // A new server on an empty disk holds what the last answer confirmed.
+  const last = await open((at) => ({ dir: at, copy }));
+  t.after(() => last.index.close());
+  assert.deepEqual(await found(last.index), ["f"]);
+
+  // The bucket is away for longer than a server gives a save: the save is refused, and sent again.
+  s3.down(true);
+  const late = await refused(serverScope(() => last.index.put(note("g")), { timeoutMs: 5_000 }));
+  assert.equal(late.code, "unavailable");
+  assert.match(late.message, /may still be kept/);
+  assert.deepEqual(await found(last.index), ["f"]);
+  s3.down(false);
+  await serverScope(() => last.index.put(note("g")), { timeoutMs: 5_000 });
+  await last.index.remove(["f"]);
+  assert.deepEqual(await found(last.index), ["g"]);
 });
 
 test("a bucket that holds an index of an older version is refused", { timeout }, async (t) => {

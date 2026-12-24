@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { answered, repeated, STARTING } from "./answer.ts";
 import { known } from "./gate.ts";
 import { Keeper } from "./keeper.ts";
-import { deployed, type Plan, plannedValues } from "./plan.ts";
+import { deployed, type Plan, placeOf, plannedValues } from "./plan.ts";
 import { type Deployed, type Failed, type Server, type Slot, Switch } from "./switch.ts";
 
 type Env = Record<string, unknown> & {
@@ -93,13 +93,17 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
     return this.#keeper.alarm();
   }
 
-  async run(beside = false): Promise<string> {
+  async place(): Promise<string | undefined> {
+    return this.#plan && placeOf(this.#plan);
+  }
+
+  async run(beside?: string): Promise<string> {
     const plan = await deployed(this.env, this.#container.images.server!);
     if (this.#plan?.version === plan.version) await this.#keeper.wake();
     else {
       this.ctx.storage.kv.delete("serves");
-      // Beside the server that serves, the new one follows the index until `write`.
-      if (beside) this.ctx.storage.kv.put("follows", true);
+      // Beside a server that serves the same index, the new one follows it until `write`.
+      if (beside === placeOf(plan)) this.ctx.storage.kv.put("follows", true);
       else this.ctx.storage.kv.delete("follows");
       this.ctx.storage.kv.put("plan", plan);
       await this.ctx.storage.setAlarm(Date.now());

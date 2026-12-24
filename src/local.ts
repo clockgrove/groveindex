@@ -328,6 +328,16 @@ export class LocalIndex implements Index {
    * Makes an index that only read a follower's folder the one that writes it and publishes its
    * copy, once the folder has taken the copy over.
    */
+  /** Waits until the folder's copy in a bucket has every save made here, where saves wait for it. */
+  async confirmed(): Promise<void> {
+    await this.folderStore?.copy?.confirmed();
+  }
+
+  /** Whether another server has taken over the folder's copy in a bucket: this one takes no saves. */
+  get replaced(): boolean {
+    return this.folderStore?.copy?.isReplaced === true;
+  }
+
   /** Set while the folder takes the copy over, which its status shows as publishing. */
   takingOver = false;
 
@@ -348,6 +358,11 @@ export class LocalIndex implements Index {
   /** Whether the index has ingest jobs: it is writable and kept in a folder. */
   get durable(): boolean {
     return this.o.readOnly !== true && this.store instanceof LanceStore;
+  }
+
+  /** For a program that follows a copy: the tables of the folder were replaced. */
+  reopen(): void {
+    if (this.store instanceof LanceStore) this.store.reopen();
   }
 
   sharesStore(other: Index): boolean {

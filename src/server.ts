@@ -422,8 +422,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     const text = await operate(new Usage(), () => metrics.text(tenant));
     return c.body(text, 200, { "Content-Type": OPENMETRICS });
   });
-  // Whether this server takes saves: one that follows a copy does not.
-  app.get("/writez", (c) => c.body(null, tenant.follows ? 503 : 200));
+  // Whether this server takes saves: one that follows a copy, or lost its copy to another, does not.
+  app.get("/writez", (c) => c.body(null, tenant.writes ? 200 : 503));
   app.get("/readyz", async (c) => {
     if (tenant.indexes.size === 0) return c.body(null, 503);
     try {

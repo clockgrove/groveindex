@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { S3Client } from "@aws-sdk/client-s3";
@@ -25,6 +26,7 @@ import {
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
+import { documentTimeout } from "./sandbox.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
@@ -42,6 +44,8 @@ export type CopySettings = ObjectStoreSettings & {
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
+/** How long a save waits for the copy where no server sets a time for a document: as long as that. */
+const CONFIRM_MS = 600_000;
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -355,18 +359,39 @@ export class FolderCopy {
    * with `store_locked` when another server has taken the copy over: nothing is then confirmed.
    */
   async confirmed(): Promise<void> {
-    if (!this.savedInCopy) return;
+    if (!this.savedInCopy || later.getStore()) return;
     this.admit();
     this.reaching++;
+    const sent = (async () => {
+      try {
+        await this.publish(false);
+        this.failure = undefined;
+      } catch (error) {
+        this.failed(error);
+        this.admit();
+        throw error;
+      } finally {
+        this.reaching--;
+      }
+    })();
+    // The publish goes on after the caller's time is up: its save is then in the copy later.
+    const limit = AbortSignal.timeout(documentTimeout() ?? CONFIRM_MS);
+    const late = Promise.withResolvers<never>();
+    const stop = () =>
+      late.reject(
+        new GroveIndexError(
+          "unavailable",
+          "The index's copy in the bucket did not confirm the save in time. It may still be kept.",
+          { hint: "Send it again: that is safe, and it is answered once the copy has it." },
+        ),
+      );
+    limit.addEventListener("abort", stop, { once: true });
+    sent.catch(() => {});
+    late.promise.catch(() => {});
     try {
-      await this.publish(false);
-      this.failure = undefined;
-    } catch (error) {
-      this.failed(error);
-      this.admit();
-      throw error;
+      await Promise.race([sent, late.promise]);
     } finally {
-      this.reaching--;
+      limit.removeEventListener("abort", stop);
     }
   }
 
@@ -383,6 +408,15 @@ export class FolderCopy {
     this.bucket.close();
   }
 }
+
+const later = new AsyncLocalStorage<true>();
+
+/**
+ * Runs a write whose caller waits for the folder's copy itself, after it: with `FolderCopy.confirmed`,
+ * once the write has left a queue that others wait in. Writes that end together then share one
+ * change of the copy.
+ */
+export const confirmedLater = <T>(write: () => Promise<T>): Promise<T> => later.run(true, write);
 
 const noFolder = (dir: string, what: string) =>
   new GroveIndexError(
@@ -481,7 +515,9 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<voi
  */
 export class Follower {
   private readonly bucket: ReturnType<typeof copyBucket>;
-  private readonly closed = new AbortController();
+  private closed = new AbortController();
+  private ended!: (error: unknown) => void;
+  private reset!: () => void;
   /** When each file that the copy no longer names was first seen so. */
   private readonly stale = new Map<string, number>();
   /** The record the folder holds. */
@@ -495,13 +531,16 @@ export class Follower {
   }
 
   /**
-   * Makes the folder what the copy is now, then follows it. `ended` is told when the copy can no
-   * longer be followed in place, as after a reset: a new start then restores it.
+   * Makes the folder what the copy is now, then follows it. `reset` is told when a table of the
+   * folder was replaced by a new one of its name, or is gone, as after the writer's reset: a
+   * program that has the table open opens it again. `ended` is told when the copy can no longer
+   * be followed.
    */
   static async start(
     dir: string,
     settings: CopySettings,
     ended: (error: unknown) => void,
+    reset: () => void = () => {},
   ): Promise<Follower> {
     if (existsSync(join(dir, "ledger.db"))) throw noFolder(dir, "follow a copy");
     const follower = new Follower(copyBucket(settings));
@@ -513,11 +552,13 @@ export class Follower {
       throw error;
     }
     follower.dir = dir;
-    follower.running = follower.run(dir, ended);
+    follower.ended = ended;
+    follower.reset = reset;
+    follower.running = follower.run(dir, ended, reset);
     return follower;
   }
 
-  private async run(dir: string, ended: (error: unknown) => void) {
+  private async run(dir: string, ended: (error: unknown) => void, reset: () => void) {
     const { signal } = this.closed;
     const pause = () => sleep(LOOK_MS, undefined, { signal, ref: false }).catch(() => {});
     for (await pause(); !signal.aborted; await pause()) {
@@ -527,6 +568,7 @@ export class Follower {
         const now = performance.now();
         if (next) {
           this.applied = { record: next.record, etag: next.etag };
+          if (next.reset) reset();
           const unnamed = new Set(next.unnamed);
           for (const path of this.stale.keys()) if (!unnamed.has(path)) this.stale.delete(path);
           for (const path of unnamed) if (!this.stale.has(path)) this.stale.set(path, now);
@@ -538,7 +580,7 @@ export class Follower {
         }
       } catch (error) {
         if (signal.aborted) return;
-        // A bucket that cannot be reached is asked again. A copy that was set back ends it.
+        // A bucket that cannot be reached is asked again.
         if (error instanceof GroveIndexError && error.code !== "unavailable") return ended(error);
       }
     }
@@ -559,9 +601,12 @@ export class Follower {
       while (!(await adopt(this.bucket, this.dir, { format, applied: this.applied }))) {
         const next = await follow(this.bucket, this.dir, { format, from: this.applied });
         if (next) this.applied = { record: next.record, etag: next.etag };
+        if (next?.reset) this.reset();
       }
     } catch (error) {
-      // The next call goes on from here: the following has ended either way.
+      // It follows again, and the next call goes on from here.
+      this.closed = new AbortController();
+      this.running = this.run(this.dir, this.ended, this.reset);
       throw error instanceof GroveIndexError
         ? error
         : new GroveIndexError("unavailable", "The copy could not be taken over.", { cause: error });

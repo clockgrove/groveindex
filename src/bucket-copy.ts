@@ -590,6 +590,8 @@ type Last = Applied & { names: Set<string>; queue: string[] };
 export class BucketCopy {
   private last?: Last;
   private waiting?: PromiseWithResolvers<void>;
+  /** Ends the pause between two tries. */
+  private pause?: AbortController;
   private running = false;
   private sweeping = false;
   /** Resolved, and replaced, each time a round of deletes ends. */
@@ -705,6 +707,8 @@ export class BucketCopy {
   publish(): Promise<void> {
     this.waiting ??= Promise.withResolvers();
     const { promise } = this.waiting;
+    // A new call tries now: the pause after a failure is for a publish nobody waits for.
+    this.pause?.abort();
     if (!this.running) void this.run();
     return promise;
   }
@@ -744,7 +748,10 @@ export class BucketCopy {
         const later = this.waiting as PromiseWithResolvers<void> | undefined;
         later?.promise.then(callers.resolve, callers.reject);
         this.waiting = later ?? callers;
-        await sleep(pause, undefined, { signal: this.closed.signal }).catch(() => {});
+        this.pause = new AbortController();
+        const signal = AbortSignal.any([this.closed.signal, this.pause.signal]);
+        await sleep(pause, undefined, { signal }).catch(() => {});
+        this.pause = undefined;
         pause = Math.min(pause * 2, RETRY_MAX_MS);
       }
     }
@@ -952,7 +959,9 @@ export class BucketCopy {
       for (let missed: string | undefined; ; ) {
         const manifest = await newest(join(dir, folder));
         if (!manifest) break;
-        const published = last?.record.tables[table];
+        // A table made again after a reset can have a version of the old one's number: it is
+        // another table, and never taken for the published one.
+        const published = dropped.includes(table) ? undefined : last?.record.tables[table];
         if (published?.startsWith(`${folder}/_versions/${manifest}.`)) {
           tables[table] = published;
           for (const name of last!.names) if (name.startsWith(`${folder}/`)) names.add(name);
@@ -1394,6 +1403,8 @@ async function fill(
 /** What `follow` answers: the record it applied, and the table files that record does not name. */
 export interface Followed extends Applied {
   unnamed: string[];
+  /** Whether a table was replaced by a new one of its name, or is gone: the writer's reset. */
+  reset: boolean;
 }
 
 /**
@@ -1425,22 +1436,33 @@ export async function follow(
     if (now.etag === from?.etag) return undefined;
     try {
       const tables = await tablesOf(bucket, now.record, slot, closed);
+      // A table that is gone, or shares no file with the one the folder holds, was dropped by the
+      // writer's reset. A table written again in full looks the same, and is opened again too.
+      const dropped: string[] = [];
       for (const [table, key] of Object.entries(from?.record.tables ?? {})) {
-        const next = now.record.tables[table];
-        const number = (name: string) =>
-          versionOf(name.slice(name.lastIndexOf("/") + 1, name.lastIndexOf(".")));
-        if (!next || number(next) < number(key))
-          throw new GroveIndexError("conflict", "The index's copy in the bucket was set back.", {
-            hint: "Start the follower again: it then restores the copy as it is.",
-          });
+        const held = await readFile(join(dir, key.slice(0, key.lastIndexOf(".")))).catch(
+          () => undefined,
+        );
+        const had = held
+          ? manifestFiles(held).files.map(({ path }) => `${table}.lance/${path}`)
+          : [];
+        if (!now.record.tables[table] || !had.some((path) => tables.wanted.has(path)))
+          dropped.push(table);
       }
       await place(bucket, dir, tables, slot, closed);
       const { folders, files } = await unnamed(dir, now.record, tables);
+      // The old table's versions go at once, or LanceDB would open the newest of them.
+      for (const table of dropped) {
+        const folder = `${table}.lance`;
+        if (folders.includes(folder)) await rm(join(dir, folder), { recursive: true });
+        for (const path of files)
+          if (path.startsWith(`${folder}/_versions/`)) await rm(join(dir, path));
+      }
       if (!from) {
         for (const folder of folders) await rm(join(dir, folder), { recursive: true });
         for (const path of files) await rm(join(dir, path));
       }
-      return { ...now, unnamed: from ? files : [] };
+      return { ...now, unnamed: from ? files : [], reset: dropped.length > 0 };
     } catch (error) {
       // As in a restore: the writer published again and tidied.
       if (!(error instanceof Gone)) throw error;
