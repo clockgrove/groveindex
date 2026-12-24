@@ -109,7 +109,7 @@ node src/cli.ts setup
 node bench/documents/run.ts
 ```
 
-The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner opens the same local index configuration as the CLI, loading the MiniLM text encoder and cross-encoder, SigLIP2 and CLAP from the models folder (overridable with `GROVEINDEX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
+The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner opens the same local index configuration as the CLI, loading the MiniLM text encoder, SigLIP2 and CLAP from the models folder (overridable with `GROVEINDEX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
 
 Each query runs in `hybrid`, `keyword` and `vector` mode. `byMode` reports quality and the observed signals for each. The offline test checks the answering sections and signal families in all three modes. The full run compares hybrid quality (`quality`) with the document bars.
 
@@ -127,7 +127,7 @@ Each matching `*-queries.json` pairs written questions with the file and locatio
 
 Every question searches the entire index. Recall@10 averages the fraction of relevant documents in the first ten distinct documents. MRR averages the reciprocal rank of the first relevant document across the full ranking, with zero for a miss. Anchor accuracy counts questions whose first hit has both the right document and the answering page, section path or slide, or an overlapping cell range on the right sheet. A missing anchor misses. Format groups use the answer's format and keep the global ranking.
 
-The baseline below used the default local setup on Linux with Node 26.15.0 and GroveConvert 1.7.1. MiniLM embeds each passage with its title and heading path. The cross-encoder reranks the first ten fused results when they include a text or transcript hit. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
+The baseline below used the default local setup on Linux with Node 26.15.0 and GroveConvert 1.7.1. MiniLM embeds each passage with its title and heading path. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
 
 | Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
 | ---------- | --------: | --------: | -----: | --------------: |
@@ -146,13 +146,14 @@ The scan group covers a single document, so its scores give limited evidence abo
 
 Another run measured 11,633 ms per MB of input during sync, including conversion and indexing, and 4,306 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
-### Hosted rerankers
+### Rerankers
 
 ```sh
+node bench/documents/run.ts --measure --reranker bundled
 node bench/documents/run.ts --measure --reranker openrouter/cohere/rerank-5-pro
 ```
 
-Scores the same questions with a [hosted reranker](models.md#hosted-rerankers), whose key is in its route's own variable, and reports `rerankedQuality` with the requests, tokens and dollars the route reported. It sends the query and passages of every question to the service and is billed. Add `--allow-retention` where the reranker needs it, and `--context` for how often the returned text answers. A request that fails stops the run.
+Scores the same questions with a [reranker](models.md#reranking) as `rerankedQuality`, beside `quality` without it. `bundled` is the local one. A hosted one reads its key from its route's own variable, and the report adds the requests, tokens and dollars the route reported. It sends the query and passages of every question to the service and is billed. Add `--allow-retention` where the reranker needs it, and `--context` for how often the returned text answers. A request that fails stops the run.
 
 `reranker-bench.yml`, started by hand, scores every hosted reranker this way, and the local one beside them. Each has a job of its own, so one that fails leaves the others' results. A job first sends two small searches, then runs `--measure` and `--context`, and writes one row to the run's summary and its two reports to an artifact. It reads the secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`; a route without its secret is skipped, and its row says so. The `reranker` input runs one of them alone.
 
@@ -260,7 +261,7 @@ Scores are the mean reciprocal rank (MRR) of the right passage in the first ten 
 
 ### Questions and documents in one language
 
-With the default local model, `all-MiniLM-L6-v2`. "Both, reranked" is what a local search does by default.
+With the default local model, `all-MiniLM-L6-v2`. "Both" is what a local search does by default.
 
 | Language |       Keyword |        Vector |          Both | Both, reranked | Keyword, reranked |
 | -------- | ------------: | ------------: | ------------: | -------------: | ----------------: |
@@ -285,7 +286,7 @@ With `multilingual-e5-small`:
 | Hindi    | 0.692 ± 0.031 | 0.818 ± 0.025 | 0.812 ± 0.027 |  0.342 ± 0.024 |     0.341 ± 0.026 |
 
 - MiniLM knows English. In Japanese, Chinese, Arabic and Hindi it finds little, and adding it to keyword search loses most of what keywords find.
-- The default reranker knows English too. After the multilingual model it lowers the score in all six other languages. After MiniLM it raises Spanish, German and Hindi a little, but they stay below keyword search alone.
+- The local reranker knows English too. After the multilingual model it lowers the score in all six other languages. After MiniLM it raises Spanish, German and Hindi a little, but they stay below keyword search alone.
 - Even with the multilingual model, Arabic and Hindi score 0.12 and 0.14 below English, by both together. The other four are 0.03 to 0.06 below.
 - MiniLM reads 256 tokens at a time, so it cuts more passages in two, most of all in Arabic and Hindi. That is why keyword scores differ a little between the models.
 

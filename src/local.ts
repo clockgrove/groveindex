@@ -1320,9 +1320,8 @@ export class LocalIndex implements Index {
       if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
         try {
           const reordered = await staged("rerank", () => rerank(words, groups, classify));
-          if (reordered) documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
-          else reranked = { by: classify.id ?? "local", skipped: "language" };
-          if (reordered && classify.hosted) reranked = { by: classify.hosted.id };
+          documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
+          if (classify.hosted) reranked = { by: classify.hosted.id };
         } catch (err) {
           // A service that is down must not take search with it: the fused order stands.
           if (!classify.hosted) throw err;

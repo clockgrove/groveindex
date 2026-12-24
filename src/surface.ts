@@ -104,7 +104,7 @@ export interface SurfaceOptions {
   speech?: string;
   /** The collection's speech language; detected per document when absent. */
   language?: string;
-  /** Whether the local text models rerank; "bundled" when absent. */
+  /** "bundled" reranks with the local model beside the local text models; "none" when absent. */
   reranker?: "bundled" | "none";
   /** What reranks in place of the bundled model. */
   rerankWith?: Reranker;
@@ -303,7 +303,7 @@ export async function openSurfaceIndex(
     ...(o.rerankWith
       ? { reranker: o.rerankWith }
       : defaults &&
-        o.reranker !== "none" &&
+        o.reranker === "bundled" &&
         !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),

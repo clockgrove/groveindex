@@ -149,22 +149,20 @@ test("reranking keeps ties in order and each document's best passage", async () 
   assert.deepEqual(result, [hits[9], ...hits.slice(1, 9), ...hits.slice(10)]);
 });
 
-test("a document in a language the reranker does not read keeps its place", async () => {
-  const first = { text: "The films are at the desk of the library." };
-  const german = { text: "Die Filme sind in der Bibliothek und nicht bei dem Verleih." };
-  const last = { text: "The members of the library like the films." };
-  const later = Object.assign(async (_: string, texts: string[]) => texts.map((_, i) => i), {
-    language: "en",
-  } as const);
-  assert.deepEqual(await rerank("films", [[first], [german], [last]], later), [
-    last,
-    german,
-    first,
-  ]);
-  assert.equal(await rerank("films", [[german]], later), undefined);
-  // A table has no language of its own, and goes with what is beside it.
-  const table = { text: "| Q1 | 1200 |\n| Q2 | 1350 |" };
-  assert.deepEqual(await rerank("films", [[table], [last]], later), [last, table]);
-  assert.deepEqual(await rerank("what was the total of Q2", [[table]], later), [table]);
-  assert.equal(await rerank("Q2", [[german], [table]], later), undefined);
+test("a blending reranker's order counts as much as the search's", async () => {
+  const texts = ["first", "second", "third", "fourth"];
+  const blending = Object.assign(async (_: string, texts: string[]) => texts.map((t) => liked(t)), {
+    blend: true,
+  });
+  // Its own order is second, fourth, third, first.
+  const liked = (text: string) => ({ first: 0, second: 3, third: 1, fourth: 2 })[text] ?? 0;
+  const order = await rerank(
+    "q",
+    texts.map((text) => [{ text }]),
+    blending,
+  );
+  assert.deepEqual(
+    order.map(({ text }) => text),
+    ["second", "first", "fourth", "third"],
+  );
 });

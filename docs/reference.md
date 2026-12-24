@@ -195,12 +195,10 @@ interface Reranker {
   /** Whether it reads each passage as plain text after its title and headings, and not the passage alone. */
   readonly headings?: boolean;
   /**
-   * The one language it reads; any when absent. A document in another keeps its place, and a search
-   * in another, or that finds nothing it reads, keeps its order.
+   * Whether its order and the search's count alike in the result; its order replaces the search's
+   * when absent.
    */
-  readonly language?: "en";
-  /** What a result calls it. */
-  readonly id?: string;
+  readonly blend?: boolean;
   /** The service the query and passages are sent to; absent for a local model. */
   readonly hosted?: {
     readonly id: string;
@@ -542,15 +540,10 @@ interface FindResult {
   };
   nextCursor?: string;
   hits: IndexHit[];
-  /**
-   * Set when a hosted reranker was asked, or a reranker was left out. With `error` it failed; with
-   * `skipped` it does not read the language of the query or of what was found. Either way the hits
-   * keep the order they had without it.
-   */
+  /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
   reranked?: {
     by: string;
     error?: string;
-    skipped?: "language";
   };
   /** Spaces that ranked nothing for part of the search; absent when none was left out. */
   spacesLeftOut?: SpaceLeftOut[];
@@ -1918,7 +1911,7 @@ interface SurfaceOptions {
   speech?: string;
   /** The collection's speech language; detected per document when absent. */
   language?: string;
-  /** Whether the local text models rerank; "bundled" when absent. */
+  /** "bundled" reranks with the local model beside the local text models; "none" when absent. */
   reranker?: "bundled" | "none";
   /** What reranks in place of the bundled model. */
   rerankWith?: Reranker;
@@ -2303,11 +2296,10 @@ function loadReranker(
   manifest?: ModelManifest,
 ): Promise<
   ((query: string, texts: string[]) => Promise<number[]>) & {
-    readonly id: string;
     readonly documents: 10;
     readonly passages: 3;
     readonly headings: true;
-    readonly language: "en";
+    readonly blend: true;
   }
 >;
 ```

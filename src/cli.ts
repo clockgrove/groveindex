@@ -483,7 +483,7 @@ export function build(io: Io): Command {
         "what reorders the best hits of a words search; a hosted one sends the query and passages to its route, and jev and voyage run on Vercel AI Gateway",
       )
         .choices(["bundled", "none", ...RERANKER_NAMES])
-        .default("bundled"),
+        .default("none"),
     )
     .option(
       "--reranker-key-env <name>",

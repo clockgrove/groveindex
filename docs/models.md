@@ -18,11 +18,13 @@ MiniLM converts words and passages to 384-dimensional unit vectors. Each [passag
 
 ## Reranking
 
-The default local reranker is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes). It scores the query and each candidate passage together, after the document, media and full-text rankings have been combined. [Reranking the first ten hits](concepts.md#how-a-search-ranks) raised mean reciprocal rank on the [document bench](bench.md#document-bars) from 0.7051 to 0.7925. It added an average of 218 ms per query on the test CPU. The reranker runs at query time and stores no vectors.
+A reranker reads the query beside each candidate passage, after the document, media and full-text rankings have been combined. A search uses none unless you name one: `--reranker bundled`, or a hosted one below.
+
+The local one is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes), for English. It reads three passages of each of the first ten documents, picks each document's passage, and [counts as much as the search's own order](concepts.md#how-a-search-ranks). It adds time to every search and stores no vectors. It runs beside the local text models only: a hosted space orders documents better without it.
 
 ### Hosted rerankers
 
-A hosted reranker replaces the local one when you name it, as `<route>/<vendor>/<model>`. `jev` is short for `gateway/typesafe-ai/jev-1.16.0`, and `voyage` for `gateway/voyage/rerank-3`.
+Name a hosted reranker as `<route>/<vendor>/<model>`. `jev` is short for `gateway/typesafe-ai/jev-1.16.0`, and `voyage` for `gateway/voyage/rerank-3`.
 
 | Name                                          | Data retention                            | US dollars per million tokens                                                |
 | --------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------- |
@@ -71,18 +73,18 @@ A result names the service in `reranked.by`. When it fails or takes more than fi
 
 SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for MiniLM. A words query can search all these spaces in one request.
 
-In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Pass `await loadReranker(modelsDir)` as the `reranker` option. Hosted spaces remain optional.
+In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Hosted spaces remain optional.
 
 ## Languages other than English
 
-MiniLM and the default reranker are for English. Choose the settings before you load documents, because changing the text model means a rebuild:
+MiniLM and the local reranker are for English. Choose the settings before you load documents, because changing the text model means a rebuild:
 
-| Texts in                                      | Settings                                                                                                                                                                                                                                            |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| English                                       | The defaults                                                                                                                                                                                                                                        |
-| Another language, or several, on this machine | A multilingual text model on a [local model server](hosted.md#local-model-servers), such as `--text-url http://127.0.0.1:11434/v1 --text-model qwen3-embedding:0.6b`, with `--reranker none`                                                        |
-| Another language, or several, on a server     | `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` with its [key and gateway](deploy.md#choose-an-embedder). A hosted embedder turns the default reranker off                                                                               |
-| Another language, with the default models     | `--reranker none`, or `GROVEINDEX_RERANKER=none` on a server, and `mode: "keyword"` in each search, in the [library](library.md#find), over HTTP or in MCP. `gidx find` has no such option. It finds nothing across languages but names and numbers |
+| Texts in                                      | Settings                                                                                                                                                                          |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| English                                       | The defaults                                                                                                                                                                      |
+| Another language, or several, on this machine | A multilingual text model on a [local model server](hosted.md#local-model-servers), such as `--text-url http://127.0.0.1:11434/v1 --text-model qwen3-embedding:0.6b`              |
+| Another language, or several, on a server     | `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` with its [key and gateway](deploy.md#choose-an-embedder).                                                              |
+| Another language, with the default models     | `mode: "keyword"` in each search, in the [library](library.md#find), over HTTP or in MCP. `gidx find` has no such option. It finds nothing across languages but names and numbers |
 
 For questions in one language about documents in another, use a multilingual model and `mode: "vector"`.
 

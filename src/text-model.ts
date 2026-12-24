@@ -155,10 +155,9 @@ export async function loadReranker(modelsDir: string, manifest: ModelManifest = 
     return Array.from(logits.data as Float32Array);
   });
   return Object.assign(score, {
-    id: manifest.id,
     documents: 10,
     passages: 3,
     headings: true,
-    language: "en",
+    blend: true,
   } as const);
 }
