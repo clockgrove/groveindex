@@ -101,7 +101,7 @@ The Worker checks the key or token of every request before it passes it on. With
 
 The server runs until you delete it. The Durable Object looks after it with an alarm every minute, a cron trigger sets that alarm again should it be lost, and:
 
-- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. In our runs of the full image on `standard-2`, nothing answered for 5 to 30 seconds, the longest when Cloudflare started it in another place. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. The first search after a start is slow too: it took 9 to 15 seconds.
+- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. In our runs of the full image on `standard-2`, nothing answered for 4 to 30 seconds, the longest when Cloudflare started it in another place. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. The first search after a start is slow too: it took 5 to 15 seconds.
 - **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes, or when you deploy a change. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
 
 No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again since the last update, and in `region` and `location`, where it runs.
