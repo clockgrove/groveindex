@@ -92,7 +92,7 @@ const refused = async (work: Promise<unknown>) => {
 test("a save changes `current` once, and is answered and shown by a search only then", {
   timeout,
 }, async (t) => {
-  const { serve, swaps, hold } = await place(t);
+  const { s3, serve, swaps, hold } = await place(t);
   const server = await serve();
   await server.client.put(note("a"));
 
@@ -116,6 +116,11 @@ test("a save changes `current` once, and is answered and shown by a search only 
   assert.equal((await server.client.status()).copy?.publishing, false);
   assert.deepEqual(await ids(server.client), ["a", "b"]);
   assert.equal(swaps(), before + 1);
+  // A search reads the folder, and asks the bucket nothing.
+  const asked = s3.requests.length;
+  for (let i = 0; i < 50; i++)
+    assert.equal((await server.client.find({ words: "lantern" })).hits.length, 2);
+  assert.equal(s3.requests.length, asked);
 
   // A removal and a patch: one change each, and no job to ask about.
   before = swaps();

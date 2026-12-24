@@ -229,6 +229,73 @@ test("a removed document is in no file of the folder, no object of the copy and 
   assert.deepEqual((await index.get({ id: "note-0" }))?.fields, { owner: "ordinary" });
 });
 
+test("a removal leaves no file of a vector index from before, in the folder or in the copy", {
+  timeout,
+}, async (t) => {
+  const { dir, open, objects } = await place(t);
+  const { index, store, published } = await open();
+  t.after(() => index.close());
+  // Enough rows for a vector index, which holds a few bits of every vector.
+  const [space] = (store as unknown as { layout: { spaces: { id: string }[] } }).layout.spaces;
+  const vectors = await embedder.embedTexts(Array.from({ length: 10_500 }, (_, n) => `row ${n}`));
+  await store.batch(async () => {
+    await store.upsert(
+      vectors.map((vector, n) => ({
+        key: `k${n}`,
+        tree: "notes",
+        id: `d${n}`,
+        uri: `doc://${n}`,
+        path: `${n}.md`,
+        sha256: `h${n}`,
+        view: "",
+        viewKind: "text" as const,
+        text: `row ${n}`,
+        vectors: { [space!.id]: vector },
+        fields: {},
+      })),
+    );
+    await store.optimize();
+  });
+  /** The folders of the documents table's indexes. */
+  const indexes = (names: string[]) =>
+    new Set(
+      names.flatMap((name) => /documents_[^/]*\.lance\/_indices\/([^/]+)\//.exec(name)?.[1] ?? []),
+    );
+  const inFolder = async () => indexes((await filesOf(dir)).map(({ name }) => name));
+  const inCopy = async () => indexes((await objects()).map(({ name }) => name));
+  assert.ok(await published());
+  const before = await inFolder();
+  // The copy holds the ones the table names now; the folder also those of its last versions.
+  const copied = await inCopy();
+  assert.ok(copied.size > 0 && [...copied].every((name) => before.has(name)));
+  const { layout, table } = store as unknown as {
+    layout: { rowsName: string };
+    table(name: string, mode: string): Promise<{ listIndices(): Promise<{ indexType: string }[]> }>;
+  };
+  const kinds = (await (await table.call(store, layout.rowsName, "read")).listIndices()).map(
+    ({ indexType }) => indexType,
+  );
+  assert.ok(kinds.includes("IvfRq"), "the vectors have an index");
+
+  await store.remove(["k7"]);
+  for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes");
+  assert.ok(await published());
+  for (const [where, left] of [
+    ["folder", await inFolder()],
+    ["copy", await inCopy()],
+  ] as const) {
+    assert.ok(left.size > 0, `the ${where} has its indexes`);
+    assert.deepEqual(
+      [...left].filter((name) => before.has(name)),
+      [],
+      `in the ${where}`,
+    );
+  }
+  const found = await store.query({ vector: { space: space!.id, value: vectors[7]! }, limit: 3 });
+  assert.ok(found.length === 3 && !found.some(({ row }) => row.key === "k7"));
+});
+
 test("the copy lets go of a table that a reset dropped, and of no table that is only missing", {
   timeout,
 }, async (t) => {
