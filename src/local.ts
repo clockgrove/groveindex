@@ -333,6 +333,9 @@ export class LocalIndex implements Index {
    * Makes an index that only read a follower's folder the one that writes it and publishes its
    * copy, once the folder has taken the copy over.
    */
+  /** Set while the folder takes the copy over, which its status shows as publishing. */
+  takingOver = false;
+
   async becomeWriter(copy: CopySettings): Promise<void> {
     const { store } = this;
     if (!(store instanceof LanceStore) || !store.folder)
@@ -2010,7 +2013,9 @@ export class LocalIndex implements Index {
       })),
     ];
     const disk = await this.folderStore?.disk();
-    const copy = this.folderStore?.copy?.status();
+    const copy =
+      this.folderStore?.copy?.status() ??
+      (this.takingOver ? { writer: false, lacking: 0, publishing: true } : undefined);
     return {
       collection: this.collection,
       backend: "local",

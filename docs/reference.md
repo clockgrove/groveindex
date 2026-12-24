@@ -782,12 +782,14 @@ interface IndexStatus {
   /**
    * The index's copy in a bucket, on the server that publishes it. `writer` is false once another
    * server has taken the copy over: this one then takes no saves. `lacking` counts the saves,
-   * patches and removals made here that the copy does not hold yet, and `error` says why the last
-   * publish failed, while it is tried again.
+   * patches and removals made here that the copy does not hold yet, `publishing` says whether the
+   * server is sending to the bucket now, and `error` says why the last publish failed, while it is
+   * tried again.
    */
   copy?: {
     writer: boolean;
     lacking: number;
+    publishing: boolean;
     error?: {
       code: string;
       message: string;
