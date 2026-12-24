@@ -1,6 +1,6 @@
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -397,6 +397,35 @@ describe("the HTTP MCP endpoint reads files only under its allowed roots", () =>
         /allowed roots/,
       );
     } finally {
+      await client.close();
+    }
+  });
+
+  test("a file is read where it lies when it is read", async (t) => {
+    const client = await open(server.url);
+    const beyond = await tempDir("push-mcp-beyond");
+    const path = join(rootDir, "moved.md");
+    await writeFile(path, "a moved note");
+    const put = local.put.bind(local);
+    t.mock.method(local, "put", async (...args: Parameters<typeof put>) => {
+      await rm(path);
+      await symlink(outside, path);
+      return put(...args);
+    });
+    try {
+      const r = await call(client, "put", { documents: [{ id: "moved", file: path }] });
+      assert.equal(r.data.error?.code, "invalid_input", JSON.stringify(r.data));
+      // The server's folder is `dir`, which holds `root` and `outside.md`.
+      await writeFile(join(beyond, "note.md"), "beyond the folder");
+      await symlink(join(beyond, "note.md"), join(dir, "beyond.png"));
+      await symlink(join(rootDir, "note.png"), join(dir, "within.png"));
+      const like = async (file: string) =>
+        (await call(client, "find", { like: [{ file }] })).isError;
+      assert.deepEqual([await like("beyond.png"), await like("within.png")], [true, false]);
+      const feeds = await call(client, "index", { opml: "beyond.png" });
+      assert.match(feeds.data.error.message, /cannot be read/);
+    } finally {
+      await cleanup(beyond);
       await client.close();
     }
   });

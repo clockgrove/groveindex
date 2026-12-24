@@ -352,7 +352,7 @@ export class IngestJobs {
   }
 
   async submit(request: IngestRequest): Promise<IngestJobStatus> {
-    const { client, transcriber, runId } = request;
+    const { client, transcriber, runId, within } = request;
     const options: PutOptions = { ...(client && { client }), ...(transcriber && { transcriber }) };
     const seen = new Set<string>();
     const payloads = new Map<string, Uint8Array>();
@@ -386,7 +386,7 @@ export class IngestJobs {
         });
         continue;
       }
-      const read = await readPut(doc, this.host.bodyLimit);
+      const read = await readPut(doc, this.host.bodyLimit, within);
       this.host.checkPut(read.doc.mediaType, options);
       works.push({
         id: doc.id,

@@ -1551,7 +1551,10 @@ export class LocalIndex implements Index {
     };
   }
 
-  async put(documents: PutDocument | PutDocument[], options: PutOptions = {}): Promise<PutWritten> {
+  async put(
+    documents: PutDocument | PutDocument[],
+    { within, ...options }: PutOptions = {},
+  ): Promise<PutWritten> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
     const limit = this.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
     const given = [documents].flat();
@@ -1574,7 +1577,7 @@ export class LocalIndex implements Index {
     const unread: UnreadDocument[] = [];
     const sent: Awaited<ReturnType<typeof readPut>>[] = [];
     for (const d of given) {
-      const read = await readPut(d, limit);
+      const read = await readPut(d, limit, within);
       sent.push(read);
       const { source, loaded, warnings } = await canonicalizePut(
         read.doc,

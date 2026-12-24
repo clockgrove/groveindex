@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { syncSource } from "../src/sync-source.ts";
@@ -79,6 +79,38 @@ describe("a plain folder as a source", () => {
       docs.map((d) => d.id),
       ["a.png"],
     );
+  });
+
+  it("reports a file that is replaced between listing and reading as changed", async () => {
+    const files = { "sub/note.md": "a red lantern", "boat.png": "a green boat" };
+    const other = await folder({ "note.md": "another note", "boat.png": "another boat" });
+    const move = (from: string) => rename(from, `${from}.kept`);
+    const cases: Record<string, (root: string) => Promise<unknown>> = {
+      gone: (root) => Promise.all(Object.keys(files).map((f) => rm(join(root, f)))),
+      edited: (root) =>
+        Promise.all(Object.keys(files).map((f) => writeFile(join(root, f), "edited"))),
+      link: async (root) => {
+        for (const f of Object.keys(files)) {
+          await move(join(root, f));
+          await symlink(join(other, basename(f)), join(root, f));
+        }
+      },
+      folder: async (root) => {
+        await move(join(root, "sub"));
+        await symlink(other, join(root, "sub"));
+        await rm(join(root, "boat.png"));
+      },
+    };
+    for (const [name, replace] of Object.entries(cases)) {
+      const root = await folder(files);
+      const source = folderSource(root);
+      const docs = await source.list();
+      await replace(root);
+      for (const doc of docs) {
+        const { views, problem } = await source.load(doc);
+        assert.deepEqual([views, problem?.code, problem?.again], [[], "decode_failed", true], name);
+      }
+    }
   });
 
   it("reports Git LFS pointers without indexing or embedding them", async () => {

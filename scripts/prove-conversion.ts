@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -20,11 +20,11 @@ test("server folder conversion forecasts and reads scanned words", async (t) => 
   const conversions = folderConversions(root);
   await serverScope(async () => {
     const forecast = await conversions.forecast([
-      { id: name, relPath: name, abs: path, stat: file },
+      { id: name, relPath: name, stat: file, read: async () => bytes },
     ]);
     assert.equal(forecast.files, 1);
     assert.equal(forecast.pages, 1);
-    const result = await conversions.load(name, path, file, bytes);
+    const result = await conversions.load(name, file, bytes);
     assert.equal(result.plan.ocr, true);
     assert.equal(result.document?.markdown.trim(), words);
   });
@@ -36,14 +36,14 @@ test("server detection and conversion fail closed when private scratch cannot be
   const file = { size: bytes.length, mtimeMs: 1 };
   const planned = folderConversions(".");
   await serverScope(async () => {
-    assert.equal((await planned.plan(name, name, file, bytes)).mediaType, "text/plain");
+    assert.equal((await planned.plan(name, file, async () => bytes)).mediaType, "text/plain");
     await withoutScratch(async () => {
       for (const conversions of [folderConversions("."), planned]) {
-        const result = await conversions.load(name, name, file, bytes);
+        const result = await conversions.load(name, file, bytes);
         assert.equal(result.document, undefined);
         assert.equal(result.plan.error?.code, "decode_failed");
         assert.equal(
-          (await conversions.plan(name, name, file, bytes)).error?.code,
+          (await conversions.plan(name, file, async () => bytes)).error?.code,
           "decode_failed",
         );
       }
@@ -71,7 +71,7 @@ for (const mode of ["built-in", "duplicate ID", "injected"] as const) {
     const bytes = pdf(["Opening", "Discussion", "Conclusion"]);
     await writeFile(abs, bytes);
     const file = await stat(abs);
-    const items = [{ id: name, relPath: name, abs, stat: file }];
+    const items = [{ id: name, relPath: name, stat: file, read: async () => bytes }];
     const calls: string[] = [];
     const extra: Converter = {
       id: mode === "injected" ? "custom-pdf" : "liteparse",
@@ -103,7 +103,7 @@ for (const mode of ["built-in", "duplicate ID", "injected"] as const) {
       convertWith: [extra.id],
     });
     await serverScope(async () => {
-      const plan = await conversions.plan(name, abs, file, bytes);
+      const plan = await conversions.plan(name, file, async () => bytes);
       assert.equal(plan.mediaType, "application/pdf");
       assert.equal(plan.converter?.revision === extra.revision, mode === "injected");
       assert.equal((await conversions.forecast(items)).pages, mode === "injected" ? 7 : 3);
@@ -114,13 +114,13 @@ for (const mode of ["built-in", "duplicate ID", "injected"] as const) {
           name: "GroveIndexError",
           code: "decode_failed",
         });
-        const failed = await conversions.load(name, abs, file, bytes);
+        const failed = await conversions.load(name, file, bytes);
         assert.equal(failed.plan.error?.code, "decode_failed");
         assert.equal(failed.document, undefined);
         assert.deepEqual(calls, []);
       });
       if (mode === "injected") {
-        const loaded = await conversions.load(name, abs, file, bytes);
+        const loaded = await conversions.load(name, file, bytes);
         assert.ok(loaded.document);
         assert.deepEqual(calls, ["estimate", "convert"]);
       }
@@ -134,7 +134,7 @@ test("server hosted OCR forecasts count PDF pages outside the parent", async (t)
   const name = "pages.pdf";
   const abs = join(root, name);
   await writeFile(abs, pdf(["First", "Second", "Third"]));
-  const items = [{ id: name, relPath: name, abs, stat: await stat(abs) }];
+  const items = [{ id: name, relPath: name, stat: await stat(abs), read: () => readFile(abs) }];
   const hosted = mistralOcrConverter({
     retention: "provider-terms",
     id: "custom-ocr",

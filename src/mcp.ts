@@ -18,6 +18,7 @@ import { serverScope } from "./sandbox.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { resolveInside } from "./folder.ts";
+import { readInside } from "./inside.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
 import {
@@ -108,15 +109,18 @@ async function readResultFile(ctx: McpContext, path: string): Promise<unknown> {
   const real = await readablePath(ctx, path);
   let text: string;
   try {
-    const size = (await stat(real)).size;
-    if (size > DEFAULT_BODY_LIMIT) {
+    const check = (size: number) => {
+      if (size <= DEFAULT_BODY_LIMIT) return;
       throw new GroveIndexError(
         "payload_too_large",
         `"${path}" is ${size} bytes, over the limit of ${DEFAULT_BODY_LIMIT} bytes.`,
         { details: { size, limit: DEFAULT_BODY_LIMIT } },
       );
-    }
-    text = await readFile(real, "utf8");
+    };
+    if (ctx.readsFiles === true) {
+      check((await stat(real)).size);
+      text = await readFile(real, "utf8");
+    } else text = (await readInside(real, ctx.allowedRoots ?? [], check)).toString("utf8");
   } catch (e) {
     if (e instanceof GroveIndexError) throw e;
     throw unreadable(path);
@@ -165,6 +169,7 @@ const exampleInput = z.union([
 async function toExample(ctx: McpContext, e: z.infer<typeof exampleInput>): Promise<Example> {
   if ("file" in e) {
     return exampleFromFile(resolveInside(ctx.folder, e.file), {
+      within: ctx.folder,
       ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
       ...(ctx.models !== undefined && { models: ctx.models }),
     });
@@ -325,7 +330,10 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
             ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
             ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
             ...(feeds !== undefined && { feeds }),
-            ...(opml !== undefined && { opml: resolveInside(ctx.folder, opml) }),
+            ...(opml !== undefined && {
+              opml: resolveInside(ctx.folder, opml),
+              within: ctx.folder,
+            }),
             ...(ctx.state !== undefined && { state: ctx.state }),
             publicOnly: ctx.publicFetchOnly === true,
           })),
@@ -650,6 +658,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         const r = await (await index()).put(batch, {
           ...(client !== undefined && { client: { name: client.name, version: client.version } }),
           ...(transcriber !== undefined && { transcriber }),
+          ...(ctx.readsFiles !== true && { within: ctx.allowedRoots ?? [] }),
         });
         return { ...r };
       }),

@@ -339,7 +339,7 @@ export class FolderSaves {
 
   async submit(request: IngestRequest): Promise<IngestJobStatus> {
     this.admit();
-    const { client, transcriber, runId } = request;
+    const { client, transcriber, runId, within } = request;
     const options: PutOptions = { ...(client && { client }), ...(transcriber && { transcriber }) };
     const seen = new Set<string>();
     const file: QueueFile = { options, documents: {}, sourcePaths: {} };
@@ -370,7 +370,7 @@ export class FolderSaves {
         });
         continue;
       }
-      const read = await readPut(doc, this.host.bodyLimit);
+      const read = await readPut(doc, this.host.bodyLimit, within);
       this.host.checkPut(read.doc.mediaType, options);
       this.checkSize(doc.id, read.doc);
       file.documents[doc.id] = read.doc;
