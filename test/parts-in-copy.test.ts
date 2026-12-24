@@ -181,7 +181,6 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
       const document = {
         id: "note",
         uri: "urn:note",
-        path: "note",
         version: "1",
         content: {
           sha256: sha256Hex(markdown),
@@ -200,7 +199,8 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
       const { url, client, busy, jobs } = await place(t);
       const docs = await tempDir("parts-in-copy-docs");
       t.after(() => cleanup(docs));
-      for (const id of ["a", "b"]) await writeFile(join(docs, `${id}.md`), `# ${id}\n\nA lantern\n`);
+      for (const id of ["a", "b"])
+        await writeFile(join(docs, `${id}.md`), `# ${id}\n\nA lantern\n`);
       await busy();
       process.env.GROVEINDEX_API_KEY = bearer;
       const { stdout } = await gidx(["index", docs, "--server", url]);
