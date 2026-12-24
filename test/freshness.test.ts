@@ -452,7 +452,7 @@ describe("rebuild and platform", () => {
 
       // A table folder that lost its `_versions` is rebuilt too.
       const tables = (await snapshot(store)).filter((l) =>
-        /^rows_[^/]*\.lance\/_versions /.test(l),
+        /^documents_[^/]*\.lance\/_versions /.test(l),
       );
       assert.equal(tables.length, 1);
       await rm(join(store, tables[0]!.split(" ")[0]!), { recursive: true });

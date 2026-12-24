@@ -21,6 +21,11 @@ export function publishChanges(write: () => Promise<void>): Promise<void> {
   return reads.exit(write);
 }
 
+/** Runs what a write that is through has left to do. A caller that stopped waiting does not stop it. */
+export function finishChanges(write: () => Promise<void>): Promise<void> {
+  return reads.exit(write);
+}
+
 export function readOptions(): ReadOptions {
   checkDeadline();
   const read = reads.getStore();

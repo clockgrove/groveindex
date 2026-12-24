@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import * as lancedb from "@lancedb/lancedb";
 import * as arrow from "apache-arrow";
-import { FORMAT_TABLE, FORMAT_VERSION } from "../src/index-format.ts";
-import { builtTableName, LanceStore } from "../src/lance-store.ts";
+import { FOLDER_FORMAT_VERSION, FORMAT_TABLE } from "../src/index-format.ts";
+import { documentsTableName, LanceStore } from "../src/lance-store.ts";
 import { lazyEmbedder, lazySpeech } from "../src/lazy-model.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST } from "../src/model-manifest.ts";
 import { defaultSpeechModel } from "@clockgrove/groveconvert/media";
@@ -30,6 +30,8 @@ test("warm opens existing Lance tables once and readiness follows the live root"
   ]);
   await writer.recordBuiltFrom("tree", { head: "v1", at: "today" });
   writer.close();
+  // Once to read, and once to load its indexes ahead.
+  const twice = Array(2).fill(documentsTableName(options.embedders));
   const db = await lancedb.connect(root, { readConsistencyInterval: 0 });
   const opened = t.mock.method(db, "openTable");
   const reader = await LanceStore.open(root, {
@@ -42,18 +44,18 @@ test("warm opens existing Lance tables once and readiness follows the live root"
   await reader.warm();
   assert.deepEqual(
     opened.mock.calls.map((call) => call.arguments[0]).sort(),
-    [FORMAT_TABLE, "embedders", builtTableName(options.embedders)].sort(),
+    [FORMAT_TABLE, ...twice].sort(),
   );
   assert.equal((await reader.embedders())[0]?.id, embedder.id);
   assert.equal((await reader.builtFrom("tree"))?.head, "v1");
   assert.deepEqual(
     opened.mock.calls.map((call) => call.arguments[0]).sort(),
-    [FORMAT_TABLE, "embedders", builtTableName(options.embedders)].sort(),
+    [FORMAT_TABLE, ...twice].sort(),
   );
   const other = await lancedb.connect(root);
   try {
     const format = await other.openTable(FORMAT_TABLE);
-    await format.update({ values: { formatVersion: FORMAT_VERSION + 1 } });
+    await format.update({ values: { formatVersion: FOLDER_FORMAT_VERSION + 1 } });
     format.close();
     await assert.rejects(reader.embedders(), { code: "index_format_unsupported" });
   } finally {
