@@ -37,7 +37,7 @@ describe("a paid embedder embeds nothing for a query", () => {
     built = await fresh(true);
   });
   after(async () => {
-    for (const ix of open) ix.close();
+    for (const ix of open) await ix.close();
     await cleanup(...roots);
   });
 

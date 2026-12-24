@@ -24,7 +24,7 @@ const PNG_SHA256 = "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7
 const dirs: string[] = [];
 const locals: LocalIndex[] = [];
 after(async () => {
-  for (const l of locals) l.close();
+  for (const l of locals) await l.close();
   await cleanup(...dirs);
 });
 

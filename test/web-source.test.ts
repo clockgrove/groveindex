@@ -29,7 +29,7 @@ before(async () => {
 });
 after(async () => {
   await web.close();
-  for (const l of locals) l.close();
+  for (const l of locals) await l.close();
   await cleanup(...dirs);
 });
 

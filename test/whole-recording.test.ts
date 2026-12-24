@@ -39,7 +39,7 @@ describe("a recording is transcribed whole", () => {
   const servers: RunningServer[] = [];
   after(async () => {
     for (const s of servers) await s.close();
-    for (const l of locals) l.close();
+    for (const l of locals) await l.close();
     await cleanup(...dirs);
   });
 

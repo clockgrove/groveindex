@@ -40,7 +40,7 @@ describe("a GroveIndex server with a blob source", () => {
 
   after(async () => {
     for (const s of servers) await s.close();
-    for (const l of locals) l.close();
+    for (const l of locals) await l.close();
     await cleanup(...dirs);
   });
 
