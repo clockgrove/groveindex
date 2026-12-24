@@ -9,6 +9,7 @@ import { type Embedder, normalize } from "../src/embedder.ts";
 import { createSigningKeyPair } from "../src/keys.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { SURFACE_FIELDS } from "../src/surface.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -81,9 +82,9 @@ it("finds the nearest through a server, with tokens limited by a filter or to a 
       });
     await quality(
       {
-        find: async (query, limit) => (await (await client(limit)).find(query)).hits,
+        find: async (query, limit) => (await client(limit)).find(query),
         embed: async (text) => (await words.embedTexts([text]))[0]!,
-        vectors: await vectorsOf(dir, undefined, name),
+        vectors: await vectorsOf(dir, name),
         lines,
         log: (line) => t.diagnostic(`${name} ${line}`),
       },
@@ -92,4 +93,45 @@ it("finds the nearest through a server, with tokens limited by a filter or to a 
     const other = await client([], name === "small" ? "default" : "small");
     await assert.rejects(other.find({ words: "lantern" }), { code: "forbidden" });
   }
+});
+
+it("finds the nearest texts and pictures of a server with a space for each", {
+  timeout: 120_000,
+}, async (t) => {
+  const dir = await tempDir("bench-quality");
+  t.after(() => cleanup(dir));
+  const pictures = new ScriptedEmbedder();
+  const spaces = [pictures, words];
+  await build({ store: { dir }, spaces, documents: 1_000 });
+  const index = await LocalIndex.open({
+    dir,
+    embedder: pictures,
+    spaces: [words],
+    fields: { ...SURFACE_FIELDS, ...BENCH_FIELDS },
+    store: await LanceStore.open(dir, {
+      embedders: spaces,
+      fields: { ...SURFACE_FIELDS, ...BENCH_FIELDS },
+      bucketTables: true,
+    }),
+  });
+  t.after(() => index.close());
+  for (const [space, kind] of [
+    [words, "text"],
+    [pictures, "image"],
+  ] as const)
+    t.diagnostic(
+      await quality(
+        {
+          find: (query, limit) =>
+            index.find({ ...query, filter: [...(query.filter ?? []), ...limit] }),
+          embed: async (text) => (await space.embedTexts([text]))[0]!,
+          vectors: await vectorsOf(dir, "default", { space: space.id, kind }),
+          lines: await sentences(),
+          space: space.id,
+          pictures: kind === "image",
+          log: (line) => t.diagnostic(line),
+        },
+        10,
+      ),
+    );
 });

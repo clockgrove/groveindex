@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  CopyObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
   ListObjectsV2Command,
@@ -327,14 +328,14 @@ export function bucketAt(prefix: string) {
     region: target.region ?? "auto",
     forcePathStyle: true,
   });
-  const list = async () => {
+  const list = async (under = prefix) => {
     const files: { path: string; bytes: number }[] = [];
     let ContinuationToken: string | undefined;
     do {
       const page = await client.send(
         new ListObjectsV2Command({
           Bucket: target.bucket,
-          Prefix: `${prefix}/`,
+          Prefix: `${under}/`,
           ContinuationToken,
         }),
       );
@@ -344,7 +345,25 @@ export function bucketAt(prefix: string) {
     return files;
   };
   return {
-    list,
+    list: () => list(),
+    /** Copies all that is under another prefix here, inside the bucket. */
+    fill: async (from: string) => {
+      const files = await list(from);
+      const left = files.values();
+      await Promise.all(
+        Array.from({ length: 32 }, async () => {
+          for (const { path } of left)
+            await client.send(
+              new CopyObjectCommand({
+                Bucket: target.bucket,
+                Key: `${prefix}${path.slice(from.length)}`,
+                CopySource: `${target.bucket}/${path.split("/").map(encodeURIComponent).join("/")}`,
+              }),
+            );
+        }),
+      );
+      return files.length;
+    },
     read: async (path: string) => {
       const { Body } = await client.send(
         new GetObjectCommand({ Bucket: target.bucket, Key: path }),

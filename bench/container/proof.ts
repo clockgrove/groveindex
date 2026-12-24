@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { GroveIndexClient } from "../../src/client.ts";
+import { waitForJob } from "../../src/portable.ts";
 import { Expected, note, untilUnlocked } from "./expected.ts";
 
 export interface Deployed {
@@ -19,10 +20,11 @@ export interface Deployed {
   read: (name: string) => Promise<Buffer>;
   metrics: () => Promise<string>;
   /**
-   * The vector the index holds for a document of one passage, read beside the server. Left out with an
-   * embedder whose vectors are too plain to look for; test/erase-canary.test.ts looks for others.
+   * The vectors the index's copy in the bucket holds for a document, one for each space that embeds it.
+   * Left out with an embedder whose vectors are too plain to look for; test/copy-erase.test.ts looks for
+   * others.
    */
-  vector?: (id: string) => Promise<Float32Array>;
+  vectors?: (id: string) => Promise<Float32Array[]>;
   /** Sends a request with this key or none, and gives the status and the error's code. */
   knock?: (path: string, key?: string) => Promise<{ status: number; code?: string }>;
   log?: (line: string) => void;
@@ -72,11 +74,14 @@ export async function removal(o: Deployed, waitMs = 15 * 60_000): Promise<string
     { id: "removed", markdown: `# Harbour\n\nA note with ${secret} in it.` },
   ]);
   const text = Buffer.from(secret);
-  // A part of its vector that no other vector holds: 16 of its numbers as LanceDB writes them.
-  const vector = await o.vector?.("removed");
-  const numbers = vector && Buffer.from(vector.buffer, vector.byteOffset).subarray(0, 64);
-  if (vector) assert.ok(new Set(vector.subarray(0, 16)).size > 8, "its vector is too plain");
-  const secrets = numbers ? [text, numbers] : [text];
+  const vectors = await o.vectors?.("removed");
+  assert.notEqual(vectors?.length, 0, "the copy holds no vector for it");
+  // A part of each vector that no other holds: 16 of its numbers as LanceDB writes them.
+  const numbers = (vectors ?? []).map((vector) => {
+    assert.ok(new Set(vector.subarray(0, 16)).size > 8, "its vector is too plain");
+    return Buffer.from(vector.buffer, vector.byteOffset).subarray(0, 64);
+  });
+  const secrets = [text, ...numbers];
   for (const [i, bytes] of secrets.entries())
     assert.ok(
       (await holding(o, [bytes])).length > 0,
@@ -95,7 +100,7 @@ export async function removal(o: Deployed, waitMs = 15 * 60_000): Promise<string
   assert.deepEqual(await holding(o, secrets), [], "an object still holds the document");
   const { documents } = await client.list({ limit: 1000 });
   assert.equal(documents.filter(({ id }) => id.startsWith("kept-")).length, 30);
-  return `Removal: answered after ${answered}, complete after ${complete}. No object of ${(await o.names()).length} holds its ${numbers ? "text or its vector" : "text"}.`;
+  return `Removal: answered after ${answered}, complete after ${complete}. No object of ${(await o.names()).length} holds its ${vectors ? "text or its vector" : "text"}.`;
 }
 
 /** The sums of a server's histograms, by name and labels. */
@@ -148,7 +153,7 @@ export async function loaded(o: Deployed, documents = 100): Promise<string> {
   return `Load: ${documents} notes, submitted after ${submitted}, all committed after ${(whole / 1000).toFixed(1)} s, ${Math.round(whole / documents)} ms for each.`;
 }
 
-/** Kills the server in an index build, in a merge of files, in writes at chance moments, in a patch and in a removal. Its index must be new. */
+/** Kills the server in an index build, in a merge of files, in writes at chance moments, in a patch, in an ingest job and in a removal. Its index must be new. */
 export async function killed(o: Deployed, kills = 5): Promise<string> {
   const { client, log = console.log } = o;
   const expected = new Expected();
@@ -326,6 +331,30 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     "a patch",
     20,
   );
+  await until(
+    async () => {
+      const next = ++version;
+      const ids = Array.from({ length: 10 }, (_, i) => `job-${next}-${i}`);
+      for (const id of ids) expected.asked.set(id, new Set([1]));
+      let submitted = false;
+      return once(
+        "an ingest job",
+        async (over) => {
+          while (!over() && !submitted) await sleep(10);
+          await sleep(randomInt(0, 500));
+        },
+        async () => {
+          const documents = ids.map((id) => note(id, 1));
+          const { job } = await untilUnlocked(() => client.submit({ documents }));
+          expected.jobs.set(job, ids);
+          submitted = true;
+          await waitForJob(client, job);
+        },
+      );
+    },
+    "an ingest job",
+    20,
+  );
   await until(async () => {
     const next = ++version;
     // Two in one file: a file whose rows are all removed goes without a list of them.
@@ -336,7 +365,7 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     return once("a removal", seen, remove);
   }, "a removal");
   const longest = Math.max(...back);
-  return `Kills: ${moments.length} (${kills} in a write, one in an index build, two in a merge, one in a patch, one in a removal). No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
+  return `Kills: ${moments.length} (${kills} in a write, one in an index build, two in a merge, one in a patch, one in an ingest job, one in a removal). No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
 }
 
 /**
