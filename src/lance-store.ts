@@ -316,10 +316,17 @@ const VECTOR_INDEX_ROWS = 10_000;
  */
 const BUCKET_VECTOR_INDEX_ROWS = 256;
 /**
- * How much of a vector index a search reads, from 0 to 1: every group. With less, a filter whose
- * matches lie together, such as a topic, loses near ones when the search is about something else.
+ * How much of a vector index a search reads, from 0 to 1, when no filter or kind applies or they
+ * keep most rows: the groups nearest the question, which hold nearly all of the nearest rows.
  */
-const SEARCH_EFFORT = 1;
+const SEARCH_EFFORT = 0.9;
+/**
+ * The share of the rows that a filter and the kinds searched keep from which they count as keeping
+ * most. With fewer a search reads every group, as the nearest rows left may lie in any of them.
+ */
+const BROAD_FILTER = 0.5;
+/** The filters whose counts are kept between two writes. */
+const COUNTED_FILTERS = 1024;
 
 /** A smaller table of a bucket is read whole faster than through an index of ids. */
 const SCALAR_INDEX_ROWS = 1000;
@@ -1542,6 +1549,33 @@ export class LanceStore implements Store {
     if (page.length) yield page;
   }
 
+  /** What filters keep in the rows table as it is now, so one that is used again is counted once. */
+  private counted?: { version: number; rows: Map<string, Promise<number>> };
+
+  /**
+   * How much of a vector index a search reads: all of it under a filter, or kinds, that keep few of
+   * the rows or fewer than the search asks for, which compares every vector they keep.
+   */
+  private async searchEffort(t: Lance.Table, where: string, limit: number): Promise<number> {
+    if (!where) return SEARCH_EFFORT;
+    const version = await t.version();
+    if (this.counted?.version !== version || this.counted.rows.size >= COUNTED_FILTERS)
+      this.counted = { version, rows: new Map() };
+    const { rows } = this.counted;
+    const count = (filter?: string) => {
+      const found = rows.get(filter ?? "") ?? this.countParts(t, filter);
+      rows.set(filter ?? "", found);
+      // A count that failed is made again.
+      found.catch(() => rows.delete(filter ?? ""));
+      return found;
+    };
+    const all = await count();
+    // A table too small for a vector index is not counted.
+    if (all < (this.remote ? BUCKET_VECTOR_INDEX_ROWS : VECTOR_INDEX_ROWS)) return 1;
+    const kept = await count(where);
+    return kept < limit || kept < all * BROAD_FILTER ? 1 : SEARCH_EFFORT;
+  }
+
   async query(q: StoreQuery): Promise<Hit[]> {
     const t = await this.table(this.layout.rowsName, "read");
     checkDeadline();
@@ -1568,7 +1602,8 @@ export class LanceStore implements Store {
         .select([...columns, "_distance"])
         .limit(q.limit);
       if (named(q.filter)) vq = vq.bypassVectorIndex();
-      else vq = vq.searchEffort(SEARCH_EFFORT).maximumNprobes(0);
+      // More groups are read when the nearest ones do not fill the limit.
+      else vq = vq.searchEffort(await this.searchEffort(t, where, q.limit)).maximumNprobes(0);
       if (where) vq = vq.where(where);
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
