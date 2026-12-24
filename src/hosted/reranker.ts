@@ -7,6 +7,7 @@ import { loadPeer } from "./peer.ts";
 import { cloudflareGateway, type Retention, type RouteContext } from "./route.ts";
 import { runCloudflare } from "./routes/cloudflare.ts";
 import { openrouterClient } from "./routes/openrouter.ts";
+import { realSleep, waitMs } from "./routes/retry.ts";
 
 interface HostedRerankerInfo {
   /** A decision model answers one yes-or-no question per passage; a reranking model scores them itself. */
@@ -181,31 +182,35 @@ const gateway: Score = async (call, query, texts) => {
   });
 };
 
+const RETRY_WAIT_MS = 200;
+
+/** Asks a service that is busy or failing once more, unless it wants a longer wait: a search is waiting. */
+const askingTwice =
+  (send: typeof fetch): typeof fetch =>
+  async (input, init) => {
+    const again = input instanceof Request ? input.clone() : input;
+    const res = await send(input, init);
+    if (res.status !== 429 && res.status < 500) return res;
+    const wait = waitMs(res.headers, RETRY_WAIT_MS);
+    if (wait > RETRY_WAIT_MS) return res;
+    await res.body?.cancel();
+    await realSleep(wait);
+    return send(again, init);
+  };
+
 const openrouter: Score = async (call, query, texts) => {
   const client = await openrouterClient(
     call.apiKey,
     call.baseUrl ?? ROUTES.openrouter.baseUrl,
-    call.fetch,
+    askingTwice(call.fetch),
   );
   const provider = {
     only: [call.provider as string],
     allowFallbacks: false,
     ...(call.retention === "zero" && { zdr: true }),
   };
-  // The SDK's own retries go on for an hour, whether or not the search still waits.
-  const options = {
-    retries: {
-      strategy: "backoff" as const,
-      backoff: {
-        initialInterval: 500,
-        maxInterval: call.timeoutMs,
-        exponent: 1.5,
-        maxElapsedTime: call.timeoutMs,
-      },
-      retryConnectionErrors: false,
-    },
-    retryCodes: ["429", "5XX"],
-  };
+  // The SDK's own retries have no limit but time.
+  const options = { retries: { strategy: "none" as const } };
   if (call.kind === "decision") {
     const result = await client.decisions.create(
       { decisionsV1Request: { model: call.model, provider, ...decision(query, texts) } },
@@ -344,6 +349,13 @@ export function hostedReranker(
       }),
   };
   const score = (query: string, texts: string[]) =>
-    withDeadline({ deadlineMs: timeoutMs }, () => ROUTE_SCORES[route](call, query, texts));
+    withDeadline({ deadlineMs: timeoutMs }, () =>
+      // Voyage refuses a whole request for one empty text, which is what a picture has.
+      ROUTE_SCORES[route](
+        call,
+        query,
+        texts.map((text) => text || " "),
+      ),
+    );
   return Object.assign(score, { documents: 20, passages: 4, hosted: { id } });
 }

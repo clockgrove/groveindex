@@ -163,6 +163,58 @@ it("asks Jev on OpenRouter one question per passage", async () => {
   ]);
 });
 
+it("sends a space for a hit without text, which Voyage refuses when empty", async () => {
+  const { sent, fetch } = gateway(() => ({
+    ranking: [
+      { index: 0, relevanceScore: 0.9 },
+      { index: 1, relevanceScore: 0.2 },
+    ],
+  }));
+  const score = hostedReranker("voyage", { env, fetch, retention: "provider-terms" });
+  assert.deepEqual(await score("q", ["a", ""]), [0.9, 0.2]);
+  assert.match(JSON.stringify(sent[0]?.body), /\["a"," "\]/);
+
+  const openrouter = service<{ documents: string[] }>(() => ({
+    model: "mongodb/rerank-3",
+    results: [
+      { document: { text: "a" }, index: 0, relevance_score: 0.9 },
+      { document: { text: " " }, index: 1, relevance_score: 0.2 },
+    ],
+  }));
+  const other = hostedReranker("openrouter/mongodb/rerank-3", {
+    env: { OPENROUTER_API_KEY: "k" },
+    fetch: openrouter.fetch,
+    retention: "provider-terms",
+  });
+  assert.deepEqual(await other("q", ["a", ""]), [0.9, 0.2]);
+  assert.deepEqual(openrouter.sent[0]?.body.documents, ["a", " "]);
+});
+
+for (const [failure, status, headers, requests] of [
+  ["keeps failing", 500, {}, 2],
+  ["asks for a long wait", 429, { "retry-after": "60" }, 1],
+] as const) {
+  it(`gives up on OpenRouter soon when it ${failure}`, async (t) => {
+    let sent = 0;
+    const fetch: typeof globalThis.fetch = async () => {
+      sent++;
+      return Response.json({ error: { code: status, message: "down" } }, { status, headers });
+    };
+    const name = "openrouter/cohere/rerank-5-pro";
+    const index = await openWith(
+      t,
+      hostedReranker(name, { env: { OPENROUTER_API_KEY: "k" }, fetch, timeoutMs: 60_000 }),
+    );
+    await index.put({ id: "a", markdown: "garden plant" });
+    const start = performance.now();
+    const { hits, reranked } = await index.find({ words: "garden" });
+    assert.ok(performance.now() - start < 5000);
+    assert.equal(hits.length, 1);
+    assert.deepEqual(reranked, { by: name, error: "rerank_failed" });
+    assert.equal(sent, requests);
+  });
+}
+
 const cloudflare = {
   env: { CLOUDFLARE_API_TOKEN: "k", CLOUDFLARE_ACCOUNT_ID: "acct", CLOUDFLARE_GATEWAY_ID: "gw" },
   retention: "provider-terms",
