@@ -36,6 +36,7 @@ export async function startConditionalS3(t: TestContext) {
   const uploads = new Map<string, string>();
   let late: { key: string; read: PromiseWithResolvers<void> } | undefined;
   let down = false;
+  let silent = false;
 
   /** Sends a request with a body already read, and answers the status and the reply's text. */
   async function send(req: IncomingMessage, body: Buffer) {
@@ -169,6 +170,7 @@ export async function startConditionalS3(t: TestContext) {
     const key = decodeURIComponent(req.url!.split("?")[0]!.slice(bucket.length + 2));
     requests.push(`${req.method} ${req.url}`);
     if (down) return void res.destroy();
+    if (silent) return;
     const dropped = cuts.find((c) => c.times > 0 && c.method === req.method && key.endsWith(c.key));
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
@@ -248,6 +250,10 @@ export async function startConditionalS3(t: TestContext) {
     /** Drops every connection while it is down, with the request unread. */
     down(now: boolean) {
       down = now;
+    },
+    /** Takes requests while it is silent, and never answers them, not when it is back either. */
+    silent(now: boolean) {
+      silent = now;
     },
     /** Calls back with the path of each object as its PUT arrives. */
     onPut(seen: typeof putting) {

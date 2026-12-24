@@ -294,21 +294,17 @@ const MEDIA_KINDS: readonly string[] = ["image", "audio", "video"];
 
 /**
  * The vectors a column holds before it gets a vector index. A search compares fewer than this one
- * by one, which is as fast and misses nothing.
+ * by one, which is as fast.
  */
 const VECTOR_INDEX_ROWS = 10_000;
 /**
- * How much of a vector index a search reads, from 0 to 1, when no filter or kind applies or they
- * keep most rows: the groups nearest the question, which hold nearly all of the nearest rows.
+ * How many times the limit a search through a vector index takes from it, to compare again by their
+ * whole vectors. The index holds each vector in a few bits, which alone would misplace some and
+ * give no true score. With 3, a search found at least 99.85% of the same first rows as comparing
+ * every vector in each case of docs/bench.md (Vector index), text questions against image vectors
+ * included; 2 lost a few among near copies of one text.
  */
-const SEARCH_EFFORT = 0.9;
-/**
- * The share of the rows that a filter and the kinds searched keep from which they count as keeping
- * most. With fewer a search reads every group, as the nearest rows left may lie in any of them.
- */
-const BROAD_FILTER = 0.5;
-/** The filters whose counts are kept between two writes. */
-const COUNTED_FILTERS = 1024;
+const REFINE_FACTOR = 3;
 
 /** The columns of a `RowName`. */
 const NAME_COLUMNS = ["key", "tree", "id", "path", "view", "viewKind"] as const;
@@ -367,8 +363,8 @@ async function pastNoVectors(t: Lance.Table, upkeep: () => Promise<unknown>): Pr
     await upkeep();
   } catch (error) {
     if (!foundNoVectors(error)) throw error;
-    for (const { columns, indexType } of await t.listIndices())
-      if (indexType === "IvfFlat") await touchVector(t, columns[0]!);
+    for (const { columns } of await t.listIndices())
+      if (columns[0]!.startsWith(VECTOR_COLUMN_PREFIX)) await touchVector(t, columns[0]!);
     await upkeep();
   }
 }
@@ -1272,7 +1268,7 @@ export class LanceStore implements Store {
   }
 
   private vectorIndex(): Lance.Index {
-    return this.m.lancedb.Index.ivfFlat({ distanceType: "cosine" });
+    return this.m.lancedb.Index.ivfRq({ distanceType: "cosine" });
   }
 
   /** The vector columns of the rows that are due an index: a first one, or one built again. */
@@ -1573,33 +1569,6 @@ export class LanceStore implements Store {
     if (page.length) yield page;
   }
 
-  /** What filters keep in the rows table as it is now, so one that is used again is counted once. */
-  private counted?: { version: number; rows: Map<string, Promise<number>> };
-
-  /**
-   * How much of a vector index a search reads: all of it under a filter, or kinds, that keep few of
-   * the rows or fewer than the search asks for, which compares every vector they keep.
-   */
-  private async searchEffort(t: Lance.Table, where: string, limit: number): Promise<number> {
-    if (!where) return SEARCH_EFFORT;
-    const version = await t.version();
-    if (this.counted?.version !== version || this.counted.rows.size >= COUNTED_FILTERS)
-      this.counted = { version, rows: new Map() };
-    const { rows } = this.counted;
-    const count = (filter?: string) => {
-      const found = rows.get(filter ?? "") ?? this.countParts(t, filter);
-      rows.set(filter ?? "", found);
-      // A count that failed is made again.
-      found.catch(() => rows.delete(filter ?? ""));
-      return found;
-    };
-    const all = await count();
-    // A table too small for a vector index is not counted.
-    if (all < VECTOR_INDEX_ROWS) return 1;
-    const kept = await count(where);
-    return kept < limit || kept < all * BROAD_FILTER ? 1 : SEARCH_EFFORT;
-  }
-
   async query(q: StoreQuery): Promise<Hit[]> {
     const t = await this.table(this.layout.rowsName, "read");
     checkDeadline();
@@ -1626,8 +1595,8 @@ export class LanceStore implements Store {
         .select([...columns, "_distance"])
         .limit(q.limit);
       if (named(q.filter)) vq = vq.bypassVectorIndex();
-      // More groups are read when the nearest ones do not fill the limit.
-      else vq = vq.searchEffort(await this.searchEffort(t, where, q.limit)).maximumNprobes(0);
+      // Every group of the index, so a filter whose matches lie together loses none of them.
+      else vq = vq.searchEffort(1).refineFactor(REFINE_FACTOR);
       if (where) vq = vq.where(where);
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));

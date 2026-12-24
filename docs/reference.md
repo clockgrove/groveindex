@@ -154,8 +154,8 @@ interface LocalIndexOptions {
   /** Converter ids the collection's settings name, the only way besides the call a hosted converter runs. */
   convertWith?: string[];
   fields: Fields;
-  /** Where the rows live: a StoreSpec for openStore (default { dir }), or an open Store. */
-  store?: StoreSpec | Store;
+  /** Where the rows live; `{ dir }` when absent. */
+  store?: StoreSpec;
   /** When given, find refreshes the collection from it first, never waiting for another writer. */
   source?: Source;
   /**
@@ -2898,72 +2898,6 @@ interface FfmpegLookup {
 
 ## Stores and collections
 
-### MemoryStore
-
-```ts
-/** An exact in-memory store: flat cosine search, term-count full text. For tests and tiny collections. */
-class MemoryStore implements Store {
-  readonly pendingHashes: NonNullable<Store["pendingHashes"]>;
-  ready(): Promise<boolean>;
-  format(): Promise<undefined>;
-  embedders(): Promise<EmbedderRecord[]>;
-  recordEmbedders(records: EmbedderRecord[]): Promise<void>;
-  upsert(rows: Row[]): Promise<void>;
-  remove(keys: string[]): Promise<void>;
-  removePaths(tree: string, paths: string[]): Promise<void>;
-  replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void>;
-  scan(filter: FilterTerm[]): AsyncIterable<Hit[]>;
-  query(q: StoreQuery): Promise<Hit[]>;
-  clearBuiltFrom(tree: string): Promise<void>;
-  recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;
-  collections(): Promise<CollectionRecord[]>;
-  builtFrom(tree: string): Promise<BuiltFrom | undefined>;
-  sources(tree: string): Promise<SourceRow[]>;
-  sourcesByPaths(tree: string, paths: string[]): Promise<SourceRow[]>;
-  sourcePaths(tree: string, origin: string): AsyncIterable<string[]>;
-  putSources(rows: SourceRow[]): Promise<void>;
-  removeSources(tree: string, paths: string[]): Promise<void>;
-  cachedVectors(
-    embedder: string,
-    keys: {
-      sha256: string;
-      view: string;
-    }[],
-  ): Promise<CachedVector[]>;
-  cacheVectors(embedder: string, vectors: CachedVector[]): Promise<void>;
-  jobs(
-    embedder: string,
-    keys: {
-      sha256: string;
-      view: string;
-    }[],
-  ): Promise<JobRecord[]>;
-  recordJobs(embedder: string, jobs: JobRecord[]): Promise<void>;
-  removeJobs(
-    embedder: string,
-    keys: {
-      sha256: string;
-      view: string;
-    }[],
-  ): Promise<void>;
-  reset(o: { keepVectors: boolean }): Promise<void>;
-  resetOrigin(
-    tree: string,
-    origin: string,
-    o: {
-      keepVectors: boolean;
-    },
-  ): Promise<void>;
-  resetTree(
-    tree: string,
-    o: {
-      keepVectors: boolean;
-    },
-  ): Promise<void>;
-  optimize(): Promise<void>;
-}
-```
-
 ### blobKey
 
 ```ts
@@ -2980,20 +2914,14 @@ function checkFields(fields: Fields): Fields;
 ### listCollections
 
 ```ts
-/** Every collection of the store, sorted by name. A URL the store cannot open fails as `openStore` does. */
-function listCollections(store: StoreSpec | Store, o?: ReadOptions & {}): Promise<CollectionInfo[]>;
+/** Every collection of the store, sorted by name. */
+function listCollections(store: StoreSpec, o?: ReadOptions): Promise<CollectionInfo[]>;
 ```
 
 ### openBlobSource
 
 ```ts
 function openBlobSource(settings: BlobSourceSettings): Promise<BlobSource>;
-```
-
-### openStore
-
-```ts
-function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store>;
 ```
 
 ### BlobLimits
@@ -3066,17 +2994,6 @@ interface BuiltFrom {
 }
 ```
 
-### CachedVector
-
-```ts
-/** A cached vector, keyed by content: `view` is `""` for an image (keyed by its own bytes), `#audio` for audio and `#text` for a text. */
-interface CachedVector {
-  sha256: string;
-  view: string;
-  vec: Float32Array;
-}
-```
-
 ### CollectionInfo
 
 ```ts
@@ -3085,21 +3002,6 @@ interface CollectionInfo {
   /** The store's recorded embedders, shared by every collection in it; empty before the first write. */
   spaces: EmbedderRecord[];
   /** Documents the store's sources ledger records for the collection. */
-  documents: number;
-  builtFrom: BuiltFrom | null;
-}
-```
-
-### CollectionRecord
-
-```ts
-/** One collection (tree) a store holds, as its own ledgers record it. */
-interface CollectionRecord {
-  name: string;
-  /**
-   * documents the store's sources ledger records for it, in one table layout: the store's own
-   * when it was opened with one, else the layout whose ledgers were written last
-   */
   documents: number;
   builtFrom: BuiltFrom | null;
 }
@@ -3127,16 +3029,6 @@ interface EmbedderRecord {
   /** The retention terms a hosted space's vectors were made under; absent for a local space. */
   retention?: Retention;
   localEndpoint?: LocalEndpoint;
-}
-```
-
-### EraseOptions
-
-```ts
-interface EraseOptions {
-  removed?: boolean;
-  now?: boolean;
-  built?: boolean;
 }
 ```
 
@@ -3189,15 +3081,6 @@ type FilterTerm = {
 );
 ```
 
-### Hit
-
-```ts
-interface Hit {
-  row: StoredRow;
-  score: number;
-}
-```
-
 ### IndexFormat
 
 ```ts
@@ -3206,33 +3089,6 @@ interface IndexFormat {
   groveIndexVersion: string;
   lanceVersion: string;
 }
-```
-
-### JobRecord
-
-```ts
-/** An embedding job a vendor runs for one content hash and vector tag, recorded when it is submitted. */
-interface JobRecord {
-  sha256: string;
-  /** The vector-cache tag of the input: `""` for an image, `#audio`, `#video`. */
-  view: string;
-  /** The vendor's job id. */
-  job: string;
-  /** Set once the job is ready: each returned segment's span in seconds, in order; segment i's vector is cached under view `${view}#s${i}`. A span is absent where the vendor gives none. */
-  segments?: {
-    startS?: number;
-    endS?: number;
-  }[];
-}
-```
-
-### LoadHashes
-
-```ts
-type LoadHashes = {
-  sha256: string;
-  suffix: string;
-};
 ```
 
 ### ObjectStoreSettings
@@ -3245,22 +3101,6 @@ interface ObjectStoreSettings {
     region?: string;
   };
   credentialsEnv?: CredentialsEnv;
-}
-```
-
-### OpenStoreOptions
-
-```ts
-interface OpenStoreOptions {
-  /** The first vector space (image and text). */
-  embedder: Embedder;
-  /** Further vector spaces, after `embedder`. */
-  spaces?: Embedder[];
-  fields: Fields;
-  /** How long a write waits for another program's on the same folder; 60,000 ms when absent. */
-  lockTimeoutMs?: number;
-  /** The index only reads: a folder's copy in a bucket is not published. */
-  readOnly?: boolean;
 }
 ```
 
@@ -3305,44 +3145,6 @@ interface RemovalStatus {
 }
 ```
 
-### Row
-
-```ts
-/** One row per view of a document, with one vector per space (an embedder's id) that embeds it. */
-interface Row {
-  /** Unique key within a table. */
-  key: string;
-  tree: string;
-  id: string;
-  uri: string;
-  path: string;
-  sha256: string;
-  view: string;
-  /** The view's kind; named apart from `kind` so a declared field of that name never meets it. */
-  viewKind: ViewKind;
-  /** Where in the document the view lies. */
-  anchor?: Anchor;
-  /** Original text returned with a hit. */
-  text?: string;
-  /** Contextual passage for full-text search, falling back to text. */
-  searchText?: string;
-  /** The values of the collection's declared fields. */
-  fields: Record<string, FieldValue>;
-  sidecar?: SidecarFields;
-  provenance?: Provenance;
-  metadata?: Record<string, unknown>;
-  /** The row's vectors by space; a row has none in a space that does not embed its view. */
-  vectors: Record<string, Float32Array>;
-}
-```
-
-### RowName
-
-```ts
-/** What names a row, without what it holds. */
-type RowName = Pick<Row, "key" | "tree" | "id" | "path" | "view" | "viewKind">;
-```
-
 ### Scalar
 
 ```ts
@@ -3375,177 +3177,6 @@ interface SourceRow {
 }
 ```
 
-### Store
-
-```ts
-interface Store {
-  /** The bytes of the index files searches rank with, when they were last loaded. */
-  readonly indexBytes?: {
-    text: number;
-    vectors: number;
-  };
-  /** Open existing tables without creating any. */
-  warm?(signal?: AbortSignal): Promise<void>;
-  /** Probe the store root on each call. */
-  ready?(): Promise<boolean>;
-  /** Group related mutations on this store. Pass true after recovery if staged decisions must be rechecked. Staged writes may be invisible until the batch resolves. */
-  batch?(work: (recovered?: boolean) => Promise<void>): Promise<void>;
-  /**
-   * Runs a write that is not queued, such as a refresh from a source, under one number taken
-   * before the source is read, so that what a newer save stored meanwhile stays. `work` can run
-   * again from its start.
-   */
-  numbered?<T>(work: () => Promise<T>): Promise<T>;
-  /** Called by a numbered write once it has found something to write, before it reads more. */
-  writes?(): void;
-  /** Between two batches of a long write: lets another program that waits to write go first. */
-  breathe?(): Promise<void>;
-  /** A persistent root's format and last writer. Return undefined only before the first
-   * write or for nonpersistent stores. Local status and served operations reject adapters without this method. */
-  format(): Promise<IndexFormat | undefined>;
-  /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
-  readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
-  /** Every collection (tree) the store holds, sorted by name; never writes. */
-  collections(): Promise<CollectionRecord[]>;
-  /** The embedders that made this store's vectors, in the order recorded; empty before the first write. */
-  embedders(): Promise<EmbedderRecord[]>;
-  /** Replaces the recorded embedders. */
-  recordEmbedders(records: EmbedderRecord[]): Promise<void>;
-  upsert(rows: Row[]): Promise<void>;
-  remove(keys: string[]): Promise<void>;
-  /** Removes every row of these paths in one tree. */
-  removePaths(tree: string, paths: string[]): Promise<void>;
-  /** Puts these rows in the place of every row of these paths, in one commit: a read finds the old ones or the new. */
-  replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void>;
-  /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
-  query(q: StoreQuery): Promise<Hit[]>;
-  /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
-  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors" | "searchText">): AsyncIterable<Hit[]>;
-  /** Visit the names of matching rows once, in storage order, reading nothing else of them. */
-  names?(filter: FilterTerm[]): AsyncIterable<RowName[]>;
-  /** When supported, look up sidecars without reading vectors or text. */
-  sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
-  /** Invalidate the old head before publishing changed rows and source versions. */
-  clearBuiltFrom?(tree: string): Promise<void>;
-  recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;
-  builtFrom(tree: string): Promise<BuiltFrom | undefined>;
-  sources(tree: string): Promise<SourceRow[]>;
-  /**
-   * Whether any document of the tree came from an origin other than this one; with `heardBy`, any
-   * recording among them whose words came from something else. A search asks it, so its cost must
-   * not grow with the tree. Without it, `sources` is read.
-   */
-  hasOthers?(tree: string, origin: string, heardBy?: string): Promise<boolean>;
-  /** The ledger records for just these paths, across origins. */
-  sourcesByPaths?(tree: string, paths: string[]): Promise<SourceRow[]>;
-  /** Pages of paths held by one origin, for reconciling a complete listing. */
-  sourcePaths?(tree: string, origin: string): AsyncIterable<string[]>;
-  putSources(rows: SourceRow[]): Promise<void>;
-  removeSources(tree: string, paths: string[]): Promise<void>;
-  /**
-   * Drops every row, source, built-from and the embedder record, and the vector cache and job
-   * ledger unless `keepVectors`, for building `tree` again. The caller holds the write lock.
-   */
-  reset(o: { keepVectors: boolean; tree?: string }): Promise<void>;
-  /**
-   * Drops one tree's rows, sources and built-from, and the vector cache and job ledger unless `keepVectors`;
-   * other trees and the embedder record stay. The caller holds the write lock.
-   */
-  resetTree(
-    tree: string,
-    o: {
-      keepVectors: boolean;
-    },
-  ): Promise<void>;
-  /** Drops what is damaged beyond reading, before a rebuild. The caller holds the write lock. */
-  dropDamaged?(): Promise<void>;
-  /** As resetTree, preserving paths held by other origins. */
-  resetOrigin?(
-    tree: string,
-    origin: string,
-    o: {
-      keepVectors: boolean;
-    },
-  ): Promise<void>;
-  /** Cached vectors of one embedder (`<id>@<revision>`), by `sha256` and `view`. */
-  cachedVectors(
-    embedder: string,
-    keys: {
-      sha256: string;
-      view: string;
-    }[],
-  ): Promise<CachedVector[]>;
-  cacheVectors(embedder: string, vectors: CachedVector[]): Promise<void>;
-  /** Recorded jobs of one embedder (`<id>@<revision>`), by `sha256` and `view`. */
-  jobs(
-    embedder: string,
-    keys: {
-      sha256: string;
-      view: string;
-    }[],
-  ): Promise<JobRecord[]>;
-  /** Records jobs, replacing any with the same `sha256` and `view`. The caller holds the write lock. */
-  recordJobs(embedder: string, jobs: JobRecord[]): Promise<void>;
-  /** Forgets these jobs. The caller holds the write lock. */
-  removeJobs(
-    embedder: string,
-    keys: {
-      sha256: string;
-      view: string;
-    }[],
-  ): Promise<void>;
-  /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
-  optimize(): Promise<void>;
-  /** Where the upkeep runs beside the writes: starts it when some is due, and waits for nothing. */
-  tendWhenDue?(): Promise<void>;
-  /**
-   * Rewrites the files that still hold what was deleted, and deletes the replaced ones once no read
-   * can be using them: after a delay, or at once with `now`. `removed` says the write just made
-   * removed documents, so their files are rewritten without waiting. `built` says it completed the
-   * collection, which counts as `now` when that ends a rebuild. `sweep`
-   * drops the queue's own files and says whether all of them went. The caller holds the
-   * write lock.
-   */
-  erase?(o: EraseOptions): Promise<RemovalStatus>;
-  /** Whether every copy of deleted documents is gone. */
-  removal?(): Promise<RemovalStatus>;
-  /** Whether `erase` has something to do now. */
-  eraseDue?(): Promise<boolean>;
-}
-```
-
-### StoreQuery
-
-```ts
-interface StoreQuery {
-  /** Rank by cosine similarity of this vector against the rows' vectors in `space`; rows with none there are skipped. */
-  vector?: {
-    space: string;
-    value: Float32Array;
-  };
-  /** Keep only rows of these kinds (any query); absent keeps every kind. */
-  kinds?: ViewKind[];
-  /** Rank by full-text match against `text`. */
-  text?: string;
-  filter?: FilterTerm[];
-  /**
-   * Read what writing the rows again takes: their vectors and `searchText`. Without it, a row may
-   * come back with neither.
-   */
-  vectors?: boolean;
-  /** Read `searchText` without the vectors. */
-  searchText?: boolean;
-  /**
-   * Rank without reading what the rows hold: a store may then return only what names each row
-   * (`RowName`). A ranking reads many more rows than a search answers with.
-   */
-  names?: boolean;
-  /** The declared fields that `names` returns too. */
-  fields?: string[];
-  limit: number;
-}
-```
-
 ### StoreSpec
 
 ```ts
@@ -3567,13 +3198,6 @@ type StoreSpec =
         savedInCopy?: boolean;
       };
     };
-```
-
-### StoredRow
-
-```ts
-/** A row as read: its vectors are there only when the read asked for them. */
-type StoredRow = Omit<Row, "vectors"> & Partial<Pick<Row, "vectors">>;
 ```
 
 ## Web pages

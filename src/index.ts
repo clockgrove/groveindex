@@ -76,7 +76,6 @@ export {
 export { type LocalTextOptions, localTextEmbedder } from "./local-endpoint.ts";
 export type { LocalIndexOptions } from "./local.ts";
 export { type FfmpegLookup, resolveFfmpeg } from "./media.ts";
-export { MemoryStore } from "./memory-store.ts";
 export {
   CLAP_MANIFEST,
   MODEL_MANIFEST,
@@ -91,13 +90,7 @@ export {
   type OpenIndexOptions,
   openIndex,
 } from "./open-index.ts";
-export {
-  type CredentialsEnv,
-  type ObjectStoreSettings,
-  type OpenStoreOptions,
-  type StoreSpec,
-  openStore,
-} from "./open-store.ts";
+export type { CredentialsEnv, ObjectStoreSettings, StoreSpec } from "./open-store.ts";
 export type { Measure, PassageModel } from "./passages.ts";
 export { fromBase64, inputsOf, toBase64, waitForJob } from "./portable.ts";
 export { type CommonsOptions, commonsProvider } from "./public/commons.ts";
@@ -170,27 +163,16 @@ export {
 } from "./speech.ts";
 export {
   type BuiltFrom,
-  type CachedVector,
-  type CollectionRecord,
   type EmbedderRecord,
-  type EraseOptions,
   type FieldType,
   type FieldValue,
   type Fields,
   type FilterOp,
   type FilterTerm,
-  type Hit,
-  type JobRecord,
-  type LoadHashes,
   type Provenance,
-  type Row,
-  type RowName,
   type Scalar,
   type SidecarFields,
   type SourceRow,
-  type Store,
-  type StoreQuery,
-  type StoredRow,
   checkFields,
 } from "./store.ts";
 export {
