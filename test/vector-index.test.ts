@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { type TestContext, test } from "node:test";
 import { connect, Index, VectorQuery } from "@lancedb/lancedb";
 import { documentsTableName, LanceStore } from "../src/lance-store.ts";
-import type { FilterTerm, Row, StoreQuery } from "../src/store.ts";
+import type { FilterTerm, Hit, Row, StoreQuery } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const SPACE = "words";
+/** As many numbers as a small text model gives: an index that keeps a few bits of each needs them. */
+const DIMENSION = 384;
 const embedders = [
-  { id: SPACE, revision: "1", dimension: 16 },
+  { id: SPACE, revision: "1", dimension: DIMENSION },
   { id: "unused", revision: "1", dimension: 4 },
 ];
 const fields = {
@@ -24,7 +27,7 @@ function vector(n: number): Float32Array {
   const near = (seed: number, i: number) => Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453;
   const part = (x: number) => x - Math.floor(x) - 0.5;
   return Float32Array.from(
-    { length: 16 },
+    { length: DIMENSION },
     (_, i) => part(near((n % 50) + 1, i)) + 0.3 * part(near(n + 1000, i)),
   );
 }
@@ -85,7 +88,7 @@ async function setUp(t: TestContext) {
     const { columns } = (await table.listIndices()).find((i) =>
       i.columns.some((c) => c.startsWith(`vec_${space}`)),
     )!;
-    const config = Index.ivfFlat({ distanceType: "cosine" });
+    const config = Index.ivfRq({ distanceType: "cosine" });
     await table.createIndex(columns[0]!, { config, replace: true });
     table.close();
     db.close();
@@ -97,18 +100,60 @@ async function setUp(t: TestContext) {
   return { store, covered, parts, rebuild, nearest };
 }
 
-/** The numbers of the rows nearest one of them, comparing every one. */
-function expected(n: number, limit: number, among: number[]): string[] {
-  const asked = vector(n);
-  const cosine = (v: Float32Array) => {
-    const dot = v.reduce((sum, x, i) => sum + x * (asked[i] as number), 0);
-    return dot / Math.hypot(...v) / Math.hypot(...asked);
-  };
+const cosine = (a: Float32Array, b: Float32Array) => {
+  const dot = a.reduce((sum, x, i) => sum + x * (b[i] as number), 0);
+  return dot / Math.hypot(...a) / Math.hypot(...b);
+};
+
+/** The keys of the rows nearest a vector, comparing every one of `among`. */
+function exactly(asked: Float32Array, limit: number, among: number[], of = vector): string[] {
   return among
-    .map((k) => ({ k, score: cosine(vector(k)) }))
+    .map((k) => ({ k, score: cosine(of(k), asked) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .map(({ k }) => `k${k}`);
+}
+
+const expected = (n: number, limit: number, among: number[]) => exactly(vector(n), limit, among);
+
+/** How much lower than the true last row of an answer a returned row may score, in cosine. */
+const NEAR_TIE = 0.001;
+/** The same for rows made up to lie closer together than those of a real model do. */
+const MADE_UP_NEAR_TIE = 0.005;
+
+/**
+ * What a search through the vector index promises. It compares scores, and not keys with those of
+ * the true first rows: the index keeps a few bits of each vector, and of rows that are almost
+ * equally near it may return one in place of another. So every row is one of `among`, none comes
+ * twice, as many come as are asked for or match, each carries its true score, and none scores
+ * lower than the true last one by more than `margin`.
+ */
+function assertNearest(
+  hits: Hit[],
+  asked: Float32Array,
+  limit: number,
+  among: number[],
+  of = vector,
+  margin = MADE_UP_NEAR_TIE,
+): void {
+  const matching = new Set(among.map((k) => `k${k}`));
+  const keys = hits.map(({ row }) => row.key);
+  assert.deepEqual(
+    keys.filter((key) => !matching.has(key)),
+    [],
+    "every row matches",
+  );
+  assert.equal(new Set(keys).size, keys.length, "no row twice");
+  assert.equal(keys.length, Math.min(limit, among.length), "as many as asked for, or as match");
+  const scores = among.map((k) => cosine(of(k), asked)).sort((a, b) => b - a);
+  for (const { row, score } of hits) {
+    const own = cosine(of(Number(row.key.slice(1))), asked);
+    assert.ok(Math.abs(score - own) < 1e-5, `the score of ${row.key}`);
+    assert.ok(
+      own >= (scores[keys.length - 1] as number) - margin,
+      `${row.key} is among the nearest`,
+    );
+  }
 }
 
 test("documents without a vector are added beside a vector index", {
@@ -140,39 +185,85 @@ test("documents without a vector are added beside a vector index", {
   assert.equal((await store.query({ text: "20503", limit: 5 }))[0]?.row.key, "k20503");
 });
 
-test("a search reads the nearest groups of a vector index, and all of it when a filter or a kind keeps few rows", {
+test("a search through a vector index gives the nearest rows their true scores, whatever a filter or a kind keeps", {
   timeout: 120_000,
 }, async (t) => {
   const { store, covered } = await setUp(t);
   // One row in 200 is of another kind.
-  const some = rows(0, 12_000).map((r, n) => (n % 200 ? r : { ...r, viewKind: "audio" as const }));
+  const kind = (n: number) => (n % 200 ? "text" : "audio");
+  const all = Array.from({ length: 12_000 }, (_, n) => n);
   await store.batch(async () => {
-    await store.upsert(some);
+    await store.upsert(rows(0, all.length).map((r, n) => ({ ...r, viewKind: kind(n) }) as Row));
     await store.optimize();
   });
-  assert.equal(await covered(SPACE), 12_000);
-  const effort = t.mock.method(VectorQuery.prototype, "searchEffort");
-  const read = async (query: Pick<StoreQuery, "filter" | "kinds">, limit = 10) => {
-    effort.mock.resetCalls();
+  assert.equal(await covered(SPACE), all.length);
+  const refine = t.mock.method(VectorQuery.prototype, "refineFactor");
+  const asked = vector(42);
+  for (const [query, limit, matches] of [
+    [{}, 10, () => true],
+    [{ kinds: ["text"] }, 10, (n: number) => kind(n) === "text"],
+    [{ filter: [{ field: "near", op: "=", value: "42" }] }, 10, (n: number) => n % 50 === 42],
+    // Fewer rows of the kind than asked for: each has its score.
+    [{ kinds: ["audio"] }, 100, (n: number) => kind(n) === "audio"],
+  ] as [Pick<StoreQuery, "filter" | "kinds">, number, (n: number) => boolean][]) {
+    const hits = await store.query({ vector: { space: SPACE, value: asked }, limit, ...query });
+    assertNearest(hits, asked, limit, all.filter(matches));
+  }
+  // Without the second look at whole vectors, a score is only the index's estimate.
+  refine.mock.mockImplementation(function (this: VectorQuery) {
+    return this;
+  });
+  const estimated = await store.query({ vector: { space: SPACE, value: asked }, limit: 10 });
+  assert.throws(() => assertNearest(estimated, asked, 10, all), /the score of/);
+});
+
+/** The vectors of 10,240 captions of photos: the first 600 are about one thing, so they lie together. */
+async function captions(): Promise<{
+  of: (n: number) => Float32Array;
+  count: number;
+  topic: number;
+}> {
+  const bytes = await readFile(new URL("./fixtures/vectors/captions-384.i8", import.meta.url));
+  const numbers = new Int8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const of = (n: number) => Float32Array.from(numbers.subarray(n * DIMENSION, (n + 1) * DIMENSION));
+  return { of, count: numbers.length / DIMENSION, topic: 600 };
+}
+
+test("a filter whose matches lie together finds the first ten of them among real vectors", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered } = await setUp(t);
+  const { of, count, topic } = await captions();
+  const all = Array.from({ length: count }, (_, n) => n);
+  await store.batch(async () => {
+    await store.upsert(
+      all.map((n) => ({
+        ...row(n),
+        vectors: { [SPACE]: of(n) },
+        fields: { ...row(n).fields, near: n < topic ? "topic" : "other" },
+      })),
+    );
+    await store.optimize();
+  });
+  assert.equal(await covered(SPACE), count);
+  const among = all.slice(0, topic);
+  let [found, wanted] = [0, 0];
+  for (let k = 0; k < 40; k++) {
+    // Questions from all over, half of them from the topic.
+    const asked = of(k % 2 ? k * 7 : topic + k * 211);
     const hits = await store.query({
-      vector: { space: SPACE, value: vector(42) },
-      limit,
-      ...query,
+      vector: { space: SPACE, value: asked },
+      limit: 10,
+      filter: [{ field: "near", op: "=", value: "topic" }],
     });
-    assert.ok(hits.every(({ score }) => Number.isFinite(score)));
-    return [effort.mock.calls[0]?.arguments[0] as number, hits.length];
-  };
-  const [part] = await read({});
-  assert.ok(part !== undefined && part > 0 && part < 1, "no filter");
-  assert.deepEqual(await read({ kinds: ["text"] }), [part, 10]);
-  // Half of the rows, and one hundredth fewer.
-  const groups = (n: number): FilterTerm[] => [
-    { field: "group", op: "in", value: Array.from({ length: n }, (_, i) => String(i)) },
-  ];
-  assert.deepEqual(await read({ filter: groups(50) }), [part, 10]);
-  assert.deepEqual(await read({ filter: groups(49) }), [1, 10]);
-  // Fewer rows of the kind than asked for: each has its score.
-  assert.deepEqual(await read({ kinds: ["audio"] }, 100), [1, 60]);
+    assertNearest(hits, asked, 10, among, of, NEAR_TIE);
+    const keys = new Set(hits.map(({ row }) => row.key));
+    const exact = exactly(asked, 10, among, of);
+    wanted += exact.length;
+    found += exact.filter((key) => keys.has(key)).length;
+  }
+  // The same keys as comparing every vector, which vectors that are not made up allow.
+  assert.ok(found >= 0.995 * wanted, `${found} of ${wanted}`);
 });
 
 test("a filter that few rows match finds the nearest of them past a vector index", {
@@ -219,27 +310,25 @@ test("a filter whose matches lie together finds the nearest of them from anywher
     await store.optimize();
   });
   assert.equal(await covered(SPACE), all.length);
-  const missed: Record<string, number> = {};
   for (let k = 0; k < 40; k++) {
     const near = (k * 7 + 3) % 50;
     // A key that is limited to a collection searches with the second of these.
-    for (const [what, limit, term, matches] of [
-      ["near", 10, { field: "near", op: "=", value: String(near) }, (n: number) => n % 50 === near],
-      ["collection", 10, { field: "tree", op: "=", value: "small" }, (n: number) => n % 50 === 3],
+    for (const [limit, term, matches] of [
+      [10, { field: "near", op: "=", value: String(near) }, (n: number) => n % 50 === near],
+      [10, { field: "tree", op: "=", value: "small" }, (n: number) => n % 50 === 3],
       // Fewer matches than asked for: each still needs its score.
-      ["few", 100, { field: "two", op: "=", value: String(k) }, (n: number) => n % 10007 === k],
+      [100, { field: "two", op: "=", value: String(k) }, (n: number) => n % 10007 === k],
     ] as const) {
+      const asked = vector(k * 451);
       const hits = await store.query({
-        vector: { space: SPACE, value: vector(k * 451) },
+        vector: { space: SPACE, value: asked },
         limit,
         filter: [term],
       });
-      const exact = expected(k * 451, limit, all.filter(matches));
-      const keys = new Set(hits.filter((h) => Number.isFinite(h.score)).map((h) => h.row.key));
-      missed[what] = (missed[what] ?? 0) + exact.filter((key) => !keys.has(key)).length;
+      // These rows are made up to be almost equally near, so which of them come is not fixed.
+      assertNearest(hits, asked, limit, all.filter(matches));
     }
   }
-  assert.deepEqual(missed, { near: 0, collection: 0, few: 0 });
 });
 
 test("a large collection gets a vector index, and searches miss no new or filtered row", {
@@ -257,11 +346,15 @@ test("a large collection gets a vector index, and searches miss no new or filter
   assert.equal(await covered(SPACE), 11_000);
   assert.equal(await covered("unused"), undefined, "a space with no vectors has none");
   const all = Array.from({ length: 11_000 }, (_, i) => i);
-  for (const n of [7, 4_321, 10_999])
-    assert.deepEqual(
-      (await nearest(n, 10)).map(({ key }) => key),
-      expected(n, 10, all),
+  for (const n of [7, 4_321, 10_999]) {
+    const value = vector(n);
+    assertNearest(
+      await store.query({ vector: { space: SPACE, value }, limit: 10 }),
+      value,
+      10,
+      all,
     );
+  }
 
   const inGroup = await nearest(42, 100, [{ field: "group", op: "=", value: "77" }]);
   assert.equal(inGroup.length, 100, "a narrow filter still fills the limit");
