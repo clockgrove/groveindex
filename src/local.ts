@@ -123,7 +123,7 @@ import type { IngestJobs, JobHost, JobOptions } from "./ingest-jobs.ts";
 import type { IngestItem, QueuedFields } from "./ingest-ledger.ts";
 import type { CopySettings } from "./folder-copy.ts";
 import { LanceStore } from "./lance-store.ts";
-import type { FolderSaves } from "./step.ts";
+import type { Chosen, FolderSaves } from "./step.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
 import { embedding, staged } from "./telemetry.ts";
@@ -1904,38 +1904,58 @@ export class LocalIndex implements Index {
     fields?: Record<string, FieldValue>,
   ): Promise<{ changed: number; queued: number; job?: string }> {
     if (this.folderStore) {
-      // Queued in the ledger, after every waiting write of the same documents. They are chosen
-      // from what the index holds and what the waiting writes will make of it.
+      // A document is chosen as the index holds it, as its waiting save will make it, or both.
+      // The indexed one is changed in this call's step. A waiting save is made with the patch,
+      // and not at all once a removal has chosen it.
       const saves = await this.saves();
       const remove = !fields;
+      const byFilter = isFilter(selector) && !isAll(selector);
       for (;;) {
         const { at, documents } = await saves.pending();
-        const ids = new Set<string>();
+        const chosen: Chosen[] = [];
         let queued = 0;
-        for (const { path } of await this.selectDocuments(selector, remove))
-          if (!documents.has(path)) ids.add(path);
+        const indexed = new Set(
+          (await this.selectDocuments(selector, remove)).map(({ path }) => path),
+        );
+        for (const id of indexed) {
+          const pending = documents.get(id);
+          if (!pending?.put && !pending?.patch)
+            chosen.push({ id, ...(pending?.gone && { counted: true }) });
+        }
         const named = isFilter(selector) ? undefined : new Set([selector as string[]].flat());
         for (const [id, pending] of documents) {
           if (pending.gone || (named && !isAll(selector) && !named.has(id))) continue;
-          const held = pending.put ? undefined : await this.readGet({ id });
-          if (!pending.put && !held) continue;
-          const now = { ...held?.fields, ...pending.put, ...pending.patch };
-          if (isFilter(selector) && !isAll(selector)) {
-            if (!meets(now as Record<string, FieldValue>, selector.filter, this.o.fields)) continue;
+          if (pending.put) {
+            const { put, seq: over, origin } = pending;
+            // A removal that is not of all leaves what another origin keeps.
+            const waiting =
+              !(remove && !isAll(selector) && origin !== PUSH_ORIGIN) &&
+              (!byFilter || meets(put, selector.filter, this.o.fields));
+            const held = indexed.has(id);
+            if (!waiting && !held) continue;
+            if (waiting) queued++;
+            if (remove) chosen.push(waiting ? { id } : { id, over, part: "held" });
+            else
+              chosen.push({
+                id,
+                over,
+                ...(!(waiting && held) && { part: held ? "held" : "waiting" }),
+              });
+            continue;
           }
-          // A removal by filter leaves what another origin keeps.
-          if (remove && !isAll(selector)) {
-            if (pending.put && pending.origin !== PUSH_ORIGIN) continue;
-            if (held && !(await this.selectDocuments([id], true)).length) continue;
-          }
-          ids.add(id);
-          if (pending.put) queued++;
+          const held = await this.readGet({ id });
+          if (!held) continue;
+          const now = { ...held.fields, ...pending.patch } as Record<string, FieldValue>;
+          if (byFilter && !meets(now, selector.filter, this.o.fields)) continue;
+          if (remove && !isAll(selector) && !(await this.selectDocuments([id], true)).length)
+            continue;
+          chosen.push({ id });
         }
-        if (!ids.size) {
+        if (!chosen.length) {
           await this.engine.assertNotElsewhere();
           return { changed: 0, queued: 0 };
         }
-        const made = await saves.change([...ids], at, fields, remove && isAll(selector));
+        const made = await saves.change(chosen, at, fields, remove && isAll(selector));
         if (made) return { ...made, queued };
       }
     }
