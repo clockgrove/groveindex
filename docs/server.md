@@ -71,7 +71,7 @@ console.log(server.url); // http://127.0.0.1:7700
 | `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                         |
 | `mcpForIndex`           | none                       | Builds a handler from one queued index and its private state directory.                                      |
 
-The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
+The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP writes as HTTP requests do. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
 A server without a key fails to start with `invalid_input`. There are no accounts or built-in TLS. Put the server behind your own TLS terminator before it leaves the machine, as [both templates](deploy.md) do.
 
@@ -188,9 +188,9 @@ Each operation is `POST /v1/collections/{collection}/{operation}` with a JSON bo
 
 An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit`, or over the [body budget](operations.md#memory) when that is smaller, is 413 with `payload_too_large`, naming the smaller of the two. A body that would take the server past its [body budget](operations.md#memory) is 429 with `quota_exceeded`, `details.retryAfterMs` and a `Retry-After` header.
 
-Writes (`sync`, `put`, `patch`, `remove` and the commits of a job) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
+Writes to an index folder (`sync`, `put`, `patch`, `remove` and the queueing of a job) start as they arrive, over HTTP and over `/mcp` alike, and the folder [orders them](concepts.md#backends-and-stores): those that arrive at the same time share a commit, each request gets its own result, and a patch, a removal or the queueing of a job does not wait while another request's document is converted or embedded. Two saves of one document, the second sent after the first was answered, end in that order. The folder's upkeep, the writes to a store that keeps no ledger, and the requests of an `mcp` handler that the server did not build over its own collection run one at a time within the tenant. Reads run alongside writes and keep checking table versions.
 
-On SIGTERM, `gidx serve` stops accepting writes, rejects queued work and lets the active write settle.
+On SIGTERM, `gidx serve` stops accepting writes, rejects the work that waits for its turn and lets the writes in progress settle.
 
 The first write creates the [format record](concepts.md#index-format) in the store root. The `status` response includes it as `format`, with `formatVersion` and the most recent writer's `groveIndexVersion` and `lanceVersion`. If an existing index lacks a valid record or its format is unsupported, reads and writes return HTTP 409 `index_format_unsupported`. The server leaves the index unchanged.
 

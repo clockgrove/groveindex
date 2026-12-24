@@ -127,7 +127,7 @@ export class ServerMetrics {
       {
         name: "groveindex_write_queue_depth",
         type: "gauge",
-        help: "Writes waiting for the writer.",
+        help: "Writes in progress in an index folder, and writes that wait for their turn elsewhere.",
         samples: [["", {}, tenant.waiting]],
       },
       {

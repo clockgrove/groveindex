@@ -97,7 +97,7 @@ export interface TenantOptions
   blobSource?: BlobSourceSettings;
   /** Serves /mcp behind the same authentication and body limit. */
   mcp?: Mcp;
-  /** Build an MCP handler over the server's collection, sharing its write queue. */
+  /** Build an MCP handler over the server's collection, which writes as its HTTP requests do. */
   mcpForIndex?: (index: Index, state: string) => Mcp;
   /**
    * Follows the copy that the store's `copy` names, in the store's folder, and only reads: the
@@ -145,8 +145,12 @@ export class Tenant {
   readonly indexes = new Map<string, Index>();
   readonly blobs?: BlobSource;
   mcp?: Mcp;
-  /** Writes that have not started. */
-  waiting = 0;
+  /** Writes that wait: those of the queue that have not started, and those a folder has not answered. */
+  get waiting(): number {
+    return this.unstarted + this.saving;
+  }
+  private unstarted = 0;
+  private saving = 0;
   private readonly pending: Array<() => Promise<void>> = [];
   private draining?: Promise<void>;
   private stopped = false;
@@ -375,13 +379,35 @@ export class Tenant {
   }
 
   /**
-   * A save in its turn. Where saves wait for the index's copy in a bucket, the wait comes after
-   * the turn, so that saves made one after the other share one change of the copy.
+   * A save. Where saves wait for the index's copy in a bucket, the wait comes after the save, so
+   * that saves made at the same time share one change of the copy.
    */
   private async saved<T>(work: () => Promise<T>, index: Index): Promise<T> {
-    const result = await this.queued(() => confirmedLater(work));
+    const result = await this.write(index, () => confirmedLater(work));
     if (index instanceof LocalIndex) await index.confirmed();
     return result;
+  }
+
+  /**
+   * A write to a collection. A folder with a ledger orders its own writes, so one to it starts at
+   * once, beside the others: none waits while another's document is converted or embedded, and
+   * those made at the same time share a commit. A write to any other store takes its turn.
+   */
+  async write<T>(index: Index, work: () => Promise<T>): Promise<T> {
+    if (!this.working.has(index)) return this.queued(work);
+    this.admit();
+    this.saving++;
+    try {
+      return await work();
+    } finally {
+      this.saving--;
+      this.rested();
+    }
+  }
+
+  /** Lets a tenant that stops end, once its reads and its folder's writes in progress have. */
+  private rested() {
+    if (this.stopped && !this.reads && !this.saving) this.idle.resolve();
   }
 
   async queued<T>(work: () => Promise<T>): Promise<T> {
@@ -396,9 +422,9 @@ export class Tenant {
   private async enqueued<T>(work: () => Promise<T>): Promise<T> {
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     const run = carried(work);
-    this.waiting++;
+    this.unstarted++;
     this.pending.push(async () => {
-      this.waiting--;
+      this.unstarted--;
       try {
         resolve(await run());
       } catch (error) {
@@ -421,7 +447,7 @@ export class Tenant {
   stop() {
     this.stopped = true;
     clearTimeout(this.erasing);
-    if (!this.reads) this.idle.resolve();
+    this.rested();
   }
 
   async read<T>(work: () => Promise<T>): Promise<T> {
@@ -436,7 +462,7 @@ export class Tenant {
       return await work();
     } finally {
       this.reads--;
-      if (this.stopped && !this.reads) this.idle.resolve();
+      this.rested();
     }
   }
 
