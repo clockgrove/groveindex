@@ -85,7 +85,7 @@ for (const backend of ["local", "json", "server"] as const) {
     });
     after(async () => {
       for (const s of servers) await s.close();
-      for (const l of locals) l.close();
+      for (const l of locals) await l.close();
       await cleanup(...dirs);
     });
 
@@ -611,7 +611,7 @@ describe("the local backend's own affordance", () => {
         "pick/lantern": "pick/lantern.png",
       });
     } finally {
-      local.close();
+      await local.close();
       await cleanup(root, dir);
     }
   });
@@ -663,7 +663,7 @@ describe("filtered findAcross on one server", () => {
   after(async () => {
     await server?.close();
     delete process.env[keyVariable];
-    for (const local of locals) local.close();
+    for (const local of locals) await local.close();
     await cleanup(dir);
   });
   const remote = (collection: string) => openClient({ url: server.url, collection, keyVariable });

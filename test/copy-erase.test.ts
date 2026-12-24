@@ -259,7 +259,9 @@ test("a removal leaves no file of a vector index from before, in the folder or i
   /** The folders of the documents table's indexes. */
   const indexes = (names: string[]) =>
     new Set(
-      names.flatMap((name) => /documents_[^/]*\.lance\/_indices\/([^/]+)\//.exec(name)?.[1] ?? []),
+      names.flatMap(
+        (name) => /documents_[^/\\]*\.lance[/\\]_indices[/\\]([^/\\]+)[/\\]/.exec(name)?.[1] ?? [],
+      ),
     );
   const inFolder = async () => indexes((await filesOf(dir)).map(({ name }) => name));
   const inCopy = async () => indexes((await objects()).map(({ name }) => name));

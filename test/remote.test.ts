@@ -29,7 +29,7 @@ describe("a shared store in a folder", () => {
     remoteDir = join(await tempDir("remote"), "remote");
   });
   after(async () => {
-    for (const ix of open) ix.close();
+    for (const ix of open) await ix.close();
     await cleanup(root, localDir, lockDir, join(remoteDir, ".."));
   });
 
