@@ -194,7 +194,15 @@ Reranking changes the order within the first ten hits, so recall@10 stays fixed.
 
 ### Score a hosted embedder
 
-`node bench/documents/hosted.ts <route>/<vendor>/<model> --key-env <NAME>` scores a hosted embedder on the same files and questions, alone and with the local reranker, and reports the tokens and dollars the service says it used. It is billed to the key in that variable. `--dimension` and `--allow-retention` work as on the CLI. `--once` sends one request with two short texts and scores nothing. `node bench/documents/hosted.ts local` scores the default text encoder in the same way, for comparison.
+`node bench/documents/hosted.ts <route>/<vendor>/<model> --key-env <NAME>` scores a hosted embedder on the same files and questions, and reports the tokens and dollars the service says it used. It is billed to the key in that variable. `--dimension` and `--allow-retention` work as on the CLI. `--once` sends one request with two short texts and scores nothing. `node bench/documents/hosted.ts local` scores the default text encoder in the same way, for comparison. Nothing is reranked: the local reranker does not run beside a hosted embedder.
+
+| Text encoder                                     | Vectors alone: MRR | Right document and place first | With full text (default): MRR | Right document and place first | Tokens |    Cost |
+| ------------------------------------------------ | -----------------: | -----------------------------: | ----------------------------: | -----------------------------: | -----: | ------: |
+| `all-MiniLM-L6-v2`, local                        |             0.8728 |                          65.0% |                        0.8080 |                          61.5% |        |         |
+| `openrouter/openai/text-embedding-3-small`, 1536 |             0.9372 |                          77.0% |                        0.8556 |                          65.5% | 58,449 | $0.0012 |
+| `openrouter/openai/text-embedding-3-large`, 3072 |             0.9548 |                          83.0% |                        0.8523 |                          67.5% | 58,449 | $0.0076 |
+
+Run at `4b5d85c` on December 23, 2026, with zero data retention. The tokens and cost cover the 19 documents and each question three times, as OpenRouter reported them. For all three encoders, a search by vectors alone (`mode: "vector"`) ranks these questions better than the default search, which combines them with full text. With its local reranker, the default search reaches 0.8147 and 64.0% with MiniLM.
 
 ### Compare a local text endpoint on the fixture
 
