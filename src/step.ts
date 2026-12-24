@@ -566,6 +566,8 @@ export class FolderSaves {
       });
       // Another program queued the same request in between.
       await this.drop(queued.known && name ? [name] : queued.files);
+      // A job that ended just now may have taken a part they shared with it: it is put back.
+      if (!queued.known) await this.parts.name(parts).catch(() => {});
       this.wake();
       return job;
     }

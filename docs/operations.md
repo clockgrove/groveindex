@@ -15,7 +15,7 @@ The server works within the memory the process may use: the container's memory l
 | `--cache-limit <bytes>` | `GROVEINDEX_CACHE_LIMIT` | A quarter of that memory | The LanceDB caches, shared by every store in the process.                                                        |
 | `--body-budget <bytes>` | `GROVEINDEX_BODY_BUDGET` | An eighth of that memory | The request bodies held at once. In code: `cacheLimit` and `bodyBudget` of [`startServer`](server.md#from-code). |
 
-One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size.
+One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size. Pictures, sound and video that reach a job [in parts](server.md#media-in-parts), or that an index in the same process reads a view at a time, do not count: they are kept in files beside the job, and one part may be as large as one document.
 
 The local models need room beside that. In a 6 GiB container with a small index, a server with all the default local models peaked at 3.4 GiB while it took files, four at once, and answered searches. That includes the separate process that parses the files, about 0.6 GiB. After it had transcribed recordings too, it peaked at 4.2 GiB. Give such a server 6 GiB, and more for a large index.
 
