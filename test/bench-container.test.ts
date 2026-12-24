@@ -167,7 +167,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
     ROUTER: {
       getByName: () => ({
         serving: async () => "a",
-        route: async () => undefined,
+        route: async () => ({}),
         lose: async () => {},
       }),
     },
