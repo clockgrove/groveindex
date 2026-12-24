@@ -118,7 +118,7 @@ async function remembering(score: Reranker, file: string): Promise<Reranker> {
 const { values } = parseArgs({
   options: {
     wikipedia: { type: "string" },
-    text: { type: "string", default: "all-MiniLM-L6-v2" },
+    text: { type: "string", default: TEXT_MANIFEST.id },
     index: { type: "string" },
     scores: { type: "string" },
     models: { type: "string", default: defaultModelsDir() },

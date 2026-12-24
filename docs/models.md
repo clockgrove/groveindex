@@ -33,7 +33,7 @@ It does not run beside a hosted space, where it does harm. With the vectors of O
 
 ### Hosted rerankers
 
-Name a hosted reranker as `<route>/<vendor>/<model>`. `jev` is short for `gateway/typesafe-ai/jev-1.16.0`, and `voyage` for `gateway/voyage/rerank-3`.
+Name a hosted reranker as `<route>/<vendor>/<model>`.
 
 | Name                                          | Data retention                            | US dollars per million tokens                                                |
 | --------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------- |
@@ -47,8 +47,8 @@ Name a hosted reranker as `<route>/<vendor>/<model>`. `jev` is short for `gatewa
 
 ```sh
 export AI_GATEWAY_API_KEY=...
-gidx find "when does the lease end" --reranker jev
-gidx find "when does the lease end" --reranker voyage --allow-retention
+gidx find "when does the lease end" --reranker gateway/typesafe-ai/jev-1.16.0
+gidx find "when does the lease end" --reranker gateway/voyage/rerank-3 --allow-retention
 
 export OPENROUTER_API_KEY=...
 gidx find "when does the lease end" --reranker openrouter/cohere/rerank-5-pro
@@ -75,7 +75,7 @@ On the 200 questions of the [document bench](bench.md#document-bars), a library 
 - Hosted rerankers read up to four passages of each of the first 20 documents. The local score is for a single passage of each of the first ten.
 - Cloudflare's `@cf/baai/bge-reranker-base` was scored and is not offered: with an MRR of 0.8155 and the right document and place first for 64.5%, it is too close to the local reranker to be worth a call over the network.
 
-Each words search sends the query and up to 80 passages, with their titles and headings, to the route and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`.
+Each words search sends the query and up to 80 passages, with their titles and headings, to the route and is billed to your key. In the library, pass `hostedReranker("gateway/typesafe-ai/jev-1.16.0")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`.
 
 A result names the service in `reranked.by`. When it fails or takes more than five seconds, `reranked.error` says so and the hits keep the order they had without it.
 

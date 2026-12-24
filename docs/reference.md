@@ -2670,7 +2670,7 @@ interface HostedOptions {
 ### HostedRerankerName
 
 ```ts
-type HostedRerankerName = keyof typeof HOSTED_RERANKERS | "jev" | "voyage";
+type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
 ```
 
 ### HostedRerankerOptions

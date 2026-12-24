@@ -480,7 +480,7 @@ export function build(io: Io): Command {
     .addOption(
       new Option(
         "--reranker <name>",
-        "what reorders the best hits of a words search; a hosted one sends the query and passages to its route, and jev and voyage run on Vercel AI Gateway",
+        "what reorders the best hits of a words search; a hosted one is <route>/<vendor>/<model>, and gets the query and passages",
       )
         .choices(["bundled", "none", ...RERANKER_NAMES])
         .default("none"),

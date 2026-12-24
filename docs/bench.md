@@ -165,7 +165,7 @@ node bench/documents/rerankers.ts --headings --blend --read 10x3
 node bench/documents/rerankers.ts --headings --blend --read 10x3 --wikipedia library
 ```
 
-Compares the [candidates](../bench/documents/rerankers.json) named with `--reranker`, each reading `--read` documents x passages, on the document bench or on a library of 1,095 Wikipedia articles with 623 questions. The library is one part of [Natural Questions](../bench/documents/wikipedia.json) (CC BY-SA 3.0): every article in it, and every question that at least two of its annotators answered. The script needs `pyarrow`. The questions about every second document are for choosing a setting (`choosing`), and the others for reporting it (`reporting`). `--time` measures the time of a search instead.
+Compares the [candidates](../bench/documents/rerankers.json) named with `--reranker`, each reading `--read` documents x passages after a search with the text model `--text`, on the document bench or on a library of 1,095 Wikipedia articles with 623 questions. The library is one part of [Natural Questions](../bench/documents/wikipedia.json) (CC BY-SA 3.0): every article in it, and every question that at least two of its annotators answered. The script needs `pyarrow`. The questions about every second document are for choosing a setting (`choosing`), and the others for reporting it (`reporting`). `--time` measures the time of a search instead.
 
 ### Text returned with a hit
 
@@ -288,7 +288,7 @@ With `bekko-embedding-v1-a25m` and no reranker. The last row asks English questi
 - Both together score highest in every row.
 - Arabic and Hindi score 0.07 and 0.11 below English. The other four are at most 0.03 below.
 - Keywords find only what two languages write alike, such as names and numbers. The vectors find the rest.
-- The default reranker reads English only. After `multilingual-e5-small` it raised English from 0.95 to 0.97 and lowered the other six, Japanese from 0.90 to 0.39.
+- The local reranker reads English only. After `multilingual-e5-small` it raised English from 0.95 to 0.97 and lowered the other six, Japanese from 0.90 to 0.39.
 
 These are from GitHub's hosted runners, on CPU with Node 26.15.0.
 
