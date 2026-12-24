@@ -4,7 +4,8 @@ import { stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import type { FindResult, SyncWritten } from "../src/contract.ts";
+import type { FindResult } from "../src/contract/find.ts";
+import type { SyncWritten } from "../src/contract/sync.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 async function gidx<T>(...args: string[]): Promise<T> {

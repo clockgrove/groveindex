@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { CANARY_TEXT, CANARY_VIEW, checkDrift, storedCanary } from "../src/canary.ts";
-import { pendingSource, syncSource } from "../src/contract.ts";
+import { pendingSource, syncSource } from "../src/sync-source.ts";
 import { embedderKey } from "../src/embedder.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import type { RouteClient, RouteFactory } from "../src/hosted/route.ts";

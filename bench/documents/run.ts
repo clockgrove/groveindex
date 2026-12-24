@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { syncSource } from "../../src/contract.ts";
+import { syncSource } from "../../src/sync-source.ts";
 import type { Embedder } from "../../src/embedder.ts";
 import type { Reranker } from "../../src/rerank.ts";
 import { localTextEmbedder, type LocalTextOptions } from "../../src/local-endpoint.ts";

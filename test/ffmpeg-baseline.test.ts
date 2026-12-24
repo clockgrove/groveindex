@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { zipSync } from "fflate";
 import { type BaselinePins, installedFfmpegPath, setupBaseline } from "../src/baseline.ts";
-import { pendingSource, syncSource } from "../src/contract.ts";
+import { pendingSource, syncSource } from "../src/sync-source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";

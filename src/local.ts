@@ -16,55 +16,50 @@ import {
   wholeText,
 } from "./search-page.ts";
 import type {
-  DocumentSelector,
-  PatchResult,
   EmbedderIdentity,
-  Example,
-  FindQuery,
-  FindResult,
-  SpaceLeftOut,
-  HeldViewsRequest,
-  HeldViewsResult,
-  Index,
   IndexDescription,
-  IngestJobAction,
-  IngestJobStatus,
-  IngestRequest,
+  SpaceDescription,
+} from "./contract/description.ts";
+import type {
+  DocumentSelector,
+  GetRequest,
+  ListRequest,
+  ListResult,
+  PatchResult,
   PutDocument,
   PutOptions,
   PutWritten,
-  RemoveResult,
-  RemoveSelector,
-  SpaceDescription,
-  StatusOptions,
-} from "./contract.ts";
-import { sourceDocument } from "./portable.ts";
+  StoredDocument,
+} from "./contract/documents.ts";
 import type {
+  Example,
+  FindQuery,
+  FindResult,
   IndexHit,
-  Passage,
-  DecoderStatus,
-  IndexStatus,
-  PendingResult,
-  Price,
   OutliersRequest,
   OutliersResult,
+  Passage,
   Signal,
-  SignalName,
+  SpaceLeftOut,
+} from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobAction, IngestJobStatus, IngestRequest } from "./contract/jobs.ts";
+import type { RemoveResult, RemoveSelector } from "./contract/removal.ts";
+import type { DecoderStatus, IndexStatus, StatusOptions } from "./contract/status.ts";
+import type {
+  HeldViewsRequest,
+  HeldViewsResult,
+  PendingResult,
+  Price,
   SyncContent,
   SyncDocument,
   SyncRequest,
   SyncWritten,
-} from "./contract.ts";
+} from "./contract/sync.ts";
+import { sourceDocument, fromBase64 } from "./portable.ts";
 import { rerank, RERANK_LIMIT, type Reranker } from "./rerank.ts";
 import { checkDrift } from "./canary.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
-import {
-  type GetRequest,
-  type ListRequest,
-  type ListResult,
-  type StoredDocument,
-  fromBase64,
-} from "./contract.ts";
 import {
   cacheKey,
   type Embedder,
@@ -105,6 +100,7 @@ import {
   type SearchIndexOptions,
   startOver,
   storedVector,
+  type SignalName,
 } from "./find.ts";
 import {
   sourceBatches,

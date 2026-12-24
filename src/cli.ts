@@ -7,19 +7,15 @@ import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
 import { currentDevice, type Device, withDevice } from "./device.ts";
-import {
-  type BaselinePiece,
-  type Example,
-  type FindQuery,
-  type Index,
-  type CaptureForecast,
-  type IndexStatus,
-  type IngestJobStatus,
-  type PutDocument,
-  type ServerRun,
-  type SourceSyncResult,
-  waitForJob,
-} from "./contract.ts";
+import type { BaselinePiece } from "./contract/baseline.ts";
+import type { CaptureForecast } from "./contract/conversion.ts";
+import type { PutDocument } from "./contract/documents.ts";
+import type { Example, FindQuery } from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobStatus } from "./contract/jobs.ts";
+import type { IndexStatus, ServerRun } from "./contract/status.ts";
+import { waitForJob } from "./portable.ts";
+import type { SourceSyncResult } from "./sync-source.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import type { StoreSpec } from "./open-store.ts";

@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import type { Queued } from "../src/contract.ts";
+import type { Queued } from "../src/contract/jobs.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
 import type { StoreSpec } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";

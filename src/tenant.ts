@@ -13,17 +13,12 @@ import {
   type QueryCaps,
   resolveExamples,
 } from "./query-caps.ts";
-import {
-  findAcross,
-  type FindQuery,
-  type FindResult,
-  type Index,
-  type IngestJobAction,
-  type IngestJobStatus,
-  type PutResult,
-  type Provenance,
-  type RemoveSelector,
-} from "./contract.ts";
+import type { PutResult } from "./contract/documents.ts";
+import type { FindQuery, FindResult } from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
+import type { RemoveSelector } from "./contract/removal.ts";
+import { findAcross } from "./find-across.ts";
 import type { IngestJobs } from "./ingest-jobs.ts";
 import type { FolderSaves } from "./step.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -31,7 +26,7 @@ import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
-import type { Fields } from "./store.ts";
+import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, operate, Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";

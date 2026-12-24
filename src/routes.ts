@@ -1,5 +1,5 @@
 /** The HTTP paths, operation names and error codes a client and a server share. Loads no `node:` module. */
-import type { IngestJobAction } from "./contract.ts";
+import type { IngestJobAction } from "./contract/jobs.ts";
 import type { GroveIndexErrorCode } from "./errors.ts";
 
 export const OPERATIONS = [

@@ -1,4 +1,4 @@
-import type { IngestRequest } from "../../src/contract.ts";
+import type { IngestRequest } from "../../src/contract/jobs.ts";
 import type { IngestJobs } from "../../src/ingest-jobs.ts";
 import type { FolderSaves } from "../../src/step.ts";
 

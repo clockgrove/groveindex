@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { build, main } from "../src/cli.ts";
 import { GroveIndexClient } from "../src/client.ts";
-import type { Index } from "../src/contract.ts";
+import type { Index } from "../src/contract/index-interface.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import { createKey, startServer } from "../src/index.ts";
 import { createMcpServer } from "../src/mcp.ts";

@@ -3,17 +3,12 @@ import { sha256Hex } from "../src/source.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import {
-  findAcross,
-  type Index,
-  type IndexDescription,
-  type SyncDocument,
-  type SyncWritten,
-  pendingSource,
-  syncSource,
-  toBase64,
-  waitForJob,
-} from "../src/contract.ts";
+import type { IndexDescription } from "../src/contract/description.ts";
+import type { Index } from "../src/contract/index-interface.ts";
+import type { SyncDocument, SyncWritten } from "../src/contract/sync.ts";
+import { findAcross } from "../src/find-across.ts";
+import { toBase64, waitForJob } from "../src/portable.ts";
+import { pendingSource, syncSource } from "../src/sync-source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";

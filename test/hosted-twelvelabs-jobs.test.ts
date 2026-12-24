@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { pendingSource } from "../src/contract.ts";
+import { pendingSource } from "../src/sync-source.ts";
 import { cacheKey, type Embedder } from "../src/embedder.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { type HostedOptions, hostedEmbedder } from "../src/hosted/embedder.ts";

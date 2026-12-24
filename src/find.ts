@@ -34,7 +34,7 @@ import {
   type ViewKind,
   PUSH_ORIGIN,
 } from "./source.ts";
-import type { IndexStatus } from "./contract.ts";
+import type { IndexStatus } from "./contract/status.ts";
 import { gated, heardOtherwise, type Transcriber } from "./transcriber.ts";
 import { mkdir } from "node:fs/promises";
 import { lock as lockFolder, tryLock } from "./ledger-lock.ts";

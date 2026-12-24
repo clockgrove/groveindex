@@ -1,4 +1,4 @@
-import type { Example, FindQuery, FindResult } from "./contract.ts";
+import type { Example, FindQuery, FindResult } from "./contract/find.ts";
 import { GroveIndexError } from "./errors.ts";
 import { pageLimit } from "./search-page.ts";
 

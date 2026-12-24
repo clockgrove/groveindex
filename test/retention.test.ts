@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { Converter } from "@clockgrove/groveconvert";
-import { syncSource } from "../src/contract.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import type { Retention, RouteFactory } from "../src/hosted/route.ts";

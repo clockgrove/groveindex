@@ -22,16 +22,12 @@ import { LocalIndex } from "./local.ts";
 import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
 import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
-import {
-  type Index,
-  type IngestJobAction,
-  type PutDocument,
-  type ServerRun,
-  type SourceReference,
-  type SyncRequest,
-  type SyncView,
-  toBase64,
-} from "./contract.ts";
+import type { PutDocument } from "./contract/documents.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobAction, SourceReference } from "./contract/jobs.ts";
+import type { ServerRun } from "./contract/status.ts";
+import type { SyncRequest, SyncView } from "./contract/sync.ts";
+import { toBase64 } from "./portable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
 import { serverScope } from "./sandbox.ts";

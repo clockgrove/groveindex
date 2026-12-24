@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import type { IndexHit } from "../src/contract.ts";
+import type { IndexHit } from "../src/contract/find.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { RRF_K } from "../src/find.ts";
 import {

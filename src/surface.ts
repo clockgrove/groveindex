@@ -4,19 +4,14 @@ import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
-import {
-  type BaselineReadiness,
-  type Example,
-  type Index,
-  type IndexStatus,
-  type PendingResult,
-  type PutDocument,
-  pendingSource,
-  type SourceSyncResult,
-  type SyncWritten,
-  syncSource,
-  toBase64,
-} from "./contract.ts";
+import type { BaselineReadiness } from "./contract/baseline.ts";
+import type { PutDocument } from "./contract/documents.ts";
+import type { Example } from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IndexStatus } from "./contract/status.ts";
+import type { PendingResult, SyncWritten } from "./contract/sync.ts";
+import { toBase64 } from "./portable.ts";
+import { type SourceSyncResult, pendingSource, syncSource } from "./sync-source.ts";
 import type { Transcriber } from "./transcriber.ts";
 import { mediaOf, soundOf } from "./media.ts";
 import { GroveIndexError } from "./errors.ts";

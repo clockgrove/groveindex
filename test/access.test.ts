@@ -1,4 +1,4 @@
-import { findAcross } from "../src/contract.ts";
+import { findAcross } from "../src/find-across.ts";
 import { openClient } from "./helpers/client.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
