@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { bestViewPerDocument, RRF_K, rrf } from "../src/find.ts";
+import { bestViewPerDocument, mixWords, RRF_K, rrf, wordTops } from "../src/find.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import type { Hit, Row, StoredRow } from "../src/store.ts";
 import { compareVersions } from "../src/where.ts";
@@ -31,7 +31,7 @@ describe("find over the LanceDB store", () => {
     await cleanup(repo, store);
   });
 
-  it("fuses the image-vector, card-text-vector and full-text lists by RRF (k = 60)", async () => {
+  it("mixes the image-vector, card-text-vector and full-text lists by their scores", async () => {
     const { index, embedder } = opened;
     const words = "red lantern";
     const result = await index.find({ words, limit: 10 });
@@ -60,29 +60,16 @@ describe("find over the LanceDB store", () => {
       lists.every((l) => l.length > 0),
       "each list ranks something",
     );
-    // Each list cut to one row per document, then Σ 1 / (60 + rank); the view is the best-ranked one.
-    const document = (h: Hit) => h.row.id;
-    const expected = new Map<string, { score: number; best: number; view: string }>();
-    for (const list of lists) {
-      const seen = new Set<string>();
-      let rank = 0;
-      for (const h of list) {
-        if (seen.has(document(h))) continue;
-        seen.add(document(h));
-        rank++;
-        const had = expected.get(h.row.uri);
-        const add = 1 / (RRF_K + rank);
-        if (!had) expected.set(h.row.uri, { score: add, best: rank, view: h.row.view ?? "" });
-        else {
-          had.score += add;
-          if (rank < had.best) Object.assign(had, { best: rank, view: h.row.view ?? "" });
-        }
-      }
-    }
-    const want = [...expected].sort(([a, x], [b, y]) => y.score - x.score || (a < b ? -1 : 1));
+    // The lists mixed by their scores, each document at its best passage.
+    const signals = ["words-image", "words-text", "words-fulltext"] as const;
+    const want = mixWords(
+      lists,
+      signals.map((signal) => ({ signal, space: "scripted", query: { limit: 100 } })),
+      { tops: await wordTops([{ store: index.store, filter }], words, {}) },
+    );
     assert.deepEqual(
       result.hits.map((h) => [h.uri, h.view, h.score]),
-      want.map(([uri, w]) => [uri, w.view, w.score]),
+      want.map((h) => [h.row.uri, h.row.view, h.score]),
     );
     assert.deepEqual(
       result.hits.map((h) => h.rank),

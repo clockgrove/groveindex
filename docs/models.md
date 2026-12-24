@@ -12,17 +12,22 @@ If the accelerated provider fails to load or run, GroveIndex warns, retries on C
 
 ## Documents and transcripts
 
-The default text encoder is `Xenova/all-MiniLM-L6-v2` (Apache 2.0). Its [manifest](../src/text-manifest.json) pins the tokenizer, configuration and quantized ONNX weights, 23,685,047 bytes in total. Inference runs locally in Node on Linux x64, macOS arm64 and Windows x64. Only installation needs the [model download hosts](privacy.md).
+The default text encoder is [`hotchpotch/bekko-embedding-v1-a25m`](https://huggingface.co/hotchpotch/bekko-embedding-v1-a25m) by Yuichi Tateno (MIT), made from `jhu-clsp/mmBERT-small` (MIT). It reads more than 100 languages and needs no prefix. Its [manifest](../src/text-manifest.json) pins the tokenizer, the configuration and the author's own ONNX file, 233,712,076 bytes in total. That file keeps the word table in 8 bits and the rest in 32. Inference runs locally in Node on Linux x64, macOS arm64 and Windows x64. Only installation needs the [model download hosts](privacy.md).
 
-MiniLM converts words and passages to 384-dimensional unit vectors. Each [passage](documents.md#views) fits in 256 tokens including the title, heading path and special tokens. A search combines the vector ranking with full-text results. The hit carries the original text and anchor, such as the page or time span.
+Bekko converts words and passages to 384-dimensional unit vectors. Each [passage](documents.md#views) fits in 256 tokens including the title, heading path and special tokens. A search combines the vector ranking with full-text results. The hit carries the original text and anchor, such as the page or time span.
 
 ## Reranking
 
 A reranker reads the query beside each candidate passage, after the document, media and full-text rankings have been combined. A search uses none unless you name one: `--reranker bundled`, or a hosted one below.
 
-The local one is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes), for English. It reads three passages of each of the first ten documents, picks each document's passage, and [counts as much as the search's own order](concepts.md#how-a-search-ranks). It adds time to every search and stores no vectors.
+The local one is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes), for English. It reads three passages of each of the first ten documents, picks each document's passage, and [counts as much as the search's own order](concepts.md#how-a-search-ranks). It stores no vectors.
 
-Use it for long documents, where it finds the place that answers. On [1,095 Wikipedia articles](bench.md#local-rerankers-on-a-larger-library) with MiniLM's vectors, it put the right passage first for 37.9% of 311 questions, against 31.2% without it, and the right document first for 93.6% against 94.9%.
+Use it for long documents in English, where it finds the place that answers. On [1,095 Wikipedia articles](bench.md#local-rerankers-on-a-larger-library) with the vectors of `all-MiniLM-L6-v2`, it put the right passage first for 37.9% of 311 questions, against 31.2% without it, and the right document first for 93.6% against 94.9%.
+
+Leave it off when:
+
+- the documents or questions are not in English;
+- every search must be quick: on one processor it adds 0.4 to 1.2 seconds to a search, depending on the processor.
 
 It does not run beside a hosted space, where it does harm. With the vectors of OpenAI's `text-embedding-3-large`, on 159 questions about 35 files, it would put the right document first for 84.9%, against 91.2% without it.
 
@@ -76,36 +81,15 @@ A result names the service in `reranked.by`. When it fails or takes more than fi
 
 ## Images, sound and speech
 
-SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for MiniLM. A words query can search all these spaces in one request.
+SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for Bekko. A words query can search all these spaces in one request.
 
 In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Hosted spaces remain optional.
 
 ## Languages other than English
 
-MiniLM and the local reranker are for English. Choose the settings before you load documents, because changing the text model means a rebuild:
+The default text model finds texts in more than 100 languages, and questions in one language about documents in another. The local reranker reads English only and lowers the scores of every other language, so leave it off for them. `openrouter/cohere/rerank-5-pro` and `openrouter/cohere/rerank-5-fast` read more than 100 languages, by their maker's account; they have no scores here in other languages than English.
 
-| Texts in                                      | Settings                                                                                                                                                                          |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| English                                       | The defaults                                                                                                                                                                      |
-| Another language, or several, on this machine | A multilingual text model on a [local model server](hosted.md#local-model-servers), such as `--text-url http://127.0.0.1:11434/v1 --text-model qwen3-embedding:0.6b`              |
-| Another language, or several, on a server     | `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` with its [key and gateway](deploy.md#choose-an-embedder).                                                              |
-| Another language, with the default models     | `mode: "keyword"` in each search, in the [library](library.md#find), over HTTP or in MCP. `gidx find` has no such option. It finds nothing across languages but names and numbers |
-
-For questions in one language about documents in another, use a multilingual model and `mode: "vector"`.
-
-The [language bench](bench.md#language-bench) gives the reasons. Each score is the mean reciprocal rank of the right passage, 1 being always first, over the same 900 questions in each language:
-
-| Language | Default search | Keyword only, no reranker | Multilingual model, no reranker | Multilingual model, default reranker | Qwen on Cloudflare, no reranker |
-| -------- | -------------: | ------------------------: | ------------------------------: | -----------------------------------: | ------------------------------: |
-| English  |           0.96 |                      0.91 |                            0.95 |                                 0.97 |                            0.95 |
-| Spanish  |           0.73 |                      0.83 |                            0.91 |                                 0.80 |                            0.91 |
-| German   |           0.74 |                      0.81 |                            0.89 |                                 0.76 |                            0.89 |
-| Japanese |           0.23 |                      0.78 |                            0.90 |                                 0.39 |                            0.90 |
-| Chinese  |           0.32 |                      0.88 |                            0.93 |                                 0.44 |                            0.92 |
-| Arabic   |           0.16 |                      0.69 |                            0.83 |                                 0.29 |                            0.83 |
-| Hindi    |           0.20 |                      0.67 |                            0.81 |                                 0.34 |                            0.80 |
-
-The multilingual model there is `multilingual-e5-small`, which `gidx setup` does not install. Qwen is `cloudflare/qwen/qwen3-embedding-0.6b`; the same model on a local server is not scored. Arabic and Hindi stay the weakest, also with a multilingual model.
+Changing the text model means a rebuild. The [language bench](bench.md#language-bench) has the scores.
 
 ## The language of recordings
 

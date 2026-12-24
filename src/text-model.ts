@@ -48,7 +48,11 @@ export async function loadTextModel(
   const { id, revision } = manifest;
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "text");
   const session = modelSession(modelsDir, "text", (device) =>
-    tjs.AutoModel.from_pretrained(dir, { ...options, device }),
+    tjs.AutoModel.from_pretrained(dir, {
+      ...options,
+      ...(manifest.dtype && { dtype: manifest.dtype as Record<string, "fp32"> }),
+      device,
+    }),
   );
   await session.ready();
   const bge = id.startsWith("bge-");
@@ -59,7 +63,7 @@ export async function loadTextModel(
       ? "query: "
       : "";
   const passageModel: PassageModel = {
-    window: id === "all-MiniLM-L6-v2" ? 256 : 512,
+    window: bge || e5 ? 512 : 256,
     prefix: e5 ? "passage: " : "",
     count: (text) => tokenizer.encode(text).length,
     measure: { tokenizer: dir },

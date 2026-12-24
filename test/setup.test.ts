@@ -456,7 +456,7 @@ describe("setup", () => {
       await readFile(join(models, "reranker", "w.bin")),
       Buffer.from("reranker-weights"),
     );
-    assert.equal(done.pieces.text.title, "MiniLM text model");
+    assert.equal(done.pieces.text.title, "Bekko text model");
     assert.deepEqual(await readFile(join(models, "text", "w.bin")), Buffer.from("text-weights"));
     assert.equal(calls.length, 1);
     assert.ok(messages.length > 0);

@@ -43,6 +43,28 @@ test("find returns a matched passage and includes the document only on request",
   ]);
 });
 
+test("the first ten hits are the same at any limit and page by page", async (t) => {
+  const index = await open(t, "pages");
+  const topics = ["lantern", "acorn", "harbour", "glacier", "orchard"];
+  await index.put(
+    Array.from({ length: 40 }, (_, i) => ({
+      id: `d${String(i).padStart(2, "0")}`,
+      markdown: `${topics[i % 5]} ${"lantern ".repeat(i % 7)}notes, part ${i}`,
+    })),
+  );
+  const words = "lantern notes";
+  const ids = async (q: object) => (await index.find({ words, ...q })).hits.map((h) => h.id);
+  const ten = await ids({ limit: 10 });
+  assert.equal(ten.length, 10);
+  assert.deepEqual((await ids({ limit: 100 })).slice(0, 10), ten);
+  const first = await index.find({ words, limit: 5 });
+  const second = await index.find({ words, limit: 5, cursor: first.nextCursor });
+  assert.deepEqual(
+    [...first.hits, ...second.hits].map((h) => h.id),
+    ten,
+  );
+});
+
 test("find restricts signals by mode and applies an inclusive score floor", async (t) => {
   const index = await open(t, "books");
   await index.put([
