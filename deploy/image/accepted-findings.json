@@ -1,0 +1,52 @@
+[
+  {
+    "id": "CVE-2026-151019",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  },
+  {
+    "id": "CVE-2026-151021",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  },
+  {
+    "id": "CVE-2026-151025",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  },
+  {
+    "id": "CVE-2026-151029",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  },
+  {
+    "id": "CVE-2026-151034",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  },
+  {
+    "id": "CVE-2026-151035",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  },
+  {
+    "id": "CVE-2026-151036",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  },
+  {
+    "id": "CVE-2026-151040",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  },
+  {
+    "id": "CVE-2026-151041",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  },
+  {
+    "id": "CVE-2026-151042",
+    "package": "ffmpeg",
+    "reason": "No fixed version. FFmpeg runs in the parser sandbox."
+  }
+]

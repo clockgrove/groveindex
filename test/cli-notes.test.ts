@@ -151,7 +151,7 @@ describe("stale note through a server", () => {
   });
 
   test("stale note: an index filled only by put never prints it", async () => {
-    const r = ["--server", url, "--key-env", WRITE_VAR, "--embedder", "scripted"];
+    const r = ["--server", url, "--server-key-env", WRITE_VAR, "--embedder", "scripted"];
     const file = await batch(folder, "put.jsonl", ["a", "b"]);
     const put = await gidx(["put", file, ...r], { [WRITE_VAR]: bearer });
     assert.equal(put.code, 0, put.stderr);
@@ -164,7 +164,7 @@ describe("stale note through a server", () => {
   test("status through a server does not ask the client to install models", async () => {
     const models = await tempDir("cli-notes-models");
     try {
-      const r = ["--server", url, "--key-env", WRITE_VAR, "--embedder", "scripted"];
+      const r = ["--server", url, "--server-key-env", WRITE_VAR, "--embedder", "scripted"];
       const s = await gidx(["status", ...r, "--models", models], { [WRITE_VAR]: bearer });
       assert.equal(s.code, 0, s.stderr);
       assert.match(s.stdout, /^backend: server$/m);
@@ -208,11 +208,14 @@ describe("filtered key through a server", () => {
     const r = ["--server", url, "--folder", served, "--embedder", "scripted"];
     const write = { [WRITE_VAR]: process.env[WRITE_VAR] ?? "" };
     const read = { [READ_VAR]: reader.secret };
-    const indexed = await gidx(["index", ...r, "--key-env", WRITE_VAR], write);
+    const indexed = await gidx(["index", ...r, "--server-key-env", WRITE_VAR], write);
     assert.equal(indexed.code, 0, indexed.stderr);
 
     const ask = async (more: string[] = []) => {
-      const run = await gidx(["find", "lantern", ...r, "--key-env", READ_VAR, ...more], read);
+      const run = await gidx(
+        ["find", "lantern", ...r, "--server-key-env", READ_VAR, ...more],
+        read,
+      );
       assert.equal(run.code, 0, run.stderr);
       return run.stdout;
     };
@@ -222,7 +225,7 @@ describe("filtered key through a server", () => {
 
     const hidden = join(folder, "hidden.jsonl");
     await writeFile(hidden, JSON.stringify({ id: "secret.txt", markdown: "lantern secret" }));
-    const put = await gidx(["put", hidden, ...r, "--key-env", WRITE_VAR], write);
+    const put = await gidx(["put", hidden, ...r, "--server-key-env", WRITE_VAR], write);
     assert.equal(put.code, 0, put.stderr);
     await writeFile(join(served, "extra.md"), "another lantern");
 

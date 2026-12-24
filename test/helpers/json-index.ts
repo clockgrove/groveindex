@@ -45,7 +45,7 @@ export function jsonIndex(inner: Index): Index {
     find: (q) => call((x) => inner.find(x), q),
     exampleVector: (e, space, o) =>
       call((x, sp, op) => inner.exampleVector(x, sp, op), e, space, o),
-    rank: (r) => call((x) => inner.rank(x), r),
+    outliers: (r) => call((x) => inner.outliers(x), r),
     status: (o) => call((x) => inner.status(x), o),
     put: (d, o) => call((x, y) => inner.put(x, y), d, o),
     patch: (selector, fields) => call((x, y) => inner.patch(x, y), selector, fields),
