@@ -2551,6 +2551,11 @@ const HOSTED_RERANKERS: {
         readonly zeroRetention: true;
         readonly provider: "cohere";
     };
+    readonly "openrouter/cohere/rerank-5-fast": {
+        readonly kind: "reranking";
+        readonly zeroRetention: true;
+        readonly provider: "cohere";
+    };
 };
 ```
 

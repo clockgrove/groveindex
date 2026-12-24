@@ -32,6 +32,7 @@ A hosted reranker replaces the local one when you name it, as `<route>/<vendor>/
 | `openrouter/mongodb/rerank-3` (Voyage's)      | The provider's own terms; must be allowed | [0.05](https://openrouter.ai/mongodb/rerank-3)                               |
 | `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite)                          |
 | `openrouter/cohere/rerank-5-pro`              | Zero by default                           | [0.05](https://openrouter.ai/cohere/rerank-5-pro)                            |
+| `openrouter/cohere/rerank-5-fast`             | Zero by default                           | [0.02](https://openrouter.ai/cohere/rerank-5-fast)                           |
 
 ```sh
 export AI_GATEWAY_API_KEY=...
@@ -56,6 +57,7 @@ On the 200 questions of the [document bench](bench.md#document-bars), a library 
 | `openrouter/mongodb/rerank-3`      | 0.9611 | 89.0%                          | 78.5%                       | 90.5%                                        | $0.48                  |
 | `openrouter/mongodb/rerank-3-lite` | 0.9492 | 87.5%                          | 77.0%                       | 89.0%                                        | $0.19                  |
 | `openrouter/cohere/rerank-5-pro`   | 0.9556 | 88.0%                          | 78.0%                       | 90.0%                                        | $0.46                  |
+| `openrouter/cohere/rerank-5-fast`  | 0.9477 | 85.0%                          | 74.0%                       | 89.5%                                        | $0.20                  |
 
 - These scores were all taken with the text index as it was before it learned to divide [Chinese, Japanese and Thai](concepts.md) into words. With the index as it is now, the local reranker's MRR is 0.7967 and its right document and place first 63.0%; the hosted ones have not been scored on it.
 - Hosted rerankers read up to four passages of each of the first 20 documents, the local one a single passage of each of the first ten.
@@ -70,6 +72,33 @@ A result names the service in `reranked.by`. When it fails or takes more than fi
 SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for MiniLM. A words query can search all these spaces in one request.
 
 In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Pass `await loadReranker(modelsDir)` as the `reranker` option. Hosted spaces remain optional.
+
+## Languages other than English
+
+MiniLM and the default reranker are for English. Choose the settings before you load documents, because changing the text model means a rebuild:
+
+| Texts in                                      | Settings                                                                                                                                                                                                                                            |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| English                                       | The defaults                                                                                                                                                                                                                                        |
+| Another language, or several, on this machine | A multilingual text model on a [local model server](hosted.md#local-model-servers), such as `--text-url http://127.0.0.1:11434/v1 --text-model qwen3-embedding:0.6b`, with `--reranker none`                                                        |
+| Another language, or several, on a server     | `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` with its [key and gateway](deploy.md#choose-an-embedder). A hosted embedder turns the default reranker off                                                                               |
+| Another language, with the default models     | `--reranker none`, or `GROVEINDEX_RERANKER=none` on a server, and `mode: "keyword"` in each search, in the [library](library.md#find), over HTTP or in MCP. `gidx find` has no such option. It finds nothing across languages but names and numbers |
+
+For questions in one language about documents in another, use a multilingual model and `mode: "vector"`.
+
+The [language bench](bench.md#language-bench) gives the reasons. Each score is the mean reciprocal rank of the right passage, 1 being always first, over the same 900 questions in each language:
+
+| Language | Default search | Keyword only, no reranker | Multilingual model, no reranker | Multilingual model, default reranker |
+| -------- | -------------: | ------------------------: | ------------------------------: | -----------------------------------: |
+| English  |           0.96 |                      0.91 |                            0.95 |                                 0.97 |
+| Spanish  |           0.73 |                      0.83 |                            0.91 |                                 0.80 |
+| German   |           0.74 |                      0.81 |                            0.89 |                                 0.76 |
+| Japanese |           0.23 |                      0.78 |                            0.90 |                                 0.39 |
+| Chinese  |           0.32 |                      0.88 |                            0.93 |                                 0.44 |
+| Arabic   |           0.16 |                      0.69 |                            0.83 |                                 0.29 |
+| Hindi    |           0.20 |                      0.67 |                            0.81 |                                 0.34 |
+
+The multilingual model there is `multilingual-e5-small`, which `gidx setup` does not install. The Qwen models have no scores yet. Arabic and Hindi stay the weakest, also with a multilingual model.
 
 ## The language of recordings
 
