@@ -5,7 +5,8 @@ name: Language bench
 # local model on the runner.
 run-name: "Language bench: ${{ inputs.model }}"
 on:
-  # For this branch only, until the workflow can be started by hand: the local models, no secrets.
+  # For this branch only, until the workflow can be started by hand: the local models, no secrets,
+  # with the final word lists.
   push:
     branches: [language-quality]
     paths: [.github/workflows/language-bench.yml]
