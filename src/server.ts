@@ -209,10 +209,8 @@ async function resolvePut(
   documents: (PutDocument | SourceReference)[],
   source: BlobSource | undefined,
   limit: number,
-  together: number,
 ): Promise<PutDocument[]> {
   const resolved: PutDocument[] = [];
-  let left = together;
   for (const doc of documents) {
     if (!("sha256" in doc)) {
       resolved.push(doc as PutDocument);
@@ -222,8 +220,7 @@ async function resolvePut(
       throw new GroveIndexError("invalid_input", "Putting media by hash requires a blob source.");
     }
     const { sha256, ...rest } = doc;
-    const bytes = await readView(source, { id: doc.id, view: "", sha256 }, Math.min(limit, left));
-    left -= bytes.length;
+    const bytes = await readView(source, { id: doc.id, view: "", sha256 }, limit);
     resolved.push({ ...rest, bytes: toBase64(bytes) });
   }
   return resolved;
@@ -863,9 +860,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           });
           return c.json(queuedPut(job), 202);
         }
-        // One put is written whole or not at all, so what it reads by reference is held
-        // together: no more of it than the server may hold of request bodies.
-        const resolved = await resolvePut(given, tenant.blobs, documentLimit(raw), budget);
+        const resolved = await resolvePut(given, tenant.blobs, documentLimit(raw));
         const result = await index.put(resolved, options);
         return c.json(result, "job" in result ? 202 : 200);
       }

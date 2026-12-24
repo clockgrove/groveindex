@@ -246,7 +246,7 @@ In both modes, an unchanged document sends no content.
 
 ## Media in parts
 
-A server whose index is kept in a folder takes the pictures, sound and video of documents in parts, so that neither side holds a long recording at once and no request grows with it. Its `describe` answers `partLimit`, the most bytes one part may have. The client library and `gidx index --server` send media this way when they see it.
+A server whose index is kept in a folder takes the pictures, sound and video of documents in parts, so that neither side holds a long recording at once and no request grows with it. Its `describe` answers `partLimit`, the most bytes one part may have: never more than the server takes in one request. The client library and `gidx index --server` send media this way when they see it.
 
 A part is raw bytes: the bytes of one or more views, one after the other. Its name is the sha256 of those bytes, in lowercase hex.
 
@@ -255,19 +255,20 @@ A part is raw bytes: the bytes of one or more views, one after the other. Its na
 | `GET /v1/collections/{collection}/parts/{name}` | `{ part, bytes }` when the server holds the part, 404 `not_found` otherwise. `HEAD` works. |
 | `PUT /v1/collections/{collection}/parts/{name}` | `{ part, bytes }` once the part is on the server's disk. The body is the bytes themselves. |
 
-A view of a `sync` then gives `part`, `at` and `bytes` in place of base64: the part's name, where the view starts in it, and how long it is. One view sent as one part has `at: 0` and the part's length.
+A view of a `sync` then gives `part`, `at` and `bytes` in place of base64: the part's name, where the view starts in it, and how long it is. One view sent as one part has `at: 0` and the part's length. Such a view gives no bytes or text itself: one that does is refused with `invalid_input`, as is one that gives `at` or `bytes` and no `part`.
 
 - Parts need the key that may `sync` the collection. A key without it gets 403 for any name, held or not.
 - A body that is not what the name says is `hash_mismatch` (HTTP 400). One over `partLimit` is `payload_too_large` (HTTP 413). A full disk is `disk_full` (HTTP 507).
 - Sending a part again is safe: the server keeps one. Ask with `GET` first and an upload that was cut off goes on with the parts that are missing.
 - Nothing of a document shows in a search before the `sync` that names its parts has been indexed.
-- A part that no `sync` names is kept for a day, and for less when the disk's room is needed. A `sync` that names a part the server no longer holds lists its document in `needed` and the part in `missing`: send the part and the `sync` again.
-- The server measures media itself: the pixels and seconds of a view in a part are read from its bytes.
+- A part that no `sync` names is kept for a day, and for less when a save needs the disk's room. A part that a job names is kept with the job and deleted with it, when the job is done, cancelled or replaced or its document removed.
+- A `sync` that names a part the server does not hold lists its document in `needed` and the part in `missing`: send the part and the `sync` again. That holds for a part an earlier job named too, once that job is done.
+- The server measures media itself: the pixels and seconds of a view in a part are read from its bytes. Sound or video whose length its bytes do not say is a view that cannot be read.
 - A view that ends past its part, or whose bytes differ from its `sha256`, fails its document alone.
 
 With [`--saved-in-copy`](operations.md#a-copy-in-a-bucket), the parts a `sync` names are in the bucket before its job is answered. They go there beside other saves, which do not wait for them, and leave the bucket with the job.
 
-When the server refuses one document of a `sync`, as too large or not valid, the client library sends the others and lists the refused one in the answer's `errors` with the reason. `gidx index` prints it, indexes the rest, and then fails with the first one's code.
+When the server refuses one document of a `sync`, as too large, not valid or more than its disk has room for, the client library sends the others and lists the refused one in the answer's `errors` with the reason. `gidx index` prints it, indexes the rest, and then fails with the first one's code.
 
 ## Patch and remove
 

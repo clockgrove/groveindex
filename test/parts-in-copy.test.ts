@@ -91,10 +91,8 @@ test("a small save is answered while a document's parts go to the bucket, and th
   assert.equal(uploaded().length, 3);
   assert.equal(new Set(uploaded()).size, 3);
   assert.equal((await waitForJob(client(), queued.jobs[0]!)).outcome, "committed");
-  await until(async () => {
-    const { hits } = await client().find({ words: "red lantern 2", limit: 1 });
-    return hits[0]?.id === "lantern";
-  });
+  const { hits } = await client().find({ words: "red lantern 2", limit: 1 });
+  assert.equal(hits[0]?.id, "lantern");
   // No publish sent a part again, and the bucket lets go of them once the job is done.
   await until(async () => (await kept()).length === 0);
   assert.equal(uploaded().length, 3);

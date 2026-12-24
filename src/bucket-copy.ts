@@ -1183,25 +1183,33 @@ export class BucketCopy {
       }
       const now = await readCurrent(bucket, signal);
       if (now?.record.mark !== marks.landed) return false;
-      // With no swap in doubt, the ledger's list of the copy's queue files is exact.
-      const queue: string[] = JSON.parse(marks.queue ?? "[]");
-      const named = new Set([CURRENT, ...queue, ...this.ahead.names()]);
-      for (const name of await namesOf(bucket, now.record, this.uploads)) named.add(name);
-      // Only what a copy writes is deleted: an object of any other name is somebody else's.
-      const unnamed = listed.filter((key) => !named.has(key) && OWN.test(key));
-      await each(unnamed, (key) => this.deletes(() => dropS3Object(bucket, key)), signal);
-      // Uploads and tidy share the publish lock, so no upload of this folder is running.
-      await each(
-        uploads,
-        (upload) =>
-          this.deletes(() =>
-            bucket.client.send(new AbortMultipartUploadCommand({ Bucket, ...upload }), {
-              abortSignal: signal,
-            }),
-          ),
-        signal,
-      );
-      ledger.deleted(unnamed);
+      // A part goes to the copy ahead of its job beside publishes, and is listed under this lock:
+      // what is listed by now is named below, and what comes later is sent after these deletes.
+      const deleting = await lock(dir, "delete", { signal });
+      try {
+        // With no swap in doubt, the ledger's list of the copy's queue files is exact.
+        const queue: string[] = JSON.parse(marks.queue ?? "[]");
+        const named = new Set([CURRENT, ...queue, ...this.ahead.names()]);
+        for (const name of await namesOf(bucket, now.record, this.uploads)) named.add(name);
+        // Only what a copy writes is deleted: an object of any other name is somebody else's.
+        const unnamed = listed.filter((key) => !named.has(key) && OWN.test(key));
+        await each(unnamed, (key) => this.deletes(() => dropS3Object(bucket, key)), signal);
+        // Uploads and tidy share the publish lock, so no upload of this folder is running but
+        // that of a part sent ahead, which is named.
+        await each(
+          uploads.filter(({ Key }) => !named.has(Key.slice(Prefix.length))),
+          (upload) =>
+            this.deletes(() =>
+              bucket.client.send(new AbortMultipartUploadCommand({ Bucket, ...upload }), {
+                abortSignal: signal,
+              }),
+            ),
+          signal,
+        );
+        ledger.deleted(unnamed);
+      } finally {
+        deleting.release();
+      }
       return true;
     } finally {
       held.release();

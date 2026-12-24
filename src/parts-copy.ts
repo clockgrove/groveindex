@@ -37,16 +37,26 @@ export class PartsAhead {
    */
   async send(parts: { key: string; from: string }[]): Promise<void> {
     const { dir, ledger, closed } = this.o;
-    const { left, fresh, deleting } = ledger.sendAhead(parts.map(({ key }) => key));
-    const mine = parts.filter(({ key }) => left.includes(key) && !this.flying.has(key));
-    // A part that waits to be deleted is taken off that list first, while no delete runs.
-    const listed = mine.map(({ key }) => key).filter((key) => deleting.includes(key));
-    let held: Held | undefined;
+    const keys = parts.map(({ key }) => key);
     try {
-      if (listed.length) {
-        held = await lock(dir, "delete", { signal: closed });
-        ledger.deleted(listed);
+      // A part is listed while nothing deletes from the copy: a delete that runs has worked out
+      // what to delete, and one that comes later finds the part listed.
+      const known = ledger.ahead();
+      const held: Held | undefined = keys.every((key) => known.has(key))
+        ? undefined
+        : await lock(dir, "delete", { signal: closed, timeoutMs: Number.POSITIVE_INFINITY });
+      let listed: ReturnType<Ledger["sendAhead"]>;
+      try {
+        listed = ledger.write(() => {
+          const listed = ledger.sendAhead(keys);
+          ledger.deleted(listed.deleting);
+          return listed;
+        });
+      } finally {
+        held?.release();
       }
+      const { left, fresh } = listed;
+      const mine = parts.filter(({ key }) => left.includes(key) && !this.flying.has(key));
       for (const { key, from } of mine) {
         const sent = (async () => {
           let size: number;
@@ -72,8 +82,6 @@ export class PartsAhead {
         "The index's copy in the bucket did not take the document's media.",
         { hint: "Send it again: what the copy has is not sent twice.", cause: error },
       );
-    } finally {
-      held?.release();
     }
   }
 
