@@ -3,9 +3,8 @@
  * whose cutting never ends is refused within the time limit while other requests are answered,
  * and the sandbox cuts the passages the server's own process cuts.
  *
- * Run by hand with `node --test scripts/prove-cut.ts` on a non-root Linux host that has the
- * sandbox prerequisites (docs/server.md#ffmpeg-sandbox). Neither this machine's CI nor a
- * container that refuses `unshare` can start the sandbox, so `pnpm test` does not run it.
+ * The release suite runs it. By hand, `node --test scripts/prove-cut.ts` needs a non-root Linux host
+ * with the sandbox prerequisites (docs/server.md#ffmpeg-sandbox).
  */
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
