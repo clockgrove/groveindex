@@ -109,7 +109,7 @@ node src/cli.ts setup
 node bench/documents/run.ts
 ```
 
-The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner opens the same local index configuration as the CLI, loading the MiniLM text encoder, SigLIP2 and CLAP from the models folder (overridable with `GROVEINDEX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
+The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner opens the same local index configuration as the CLI, loading the Bekko text encoder, SigLIP2 and CLAP from the models folder (overridable with `GROVEINDEX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
 
 Each query runs in `hybrid`, `keyword` and `vector` mode. `byMode` reports quality and the observed signals for each. The offline test checks the answering sections and signal families in all three modes. The full run compares hybrid quality (`quality`) with the document bars.
 
@@ -205,13 +205,15 @@ Hosted models, whose tokenizer is not at hand, get up to 1,000 characters with t
 
 After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP2 and CLAP models and downloads any missing [pinned candidates and cross-encoder](../bench/documents/candidates.json). Each candidate gets a fresh index of the same files. The comparison reports the quality of a search without reranking and with `ms-marco-MiniLM-L-6-v2`.
 
-| Text encoder            |       Bytes | Sync ms/MB | Recall@10 |    MRR | Anchor accuracy | Reranked MRR | Reranked anchor accuracy |
-| ----------------------- | ----------: | ---------: | --------: | -----: | --------------: | -----------: | -----------------------: |
-| `bge-small-en-v1.5`     |  34,726,871 |     14,560 |    0.9650 | 0.6556 |          0.4100 |       0.7820 |                   0.6300 |
-| `multilingual-e5-small` | 135,392,016 |     14,920 |    0.9600 | 0.6262 |          0.3900 |       0.7965 |                   0.6500 |
-| `all-MiniLM-L6-v2`      |  23,685,047 |     10,190 |    0.9700 | 0.7065 |          0.4600 |       0.8046 |                   0.6300 |
+The scores below are mean reciprocal ranks without a reranker and without the picture ranking. The time is for indexing one passage on one processor of a GitHub runner, storing included.
 
-Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9394) and MRR (0.5832 before reranking, 0.6389 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and the fastest sync. After reranking, anchor accuracy differs by at most four questions of 200. The sync times are from a run with GroveConvert 1.5.0.
+| Text encoder              |       Bytes | ms a passage | English documents, 200 questions | English passages | Japanese passages |
+| ------------------------- | ----------: | -----------: | -------------------------------: | ---------------: | ----------------: |
+| `bekko-embedding-v1-a25m` | 233,712,076 |          481 |                            0.879 |            0.949 |             0.930 |
+| `multilingual-e5-small`   | 135,392,016 |          420 |                            0.770 |            0.951 |             0.907 |
+| `all-MiniLM-L6-v2`        |  23,685,047 |          378 |                            0.890 |            0.937 |             0.167 |
+
+The passages are those of the [language bench](#language-bench). Bekko is the default: it scores within the margin of error of MiniLM on the English documents (-0.011 ± 0.025), and finds the other languages that MiniLM misses. For a smaller model for English alone, serve one from a [local model server](hosted.md#local-model-servers).
 
 ### Score a hosted embedder
 
@@ -223,24 +225,23 @@ Reranking changes the order within the first ten hits, so recall@10 stays fixed.
 | `openrouter/openai/text-embedding-3-small`, 1536 |             0.9372 |                          77.0% |                        0.8556 |                          65.5% | 58,449 | $0.0012 |
 | `openrouter/openai/text-embedding-3-large`, 3072 |             0.9548 |                          83.0% |                        0.8523 |                          67.5% | 58,449 | $0.0076 |
 
-Run at `4b5d85c` on December 23, 2026, with zero data retention. The tokens and cost cover the 19 documents and each question three times, as OpenRouter reported them. For all three encoders, a search by vectors alone (`mode: "vector"`) ranks these questions better than the default search, which combines them with full text. With its local reranker, the default search reaches 0.8147 and 64.0% with MiniLM.
+Run at `4b5d85c` on December 23, 2026, with zero data retention. The tokens and cost cover the 19 documents and each question three times, as OpenRouter reported them. For all three encoders, a search by vectors alone (`mode: "vector"`) ranks these questions better than the default search, which combines them with full text. With the local reranker, MiniLM reaches 0.8147 and 64.0%.
 
 ### Compare a local text endpoint on the fixture
 
-After setup, start an [OpenAI-compatible local embedding server](hosted.md) and use its base URL and model name. The comparison builds two fresh indexes of the same two Markdown files, first with the installed default MiniLM and then with the endpoint. Both runs use only the selected text encoder and omit reranking. Each prints one JSON report with scores under `byMode`.
+After setup, start an [OpenAI-compatible local embedding server](hosted.md) and use its base URL and model name. The comparison builds two fresh indexes of the same two Markdown files, first with the installed default model and then with the endpoint. Both runs use only the selected text encoder and omit reranking. Each prints one JSON report with scores under `byMode`.
 
 ```sh
 node bench/documents/compare.ts --fixture --text-url http://127.0.0.1:11434/v1 --text-model multilingual-e5-small
 ```
 
-At `1308266` on Linux with Node 26.15.0, both encoders ran on CPU and returned 384-dimensional vectors. A temporary Node HTTP server served the [pinned multilingual E5 model](../bench/documents/candidates.json) on loopback. To match its configuration, load that candidate with [`loadTextModel`](../src/text-model.ts) and pass the input strings from each `POST /v1/embeddings` to `embedTexts` unchanged, without query or passage prefixes.
+At `1308266` on Linux with Node 26.15.0, the endpoint ran on CPU and returned 384-dimensional vectors. A temporary Node HTTP server served the [pinned multilingual E5 model](../bench/documents/candidates.json) on loopback. To match its configuration, load that candidate with [`loadTextModel`](../src/text-model.ts) and pass the input strings from each `POST /v1/embeddings` to `embedTexts` unchanged, without query or passage prefixes.
 
 | Text encoder            | Route    | Quantized ONNX bytes | Vector recall@10 | Vector MRR | Vector anchor accuracy |
 | ----------------------- | -------- | -------------------: | ---------------: | ---------: | ---------------------: |
-| `all-MiniLM-L6-v2`      | Default  |           22,972,370 |             1.00 |       1.00 |                   1.00 |
 | `multilingual-e5-small` | Endpoint |          118,308,185 |             1.00 |       1.00 |                   1.00 |
 
-Hybrid and keyword search also returned the answering section first for both literal queries. With only two documents, both fit inside the top ten. The fixture checks that the endpoint works end to end, but cannot establish a quality advantage for the larger model.
+Hybrid and keyword search also returned the answering section first for both literal queries. With only two documents, both fit inside the top ten. The fixture checks that the endpoint works end to end, but cannot show which model is better.
 
 ## Language bench
 
@@ -248,7 +249,7 @@ Measures searches in English, Spanish, German, Japanese, Chinese, Arabic and Hin
 
 ```sh
 node bench/languages/run.ts --fixture
-node bench/languages/run.ts --model all-MiniLM-L6-v2
+node bench/languages/run.ts
 node bench/languages/run.ts --model multilingual-e5-small
 ```
 
@@ -269,74 +270,25 @@ Each language has the same 488 passages and the same 900 questions, and each que
 
 Scores are the mean reciprocal rank (MRR) of the right passage in the first ten hits, with the 95% confidence interval. Questions about one passage tend to succeed or fail together, so the interval is taken between passages.
 
-### Questions and documents in one language
+### Scores of the default model
 
-With the default local model, `all-MiniLM-L6-v2`. "Both" is what a local search does by default.
+With `bekko-embedding-v1-a25m` and no reranker. The last row asks English questions about German documents.
 
-| Language |       Keyword |        Vector |          Both | Both, reranked | Keyword, reranked |
-| -------- | ------------: | ------------: | ------------: | -------------: | ----------------: |
-| English  | 0.912 ± 0.018 | 0.897 ± 0.019 | 0.940 ± 0.014 |  0.965 ± 0.012 |     0.951 ± 0.015 |
-| Spanish  | 0.828 ± 0.025 | 0.449 ± 0.035 | 0.665 ± 0.032 |  0.726 ± 0.030 |     0.764 ± 0.027 |
-| German   | 0.811 ± 0.026 | 0.530 ± 0.035 | 0.716 ± 0.029 |  0.742 ± 0.028 |     0.742 ± 0.028 |
-| Japanese | 0.781 ± 0.027 | 0.075 ± 0.017 | 0.263 ± 0.030 |  0.231 ± 0.026 |     0.392 ± 0.026 |
-| Chinese  | 0.880 ± 0.022 | 0.145 ± 0.023 | 0.425 ± 0.034 |  0.325 ± 0.030 |     0.445 ± 0.027 |
-| Arabic   | 0.691 ± 0.030 | 0.022 ± 0.009 | 0.186 ± 0.024 |  0.161 ± 0.020 |     0.267 ± 0.021 |
-| Hindi    | 0.673 ± 0.031 | 0.026 ± 0.009 | 0.171 ± 0.024 |  0.198 ± 0.025 |     0.359 ± 0.025 |
+| Questions and documents |       Keyword |        Vector |          Both |
+| ----------------------- | ------------: | ------------: | ------------: |
+| English                 | 0.912 ± 0.018 | 0.931 ± 0.016 | 0.949 ± 0.014 |
+| Spanish                 | 0.832 ± 0.025 | 0.908 ± 0.018 | 0.929 ± 0.016 |
+| German                  | 0.817 ± 0.026 | 0.912 ± 0.018 | 0.932 ± 0.016 |
+| Japanese                | 0.791 ± 0.026 | 0.921 ± 0.017 | 0.930 ± 0.015 |
+| Chinese                 | 0.880 ± 0.022 | 0.906 ± 0.018 | 0.924 ± 0.016 |
+| Arabic                  | 0.721 ± 0.030 | 0.865 ± 0.022 | 0.881 ± 0.021 |
+| Hindi                   | 0.691 ± 0.031 | 0.823 ± 0.025 | 0.842 ± 0.024 |
+| English → German        | 0.386 ± 0.037 | 0.894 ± 0.019 | 0.898 ± 0.019 |
 
-With `multilingual-e5-small`:
-
-| Language |       Keyword |        Vector |          Both | Both, reranked | Keyword, reranked |
-| -------- | ------------: | ------------: | ------------: | -------------: | ----------------: |
-| English  | 0.912 ± 0.018 | 0.929 ± 0.016 | 0.953 ± 0.013 |  0.967 ± 0.012 |     0.951 ± 0.015 |
-| Spanish  | 0.832 ± 0.025 | 0.906 ± 0.019 | 0.907 ± 0.019 |  0.796 ± 0.024 |     0.764 ± 0.027 |
-| German   | 0.817 ± 0.026 | 0.903 ± 0.019 | 0.891 ± 0.020 |  0.764 ± 0.026 |     0.738 ± 0.028 |
-| Japanese | 0.791 ± 0.026 | 0.889 ± 0.020 | 0.899 ± 0.019 |  0.390 ± 0.025 |     0.388 ± 0.026 |
-| Chinese  | 0.880 ± 0.022 | 0.906 ± 0.019 | 0.925 ± 0.017 |  0.439 ± 0.027 |     0.450 ± 0.028 |
-| Arabic   | 0.721 ± 0.030 | 0.851 ± 0.023 | 0.831 ± 0.025 |  0.285 ± 0.021 |     0.262 ± 0.021 |
-| Hindi    | 0.692 ± 0.031 | 0.818 ± 0.025 | 0.812 ± 0.027 |  0.342 ± 0.024 |     0.341 ± 0.026 |
-
-- MiniLM knows English. In Japanese, Chinese, Arabic and Hindi it finds little, and adding it to keyword search loses most of what keywords find.
-- The local reranker knows English too. After the multilingual model it lowers the score in all six other languages. After MiniLM it raises Spanish, German and Hindi a little, but they stay below keyword search alone.
-- Even with the multilingual model, Arabic and Hindi score 0.12 and 0.14 below English, by both together. The other four are 0.03 to 0.06 below.
-- MiniLM reads 256 tokens at a time, so it cuts more passages in two, most of all in Arabic and Hindi. That is why keyword scores differ a little between the models.
-
-### Questions in one language, documents in another
-
-With the default local model:
-
-| Questions → documents |       Keyword |        Vector |          Both | Both, reranked |
-| --------------------- | ------------: | ------------: | ------------: | -------------: |
-| Spanish → English     | 0.341 ± 0.037 | 0.315 ± 0.035 | 0.423 ± 0.037 |  0.415 ± 0.037 |
-| German → English      | 0.367 ± 0.038 | 0.365 ± 0.035 | 0.454 ± 0.037 |  0.440 ± 0.036 |
-| Japanese → English    | 0.064 ± 0.019 | 0.055 ± 0.016 | 0.098 ± 0.022 |  0.065 ± 0.017 |
-| Chinese → English     | 0.065 ± 0.020 | 0.064 ± 0.018 | 0.086 ± 0.022 |  0.078 ± 0.021 |
-| Arabic → English      | 0.040 ± 0.016 | 0.020 ± 0.010 | 0.038 ± 0.014 |  0.029 ± 0.011 |
-| Hindi → English       | 0.031 ± 0.013 | 0.012 ± 0.008 | 0.033 ± 0.014 |  0.034 ± 0.014 |
-| English → Spanish     | 0.355 ± 0.037 | 0.494 ± 0.037 | 0.522 ± 0.036 |  0.572 ± 0.036 |
-| English → German      | 0.381 ± 0.037 | 0.472 ± 0.037 | 0.500 ± 0.036 |  0.545 ± 0.036 |
-| English → Japanese    | 0.064 ± 0.020 | 0.118 ± 0.022 | 0.146 ± 0.025 |  0.118 ± 0.021 |
-| English → Chinese     | 0.149 ± 0.028 | 0.180 ± 0.027 | 0.227 ± 0.031 |  0.222 ± 0.031 |
-| English → Arabic      | 0.045 ± 0.017 | 0.042 ± 0.014 | 0.060 ± 0.018 |  0.058 ± 0.018 |
-| English → Hindi       | 0.048 ± 0.017 | 0.032 ± 0.013 | 0.057 ± 0.018 |  0.058 ± 0.018 |
-
-With `multilingual-e5-small`:
-
-| Questions → documents |       Keyword |        Vector |          Both | Both, reranked |
-| --------------------- | ------------: | ------------: | ------------: | -------------: |
-| Spanish → English     | 0.341 ± 0.037 | 0.829 ± 0.024 | 0.773 ± 0.026 |  0.558 ± 0.032 |
-| German → English      | 0.367 ± 0.038 | 0.837 ± 0.023 | 0.799 ± 0.025 |  0.567 ± 0.032 |
-| Japanese → English    | 0.064 ± 0.019 | 0.741 ± 0.029 | 0.733 ± 0.029 |  0.268 ± 0.022 |
-| Chinese → English     | 0.065 ± 0.020 | 0.663 ± 0.033 | 0.666 ± 0.033 |  0.252 ± 0.023 |
-| Arabic → English      | 0.040 ± 0.016 | 0.652 ± 0.032 | 0.655 ± 0.032 |  0.218 ± 0.019 |
-| Hindi → English       | 0.031 ± 0.013 | 0.739 ± 0.029 | 0.740 ± 0.029 |  0.250 ± 0.021 |
-| English → Spanish     | 0.358 ± 0.037 | 0.870 ± 0.022 | 0.748 ± 0.028 |  0.662 ± 0.030 |
-| English → German      | 0.386 ± 0.037 | 0.839 ± 0.024 | 0.702 ± 0.029 |  0.652 ± 0.030 |
-| English → Japanese    | 0.066 ± 0.020 | 0.770 ± 0.028 | 0.719 ± 0.028 |  0.331 ± 0.025 |
-| English → Chinese     | 0.149 ± 0.028 | 0.750 ± 0.028 | 0.702 ± 0.029 |  0.377 ± 0.028 |
-| English → Arabic      | 0.045 ± 0.017 | 0.731 ± 0.029 | 0.687 ± 0.028 |  0.274 ± 0.021 |
-| English → Hindi       | 0.049 ± 0.017 | 0.831 ± 0.024 | 0.785 ± 0.025 |  0.279 ± 0.021 |
-
-Keywords find only what two languages write alike, such as names and numbers. With the multilingual model, vector search alone is as good as both together or better.
+- Both together score highest in every row.
+- Arabic and Hindi score 0.07 and 0.11 below English. The other four are at most 0.03 below.
+- Keywords find only what two languages write alike, such as names and numbers. The vectors find the rest.
+- The default reranker reads English only. After `multilingual-e5-small` it raised English from 0.95 to 0.97 and lowered the other six, Japanese from 0.90 to 0.39.
 
 These are from GitHub's hosted runners, on CPU with Node 26.15.0.
 
@@ -368,7 +320,7 @@ The mean reciprocal rank, without a reranker, at commit `27bd021`:
 | English → Arabic        | 0.045 ± 0.017 | 0.851 ± 0.023 | 0.800 ± 0.024 |
 | English → Hindi         | 0.049 ± 0.017 | 0.864 ± 0.021 | 0.822 ± 0.022 |
 
-Within one language it scores about the same as `multilingual-e5-small`. Across languages it scores higher, and vector search alone is again as good as both together or better.
+Within one language its vectors score about the same as the default local model's.
 
 ## Media bench
 
@@ -533,7 +485,7 @@ The workflow `.github/workflows/search-remote.yml` runs this round trip by hand 
 `.github/workflows/container-bench.yml` measures the [Cloudflare template](deploy.md#on-cloudflare) on Cloudflare, by hand. It has not been run yet, so there are no numbers here.
 
 - **Collection.** 100,000 documents in R2: 60,000 texts of three passages and 40,000 images, so 180,000 text and 40,000 image vectors. Each passage is six sentences of these docs. Its vector is the mean of those sentences' own embeddings with a little noise. An image's vector lies between those of two of 64 drawn pictures. The rankings mean nothing; the sizes and the work are those of a real collection. `node bench/container/build.ts` builds it once and keeps it for later runs.
-- **Spaces.** The full image loads SigLIP 2, MiniLM and CLAP, and embeds the queries itself. The slim image runs as `cloudflare/baai/bge-base-en-v1.5`: Cloudflare embeds the documents, and [the image's copy of the model](hosted.md#words-embedded-on-the-server) the words of a search. The run first compares the vectors of both copies for the same texts, and stops when they differ (`node bench/container/same-model.ts`).
+- **Spaces.** The full image loads SigLIP 2, Bekko and CLAP, and embeds the queries itself. The slim image runs as `cloudflare/baai/bge-base-en-v1.5`: Cloudflare embeds the documents, and [the image's copy of the model](hosted.md#words-embedded-on-the-server) the words of a search. The run first compares the vectors of both copies for the same texts, and stops when they differ (`node bench/container/same-model.ts`).
 - **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. Each container size runs words, then one image `like`. The ceiling is a p95 of 500 ms, and the smallest size within it is the one to use.
 - **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note.
 - **Cold starts.** The container sleeps after a minute without requests. Five times it is woken by a search, and five times by `warm`, which is followed by a search once `/readyz` answers.
