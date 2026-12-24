@@ -160,12 +160,18 @@ const job: z.ZodType<IngestJobStatus> = z.object({
 });
 
 const queued = z.object({ job: z.string().describe("The job to wait for.") });
+const missing = z
+  .array(z.string())
+  .optional()
+  .describe("Parts that documents in `needed` name and the server does not hold: send them again.");
 const syncQueued = queued.extend({
   needed: z
     .array(z.string())
     .min(1)
     .optional()
     .describe("The ids whose content to send; absent when the sync wants none."),
+  missing,
+  unread,
 });
 const putWritten = z.object({
   writtenIds: z.array(z.string()),
@@ -176,6 +182,7 @@ const putWritten = z.object({
 });
 const syncWritten = z.object({
   needed: z.array(z.string()).describe("The ids whose content to send."),
+  missing,
   unread,
   failed: count.optional().describe("How many documents a job could not index."),
   errors: itemErrors.optional().describe("The documents a job could not index."),
@@ -219,6 +226,9 @@ export const ANSWERS = {
       .record(z.string(), z.enum(["string", "number", "strings", "version"]))
       .describe("Each field's type. A later server may add a type; accept it."),
     convertWith: z.array(z.string()).optional(),
+    partLimit: count
+      .optional()
+      .describe("From a server that takes media in parts: the most bytes one part may have."),
   }) as unknown as z.ZodType<IndexDescription>,
   status: z.object({
     collection: z.string(),
