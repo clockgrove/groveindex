@@ -758,11 +758,11 @@ test("a table folder that is missing or half there fails the publish, and nothin
   const [table, versions, aside] = ["settings.lance", "settings.lance/_versions", "aside"].map(
     (name) => join(dir, name),
   ) as [string, string, string];
-  // The table's versions are gone and its folder is there.
+  // The table's versions are gone and its folder is there: that is no table.
   await waits(
     () => rename(versions, aside),
     () => rename(aside, versions),
-    /ENOENT.*settings\.lance/,
+    /lacks the table settings/,
   );
   // The table's folder is gone: nothing says it was dropped, so it is not taken for dropped.
   await waits(
