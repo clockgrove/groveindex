@@ -17,3 +17,4 @@ Search any media library by words or by example, for people and agents, on the u
 - Its vocabulary is documents, fields, collections, embedders and stores, with no domain words.
 - Every issue goes through `pendulum file-issue` with a native type, one priority label and `--labels pendulum:objective,pendulum:draft`; only a very small fix goes without those two. Every pull request closes an issue (`Fixes #N`).
 - Docs state what holds now.
+- A change adds no entry to a file that unrelated changes also add to when the item can carry it itself. A list that must exist is sorted and checked against what it lists.
