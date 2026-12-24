@@ -1,0 +1,656 @@
+/**
+ * The ledger of one index folder: a SQLite file that every program on the folder shares. It holds
+ * the documents waiting to be indexed, their jobs, the vendor jobs already paid for and the save
+ * counter: names, numbers and fields. It never holds text, media, vectors or a message that could
+ * quote a document.
+ */
+import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { GroveIndexError } from "./errors.ts";
+import type { FieldValue, JobRecord } from "./store.ts";
+
+/** The tables a copy of the ledger carries. A change file needs each to have a primary key. */
+export const COPIED = {
+  counter: "name TEXT PRIMARY KEY, value INTEGER NOT NULL",
+  documents:
+    "seq INTEGER PRIMARY KEY, job TEXT NOT NULL, collection TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, tries INTEGER NOT NULL, fields TEXT, file TEXT, error TEXT, details TEXT",
+  jobs: "job TEXT PRIMARY KEY, collection TEXT NOT NULL, control TEXT, created INTEGER NOT NULL, details TEXT",
+  vendor_jobs:
+    "embedder TEXT NOT NULL, sha256 TEXT NOT NULL, view TEXT NOT NULL, job TEXT NOT NULL, segments TEXT, PRIMARY KEY (embedder, sha256, view)",
+} as const;
+
+/** This folder's own book-keeping, which no copy carries. */
+export const LOCAL = {
+  /** The changes of each transaction since the folder had a copy, until they are published. */
+  outbox: "n INTEGER PRIMARY KEY AUTOINCREMENT, changes BLOB NOT NULL",
+  /** The marks of the last swap known to have landed and of the one being sent. */
+  marks: "name TEXT PRIMARY KEY, mark TEXT NOT NULL",
+  /** Files of the copy that nothing names any more. */
+  deletes: "name TEXT PRIMARY KEY",
+  /** Removals that are done here and not yet in the copy, with the outbox number that carries each. */
+  removals: "seq INTEGER PRIMARY KEY, n INTEGER NOT NULL",
+} as const;
+
+const INDEXES = [
+  "documents_waiting ON documents(collection, id) WHERE state = 'waiting'",
+  "documents_order ON documents(seq) WHERE state = 'waiting'",
+  "documents_file ON documents(file) WHERE state = 'waiting'",
+  "documents_job ON documents(job, state)",
+];
+
+/** How long a transaction waits for another program's. Each is a few statements, with no `await`. */
+const BUSY_MS = 10_000;
+
+/**
+ * A commit is on disk before it is answered, a deleted row leaves no bytes behind, and the file
+ * beside the ledger shrinks after a checkpoint. On macOS only a full sync reaches the disk.
+ */
+const SETTINGS: Record<string, string | number> = {
+  journal_mode: "wal",
+  synchronous: 2,
+  secure_delete: 1,
+  journal_size_limit: 0,
+  ...(process.platform === "darwin" && { fullfsync: 1, checkpoint_fullfsync: 1 }),
+};
+
+const SETTLED = ["done", "failed", "cancelled", "replaced"] as const;
+type Settled = (typeof SETTLED)[number];
+export type State = Settled | "waiting";
+
+/** One document's work. A put or a removal replaces the waiting work of its id; a patch waits for it. */
+export interface Work {
+  id: string;
+  kind: "put" | "patch" | "remove";
+  fields?: Record<string, FieldValue>;
+}
+
+export interface Waiting extends Work {
+  seq: number;
+  job: string;
+  collection: string;
+  tries: number;
+  /** The queue file that holds the document as it was sent. */
+  file?: string;
+}
+
+/** Why a document's work failed: a code and details that quote nothing of the document. */
+export interface Failure {
+  code: string;
+  details?: Record<string, unknown>;
+}
+
+/** The work a call settled, and the queue files that no waiting work names any more. */
+export interface Change {
+  seqs: number[];
+  files: string[];
+}
+
+/** What `queue` answers: `known` when the job was queued before, with the numbers it got then. */
+export interface Queued extends Change {
+  known: boolean;
+}
+
+export interface JobCounts extends Record<State | "total", number> {
+  job: string;
+  collection: string;
+  control?: "paused" | "cancelled";
+  created: number;
+  details?: unknown;
+  /** The failed documents, in order. */
+  errors: { id: string; error: Failure }[];
+}
+
+type Key = Pick<JobRecord, "sha256" | "view">;
+type Row = Record<string, unknown>;
+/** A transaction's work is a plain function: one that returns a promise is a type error. */
+type Sync<T> = T extends PromiseLike<unknown> ? never : T;
+
+const json = (value: unknown) => (value === undefined ? null : JSON.stringify(value));
+const parsed = (text: unknown) => (text == null ? undefined : JSON.parse(String(text)));
+const IN = "(SELECT value FROM json_each(?))";
+
+const SQLITE_BUSY = 5;
+const isBusy = (error: unknown) => (error as { errcode?: number }).errcode === SQLITE_BUSY;
+/** `store_locked` for a transaction that another program's outlasted, else the error itself. */
+const locked = (error: unknown) =>
+  isBusy(error)
+    ? new GroveIndexError("store_locked", "Another program is writing the ledger.", {
+        cause: error,
+      })
+    : error;
+
+const PAUSE = new Int32Array(new SharedArrayBuffer(4));
+/** SQLite does not wait for another program when it changes the journal mode, so this does. */
+function patiently(work: () => void) {
+  const end = performance.now() + BUSY_MS;
+  for (;;) {
+    try {
+      return work();
+    } catch (error) {
+      if (!isBusy(error) || performance.now() >= end) throw error;
+      Atomics.wait(PAUSE, 0, 0, 5);
+    }
+  }
+}
+
+/** A job's details without these ids, as keys or as values. */
+function without(value: unknown, ids: Set<string>): unknown {
+  if (typeof value === "string") return ids.has(value) ? "" : value;
+  if (Array.isArray(value)) return value.map((item) => without(item, ids));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, item]) =>
+      ids.has(key) ? [] : [[key, without(item, ids)]],
+    ),
+  );
+}
+
+export class Ledger {
+  private readonly db: DatabaseSync;
+  private open = false;
+
+  /** Removals marked done in the open transaction. */
+  private removed: number[] = [];
+
+  /** Opens the ledger of the folder `dir`, making it when there is none. */
+  constructor(dir: string) {
+    this.db = new DatabaseSync(join(dir, "ledger.db"), { timeout: BUSY_MS });
+    try {
+      for (const [name, value] of Object.entries(SETTINGS)) {
+        patiently(() => this.db.exec(`PRAGMA ${name} = ${value}`));
+        if (this.get(`PRAGMA ${name}`)?.[name] !== value)
+          throw new GroveIndexError(
+            "store_settings_invalid",
+            `The ledger in ${dir} did not take ${name} = ${value}.`,
+            { hint: "Put the index folder on a file system that takes this SQLite setting." },
+          );
+      }
+      for (const [name, columns] of Object.entries({ ...COPIED, ...LOCAL }))
+        this.db.exec(`CREATE TABLE IF NOT EXISTS ${name}(${columns})`);
+      for (const index of INDEXES) this.db.exec(`CREATE INDEX IF NOT EXISTS ${index}`);
+    } catch (error) {
+      this.db.close();
+      throw locked(error);
+    }
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  private all(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).all(...values) as Row[];
+  }
+
+  private get(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).get(...values) as Row | undefined;
+  }
+
+  /**
+   * Runs `work` as one transaction; inside another it joins that one. Where the folder has a copy,
+   * the changes to the copied tables go to the outbox in the same transaction.
+   */
+  write<T>(work: () => Sync<T>): T {
+    if (this.open) return work();
+    this.removed = [];
+    const sessions = Object.keys(COPIED).map((table) => this.db.createSession({ table }));
+    try {
+      this.db.exec("BEGIN IMMEDIATE");
+      this.open = true;
+      const result = work();
+      const changes = Buffer.concat(sessions.map((session) => session.changeset()));
+      if (changes.length && this.get("SELECT 1 FROM marks")) {
+        const n = this.db.prepare("INSERT INTO outbox(changes) VALUES (?)").run(changes);
+        for (const seq of this.removed)
+          this.all("INSERT OR REPLACE INTO removals VALUES (?, ?)", seq, n.lastInsertRowid);
+      }
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw locked(error);
+    } finally {
+      this.open = false;
+      for (const session of sessions) session.close();
+    }
+  }
+
+  /** The last number given to a document. It only goes up, also after `forget`. */
+  last(): number {
+    return Number(this.get("SELECT value FROM counter WHERE name = 'seq'")?.value ?? 0);
+  }
+
+  /**
+   * Raises the counter to `seq`, the highest number the index holds, and never lowers it. A new
+   * ledger beside an index that has documents needs it, or their next saves would count as older.
+   */
+  atLeast(seq: number) {
+    this.write(() =>
+      this.all(
+        `INSERT INTO counter VALUES ('seq', ?1)
+         ON CONFLICT (name) DO UPDATE SET value = max(value, ?1)`,
+        seq,
+      ),
+    );
+  }
+
+  /** The state of each of these numbers that the ledger still holds. */
+  states(seqs: number[]): Map<number, State> {
+    const rows = this.all(
+      `SELECT seq, state FROM documents WHERE seq IN ${IN}`,
+      JSON.stringify(seqs),
+    );
+    return new Map(rows.map(({ seq, state }) => [Number(seq), state as State]));
+  }
+
+  /**
+   * Queues one request's documents as a job and numbers them in order. A put or a removal replaces
+   * the waiting saves and patches of its id; a waiting removal stays, and the put follows it. A
+   * known job is a request sent again: nothing changes, and the answer has its numbers.
+   */
+  queue(request: {
+    job: string;
+    collection: string;
+    documents: Work[];
+    /** The request's queue file. */
+    file?: string;
+    details?: unknown;
+  }): Queued {
+    const { job, collection, documents, file } = request;
+    if (![job, collection, ...documents.map(({ id }) => id)].every((name) => name.isWellFormed()))
+      throw new RangeError("Invalid ledger identifier");
+    return this.write(() => {
+      const known = this.get("SELECT collection FROM jobs WHERE job = ?", job);
+      if (known) {
+        if (known.collection !== collection)
+          throw new GroveIndexError("conflict", `The job ${job} is of another collection.`);
+        const rows = this.all("SELECT seq FROM documents WHERE job = ? ORDER BY seq", job);
+        return { seqs: rows.map((row) => Number(row.seq)), files: [], known: true };
+      }
+      this.all(
+        "INSERT INTO jobs VALUES (?, ?, NULL, ?, ?)",
+        job,
+        collection,
+        Date.now(),
+        json(request.details),
+      );
+      // From the larger of the counter and the highest number in use, so a copy cannot go back.
+      const count = this.get(
+        `INSERT INTO counter VALUES ('seq', (SELECT ifnull(max(seq), 0) FROM documents) + ?1)
+         ON CONFLICT (name) DO UPDATE
+         SET value = max(value, (SELECT ifnull(max(seq), 0) FROM documents)) + ?1 RETURNING value`,
+        documents.length,
+      );
+      let seq = Number(count?.value) - documents.length;
+      const first = seq + 1;
+      const replaced: number[] = [];
+      for (const { id, kind, fields } of documents) {
+        if (kind !== "patch") {
+          const older = this.all(
+            "SELECT seq FROM documents WHERE collection = ? AND id = ? AND state = 'waiting' AND kind <> 'remove'",
+            collection,
+            id,
+          );
+          replaced.push(...older.map((row) => Number(row.seq)));
+        }
+        this.all(
+          "INSERT INTO documents VALUES (?, ?, ?, ?, ?, 'waiting', 0, ?, ?, NULL, NULL)",
+          ++seq,
+          job,
+          collection,
+          id,
+          kind,
+          json(fields),
+          file ?? null,
+        );
+      }
+      const { files } = this.settle("replaced", replaced);
+      return { seqs: documents.map((_, i) => first + i), files, known: false };
+    });
+  }
+
+  /** Waiting work in order, with its fields: all of it, or one collection's. */
+  waiting(collection?: string): Waiting[] {
+    return this.all(
+      "SELECT * FROM documents WHERE state = 'waiting' AND collection = ifnull(?, collection) ORDER BY seq",
+      collection ?? null,
+    ).map(decode);
+  }
+
+  /**
+   * The next batch, in order: work with no earlier waiting work for its id, in a job that is not
+   * paused. `skip` names work the caller leaves waiting, such as work it lacks a key for.
+   */
+  take(limit: number, skip: number[] = []): Waiting[] {
+    return this.all(
+      `SELECT * FROM documents d WHERE state = 'waiting' AND seq NOT IN ${IN}
+       AND NOT EXISTS (SELECT 1 FROM documents e WHERE e.collection = d.collection AND e.id = d.id
+         AND e.state = 'waiting' AND e.seq < d.seq)
+       AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job = d.job AND j.control = 'paused')
+       ORDER BY seq LIMIT ?`,
+      JSON.stringify(skip),
+      limit,
+    ).map(decode);
+  }
+
+  /** Marks committed work done. Work replaced or cancelled meanwhile stays as it is. */
+  done(seqs: number[]): Change {
+    return this.write(() => this.settle("done", seqs));
+  }
+
+  /** Takes waiting work back. Work that was done meanwhile is not in the answer. */
+  cancel(seqs: number[]): Change {
+    return this.write(() => this.settle("cancelled", seqs));
+  }
+
+  /** Counts a try that failed. The work stays waiting when it is to be tried `again`. */
+  fail(seq: number, error: Failure, again = false): Change {
+    return this.write(() => {
+      this.all(
+        "UPDATE documents SET tries = tries + 1, error = ?, details = ? WHERE seq = ? AND state = 'waiting'",
+        error.code,
+        json(error.details),
+        seq,
+      );
+      return again ? { seqs: [], files: [] } : this.settle("failed", [seq], error);
+    });
+  }
+
+  /** A settled row keeps what it was, not what its document holds. */
+  private settle(state: Settled, seqs: number[], error?: Failure): Change {
+    const list = JSON.stringify(seqs);
+    const waiting = `state = 'waiting' AND seq IN ${IN}`;
+    const rows = this.all(
+      `SELECT seq, file, kind FROM documents WHERE ${waiting} ORDER BY seq`,
+      list,
+    );
+    if (state === "done")
+      for (const row of rows) if (row.kind === "remove") this.removed.push(Number(row.seq));
+    this.all(
+      `UPDATE documents SET state = ?, fields = NULL, file = NULL, error = ?, details = ? WHERE ${waiting}`,
+      state,
+      error?.code ?? null,
+      json(error?.details),
+      list,
+    );
+    const files = new Set(rows.flatMap(({ file }) => (file == null ? [] : [String(file)])));
+    return {
+      seqs: rows.map((row) => Number(row.seq)),
+      files: [...files].filter((file) => !this.named(file)),
+    };
+  }
+
+  /** Whether waiting work names this queue file. */
+  named(file: string): boolean {
+    return !!this.get("SELECT 1 FROM documents WHERE state = 'waiting' AND file = ?", file);
+  }
+
+  /** The queue files that waiting work names. */
+  files(): string[] {
+    return this.all(
+      "SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL ORDER BY file",
+    ).map(({ file }) => String(file));
+  }
+
+  /** A job and its counts, or nothing when there is no such job. */
+  job(job: string): JobCounts | undefined {
+    const row = this.get("SELECT * FROM jobs WHERE job = ?", job);
+    if (!row) return undefined;
+    const counts: Record<string, number> = Object.fromEntries(
+      this.all("SELECT state, count(*) AS n FROM documents WHERE job = ? GROUP BY state", job).map(
+        ({ state, n }) => [state, Number(n)],
+      ),
+    );
+    const failed = this.all(
+      "SELECT * FROM documents WHERE job = ? AND state = 'failed' ORDER BY seq",
+      job,
+    );
+    const count = (state: State) => counts[state] ?? 0;
+    return {
+      job,
+      collection: String(row.collection),
+      ...(row.control != null && { control: row.control as "paused" | "cancelled" }),
+      created: Number(row.created),
+      ...(row.details != null && { details: parsed(row.details) }),
+      total: Object.values(counts).reduce((sum, n) => sum + n, 0),
+      waiting: count("waiting"),
+      done: count("done"),
+      failed: count("failed"),
+      cancelled: count("cancelled"),
+      replaced: count("replaced"),
+      errors: failed.map((item) => ({ id: String(item.id), error: failure(item)! })),
+    };
+  }
+
+  /** Replaces what a job records of itself, such as its price. */
+  describe(job: string, details: unknown) {
+    this.write(() => this.all("UPDATE jobs SET details = ? WHERE job = ?", json(details), job));
+  }
+
+  /**
+   * Pauses a job, lets it go on, or cancels its waiting work. A job with nothing waiting, or a
+   * cancelled one, stays as it is.
+   */
+  control(job: string, action: "pause" | "resume" | "cancel"): Change {
+    return this.write(() => {
+      const none: Change = { seqs: [], files: [] };
+      const now = this.job(job);
+      if (!now?.waiting || now.control === "cancelled") return none;
+      const control = { pause: "paused", resume: null, cancel: "cancelled" }[action];
+      this.all("UPDATE jobs SET control = ? WHERE job = ?", control, job);
+      if (action !== "cancel") return none;
+      const rows = this.all("SELECT seq FROM documents WHERE job = ? AND state = 'waiting'", job);
+      return this.settle(
+        "cancelled",
+        rows.map((row) => Number(row.seq)),
+      );
+    });
+  }
+
+  /** Drops the jobs queued before `cutoff` that have nothing waiting, with their documents. */
+  forget(cutoff: number) {
+    this.write(() => {
+      const ended = `created < ? AND NOT EXISTS
+        (SELECT 1 FROM documents d WHERE d.job = jobs.job AND d.state = 'waiting')`;
+      this.all(`DELETE FROM documents WHERE job IN (SELECT job FROM jobs WHERE ${ended})`, cutoff);
+      this.all(`DELETE FROM jobs WHERE ${ended}`, cutoff);
+    });
+  }
+
+  /**
+   * Clears the ids of removed documents from their settled rows and from their jobs' details.
+   * `checkpoint` then takes them out of the file. Where the folder has a copy, the outbox holds
+   * the ids until `published`.
+   */
+  erase(collection: string, ids: string[]) {
+    const list = JSON.stringify(ids);
+    const settled = `collection = ? AND state <> 'waiting' AND id IN ${IN}`;
+    this.write(() => {
+      const jobs = this.all(
+        `SELECT job, details FROM jobs WHERE details IS NOT NULL
+         AND job IN (SELECT job FROM documents WHERE ${settled})`,
+        collection,
+        list,
+      );
+      for (const { job, details } of jobs)
+        this.all(
+          "UPDATE jobs SET details = ? WHERE job = ?",
+          json(without(parsed(details), new Set(ids))),
+          String(job),
+        );
+      this.all(`UPDATE documents SET id = '', details = NULL WHERE ${settled}`, collection, list);
+      // A change file already in the copy can hold the ids, so the next publish cuts a new base.
+      if (this.get("SELECT 1 FROM marks")) this.mark("base", crypto.randomUUID());
+    });
+  }
+
+  /**
+   * Moves every commit into the ledger's one file and empties the file beside it. Answers whether
+   * it finished: a program in the middle of a read holds it up, and the caller tries again.
+   */
+  checkpoint(): boolean {
+    this.db.exec("PRAGMA busy_timeout = 0");
+    try {
+      return this.get("PRAGMA wal_checkpoint(TRUNCATE)")?.busy === 0;
+    } catch (error) {
+      if (isBusy(error)) return false;
+      throw error;
+    } finally {
+      this.db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+    }
+  }
+
+  /** The recorded vendor jobs of one embedder with these keys. */
+  vendorJobs(embedder: string, keys: Key[]): JobRecord[] {
+    const one = "SELECT * FROM vendor_jobs WHERE embedder = ? AND sha256 = ? AND view = ?";
+    return keys.flatMap(({ sha256, view }) =>
+      this.all(one, embedder, sha256, view).map((row) => ({
+        sha256,
+        view,
+        job: String(row.job),
+        ...(row.segments != null && { segments: parsed(row.segments) }),
+      })),
+    );
+  }
+
+  /** Records vendor jobs when they are submitted, replacing any with the same key. */
+  recordVendorJobs(embedder: string, jobs: JobRecord[]) {
+    this.write(() => {
+      for (const { sha256, view, job, segments } of jobs)
+        this.all(
+          "INSERT OR REPLACE INTO vendor_jobs VALUES (?, ?, ?, ?, ?)",
+          embedder,
+          sha256,
+          view,
+          job,
+          json(segments),
+        );
+    });
+  }
+
+  removeVendorJobs(embedder: string, keys: Key[]) {
+    this.write(() => {
+      for (const { sha256, view } of keys)
+        this.all(
+          "DELETE FROM vendor_jobs WHERE embedder = ? AND sha256 = ? AND view = ?",
+          embedder,
+          sha256,
+          view,
+        );
+    });
+  }
+
+  /**
+   * The swap marks. The folder has a copy from its first mark on, and fills the outbox from then.
+   * `base` is set, to a new value each time, when the copy needs a new base; `queue` is the
+   * publisher's list of the queue files in the copy.
+   */
+  marks(): { landed?: string; sending?: string; base?: string; queue?: string } {
+    return Object.fromEntries(
+      this.all("SELECT * FROM marks").map(({ name, mark }) => [name, mark]),
+    );
+  }
+
+  /** Sets a mark, or clears it. */
+  mark(name: "landed" | "sending" | "base" | "queue", mark: string | undefined) {
+    this.write(() => {
+      this.all("DELETE FROM marks WHERE name = ?", name);
+      if (mark !== undefined) this.all("INSERT INTO marks VALUES (?, ?)", name, mark);
+    });
+  }
+
+  /** The change files not yet published, in order. Each is one transaction. */
+  outbox(): { n: number; changes: Uint8Array }[] {
+    return this.all("SELECT * FROM outbox ORDER BY n").map(({ n, changes }) => ({
+      n: Number(n),
+      changes: changes as Uint8Array,
+    }));
+  }
+
+  /** The last change file not yet published, and the bytes of them all, without reading them. */
+  unpublished(): { through: number; bytes: number } {
+    const sql =
+      "SELECT ifnull(max(n), 0) AS n, ifnull(sum(length(changes)), 0) AS bytes FROM outbox";
+    const row = this.get(sql);
+    return { through: Number(row?.n), bytes: Number(row?.bytes) };
+  }
+
+  /** Drops the change files up to `through`, once a swap that carries them has landed. */
+  published(through: number) {
+    this.write(() => {
+      this.all("DELETE FROM outbox WHERE n <= ?", through);
+      this.all("DELETE FROM removals WHERE n <= ?", through);
+    });
+  }
+
+  /** Removals done here that the copy does not have yet, each with its outbox number. */
+  unpublishedRemovals(): { seq: number; n: number }[] {
+    return this.all("SELECT * FROM removals ORDER BY seq").map(({ seq, n }) => ({
+      seq: Number(seq),
+      n: Number(n),
+    }));
+  }
+
+  /**
+   * Writes a base to the new file `path`: the copied tables as they are now, with no local table
+   * and no freed page. Answers the last change file the base already holds, for `published`. The
+   * base and that number are of one moment.
+   */
+  base(path: string): number {
+    if (this.open) throw new Error("A base is not cut inside a transaction.");
+    this.all("ATTACH ? AS base", path);
+    try {
+      this.db.exec("BEGIN");
+      for (const [name, columns] of Object.entries(COPIED))
+        this.db.exec(
+          `CREATE TABLE base.${name}(${columns}); INSERT INTO base.${name} SELECT * FROM main.${name}`,
+        );
+      const through = Number(this.get("SELECT ifnull(max(n), 0) AS n FROM outbox")?.n);
+      this.db.exec("COMMIT");
+      return through;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    } finally {
+      this.db.exec("DETACH base");
+    }
+  }
+
+  /** The files of the copy waiting to be deleted. */
+  deletes(): string[] {
+    return this.all("SELECT name FROM deletes ORDER BY name").map(({ name }) => String(name));
+  }
+
+  /** Lists files of the copy for deletion, so a crash does not forget them. */
+  toDelete(names: string[]) {
+    this.write(() => {
+      for (const name of names) this.all("INSERT OR IGNORE INTO deletes VALUES (?)", name);
+    });
+  }
+
+  /** Takes deleted files off the list. */
+  deleted(names: string[]) {
+    this.write(() => this.all(`DELETE FROM deletes WHERE name IN ${IN}`, JSON.stringify(names)));
+  }
+}
+
+const failure = (row: Row): Failure | undefined =>
+  row.error == null
+    ? undefined
+    : {
+        code: String(row.error),
+        ...(row.details != null && { details: parsed(row.details) }),
+      };
+
+function decode(row: Row): Waiting {
+  return {
+    seq: Number(row.seq),
+    job: String(row.job),
+    collection: String(row.collection),
+    id: String(row.id),
+    kind: row.kind as Work["kind"],
+    tries: Number(row.tries),
+    ...(row.fields != null && { fields: parsed(row.fields) }),
+    ...(row.file != null && { file: String(row.file) }),
+  };
+}
