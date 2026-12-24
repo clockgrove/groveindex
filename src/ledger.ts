@@ -528,6 +528,7 @@ export class Ledger {
         json({ ...details, patched: { ...details.patched, ...fields }, patchedBy: by }),
         seq,
       );
+      this.outdated([seq]);
       return true;
     });
   }
@@ -580,16 +581,12 @@ export class Ledger {
     const list = JSON.stringify(seqs);
     const waiting = `state = 'waiting' AND seq IN ${IN}`;
     const rows = this.all(
-      `SELECT seq, file, kind, json_extract(details, '$.patched') AS patched
-       FROM documents WHERE ${waiting} ORDER BY seq`,
+      `SELECT seq, file, kind FROM documents WHERE ${waiting} ORDER BY seq`,
       list,
     );
-    if (state === "done") {
+    if (state === "done")
       for (const row of rows)
         this.settledNow.push([Number(row.seq), Number(row.kind === "remove")]);
-      // Not when the patch is made: until the save lands, its request holds the earlier values.
-      this.outdated(rows.flatMap((row) => (row.patched == null ? [] : [Number(row.seq)])));
-    }
     this.all(
       `UPDATE documents SET state = ?, fields = NULL, file = NULL, error = ?, details = ? WHERE ${waiting}`,
       state,
@@ -606,8 +603,8 @@ export class Ledger {
   }
 
   /**
-   * Records that a copy's files can hold earlier values of these documents, which waited to be
-   * saved. They go as the earlier version of a document that was saved again does.
+   * Records that queue files and a copy can hold earlier values of these documents, which waited
+   * to be saved. They go as the earlier version of a document that was saved again does.
    */
   private outdated(seqs: number[]) {
     const ids: Record<string, string[]> = {};
@@ -640,6 +637,55 @@ export class Ledger {
     return this.all(
       "SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL ORDER BY file",
     ).map(({ file }) => String(file));
+  }
+
+  /** The queue file of a waiting document. An erasure can have written it again under a new name. */
+  fileOf(seq: number): string | undefined {
+    return this.get(
+      "SELECT file FROM documents WHERE seq = ? AND state = 'waiting' AND file IS NOT NULL",
+      seq,
+    )?.file as string | undefined;
+  }
+
+  /**
+   * The queue files that can hold more than what waits: a document of the request is settled, or
+   * was patched. With each, the ids that wait and the fields that patches laid over them.
+   */
+  outgrown(): Map<string, Map<string, Record<string, FieldValue> | undefined>> {
+    const found = new Map<string, Map<string, Record<string, FieldValue> | undefined>>();
+    for (const row of this.all(
+      `SELECT file, id, json_extract(details, '$.patched') AS patched FROM documents
+       WHERE state = 'waiting' AND file IN (SELECT d.file FROM documents d
+         WHERE d.state = 'waiting' AND d.file IS NOT NULL
+         AND (json_extract(d.details, '$.patched') IS NOT NULL OR EXISTS
+           (SELECT 1 FROM documents e WHERE e.job = d.job AND e.state <> 'waiting')))`,
+    )) {
+      const file = String(row.file);
+      if (!found.has(file)) found.set(file, new Map());
+      found.get(file)!.set(String(row.id), parsed(row.patched) as Record<string, FieldValue>);
+    }
+    return found;
+  }
+
+  /** Names `to` in place of the queue file `from`. Answers whether waiting work still named it. */
+  refile(from: string, to: string): boolean {
+    return this.write(() => {
+      const rows = this.all(
+        "SELECT seq, fields, details FROM documents WHERE state = 'waiting' AND file = ?",
+        from,
+      );
+      for (const { seq, fields, details } of rows) {
+        const { patched } = (parsed(details) ?? {}) as { patched?: object };
+        const now = fields == null ? undefined : { ...(parsed(fields) as object), ...patched };
+        this.all(
+          "UPDATE documents SET file = ?, fields = ? WHERE seq = ?",
+          to,
+          json(now),
+          Number(seq),
+        );
+      }
+      return rows.length > 0;
+    });
   }
 
   /** How many documents are in each state, over every job, and when the oldest waiting job was queued. */

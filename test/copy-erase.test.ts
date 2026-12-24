@@ -19,6 +19,7 @@ import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { FolderSaves } from "../src/step.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -308,6 +309,61 @@ test("the earlier value of a patched document waits as an earlier version does",
   assert.deepEqual(await holding(WORD), []);
   const filter = [{ field: "owner", op: "=" as const, value: "someone" }];
   assert.equal((await index.find({ filter })).hits.length, 3);
+});
+
+test("an erasure leaves in a waiting job's queue file only what still waits", {
+  timeout,
+}, async (t) => {
+  const { dir, open, objects, restored } = await place(t);
+  const { index, published } = await open();
+  t.after(() => index.close());
+  const holding = async (at = dir) =>
+    [...(await filesOf(at)), ...(await objects())]
+      .filter(({ bytes }) => bytes.includes(WORD))
+      .map(({ name }) => name);
+  const jobs = await index.jobs();
+  const { job } = await index.submit({
+    documents: [
+      { id: "removed", markdown: WORD },
+      { id: "replaced", markdown: WORD },
+      { id: "patched", markdown: "about bridges", fields: { owner: WORD } },
+      { id: "late", markdown: "about ferries" },
+      { id: "waits", markdown: "about harbours", fields: { owner: "theirs" } },
+    ],
+  });
+  await index.controlJob(job, "pause");
+  assert.ok(await published());
+  assert.ok((await holding()).some((name) => name.includes("queue")));
+  await index.remove("removed");
+  await index.put({ id: "replaced", markdown: "about towers" });
+  await index.patch("patched", { owner: "someone" });
+  for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes while the job waits");
+  assert.deepEqual(await holding(), []);
+  assert.deepEqual(await holding(await restored()), []);
+  // The job has chosen its work and is about to read the file when an erasure writes it again.
+  await index.remove("late");
+  const saves = FolderSaves.prototype as unknown as { load(...args: unknown[]): Promise<unknown> };
+  const load = saves.load;
+  let erased: Promise<unknown> | undefined;
+  // The job would try again after a read that failed, and hide it.
+  const unread: unknown[] = [];
+  t.mock.method(saves, "load", async function (this: unknown, ...args: unknown[]) {
+    await (erased ??= index.finishRemoval({ now: true }));
+    return Reflect.apply(load, this, args).catch((error) => {
+      unread.push(error);
+      throw error;
+    });
+  });
+  await index.controlJob(job, "resume");
+  const { superseded, failed } = await jobs.wait(job);
+  assert.ok(erased);
+  assert.deepEqual(unread, []);
+  assert.deepEqual([superseded, failed], [3, 0]);
+  const owner = async (id: string) => (await index.get({ id }))?.fields;
+  assert.deepEqual(await owner("patched"), { owner: "someone" });
+  assert.deepEqual(await owner("waits"), { owner: "theirs" });
+  assert.equal(await owner("removed"), undefined);
 });
 
 test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {
