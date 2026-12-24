@@ -25,7 +25,7 @@ runs() { [ -e "/proc/$1" ] || ps -p "$1" >/dev/null 2>&1; }
 # The folder or volume of a server's index, and which index in it.
 place() {
   docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}
-{{range .Config.Env}}{{println .}}{{end}}' "$1" | grep -E '^/|^GROVEINDEX_(STORE|COLLECTION)=.' | sort
+{{range .Config.Env}}{{println .}}{{end}}' "$1" | grep -E '^/|^GROVEINDEX_(INDEX|COLLECTION)=.' | sort
 }
 
 # Starts a server with what .env says now, and waits until it is ready. It must open the index of
@@ -35,7 +35,7 @@ start() {
   new=$(container "$1")
   old=$(container "$2")
   if [ -n "$old" ] && [ "$(place "$new")" != "$(place "$old")" ]; then
-    say "GROVEINDEX_DATA, GROVEINDEX_STORE or GROVEINDEX_COLLECTION in .env names another index."
+    say "GROVEINDEX_DATA, GROVEINDEX_INDEX or GROVEINDEX_COLLECTION in .env names another index."
     say "An update keeps the index. docs/deploy.md says how to move one to another disk."
     return 1
   fi

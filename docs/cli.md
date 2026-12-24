@@ -9,7 +9,7 @@ Every command takes these. Put them before or after the command name.
 | Option                       | Default                                          | What it does                                                                                                                                                                                                                                                                                                                                          |
 | ---------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--folder <dir>`             | the current folder                               | The folder to index. The local index goes in it.                                                                                                                                                                                                                                                                                                      |
-| `--index <dir>`              | `<folder>/.gidx`                                 | Where the local index is kept.                                                                                                                                                                                                                                                                                                                        |
+| `--index <dir>`              | `<folder>/.gidx`                                 | The local index's folder, as a path.                                                                                                                                                                                                                                                                                                                  |
 | `--collection <name>`        | `default`                                        | The collection to use.                                                                                                                                                                                                                                                                                                                                |
 | `--server <url>`             | none                                             | Use a GroveIndex server instead of the local index.                                                                                                                                                                                                                                                                                                   |
 | `--server-key-env <name>`    | `GROVEINDEX_API_KEY`                             | The environment variable that holds the server's API key.                                                                                                                                                                                                                                                                                             |
@@ -386,16 +386,11 @@ A folder index's status also lists its conversions, each only when there is one:
 ### gidx collections
 
 ```sh
-gidx collections [--store <folder>]
+gidx collections
+gidx collections --index ./my-index
 ```
 
-Lists the collections in a store, loading no model. Without `--store` it lists the store of the local index (`--index`, default `<folder>/.gidx`), or with `--server` the server's store.
-
-| Option             | What it does                 |
-| ------------------ | ---------------------------- |
-| `--store <folder>` | A folder, or a `file://` URL |
-
-`--store` with `--server` is `invalid_input`, and a store that is no folder is `store_settings_invalid`. Each line is `<name>  <documents> documents  spaces <id>@<revision>[, ...]  builtFrom <{"head","at"} as JSON>|none`, or `no collections`. `--json` prints `{"collections":[...]}`, each entry `{ name, spaces, documents, builtFrom }`.
+Lists the collections of the local index (`--index`, default `<folder>/.gidx`), or with `--server` the server's, loading no model. Each line is `<name>  <documents> documents  spaces <id>@<revision>[, ...]  builtFrom <{"head","at"} as JSON>|none`, or `no collections`. `--json` prints `{"collections":[...]}`, each entry `{ name, spaces, documents, builtFrom }`.
 
 ### gidx put
 
@@ -618,13 +613,12 @@ gidx serve --config server.json --folder ~/photos --port 7700
 gidx --server http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
 
 | Option                               | Default             | What it does                                                                                                                                                                                                                |
 | ------------------------------------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--config <file>`                    | none                | The server JSON with [keys](access.md) and [fields](server.md#declare-fields). This or `--config-json` is required.                                                                                                         |
 | `--config-json <json>`               | none                | The same JSON itself, for a host that passes it as a secret in the environment.                                                                                                                                             |
-| `--store <root>`                     | local index         | The index root, a folder or a `file://` URL.                                                                                                                                                                                |
 | `--body-limit <bytes>`               | 268435456           | Largest HTTP request body in bytes, from 1 to 268435456 (256 MiB). Larger bodies return HTTP 413 (`payload_too_large`).                                                                                                     |
 | `--cache-limit <bytes>`              | a quarter of memory | Bytes for the LanceDB caches, shared by every store in the process. See [Memory](operations.md#memory).                                                                                                                     |
 | `--body-budget <bytes>`              | an eighth of memory | Bytes of request bodies held at once. Past it, HTTP 429 (`quota_exceeded`).                                                                                                                                                 |
@@ -648,8 +642,8 @@ The server prints its address and runs until SIGINT or SIGTERM. The API key sele
 For a [copy in a bucket](operations.md#a-copy-in-a-bucket), set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. Use `--copy-credential` to supply a different mapping. A bucket used as a blob source has its own explicit `--blob-credential` mapping and [SDK requirements](server.md#read-media-by-hash).
 
 ```sh
-gidx serve --config server.json --store ~/indexes/photos
-gidx serve --config server.json --store /data/indexes/photos --copy s3://bucket/indexes/photos --copy-endpoint https://s3.example.com --copy-region auto --host --body-limit 8388608
+gidx serve --config server.json --index ~/indexes/photos
+gidx serve --config server.json --index /data/indexes/photos --copy s3://bucket/indexes/photos --copy-endpoint https://s3.example.com --copy-region auto --host --body-limit 8388608
 ```
 
 Create `server.json` and set the client key as in [Access](access.md). `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.

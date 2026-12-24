@@ -606,7 +606,7 @@ const server = await startServer({
 });
 ```
 
-`store` corresponds to `gidx serve --store`, and its `copy` to `--copy`: `options.endpoint` and `options.region` match `--copy-endpoint` and `--copy-region`. For this server, omitting `credentialsEnv` on a copy selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--copy-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
+`store.dir` corresponds to `gidx serve --index`, and its `copy` to `--copy`: `options.endpoint` and `options.region` match `--copy-endpoint` and `--copy-region`. For this server, omitting `credentialsEnv` on a copy selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--copy-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
 
 `host: "0.0.0.0"` matches bare `--host`. The default is loopback. Server `bodyLimit` (`--body-limit`) applies to the entire HTTP request body. It accepts 1 to 268435456 bytes, default 256 MiB. Larger requests fail with [`payload_too_large`](errors.md) (413).
 

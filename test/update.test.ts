@@ -19,7 +19,7 @@ const ready = async (url: string) => (await fetch(`${url}/readyz`)).status === 2
 async function updated(t: TestContext) {
   const dir = await tempDir("update");
   t.after(() => cleanup(dir));
-  const start = () => serveProcess(t, ["--store", dir], {});
+  const start = () => serveProcess(t, ["--index", dir], {});
   const first = await start();
   await until(() => ready(first.url));
   let to = first.url;

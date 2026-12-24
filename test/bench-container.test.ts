@@ -146,7 +146,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
   const metrics = createMetricsKey();
   const { url } = await serveEnv(t, {
     GROVEINDEX_EMBEDDER: "scripted",
-    GROVEINDEX_STORE: served,
+    GROVEINDEX_INDEX: served,
     GROVEINDEX_PORT: "0",
     GROVEINDEX_CONFIG_JSON: JSON.stringify({
       keys: [api.entry, writer.entry],
