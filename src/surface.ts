@@ -1,6 +1,7 @@
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
+import { openReal, readInside } from "./inside.ts";
 import { extname, join } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
@@ -478,6 +479,8 @@ type FeedOptions = {
   frameEveryS?: number;
   feeds?: string[];
   opml?: string;
+  /** The folder `opml` must lie in, by its real path. */
+  within?: string;
   state?: string;
   ffmpeg?: string;
   models?: string;
@@ -495,6 +498,7 @@ export function indexFeeds(
   {
     feeds,
     opml,
+    within,
     state,
     ffmpeg,
     models,
@@ -508,6 +512,7 @@ export function indexFeeds(
   const source = feedSource({
     ...(feeds !== undefined && { feeds }),
     ...(opml !== undefined && { opml }),
+    ...(within !== undefined && { within }),
     cacheDir: join(state ?? defaultStateDir(), "feeds"),
     ...(publicOnly !== undefined && { publicOnly }),
     ...(ffmpeg !== undefined && { ffmpeg }),
@@ -672,11 +677,11 @@ export async function folderStatus(
  */
 export async function exampleFromFile(
   path: string,
-  { ffmpeg, models }: { ffmpeg?: string; models?: string } = {},
+  { ffmpeg, models, within }: { ffmpeg?: string; models?: string; within?: string } = {},
 ): Promise<Example> {
   let bytes: Buffer;
   try {
-    bytes = await readFile(path);
+    bytes = await (within === undefined ? readFile(path) : readInside(path, [within]));
   } catch (e) {
     throw new GroveIndexError("invalid_input", `Cannot read the example file "${path}".`, {
       hint: "Give the path of a readable image or audio file.",
@@ -684,7 +689,8 @@ export async function exampleFromFile(
       cause: e,
     });
   }
-  if ((await mediaOf(path)) === undefined) return { image: bytes.toString("base64") };
+  const opened = within === undefined ? undefined : () => openReal(path, [within]);
+  if ((await mediaOf(path, opened)) === undefined) return { image: bytes.toString("base64") };
   const sound = await soundOf(new Uint8Array(bytes), {
     ...(ffmpeg === undefined ? {} : { ffmpeg }),
     modelsDir: models ?? defaultModelsDir(),

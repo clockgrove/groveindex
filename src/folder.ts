@@ -17,13 +17,14 @@
  * The scene threshold and the floor are options and are part of the version and the loaded hash.
  * Without FFmpeg a video yields no views and is indexed by its text and fields alone.
  */
+import type { Stats } from "node:fs";
 import { checkDeadline, readOptions } from "./deadline.ts";
-import { constants } from "node:fs";
-import { lstat, open, readdir, readFile, stat } from "node:fs/promises";
+import { type FileHandle, lstat, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
+import { entriesInside, identity, isMissing, openListed, realFolders } from "./inside.ts";
 import { isLicence } from "./public/provider.ts";
 import { safeName, serializeProvenance } from "./public/save.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
@@ -39,14 +40,16 @@ import {
   SourceOmitted,
   isSidecarValue,
   matchesFieldType,
+  problemOf,
   sha256Hex,
+  unreadable,
 } from "./source.ts";
 import { checkFields, type Fields, type FieldValue } from "./store.ts";
 import {
   audioDecoders,
   checkVideoOptions,
   mediaDocument,
-  mediaOf,
+  mediaIn,
   mediaVersion,
   resolveFfmpeg,
 } from "./media.ts";
@@ -68,7 +71,25 @@ export const FOLDER_FIELDS: Fields = {
   mediaUrl: "string",
 };
 
+/** A file's bytes, from one opened for it. */
+async function contents(opened: () => Promise<FileHandle>): Promise<Uint8Array> {
+  const file = await opened();
+  try {
+    return new Uint8Array(await file.readFile({ signal: readOptions().signal }));
+  } finally {
+    await file.close();
+  }
+}
+
+/** Whether an error says that a file went away since its folder was read, or is another now. */
+const isGone = (error: unknown) =>
+  isMissing(error) || (error instanceof GroveIndexError && error.details.reason === "changed");
+
+const isUnopened = (error: unknown): error is GroveIndexError =>
+  error instanceof GroveIndexError && error.details.reason === "not_opened";
+
 async function readSidecar(
+  real: string[],
   abs: string,
   id: string,
   declared: Fields,
@@ -78,12 +99,9 @@ async function readSidecar(
   let bytes: Uint8Array;
   try {
     if (!(await lstat(path)).isFile()) return undefined;
-    bytes = await readFile(path, {
-      signal: readOptions().signal,
-      flag: constants.O_RDONLY | constants.O_NOFOLLOW,
-    });
+    bytes = await contents(() => openListed(path, real));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (isGone(e)) return undefined;
     throw e;
   }
   const fields: Record<string, FieldValue> = {};
@@ -183,17 +201,20 @@ export async function folderMatches(
   const versions = new Map(recorded.map((r) => [r.path, r.version]));
   let known = 0;
   let same = true;
+  let real: string[] = [];
   const compare = async (relPath: string, sidecar: boolean) => {
     const abs = join(dir, relPath);
-    const s = await stat(abs);
+    const s = await lstat(abs);
     const version = versions.get(relPath);
     if (version === undefined) {
-      const { signal } = readOptions();
-      if (!pointerSize(s.size) || !isLfsPointer(await readFile(abs, { signal }))) same = false;
+      if (!pointerSize(s.size) || !isLfsPointer(await contents(() => openListed(abs, real))))
+        same = false;
       return;
     }
     known++;
-    const stamp = sidecar ? (await readSidecar(abs, relPath, {}, () => {}))?.stamp : undefined;
+    const stamp = sidecar
+      ? (await readSidecar(real, abs, relPath, {}, () => {}))?.stamp
+      : undefined;
     if (
       version.split(":", 2).join(":").split("+")[0] !== `${s.size}:${s.mtimeMs}` ||
       /\+([0-9a-f]{64})$/.exec(version)?.[1] !== stamp
@@ -203,7 +224,10 @@ export async function folderMatches(
   };
   const walk = async (rel: string): Promise<void> => {
     checkDeadline();
-    const entries = await readdir(join(dir, rel), { withFileTypes: true });
+    const entries =
+      rel === ""
+        ? await readdir(dir, { withFileTypes: true })
+        : await entriesInside(join(dir, rel), real[0]!);
     const names = new Set(entries.map((e) => e.name));
     const at = (name: string) => (rel === "" ? name : `${rel}/${name}`);
     const files = entries.filter((e) => e.isFile() && !e.name.startsWith("."));
@@ -221,10 +245,11 @@ export async function folderMatches(
     }
   };
   try {
+    real = [await realpath(dir)];
     await walk("");
   } catch (error) {
-    // A file or folder that went away while it was compared.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    // A file that can't be read, or a file or folder that went away while it was compared.
+    if (!isGone(error) && !isUnopened(error)) throw error;
     same = false;
   }
   return known === 0 && versions.size > 0 ? undefined : same && known === versions.size;
@@ -249,6 +274,16 @@ export function folderSource(
   const root = resolve(dir);
   const conversions = folderConversions(root, options);
   const NATIVE_IMAGES = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+  /** The files as they were listed, by path: a recording is read only while it is the same. */
+  const listed = new Map<string, string>();
+
+  /** What could not be read as it was listed, by path. */
+  const unopened = new Map<string, GroveIndexError>();
+  /** The folder's real path, as of its last listing. */
+  let real: string[] | undefined;
+
+  /** Opens a file of the folder. */
+  const openFile = async (abs: string) => openListed(abs, real ?? (await realFolders([root])));
 
   async function walk(
     rel: string,
@@ -259,74 +294,124 @@ export function folderSource(
     onSidecarOmit?: (item: SidecarOmission) => void,
   ): Promise<void> {
     checkDeadline();
-    const entries = await readdir(join(root, rel), { withFileTypes: true });
+    const entries =
+      rel === ""
+        ? await readdir(root, { withFileTypes: true })
+        : await entriesInside(join(root, rel), real![0]!);
     checkDeadline();
+    const names = new Set(entries.map((e) => e.name));
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
       checkDeadline();
       if (e.name.startsWith(".")) continue;
       const relPath = rel === "" ? e.name : `${rel}/${e.name}`;
       if (e.isDirectory()) await walk(relPath, out, present, ffmpeg, onOmit, onSidecarOmit);
-      else if (e.isFile()) {
-        const abs = join(root, relPath);
-        const ext = extname(e.name).slice(1).toLowerCase();
-        const s = await stat(abs);
-        if (
-          pointerSize(s.size) &&
-          isLfsPointer(await readFile(abs, { signal: readOptions().signal }))
-        ) {
-          onOmit?.({ path: relPath, reason: "lfs_pointer" });
-          continue;
-        }
-        checkDeadline();
-        const sidecar = await readSidecar(
-          abs,
-          relPath,
-          options.sidecarFields ?? FOLDER_FIELDS,
-          onSidecarOmit,
-        );
-        // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
-        // records that, so the file is stale, and decoded, once FFmpeg appears.
-        checkDeadline();
-        const media = await mediaOf(abs);
+      else if (e.isFile())
+        await list(e.name, relPath).catch((error) => {
+          // It went away since its folder was read.
+          if (!isGone(error)) throw error;
+        });
+    }
+    async function list(name: string, relPath: string) {
+      const abs = join(root, relPath);
+      const ext = extname(name).slice(1).toLowerCase();
+      const s = await lstat(abs);
+      // As a link is passed over, so is a file that has become one.
+      if (!s.isFile()) return;
+      let file: FileHandle | undefined;
+      try {
+        await describe(name, relPath, abs, ext, s, async () => (file ??= await openFile(abs)));
+      } catch (error) {
+        if (!isUnopened(error)) throw error;
+        // Listed all the same, so that what the index holds of it stays. `load` reports it.
+        unopened.set(relPath, error);
         present.add(relPath);
-        const native = NATIVE_IMAGES.has(ext) || media !== undefined;
-        const plan = native ? undefined : await conversions.plan(relPath, abs, s);
-        const imagePlan = NATIVE_IMAGES.has(ext)
-          ? await conversions.plan(relPath, abs, s)
-          : undefined;
-        const conversion = imagePlan?.ocr ? imagePlan : plan;
-        const producer = conversion?.producerVersion;
-        checkDeadline();
         out.push({
           id: relPath,
           path: relPath,
           uri: pathToFileURL(abs).href,
-          version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${producer ? `:groveconvert@${producer}` : ""}${conversion?.ocr ? ":ocr" : ""}${plan?.attachments ? ":attachments" : ""}${media ? mediaVersion(media, videoOptions, ffmpeg()) : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
+          version: `${s.size}:${s.mtimeMs}:unread`,
           fields: {
-            ...sidecar?.fields,
             folder: rel,
-            name: basename(e.name),
+            name: basename(name),
             ext,
             size: s.size,
-            media: sidecar?.poster ? "video" : plan ? "text" : (media ?? "image"),
+            media: NATIVE_IMAGES.has(ext) ? "image" : "text",
           },
-          ...(sidecar && Object.keys(sidecar.extra).length > 0 && { sidecar: sidecar.extra }),
-          ...(plan
-            ? {
-                provenance: {
-                  sourcePath: abs,
-                  sha256: plan.sha256,
-                  size: plan.size,
-                  ...(plan.mediaType === undefined ? {} : { mediaType: plan.mediaType }),
-                  ...(plan.converter
-                    ? { converter: { id: plan.converter.id, revision: plan.converter.revision } }
-                    : {}),
-                },
-              }
-            : {}),
         });
+      } finally {
+        await file?.close();
       }
+    }
+    async function describe(
+      name: string,
+      relPath: string,
+      abs: string,
+      ext: string,
+      s: Stats,
+      opened: () => Promise<FileHandle>,
+    ) {
+      let bytes: Uint8Array | undefined;
+      const read = async () =>
+        (bytes ??= new Uint8Array(
+          await (await opened()).readFile({ signal: readOptions().signal }),
+        ));
+      if (pointerSize(s.size) && isLfsPointer(await read())) {
+        onOmit?.({ path: relPath, reason: "lfs_pointer" });
+        return;
+      }
+      checkDeadline();
+      const sidecar = names.has(`.${name}.public.json`)
+        ? await readSidecar(
+            real!,
+            abs,
+            relPath,
+            options.sidecarFields ?? FOLDER_FIELDS,
+            onSidecarOmit,
+          )
+        : undefined;
+      // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
+      // records that, so the file is stale, and decoded, once FFmpeg appears.
+      checkDeadline();
+      const media = await mediaIn(abs, opened);
+      present.add(relPath);
+      listed.set(relPath, identity(s));
+      const native = NATIVE_IMAGES.has(ext) || media !== undefined;
+      const plan = native ? undefined : await conversions.plan(relPath, s, read);
+      const imagePlan = NATIVE_IMAGES.has(ext)
+        ? await conversions.plan(relPath, s, read)
+        : undefined;
+      const conversion = imagePlan?.ocr ? imagePlan : plan;
+      const producer = conversion?.producerVersion;
+      checkDeadline();
+      out.push({
+        id: relPath,
+        path: relPath,
+        uri: pathToFileURL(abs).href,
+        version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${producer ? `:groveconvert@${producer}` : ""}${conversion?.ocr ? ":ocr" : ""}${plan?.attachments ? ":attachments" : ""}${media ? mediaVersion(media, videoOptions, ffmpeg()) : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
+        fields: {
+          ...sidecar?.fields,
+          folder: rel,
+          name: basename(name),
+          ext,
+          size: s.size,
+          media: sidecar?.poster ? "video" : plan ? "text" : (media ?? "image"),
+        },
+        ...(sidecar && Object.keys(sidecar.extra).length > 0 && { sidecar: sidecar.extra }),
+        ...(plan
+          ? {
+              provenance: {
+                sourcePath: abs,
+                sha256: plan.sha256,
+                size: plan.size,
+                ...(plan.mediaType === undefined ? {} : { mediaType: plan.mediaType }),
+                ...(plan.converter
+                  ? { converter: { id: plan.converter.id, revision: plan.converter.revision } }
+                  : {}),
+              },
+            }
+          : {}),
+      });
     }
   }
 
@@ -343,6 +428,8 @@ export function folderSource(
           details: { folder: dir },
         });
       }
+      real = [await realpath(root)];
+      unopened.clear();
       const out: SourceDocument[] = [];
       let found: string | null | undefined;
       const present = new Set<string>();
@@ -369,29 +456,42 @@ export function folderSource(
     async load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument> {
       const ext = extname(doc.path).slice(1).toLowerCase();
       const abs = resolveInside(root, doc.path);
-      const media = await mediaOf(abs);
-      // A recording that is gone is reported by its reader.
-      const s = await stat(abs).catch((error) => {
-        if (media === undefined) throw error;
-        return undefined;
-      });
-      // A recording is never held whole.
-      const bytes =
-        media === undefined || (s && pointerSize(s.size))
-          ? new Uint8Array(
-              await readFile(abs).catch((error) => {
-                if (media === undefined) throw error;
-                return new Uint8Array();
-              }),
-            )
-          : new Uint8Array();
+      let s: Stats;
+      let media: "audio" | "video" | undefined;
+      let bytes = new Uint8Array();
+      try {
+        const closed = unopened.get(doc.path);
+        if (closed) throw closed;
+        // One that is written while it is read is read once more. The next run reads it again.
+        for (let tries = 2; ; ) {
+          const file = await openFile(abs);
+          try {
+            s = await file.stat();
+            media = await mediaIn(abs, async () => file);
+            // A recording is never held whole.
+            if (media === undefined || pointerSize(s.size))
+              bytes = new Uint8Array(await file.readFile({ signal: readOptions().signal }));
+            if (--tries === 0 || identity(await file.stat()) === identity(s)) break;
+          } finally {
+            await file.close();
+          }
+        }
+      } catch (error) {
+        if (!unreadable(error)) throw error;
+        return {
+          bytes: new Uint8Array(),
+          sha256: sha256Hex("unread"),
+          views: [],
+          problem: problemOf(error),
+        };
+      }
       if (isLfsPointer(bytes)) {
         const omission: SourceOmission = { path: doc.path, reason: "lfs_pointer" };
         options.onLeftOut?.(omission);
         throw new SourceOmitted(omission);
       }
       if (!NATIVE_IMAGES.has(ext) && media === undefined) {
-        const loaded = await conversions.load(doc.path, abs, s!, bytes);
+        const loaded = await conversions.load(doc.path, s, bytes);
         await conversions.persist();
         return {
           bytes,
@@ -410,11 +510,15 @@ export function folderSource(
         };
       }
       if (media !== undefined)
-        return mediaDocument(media, { path: abs, within: root }, { ...options, ...videoOptions });
+        return mediaDocument(
+          media,
+          { path: abs, within: root, listed: listed.get(doc.path) ?? identity(s) },
+          { ...options, ...videoOptions },
+        );
       const only = { bytes, views: [{ view: "", image: bytes }] };
       // Only the local OCR converter reads a native image: a hosted one is never called for it.
-      if ((await conversions.plan(doc.path, abs, s!, bytes)).ocr !== true) return only;
-      const loaded = await conversions.load(doc.path, abs, s!, bytes);
+      if ((await conversions.plan(doc.path, s, async () => bytes)).ocr !== true) return only;
+      const loaded = await conversions.load(doc.path, s, bytes);
       await conversions.persist();
       if (loaded.plan.error || !loaded.document || !loaded.key || !loaded.plan.ocr) return only;
       const text = viewsOf(loaded.document, loaded.assets, doc.id, model).filter(
@@ -433,8 +537,27 @@ export function folderSource(
         checkDeadline();
         const ext = extname(d.path).slice(1).toLowerCase();
         const abs = resolveInside(root, d.path);
-        if (NATIVE_IMAGES.has(ext) || (await mediaOf(abs)) !== undefined) continue;
-        items.push({ id: d.id, relPath: d.path, abs, stat: await stat(abs) });
+        if (NATIVE_IMAGES.has(ext)) continue;
+        // What can't be read costs nothing to convert.
+        const s = await lstat(abs).catch(() => undefined);
+        if (!s?.isFile() || unopened.has(d.path)) continue;
+        try {
+          const file = await openFile(abs);
+          try {
+            if ((await mediaIn(abs, async () => file)) !== undefined) continue;
+          } finally {
+            await file.close();
+          }
+        } catch (error) {
+          if (unreadable(error)) continue;
+          throw error;
+        }
+        items.push({
+          id: d.id,
+          relPath: d.path,
+          stat: s,
+          read: () => contents(() => openFile(abs)),
+        });
       }
       checkDeadline();
       return conversions.forecast(items);

@@ -201,9 +201,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
 
   async function plan(
     relPath: string,
-    abs: string,
     s: FileStat,
-    content?: Uint8Array,
+    read: () => Promise<Uint8Array>,
   ): Promise<FilePlan> {
     const entries = await files();
     const known = entries[relPath];
@@ -215,7 +214,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       mediaType = known.mediaType;
       if (mediaType === undefined) error = known.error;
     } else {
-      const bytes = content ?? new Uint8Array(await readFile(abs));
+      const bytes = await read();
       sha = sha256Hex(bytes);
       const detected = await detect(relPath, bytes);
       ({ mediaType, error } = detected);
@@ -298,12 +297,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     if (hit?.document.producer.version === plan.producerVersion) return hit;
   }
 
-  async function load(
-    relPath: string,
-    abs: string,
-    s: FileStat,
-    bytes: Uint8Array,
-  ): Promise<FileLoad> {
+  async function load(relPath: string, s: FileStat, bytes: Uint8Array): Promise<FileLoad> {
     const entries = await files();
     const sha = sha256Hex(bytes);
     const known = entries[relPath];
@@ -322,7 +316,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     }
     const entry = entries[relPath] as LedgerEntry;
     if (entry.mediaType !== undefined) entry.error = undefined;
-    const p = await plan(relPath, abs, { size: entry.size, mtimeMs: entry.mtimeMs });
+    const p = await plan(relPath, { size: entry.size, mtimeMs: entry.mtimeMs }, async () => bytes);
     if (p.error || !p.converter || !p.key || !p.mediaType) {
       entry.error = p.error;
       entry.warnings = [];
@@ -388,7 +382,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
   }
 
   async function forecast(
-    items: { id: string; relPath: string; abs: string; stat: FileStat }[],
+    items: { id: string; relPath: string; stat: FileStat; read: () => Promise<Uint8Array> }[],
   ): Promise<ConversionForecast> {
     const entries = await files();
     const out: ConversionForecast = { files: 0, pages: 0, hosted: [], ids: [] };
@@ -397,14 +391,14 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       { files: number; pages: number; usd: number; unknown: boolean }
     >();
     for (const item of items) {
-      const p = await plan(item.relPath, item.abs, item.stat);
+      const p = await plan(item.relPath, item.stat, item.read);
       // A file whose conversion failed is converted again by the next index, so it is counted.
       if (!p.converter || !p.key) continue;
       if (entries[item.relPath]?.key === p.key && (await currentConversion(p))) continue;
       let pages = 1;
       let price: Price | undefined;
       if (p.mediaType) {
-        const bytes = new Uint8Array(await readFile(item.abs));
+        const bytes = await item.read();
         try {
           const est = await estimateFile(bytes, item.relPath, await choose(p.mediaType));
           pages = est.pages;

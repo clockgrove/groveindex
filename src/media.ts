@@ -14,8 +14,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { lstat, open, readlink, realpath } from "node:fs/promises";
-import { delimiter, extname, join, sep } from "node:path";
+import { type FileHandle, lstat, open } from "node:fs/promises";
+import { delimiter, extname, join } from "node:path";
 import { ConvertError } from "@clockgrove/groveconvert";
 import {
   type AudioSamples,
@@ -34,10 +34,11 @@ import {
 import type { DecoderStatus } from "./contract/status.ts";
 import { checkDeadline, readOptions } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
+import { identity, notOpened, openInside, ownPath } from "./inside.ts";
 import { imagePixels } from "./hosted/media.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { ffmpegPathFor, missingPiece } from "./pieces.ts";
-import { inServer, neverStarted, OPEN_FILES, openRegular, runSandbox, turn } from "./sandbox.ts";
+import { inServer, neverStarted, openRegular, runSandbox, turn } from "./sandbox.ts";
 import { changed, type LoadedDocument, type LoadedView, problemOf, sha256Hex } from "./source.ts";
 
 export { mediaKind };
@@ -193,17 +194,28 @@ export async function reading<T>(read: () => Promise<T>): Promise<T> {
 }
 
 /** Whether a file is audio or video. It is opened only when its name could mean either media or text. */
-export async function mediaOf(path: string): Promise<"audio" | "video" | undefined> {
+export async function mediaOf(
+  path: string,
+  opened: () => Promise<FileHandle> = () => open(path, "r"),
+): Promise<"audio" | "video" | undefined> {
+  let file: FileHandle | undefined;
+  try {
+    return await mediaIn(path, async () => (file = await opened()));
+  } finally {
+    await file?.close();
+  }
+}
+
+/** As `mediaOf`, from a file the caller closes. What is read from it next starts where it did. */
+export async function mediaIn(
+  path: string,
+  opened: () => Promise<FileHandle>,
+): Promise<"audio" | "video" | undefined> {
   const kind = mediaKind(path);
   if (kind !== "unsure") return kind;
-  const file = await open(path, "r");
-  try {
-    const head = new Uint8Array(mediaHeadBytes);
-    const { bytesRead } = await file.read(head);
-    return mediaKind(path, head.subarray(0, bytesRead));
-  } finally {
-    await file.close();
-  }
+  const head = new Uint8Array(mediaHeadBytes);
+  const { bytesRead } = await (await opened()).read(head, 0, head.length, 0);
+  return mediaKind(path, head.subarray(0, bytesRead));
 }
 
 /** The samples of an audio view, which holds a WAV. */
@@ -249,38 +261,36 @@ const TOO_LARGE =
 /** Runs work on a recording, which is opened for that work alone. */
 type Use = <T>(work: (source: MediaSource) => Promise<T>) => Promise<T>;
 
+/** A recording by its path: the folder it must lie in, and its `identity` where it was listed. */
+interface RecordingFile {
+  path: string;
+  within?: string;
+  listed?: string;
+}
+
 /**
  * Opens a recording for each piece of work on it, and fails with `changed` when it isn't the file it
  * was at first: another one, one with another size or time, a link, or one outside `within`.
  */
-function recording(source: { path: string; within?: string }): Use {
-  const { path, within } = source;
-  const same = (s: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }) =>
-    `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}`;
-  let first: string | undefined;
+function recording({ path, within, listed }: RecordingFile): Use {
+  let first = listed;
   return async (work) => {
-    const file = await openRegular(path).catch((cause) => {
-      if (first !== undefined || cause.code === "ENOENT") throw changed();
-      throw new GroveIndexError("decode_failed", "The recording can't be opened.", {
-        details: { reason: "not_opened" },
-        cause,
-      });
+    const file = await (within === undefined
+      ? openRegular(path)
+      : openInside(path, [within])
+    ).catch((cause) => {
+      throw notOpened(cause);
     });
     try {
-      // On Linux an open file has a path of its own, which is read here.
-      const own = process.platform === "linux" ? OPEN_FILES + file.fd : undefined;
-      if (within !== undefined) {
-        const at = await (own ? readlink(own) : realpath(path)).catch(() => "");
-        if (!at.startsWith(join(await realpath(within), sep))) throw changed();
-      }
-      const now = same(await file.stat({ bigint: true }));
+      const now = identity(await file.stat());
       first ??= now;
       if (now !== first) throw changed();
+      const own = inServer() ? ownPath(file) : undefined;
       // An FFmpeg outside the sandbox is given the path itself.
-      const [done] = await Promise.allSettled([work({ path: own && inServer() ? own : path })]);
+      const [done] = await Promise.allSettled([work({ path: own ?? path })]);
       readOptions().signal?.throwIfAborted();
-      const after = await lstat(path, { bigint: true }).catch(() => undefined);
-      if (!after || same(after) !== first) throw changed();
+      const after = await lstat(path).catch(() => undefined);
+      if (!after || identity(after) !== first) throw changed();
       if (done.status === "rejected") throw done.reason;
       return done.value;
     } finally {
@@ -482,7 +492,7 @@ export function mediaVersion(
  */
 export async function mediaDocument(
   kind: "audio" | "video",
-  source: { bytes: Uint8Array } | { path: string; within?: string },
+  source: { bytes: Uint8Array } | RecordingFile,
   options: FfmpegLookup & Required<VideoOptions>,
   partS = PART_S,
 ): Promise<LoadedDocument> {
