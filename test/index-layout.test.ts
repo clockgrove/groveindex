@@ -175,7 +175,7 @@ test("embedders whose names begin alike have tables of their own, with short nam
 
 test("the longest folder path that Windows allows works, and a longer one is refused", async (t) => {
   const root = await tempDir("layout-long");
-  t.after(() => cleanup(root));
+  cleanupLast(t, root);
   const embedder = Object.assign(new ScriptedEmbedder(), {
     id: "bedrock/amazon.nova-2-multimodal-embeddings-v1:0",
   });
