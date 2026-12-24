@@ -32,6 +32,57 @@ export async function startConditionalS3(t: TestContext) {
   let putting: ((key: string) => unknown) | undefined;
   const cuts: Cut[] = [];
   let waiting: { key: string; release: (paired: boolean) => void } | undefined;
+  // S3rver starts multipart uploads but can neither list nor abort them, so they are kept here.
+  const uploads = new Map<string, string>();
+  let late: { key: string; read: PromiseWithResolvers<void> } | undefined;
+
+  /** Sends a request with a body already read, and answers the status and the reply's text. */
+  async function send(req: IncomingMessage, body: Buffer) {
+    const upstream = request(endpoint + req.url, {
+      method: req.method,
+      agent: false,
+      headers: { ...req.headers, connection: "close" },
+    });
+    upstream.end(body);
+    const [reply] = (await once(upstream, "response")) as [IncomingMessage];
+    return { reply, text: Buffer.concat(await reply.toArray()).toString() };
+  }
+
+  const refuse = (res: ServerResponse) =>
+    res
+      .writeHead(412, { "content-type": "application/xml" })
+      .end("<Error><Code>PreconditionFailed</Code><Message>Precondition failed</Message></Error>");
+
+  /** The multipart calls: answers true when the request was one. */
+  async function multipart(req: IncomingMessage, res: ServerResponse, key: string) {
+    const query = new URL(req.url!, endpoint).searchParams;
+    const id = query.get("uploadId");
+    if (req.method === "GET" && query.has("uploads")) {
+      const prefix = query.get("prefix") ?? "";
+      const listed = [...uploads]
+        .filter(([, name]) => name.startsWith(prefix))
+        .map(([id, name]) => `<Upload><Key>${name}</Key><UploadId>${id}</UploadId></Upload>`);
+      res
+        .writeHead(200, { "content-type": "application/xml" })
+        .end(
+          `<ListMultipartUploadsResult><IsTruncated>false</IsTruncated>${listed.join("")}</ListMultipartUploadsResult>`,
+        );
+    } else if (req.method === "DELETE" && id) {
+      uploads.delete(id);
+      res.writeHead(204).end();
+    } else if (req.method === "POST" && (id || query.has("uploads"))) {
+      const body = Buffer.concat(await req.toArray());
+      if (id) uploads.delete(id);
+      // As R2 does: a completion whose condition fails ends the upload.
+      if (id && req.headers["if-none-match"] === "*" && (await etag(key)))
+        return (refuse(res), true);
+      const { reply, text } = await send(req, body);
+      const started = /<UploadId>([^<]+)</.exec(id ? "" : text)?.[1];
+      if (started) uploads.set(started, key);
+      res.writeHead(reply.statusCode!, { "content-type": "application/xml" }).end(text);
+    } else return false;
+    return true;
+  }
 
   async function pair(key: string) {
     if (waiting) {
@@ -88,6 +139,11 @@ export async function startConditionalS3(t: TestContext) {
     const dropped = cuts.find((c) => c.times > 0 && c.method === req.method && key.endsWith(c.key));
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
+    if (await multipart(req, res, key)) return;
+    if (req.method === "GET" && late && key.endsWith(late.key)) {
+      await forward(req, res);
+      return late.read.resolve();
+    }
     if (req.method !== "PUT") return forward(req, res, !!dropped);
     await putting?.(`/${key}`);
     const ifNoneMatch = req.headers["if-none-match"];
@@ -100,6 +156,19 @@ export async function startConditionalS3(t: TestContext) {
     }
 
     // S3rver does not enforce PUT preconditions. Keep HEAD and PUT atomic per key.
+    // A reply that is lost, and a write that lands only after the next read of the object.
+    let body: Buffer | undefined;
+    if (
+      late &&
+      key.endsWith(late.key) &&
+      !new URL(req.url!, endpoint).searchParams.has("partNumber")
+    ) {
+      const { read } = late;
+      body = Buffer.concat(await req.toArray());
+      res.destroy();
+      await read.promise;
+      late = undefined;
+    }
     const previous = pending.get(key);
     const { promise, resolve } = Promise.withResolvers<void>();
     pending.set(key, promise);
@@ -109,15 +178,12 @@ export async function startConditionalS3(t: TestContext) {
         const current = await etag(key);
         if ((ifNoneMatch === "*" && current) || (ifMatch && current !== ifMatch)) {
           req.resume();
-          res
-            .writeHead(412, { "content-type": "application/xml" })
-            .end(
-              "<Error><Code>PreconditionFailed</Code><Message>Precondition failed</Message></Error>",
-            );
+          if (!body) refuse(res);
           return;
         }
       }
-      await forward(req, res, !!dropped);
+      if (body) await send(req, body);
+      else await forward(req, res, !!dropped);
     } finally {
       resolve();
       if (pending.get(key) === promise) pending.delete(key);
@@ -156,6 +222,12 @@ export async function startConditionalS3(t: TestContext) {
     onPut(seen: typeof putting) {
       putting = seen;
     },
+    /** Loses the reply of the next PUT of a key that ends in `key`, and lands it after the next read. */
+    late(key: string) {
+      late = { key, read: Promise.withResolvers() };
+    },
+    /** The multipart uploads that were started and neither completed nor aborted, by key. */
+    unfinished: () => [...uploads.values()],
     collide(predicate: (key: string) => boolean) {
       matches = predicate;
     },
