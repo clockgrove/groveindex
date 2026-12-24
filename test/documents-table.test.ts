@@ -140,3 +140,37 @@ test("a save that fails part way changes nothing, and what a store records is re
   assert.deepEqual(await store.embedders(), [wider]);
   assert.equal(await other.heldByAnotherLayout("t"), true);
 });
+
+test("the first sync of a folder writes its embedders in the commit of its first documents", async (t) => {
+  const dir = await tempDir("first-sync");
+  const store = await LanceStore.open(dir, { embedders: [embedder], fields: {} });
+  const source = {
+    head: async () => "h",
+    list: async () => [{ id: "a", path: "a", uri: "doc://a", version: "1", text: "x", fields: {} }],
+    load: async () => ({ bytes: Buffer.from("The heron."), views: [] }),
+  };
+  const index = await LocalIndex.open({ dir, embedder, fields: {}, store, source });
+  t.after(async () => {
+    index.close();
+    await cleanup(dir);
+  });
+  let saving = false;
+  const batch = store.batch.bind(store);
+  store.batch = async (work) => {
+    await batch(async (recovered) => {
+      saving = true;
+      await work(recovered).finally(() => {
+        saving = false;
+      });
+    });
+  };
+  const recorded: boolean[] = [];
+  const record = store.recordEmbedders.bind(store);
+  store.recordEmbedders = async (records) => {
+    recorded.push(saving && (await store.sources(index.collection)).length === 0);
+    await record(records);
+  };
+  await index.find({ words: "heron" });
+  assert.deepEqual(recorded, [true]);
+  assert.equal((await store.embedders()).length, 1);
+});

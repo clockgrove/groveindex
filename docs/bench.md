@@ -146,6 +146,16 @@ The scan group covers a single document, so its scores give limited evidence abo
 
 Another run measured 11,633 ms per MB of input during sync, including conversion and indexing, and 4,306 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
+### Hosted rerankers
+
+```sh
+node bench/documents/run.ts --measure --reranker openrouter/cohere/rerank-5-pro
+```
+
+Scores the same questions with a [hosted reranker](models.md#hosted-rerankers), whose key is in its route's own variable, and reports `rerankedQuality` with the requests, tokens and dollars the route reported. It sends the query and passages of every question to the service and is billed. Add `--allow-retention` where the reranker needs it, and `--context` for how often the returned text answers. A request that fails stops the run.
+
+`reranker-bench.yml`, started by hand, scores every hosted reranker this way, and the local one beside them. Each has a job of its own, so one that fails leaves the others' results. A job first sends two small searches, then runs `--measure` and `--context`, and writes one row to the run's summary and its two reports to an artifact. It reads the secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`; a route without its secret is skipped, and its row says so. The `reranker` input runs one of them alone.
+
 ### Text returned with a hit
 
 ```sh
@@ -192,6 +202,18 @@ After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP
 
 Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9394) and MRR (0.5832 before reranking, 0.6389 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and the fastest sync. After reranking, anchor accuracy differs by at most four questions of 200. The sync times are from a run with GroveConvert 1.5.0.
 
+### Score a hosted embedder
+
+`node bench/documents/hosted.ts <route>/<vendor>/<model> --key-env <NAME>` scores a hosted embedder on the same files and questions, and reports the tokens and dollars the service says it used. It is billed to the key in that variable. `--dimension` and `--allow-retention` work as on the CLI. `--once` sends one request with two short texts and scores nothing. `node bench/documents/hosted.ts local` scores the default text encoder in the same way, for comparison. Nothing is reranked: the local reranker does not run beside a hosted embedder.
+
+| Text encoder                                     | Vectors alone: MRR | Right document and place first | With full text (default): MRR | Right document and place first | Tokens |    Cost |
+| ------------------------------------------------ | -----------------: | -----------------------------: | ----------------------------: | -----------------------------: | -----: | ------: |
+| `all-MiniLM-L6-v2`, local                        |             0.8728 |                          65.0% |                        0.8080 |                          61.5% |        |         |
+| `openrouter/openai/text-embedding-3-small`, 1536 |             0.9372 |                          77.0% |                        0.8556 |                          65.5% | 58,449 | $0.0012 |
+| `openrouter/openai/text-embedding-3-large`, 3072 |             0.9548 |                          83.0% |                        0.8523 |                          67.5% | 58,449 | $0.0076 |
+
+Run at `4b5d85c` on December 23, 2026, with zero data retention. The tokens and cost cover the 19 documents and each question three times, as OpenRouter reported them. For all three encoders, a search by vectors alone (`mode: "vector"`) ranks these questions better than the default search, which combines them with full text. With its local reranker, the default search reaches 0.8147 and 64.0% with MiniLM.
+
 ### Compare a local text endpoint on the fixture
 
 After setup, start an [OpenAI-compatible local embedding server](hosted.md) and use its base URL and model name. The comparison builds two fresh indexes of the same two Markdown files, first with the installed default MiniLM and then with the endpoint. Both runs use only the selected text encoder and omit reranking. Each prints one JSON report with scores under `byMode`.
@@ -208,6 +230,134 @@ At `1308266` on Linux with Node 26.15.0, both encoders ran on CPU and returned 3
 | `multilingual-e5-small` | Endpoint |          118,308,185 |             1.00 |       1.00 |                   1.00 |
 
 Hybrid and keyword search also returned the answering section first for both literal queries. With only two documents, both fit inside the top ten. The fixture checks that the endpoint works end to end, but cannot establish a quality advantage for the larger model.
+
+## Language bench
+
+Measures searches in English, Spanish, German, Japanese, Chinese, Arabic and Hindi. [Models](models.md#languages-other-than-english) says which settings to use for each.
+
+```sh
+node bench/languages/run.ts --fixture
+node bench/languages/run.ts --model all-MiniLM-L6-v2
+node bench/languages/run.ts --model multilingual-e5-small
+```
+
+The fixture runs offline. The other runs download the pinned files and models, checking each SHA-256. `--json <path>` also writes every score to a file.
+
+For a short run on one language, name it and take a part of its questions. `--reranker none` leaves reranking out, and `--reranker <file>` takes another reranker: a module whose default export is given the models folder and returns the reranker.
+
+```sh
+node bench/languages/run.ts --language ja --questions 200
+node bench/languages/run.ts --language ja --language zh --questions 200 --reranker ./my-reranker.ts
+```
+
+### Passages and questions
+
+The set is [Belebele](https://huggingface.co/datasets/facebook/belebele) by Bandarkar et al., Meta AI, licensed CC BY-SA 4.0. People wrote its questions in English about short passages from Wikinews, Wikibooks and Wikivoyage, and people translated both. [set.json](../bench/languages/set.json) pins the revision and each file. The files name the page each passage comes from. No text is kept in the repository.
+
+Each language has the same 488 passages and the same 900 questions, and each question has one right passage. A difference between two languages is therefore not a difference between their questions. The passages are short, so the scores compare languages and settings. They don't predict the score of a library of long documents.
+
+Scores are the mean reciprocal rank (MRR) of the right passage in the first ten hits, with the 95% confidence interval. Questions about one passage tend to succeed or fail together, so the interval is taken between passages.
+
+### Questions and documents in one language
+
+With the default local model, `all-MiniLM-L6-v2`. "Both, reranked" is what a local search does by default.
+
+| Language |       Keyword |        Vector |          Both | Both, reranked | Keyword, reranked |
+| -------- | ------------: | ------------: | ------------: | -------------: | ----------------: |
+| English  | 0.912 ± 0.018 | 0.897 ± 0.019 | 0.940 ± 0.014 |  0.965 ± 0.012 |     0.951 ± 0.015 |
+| Spanish  | 0.828 ± 0.025 | 0.449 ± 0.035 | 0.665 ± 0.032 |  0.726 ± 0.030 |     0.764 ± 0.027 |
+| German   | 0.811 ± 0.026 | 0.530 ± 0.035 | 0.716 ± 0.029 |  0.742 ± 0.028 |     0.742 ± 0.028 |
+| Japanese | 0.781 ± 0.027 | 0.075 ± 0.017 | 0.263 ± 0.030 |  0.231 ± 0.026 |     0.392 ± 0.026 |
+| Chinese  | 0.880 ± 0.022 | 0.145 ± 0.023 | 0.425 ± 0.034 |  0.325 ± 0.030 |     0.445 ± 0.027 |
+| Arabic   | 0.691 ± 0.030 | 0.022 ± 0.009 | 0.186 ± 0.024 |  0.161 ± 0.020 |     0.267 ± 0.021 |
+| Hindi    | 0.673 ± 0.031 | 0.026 ± 0.009 | 0.171 ± 0.024 |  0.198 ± 0.025 |     0.359 ± 0.025 |
+
+With `multilingual-e5-small`:
+
+| Language |       Keyword |        Vector |          Both | Both, reranked | Keyword, reranked |
+| -------- | ------------: | ------------: | ------------: | -------------: | ----------------: |
+| English  | 0.912 ± 0.018 | 0.929 ± 0.016 | 0.953 ± 0.013 |  0.967 ± 0.012 |     0.951 ± 0.015 |
+| Spanish  | 0.832 ± 0.025 | 0.906 ± 0.019 | 0.907 ± 0.019 |  0.796 ± 0.024 |     0.764 ± 0.027 |
+| German   | 0.817 ± 0.026 | 0.903 ± 0.019 | 0.891 ± 0.020 |  0.764 ± 0.026 |     0.738 ± 0.028 |
+| Japanese | 0.791 ± 0.026 | 0.889 ± 0.020 | 0.899 ± 0.019 |  0.390 ± 0.025 |     0.388 ± 0.026 |
+| Chinese  | 0.880 ± 0.022 | 0.906 ± 0.019 | 0.925 ± 0.017 |  0.439 ± 0.027 |     0.450 ± 0.028 |
+| Arabic   | 0.721 ± 0.030 | 0.851 ± 0.023 | 0.831 ± 0.025 |  0.285 ± 0.021 |     0.262 ± 0.021 |
+| Hindi    | 0.692 ± 0.031 | 0.818 ± 0.025 | 0.812 ± 0.027 |  0.342 ± 0.024 |     0.341 ± 0.026 |
+
+- MiniLM knows English. In Japanese, Chinese, Arabic and Hindi it finds little, and adding it to keyword search loses most of what keywords find.
+- The default reranker knows English too. After the multilingual model it lowers the score in all six other languages. After MiniLM it raises Spanish, German and Hindi a little, but they stay below keyword search alone.
+- Even with the multilingual model, Arabic and Hindi score 0.12 and 0.14 below English, by both together. The other four are 0.03 to 0.06 below.
+- MiniLM reads 256 tokens at a time, so it cuts more passages in two, most of all in Arabic and Hindi. That is why keyword scores differ a little between the models.
+
+### Questions in one language, documents in another
+
+With the default local model:
+
+| Questions → documents |       Keyword |        Vector |          Both | Both, reranked |
+| --------------------- | ------------: | ------------: | ------------: | -------------: |
+| Spanish → English     | 0.341 ± 0.037 | 0.315 ± 0.035 | 0.423 ± 0.037 |  0.415 ± 0.037 |
+| German → English      | 0.367 ± 0.038 | 0.365 ± 0.035 | 0.454 ± 0.037 |  0.440 ± 0.036 |
+| Japanese → English    | 0.064 ± 0.019 | 0.055 ± 0.016 | 0.098 ± 0.022 |  0.065 ± 0.017 |
+| Chinese → English     | 0.065 ± 0.020 | 0.064 ± 0.018 | 0.086 ± 0.022 |  0.078 ± 0.021 |
+| Arabic → English      | 0.040 ± 0.016 | 0.020 ± 0.010 | 0.038 ± 0.014 |  0.029 ± 0.011 |
+| Hindi → English       | 0.031 ± 0.013 | 0.012 ± 0.008 | 0.033 ± 0.014 |  0.034 ± 0.014 |
+| English → Spanish     | 0.355 ± 0.037 | 0.494 ± 0.037 | 0.522 ± 0.036 |  0.572 ± 0.036 |
+| English → German      | 0.381 ± 0.037 | 0.472 ± 0.037 | 0.500 ± 0.036 |  0.545 ± 0.036 |
+| English → Japanese    | 0.064 ± 0.020 | 0.118 ± 0.022 | 0.146 ± 0.025 |  0.118 ± 0.021 |
+| English → Chinese     | 0.149 ± 0.028 | 0.180 ± 0.027 | 0.227 ± 0.031 |  0.222 ± 0.031 |
+| English → Arabic      | 0.045 ± 0.017 | 0.042 ± 0.014 | 0.060 ± 0.018 |  0.058 ± 0.018 |
+| English → Hindi       | 0.048 ± 0.017 | 0.032 ± 0.013 | 0.057 ± 0.018 |  0.058 ± 0.018 |
+
+With `multilingual-e5-small`:
+
+| Questions → documents |       Keyword |        Vector |          Both | Both, reranked |
+| --------------------- | ------------: | ------------: | ------------: | -------------: |
+| Spanish → English     | 0.341 ± 0.037 | 0.829 ± 0.024 | 0.773 ± 0.026 |  0.558 ± 0.032 |
+| German → English      | 0.367 ± 0.038 | 0.837 ± 0.023 | 0.799 ± 0.025 |  0.567 ± 0.032 |
+| Japanese → English    | 0.064 ± 0.019 | 0.741 ± 0.029 | 0.733 ± 0.029 |  0.268 ± 0.022 |
+| Chinese → English     | 0.065 ± 0.020 | 0.663 ± 0.033 | 0.666 ± 0.033 |  0.252 ± 0.023 |
+| Arabic → English      | 0.040 ± 0.016 | 0.652 ± 0.032 | 0.655 ± 0.032 |  0.218 ± 0.019 |
+| Hindi → English       | 0.031 ± 0.013 | 0.739 ± 0.029 | 0.740 ± 0.029 |  0.250 ± 0.021 |
+| English → Spanish     | 0.358 ± 0.037 | 0.870 ± 0.022 | 0.748 ± 0.028 |  0.662 ± 0.030 |
+| English → German      | 0.386 ± 0.037 | 0.839 ± 0.024 | 0.702 ± 0.029 |  0.652 ± 0.030 |
+| English → Japanese    | 0.066 ± 0.020 | 0.770 ± 0.028 | 0.719 ± 0.028 |  0.331 ± 0.025 |
+| English → Chinese     | 0.149 ± 0.028 | 0.750 ± 0.028 | 0.702 ± 0.029 |  0.377 ± 0.028 |
+| English → Arabic      | 0.045 ± 0.017 | 0.731 ± 0.029 | 0.687 ± 0.028 |  0.274 ± 0.021 |
+| English → Hindi       | 0.049 ± 0.017 | 0.831 ± 0.024 | 0.785 ± 0.025 |  0.279 ± 0.021 |
+
+Keywords find only what two languages write alike, such as names and numbers. With the multilingual model, vector search alone is as good as both together or better.
+
+These are from GitHub's hosted runners, on CPU with Node 26.15.0.
+
+### Qwen on Cloudflare
+
+`language-bench.yml`, started by hand, runs the same bench. Its `cloudflare/qwen/qwen3-embedding-0.6b` choice makes about 9,700 calls to Workers AI for some 800,000 tokens, about $0.01. It reads the secrets `BENCH_CLOUDFLARE_API_TOKEN`, `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID`. A text is sent once in a run, however many searches use it.
+
+The mean reciprocal rank, without a reranker, at commit `27bd021`:
+
+| Questions and documents |       Keyword |        Vector |          Both |
+| ----------------------- | ------------: | ------------: | ------------: |
+| English                 | 0.913 ± 0.018 | 0.933 ± 0.016 | 0.951 ± 0.013 |
+| Spanish                 | 0.835 ± 0.025 | 0.900 ± 0.019 | 0.910 ± 0.018 |
+| German                  | 0.817 ± 0.026 | 0.892 ± 0.019 | 0.894 ± 0.020 |
+| Japanese                | 0.791 ± 0.026 | 0.875 ± 0.021 | 0.896 ± 0.019 |
+| Chinese                 | 0.880 ± 0.022 | 0.906 ± 0.018 | 0.925 ± 0.017 |
+| Arabic                  | 0.720 ± 0.030 | 0.842 ± 0.023 | 0.826 ± 0.025 |
+| Hindi                   | 0.691 ± 0.031 | 0.796 ± 0.026 | 0.797 ± 0.027 |
+| Spanish → English       | 0.341 ± 0.037 | 0.890 ± 0.020 | 0.815 ± 0.023 |
+| German → English        | 0.367 ± 0.038 | 0.888 ± 0.020 | 0.846 ± 0.022 |
+| Japanese → English      | 0.064 ± 0.019 | 0.833 ± 0.024 | 0.824 ± 0.025 |
+| Chinese → English       | 0.065 ± 0.020 | 0.888 ± 0.020 | 0.887 ± 0.020 |
+| Arabic → English        | 0.040 ± 0.016 | 0.787 ± 0.026 | 0.788 ± 0.026 |
+| Hindi → English         | 0.031 ± 0.013 | 0.758 ± 0.028 | 0.760 ± 0.028 |
+| English → Spanish       | 0.357 ± 0.037 | 0.897 ± 0.019 | 0.766 ± 0.026 |
+| English → German        | 0.386 ± 0.037 | 0.906 ± 0.018 | 0.750 ± 0.026 |
+| English → Japanese      | 0.066 ± 0.020 | 0.891 ± 0.019 | 0.836 ± 0.021 |
+| English → Chinese       | 0.149 ± 0.028 | 0.891 ± 0.020 | 0.824 ± 0.023 |
+| English → Arabic        | 0.045 ± 0.017 | 0.851 ± 0.023 | 0.800 ± 0.024 |
+| English → Hindi         | 0.049 ± 0.017 | 0.864 ± 0.021 | 0.822 ± 0.022 |
+
+Within one language it scores about the same as `multilingual-e5-small`. Across languages it scores higher, and vector search alone is again as good as both together or better.
 
 ## Media bench
 
@@ -337,6 +487,14 @@ From 10,000 vectors a space is searched through a [vector index](concepts.md#lan
 
 It was checked against comparing every vector on 2026-12-23, with 100,000 short texts, mostly image captions. 400 questions without a filter found the same 10 and the same 100. So did 150 questions, for their 10, with each of these filters: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one.
 
+### Commits to a folder
+
+A folder store forces every commit to the disk before it returns, as [what saved means](concepts.md#what-saved-means) describes. In four runs on 2026-12-23, each with 100 commits of one row of 768 numbers, the median was 21 to 57 ms. It was 8 to 13 ms when LanceDB left the writing to the system, as it does by default.
+
+A `put` of one short document into an index of 300 makes about 12 commits and updates the indexes, with some 240 sync calls in all. Its median rose from 0.56 to 1.9 seconds, and that of a `put` of 60 documents from 0.9 to 2.3 seconds, so send documents together. Searches took the same time.
+
+The machine was busy with other work, which slows every sync call. A disk that is slower to sync costs more, and a faster one less. To measure yours, set `TMPDIR` to a folder on it and run `node --test-name-pattern folder scripts/measure-commit.ts` from the repository root.
+
 ## Remote store round trip
 
 ```sh
@@ -381,4 +539,4 @@ The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, 
 
 ## Hand-run workflows
 
-`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Three hand-run workflows are installed under `.github/workflows/`: `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), `container-bench.yml` measures the Cloudflare template (see above), and `media-bench.yml` runs the media bench once per CLAP dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.
+`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Five hand-run workflows are installed under `.github/workflows/`: `reranker-bench.yml` scores the [hosted rerankers](#hosted-rerankers), `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), `container-bench.yml` measures the Cloudflare template (see above), `language-bench.yml` runs the [language bench](#language-bench), and `media-bench.yml` runs the media bench once per CLAP dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.

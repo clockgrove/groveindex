@@ -194,7 +194,7 @@ The first write creates the [format record](concepts.md#index-format) in the sto
 
 ## Ingest jobs
 
-A server whose store is a folder or a bucket indexes in durable jobs. The request returns as soon as every document is recorded, and the job continues by itself after a crash or a restart. These requests make a job:
+A server whose store is a folder or a bucket indexes in durable jobs. The request returns as soon as every document is recorded, and the job continues by itself after a crash, a restart or a [power cut](concepts.md#what-saved-means). These requests make a job:
 
 - `sync`, whenever it carries content to index or documents to remove.
 - `put` with 64 documents or more, with a document given by `url`, with `job: true`, or with a `runId`.

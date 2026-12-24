@@ -8,7 +8,7 @@ const HOSTS: Record<RouteName, string[]> = {
   openai: ["openai.com"],
   google: ["ai.google.dev"],
   mistral: ["mistral.ai"],
-  cloudflare: ["developers.cloudflare.com"],
+  cloudflare: ["developers.cloudflare.com", "ai.google.dev"],
   cohere: ["cohere.com"],
   voyage: ["voyageai.com"],
   jina: ["jina.ai"],
@@ -21,7 +21,7 @@ const none = { texts: 0, images: 0, audio: 0, video: 0 };
 
 describe("the price table", () => {
   it("matches Workers AI contexts, vector sizes and prices per million input tokens", () => {
-    const models = CATALOG.filter((c) => c.route === "cloudflare");
+    const models = CATALOG.filter((c) => c.route === "cloudflare" && c.vendorPath === undefined);
     const cases = [
       ["baai", "bge-small-en-v1.5", 384, 512, 0.0202],
       ["baai", "bge-base-en-v1.5", 768, 512, 0.0666],

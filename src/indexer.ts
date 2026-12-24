@@ -1199,6 +1199,9 @@ async function refreshBatch(
       // An interrupted refresh may have no stale paths left to rewrite on retry.
       const first = stats.written + stats.removed === 0 && from === 0;
       const invalidate = o.recordBuiltFrom !== false && first;
+      // An index's first save also says what embedded it.
+      if (first && (await store.embedders()).length === 0)
+        await store.recordEmbedders(embedders.map(embedderRecord));
       await publishBatch(store, tree, invalidate, async () => {
         // Views can change with the content, so a rewritten file's old rows go.
         await store.replacePaths(
@@ -1208,9 +1211,6 @@ async function refreshBatch(
         );
         await store.putSources(sources.slice(from, end));
       });
-      // An index's first save also says what embedded it.
-      if (first && (await store.embedders()).length === 0)
-        await store.recordEmbedders(embedders.map(embedderRecord));
     });
     checkDeadline();
   });
