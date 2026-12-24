@@ -7,7 +7,7 @@ import {
   checkFilter,
   checkOrder,
   checkLike,
-  checkRank,
+  checkOutliers,
   type ExampleSearch,
   queryCaps,
   type QueryCaps,
@@ -475,7 +475,7 @@ export class Tenant {
         read(() => {
           operation()?.add("queries", 1);
           checkFilter(this.caps, request);
-          checkRank(this.caps, request.ids);
+          checkOutliers(this.caps, request.ids);
           return index.outliers(request);
         }),
       sync: async (request) => {

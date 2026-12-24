@@ -202,7 +202,7 @@ describe("gidx over a local index", () => {
     }
   });
 
-  test("index, find, filter, rank and status", async () => {
+  test("index, find, filter, outliers and status", async () => {
     const c = common(folder);
     const indexed = await json(["index", ...c, "--collection", "pics"]);
     assert.equal(indexed.written, 5);
@@ -354,7 +354,7 @@ describe("gidx against gidx serve", () => {
     await cleanup(folder);
   });
 
-  test("index, find, rank and status work remotely", async () => {
+  test("index, find, outliers and status work remotely", async () => {
     const r = [
       "--server",
       url,

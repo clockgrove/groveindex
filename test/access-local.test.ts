@@ -8,7 +8,7 @@ import { sha256Hex } from "../src/source.ts";
 import type { FilterTerm } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-it("pages stored documents and resolves examples and rank only among matching rows", async (t) => {
+it("pages stored documents and resolves examples and outliers only among matching rows", async (t) => {
   const dir = await tempDir("access");
   const index = await LocalIndex.open({
     dir,

@@ -99,7 +99,7 @@ export function checkOrder({ where = [], filter = [] }: Pick<FindQuery, "where" 
     );
 }
 
-export const checkRank = (caps: QueryCaps, ids: string[]) =>
+export const checkOutliers = (caps: QueryCaps, ids: string[]) =>
   check(caps, "maxOutlierIds", ids.length);
 
 export interface ExampleSearch {
