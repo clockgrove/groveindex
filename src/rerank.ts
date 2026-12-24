@@ -1,4 +1,4 @@
-import { isEnglish, isForeign } from "./common-words.ts";
+import { isEnglish, isForeign, isForeignPassage } from "./common-words.ts";
 
 export const RERANK_LIMIT = 10;
 
@@ -40,7 +40,7 @@ function readable(query: string, groups: { text?: string }[][], { language }: Re
   const texts = groups.map((group) => group.map(({ text }) => text ?? "").join("\n"));
   const english = texts.map(isEnglish);
   const among = english.includes(true) || isEnglish(query);
-  return texts.map((text, i) => english[i] || (among && !isForeign(text)));
+  return texts.map((text, i) => english[i] || (among && !isForeignPassage(text)));
 }
 
 /**

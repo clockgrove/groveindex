@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { isEnglish, isForeign } from "../src/common-words.ts";
+import { isEnglish, isForeign, isForeignPassage } from "../src/common-words.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -32,6 +32,21 @@ test("a query is in another language by its script or its common words", () => {
     assert.ok(isForeign(query), query);
   for (const query of ["who lends films", "De La Soul", "findIndex", "São Paulo", "42", ""])
     assert.equal(isForeign(query), false, query);
+});
+
+test("a passage is in another language by its letters or its common words, and a table or code is not", () => {
+  for (const text of [
+    "La biblioteca presta películas a sus socios, que las pueden tener durante una semana.",
+    "Biblioteka wypożycza filmy swoim członkom, którzy mogą to oddać dopiero do końca tygodnia.",
+    "図書館は会員に映画を貸し出します。",
+  ])
+    assert.ok(isForeignPassage(text), text);
+  for (const text of [
+    "| Q1 | 1200 |",
+    "const at = rows.findIndex(({ id }) => id === key);",
+    "geom_text(x, y, alpha, color) e a o y",
+  ])
+    assert.equal(isForeignPassage(text), false, text);
 });
 
 async function open(t: TestContext, read: string[]) {

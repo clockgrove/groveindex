@@ -259,11 +259,23 @@ export function isEnglish(text: string): boolean {
   return others.every((count) => count < english);
 }
 
-/** Whether a text is surely in another language than English: by its script, or its common words. */
-export function isForeign(text: string): boolean {
-  const letters = text.match(/\p{L}/gu) ?? [];
+/** Whether a query is surely in another language than English: by its script, or its common words. */
+export function isForeign(query: string): boolean {
+  const letters = query.match(/\p{L}/gu) ?? [];
   const latin = letters.filter((letter) => /\p{Script=Latin}/u.test(letter));
-  return latin.length * 2 < letters.length || commonIn(wordsOf(text).plain) !== ENGLISH;
+  return latin.length * 2 < letters.length || commonIn(wordsOf(query).plain) !== ENGLISH;
+}
+
+/**
+ * Whether a passage is surely in another language than English: more than a twentieth of its letters
+ * are not in the English alphabet, or by its common words. Single letters are left out of those: code
+ * and tables are full of them.
+ */
+export function isForeignPassage(text: string): boolean {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  const others = letters.filter((letter) => !/[a-z]/i.test(letter));
+  const words = wordsOf(text).plain.filter((word) => word.length > 1);
+  return others.length * 20 > letters.length || commonIn(words) !== ENGLISH;
 }
 
 /** The words of a query that tell documents apart, or all of them when every one is common. */
