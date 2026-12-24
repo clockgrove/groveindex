@@ -1935,6 +1935,14 @@ export class LanceStore implements Store {
     while (this.tending) await this.tending;
   }
 
+  /** Ends the upkeep's waits for another program, and resolves once no upkeep is running. */
+  async rest(): Promise<void> {
+    this.resting.abort();
+    await this.idle();
+  }
+
+  private readonly resting = new AbortController();
+
   /** The upkeep's wait for the step lock, which a drop of tables ends. */
   private yielding?: AbortController;
 
@@ -1990,7 +1998,7 @@ export class LanceStore implements Store {
       try {
         if (this.slot) this.yielding.abort();
         // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
-        const { signal } = this.yielding;
+        const signal = AbortSignal.any([this.yielding.signal, this.resting.signal]);
         alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs, signal }));
       } catch {
         return;
@@ -2240,7 +2248,9 @@ export class LanceStore implements Store {
     const held = this.turn !== undefined;
     this.letGo();
     // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
-    const alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs }));
+    const ended = endSignal();
+    const signal = ended ? AbortSignal.any([ended, this.resting.signal]) : this.resting.signal;
+    const alone = this.took(await this.waited("step", signal));
     if (!held) return alone;
     this.turn = tryLock(this.dir, "upkeep");
     if (this.turn) return alone;

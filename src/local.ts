@@ -423,7 +423,7 @@ export class LocalIndex implements Index {
       this.stopJobs()
         // A call can hold a lock or have the ledger open until it has ended.
         .then(() => Promise.allSettled(others))
-        .then(() => folderStore?.idle())
+        .then(() => folderStore?.rest())
         // What this program saved goes to the folder's copy before it ends, if the bucket answers.
         .then(async () => void (await folderStore?.copy?.reach()))
         .finally(() => folderStore?.copy?.close())
