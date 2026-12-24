@@ -1344,6 +1344,8 @@ export class FolderSaves {
     const applied = new Set<number>();
     const paths: string[] = [];
     const gone: string[] = [];
+    /** A source's document is saved or removed, so the collection is no longer what it was built from. */
+    let sourced = false;
     const outputs: NonNullable<Made["output"]>[] = [];
     const patched: [SourceRow, Record<string, FieldValue>][] = [];
     /** The waiting saves that patches of this commit are added to. */
@@ -1367,6 +1369,8 @@ export class FolderSaves {
         continue;
       }
       const result = made.get(row.seq);
+      const facts = factsOf(row);
+      const others = facts.origin !== PUSH_ORIGIN || "whoever" in facts;
       if (row.kind === "put") applied.add(row.seq);
       else {
         // The save that waited when the document was chosen: it still waits, it has landed, or
@@ -1378,8 +1382,10 @@ export class FolderSaves {
         const indexed = part === "waiting" ? landed : !(part === "held" && landed);
         if (indexed && held.has(row.id)) {
           applied.add(row.seq);
-          if (row.kind === "remove") gone.push(row.id);
-          else if (row.fields) patched.push([held.get(row.id)!, row.fields]);
+          if (row.kind === "remove") {
+            gone.push(row.id);
+            sourced ||= others;
+          } else if (row.fields) patched.push([held.get(row.id)!, row.fields]);
         }
         if (row.kind === "patch" && row.fields && save === "waiting" && part !== "held")
           amended.push([over!, row.fields, row.seq]);
@@ -1400,6 +1406,7 @@ export class FolderSaves {
             : result.output,
         );
         paths.push(row.id);
+        sourced ||= others;
       }
     }
     const finishing = this.finishing(ledger, rows, failures);
@@ -1418,7 +1425,8 @@ export class FolderSaves {
             for (const [source, fields] of patched)
               await patchIndexed(store, tree, [source], fields, this.host.fields);
             if (paths.length || gone.length) {
-              await store.clearBuiltFrom(tree);
+              // A document that was put or taken back says nothing of the source.
+              if (sourced) await store.clearBuiltFrom(tree);
               // Documents that hold the same picture or passage share its vector.
               const vectors = new Map<string, Map<string, CachedVector>>();
               for (const output of outputs)
