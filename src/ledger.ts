@@ -7,6 +7,7 @@
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { GroveIndexError } from "./errors.ts";
+import type { Removal } from "./removal.ts";
 import type { FieldValue, JobRecord } from "./store.ts";
 
 /** The tables a copy of the ledger carries. A change file needs each to have a primary key. */
@@ -365,6 +366,7 @@ export class Ledger {
       let seq = Number(count?.value) - documents.length;
       const first = seq + 1;
       const replaced: number[] = [];
+      const resaved: number[] = [];
       for (const { id, kind, fields, details, beside } of documents) {
         if (kind !== "patch" && !beside) {
           const older = this.all(
@@ -373,6 +375,8 @@ export class Ledger {
             id,
           );
           replaced.push(...older.map((row) => Number(row.seq)));
+          // A removal records what it leaves itself.
+          if (kind === "put") resaved.push(...older.map((row) => Number(row.seq)));
         }
         this.all(
           "INSERT INTO documents VALUES (?, ?, ?, ?, ?, 'waiting', 0, ?, ?, NULL, ?)",
@@ -387,6 +391,7 @@ export class Ledger {
         );
       }
       const { files } = this.settle("replaced", replaced);
+      this.outdated(resaved);
       return { seqs: documents.map((_, i) => first + i), files, known: false };
     });
   }
@@ -511,12 +516,16 @@ export class Ledger {
     const list = JSON.stringify(seqs);
     const waiting = `state = 'waiting' AND seq IN ${IN}`;
     const rows = this.all(
-      `SELECT seq, file, kind FROM documents WHERE ${waiting} ORDER BY seq`,
+      `SELECT seq, file, kind, json_extract(details, '$.patched') AS patched
+       FROM documents WHERE ${waiting} ORDER BY seq`,
       list,
     );
-    if (state === "done")
+    if (state === "done") {
       for (const row of rows)
         this.settledNow.push([Number(row.seq), Number(row.kind === "remove")]);
+      // Not when the patch is made: until the save lands, its request holds the earlier values.
+      this.outdated(rows.flatMap((row) => (row.patched == null ? [] : [Number(row.seq)])));
+    }
     this.all(
       `UPDATE documents SET state = ?, fields = NULL, file = NULL, error = ?, details = ? WHERE ${waiting}`,
       state,
@@ -529,6 +538,31 @@ export class Ledger {
       seqs: rows.map((row) => Number(row.seq)),
       files: [...files].filter((file) => !this.named(file)),
     };
+  }
+
+  /**
+   * Records that a copy's files can hold earlier values of these documents, which waited to be
+   * saved. They go as the earlier version of a document that was saved again does.
+   */
+  private outdated(seqs: number[]) {
+    const ids: Record<string, string[]> = {};
+    for (const { collection, id } of this.all(
+      `SELECT DISTINCT collection, id FROM documents WHERE seq IN ${IN}`,
+      JSON.stringify(seqs),
+    ))
+      (ids[String(collection)] ??= []).push(String(id));
+    if (!Object.keys(ids).length) return;
+    const id = crypto.randomUUID();
+    this.erasure(id, {
+      id,
+      at: Date.now(),
+      rewrittenAt: 0,
+      vectors: [],
+      media: [],
+      unused: false,
+      ids,
+      replaced: true,
+    } satisfies Removal);
   }
 
   /** Whether waiting work names this queue file. */

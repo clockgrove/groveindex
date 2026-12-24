@@ -267,6 +267,48 @@ test("the copy lets go of a table that a reset dropped, and of no table that is 
   );
 });
 
+test("the earlier value of a patched document waits as an earlier version does", {
+  timeout,
+}, async (t) => {
+  const { dir, open, objects } = await place(t);
+  const { index, published } = await open();
+  t.after(() => index.close());
+  const holding = async (text: string) => {
+    assert.ok(await published());
+    const all = [...(await filesOf(dir)), ...(await objects())];
+    return all.filter(({ bytes }) => bytes.includes(text)).map(({ name }) => name);
+  };
+  const saved = (id: string) => ({ id, markdown: "about bridges", fields: { owner: WORD } });
+  await index.put([...ordinary, saved("kept")]);
+  await index.patch("kept", { owner: "someone" });
+  // Changes laid over saves that wait: the values were sent, and no row ever holds them.
+  const jobs = await index.jobs();
+  const waiting = await index.submit({ documents: [saved("patched"), saved("replaced")] });
+  await index.controlJob(waiting.job, "pause");
+  assert.ok(await published());
+  await index.patch("patched", { owner: "someone" });
+  await index.put({ ...saved("replaced"), fields: { owner: "someone" } });
+  await index.controlJob(waiting.job, "resume");
+  await jobs.wait(waiting.job);
+  assert.ok(await published());
+  assert.deepEqual((await index.status()).removal, { complete: true });
+
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const looks = async () => {
+    for (let i = 0; i < 3; i++) {
+      await index.finishRemoval();
+      t.mock.timers.tick(121_000);
+    }
+  };
+  await looks();
+  assert.ok((await holding(WORD)).length > 0, "it waits");
+  t.mock.timers.tick(24 * 60 * 60_000);
+  await looks();
+  assert.deepEqual(await holding(WORD), []);
+  const filter = [{ field: "owner", op: "=" as const, value: "someone" }];
+  assert.equal((await index.find({ filter })).hits.length, 3);
+});
+
 test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {
   timeout,
 }, async (t) => {

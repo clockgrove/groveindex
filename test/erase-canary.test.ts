@@ -224,6 +224,36 @@ test(`removed documents and collections leave no copy in a folder`, {
   assert.equal((await index.find({ words: "bridge" })).hits[0]?.id, "new");
 });
 
+test(`a patched value leaves no copy in a folder, and the document keeps every part`, {
+  timeout,
+}, async (t) => {
+  const { index, everything } = await place(t);
+  // More parts than a page of rows holds.
+  const markdown = Array.from(
+    { length: 300 },
+    (_, i) => `# Part ${i}\n\n${"About bridges. ".repeat(60)}`,
+  );
+  await index.put([
+    ...ordinary,
+    { id: "long", markdown: markdown.join("\n\n"), fields: { owner: WORD } },
+  ]);
+  const { store } = index as unknown as {
+    store: { layout: { rowsName: string }; table(name: string, mode: string): Promise<Table> };
+  };
+  const parts = async (owner: string) =>
+    (await store.table(store.layout.rowsName, "read")).countRows(
+      `_row = 'part' AND id = 'long' AND owner = '${owner}'`,
+    );
+  const before = await parts(WORD);
+  assert.ok(before > 256);
+  await index.patch({ filter: [{ field: "owner", op: "=", value: WORD }] }, { owner: "someone" });
+  assert.equal(await parts("someone"), before);
+  assert.deepEqual((await index.status()).removal, { complete: true });
+  await index.finishRemoval({ now: true });
+  assert.deepEqual(await holding(everything, [WORD], []), []);
+  assert.equal(await parts("someone"), before);
+});
+
 test(`a removal in a folder that fails part way leaves the write done, and goes on later`, {
   timeout,
 }, async (t) => {
