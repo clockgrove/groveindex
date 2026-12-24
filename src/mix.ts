@@ -78,12 +78,14 @@ interface Parts {
   each: number[];
   /** The best vector part before its floor at 0: it orders documents below every anchor. */
   raw: number;
+  /** The same in the rankings without a share: it orders the documents only they found. */
+  aside: number;
 }
 
-const PARTS = ["k", "keyword", "raw"] as const;
+const PARTS = ["k", "keyword", "raw", "aside"] as const;
 
-function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string>): Mixed[] {
-  const cut = lists.map((l) => ({ ...l, passages: l.passages.slice(0, depth) }));
+function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<string>): Mixed[] {
+  const cut = lists.map((l, i) => ({ ...l, passages: l.passages.slice(0, depth?.[i]) }));
   const first = (kind: MixList["kind"]) =>
     cut.find((l) => l.kind === kind && l.passages.length > 0);
   const keywords = first("keywords");
@@ -102,6 +104,8 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
         ? matchProbability((pictures.passages[0] as MixPassage).score, pictures.match)
         : 0;
   const sound = !has.sound || has.text ? 0 : has.pictures ? 0.5 : 1;
+  const shares = (kind: MixList["kind"]) =>
+    kind === "sound" ? sound > 0 : kind === "pictures" ? picture > 0 : picture < 1;
   const passages = new Map<string, Parts & { document: string; tier: number }>();
   const at = (p: MixPassage) => {
     let parts = passages.get(p.key);
@@ -112,6 +116,7 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
         k: 0,
         keyword: 0,
         raw: Number.NEGATIVE_INFINITY,
+        aside: Number.NEGATIVE_INFINITY,
         each: lists.map(() => 0),
       };
       passages.set(p.key, parts);
@@ -129,7 +134,10 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
     for (const p of list.passages) {
       const v = high > floor ? Math.max(0, (p.score - floor) / (high - floor)) : 1;
       const parts = at(p);
-      if (high > floor) parts.raw = Math.max(parts.raw, (p.score - floor) / (high - floor));
+      if (high > floor) {
+        const at = shares(list.kind) ? "raw" : "aside";
+        parts[at] = Math.max(parts[at], (p.score - floor) / (high - floor));
+      }
       parts.each[cut.indexOf(list)] = v;
     }
   }
@@ -163,7 +171,10 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
     if (!had || tier > had.tier || (tier === had.tier && score > had.score))
       shown.set(x.document, { key, score, tier });
   }
-  const best = new Map<string, Mixed & { keyword: number; vector: number; raw: number }>();
+  const best = new Map<
+    string,
+    Mixed & { keyword: number; vector: number; raw: number; aside: number }
+  >();
   for (const [document, x] of whole) {
     const v = vector(x);
     const key = (shown.get(document) as { key: string }).key;
@@ -174,6 +185,7 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
       keyword: x.keyword,
       vector: v,
       raw: x.raw,
+      aside: x.aside,
     });
   }
   return [...best.values()]
@@ -183,6 +195,7 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
         b.keyword - a.keyword ||
         b.vector - a.vector ||
         b.raw - a.raw ||
+        b.aside - a.aside ||
         (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
     )
     .map(({ document, key, score }) => ({ document, key, score }));
@@ -206,14 +219,31 @@ function seatFirsts(mixed: Mixed[], firsts: string[]): Mixed[] {
   return [...window, ...rest];
 }
 
-/** One entry per document, best first; `tops` is each word's best keyword score alone, 0 when no passage holds it. */
-export function mixByScores(lists: MixList[], tops: number[]): Mixed[] {
+/**
+ * One entry per document, best first; `tops` is each word's best keyword score alone, 0 when no
+ * passage holds it. With `shared`, the documents that only a ranking without a share found are
+ * left out, but for the one it puts first: they follow every document the other rankings find.
+ */
+export function mixByScores(lists: MixList[], tops: number[], shared = false): Mixed[] {
   const ideal = idealScore(tops);
+  // A ranking without a share leads with its first document alone: its others add nothing to a
+  // score, so they come below the anchors with the rest.
+  const text = lists.some((l) => l.kind === "text" && l.passages.length > 0);
+  const scaled = lists.some((l) => l.kind === "pictures" && l.passages.length > 0 && l.match);
+  const depth = lists.map((l) =>
+    text && (l.kind === "sound" || (l.kind === "pictures" && !scaled)) ? 1 : ANCHOR,
+  );
   const leading = seatFirsts(
-    order(lists, ideal, ANCHOR),
+    order(lists, ideal, depth),
     lists.flatMap((l) => (l.passages[0] ? [l.passages[0].document] : [])),
   );
-  if (lists.every((l) => l.passages.length <= ANCHOR)) return leading;
+  if (lists.every((l, i) => l.passages.length <= (depth[i] as number))) return leading;
   const seen = new Set(leading.map((m) => m.document));
-  return [...leading, ...order(lists, ideal, Number.POSITIVE_INFINITY, seen)];
+  const found = new Set(
+    lists.flatMap((l, i) => (depth[i] === 1 ? [] : l.passages.map((p) => p.document))),
+  );
+  return [
+    ...leading,
+    ...order(lists, ideal, undefined, seen).filter((m) => !shared || found.has(m.document)),
+  ];
 }
