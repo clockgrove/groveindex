@@ -10,7 +10,7 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const DIMENSION = 256;
 const HOSTED_ID = "openai/openai/text-embedding-3-large";
-const QUERY = "how do I repair a flat tyre";
+const QUERY = "how do I repair a flat tyre on a green bicycle";
 
 /** The hosted model's meaning: each word belongs to a concept, and a concept is one direction. */
 const CONCEPTS: Record<string, string[]> = {
@@ -217,7 +217,7 @@ describe("a hosted text space beside a local image-text space", () => {
     assert.deepEqual(best.anchor, { startS: 30, endS: 60 });
     const hosted = best.signals.find((s) => s.signal === "words-text" && s.space === HOSTED_ID);
     assert.equal(hosted?.rank, 1);
-    // Another segment of the document shares one word ("a") with the query, so full text ranks it below the decoy.
+    // Another segment of the document shares one word ("bicycle") with the query, so full text ranks it below the decoy.
     const fulltext = best.signals.find((s) => s.signal === "words-fulltext");
     assert.ok((fulltext?.rank ?? 0) > 1);
 

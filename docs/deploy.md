@@ -48,7 +48,7 @@ That model is for English only. For other languages, set these before you load d
 - `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
 - `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
 
-The local models of the full image search texts in English best as well. Full text does not divide Chinese, Japanese or Thai into words, so searches there rely on the embedder.
+The local models of the full image search texts in English best as well. Full text finds words in other languages too, also in Chinese, Japanese and Thai.
 
 ## The language of recordings
 
