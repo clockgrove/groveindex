@@ -1,0 +1,1267 @@
+/**
+ * The copy of one index folder in a bucket. Files go up under names that never replace another;
+ * then one small record, `current`, is changed to name them, and only if nobody changed it since it
+ * was read. That swap decides which folder may write. No clock decides what is safe, and no listing
+ * decides what is current.
+ *
+ * The S3 client checks the bytes: it sends a checksum with every upload, which the bucket verifies,
+ * and it verifies every download against the checksum the bucket returns. On top of that a download
+ * is checked for its length, a table file for the size its manifest gives, and the ledger's base
+ * for the hash in `current`.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import {
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Readable, Transform, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import { crc32 } from "node:zlib";
+import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  ListMultipartUploadsCommand,
+  type ListMultipartUploadsCommandOutput,
+  PutObjectCommand,
+  type S3Client,
+  S3ServiceException,
+  UploadPartCommand,
+} from "@aws-sdk/client-s3";
+import { GroveIndexError } from "./errors.ts";
+import { manifestFiles } from "./lance-files.ts";
+import { COPIED, Ledger, LOCAL } from "./ledger.ts";
+import { type Held, lock, tryLock } from "./ledger-lock.ts";
+import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
+
+/** A bucket, or a place below a prefix in one. */
+export interface Bucket {
+  client: S3Client;
+  target: (key: string) => { Bucket: string; Key: string };
+}
+
+/** What `current` holds. A field this version does not know is kept by every swap. */
+export interface Current {
+  /** The format number of the index. */
+  format: number;
+  /** The mark of the swap that wrote this record. */
+  mark: string;
+  /** For each table, the name of the manifest of its published version. */
+  tables: Record<string, string>;
+  ledger: {
+    base: string;
+    /** The bytes of the base, its SHA-256, and the bytes of the change files after it. */
+    size: number;
+    hash: string;
+    grown: number;
+    /** How many change files follow the base: its name and a number from 1. */
+    changes: number;
+    /** Which columns the copied tables had when the base was cut. */
+    layout: string;
+    /** A hash over the change files in order, each chained to the one before. */
+    chain: string;
+    /** The last change of the writing folder's outbox the record holds. Absent after a takeover. */
+    through?: number;
+  };
+}
+
+/** A record of `current` and the tag it was read or written under. */
+export interface Applied {
+  record: Current;
+  etag: string;
+}
+
+/** `current` carries the mark of another folder, or is gone: this folder no longer writes the copy. */
+export class Replaced extends GroveIndexError {
+  constructor() {
+    super("conflict", "Another server has taken over this index's copy in the bucket.", {
+      hint: "This folder no longer publishes. Stop this server, or make it the writer again with the adopt command once the other is stopped.",
+    });
+  }
+}
+
+/** A file that `current` named is gone: the writer published again and tidied. */
+class Gone extends Error {}
+/** A file of the folder was deleted before the publish had linked it: the folder has moved on. */
+class Moved extends Error {}
+
+const CURRENT = "current";
+/** The folder inside the index folder that holds a running publish's links. */
+const STAGING = "publishing";
+const LAYOUT = createHash("sha256").update(JSON.stringify(COPIED)).digest("hex").slice(0, 16);
+/** The hash of the change files so far, with one more. */
+const chained = (chain: string, changes: Uint8Array) =>
+  createHash("sha256").update(chain).update(changes).digest("hex");
+/** Requests at once: well below the 50 connections the S3 client keeps, so searches get through. */
+const PARALLEL = 16;
+/** A larger file goes up in parts of this size, each read from disk as it is sent. */
+const PART = 64 * 2 ** 20;
+/** How long a request for `current` may take before its reply counts as lost. */
+const REQUEST_MS = 5_000;
+/** How long a transfer may go without moving a byte before it is ended. */
+const STALL_MS = 60_000;
+/** The first pause before a failed publish or delete is tried again, and the longest. Each pause doubles. */
+const RETRY_MS = 1_000;
+const RETRY_MAX_MS = 300_000;
+const WAITING_FILES =
+  "SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL";
+
+const status = (error: unknown) =>
+  error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
+const refused = (error: unknown) => [409, 412].includes(status(error) ?? 0);
+const code = (error: unknown) => (error as { code?: unknown } | undefined)?.code;
+
+/** Runs the requests given to it at most `PARALLEL` at once, in the order they came. */
+function slots() {
+  let free = PARALLEL;
+  const waiting: (() => void)[] = [];
+  return async <T>(request: () => Promise<T>): Promise<T> => {
+    if (free) free--;
+    else await new Promise<void>((turn) => waiting.push(turn));
+    try {
+      return await request();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free++;
+    }
+  };
+}
+type Slot = ReturnType<typeof slots>;
+
+/**
+ * Does `work` for every item and answers when all of it has ended. The first failure stops the
+ * rest through the signal each gets, and is the one thrown.
+ */
+async function each<T>(
+  items: Iterable<T>,
+  work: (item: T, stop: AbortSignal) => Promise<unknown>,
+  closed?: AbortSignal,
+) {
+  const failed = new AbortController();
+  const stop = closed ? AbortSignal.any([closed, failed.signal]) : failed.signal;
+  let first: { error: unknown } | undefined;
+  await Promise.all(
+    [...items].map(async (item) => {
+      try {
+        stop.throwIfAborted();
+        await work(item, stop);
+      } catch (error) {
+        first ??= { error };
+        failed.abort(error);
+      }
+    }),
+  );
+  if (first) throw first.error;
+}
+
+/**
+ * Runs one transfer under a signal that ends it when the copy is closed, or when no byte has moved
+ * for `STALL_MS`; `moved` is called for every piece that did.
+ */
+async function transfer<T>(
+  closed: AbortSignal | undefined,
+  work: (signal: AbortSignal, moved: () => void) => Promise<T>,
+): Promise<T> {
+  const stalled = new AbortController();
+  const timer = setTimeout(
+    () => stalled.abort(new GroveIndexError("unavailable", "A transfer with the bucket stalled.")),
+    STALL_MS,
+  );
+  const signal = closed ? AbortSignal.any([closed, stalled.signal]) : stalled.signal;
+  try {
+    signal.throwIfAborted();
+    return await work(signal, () => timer.refresh());
+  } catch (error) {
+    throw signal.aborted ? signal.reason : error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const cut = (key: string) =>
+  new GroveIndexError("unavailable", `The download of ${key} was cut short.`);
+
+/** Reads a small file of the copy into memory. */
+async function get(bucket: Bucket, key: string, closed?: AbortSignal) {
+  return transfer(closed, async (abortSignal, moved) => {
+    try {
+      const sent = await bucket.client.send(new GetObjectCommand(bucket.target(key)), {
+        abortSignal,
+      });
+      const chunks: Buffer[] = [];
+      const kept = new Writable({
+        write(chunk, _encoding, done) {
+          moved();
+          chunks.push(chunk);
+          done();
+        },
+      });
+      await pipeline(sent.Body as Readable, kept, { signal: abortSignal });
+      const bytes = Buffer.concat(chunks);
+      if (bytes.length !== sent.ContentLength) throw cut(key);
+      return bytes;
+    } catch (error) {
+      if (status(error) === 404) throw new Gone(key);
+      throw error;
+    }
+  });
+}
+
+/**
+ * The checksum S3 gives an object that was sent in parts of `PART` bytes: the CRC32 of the parts'
+ * CRC32s, and how many parts. The client checks no checksum of this kind, so a download does.
+ */
+function partsChecksum() {
+  const crcs: number[] = [];
+  let [crc, filled] = [0, 0];
+  const bytes = (value: number) => {
+    const four = Buffer.alloc(4);
+    four.writeUInt32BE(value);
+    return four;
+  };
+  return {
+    add(chunk: Buffer) {
+      for (let at = 0; at < chunk.length; ) {
+        const take = Math.min(PART - filled, chunk.length - at);
+        crc = crc32(chunk.subarray(at, at + take), crc);
+        at += take;
+        filled = (filled + take) % PART;
+        if (!filled) crc = crcs.push(crc) * 0;
+      }
+    },
+    done() {
+      if (filled) crcs.push(crc);
+      return `${bytes(crc32(Buffer.concat(crcs.map(bytes)))).toString("base64")}-${crcs.length}`;
+    },
+  };
+}
+
+/**
+ * Downloads a file beside its place, checks its length and, where the bucket has the checksum of
+ * an upload in parts, that checksum, syncs it and moves it into place.
+ */
+async function download(
+  bucket: Bucket,
+  key: string,
+  path: string,
+  { size, closed }: { size?: number; closed?: AbortSignal } = {},
+) {
+  await mkdir(dirname(path), { recursive: true });
+  await transfer(closed, async (abortSignal, moved) => {
+    try {
+      const asked = new GetObjectCommand({ ...bucket.target(key), ChecksumMode: "ENABLED" });
+      const sent = await bucket.client.send(asked, { abortSignal });
+      const parts = partsChecksum();
+      const counted = new Transform({
+        transform(chunk, _encoding, done) {
+          moved();
+          parts.add(chunk);
+          done(null, chunk);
+        },
+      });
+      const part = createWriteStream(`${path}.part`, { flush: true });
+      await pipeline(sent.Body as Readable, counted, part, { signal: abortSignal });
+      const got = (await stat(`${path}.part`)).size;
+      if (got !== sent.ContentLength || (size !== undefined && got !== size)) throw cut(key);
+      // Parts of another size give another count, and then only the length is checked.
+      const [held, found] = [sent.ChecksumCRC32 ?? "", parts.done()];
+      if (held.slice(held.indexOf("-")) === found.slice(found.indexOf("-")) && held !== found)
+        throw new GroveIndexError(
+          "unavailable",
+          `The download of ${key} does not match the bucket's checksum.`,
+        );
+    } catch (error) {
+      if (status(error) === 404) throw new Gone(key);
+      throw error;
+    }
+  });
+  await rename(`${path}.part`, path);
+}
+
+async function readCurrent(bucket: Bucket, closed?: AbortSignal): Promise<Applied | undefined> {
+  try {
+    const { bytes, ETag } = await readS3Object(bucket, CURRENT, Number.MAX_SAFE_INTEGER, closed);
+    return { record: JSON.parse(bytes.toString()), etag: ETag };
+  } catch (error) {
+    if (status(error) === 404) return undefined;
+    throw error;
+  }
+}
+
+interface Upload {
+  key: string;
+  size: number;
+  /** The bytes, or the file that holds them. */
+  from: Uint8Array | string;
+}
+
+/**
+ * Sends the bytes from `start` to `end` of an upload as the body of one request. A file is opened
+ * before the request is made, so a file that is gone fails this upload and nothing else.
+ */
+async function send<T>(
+  { from }: Upload,
+  start: number,
+  end: number,
+  closed: AbortSignal | undefined,
+  request: (Body: Readable | string, abortSignal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  if (end === start) return transfer(closed, (abortSignal) => request("", abortSignal));
+  const handle = typeof from === "string" ? await open(from) : undefined;
+  const source = handle
+    ? handle.createReadStream({ start, end: end - 1, autoClose: false })
+    : Readable.from([(from as Uint8Array).subarray(start, end)], { objectMode: false });
+  const body = new Transform({
+    transform(chunk, _encoding, done) {
+      moved();
+      done(null, chunk);
+    },
+  });
+  let moved = () => {};
+  // The client listens for no error on a body, and an error there would end the program. So a
+  // read that fails ends the request through its signal, and a stopped transfer closes its
+  // streams with no error.
+  const unread = new AbortController();
+  source.on("error", (error: Error) => unread.abort(error));
+  body.on("error", () => {});
+  source.pipe(body);
+  try {
+    return await transfer(
+      closed ? AbortSignal.any([closed, unread.signal]) : unread.signal,
+      (abortSignal, move) => {
+        moved = move;
+        return request(body, abortSignal);
+      },
+    );
+  } finally {
+    source.unpipe(body);
+    source.destroy();
+    body.destroy();
+    await handle?.close();
+  }
+}
+
+/**
+ * Uploads under a name that must be new. A name that is taken must hold as many bytes. With
+ * `check`, an earlier try may have uploaded the file, so the name is looked at first.
+ */
+async function create(
+  bucket: Bucket,
+  upload: Upload,
+  { slot, closed, check }: { slot: Slot; closed?: AbortSignal; check?: boolean },
+) {
+  const { client } = bucket;
+  const { key, size } = upload;
+  const to = bucket.target(key);
+  const there = () =>
+    slot(async () => {
+      try {
+        const head = new HeadObjectCommand(to);
+        const found = await repeatable((abortSignal) => client.send(head, { abortSignal }), closed);
+        return found.ContentLength;
+      } catch (error) {
+        if (status(error) === 404) return undefined;
+        throw error;
+      }
+    });
+  const same = (found: number | undefined) => {
+    if (found !== size)
+      throw new GroveIndexError("conflict", `The bucket holds another file under the name ${key}.`);
+  };
+  if (check) {
+    const found = await there();
+    if (found !== undefined) return same(found);
+  }
+  try {
+    if (size <= PART)
+      return void (await slot(() =>
+        send(upload, 0, size, closed, (Body, abortSignal) =>
+          client.send(
+            new PutObjectCommand({ ...to, Body, ContentLength: size, IfNoneMatch: "*" }),
+            { abortSignal },
+          ),
+        ),
+      ));
+    const start = new CreateMultipartUploadCommand(to);
+    const { UploadId } = await slot(() =>
+      repeatable((abortSignal) => client.send(start, { abortSignal }), closed),
+    );
+    try {
+      const Parts: { ETag?: string; PartNumber: number }[] = [];
+      await each(
+        Array(Math.ceil(size / PART)).keys(),
+        async (i, stop) => {
+          const end = Math.min(size, (i + 1) * PART);
+          const part = { ...to, UploadId, PartNumber: i + 1, ContentLength: end - i * PART };
+          const sent = await slot(() =>
+            send(upload, i * PART, end, stop, (Body, abortSignal) =>
+              client.send(new UploadPartCommand({ ...part, Body }), { abortSignal }),
+            ),
+          );
+          Parts[i] = { ETag: sent.ETag, PartNumber: i + 1 };
+        },
+        closed,
+      );
+      const all = { ...to, UploadId, MultipartUpload: { Parts }, IfNoneMatch: "*" };
+      await slot(() =>
+        transfer(closed, (abortSignal) =>
+          client.send(new CompleteMultipartUploadCommand(all), { abortSignal }),
+        ),
+      );
+    } catch (error) {
+      // An upload that is not completed keeps its parts in the bucket until it is ended.
+      await client
+        .send(new AbortMultipartUploadCommand({ ...to, UploadId }), {
+          abortSignal: AbortSignal.timeout(REQUEST_MS),
+        })
+        .catch(() => {});
+      throw error;
+    }
+  } catch (error) {
+    if (!refused(error)) throw error;
+    same(await there());
+  }
+}
+
+/**
+ * Sends one swap of `current` until what happened is certain, and answers what `current` then
+ * holds. A reply alone is trusted only when it is a success. After any other, `current` is read:
+ * our record there means the swap landed; another record means it was refused; the record we meant
+ * to replace proves nothing, because the swap can still land, so it is sent again. `doubt` is told
+ * why, each time.
+ */
+async function swap(
+  bucket: Bucket,
+  body: string,
+  etag: string | undefined,
+  { closed, doubt }: { closed?: AbortSignal; doubt?: (error: unknown) => void } = {},
+): Promise<{ landed: boolean; now?: Applied }> {
+  for (let pause = 100; ; pause = Math.min(pause * 2, RETRY_MAX_MS)) {
+    let why: unknown;
+    try {
+      // Always one plain PUT: a multipart upload gets another kind of tag.
+      const put = { ...bucket.target(CURRENT), Body: body, ContentType: "application/json" };
+      const condition = etag ? { IfMatch: etag } : { IfNoneMatch: "*" };
+      const sent = await bucket.client.send(new PutObjectCommand({ ...put, ...condition }), {
+        abortSignal: AbortSignal.any([
+          AbortSignal.timeout(REQUEST_MS),
+          ...(closed ? [closed] : []),
+        ]),
+      });
+      if (sent.ETag) return { landed: true, now: { record: JSON.parse(body), etag: sent.ETag } };
+    } catch (error) {
+      closed?.throwIfAborted();
+      why = error;
+    }
+    const now = await readCurrent(bucket, closed);
+    if (now && JSON.stringify(now.record) === body) return { landed: true, now };
+    if (now?.etag !== etag) return { landed: false, now };
+    doubt?.(why);
+    await sleep(pause, undefined, { signal: closed });
+  }
+}
+
+/**
+ * Refuses a bucket that accepts a write's condition and ignores it: writes an object, then tries to
+ * replace it under a wrong tag and to create it again.
+ */
+export async function probe(bucket: Bucket) {
+  const key = `probe/${randomUUID()}`;
+  const put = (Body: string, condition: { IfMatch?: string; IfNoneMatch?: string }) =>
+    bucket.client.send(new PutObjectCommand({ ...bucket.target(key), Body, ...condition }));
+  const accepted = async (condition: { IfMatch?: string; IfNoneMatch?: string }) => {
+    try {
+      await put("2", condition);
+      return true;
+    } catch (error) {
+      if (refused(error)) return false;
+      throw error;
+    }
+  };
+  await put("1", { IfNoneMatch: "*" });
+  const ignored =
+    (await accepted({ IfMatch: `"${"0".repeat(32)}"` })) || (await accepted({ IfNoneMatch: "*" }));
+  await dropS3Object(bucket, key);
+  if (ignored)
+    throw new GroveIndexError(
+      "store_settings_invalid",
+      "This bucket accepts a conditional write and ignores the condition, so it cannot hold an index's copy.",
+      { hint: "Use a bucket that honours If-Match and If-None-Match on PutObject." },
+    );
+}
+
+/** Every file a record names but its queue files, which only the ledger's rows name. */
+async function namesOf(bucket: Bucket, { tables, ledger }: Current, slot: Slot) {
+  const names = new Set([ledger.base]);
+  for (let n = 1; n <= ledger.changes; n++) names.add(`${ledger.base}.${n}`);
+  await each(Object.values(tables), async (key, stop) => {
+    names.add(key);
+    const table = key.slice(0, key.indexOf("/"));
+    for (const { path } of manifestFiles(await slot(() => get(bucket, key, stop))).files)
+      names.add(`${table}/${path}`);
+  });
+  return names;
+}
+
+/**
+ * The newest manifest file of a table folder. A folder that cannot be listed, or holds no manifest,
+ * is an error.
+ */
+async function newest(tableDir: string): Promise<string> {
+  const names = await readdir(join(tableDir, "_versions"));
+  // LanceDB names a manifest by its version, or by the largest 64-bit number less its version.
+  const version = (name: string) => {
+    const n = BigInt(name.slice(0, -".manifest".length));
+    return name.length === 29 ? 2n ** 64n - 1n - n : n;
+  };
+  const found = names.filter((name) => /^\d+\.manifest$/.test(name));
+  if (!found.length) throw new Error(`The table folder ${tableDir} holds no manifest.`);
+  return found.sort((a, b) => (version(a) < version(b) ? -1 : 1)).at(-1) as string;
+}
+
+const noLinks = (cause: unknown) =>
+  new GroveIndexError(
+    "store_settings_invalid",
+    "The index folder's file system makes no hard links, which publishing to a bucket needs.",
+    { hint: "Keep the whole index folder on one file system that supports hard links.", cause },
+  );
+
+async function hashOf(path: string) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+export interface BucketCopyOptions {
+  /** The index folder. */
+  dir: string;
+  ledger: Ledger;
+  /**
+   * The bucket. Give the one client the program keeps for its whole life: its open connections
+   * are used again, so a publish makes no new connection where one is free.
+   */
+  bucket: Bucket;
+  /** The format number of the index. */
+  format: number;
+  /** The first pause before a failed publish or delete is tried again. */
+  retryMs?: number;
+}
+
+/** What this folder last landed: the record, every file it names, and the queue files among them. */
+type Last = Applied & { names: Set<string>; queue: string[] };
+
+/** The publishing side of a folder's copy: publish and tidy, one at a time across every program. */
+export class BucketCopy {
+  private last?: Last;
+  private waiting?: PromiseWithResolvers<void>;
+  private running = false;
+  private sweeping = false;
+  /** Resolved, and replaced, each time a round of deletes ends. */
+  private swept = Promise.withResolvers<void>();
+  /** Whether this program has tried to publish: before that, a killed one may have uploaded. */
+  private tried = false;
+  /** Files this program uploaded that no landed record names yet. */
+  private readonly sent = new Set<string>();
+  private replaced?: Replaced;
+  private publishFailure?: unknown;
+  private deleteFailure?: unknown;
+  private readonly closed = new AbortController();
+  private readonly uploads = slots();
+  private readonly deletes = slots();
+
+  private readonly options: BucketCopyOptions;
+
+  private constructor(options: BucketCopyOptions) {
+    this.options = options;
+  }
+
+  /**
+   * Checks that the bucket honours a write's condition and that the folder makes hard links, and
+   * refuses either otherwise. Removes what a killed publish left in the folder.
+   */
+  static async open(options: BucketCopyOptions): Promise<BucketCopy> {
+    await probe(options.bucket);
+    // A program that is publishing right now has checked the folder, and clears it itself.
+    const held = tryLock(options.dir, "publish");
+    if (held)
+      try {
+        const staged = join(options.dir, STAGING);
+        await rm(staged, { recursive: true, force: true });
+        await mkdir(staged);
+        writeFileSync(join(staged, "probe"), "");
+        try {
+          linkSync(join(staged, "probe"), join(staged, "probe.link"));
+        } catch (error) {
+          throw noLinks(error);
+        }
+        await rm(staged, { recursive: true });
+      } finally {
+        held.release();
+      }
+    return new BucketCopy(options);
+  }
+
+  /** Why the last publish or delete failed, while it is being tried again. */
+  get failure(): unknown {
+    return this.publishFailure ?? this.deleteFailure;
+  }
+
+  /** Stops trying, and ends the transfers that are running. A publish that has not landed fails. */
+  close() {
+    this.closed.abort(new GroveIndexError("unavailable", "The copy was closed."));
+  }
+
+  /**
+   * Publishes everything committed before the call, and answers when the swap that holds it has
+   * landed and is recorded in the ledger. Calls made together share one swap, and nothing is sent
+   * when nothing is unpublished. A failure that can pass is tried again on a timer with growing
+   * pauses, with no further call. Fails when the folder was replaced, or a table cannot be copied.
+   *
+   * The files the swap stopped naming are deleted after the answer, beside later publishes; see
+   * `deleted`. The publish after `Ledger.erase` cuts a new base for the ledger, because a change
+   * file can hold a removed id.
+   */
+  publish(): Promise<void> {
+    this.waiting ??= Promise.withResolvers();
+    const { promise } = this.waiting;
+    if (!this.running) void this.run();
+    return promise;
+  }
+
+  private async run() {
+    this.running = true;
+    const first = this.options.retryMs ?? RETRY_MS;
+    for (let pause = first; this.waiting; ) {
+      const callers = this.waiting;
+      this.waiting = undefined;
+      try {
+        this.closed.signal.throwIfAborted();
+        const held = await lock(this.options.dir, "publish", { signal: this.closed.signal });
+        try {
+          while (await this.attempt());
+        } finally {
+          held.release();
+        }
+        this.publishFailure = undefined;
+        callers.resolve();
+        pause = first;
+        void this.sweep();
+      } catch (error) {
+        if (error instanceof Replaced) this.replaced = error;
+        const passes =
+          !(error instanceof GroveIndexError) ||
+          ["unavailable", "store_locked"].includes(error.code);
+        if (this.closed.signal.aborted || !passes) {
+          callers.reject(this.closed.signal.aborted ? this.closed.signal.reason : error);
+          continue;
+        }
+        // The same callers wait for the next try, with any that came meanwhile.
+        this.publishFailure = error;
+        const later = this.waiting as PromiseWithResolvers<void> | undefined;
+        later?.promise.then(callers.resolve, callers.reject);
+        this.waiting = later ?? callers;
+        await sleep(pause, undefined, { signal: this.closed.signal }).catch(() => {});
+        pause = Math.min(pause * 2, RETRY_MAX_MS);
+      }
+    }
+    this.running = false;
+  }
+
+  /** The record this folder last landed, read again when another program of the folder swapped. */
+  private async load(): Promise<Last | undefined> {
+    const { ledger, bucket } = this.options;
+    const marks = ledger.marks();
+    if (this.last && this.last.record.mark === marks.landed) return this.last;
+    // Another program of the folder landed a swap, and may have tidied since.
+    this.last = undefined;
+    this.sent.clear();
+    const now = await readCurrent(bucket, this.closed.signal);
+    if (!now) {
+      if (marks.landed) throw new Replaced();
+      return undefined;
+    }
+    // A swap that was being sent when the program was killed has landed.
+    if (marks.sending && now.record.mark === marks.sending) this.landed(now.record);
+    else if (now.record.mark !== marks.landed) throw new Replaced();
+    const names = await namesOf(bucket, now.record, this.uploads);
+    const queue: string[] = JSON.parse(marks.queue ?? "[]");
+    // While a swap is in doubt, the list can name queue files that never went up.
+    if (!marks.sending) for (const file of queue) names.add(file);
+    this.last = { ...now, names, queue };
+    return this.last;
+  }
+
+  /**
+   * Records a landed swap in one transaction: its mark, the changes it held, the queue files it
+   * names, what it unnamed, and what it names again from the delete list.
+   */
+  private landed(
+    record: Current,
+    by: { queue?: string[]; garbage?: string[]; again?: string[]; base?: string } = {},
+  ) {
+    const { ledger } = this.options;
+    ledger.write(() => {
+      ledger.mark("landed", record.mark);
+      ledger.mark("sending", undefined);
+      if (by.queue) ledger.mark("queue", JSON.stringify(by.queue));
+      // An erase since the base was cut keeps its request.
+      if (by.base && ledger.marks().base === by.base) ledger.mark("base", undefined);
+      ledger.published(record.ledger.through ?? 0);
+      ledger.deleted(by.again ?? []);
+      ledger.toDelete(by.garbage ?? []);
+    });
+  }
+
+  /**
+   * One try. The files to send are hard links in a folder of the try's own, made as each is
+   * chosen, so the folder's own work can delete any of them meanwhile and the upload still has its
+   * bytes. Answers true when the try must be made again at once.
+   */
+  private async attempt(): Promise<boolean> {
+    const { dir } = this.options;
+    const id = randomUUID();
+    const sweep = () => rm(join(dir, STAGING), { recursive: true, force: true });
+    await sweep();
+    await mkdir(join(dir, STAGING, id), { recursive: true });
+    const held: { deletes?: Held; again: string[] } = { again: [] };
+    try {
+      return await this.send(id, held);
+    } catch (error) {
+      // The delete list has them, so after a failed try they may be deleted.
+      for (const name of held.again) this.sent.delete(name);
+      if (!(error instanceof Moved)) throw error;
+      throw new Error(`The queue file ${error.message} that waiting work names is gone.`);
+    } finally {
+      held.deletes?.release();
+      await sweep();
+    }
+  }
+
+  private async send(id: string, held: { deletes?: Held; again: string[] }): Promise<boolean> {
+    const { dir, ledger, bucket, format } = this.options;
+    const closed = this.closed.signal;
+    // On this program's first try, a killed program's try may have uploaded some of the files.
+    const check = !this.tried && ledger.marks().sending !== undefined;
+    this.tried = true;
+    const last = await this.load();
+    const marks = ledger.marks();
+    // A mark still being sent is kept, so that a swap sent before a kill is known if it lands.
+    const mark = marks.sending ?? id;
+    const names = new Set<string>();
+    const uploads: Upload[] = [];
+    const staged = join(dir, STAGING, id);
+    /** Links a file of the folder for this try. */
+    const stage = (name: string): Upload => {
+      const from = join(staged, name);
+      try {
+        mkdirSync(dirname(from), { recursive: true });
+        if (!existsSync(from)) linkSync(join(dir, name), from);
+      } catch (error) {
+        if (code(error) === "ENOENT") throw new Moved(name);
+        throw ["EXDEV", "EPERM", "ENOTSUP", "EMLINK"].includes(String(code(error)))
+          ? noLinks(error)
+          : error;
+      }
+      return { key: name, size: statSync(from).size, from };
+    };
+    const queued = (files: string[]) => {
+      for (const file of files) if (!last?.names.has(file)) uploads.push(stage(file));
+    };
+
+    // The ledger first, the tables after: a table may then be newer than the ledger, never older.
+    // A queue file is deleted only after the transaction that stops naming it, so inside one
+    // transaction every file the ledger names is there to link.
+    const old = last?.record.ledger;
+    const changes = ledger.write(() => {
+      const { bytes } = ledger.unpublished();
+      if (
+        old?.through === undefined ||
+        ledger.marks().base ||
+        old.layout !== LAYOUT ||
+        (bytes > 0 && old.grown + bytes >= old.size)
+      )
+        return undefined;
+      const files = ledger.files();
+      queued(files);
+      return { rows: ledger.outbox(), bytes, files };
+    });
+    let files: string[];
+    let copy: Current["ledger"];
+    let base: string | undefined;
+    if (changes && old) {
+      const { rows, bytes } = changes;
+      files = changes.files;
+      copy = { ...old, grown: old.grown + bytes, changes: old.changes + rows.length };
+      copy.through = rows.at(-1)?.n ?? old.through;
+      copy.chain = rows.reduce((chain, row) => chained(chain, row.changes), old.chain);
+      for (const [i, row] of rows.entries())
+        uploads.push({
+          key: `${old.base}.${old.changes + i + 1}`,
+          size: row.changes.length,
+          from: row.changes,
+        });
+    } else {
+      // The outbox fills from the first mark on, so the mark is set before the base is cut.
+      if (!marks.sending) ledger.mark("sending", mark);
+      const path = join(staged, "ledger.base");
+      for (;;) {
+        base = ledger.marks().base;
+        await rm(path, { force: true });
+        const through = ledger.base(path);
+        const cut = new DatabaseSync(path, { readOnly: true });
+        files = cut
+          .prepare(WAITING_FILES)
+          .all()
+          .map(({ file }) => String(file));
+        cut.close();
+        try {
+          ledger.write(() => queued(files));
+        } catch (error) {
+          // A queue file of the base is done and deleted since: cut again.
+          if (error instanceof Moved) continue;
+          throw error;
+        }
+        const { size } = await stat(path);
+        const none = { grown: 0, changes: 0, chain: "" };
+        const hash = await hashOf(path);
+        copy = { base: `ledger/${id}.base`, size, hash, ...none, layout: LAYOUT, through };
+        uploads.push({ key: copy.base, size, from: path });
+        break;
+      }
+    }
+    names.add(copy.base);
+    for (let n = 1; n <= copy.changes; n++) names.add(`${copy.base}.${n}`);
+    for (const file of files) names.add(file);
+
+    const tables: Record<string, string> = {};
+    let changed = false;
+    for (const folder of (await readdir(dir)).filter((name) => name.endsWith(".lance")).sort()) {
+      const table = folder.slice(0, -".lance".length);
+      for (let missed: string | undefined; ; ) {
+        const manifest = await newest(join(dir, folder));
+        const published = last?.record.tables[table];
+        if (published?.startsWith(`${folder}/_versions/${manifest}.`)) {
+          tables[table] = published;
+          for (const name of last!.names) if (name.startsWith(`${folder}/`)) names.add(name);
+          break;
+        }
+        try {
+          const content = await readFile(join(dir, folder, "_versions", manifest));
+          const listed = manifestFiles(content).files.map(({ path }) => `${folder}/${path}`);
+          const fresh = listed.filter((name) => !last?.names.has(name)).map(stage);
+          tables[table] = `${folder}/_versions/${manifest}.${id}`;
+          for (const name of [...listed, tables[table]]) names.add(name);
+          uploads.push(...fresh, { key: tables[table], size: content.length, from: content });
+          changed = true;
+          break;
+        } catch (error) {
+          // A file of this version is gone, so a newer version replaced it: choose again.
+          if (!(error instanceof Moved) && code(error) !== "ENOENT") throw error;
+          if (missed === manifest)
+            throw new GroveIndexError(
+              "store_corrupt",
+              `The table ${table} lacks a file its newest version names.`,
+              { cause: error },
+            );
+          missed = manifest;
+        }
+      }
+    }
+    // A folder that is missing for a moment, as when its disk is not mounted, has no tables and
+    // no ledger file.
+    if (!existsSync(join(dir, "ledger.db")))
+      throw new Error(`The index folder ${dir} is not there: it has no ledger.`);
+    // A table that the copy holds and the folder lacks is never taken for dropped: nothing here
+    // says that it was, so the publish fails and deletes nothing.
+    const gone = Object.keys(last?.record.tables ?? {}).filter((table) => !tables[table]);
+    if (gone.length)
+      throw new Error(`The index folder ${dir} lacks the table ${gone.join(", ")} of its copy.`);
+    // An idle folder is silent.
+    if (changes && !changes.rows.length && !changed && !marks.sending) return false;
+
+    // No file is deleted from the copy before a landed record has stopped naming it, and a name
+    // is not used twice, so deletes need no look at `current` and run beside publishes. The one
+    // exception is a table set back to an older version, which names files again: such a publish
+    // waits for the round of deletes that is running, holds the next one off until its swap is
+    // recorded, and sends those files whether or not they were there.
+    const again = ledger.deletes().filter((name) => names.has(name));
+    if (again.length) {
+      held.deletes = await lock(dir, "delete", { signal: closed });
+      held.again = again;
+      for (const name of again) this.sent.delete(name);
+    }
+    const queue = [
+      ...new Set([...(JSON.parse(ledger.marks().queue ?? "[]") as string[]), ...files]),
+    ];
+    ledger.write(() => {
+      ledger.mark("sending", mark);
+      // Until the swap is recorded: every queue file the copy can hold.
+      ledger.mark("queue", JSON.stringify(queue));
+    });
+    try {
+      await each(
+        uploads.filter(({ key }) => !this.sent.has(key)),
+        async (upload, stop) => {
+          await create(bucket, upload, { slot: this.uploads, closed: stop, check });
+          this.sent.add(upload.key);
+        },
+        closed,
+      );
+    } catch (error) {
+      // No swap of this try was sent, so nothing will name the files that carry its id.
+      const own = uploads.map(({ key }) => key).filter((key) => key.includes(id));
+      ledger.toDelete(own);
+      for (const key of own) this.sent.delete(key);
+      throw error;
+    }
+    const record: Current = { ...last?.record, format, mark, tables, ledger: copy };
+    const { landed, now } = await swap(bucket, JSON.stringify(record), last?.etag, {
+      closed,
+      doubt: (error) => {
+        this.publishFailure = error;
+      },
+    });
+    if (!landed) {
+      if (!now || now.record.mark !== marks.sending) throw new Replaced();
+      // The swap a killed program was sending landed after this one read `current`.
+      this.landed(now.record);
+      this.last = undefined;
+      return true;
+    }
+    // Only now is the reply certain: what the old record named and the new one does not can
+    // never be named again.
+    const garbage = [...(last?.names ?? []), ...queue].filter((name) => !names.has(name));
+    this.landed(record, { queue: files, garbage, again, base });
+    this.last = { record, etag: now!.etag, names, queue: files };
+    this.sent.clear();
+    return false;
+  }
+
+  /**
+   * Deletes the files listed for deletion, round after round until the list is empty, with growing
+   * pauses after a failure. It runs beside publishes and never inside one.
+   */
+  private async sweep() {
+    if (this.sweeping) return;
+    this.sweeping = true;
+    const { dir, ledger, bucket } = this.options;
+    const signal = this.closed.signal;
+    const first = this.options.retryMs ?? RETRY_MS;
+    const turn = () => {
+      this.swept.resolve();
+      this.swept = Promise.withResolvers();
+    };
+    try {
+      for (let pause = first; !signal.aborted && !this.replaced; turn()) {
+        try {
+          const held = await lock(dir, "delete", { signal, timeoutMs: Number.POSITIVE_INFINITY });
+          try {
+            const names = ledger.deletes();
+            if (!names.length) {
+              this.deleteFailure = undefined;
+              return;
+            }
+            await each(names, (name) => this.deletes(() => dropS3Object(bucket, name)), signal);
+            ledger.deleted(names);
+          } finally {
+            held.release();
+          }
+          this.deleteFailure = undefined;
+          pause = first;
+        } catch (error) {
+          this.deleteFailure = error;
+          await sleep(pause, undefined, { signal }).catch(() => {});
+          pause = Math.min(pause * 2, RETRY_MAX_MS);
+        }
+      }
+    } finally {
+      this.sweeping = false;
+      turn();
+    }
+  }
+
+  /**
+   * Answers when every file that was listed for deletion at the call is deleted from the bucket:
+   * after a publish has answered, that is every file it stopped naming. A failed delete is tried
+   * again; `failure` says why meanwhile. Fails when the copy is closed or the folder was replaced.
+   */
+  async deleted(): Promise<void> {
+    const { ledger } = this.options;
+    const wanted = ledger.deletes();
+    for (;;) {
+      const left = new Set(ledger.deletes());
+      if (!wanted.some((name) => left.has(name))) return;
+      this.closed.signal.throwIfAborted();
+      if (this.replaced) throw this.replaced;
+      const round = this.swept.promise;
+      void this.sweep();
+      await round;
+    }
+  }
+
+  /**
+   * Deletes what nothing names: this folder's own garbage, the files a replaced server or a failed
+   * publish left, and unfinished multipart uploads. The bucket is listed first and `current` read
+   * after; only what was in the list is deleted, and only if `current` is this folder's last swap
+   * with no swap in doubt. Otherwise nothing is deleted, and the answer is false.
+   */
+  async tidy(): Promise<boolean> {
+    const { dir, ledger, bucket } = this.options;
+    const signal = this.closed.signal;
+    const held = await lock(dir, "publish", { signal });
+    try {
+      const marks = ledger.marks();
+      if (!marks.landed || marks.sending) return false;
+      const listed: string[] = [];
+      for await (const { key } of listS3Objects(bucket, "")) listed.push(key);
+      const { Bucket, Key: Prefix } = bucket.target("");
+      const uploads: { Key: string; UploadId: string }[] = [];
+      for (let at: { KeyMarker?: string; UploadIdMarker?: string } | undefined = {}; at; ) {
+        const page: ListMultipartUploadsCommandOutput = await bucket.client.send(
+          new ListMultipartUploadsCommand({ Bucket, Prefix, ...at }),
+          { abortSignal: signal },
+        );
+        for (const { Key, UploadId } of page.Uploads ?? [])
+          if (Key && UploadId) uploads.push({ Key, UploadId });
+        at = page.IsTruncated
+          ? { KeyMarker: page.NextKeyMarker, UploadIdMarker: page.NextUploadIdMarker }
+          : undefined;
+      }
+      const now = await readCurrent(bucket, signal);
+      if (now?.record.mark !== marks.landed) return false;
+      // With no swap in doubt, the ledger's list of the copy's queue files is exact.
+      const queue: string[] = JSON.parse(marks.queue ?? "[]");
+      const named = new Set([CURRENT, ...queue]);
+      for (const name of await namesOf(bucket, now.record, this.uploads)) named.add(name);
+      const unnamed = listed.filter((key) => !named.has(key));
+      await each(unnamed, (key) => this.deletes(() => dropS3Object(bucket, key)), signal);
+      // Uploads and tidy share the publish lock, so no upload of this folder is running.
+      await each(
+        uploads,
+        (upload) =>
+          this.deletes(() =>
+            bucket.client.send(new AbortMultipartUploadCommand({ Bucket, ...upload }), {
+              abortSignal: signal,
+            }),
+          ),
+        signal,
+      );
+      ledger.deleted(unnamed);
+      return true;
+    } finally {
+      held.release();
+    }
+  }
+}
+
+/**
+ * Fails when a program has the ledger of the folder `dir` open. Every open ledger holds a shared
+ * lock on its file, so SQLite refuses to take the file for itself. The file is only ever opened by
+ * SQLite: closing a handle of another kind would drop this process's own locks on it.
+ */
+function unopened(dir: string) {
+  if (!existsSync(join(dir, "ledger.db"))) return;
+  const db = new DatabaseSync(join(dir, "ledger.db"), { timeout: 0 });
+  try {
+    db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; ROLLBACK");
+  } catch (error) {
+    throw new GroveIndexError(
+      "store_locked",
+      `A program has the index folder ${dir} open, so it cannot be restored.`,
+      { hint: "Stop every program that uses the folder, then restore it.", cause: error },
+    );
+  } finally {
+    db.close();
+  }
+}
+
+/** The record of a copy this version can read. */
+function readable(now: Applied | undefined, format: number): Applied {
+  if (!now)
+    throw new GroveIndexError(
+      "not_found",
+      "The bucket holds no copy of an index: it has no `current`.",
+    );
+  if (now.record.format !== format)
+    throw new GroveIndexError(
+      "index_format_unsupported",
+      `The copy in the bucket has format ${now.record.format}; this version reads format ${format}.`,
+    );
+  return now;
+}
+
+/**
+ * Makes the folder `dir` what `current` names, whatever it held: downloads what is missing, puts
+ * each manifest back under its LanceDB name, deletes table files that are not named, and builds the
+ * ledger from its base and change files. `ledger.db` is moved into place last: a folder without it
+ * is not complete, and is restored again. With `mark`, the folder becomes the writer whose swap
+ * carried that mark, and the restore fails when `current` no longer carries it. Answers the record
+ * it applied.
+ *
+ * The folder's ledger is replaced, so no program may have the folder open, this one included. That
+ * is checked at the start and refused with `store_locked`; a program that opens the folder during
+ * the restore is not seen, and the caller keeps it out.
+ */
+export async function restore(
+  bucket: Bucket,
+  dir: string,
+  { format, mark }: { format: number; mark?: string },
+): Promise<Applied> {
+  await mkdir(dir, { recursive: true });
+  unopened(dir);
+  await rm(join(dir, STAGING), { recursive: true, force: true });
+  for (let before: string | undefined; ; ) {
+    // The folder's ledger is kept until the copy is known to be one this version can restore.
+    const now = readable(await readCurrent(bucket), format);
+    if (mark && now.record.mark !== mark) throw new Replaced();
+    for (const suffix of ["", "-wal", "-shm"])
+      await rm(join(dir, `ledger.db${suffix}`), { force: true });
+    try {
+      await fill(bucket, dir, now.record, mark);
+      return now;
+    } catch (error) {
+      // A file is gone: the writer published again and tidied. Go on from the new record, keeping
+      // the files that are still named. The same record again means the copy itself lacks a file.
+      if (!(error instanceof Gone)) throw error;
+      if (before === now.etag)
+        throw new GroveIndexError(
+          "store_corrupt",
+          `The copy in the bucket lacks ${error.message}.`,
+        );
+      before = now.etag;
+    }
+  }
+}
+
+async function fill(bucket: Bucket, dir: string, record: Current, mark: string | undefined) {
+  const slot = slots();
+  const wanted = new Map<string, number | undefined>();
+  const manifests = new Map<string, Buffer>();
+  await each(Object.values(record.tables), async (key, closed) => {
+    const bytes = await slot(() => get(bucket, key, closed));
+    const folder = key.slice(0, key.indexOf("/"));
+    for (const { path, size } of manifestFiles(bytes).files) wanted.set(`${folder}/${path}`, size);
+    manifests.set(key.slice(0, key.lastIndexOf(".")), bytes);
+  });
+
+  const { base, size, hash, changes, layout, chain } = record.ledger;
+  const unfit = (why: string) =>
+    new GroveIndexError("store_corrupt", `The ledger's copy in the bucket cannot be used: ${why}.`);
+  const part = join(dir, "ledger.db.part");
+  await rm(part, { force: true });
+  await rm(`${part}.part`, { force: true });
+  await download(bucket, base, part, { size });
+  const files: Buffer[] = [];
+  await each(Array(changes).keys(), async (i, closed) => {
+    files[i] = await slot(() => get(bucket, `${base}.${i + 1}`, closed));
+  });
+  if ((await hashOf(part)) !== hash) throw unfit("its base is not the one that was published");
+  // Applying a change file answers true also when its table is missing, or the file before it
+  // was left out. So the base's tables, and the number, order and bytes of the files, are checked.
+  if (layout !== LAYOUT) throw unfit("its tables are not those of this version");
+  if (files.reduce(chained, "") !== chain)
+    throw unfit("its change files are not the ones that were published, in their order");
+  const db = new DatabaseSync(part);
+  try {
+    const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table'").all();
+    const held = Object.fromEntries(tables.map(({ name, sql }) => [name, sql]));
+    const copied = Object.entries(COPIED).map(([name, columns]) => [
+      name,
+      `CREATE TABLE ${name}(${columns})`,
+    ]);
+    if (JSON.stringify(Object.entries(held).sort()) !== JSON.stringify(copied.sort()))
+      throw unfit("its base does not hold this version's tables");
+    for (const [i, file] of files.entries())
+      if (!db.applyChangeset(file)) throw unfit(`change file ${i + 1} does not fit its base`);
+    const queue = db.prepare(WAITING_FILES).all();
+    for (const { file } of queue) wanted.set(String(file), undefined);
+    if (mark) {
+      db.exec(`CREATE TABLE marks(${LOCAL.marks})`);
+      db.prepare("INSERT INTO marks VALUES ('landed', ?), ('queue', ?)").run(
+        mark,
+        JSON.stringify(queue.map(({ file }) => file)),
+      );
+    }
+  } finally {
+    db.close();
+  }
+
+  // A file that is there is whole: a download is moved into place only when it is complete.
+  await each(wanted, async ([path, size], closed) => {
+    const has = await stat(join(dir, path)).then(
+      (found) => found.size,
+      () => undefined,
+    );
+    if (has === undefined || (size !== undefined && has !== size))
+      await slot(() => download(bucket, path, join(dir, path), { size, closed }));
+  });
+  for (const [path, bytes] of manifests) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, `${path}.part`), bytes, { flush: true });
+    await rename(join(dir, `${path}.part`), join(dir, path));
+  }
+  for (const folder of (await readdir(dir)).filter((name) => name.endsWith(".lance"))) {
+    if (!record.tables[folder.slice(0, -".lance".length)]) {
+      await rm(join(dir, folder), { recursive: true });
+      continue;
+    }
+    for (const entry of await readdir(join(dir, folder), {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      const path = join(entry.parentPath, entry.name)
+        .slice(dir.length + 1)
+        .replaceAll("\\", "/");
+      if (entry.isFile() && !wanted.has(path) && !manifests.has(path)) await rm(join(dir, path));
+    }
+  }
+  await rename(part, join(dir, "ledger.db"));
+}
+
+/**
+ * Makes the folder `dir` the writer of the copy. The swap comes first and changes nothing but the
+ * mark: it fences the writer before, whose swaps are refused from then on. Without `applied` this
+ * is the unplanned start: `current` is read, swapped, and the folder restored from it. With
+ * `applied`, what a restore of this folder answered, it is the planned handover: the swap goes out
+ * under that record's tag, never a fresh read, so it is refused when the writer published since.
+ * Answers nothing when another server's swap won; a handover then restores again and asks again.
+ */
+export async function adopt(
+  bucket: Bucket,
+  dir: string,
+  { format, applied }: { format: number; applied?: Applied },
+): Promise<Applied | undefined> {
+  const from = readable(applied ?? (await readCurrent(bucket)), format);
+  const mark = randomUUID();
+  // The changes after the base came from another folder, so this one cuts its own base first.
+  const { through: _, ...copy } = from.record.ledger;
+  const { landed, now } = await swap(
+    bucket,
+    JSON.stringify({ ...from.record, mark, ledger: copy }),
+    from.etag,
+  );
+  if (!landed) return undefined;
+  if (!applied) return restore(bucket, dir, { format, mark });
+  const ledger = new Ledger(dir);
+  try {
+    ledger.write(() => {
+      ledger.mark("landed", mark);
+      ledger.mark("queue", JSON.stringify(ledger.files()));
+    });
+  } finally {
+    ledger.close();
+  }
+  return now;
+}

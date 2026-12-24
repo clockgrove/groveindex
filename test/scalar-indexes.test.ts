@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connect } from "@lancedb/lancedb";
-import { LanceStore, rowsTableName, sourcesTableName } from "../src/lance-store.ts";
+import { documentsTableName, LanceStore } from "../src/lance-store.ts";
+import type { Row } from "../src/store.ts";
 import { sha256Hex } from "../src/source.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -13,8 +14,7 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
   const store = await LanceStore.open(dir, { embedders, fields: {} });
   const db = await connect(dir);
   const tables = new Map([
-    [rowsTableName(embedders), ["tree", "key", "id", "uri", "path", "sha256"]],
-    [sourcesTableName(embedders), ["tree", "path", "origin"]],
+    [documentsTableName(embedders), ["tree", "key", "id", "uri", "path", "sha256", "_origin"]],
     ["vectors", ["embedder", "sha256"]],
     ["jobs", ["embedder", "sha256"]],
   ]);
@@ -23,22 +23,24 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
       const sha256 = String(n);
       const path = `path'${n}`;
       const source = { tree: "t", path, origin: `origin${n}`, version: "1", sha256, meta: "" };
-      await store.upsert([
-        {
-          tree: "t",
-          path,
-          id: path,
-          key: path,
-          uri: path,
-          sha256,
-          view: "",
-          viewKind: "text",
-          text: path,
-          fields: {},
-          vectors: {},
-        },
-      ]);
-      await store.putSources([source]);
+      const part: Row = {
+        tree: "t",
+        path,
+        id: path,
+        key: path,
+        uri: path,
+        sha256,
+        view: "",
+        viewKind: "text",
+        text: path,
+        fields: {},
+        vectors: {},
+      };
+      // One save: the document's row is trained with its part.
+      await store.batch(async () => {
+        await store.upsert([part]);
+        await store.putSources([source]);
+      });
       await store.cacheVectors("e", [{ sha256, view: "", vec: Float32Array.of(n) }]);
       await store.recordJobs("e", [{ sha256, view: "", job: path }]);
       if (n === 2) await store.optimize();
@@ -50,7 +52,8 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
           assert.ok(index, `${name}.${column}`);
           const stats = await table.indexStats(index.name);
           assert.equal(stats?.indexType.toLowerCase(), "btree");
-          assert.equal(stats?.numIndexedRows, n);
+          // A document is one row beside its one part.
+          assert.equal(stats?.numIndexedRows, name === "vectors" || name === "jobs" ? n : 2 * n);
           assert.equal(stats?.numUnindexedRows, 0);
         }
         table.close();
@@ -91,15 +94,16 @@ test("version-only sync keeps all source B-trees current", async (t) => {
   assert.equal((await index.sync({ documents: [{ ...doc, version: "1" }] })).written, 1);
   assert.equal((await index.sync({ documents: [{ ...doc, version: "2" }] })).written, 0);
   assert.equal((await store.sourcesByPaths("default", ["a"]))[0]?.version, "2");
-  const table = await db.openTable(sourcesTableName([embedder]));
+  const table = await db.openTable(documentsTableName([embedder]));
   try {
     const indexes = await table.listIndices();
-    for (const column of ["tree", "origin", "path"]) {
+    for (const column of ["tree", "_origin", "path"]) {
       const found = indexes.find((i) => i.columns[0] === column);
       assert.ok(found);
       const stats = await table.indexStats(found.name);
-      assert.equal(stats?.numIndexedRows, 1);
-      assert.equal(stats?.numUnindexedRows, 0);
+      // Only the build record, written once the sync is through, waits for the next upkeep.
+      assert.equal(stats?.numIndexedRows, (await table.countRows()) - 1);
+      assert.equal(stats?.numUnindexedRows, 1);
     }
   } finally {
     table.close();

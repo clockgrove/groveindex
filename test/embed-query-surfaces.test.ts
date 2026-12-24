@@ -182,7 +182,7 @@ describe("a hosted embedder embeds a search's words unless told not to, on every
     const server = await startServer({ indexes: [index], keys: [key.entry] });
     process.env.GIDX_TEST_SERVER_KEY = key.secret;
     try {
-      const remote = ["--server", server.url, "--key-env", "GIDX_TEST_SERVER_KEY"];
+      const remote = ["--server", server.url, "--server-key-env", "GIDX_TEST_SERVER_KEY"];
       sent.length = 0;
       const off = await gidx([...remote, "--no-embed-words", "find", "red", "lantern"]);
       assert.equal(off.code, 0, off.stderr);

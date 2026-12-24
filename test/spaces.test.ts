@@ -289,7 +289,7 @@ for (const backend of ["local", "json", "server"] as const) {
 
     it("ranks and gives example vectors only by stored image or audio vectors", async () => {
       const { index } = await synced();
-      const r = await index.rank({
+      const r = await index.outliers({
         ids: ["img/lantern", "img/boat", "notes/handbook", "talk/interview"],
       });
       assert.equal(r.members, 2, "only the images hold an image-space media vector");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { Converter } from "@clockgrove/groveconvert";
@@ -7,7 +7,6 @@ import { syncSource } from "../src/contract.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import type { Retention, RouteFactory } from "../src/hosted/route.ts";
-import { initializeFormat } from "../src/index-format.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
@@ -142,36 +141,6 @@ describe("embedder retention in the record", () => {
       assert.equal((await index.status()).retention, undefined);
     } finally {
       await index.close();
-    }
-  });
-
-  it("rewrites an embedders table made before retention was recorded", async () => {
-    const dir = await scratch("old");
-    const emb = new ScriptedEmbedder(16);
-    const lance = await import("@lancedb/lancedb");
-    const arrow = await import("apache-arrow");
-    await mkdir(dir, { recursive: true });
-    const db = await lance.connect(dir);
-    await initializeFormat(db);
-    const old = new arrow.Schema([
-      new arrow.Field("position", new arrow.Float64(), true),
-      new arrow.Field("id", new arrow.Utf8(), false),
-      new arrow.Field("revision", new arrow.Utf8(), false),
-      new arrow.Field("dimension", new arrow.Float64(), true),
-    ]);
-    const table = await db.createEmptyTable("embedders", old, { mode: "overwrite" });
-    await table.add([{ position: 0, id: emb.id, revision: emb.revision, dimension: 16 }]);
-    const store = await LanceStore.open(dir, { embedders: [emb], fields: {} });
-    try {
-      assert.deepEqual(await store.embedders(), [
-        { id: emb.id, revision: emb.revision, dimension: 16 },
-      ]);
-      await store.recordEmbedders([
-        { id: emb.id, revision: emb.revision, dimension: 16, retention: "zero" },
-      ]);
-      assert.equal((await store.embedders())[0]?.retention, "zero");
-    } finally {
-      store.close();
     }
   });
 });
