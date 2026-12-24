@@ -17,6 +17,8 @@ export const FORMAT_TABLE = "index_format";
  * is all that stops an older one from serving and writing tables a newer one has left behind.
  */
 export const FORMAT_VERSION = 2;
+/** The number of an index in a folder, which keeps a document in one table. */
+export const FOLDER_FORMAT_VERSION = 3;
 
 // LanceDB exports its dist entry point but not its package.json.
 const writer = {
@@ -28,7 +30,16 @@ const writer = {
   ).version,
 };
 
-export function unsupportedFormat(cause?: unknown): GroveIndexError {
+export function unsupportedFormat(cause?: unknown, found?: [number, number]): GroveIndexError {
+  if (found)
+    return new GroveIndexError(
+      "index_format_unsupported",
+      `The index is of format ${found[0]}, and this version of GroveIndex reads format ${found[1]}.`,
+      {
+        hint: "Build the index again in an empty store, or use the GroveIndex version that wrote it.",
+        details: { formatVersion: found[0], supported: found[1] },
+      },
+    );
   return new GroveIndexError(
     "index_format_unsupported",
     "The index format record is missing, unreadable or unsupported.",
@@ -37,6 +48,8 @@ export function unsupportedFormat(cause?: unknown): GroveIndexError {
 }
 
 const current = { formatVersion: FORMAT_VERSION, ...writer };
+/** What this version records in an index of the format `formatVersion`. */
+export const formatRecord = (formatVersion: number): IndexFormat => ({ ...current, formatVersion });
 const formatPayload = z.strictObject({
   formatVersion: z.literal(FORMAT_VERSION),
   groveIndexVersion: z.string().regex(/\S/),
@@ -82,9 +95,12 @@ export async function applyFormat(db: Connection, step: CommitStep, guard: () =>
   return true;
 }
 
-async function updateWriter(table: Table, { groveIndexVersion, lanceVersion }: IndexFormat) {
+async function updateWriter(
+  table: Table,
+  { formatVersion, groveIndexVersion, lanceVersion }: IndexFormat,
+) {
   const result = await table.update({
-    where: `formatVersion = ${FORMAT_VERSION}`,
+    where: `formatVersion = ${formatVersion}`,
     values: { groveIndexVersion, lanceVersion },
   });
   if (result.rowsUpdated !== 1) throw unsupportedFormat();
@@ -94,6 +110,7 @@ export async function checkFormat(
   db: Connection,
   writing: boolean,
   handles?: Map<string, Table>,
+  version = FORMAT_VERSION,
 ): Promise<IndexFormat> {
   let table: Table | undefined;
   try {
@@ -116,9 +133,11 @@ export async function checkFormat(
       throw unsupportedFormat(cause);
     }
     const row = rows[0];
+    if (rows.length === 1 && Number.isInteger(row.formatVersion) && row.formatVersion !== version)
+      throw unsupportedFormat(undefined, [row.formatVersion, version]);
     if (
       rows.length !== 1 ||
-      row?.formatVersion !== FORMAT_VERSION ||
+      row?.formatVersion !== version ||
       typeof row.groveIndexVersion !== "string" ||
       !row.groveIndexVersion.trim() ||
       typeof row.lanceVersion !== "string" ||
@@ -128,8 +147,8 @@ export async function checkFormat(
     const { formatVersion, groveIndexVersion, lanceVersion } = row;
     const record = { formatVersion, groveIndexVersion, lanceVersion };
     if (writing && !sameWriter(record, current)) {
-      await updateWriter(table, current);
-      return { ...current };
+      await updateWriter(table, { ...current, formatVersion: version });
+      return { ...current, formatVersion: version };
     }
     return record;
   } finally {

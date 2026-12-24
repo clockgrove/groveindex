@@ -67,6 +67,7 @@ describe("package root", () => {
       "rankAcross",
       "treeKey",
       "rowsTableName",
+      "documentsTableName",
     ]) {
       assert.equal(name in api, false, name);
     }

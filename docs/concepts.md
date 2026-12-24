@@ -183,16 +183,25 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 
 Each tenant has one write queue across its collections. A filesystem writer waits up to `lockTimeoutMs` (60 seconds by default) for the lock, then fails with `store_locked`. An S3 writer takes a [lease in the tenant root](recipes.md#one-writer-per-tenant). If another writer holds it, wait `details.retryAfterMs` milliseconds before retrying `store_locked`.
 
+### Tables
+
+In a folder, an index keeps one documents table for each set of embedders. It holds a row for each searchable part of a document, a row for the document itself, a row for each embedder and a row for each collection's build record. A save, a replacement or a removal is one commit on that table, with the parts a document no longer has leaving in the same commit, so a reader sees all of a save or none of it. A save that fails part way changes nothing. The key column is declared as the table's primary key.
+
+In a bucket, the parts, the documents, the build records and the embedders are tables of their own, and a journal finishes a save that was cut off.
+
+Both keep the cache of vectors, the vendor jobs, the ingest jobs and the record of removals in tables of their own.
+
 ### LanceDB indexes
 
 The full-text index and a B-tree on each of these columns are built by the first write to a table in a filesystem store. In object storage, and for the ingest jobs, the B-trees wait until the table holds 1,000 rows.
 
-| Table                          | Columns                                      |
-| ------------------------------ | -------------------------------------------- |
-| Document views                 | `tree`, `key`, `id`, `uri`, `path`, `sha256` |
-| Sources                        | `tree`, `path`, `origin`                     |
-| Cached vectors and vendor jobs | `embedder`, `sha256`                         |
-| Ingest jobs                    | `job`, `sequence`, `id`, `state`, `open`     |
+| Table                          | Columns                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------- |
+| Documents, in a folder         | `tree`, `key`, `id`, `uri`, `path`, `sha256`, the kind of row, the origin |
+| Document views, in a bucket    | `tree`, `key`, `id`, `uri`, `path`, `sha256`                              |
+| Sources, in a bucket           | `tree`, `path`, `origin`                                                  |
+| Cached vectors and vendor jobs | `embedder`, `sha256`                                                      |
+| Ingest jobs                    | `job`, `sequence`, `id`, `state`, `open`                                  |
 
 A source lookup combines the collection (`tree`) and path. A cache lookup combines the collection, embedder and content hash, then selects the requested view. The same content in two collections is embedded once for each. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. In a filesystem store, a batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
 
@@ -217,13 +226,13 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 `index.status()` reports the record in `format`, and `gidx status` shows the same values.
 
-| Field               | Meaning                                       |
-| ------------------- | --------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 2.  |
-| `groveIndexVersion` | The last writer's GroveIndex version.         |
-| `lanceVersion`      | The last writer's `@lancedb/lancedb` version. |
+| Field               | Meaning                                                                           |
+| ------------------- | --------------------------------------------------------------------------------- |
+| `formatVersion`     | The index format. GroveIndex reads format 3 in a folder and format 2 in a bucket. |
+| `groveIndexVersion` | The last writer's GroveIndex version.                                             |
+| `lanceVersion`      | The last writer's `@lancedb/lancedb` version.                                     |
 
-An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409).
+An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, is refused by a version that reads format 3.
 
 ## Versions
 
