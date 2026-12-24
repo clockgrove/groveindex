@@ -42,13 +42,15 @@ async function serve(t: TestContext) {
 
 test("authenticated CLI and remote warm load both spaces once and public probes follow live state", async (t) => {
   const { dir, load, speech, remote, url } = await serve(t);
-  async function probe(path: string, status: number) {
+  async function probe(path: string, status: number, why?: string) {
     const response = await fetch(url + path);
     assert.equal(response.status, status);
-    assert.equal(await response.text(), "");
+    const text = await response.text();
+    if (why) assert.equal(JSON.parse(text).error.message, why);
+    else assert.equal(text, "");
   }
   await probe("/healthz", 200);
-  await probe("/readyz", 503);
+  await probe("/readyz", 503, "The models are not loaded yet.");
   assert.equal((await fetch(url + "/v1/collections/default/warm", { method: "POST" })).status, 401);
   assert.equal(load.mock.callCount(), 0);
   let output = "";
@@ -68,7 +70,7 @@ test("authenticated CLI and remote warm load both spaces once and public probes 
   assert.equal(load.mock.callCount(), 2);
   assert.equal(speech.mock.callCount(), 0);
   await rename(dir, dir + "-moved");
-  await probe("/readyz", 503);
+  await probe("/readyz", 503, "The index cannot be read where it is kept.");
   await probe("/healthz", 200);
 });
 

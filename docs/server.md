@@ -131,10 +131,10 @@ Every answer carries the server's GroveIndex version in the `GroveIndex-Version`
 
 Before sending traffic, call `POST /v1/collections/{collection}/warm` with the API key and a body such as `{"deadlineMs":30000}` for each served collection. It opens existing tables and loads the query models its spaces use, then returns `{}`. It sends no paid query to a hosted embedder.
 
-Both probes return an empty body and require no API key.
+The probes require no API key. They return an empty body, except that `/readyz` says why with its 503.
 
 - `GET /healthz` returns 200 while the process is up.
-- `GET /readyz` returns 200 when the store root is reachable, this version can read the [index format](concepts.md#index-format), the served collections were built by the same embedders, and their query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
+- `GET /readyz` returns 200 when the store root is reachable, this version can read the [index format](concepts.md#index-format), the served collections were built by the same embedders, and their query models are loaded, or 503 otherwise, with the reason as an [error](#errors): `unavailable` while the index is not opened, the models are not loaded or the index folder cannot be read, else the code a search would get, such as `embedder_changed`. The [log](operations.md#logs) gets one line when a reason begins. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
 - `GET /writez` returns 200 from a server that takes saves, and 503 from one that [follows a copy](operations.md#a-copy-in-a-bucket).
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.

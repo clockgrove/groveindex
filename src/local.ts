@@ -47,7 +47,7 @@ import { openStore } from "./open-store.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import type { LocalIndexOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
-import { readFormat, warm, ready } from "./local/ready.ts";
+import { readFormat, warm, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
 import { syncNow } from "./local/sync.ts";
 import { readHeldViews } from "./local/held-views.ts";
@@ -240,6 +240,11 @@ export class LocalIndex implements Index {
 
   ready(options?: ReadOptions): Promise<boolean> {
     return ready(this.state, options);
+  }
+
+  /** @internal What keeps it from being ready, when something does. */
+  unready(options?: ReadOptions): Promise<"models" | "store" | undefined> {
+    return unready(this.state, options);
   }
 
   collections(options?: ReadOptions): Promise<CollectionInfo[]> {
