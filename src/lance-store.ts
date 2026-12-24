@@ -782,7 +782,8 @@ export class LanceStore implements Store {
    * as its first versions.
    */
   reopen(): void {
-    for (const table of this.tables.values()) table.close();
+    // Not closed: a read that is under way ends on the table it holds, and LanceDB refuses to
+    // close a table in use. A table is freed when the last read lets go of it.
     this.tables.clear();
     this.stored.clear();
     this.db = undefined;
