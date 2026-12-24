@@ -118,7 +118,7 @@ test("a removal by filter takes the indexed document at once, and the waiting sa
 
 test("a waiting save that fails leaves the patched document, and the last write wins field by field", async (t) => {
   const { open } = await setup(t);
-  const { index, waiting, run, held } = await open();
+  const { index, jobs, waiting, run, held } = await open();
   await index.put(note("failing", "old", { shelf: "open" }));
   const failing = await waiting({ ...note("failing", "new", {}), fields: { shelf: 3 } } as never);
   assert.equal((await index.patch("failing", { size: 1 })).patched, 1);
@@ -133,6 +133,8 @@ test("a waiting save that fails leaves the patched document, and the last write 
   const replaced = await waiting(note("put", "waiting", { shelf: "open" }));
   await index.patch("put", { size: 1 });
   await index.put(note("put", "last", { shelf: "shut" }));
+  // The paused job has nothing left to do: it has ended.
+  assert.equal((await jobs.status(replaced)).outcome, "committed");
   // A put, then a patch, then a removal.
   const removed = await waiting(note("gone", "waiting", { shelf: "open" }));
   await index.patch("gone", { size: 1 });

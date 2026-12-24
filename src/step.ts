@@ -281,9 +281,10 @@ export class FolderSaves {
    */
   private statusOf(counts: JobCounts, behind: boolean): IngestJobStatus {
     const details = (counts.details ?? {}) as Details;
+    // A paused job with nothing left to do has ended, as what it is.
+    const control = counts.control === "paused" && !counts.waiting ? undefined : counts.control;
     const outcome =
-      counts.control ??
-      (counts.waiting || behind ? "running" : counts.failed ? "failed" : "committed");
+      control ?? (counts.waiting || behind ? "running" : counts.failed ? "failed" : "committed");
     const copy = behind && !counts.waiting ? this.host.store.copy?.status().error : undefined;
     const blocked = outcome === "running" ? (copy ?? this.blocked) : undefined;
     return {
