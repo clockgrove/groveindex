@@ -242,7 +242,7 @@ export async function remove(
           wrangler(["containers", "images", "delete", image, "-y"]);
         } catch (error) {
           // The registry can still list an image that is gone.
-          if (!/Failed to delete .*: 404\b/.test(String(error))) throw error;
+          if (!/Failed to (delete|retrieve info for) .*: 404\b/.test(String(error))) throw error;
         }
       });
   });
