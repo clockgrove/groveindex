@@ -260,7 +260,7 @@ export class FolderCopy {
       "store_locked",
       "Another server has taken over this index's copy in the bucket, so this one takes no saves.",
       {
-        hint: `Send saves to the server that writes the index now. ${lacking} saves made here are not in the copy.`,
+        hint: `Send saves to the server that writes the index now. The copy did not confirm ${lacking} saves made here, and may still hold the last of them. Sending them again is safe.`,
         details: { lacking },
       },
     );
