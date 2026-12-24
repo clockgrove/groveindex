@@ -8,7 +8,7 @@ const HOSTS: Record<RouteName, string[]> = {
   openai: ["openai.com"],
   google: ["ai.google.dev"],
   mistral: ["mistral.ai"],
-  cloudflare: ["developers.cloudflare.com", "openai.com", "ai.google.dev"],
+  cloudflare: ["developers.cloudflare.com", "ai.google.dev"],
   cohere: ["cohere.com"],
   voyage: ["voyageai.com"],
   jina: ["jina.ai"],

@@ -433,15 +433,6 @@
   },
   {
     "route": "cloudflare",
-    "vendor": "openai",
-    "model": "text-embedding-3-large",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.13,
-    "source": "https://openai.com/api/pricing/"
-  },
-  {
-    "route": "cloudflare",
     "vendor": "google",
     "model": "gemini-embedding-2",
     "input": "text",

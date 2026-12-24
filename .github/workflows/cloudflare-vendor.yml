@@ -1,13 +1,13 @@
 name: Cloudflare vendor embeddings
 
-# Sends one embedding request for each OpenAI and Google model of the cloudflare route through
+# Sends one embedding request for each kind of input of each vendor model on the cloudflare route through
 # Cloudflare AI Gateway, and prints its status, dimension and any error. The vendor key stored in the
-# gateway pays, or without one the account's AI Gateway credits: far below a cent a run.
+# gateway pays, far below a cent a run.
 on:
   workflow_dispatch:
     inputs:
       texts:
-        description: Texts in each request. Google takes one and several at different addresses
+        description: Texts in the text request. Google takes one and several at different addresses
         type: choice
         options: ["2", "1"]
         default: "2"

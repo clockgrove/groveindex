@@ -1,6 +1,6 @@
 import { GroveIndexError } from "../../errors.ts";
 import type { RouteClient, RouteContext } from "../route.ts";
-import { google, openai } from "./ai-sdk.ts";
+import { google } from "./ai-sdk.ts";
 
 const GATEWAY = "https://gateway.ai.cloudflare.com/v1";
 
@@ -9,8 +9,8 @@ async function refusal(res: Response): Promise<{ code: number; message: string }
   const body = (await res
     .clone()
     .json()
-    .catch(() => null)) as { error?: unknown; errors?: unknown } | null;
-  const first = [body?.error, body?.errors].find(Array.isArray)?.[0];
+    .catch(() => null)) as { error?: { code?: unknown; message?: unknown }[] } | null;
+  const first = body?.error?.[0];
   return typeof first?.code === "number"
     ? { code: first.code, message: String(first.message) }
     : undefined;
@@ -18,14 +18,13 @@ async function refusal(res: Response): Promise<{ code: number; message: string }
 
 /**
  * A model its vendor serves: the vendor's own request, sent to the gateway's address for that vendor.
- * It carries only the Cloudflare token, so the gateway adds the vendor key stored there or, without one, bills the account's credits.
+ * It carries only the Cloudflare token, so the gateway adds the vendor key stored there.
  */
 export function cloudflareVendor(ctx: RouteContext, path: string): RouteClient {
   const { accountId, gatewayId } = ctx.cloudflare!;
   const send: typeof fetch = async (url, init) => {
     const headers = new Headers(init?.headers);
-    // The gateway forwards a vendor credential as it is, so the SDK's must not be there.
-    headers.delete("authorization");
+    // The gateway forwards a vendor key as it is, so the one the SDK sets must not be there.
     headers.delete("x-goog-api-key");
     headers.set("cf-aig-authorization", `Bearer ${ctx.key}`);
     const res = await ctx.fetch(url, { ...init, headers, redirect: "error" });
@@ -37,13 +36,12 @@ export function cloudflareVendor(ctx: RouteContext, path: string): RouteClient {
           `Cloudflare AI Gateway refused the request: ${refused.message}`,
           {
             details: { status: res.status, code: refused.code },
-            hint: `store your ${ctx.vendor} key in the gateway's Provider Keys, or load AI Gateway credits`,
+            hint: `store your ${ctx.vendor} key in the gateway's Provider Keys`,
           },
         );
       }
     }
     return res;
   };
-  const vendor = ctx.vendor === "google" ? google : openai;
-  return vendor({ ...ctx, baseUrl: `${GATEWAY}/${accountId}/${gatewayId}/${path}`, fetch: send });
+  return google({ ...ctx, baseUrl: `${GATEWAY}/${accountId}/${gatewayId}/${path}`, fetch: send });
 }

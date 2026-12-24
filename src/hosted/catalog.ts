@@ -230,10 +230,6 @@ export const CATALOG: readonly CatalogModel[] = [
     contextTokens: 8192,
   },
   {
-    ...m("cloudflare", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
-    vendorPath: "openai",
-  },
-  {
     ...m(
       "cloudflare",
       "google",
