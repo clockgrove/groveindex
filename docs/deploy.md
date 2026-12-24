@@ -86,12 +86,11 @@ Every setting above is a variable in `wrangler.jsonc`, and every secret is liste
 
 ```sh
 npm install
-npx wrangler r2 bucket create groveindex --location enam   # see "Choose a region"
 cp .dev.vars.example secrets.env   # then fill it in
-npx wrangler deploy --secrets-file secrets.env
+npm run deploy -- --secrets-file secrets.env
 ```
 
-The deploy creates the Durable Object and the Container. It needs no dashboard, and running it again updates them. The first request with a key starts the server, and [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
+The deploy creates the bucket, the Durable Object and the Container. It needs no dashboard, and running it again updates them. The first request with a key starts the server, and [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
 
 The Worker checks the key or token of every request before it passes it on. Without one the answer is 401.
 
@@ -109,19 +108,19 @@ No request can stop the server. `status` answers `server`: in `restarts`, how ma
 
 ### Choose a region
 
-Each search and each write makes many requests to the bucket, so the Container should run near it. The template names eastern North America. For another region, change both before the first deploy:
+Each search and each write makes many requests to the bucket, so the server should run beside it. `npm run deploy` sees to that: it creates the bucket near `SERVER_LOCATION`, reads where Cloudflare put it, and asks for the server in that same area. A bucket that exists already decides, whatever `SERVER_LOCATION` says. When the deploy cannot tell where the bucket is, it stops.
 
-| Region                | Bucket's `--location` and `SERVER_LOCATION` |
-| --------------------- | ------------------------------------------- |
-| Eastern North America | `enam`                                      |
-| Western North America | `wnam`                                      |
-| Western Europe        | `weur`                                      |
-| Eastern Europe        | `eeur`                                      |
-| Asia-Pacific          | `apac`                                      |
+Set `SERVER_LOCATION` in `wrangler.jsonc` before the first deploy:
 
-`SERVER_LOCATION` is a variable in `wrangler.jsonc`. It is a wish, not a guarantee. Cloudflare [places the Durable Object](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) near it, once, when the first request makes it. It then [chooses a place for the Container](https://developers.cloudflare.com/containers/concepts/placement/) at each start, and that can be another region. `status` says where the server runs, and names `wantedRegion` when that is not the region you asked for. The server also logs it once, and stays where it is.
+| Region                | `SERVER_LOCATION` |
+| --------------------- | ----------------- |
+| Eastern North America | `enam`            |
+| Western North America | `wnam`            |
+| Western Europe        | `weur`            |
+| Eastern Europe        | `eeur`            |
+| Asia-Pacific          | `apac`            |
 
-Cloudflare takes the bucket's `--location` as a wish too, and a bucket keeps the region it was created in. To see where it is, run `npx wrangler r2 bucket info groveindex`.
+The area is a wish, not a guarantee. Cloudflare [places the Durable Object](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) near it, once, when the first request makes it. It then [chooses a place for the Container](https://developers.cloudflare.com/containers/concepts/placement/) at each start, and that can be another region. `status` says where the server runs, and names the bucket's area as `wantedRegion` when the server is not in it. The server also logs that once, and stays where it is.
 
 In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
 
@@ -144,7 +143,7 @@ The button needs no terminal, except to [make a key](#make-a-key).
 
 4. Deploy. The server answers at the `workers.dev` address the page ends with. [Send it a request](#check-it) to start it.
 
-The button makes the bucket in the region nearest to you. Set `SERVER_LOCATION` to match before you send the first request: it counts only then.
+The button runs the same `npm run deploy`, so the server is asked for in the area of the bucket, also when Cloudflare made the bucket nearest to you.
 
 ### Size and cost
 

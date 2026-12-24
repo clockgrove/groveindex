@@ -39,7 +39,7 @@ on:
         options: [basic, standard-1, standard-2]
         default: standard-1
       region:
-        description: Ask Cloudflare for a place near this region
+        description: Make the bucket of the always-on check near this region
         type: choice
         options: [any, ENAM, WNAM, WEUR, EEUR, APAC]
         default: any

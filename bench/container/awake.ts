@@ -25,7 +25,7 @@ export interface Awake {
   machine: () => Promise<string>;
   /** Deploys again with these variables over the ones before. */
   update: (vars: Record<string, unknown>) => Promise<void>;
-  /** Where the bucket is. */
+  /** The area the bucket is in. */
   bucket: string;
   log: (line: string) => void;
 }
@@ -74,7 +74,8 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   const place = async () => {
     const { server } = await client.status();
     const wanted = server?.wantedRegion ? `, not in ${server.wantedRegion} as asked` : "";
-    return `Placed in ${server?.region ?? "unknown"}, ${server?.location ?? "unknown"}${wanted}`;
+    const beside = server?.region?.toLowerCase() === o.bucket.toLowerCase();
+    return `Placed in ${server?.region ?? "unknown"}, ${server?.location ?? "unknown"}${wanted}, ${beside ? "" : "NOT "}in the area of its bucket`;
   };
   log(`The bucket: ${o.bucket}. The Container: ${await o.machine()}. ${await place()}.`);
 

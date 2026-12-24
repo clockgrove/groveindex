@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "deploy": "wrangler deploy",
+    "deploy": "node deploy.ts",
     "image": "node select-image.ts"
   },
   "devDependencies": {

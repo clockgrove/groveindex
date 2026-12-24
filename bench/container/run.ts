@@ -5,7 +5,7 @@
  * container at the end. `--remove` only removes what an earlier run left. `--proof` checks removal,
  * filters and kills on one size (`--size standard-1`) in place of the times, and `--soak <minutes>`
  * works that long. `--awake <minutes>` checks that the full image is always on, and leaves it without
- * requests that long. `--region ENAM` asks Cloudflare for a place near one of its regions.
+ * requests that long. `--region WNAM` is where `--awake` makes its bucket. The server runs where its bucket is.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
@@ -203,6 +203,10 @@ async function main() {
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
   const wrangler = (args: string[]) =>
     run(dir, process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args]);
+  const deployServer = () => {
+    const said = run(dir, process.execPath, ["deploy.ts", "--secrets-file", "secrets.json"]);
+    console.log(/^The bucket .*$/m.exec(said)?.[0]);
+  };
   await cp(join(root, "deploy/cloudflare"), dir, { recursive: true });
   await cp(join(import.meta.dirname, "src/server.js"), join(dir, "src/bench.js"));
   run(dir, "npm", ["ci", "--ignore-scripts"]);
@@ -254,6 +258,8 @@ async function main() {
     return;
   }
 
+  // A bucket keeps the area it was made in, so the check that needs one beside the server has its own.
+  if (Number(values.awake)) process.env.BENCH_REMOTE_BUCKET = `${NAME}-${Date.now()}`;
   const bucket = required("BENCH_REMOTE_BUCKET");
   const lines = await sentences();
 
@@ -310,7 +316,7 @@ async function main() {
       ...(image === "slim" && { GROVEINDEX_EMBEDDER_KEY: token }),
     };
     await writeFile(join(dir, "secrets.json"), JSON.stringify(secrets), { mode: 0o600 });
-    wrangler(["deploy", "--secrets-file", "secrets.json"]);
+    deployServer();
     const bindings = {
       name: DRIVER,
       main: join(import.meta.dirname, "src/index.ts"),
@@ -345,7 +351,7 @@ async function main() {
     const config = JSON.parse(await readFile(join(dir, "wrangler.jsonc"), "utf8"));
     Object.assign(config.vars, vars);
     await writeFile(join(dir, "wrangler.jsonc"), JSON.stringify(config));
-    wrangler(["deploy", "--secrets-file", "secrets.json"]);
+    deployServer();
   }
 
   /** The caller answers a little after its first deploy, and a new size replaces the old container. */
@@ -641,6 +647,17 @@ async function main() {
   } finally {
     if (values.out) await writeFile(values.out, `${report.join("\n")}\n`);
     await removeAll();
+    if (Number(values.awake)) {
+      const { ok, status } = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}`,
+        { method: "DELETE", headers: { authorization: `Bearer ${token}` } },
+      );
+      if (ok) console.log(`Removed the bucket ${bucket}.`);
+      else {
+        console.error(`The bucket ${bucket} was not removed: status ${status}`);
+        process.exitCode = 1;
+      }
+    }
     await rm(dir, { recursive: true, force: true });
   }
 }
