@@ -1393,17 +1393,23 @@ export async function follow(
     if (now.etag === from?.etag) return undefined;
     try {
       const tables = await tablesOf(bucket, now.record, slot, closed);
-      // A table whose version went down, or that is gone, was dropped by the writer's reset.
-      const dropped = Object.entries(from?.record.tables ?? {}).filter(([table, key]) => {
-        const next = now.record.tables[table];
-        const number = (name: string) =>
-          versionOf(name.slice(name.lastIndexOf("/") + 1, name.lastIndexOf(".")));
-        return !next || number(next) < number(key);
-      });
+      // A table that is gone, or shares no file with the one the folder holds, was dropped by the
+      // writer's reset. A table written again in full looks the same, and is opened again too.
+      const dropped: string[] = [];
+      for (const [table, key] of Object.entries(from?.record.tables ?? {})) {
+        const held = await readFile(join(dir, key.slice(0, key.lastIndexOf(".")))).catch(
+          () => undefined,
+        );
+        const had = held
+          ? manifestFiles(held).files.map(({ path }) => `${table}.lance/${path}`)
+          : [];
+        if (!now.record.tables[table] || !had.some((path) => tables.wanted.has(path)))
+          dropped.push(table);
+      }
       await place(bucket, dir, tables, slot, closed);
       const { folders, files } = await unnamed(dir, now.record, tables);
       // The old table's versions go at once, or LanceDB would open the newest of them.
-      for (const [table] of dropped) {
+      for (const table of dropped) {
         const folder = `${table}.lance`;
         if (folders.includes(folder)) await rm(join(dir, folder), { recursive: true });
         for (const path of files)
