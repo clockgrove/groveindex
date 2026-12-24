@@ -14,7 +14,7 @@ import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openClient } from "./helpers/client.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import { type Source, type SourceDocument, sha256Hex } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS, viewSource, withHead } from "./helpers/source.ts";
@@ -56,7 +56,7 @@ const contentViews = (r: Recorded) =>
 describe("a GroveIndex server over loopback HTTP", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
-  const servers: GroveIndexServer[] = [];
+  const servers: RunningServer[] = [];
 
   after(async () => {
     for (const s of servers) await s.close();
@@ -532,7 +532,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
 });
 
 describe("a GroveIndex server's /mcp route", () => {
-  const servers: GroveIndexServer[] = [];
+  const servers: RunningServer[] = [];
   after(async () => {
     for (const s of servers) await s.close();
   });

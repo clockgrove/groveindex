@@ -19,9 +19,10 @@ import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { FolderSaves } from "../src/step.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
 const WORD = "zebrafishpassphrase";
@@ -69,7 +70,7 @@ async function place(t: TestContext) {
   const bucket = copyBucket(copy);
   t.after(() => bucket.close());
   const dir = await tempDir("copy-erase");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const open = async (at = dir, to = copy) => {
     const index = (await openIndex({
       backend: "local",
@@ -113,7 +114,7 @@ async function place(t: TestContext) {
     ) as Current;
   const restored = async () => {
     const to = await tempDir("copy-restored");
-    t.after(() => cleanup(to));
+    cleanupLast(t, to);
     await restore(bucket, to, { format });
     return to;
   };
@@ -268,6 +269,103 @@ test("the copy lets go of a table that a reset dropped, and of no table that is 
   );
 });
 
+test("the earlier value of a patched document waits as an earlier version does", {
+  timeout,
+}, async (t) => {
+  const { dir, open, objects } = await place(t);
+  const { index, published } = await open();
+  t.after(() => index.close());
+  const holding = async (text: string) => {
+    assert.ok(await published());
+    const all = [...(await filesOf(dir)), ...(await objects())];
+    return all.filter(({ bytes }) => bytes.includes(text)).map(({ name }) => name);
+  };
+  const saved = (id: string) => ({ id, markdown: "about bridges", fields: { owner: WORD } });
+  await index.put([...ordinary, saved("kept")]);
+  await index.patch("kept", { owner: "someone" });
+  // Changes laid over saves that wait: the values were sent, and no row ever holds them.
+  const jobs = await index.jobs();
+  const waiting = await index.submit({ documents: [saved("patched"), saved("replaced")] });
+  await index.controlJob(waiting.job, "pause");
+  assert.ok(await published());
+  await index.patch("patched", { owner: "someone" });
+  await index.put({ ...saved("replaced"), fields: { owner: "someone" } });
+  await index.controlJob(waiting.job, "resume");
+  await jobs.wait(waiting.job);
+  assert.ok(await published());
+  assert.deepEqual((await index.status()).removal, { complete: true });
+
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const looks = async () => {
+    for (let i = 0; i < 3; i++) {
+      await index.finishRemoval();
+      t.mock.timers.tick(121_000);
+    }
+  };
+  await looks();
+  assert.ok((await holding(WORD)).length > 0, "it waits");
+  t.mock.timers.tick(24 * 60 * 60_000);
+  await looks();
+  assert.deepEqual(await holding(WORD), []);
+  const filter = [{ field: "owner", op: "=" as const, value: "someone" }];
+  assert.equal((await index.find({ filter })).hits.length, 3);
+});
+
+test("an erasure leaves in a waiting job's queue file only what still waits", {
+  timeout,
+}, async (t) => {
+  const { dir, open, objects, restored } = await place(t);
+  const { index, published } = await open();
+  t.after(() => index.close());
+  const holding = async (at = dir) =>
+    [...(await filesOf(at)), ...(await objects())]
+      .filter(({ bytes }) => bytes.includes(WORD))
+      .map(({ name }) => name);
+  const jobs = await index.jobs();
+  const { job } = await index.submit({
+    documents: [
+      { id: "removed", markdown: WORD },
+      { id: "replaced", markdown: WORD },
+      { id: "patched", markdown: "about bridges", fields: { owner: WORD } },
+      { id: "late", markdown: "about ferries" },
+      { id: "waits", markdown: "about harbours", fields: { owner: "theirs" } },
+    ],
+  });
+  await index.controlJob(job, "pause");
+  assert.ok(await published());
+  assert.ok((await holding()).some((name) => name.includes("queue")));
+  await index.remove("removed");
+  await index.put({ id: "replaced", markdown: "about towers" });
+  await index.patch("patched", { owner: "someone" });
+  for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes while the job waits");
+  assert.deepEqual(await holding(), []);
+  assert.deepEqual(await holding(await restored()), []);
+  // The job has chosen its work and is about to read the file when an erasure writes it again.
+  await index.remove("late");
+  const saves = FolderSaves.prototype as unknown as { load(...args: unknown[]): Promise<unknown> };
+  const load = saves.load;
+  let erased: Promise<unknown> | undefined;
+  // The job would try again after a read that failed, and hide it.
+  const unread: unknown[] = [];
+  t.mock.method(saves, "load", async function (this: unknown, ...args: unknown[]) {
+    await (erased ??= index.finishRemoval({ now: true }));
+    return Reflect.apply(load, this, args).catch((error) => {
+      unread.push(error);
+      throw error;
+    });
+  });
+  await index.controlJob(job, "resume");
+  const { superseded, failed } = await jobs.wait(job);
+  assert.ok(erased);
+  assert.deepEqual(unread, []);
+  assert.deepEqual([superseded, failed], [3, 0]);
+  const owner = async (id: string) => (await index.get({ id }))?.fields;
+  assert.deepEqual(await owner("patched"), { owner: "someone" });
+  assert.deepEqual(await owner("waits"), { owner: "theirs" });
+  assert.equal(await owner("removed"), undefined);
+});
+
 test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {
   timeout,
 }, async (t) => {
@@ -340,7 +438,7 @@ test("the copy deletes no object that is not its own, and starts in no place tha
 
   // Put there after the folder's first publish, they stay when the copy lets go of its own files.
   const dir = await tempDir("copy-erase");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const elsewhere = { ...copy, uri: `${copy.uri}/own` };
   const { index, store } = await open(dir, elsewhere);
   t.after(() => index.close());
@@ -380,7 +478,7 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
 
   // An adopt killed after its download and before its last record.
   const dir = await tempDir("copy-erase");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, ADOPTING), "");
   assert.ok(await adopt(bucket, dir, { format }));
@@ -412,7 +510,7 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   assert.ok(await published());
 
   const dir = await tempDir("copy-follower");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const ended = Promise.withResolvers<unknown>();
   let following: LocalIndex | undefined;
   const did: string[] = [];
@@ -452,7 +550,7 @@ test("a follower's folder answers as an empty index between the writer's reset a
   assert.ok(await published());
 
   const dir = await tempDir("copy-follower");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const bucket = copyBucket(copy);
   t.after(() => bucket.close());
   const format = FOLDER_FORMAT_VERSION;

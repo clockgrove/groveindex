@@ -143,7 +143,7 @@ export type { QueryCaps } from "./query-caps.ts";
 export type { RemovalStatus } from "./removal.ts";
 export type { Reranker } from "./rerank.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
-export { type GroveIndexServer, type ServerOptions, startServer } from "./server.ts";
+export { type RunningServer, type ServerOptions, startServer } from "./server.ts";
 export { type SetupOptions, modelFolder, modelIsInstalled, setupModel } from "./setup.ts";
 export { loadSiglip2 } from "./siglip2.ts";
 export {

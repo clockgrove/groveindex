@@ -31,8 +31,8 @@ import { prepare } from "./account.ts";
 import { awake, type Route, type State, started } from "./awake.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
-import { queries, sentences } from "./collection.ts";
-import { filtered, guarded, killed, loaded, removal } from "./proof.ts";
+import { idOf, queries, sentences } from "./collection.ts";
+import { changing, filtered, guarded, killed, loaded, removal } from "./proof.ts";
 import { restore } from "../../src/bucket-copy.ts";
 import { copyBucket } from "../../src/folder-copy.ts";
 import { FOLDER_FORMAT_VERSION } from "../../src/index-format.ts";
@@ -345,7 +345,7 @@ async function main() {
 
   const api = newKey("keys", "new");
   const writer = newKey("keys", "new", "--scope", "write");
-  const signing = newKey("signing-keys", "new", "--max-token-lifetime-seconds", "300");
+  const signing = newKey("signing-keys", "new", "--max-token-lifetime", "300");
   const metrics = newKey("metrics-keys", "new");
   const benchKey = randomBytes(32).toString("hex");
 
@@ -548,6 +548,26 @@ async function main() {
     }
   }
 
+  /** Changes a field of 1% of the documents each minute. */
+  async function whileChanging(size: string) {
+    const client = new GroveIndexClient({ url: driver, key: writer.secret, fetch: through });
+    const ids = Array.from({ length: documents }, (_, n) => idOf(n));
+    const { answered, visible } = await changing({ client }, ids, "part", values.short ? 1 : 10);
+    const cells = [answered, visible].flatMap((times) => [
+      `${percentile(times, 50)} ms`,
+      `${percentile(times, 95)} ms`,
+    ]);
+    changes.push(`| \`${size}\` | ${documents} | ${cells.join(" | ")} | ${visible.length} |`);
+    console.log(changes.at(-1));
+  }
+
+  const changes = [
+    "",
+    "A field of 1% of the documents changed each minute, in ten patches. `Visible` counts from the start of a patch to the first search with a filter that finds all of it.",
+    "",
+    "| Size | Documents | Answered p50 | Answered p95 | Visible p50 | Visible p95 | Patches |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
   const adds = [
     "",
     "Searches by words while notes are put one after the other. `Found` counts from the put to the first search that finds the note.",
@@ -810,6 +830,7 @@ async function main() {
         // Before notes are added: what the bucket holds is compared with what the server finds.
         if (size === sizesOf(kind)[0]) await compare(kind);
         await whileAdding(size);
+        await whileChanging(size);
         await place(size);
         // A request sent again makes its search slow, so the times above are read with this count.
         const again = /^groveindex_embed_retries_total (\d+)$/m.exec(
@@ -819,7 +840,7 @@ async function main() {
       }
     }
     say("");
-    for (const line of [...puts, ...placed, ...details, ...adds]) say(line);
+    for (const line of [...puts, ...placed, ...details, ...adds, ...changes]) say(line);
   } finally {
     await removeAll();
     await own?.empty();

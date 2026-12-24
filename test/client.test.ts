@@ -160,7 +160,7 @@ it("replaces a document from inside workerd in a gidx serve process", async (t) 
   cleanupLast(t, dir);
   const server = await serveEnv(t, {
     GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys, fields: { state: "string" } }),
-    GROVEINDEX_STORE: join(dir, "store"),
+    GROVEINDEX_INDEX: join(dir, "store"),
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_PORT: "0",
   });

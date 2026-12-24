@@ -14,7 +14,7 @@ import { until } from "./helpers/until.ts";
 test("a killed server on a folder loses nothing it answered", { timeout: 600_000 }, async (t) => {
   const dir = await tempDir("killed");
   cleanupLast(t, dir);
-  await killedAgainAndAgain(t, 12, [0, 1_500], ["--store", dir], {});
+  await killedAgainAndAgain(t, 12, [0, 1_500], ["--index", dir], {});
 });
 
 test("a server on a folder killed in an index build or a removal recovers", {
@@ -22,7 +22,7 @@ test("a server on a folder killed in an index build or a removal recovers", {
 }, async (t) => {
   const dir = await tempDir("killed-at");
   cleanupLast(t, dir);
-  await killedAt(t, ["--store", dir], {}, (seen) => {
+  await killedAt(t, ["--index", dir], {}, (seen) => {
     const watcher = watchFiles(dir, { recursive: true }, (_event, path) =>
       seen(`/${path?.replaceAll("\\", "/")}/`),
     );
@@ -67,7 +67,7 @@ test("a killed server never commits a version that a later one replaced", {
   const dir = await tempDir("killed-held");
   cleanupLast(t, dir);
   const start = async () => {
-    const server = await serveProcess(t, ["--store", dir, "--collection", "a"], {});
+    const server = await serveProcess(t, ["--index", dir, "--collection", "a"], {});
     const remote = new GroveIndexClient({ url: server.url, collection: "a", key: bearer });
     return { ...server, remote };
   };

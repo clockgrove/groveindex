@@ -33,7 +33,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`     | key    | `none`, `bundled` (with the local models only) or a [hosted reranker](models.md#hosted-rerankers), and its key |
 | `GROVEINDEX_EMBED_WORDS`                             | no     | `false` stops a search from sending its words to a hosted embedder                                             |
 | `GROVEINDEX_SPEECH`                                  | no     | The [speech model](#the-language-of-recordings)                                                                |
-| `GROVEINDEX_STORE`                                   | no     | The folder the index lives in: `/data` in the image                                                            |
+| `GROVEINDEX_INDEX`                                   | no     | The folder the index lives in: `/data` in the image                                                            |
 | `GROVEINDEX_COPY`, `GROVEINDEX_COPY_ENDPOINT`        | no     | A [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket), and its endpoint                   |
 | `GROVEINDEX_BLOB_SOURCE`                             | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket                             |
 | `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION` | no     | That bucket's endpoint and region. Only with a source                                                          |
@@ -99,7 +99,7 @@ A new version that does not get ready gets no request. The script shows its last
 - **To go back**, name the old image in `.env` and run the script again. This works while both versions read the same index format. The release's notes say when an index must be rebuilt.
 - **After an interrupted update**, run the script again: the second server may still be the one that answers. The script goes on from there.
 - **After a restart of the machine during an update**, the first server alone answers. It runs the old version or the new one, or does not run at all if the restart came while it was being replaced. Run the script again then too.
-- **The index stays the same.** The script refuses a changed `GROVEINDEX_DATA`, `GROVEINDEX_STORE` or `GROVEINDEX_COLLECTION`.
+- **The index stays the same.** The script refuses a changed `GROVEINDEX_DATA`, `GROVEINDEX_INDEX` or `GROVEINDEX_COLLECTION`.
 - **The machine needs memory for two servers** during an update.
 - **The proxy's settings**, the domain and the ports, need `docker compose up --detach --wait`. That command also applies a new image, but nothing answers until the new server is ready.
 
@@ -429,7 +429,7 @@ The image's FFmpeg is built from the [FFmpeg release](https://ffmpeg.org/release
 
 ## Back up
 
-The index is all there is to back up: the `index` volume on a Docker host, or the folder `GROVEINDEX_STORE` names. On Cloudflare it is the copy under `GROVEINDEX_COPY`. [Back up and restore](operations.md#back-up-and-restore) has the steps for a server you can stop.
+The index is all there is to back up: the `index` volume on a Docker host, or the folder `GROVEINDEX_INDEX` names. On Cloudflare it is the copy under `GROVEINDEX_COPY`. [Back up and restore](operations.md#back-up-and-restore) has the steps for a server you can stop.
 
 The server on Cloudflare always runs, so copy the bucket while nothing is written:
 

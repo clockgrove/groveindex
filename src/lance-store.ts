@@ -35,7 +35,7 @@ import {
 import type { CopySettings, FolderCopy } from "./folder-copy.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
-import { checkDeadline, finishChanges } from "./deadline.ts";
+import { checkDeadline, endSignal, finishChanges } from "./deadline.ts";
 import {
   fingerprint,
   REPLACED_KEEP_MS,
@@ -44,7 +44,17 @@ import {
   removalStatus,
 } from "./removal.ts";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  opendir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import { arrowTable } from "./arrow-table.ts";
@@ -69,6 +79,7 @@ import {
   FIXED_COLUMNS,
   type FilterTerm,
   type EraseOptions,
+  type FieldValue,
   type RowName,
   resetOriginPaths,
   VECTOR_COLUMN_PREFIX,
@@ -619,6 +630,11 @@ export class LanceStore implements Store {
     return this.options.lockTimeoutMs ?? 60_000;
   }
 
+  /** Waits for a lock of the folder, no longer than the running call may. */
+  private waited(name: "step" | "upkeep", signal = endSignal()): Promise<Held> {
+    return lock(this.dir, name, { timeoutMs: this.lockTimeoutMs, signal });
+  }
+
   /** The step lock this store holds, if it does. */
   private slot?: { held: Held };
 
@@ -628,7 +644,7 @@ export class LanceStore implements Store {
    */
   async hold(o: { signal?: AbortSignal } = {}): Promise<{ release(): Promise<void> }> {
     await mkdir(this.dir, { recursive: true });
-    const held = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs, ...o }));
+    const held = this.took(await this.waited("step", o.signal));
     try {
       await this.finishDrops();
     } catch (error) {
@@ -663,7 +679,7 @@ export class LanceStore implements Store {
     slot.held.release();
     // Nothing is held while it waits.
     slot.held = { release() {} };
-    slot.held = await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs });
+    slot.held = await this.waited("step");
   }
 
   private readonly numbering = new AsyncLocalStorage<Numbering>();
@@ -1884,7 +1900,8 @@ export class LanceStore implements Store {
   upkeepSoon(): void {
     if (this.closed) return;
     this.tendAgain = true;
-    this.tending ??= (async () => {
+    // It outlives the call that found it due.
+    this.tending ??= finishChanges(async () => {
       try {
         while (this.tendAgain && !this.closed) {
           this.tendAgain = false;
@@ -1895,7 +1912,7 @@ export class LanceStore implements Store {
       } finally {
         this.tending = undefined;
       }
-    })();
+    });
   }
 
   /** After a write to a folder: what it gathered is committed, and the upkeep starts if due. */
@@ -1917,6 +1934,14 @@ export class LanceStore implements Store {
   async idle(): Promise<void> {
     while (this.tending) await this.tending;
   }
+
+  /** Ends the upkeep's waits for another program, and resolves once no upkeep is running. */
+  async rest(): Promise<void> {
+    this.resting.abort();
+    await this.idle();
+  }
+
+  private readonly resting = new AbortController();
 
   /** The upkeep's wait for the step lock, which a drop of tables ends. */
   private yielding?: AbortController;
@@ -1973,7 +1998,7 @@ export class LanceStore implements Store {
       try {
         if (this.slot) this.yielding.abort();
         // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
-        const { signal } = this.yielding;
+        const signal = AbortSignal.any([this.yielding.signal, this.resting.signal]);
         alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs, signal }));
       } catch {
         return;
@@ -2181,9 +2206,7 @@ export class LanceStore implements Store {
   async erase(options: EraseOptions = {}): Promise<RemovalStatus> {
     if (this.turn) return this.eraseNow(options);
     // One upkeep call runs per folder. A caller that holds the step lock never waits for it.
-    this.turn = this.slot
-      ? tryLock(this.dir, "upkeep")
-      : await lock(this.dir, "upkeep", { timeoutMs: this.lockTimeoutMs });
+    this.turn = this.slot ? tryLock(this.dir, "upkeep") : await this.waited("upkeep");
     if (!this.turn) return this.removal();
     try {
       return await this.eraseNow(options);
@@ -2225,7 +2248,9 @@ export class LanceStore implements Store {
     const held = this.turn !== undefined;
     this.letGo();
     // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
-    const alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs }));
+    const ended = endSignal();
+    const signal = ended ? AbortSignal.any([ended, this.resting.signal]) : this.resting.signal;
+    const alone = this.took(await this.waited("step", signal));
     if (!held) return alone;
     this.turn = tryLock(this.dir, "upkeep");
     if (this.turn) return alone;
@@ -2245,6 +2270,7 @@ export class LanceStore implements Store {
     const atOnce = o.removed;
     if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
       await this.forget(due);
+      await this.trimQueue();
       await this.settleLedger(due);
       await this.rewrite();
       const rewrittenAt = Date.now();
@@ -2350,6 +2376,50 @@ export class LanceStore implements Store {
     }
     // Early, and it may be refused: the one that counts follows the erasure's record.
     ledger.checkpoint();
+  }
+
+  /** Writes a queue file under a random name. It is on the disk when this returns. */
+  async queueFile(bytes: Uint8Array): Promise<string> {
+    const folder = join(this.dir, QUEUE_FOLDER);
+    const made = await mkdir(folder, { recursive: true });
+    const name = randomUUID();
+    const part = join(folder, `${name}.part`);
+    await writeFile(part, bytes, { flush: true });
+    await rename(part, join(folder, name));
+    await syncFolders(folder, made ? this.dir : folder);
+    // As the ledger names it: its place in the folder, which is its name in a copy too.
+    return `${QUEUE_FOLDER}/${name}`;
+  }
+
+  /**
+   * Writes the queue files again that hold more than what waits: without the documents that were
+   * saved, removed or replaced since, and with the patched values in place of those sent.
+   */
+  private async trimQueue(): Promise<void> {
+    const ledger = await this.ledger(true);
+    for (const [name, waiting] of ledger.outgrown()) {
+      const bytes = await readFile(join(this.dir, name)).catch((error: NodeJS.ErrnoException) => {
+        // Its last document was settled meanwhile.
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (!bytes) continue;
+      const file = JSON.parse(bytes.toString()) as {
+        documents: Record<string, { fields?: Record<string, FieldValue> }>;
+        sourcePaths?: Record<string, string>;
+      };
+      for (const part of [file.documents, file.sourcePaths ?? {}])
+        for (const id of Object.keys(part)) if (!waiting.has(id)) delete part[id];
+      for (const [id, patched] of waiting) {
+        const sent = file.documents[id];
+        if (sent && patched) sent.fields = { ...sent.fields, ...patched };
+      }
+      const now = Buffer.from(JSON.stringify(file));
+      if (now.equals(bytes)) continue;
+      const next = await this.queueFile(now);
+      const old = ledger.refile(name, next) ? name : next;
+      await rm(join(this.dir, old), { force: true });
+    }
   }
 
   /**

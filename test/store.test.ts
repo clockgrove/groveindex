@@ -518,6 +518,7 @@ describe("LanceDB store tables", () => {
     const dir = await tempDir("text-index");
     cleanupLast(t, dir);
     const s = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    t.after(() => s.close());
     await s.upsert(await rowsFor());
     await s.optimize();
     const [table] = (await readdir(dir)).filter((name) => name.startsWith("documents_"));
@@ -550,6 +551,7 @@ describe("LanceDB store tables", () => {
     const dir = await tempDir("kinds");
     cleanupLast(t, dir);
     const s = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    t.after(() => s.close());
     const [first, ...rest] = await rowsFor();
     await s.upsert([{ ...first!, searchText: "a harbour at night" }, ...rest]);
     await s.optimize();

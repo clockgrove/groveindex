@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { type TestContext, test } from "node:test";
-import type { GroveIndexError } from "../src/errors.ts";
+import { tryLock } from "../src/ledger-lock.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { sha256Hex } from "../src/source.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -40,44 +41,65 @@ const beside = async (dir: string) =>
   (await readdir(dir)).filter((name) => /-(wal|shm|journal)$/.test(name));
 
 for (const copied of [false, true])
-  test(`a close waits for the calls in progress${copied ? " of a folder with a copy" : ""}, and leaves no file open`, async (t) => {
+  test(`a close ends the calls in progress${copied ? " of a folder with a copy" : ""}, and leaves no file open`, async (t) => {
     const { dir, embedder, open } = await opened(t, copied);
     const index = await open();
-    const embedding = Promise.withResolvers<void>();
-    const go = Promise.withResolvers<void>();
-    const embed = embedder.embedTexts.bind(embedder);
-    embedder.embedTexts = async (...args) => {
-      embedding.resolve();
-      await go.promise;
-      return embed(...args);
-    };
-    const answers: string[] = [];
-    const put = (id: string) =>
-      index.put(note(id)).then(
-        () => answers.push(id),
-        (error: GroveIndexError) => answers.push(`${id} ${error.code}`),
-      );
-    const first = put("first");
-    await embedding.promise;
-    // One that has only begun when the index is closed.
-    const second = put("second");
-    const closed = (async () => {
+    await index.put(note("before"));
+    const again = async () => {
+      const index = await open();
+      const { documents } = await index.list();
       await index.close();
-      assert.equal(answers.length, 2, "both calls were answered before the close was");
-      assert.deepEqual(await beside(dir), []);
-    })();
+      return documents.map(({ id }) => id).sort();
+    };
+    // A model that never answers.
+    const asked = Promise.withResolvers<void>();
+    embedder.embedTexts = () => {
+      asked.resolve();
+      return new Promise(() => {});
+    };
+    const text = "a third note about a lantern";
+    const views = [{ kind: "text" as const, view: "main", sha256: sha256Hex(text), text }];
+    const third = { sha256: "third", views };
+    const calls = [
+      index.put(note("first")),
+      index.put(note("second")),
+      index.find({ words: "lantern" }),
+      index.sync({
+        origin: "notes",
+        documents: [{ id: "third", uri: "doc:third", version: "1", content: third }],
+      }),
+    ];
+    const ends = calls.map((call) => assert.rejects(call, { code: "unavailable" }));
+    await asked.promise;
+    let answered = 0;
+    for (const end of ends) void end.then(() => answered++);
+    const closed = index.close();
+    assert.equal(index.close(), closed);
     await assert.rejects(index.put(note("late")), { code: "unavailable" });
-    go.resolve();
-    await Promise.all([closed, first, second]);
-    assert.ok(answers.includes("first"), `${answers}`);
+    await closed;
+    assert.equal(answered, calls.length, "every call was answered before the close was");
+    assert.deepEqual(await beside(dir), []);
+    await Promise.all(ends);
 
-    // What a call was refused for is not there later, and what it answered is.
-    const again = await open();
-    const { documents } = await again.list();
-    await again.close();
-    assert.deepEqual(
-      documents.map(({ id }) => id).sort(),
-      answers.filter((a) => !a.includes(" ")).sort(),
-    );
+    // What a call was refused for is not made later either.
+    assert.deepEqual(await again(), ["before"]);
     assert.deepEqual(await beside(dir), []);
   });
+
+test("a close waits for no other program and not for the call it comes from", async (t) => {
+  const { dir, embedder, open } = await opened(t, false);
+  const index = await open();
+  await index.put(note("before"));
+  const other = tryLock(dir, "step")!;
+  const waiting = assert.rejects(index.put(note("after")), { code: "unavailable" });
+  await index.close();
+  await waiting;
+  other.release();
+
+  const next = await open();
+  embedder.embedTexts = async () => {
+    await next.close();
+    return [];
+  };
+  await assert.rejects(next.find({ words: "lantern" }), { code: "unavailable" });
+});

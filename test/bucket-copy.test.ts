@@ -11,6 +11,7 @@ import fs, {
   truncate,
   writeFile,
 } from "node:fs/promises";
+import { text } from "node:stream/consumers";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import syncFs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -838,16 +839,14 @@ test("an erase, then a kill before the publish: the next program's publish leave
   copy.close();
   close();
   // Another program erases the id and is killed before it publishes.
-  const program = `import { Ledger } from ${JSON.stringify(join(import.meta.dirname, "../src/ledger.ts"))};
+  const program = `import { writeSync } from "node:fs";
+    import { Ledger } from ${JSON.stringify(import.meta.resolve("../src/ledger.ts"))};
     new Ledger(${JSON.stringify(dir)}).erase("notes", [${JSON.stringify(id)}]);
+    writeSync(1, "erased");
     process.kill(process.pid, "SIGKILL");
-    console.log("still there");`;
+    writeSync(1, " and went on");`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", program]);
-  child.stdout.on("data", (chunk) => assert.fail(`the program was not killed: ${chunk}`));
-  // Windows names no signal: the program ends with a code of its own.
-  const [code, signal] = await once(child, "close");
-  assert.notEqual(code, 0);
-  if (process.platform !== "win32") assert.equal(signal, "SIGKILL");
+  assert.equal(await text(child.stdout), "erased");
 
   const after = new Ledger(dir);
   t.after(() => after.close());

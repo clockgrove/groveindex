@@ -420,7 +420,7 @@ async function main() {
       ...process.env,
       GROVEINDEX_EMBEDDER: "scripted",
       GROVEINDEX_PORT: "0",
-      GROVEINDEX_STORE: join(dir, "store"),
+      GROVEINDEX_INDEX: join(dir, "store"),
       ...(remote && {
         GROVEINDEX_COPY: `s3://${remote.bucket}/${prefix}`,
         GROVEINDEX_COPY_ENDPOINT: remote.endpoint,
