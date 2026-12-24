@@ -39,9 +39,6 @@ export async function cloudflareRow(
   let requests = 0;
   const embedder = hostedEmbedder(
     {
-      onUsage: () => {
-        requests++;
-      },
       route: "cloudflare",
       vendor: media ? "google" : "qwen",
       model,
@@ -55,8 +52,10 @@ export async function cloudflareRow(
               CLOUDFLARE_GATEWAY_ID: "fixture",
             },
       async fetch(url, init) {
-        if (mode === "live") return fetch(url, init);
         const key = recordingKey(model, init?.body);
+        // A text already recorded in this run is not paid for again, and does not count.
+        if (mode === "replay" || !vectors[key]) requests++;
+        if (mode === "live" && !vectors[key]) return fetch(url, init);
         // A constant response exercises indexing and scoring without simulating relevance.
         const vector = synthetic ? [1, ...Array(media ? 767 : 1023).fill(0)] : vectors[key];
         if (!vector) throw new Error(`Missing Cloudflare recording for ${model} request ${key}`);
