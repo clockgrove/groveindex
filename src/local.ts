@@ -3,8 +3,9 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { RemovalStatus } from "./removal.ts";
-import { type ReadOptions, withDeadline } from "./deadline.ts";
+import { endedBy, type ReadOptions, withDeadline } from "./deadline.ts";
 import type { IndexDescription } from "./contract/description.ts";
 import type {
   DocumentSelector,
@@ -63,10 +64,13 @@ import { jobs, submit, job, controlJob, queue, stopJobs } from "./local/jobs.ts"
 
 export type { LocalIndexOptions } from "./local/options.ts";
 
-/**
- * Makes the index's methods report a damaged file as `store_corrupt`, and counts the calls in
- * progress, which `close` waits for.
- */
+/** The call that is running, by its mark. */
+const within = new AsyncLocalStorage<object>();
+
+const wasClosed = (cause?: unknown) =>
+  new GroveIndexError("unavailable", "The index was closed.", { cause });
+
+/** Makes a call of each of the index's methods one that `close` ends and waits for. */
 function reportsDamage(index: LocalIndex): LocalIndex {
   const methods = [
     "describe",
@@ -90,21 +94,11 @@ function reportsDamage(index: LocalIndex): LocalIndex {
     "submit",
     "job",
     "controlJob",
+    "finishRemoval",
   ] as const;
   for (const name of methods) {
     const method = index[name] as (...args: unknown[]) => Promise<unknown>;
-    const reporting = async (...args: unknown[]) => {
-      if (index.closing) throw new GroveIndexError("unavailable", "The index was closed.");
-      const call = method.apply(index, args);
-      index.calls.add(call);
-      try {
-        return await call;
-      } catch (error) {
-        throw damaged(error);
-      } finally {
-        index.calls.delete(call);
-      }
-    };
+    const reporting = (...args: unknown[]) => index.call(() => method.apply(index, args));
     Object.defineProperty(index, name, { value: reporting, configurable: true, writable: true });
   }
   return index;
@@ -380,25 +374,52 @@ export class LocalIndex implements Index {
     return stopJobs(this.state);
   }
 
-  /** The calls in progress. */
-  readonly calls = new Set<Promise<unknown>>();
-  closing = false;
+  /** The calls in progress, each under a mark of its own. */
+  private readonly calls = new Map<object, Promise<unknown>>();
+  private readonly closing = new AbortController();
+  private closed?: { end: void | Promise<void> };
+
+  /** @internal Runs one call. A damaged file is reported as `store_corrupt`. */
+  async call<T>(work: () => Promise<T>): Promise<T> {
+    const { signal } = this.closing;
+    if (signal.aborted) throw wasClosed();
+    const mark = {};
+    const running = within.run(mark, () => endedBy(signal, work));
+    this.calls.set(mark, running);
+    try {
+      return await running;
+    } catch (error) {
+      const shown = damaged(error);
+      const ended = !(shown instanceof GroveIndexError) || shown.code === "deadline_exceeded";
+      throw signal.aborted && ended ? wasClosed(error) : shown;
+    } finally {
+      this.calls.delete(mark);
+    }
+  }
 
   /**
-   * Ends the jobs' step, the calls and a folder's upkeep in progress, then closes the store. No
-   * file of the folder is open here after it, and a later call is refused.
+   * Ends the calls in progress and closes the store. A write that is being committed is finished;
+   * any other call fails with `unavailable`, without waiting for a model or another program. The
+   * jobs stop after the document in progress. No file of the folder is written after it, and a
+   * later call is refused.
    */
   close(): void | Promise<void> {
+    this.closed ??= { end: this.end() };
+    return this.closed.end;
+  }
+
+  private end(): void | Promise<void> {
     const { folderStore } = this.state;
-    this.closing = true;
+    this.closing.abort(wasClosed());
     if (!this.calls.size && !this.state.opened && !folderStore?.tending && !folderStore?.copy)
       return this.state.engine.close();
+    // A call that closes the index does not wait for itself.
+    const own = within.getStore();
+    const others = [...this.calls].flatMap(([mark, call]) => (mark === own ? [] : [call]));
     return (
       this.stopJobs()
-        // A call can open the ledger or take a lock until it has ended.
-        .then(() => Promise.allSettled(this.calls))
-        // One that began before the close can have opened the jobs since.
-        .then(() => this.stopJobs())
+        // A call can hold a lock or have the ledger open until it has ended.
+        .then(() => Promise.allSettled(others))
         .then(() => folderStore?.idle())
         // What this program saved goes to the folder's copy before it ends, if the bucket answers.
         .then(async () => void (await folderStore?.copy?.reach()))

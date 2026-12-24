@@ -35,7 +35,7 @@ import {
 import type { CopySettings, FolderCopy } from "./folder-copy.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
-import { checkDeadline, finishChanges } from "./deadline.ts";
+import { checkDeadline, endSignal, finishChanges } from "./deadline.ts";
 import {
   fingerprint,
   REPLACED_KEEP_MS,
@@ -619,6 +619,11 @@ export class LanceStore implements Store {
     return this.options.lockTimeoutMs ?? 60_000;
   }
 
+  /** Waits for a lock of the folder, no longer than the running call may. */
+  private waited(name: "step" | "upkeep", signal = endSignal()): Promise<Held> {
+    return lock(this.dir, name, { timeoutMs: this.lockTimeoutMs, signal });
+  }
+
   /** The step lock this store holds, if it does. */
   private slot?: { held: Held };
 
@@ -628,7 +633,7 @@ export class LanceStore implements Store {
    */
   async hold(o: { signal?: AbortSignal } = {}): Promise<{ release(): Promise<void> }> {
     await mkdir(this.dir, { recursive: true });
-    const held = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs, ...o }));
+    const held = this.took(await this.waited("step", o.signal));
     try {
       await this.finishDrops();
     } catch (error) {
@@ -663,7 +668,7 @@ export class LanceStore implements Store {
     slot.held.release();
     // Nothing is held while it waits.
     slot.held = { release() {} };
-    slot.held = await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs });
+    slot.held = await this.waited("step");
   }
 
   private readonly numbering = new AsyncLocalStorage<Numbering>();
@@ -1884,7 +1889,8 @@ export class LanceStore implements Store {
   upkeepSoon(): void {
     if (this.closed) return;
     this.tendAgain = true;
-    this.tending ??= (async () => {
+    // It outlives the call that found it due.
+    this.tending ??= finishChanges(async () => {
       try {
         while (this.tendAgain && !this.closed) {
           this.tendAgain = false;
@@ -1895,7 +1901,7 @@ export class LanceStore implements Store {
       } finally {
         this.tending = undefined;
       }
-    })();
+    });
   }
 
   /** After a write to a folder: what it gathered is committed, and the upkeep starts if due. */
@@ -2181,9 +2187,7 @@ export class LanceStore implements Store {
   async erase(options: EraseOptions = {}): Promise<RemovalStatus> {
     if (this.turn) return this.eraseNow(options);
     // One upkeep call runs per folder. A caller that holds the step lock never waits for it.
-    this.turn = this.slot
-      ? tryLock(this.dir, "upkeep")
-      : await lock(this.dir, "upkeep", { timeoutMs: this.lockTimeoutMs });
+    this.turn = this.slot ? tryLock(this.dir, "upkeep") : await this.waited("upkeep");
     if (!this.turn) return this.removal();
     try {
       return await this.eraseNow(options);
