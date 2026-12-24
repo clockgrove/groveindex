@@ -106,6 +106,33 @@ for (const at of ["before", "after"])
     );
   });
 
+for (const at of ["before", "between", "after"])
+  test(`a program killed ${at} the write and the record of a commit that several callers share loses no save`, {
+    timeout,
+  }, async (t) => {
+    const dir = await folder(t);
+    const killed = saver(t, dir, "group", at);
+    await killed.said("saved kept");
+    assert.deepEqual(await killed.ended, [null, "SIGKILL"]);
+
+    const { index, ledger } = await program(t, dir);
+    const found = async () =>
+      (await index.find({ words: "lantern", limit: 50 })).hits.map(({ id }) => id).sort();
+    // The answered save is there. Each of the others is there whole or not at all, and the
+    // three together: one commit carried them.
+    const held = await ids(index);
+    assert.deepEqual(held, at === "before" ? ["kept"] : ["g0", "g1", "g2", "kept"]);
+    assert.deepEqual(await found(), held);
+    // The next program finishes what got no answer, and writes nothing twice.
+    assert.deepEqual((await index.put(note("t"))).writtenIds, ["t"]);
+    await until(async () => ledger.waiting().length === 0);
+    assert.deepEqual(await ids(index), ["g0", "g1", "g2", "kept", "t"]);
+    assert.deepEqual(await found(), ["g0", "g1", "g2", "kept", "t"]);
+    const table = await documents(dir);
+    for (const id of ["g0", "g1", "g2"])
+      assert.equal(await table.countRows(`path = '${id}'`), await table.countRows("path = 'kept'"));
+  });
+
 test("a program killed while it prepares a job loses none of it, and its finished document is not embedded again", {
   timeout,
 }, async (t) => {

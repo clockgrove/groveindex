@@ -668,6 +668,28 @@ export class LanceStore implements Store {
     return held;
   }
 
+  /**
+   * A read of the index without the step lock: a search, or what a save, a patch or a removal
+   * reads before it is queued. A reset or a rebuild drops tables under that lock, and a read can
+   * fail on them: it is made once more when the lock is free, and again for each reset that began
+   * since. A read that fails with no reset in between fails.
+   */
+  async steady<T>(read: () => Promise<T>): Promise<T> {
+    for (let resets: number | undefined; ; ) {
+      try {
+        return await read();
+      } catch (error) {
+        if (error instanceof GroveIndexError) throw error;
+        // A folder that is refused, or that nothing was saved to, is left as it is: no ledger is
+        // made in it.
+        const ledger = await this.ledger();
+        if (!ledger || resets === ledger.resets()) throw error;
+        await (await this.hold()).release();
+        resets = ledger.resets();
+      }
+    }
+  }
+
   /** As `hold`, or nothing when another program holds the lock or waits for it. */
   async tryHold(): Promise<{ release(): Promise<void> } | undefined> {
     await mkdir(this.dir, { recursive: true });

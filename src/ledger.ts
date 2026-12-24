@@ -563,6 +563,27 @@ export class Ledger {
     return this.write(() => this.settle("done", seqs));
   }
 
+  /**
+   * Notes of done patches and removals that they changed nothing: the index did not hold their
+   * document. Their caller counts by it when another program's commit made them.
+   */
+  missed(seqs: number[]) {
+    if (!seqs.length) return;
+    this.all(
+      `UPDATE documents SET details = '{"missed":true}' WHERE state = 'done' AND seq IN ${IN}`,
+      JSON.stringify(seqs),
+    );
+  }
+
+  /** Which of these a commit noted as `missed`. */
+  missedOf(seqs: number[]): Set<number> {
+    const rows = this.all(
+      `SELECT seq FROM documents WHERE state = 'done' AND details = '{"missed":true}' AND seq IN ${IN}`,
+      JSON.stringify(seqs),
+    );
+    return new Set(rows.map((row) => Number(row.seq)));
+  }
+
   /** Takes waiting work back. Work that was done meanwhile is not in the answer. */
   cancel(seqs: number[]): Change {
     return this.write(() => this.settle("cancelled", seqs));
