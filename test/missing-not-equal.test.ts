@@ -41,7 +41,7 @@ async function open(t: TestContext) {
     embedder: new CountingEmbedder(),
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.sync({ documents });

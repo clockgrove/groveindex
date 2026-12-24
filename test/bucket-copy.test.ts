@@ -11,6 +11,7 @@ import fs, {
   truncate,
   writeFile,
 } from "node:fs/promises";
+import { text } from "node:stream/consumers";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import syncFs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -44,7 +45,7 @@ import {
 import { COPIED, Ledger } from "../src/ledger.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { startS3 } from "./helpers/s3.ts";
 
 const format = 1;
@@ -129,7 +130,7 @@ async function folderWithCopy(t: TestContext, options: { retryMs?: number } = {}
   t.after(() => copy.close());
   const restored = async () => {
     const dir = await tempDir("restored");
-    t.after(() => cleanup(dir));
+    cleanupLast(t, dir);
     return { dir, applied: await restore(bucket, dir, { format }) };
   };
   return { s3, bucket, copy, restored, ...folder };
@@ -327,7 +328,7 @@ test("of two servers that start at once one becomes the writer, and the late one
   const { s3, bucket, copy, restored, dir, ledger, work } = await folderWithCopy(t);
   await copy.publish();
   const [a, b] = [await tempDir("adopt-a"), await tempDir("adopt-b")];
-  t.after(() => cleanup(a, b));
+  cleanupLast(t, a, b);
   s3?.collide((key) => key.endsWith("/current"));
   const [first, second] = await Promise.all([
     adopt(bucket, a, { format }),
@@ -396,7 +397,7 @@ test("a restore that was killed half way is done again, and one whose file is go
   const { bucket, copy, dir, ledger, table, work } = await folderWithCopy(t);
   await copy.publish();
   const to = await tempDir("half");
-  t.after(() => cleanup(to));
+  cleanupLast(t, to);
   let downloads = 0;
   const dying = failing(bucket, (command) => command === "GetObjectCommand" && ++downloads === 18);
   await assert.rejects(restore(dying, to, { format }), /killed/);
@@ -440,7 +441,7 @@ test("a restore that was killed half way is done again, and one whose file is go
     },
   } as unknown as S3Client;
   const other = await tempDir("cut");
-  t.after(() => cleanup(other));
+  cleanupLast(t, other);
   await assert.rejects(restore({ ...bucket, client: cut }, other, { format }), /killed/);
   await new Promise((resolve) => setTimeout(resolve, 100));
 
@@ -460,7 +461,7 @@ test("a restore that was killed half way is done again, and one whose file is go
   // what the swap left unnamed: a file the restore still wants is gone, so it reads `current`
   // again and goes on from there, and nothing of the older record stays beside what is named.
   const racing = await tempDir("racing");
-  t.after(() => cleanup(racing));
+  cleanupLast(t, racing);
   let published = false;
   const raced = failing(bucket, async (command, key) => {
     if (command !== "GetObjectCommand" || published || !key.endsWith(".base")) return false;
@@ -511,7 +512,7 @@ test("a commit during a publish is not counted as published before the swap that
     [1],
   );
   const to = await tempDir("between");
-  t.after(() => cleanup(to));
+  cleanupLast(t, to);
   await restore(bucket, to, { format });
   const [held, source] = [await stateOf(to), await stateOf(dir)];
   assert.deepEqual(held.answers, source.answers);
@@ -632,7 +633,7 @@ test("tidy deletes strays and unfinished uploads, and nothing when `current` is 
     } as unknown as S3Client,
   });
   const checked = await tempDir("checked");
-  t.after(() => cleanup(checked));
+  cleanupLast(t, checked);
   await assert.rejects(
     restore(having(checksum("other documents")), checked, { format }),
     /checksum/,
@@ -692,7 +693,7 @@ test("the ledger goes up as a base and change files, with a new base at each of 
   // A base holds the copied tables only, and no freed page.
   const now = (await bucket.current()).ledger;
   const scratch = await tempDir("base");
-  t.after(() => cleanup(scratch));
+  cleanupLast(t, scratch);
   const body = (await bucket.client.send(new GetObjectCommand(bucket.target(now.base)))).Body!;
   await writeFile(join(scratch, "base.db"), await body.transformToByteArray());
   const base = new DatabaseSync(join(scratch, "base.db"), { readOnly: true });
@@ -836,19 +837,21 @@ test("a table folder that is missing or half there fails the publish, and nothin
     () => rename(aside, table),
     /lacks the table settings/,
   );
-  // The whole folder is missing for a moment, as when its disk is not mounted.
-  await waits(
-    async () => {
-      await rename(dir, `${dir}-aside`);
-      await mkdir(dir);
-    },
-    async () => {
-      // Nothing was made in it, however often the publish was tried.
-      await rmdir(dir);
-      await rename(`${dir}-aside`, dir);
-    },
-    /not there/,
-  );
+  // The whole folder is missing for a moment, as when its disk is not mounted. Windows lets no
+  // folder with an open file go.
+  if (process.platform !== "win32")
+    await waits(
+      async () => {
+        await rename(dir, `${dir}-aside`);
+        await mkdir(dir);
+      },
+      async () => {
+        // Nothing was made in it, however often the publish was tried.
+        await rmdir(dir);
+        await rename(`${dir}-aside`, dir);
+      },
+      /not there/,
+    );
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
 });
 
@@ -866,12 +869,14 @@ test("an erase, then a kill before the publish: the next program's publish leave
   copy.close();
   close();
   // Another program erases the id and is killed before it publishes.
-  const program = `import { Ledger } from ${JSON.stringify(join(import.meta.dirname, "../src/ledger.ts"))};
+  const program = `import { writeSync } from "node:fs";
+    import { Ledger } from ${JSON.stringify(import.meta.resolve("../src/ledger.ts"))};
     new Ledger(${JSON.stringify(dir)}).erase("notes", [${JSON.stringify(id)}]);
-    process.kill(process.pid, "SIGKILL");`;
+    writeSync(1, "erased");
+    process.kill(process.pid, "SIGKILL");
+    writeSync(1, " and went on");`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", program]);
-  const [, signal] = await once(child, "exit");
-  assert.equal(signal, "SIGKILL");
+  assert.equal(await text(child.stdout), "erased");
 
   const after = new Ledger(dir);
   t.after(() => after.close());

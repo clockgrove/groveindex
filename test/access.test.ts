@@ -19,7 +19,7 @@ async function fixture(t: TestContext) {
     embedder: new CountingEmbedder(),
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   return { dir, index };
@@ -301,7 +301,7 @@ test("a filtered remote search checks the declaration in every collection", asyn
   process.env[keyVariable] = key.secret;
   t.after(async () => {
     delete process.env[keyVariable];
-    for (const index of indexes) index.close();
+    for (const index of indexes) await index.close();
     await cleanup(dir);
   });
   for (const collection of ["a", "b", "c"]) {

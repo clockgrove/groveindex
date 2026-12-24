@@ -9,14 +9,14 @@ import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 const HOUR = 60 * 60_000;
 
 async function library(t: TestContext, documents: Record<string, string>) {
   const folder = await tempDir("erase");
   const state = await tempDir("erase-state");
-  t.after(() => cleanup(folder, state));
+  cleanupLast(t, folder, state);
   for (const [name, text] of Object.entries(documents)) await writeFile(join(folder, name), text);
   const gidx = async (at: string, ...args: string[]) => {
     let out = "";
@@ -95,7 +95,7 @@ test("indexing rewrites the files that held a deleted file, and drops its conver
 test("an edited file's old conversion goes, and one that another folder uses stays", async (t) => {
   const { folder, state, gidx } = await library(t, { ...notes, ...SECRET });
   const other = await tempDir("erase-other");
-  t.after(() => cleanup(other));
+  cleanupLast(t, other);
   await writeFile(join(other, "copy.md"), SECRET["secret.md"]);
   await gidx(folder, "index");
   await gidx(other, "index");
@@ -161,7 +161,7 @@ test("the conversions of a missing folder go 30 days after it is first found mis
   const { folder, state, gidx } = await library(t, notes);
   const other = await tempDir("erase-gone");
   const away = `${other}-away`;
-  t.after(() => cleanup(other, away));
+  cleanupLast(t, other, away);
   await writeFile(join(other, "secret.md"), SECRET["secret.md"]);
   await gidx(folder, "index");
   await gidx(other, "index");
@@ -185,7 +185,7 @@ test("the conversions of a missing folder go 30 days after it is first found mis
 
 test("a rebuild that takes long keeps the vectors it paid for until it is built", async (t) => {
   const [folder, dir] = [await tempDir("erase"), await tempDir("erase-paid")];
-  t.after(() => cleanup(folder, dir));
+  cleanupLast(t, folder, dir);
   await writeFile(join(folder, "a.md"), "# A\n\nA lantern by the lake.");
   await writeFile(join(folder, "b.md"), "# B\n\nA kettle on the stove.");
   const embedder = Object.assign(new ScriptedEmbedder(), { paid: true });

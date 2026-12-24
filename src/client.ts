@@ -531,6 +531,7 @@ export class GroveIndexClient implements Index {
     };
   }
 
+  /** @internal */
   findTogether(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined {
     const collections: string[] = [];
     for (const index of indexes) {
@@ -561,7 +562,7 @@ export class GroveIndexClient implements Index {
     return this.read("outliers", request);
   }
 
-  /** `sync` takes a view's `read`: its bytes go to the server in parts, a part at a time. */
+  /** @internal `sync` takes a view's `read`: its bytes go to the server in parts, a part at a time. */
   readonly readsViews = true;
 
   async sync(request: SyncRequest): Promise<SyncResult> {

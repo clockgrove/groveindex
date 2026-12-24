@@ -13,7 +13,7 @@ import { LocalIndex } from "../src/local.ts";
 import { startServer } from "../src/server.ts";
 import { DEFAULT_KEY_VARIABLE } from "../src/wire.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 process.env[DEFAULT_KEY_VARIABLE] = bearer;
 const notes = (count: number) =>
@@ -98,7 +98,7 @@ it("fails a private URL in its job without fetching it", async (t) => {
 
 it("resumes by itself after the server is killed, committing every document once", async (t) => {
   const dir = await tempDir("server-killed");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const start = async () => {
     const child = spawn(
       process.execPath,

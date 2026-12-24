@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { TestContext } from "node:test";
 import type { Embedder } from "../../src/embedder.ts";
 import { SearchIndex } from "../../src/find.ts";
 import { sha256Hex } from "../../src/source.ts";
@@ -172,11 +173,15 @@ export async function snapshot(dir: string): Promise<string[]> {
 }
 
 export const cleanup = (...dirs: string[]) =>
-  // Windows refuses to remove a table folder for a moment after its store was last read (EPERM or
-  // EBUSY); `rm` retries those itself when given a retry count.
-  Promise.all(
-    dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })),
-  );
+  Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
+
+/**
+ * Removes the folders after every other hook of the test, so that what the test opened in them is
+ * closed first: hooks run in the order they were registered, and one that a hook adds runs last.
+ * Windows does not remove a folder with an open file.
+ */
+export const cleanupLast = (t: Pick<TestContext, "after">, ...dirs: string[]) =>
+  t.after(() => t.after(() => cleanup(...dirs)));
 
 /** One file per source folder; the scripted embedder reads each file's bytes as its caption. */
 export const PROJECT: Record<string, FixtureFile> = {

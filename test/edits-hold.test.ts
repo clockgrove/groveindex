@@ -10,7 +10,7 @@ import { openIndex } from "../src/open-index.ts";
 import { sha256Hex } from "../src/source.ts";
 import type { FieldValue, FilterTerm } from "../src/store.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { pausedJob } from "./helpers/jobs.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
 
@@ -223,7 +223,7 @@ test("a patch is in the copy when it is answered, and a follower never shows the
   const embedder = new CountingEmbedder();
   const open = async (store: (dir: string) => object, readOnly = false) => {
     const dir = await tempDir("edits-hold");
-    t.after(() => cleanup(dir));
+    cleanupLast(t, dir);
     const options = { backend: "local", dir, store: store(dir), embedder, fields, readOnly };
     const index = (await openIndex(options as Parameters<typeof openIndex>[0])) as LocalIndex;
     t.after(() => index.close());
@@ -240,7 +240,7 @@ test("a patch is in the copy when it is answered, and a follower never shows the
 
   // A follower that starts now has what the copy holds.
   const dir = await tempDir("edits-hold");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   let following: LocalIndex | undefined;
   const follower = await Follower.start(
     dir,
