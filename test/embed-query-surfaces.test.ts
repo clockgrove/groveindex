@@ -11,7 +11,7 @@ import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import { createKey, startServer } from "../src/index.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { readSettings } from "../src/serve-settings.ts";
-import { closeIndex, openSurfaceIndex } from "../src/surface.ts";
+import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "../src/surface.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const KEY_VAR = "GIDX_TEST_SURFACE_KEY";
@@ -197,4 +197,32 @@ describe("a hosted embedder embeds a search's words unless told not to, on every
       await closeIndex(index);
     }
   });
+});
+
+it("refuses the bundled reranker beside hosted vectors and with a server", async () => {
+  const space = hostedEmbedder(
+    {
+      route: "jina",
+      retention: "provider-terms",
+      vendor: "jina",
+      model: "jina-embeddings-v4",
+      key: { keyEnv: "K" },
+      env: { K: "k" },
+    },
+    {},
+  );
+  const folder = await tempDir("bundled-reranker");
+  try {
+    for (const [o, message] of [
+      [{ embedder: space }, /only with the local models/],
+      [{ spaces: [space] }, /only with the local models/],
+      [{ server: "http://127.0.0.1:9" }, /applies to a local index/],
+    ] as [Partial<SurfaceOptions>, RegExp][])
+      await assert.rejects(openSurfaceIndex({ folder, reranker: "bundled", ...o }), {
+        code: "invalid_input",
+        message,
+      });
+  } finally {
+    await cleanup(folder);
+  }
 });

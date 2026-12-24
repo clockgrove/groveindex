@@ -28,7 +28,7 @@ const index = await openIndex({
 | `collection`    |          | The collection's name. Default `"default"`.                                                                                                                                                                                                                        |
 | `spaces`        |          | More embedders, one space each, with distinct ids.                                                                                                                                                                                                                 |
 | `pictureOdds`   |          | The factor on the picture model's match odds when a words search [mixes its rankings](concepts.md#how-a-search-ranks); 10 when absent. A higher factor brings pictures without text ahead of documents more readily, so a library of mostly pictures may raise it. |
-| `reranker`      |          | A local cross-encoder for the [top ten fused hits](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order.                                                                      |
+| `reranker`      |          | The local cross-encoder for the [first ten documents](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order.                                                                   |
 | `transcriber`   |          | Turns the audio of changed documents into `transcript` views.                                                                                                                                                                                                      |
 | `language`      |          | The language of the collection's speech. Without it, the transcriber finds each recording's.                                                                                                                                                                       |
 | `store`         |          | `{ memory: true }`, `{ dir }`, an object-store spec for `openStore`, or an open `Store`. Default `{ dir }`.                                                                                                                                                        |
@@ -539,11 +539,9 @@ A `Transcriber` is `{ id, revision, paid, leavesMachine, transcribe(audio, { lan
 ```ts
 import {
   CLAP_MANIFEST,
-  RERANKER_MANIFEST,
   TEXT_MANIFEST,
   installSpeechModel,
   loadClap,
-  loadReranker,
   loadSiglip2,
   loadSpeech,
   loadTextModel,
@@ -552,7 +550,7 @@ import {
 } from "@clockgrove/groveindex";
 
 const modelsDir = ".models";
-for (const manifest of [undefined, TEXT_MANIFEST, RERANKER_MANIFEST, CLAP_MANIFEST]) {
+for (const manifest of [undefined, TEXT_MANIFEST, CLAP_MANIFEST]) {
   await setupModel({ modelsDir, ...(manifest && { manifest }) });
 }
 await installSpeechModel({ modelsDir });
@@ -562,7 +560,6 @@ const index = await openIndex({
   collection: "media",
   embedder: await loadSiglip2(modelsDir),
   spaces: [await loadTextModel(modelsDir), await loadClap(modelsDir)],
-  reranker: await loadReranker(modelsDir),
   transcriber: await loadSpeech("parakeet-tdt-0.6b-v3", modelsDir),
   fields: {},
 });

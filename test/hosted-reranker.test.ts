@@ -52,7 +52,7 @@ it("asks a reranking model for scores in the given order, under the provider's t
     providerMetadata: { gateway: { cost: "0.00002" } },
   }));
   const usage: unknown[] = [];
-  const score = hostedReranker("voyage", {
+  const score = hostedReranker("gateway/voyage/rerank-3", {
     env,
     fetch,
     retention: "provider-terms",
@@ -73,7 +73,10 @@ it("asks a decision model one question per passage, with zero retention", async 
       p1: { type: "boolean", probability: 0.8 },
     },
   }));
-  assert.deepEqual(await hostedReranker("jev", { env, fetch })("q", ["a", "b"]), [0.1, 0.8]);
+  assert.deepEqual(
+    await hostedReranker("gateway/typesafe-ai/jev-1.16.0", { env, fetch })("q", ["a", "b"]),
+    [0.1, 0.8],
+  );
   // The gateway answers decisions at this version of its address, and at no older one.
   assert.equal(sent[0]?.url, "https://ai-gateway.vercel.sh/v4/ai/decision-model");
   assert.deepEqual(sent[0]?.body.providerOptions.gateway, {
@@ -165,7 +168,11 @@ it("sends a space for a hit without text, which Voyage refuses when empty", asyn
       { index: 1, relevanceScore: 0.2 },
     ],
   }));
-  const score = hostedReranker("voyage", { env, fetch, retention: "provider-terms" });
+  const score = hostedReranker("gateway/voyage/rerank-3", {
+    env,
+    fetch,
+    retention: "provider-terms",
+  });
   assert.deepEqual(await score("q", ["a", ""]), [0.9, 0.2]);
   assert.match(JSON.stringify(sent[0]?.body), /\["a"," "\]/);
 
@@ -256,11 +263,16 @@ it("refuses an unknown name, a missing key, and a model without zero retention",
   assert.throws(() => hostedReranker("other" as HostedRerankerName, { env }), {
     code: "invalid_input",
   });
-  assert.throws(() => hostedReranker("jev", { env: {} }), { code: "credential_missing" });
-  assert.throws(() => hostedReranker("jev", { env: { OPENROUTER_API_KEY: "k" } }), {
+  assert.throws(() => hostedReranker("gateway/typesafe-ai/jev-1.16.0", { env: {} }), {
     code: "credential_missing",
   });
-  for (const name of ["voyage", "openrouter/mongodb/rerank-3"]) {
+  assert.throws(
+    () => hostedReranker("gateway/typesafe-ai/jev-1.16.0", { env: { OPENROUTER_API_KEY: "k" } }),
+    {
+      code: "credential_missing",
+    },
+  );
+  for (const name of ["gateway/voyage/rerank-3", "openrouter/mongodb/rerank-3"]) {
     assert.throws(
       () =>
         hostedReranker(name as HostedRerankerName, {
@@ -272,19 +284,25 @@ it("refuses an unknown name, a missing key, and a model without zero retention",
 });
 
 it("makes a document's best passage the hit", async (t) => {
+  const read: string[] = [];
   const reranker: Reranker = Object.assign(
-    async (_: string, texts: string[]) => texts.map((text) => Number(text.includes("needle"))),
-    { passages: 4, hosted: { id: "scripted" } },
+    async (_: string, texts: string[]) => {
+      read.push(...texts);
+      return texts.map((text) => Number(text.includes("needle")));
+    },
+    { passages: 4, headings: true, hosted: { id: "scripted" } },
   );
   const index = await openWith(t, reranker);
   const filler = "garden ".repeat(200);
   await index.put([
     { id: "a", markdown: `# One\n\n${filler}` },
-    { id: "b", markdown: `# One\n\n${filler}\n\n# Two\n\ngarden needle` },
+    { id: "b", markdown: `# One\n\n${filler}\n\n# Two\n\ngarden **needle**` },
   ]);
   const { hits, reranked } = await index.find({ words: "garden" });
   assert.equal(hits[0]?.id, "b");
   assert.match(hits[0]?.text ?? "", /needle/);
+  // It reads the title and headings, without the Markdown.
+  assert.match(read.find((text) => text.includes("needle")) ?? "", /Two\s[^*]*needle$/);
   assert.deepEqual(hits[0]?.anchor, { section: ["Two"] });
   assert.deepEqual(reranked, { by: "scripted" });
   assert.deepEqual(
@@ -295,7 +313,7 @@ it("makes a document's best passage the hit", async (t) => {
 
 it("keeps the fused order and says so when the service fails", async (t) => {
   const { fetch } = gateway(() => ({ error: { message: "down", type: "x" } }), 400);
-  const index = await openWith(t, hostedReranker("jev", { env, fetch }));
+  const index = await openWith(t, hostedReranker("gateway/typesafe-ai/jev-1.16.0", { env, fetch }));
   await index.put([
     { id: "a", markdown: "garden plant" },
     { id: "b", markdown: "garden" },
@@ -348,7 +366,7 @@ it("stops the gateway request when the search is cancelled", async (t) => {
       search.abort();
     });
   }) as typeof globalThis.fetch;
-  const index = await openWith(t, hostedReranker("jev", { env, fetch }));
+  const index = await openWith(t, hostedReranker("gateway/typesafe-ai/jev-1.16.0", { env, fetch }));
   await index.put({ id: "a", markdown: "garden plant" });
   await assert.rejects(index.find({ words: "garden", signal: search.signal }), {
     code: "deadline_exceeded",

@@ -3,6 +3,7 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import { markdownToText } from "@clockgrove/groveconvert";
 import type { RemovalStatus } from "./removal.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { resolve } from "node:path";
@@ -1325,8 +1326,9 @@ export class LocalIndex implements Index {
             asked,
             ranked.map((hit) => hit.row),
             fields,
+            { searchText: classify.headings },
           ),
-          readRows(asked, others.flat(), fields),
+          readRows(asked, others.flat(), fields, { searchText: classify.headings }),
         ]);
         const byKey = new Map(passages.flatMap((row) => (row ? [[row.key, row]] : [])));
         const read = ranked.flatMap((hit, i) => {
@@ -1337,19 +1339,31 @@ export class LocalIndex implements Index {
         // A document that is gone since it was ranked gives its place to the next.
         documents.splice(0, ranked.length, ...read.map(({ hit }) => hit));
         return read.map(({ hit, row, more }) => {
-          const texts = more.filter((r) => r.text !== undefined).slice(0, perDocument - 1);
-          return [row, ...texts].map((row, i) => {
-            const own = i === 0 ? hit : { ...hit, row };
-            resolved.set(own, row);
-            return { hit: own, media: row.viewKind, text: row.text };
-          });
+          resolved.set(hit, row);
+          // A picture or sound has only its file name as text, which says nothing of what it holds.
+          return [row, ...more]
+            .filter((r) => r.viewKind === "text" || r.viewKind === "transcript")
+            .slice(0, perDocument)
+            .map((passage) => {
+              const own = passage === row ? hit : { ...hit, row: passage };
+              resolved.set(own, passage);
+              const text = classify.headings
+                ? markdownToText(passage.searchText ?? passage.text ?? "")
+                : passage.text;
+              return { hit: own, text };
+            });
         });
       });
       checkDeadline();
-      if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
+      // Documents without a passage to read keep their places; the others fill the rest.
+      const places = groups.flatMap((group, i) => (group.length > 0 ? [i] : []));
+      if (places.length > 0) {
         try {
-          const reordered = await staged("rerank", () => rerank(words, groups, classify));
-          documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
+          const read = places.map((i) => groups[i]!);
+          const reordered = await staged("rerank", () => rerank(words, read, classify));
+          reordered.forEach(({ hit }, i) => {
+            documents[places[i]!] = hit;
+          });
           if (classify.hosted) reranked = { by: classify.hosted.id };
         } catch (err) {
           // A service that is down must not take search with it: the fused order stands.
