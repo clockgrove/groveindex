@@ -185,29 +185,32 @@ it("sends a space for a hit without text, which Voyage refuses when empty", asyn
   assert.deepEqual(openrouter.sent[0]?.body.documents, ["a", " "]);
 });
 
-for (const [failure, status, headers, requests] of [
-  ["keeps failing", 500, {}, 2],
-  ["asks for a long wait", 429, { "retry-after": "60" }, 1],
-] as const) {
-  it(`gives up on OpenRouter soon when it ${failure}`, async (t) => {
-    let sent = 0;
-    const fetch: typeof globalThis.fetch = async () => {
-      sent++;
-      return Response.json({ error: { code: status, message: "down" } }, { status, headers });
-    };
-    const name = "openrouter/cohere/rerank-5-pro";
-    const index = await openWith(
-      t,
-      hostedReranker(name, { env: { OPENROUTER_API_KEY: "k" }, fetch, timeoutMs: 60_000 }),
-    );
-    await index.put({ id: "a", markdown: "garden plant" });
-    const start = performance.now();
-    const { hits, reranked } = await index.find({ words: "garden" });
-    assert.ok(performance.now() - start < 5000);
-    assert.equal(hits.length, 1);
-    assert.deepEqual(reranked, { by: name, error: "rerank_failed" });
-    assert.equal(sent, requests);
-  });
+for (const name of ["gateway/typesafe-ai/jev-1.16.0", "openrouter/cohere/rerank-5-pro"] as const) {
+  for (const [failure, status, headers, requests] of [
+    ["keeps failing", 500, {}, 2],
+    ["asks for a long wait", 429, { "retry-after": "30" }, 1],
+  ] as const) {
+    it(`gives up on ${name} soon when it ${failure}`, async (t) => {
+      let sent = 0;
+      const fetch: typeof globalThis.fetch = async () => {
+        sent++;
+        const error = { code: status, message: "down", type: "x" };
+        return Response.json({ error }, { status, headers });
+      };
+      const keys = { ...env, OPENROUTER_API_KEY: "k" };
+      const index = await openWith(
+        t,
+        hostedReranker(name, { env: keys, fetch, timeoutMs: 60_000 }),
+      );
+      await index.put({ id: "a", markdown: "garden plant" });
+      const start = performance.now();
+      const { hits, reranked } = await index.find({ words: "garden" });
+      assert.ok(performance.now() - start < 5000);
+      assert.equal(hits.length, 1);
+      assert.deepEqual(reranked, { by: name, error: "rerank_failed" });
+      assert.equal(sent, requests);
+    });
+  }
 }
 
 it("scores every hosted reranker in the workflow, allowing retention only where it must", () => {

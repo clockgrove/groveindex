@@ -32,7 +32,6 @@ A hosted reranker replaces the local one when you name it, as `<route>/<vendor>/
 | `openrouter/mongodb/rerank-3` (Voyage's)      | The provider's own terms; must be allowed | [0.05](https://openrouter.ai/mongodb/rerank-3)                               |
 | `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite)                          |
 | `openrouter/cohere/rerank-5-pro`              | Zero by default                           | [0.05](https://openrouter.ai/cohere/rerank-5-pro)                            |
-| `openrouter/cohere/rerank-5-fast`             | Zero by default                           | [0.02](https://openrouter.ai/cohere/rerank-5-fast)                           |
 
 ```sh
 export AI_GATEWAY_API_KEY=...
@@ -61,7 +60,7 @@ On the 200 questions of the [document bench](bench.md#document-bars), a library 
 - These scores were all taken with the text index as it was before it learned to divide [Chinese, Japanese and Thai](concepts.md) into words. With the index as it is now, the local reranker's MRR is 0.7967 and its right document and place first 63.0%; the hosted ones have not been scored on it.
 - Hosted rerankers read up to four passages of each of the first 20 documents, the local one a single passage of each of the first ten.
 - Cloudflare's `@cf/baai/bge-reranker-base` was scored and is not offered: with an MRR of 0.8155 and the right document and place first for 64.5%, it is too close to the local reranker to be worth a call over the network.
-- `openrouter/mongodb/rerank-3` has been scored on the first two measures only, and `openrouter/cohere/rerank-5-fast` on none.
+- `openrouter/mongodb/rerank-3` has been scored on the first two measures only.
 
 Each words search sends the query and up to 80 passages to the route and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`.
 

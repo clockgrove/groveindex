@@ -29,7 +29,6 @@ export const HOSTED_RERANKERS = {
     provider: "voyageai",
   },
   "openrouter/cohere/rerank-5-pro": { kind: "reranking", zeroRetention: true, provider: "cohere" },
-  "openrouter/cohere/rerank-5-fast": { kind: "reranking", zeroRetention: true, provider: "cohere" },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
 /** Short names for two of them. */
@@ -115,6 +114,28 @@ const inGivenOrder = (ranking: { index: number; score: number }[], count: number
   return scores;
 };
 
+const RETRY_WAIT_MS = 200;
+
+/** Asks a service that is busy, failing or out of reach once more, unless it wants a longer wait: a search is waiting. */
+const askingTwice =
+  (send: typeof fetch): typeof fetch =>
+  async (input, init) => {
+    const again = input instanceof Request ? input.clone() : input;
+    let res: Response | undefined;
+    try {
+      res = await send(input, init);
+    } catch (err) {
+      // What fetch throws when the connection fails.
+      if (!(err instanceof TypeError)) throw err;
+    }
+    if (res && res.status !== 429 && res.status < 500) return res;
+    const wait = waitMs(res?.headers, RETRY_WAIT_MS);
+    if (res && wait > RETRY_WAIT_MS) return res;
+    await res?.body?.cancel();
+    await realSleep(wait);
+    return send(again, init);
+  };
+
 const gateway: Score = async (call, query, texts) => {
   const { createGateway } = await loadPeer<typeof import("@ai-sdk/gateway")>("@ai-sdk/gateway");
   const { rerank, experimental_decide: decide } = await loadPeer<typeof Ai>("ai");
@@ -125,7 +146,8 @@ const gateway: Score = async (call, query, texts) => {
     fetch: call.fetch,
   });
   const shared = {
-    maxRetries: 1,
+    // `call.fetch` retries, sooner than the SDK does.
+    maxRetries: 0,
     providerOptions: {
       gateway: {
         ...(call.retention === "zero" && { zeroDataRetention: true }),
@@ -166,34 +188,18 @@ const gateway: Score = async (call, query, texts) => {
   });
 };
 
-const RETRY_WAIT_MS = 200;
-
-/** Asks a service that is busy or failing once more, unless it wants a longer wait: a search is waiting. */
-const askingTwice =
-  (send: typeof fetch): typeof fetch =>
-  async (input, init) => {
-    const again = input instanceof Request ? input.clone() : input;
-    const res = await send(input, init);
-    if (res.status !== 429 && res.status < 500) return res;
-    const wait = waitMs(res.headers, RETRY_WAIT_MS);
-    if (wait > RETRY_WAIT_MS) return res;
-    await res.body?.cancel();
-    await realSleep(wait);
-    return send(again, init);
-  };
-
 const openrouter: Score = async (call, query, texts) => {
   const client = await openrouterClient(
     call.apiKey,
     call.baseUrl ?? ROUTES.openrouter.baseUrl,
-    askingTwice(call.fetch),
+    call.fetch,
   );
   const provider = {
     only: [call.provider as string],
     allowFallbacks: false,
     ...(call.retention === "zero" && { zdr: true }),
   };
-  // The SDK's own retries have no limit but time.
+  // `call.fetch` retries; the SDK's own retries have no limit but time.
   const options = { retries: { strategy: "none" as const } };
   if (call.kind === "decision") {
     const result = await client.decisions.create(
@@ -262,7 +268,7 @@ export function hostedReranker(
     apiKey,
     retention,
     // A cancelled search stops its request, which would be billed.
-    fetch: readFetch(options.fetch),
+    fetch: askingTwice(readFetch(options.fetch)),
     ...(options.baseUrl !== undefined && { baseUrl: options.baseUrl }),
     report: (count, { promptTokens, usd }) =>
       options.onUsage?.({
