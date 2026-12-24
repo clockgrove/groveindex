@@ -7,7 +7,7 @@ import { appendFile, readFile, rm, unlink, utimes, writeFile } from "node:fs/pro
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, it } from "node:test";
-import { SearchIndex } from "../src/find.ts";
+import type { SearchIndex } from "../src/find.ts";
 import { pendingWork, refreshTree } from "../src/indexer.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { tryLock } from "../src/ledger-lock.ts";
@@ -19,6 +19,7 @@ import {
   fixtureRepo,
   git,
   COLLECTION,
+  openEngine,
   openIndex,
   snapshot,
   tempDir,
@@ -286,7 +287,7 @@ describe("the write lock", () => {
       assert.ok(ms < 2000, `returned in ${ms} ms`);
 
       // A writer waits its turn and gives up at its timeout.
-      const waiting = await SearchIndex.open({
+      const waiting = await openEngine({
         dir: store,
         embedder,
         source: folderSource(repo),
@@ -355,14 +356,14 @@ describe("the write lock", () => {
         [...written].sort((x, y) => x - y),
         [0, 2, N],
       );
-      const a = await SearchIndex.open({
+      const a = await openEngine({
         dir: store,
         embedder: new ScriptedEmbedder(),
         source: folderSource(one),
         fields: FIELDS,
         tree: treeKey(one),
       });
-      const b = await SearchIndex.open({
+      const b = await openEngine({
         dir: store,
         embedder: new ScriptedEmbedder(),
         source: folderSource(two),
@@ -401,7 +402,7 @@ describe("the write lock", () => {
     const one = await fixtureRepo();
     const store = await tempDir("store");
     try {
-      const index = await SearchIndex.open({
+      const index = await openEngine({
         dir: store,
         embedder: new ScriptedEmbedder(),
         source: folderSource(one),
@@ -444,7 +445,7 @@ describe("rebuild and platform", () => {
       for (const q of queries) first.push((await index.find(q)).hits);
       await rm(store, { recursive: true, force: true });
       const progress: number[] = [];
-      const rebuilt = await SearchIndex.open({
+      const rebuilt = await openEngine({
         dir: store,
         embedder: new ScriptedEmbedder(),
         source: folderSource(repo),
@@ -477,7 +478,7 @@ describe("rebuild and platform", () => {
   it("refuses on darwin-x64 with platform_unsupported, before importing LanceDB", async () => {
     let imported = false;
     await assert.rejects(
-      SearchIndex.open({
+      openEngine({
         dir: "/nonexistent",
         embedder: new ScriptedEmbedder(),
         source: folderSource("."),
