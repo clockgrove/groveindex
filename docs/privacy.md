@@ -81,7 +81,7 @@ Nothing of the documents is then left in the store: not their text, ids, fields,
 
 This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 
-**A document saved again** is different. Search finds only the new version at once, but the earlier version's text stays in the store's files until the next removal's rewrite takes it along, or for up to a day when there is none. It is not counted in `removal`. To clear it sooner, run [`gidx erase`](cli.md#gidx-erase), or remove the document and save it again.
+**A document saved again or patched** is different. Search finds only the new version at once, but the earlier version's text and field values stay in the store's files until the next removal's rewrite takes it along, or for up to a day when there is none. It is not counted in `removal`. To clear it sooner, run [`gidx erase`](cli.md#gidx-erase), or remove the document and save it again.
 
 `index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since` is when the oldest removal with copies left was made. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
 
