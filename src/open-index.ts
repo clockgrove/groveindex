@@ -27,9 +27,9 @@ export interface LocalIndex extends Index {
   localPaths(ids: string[]): Promise<Record<string, string>>;
   /**
    * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
-   * a folder or a bucket has them. A claim lasts `claimMs` without being extended; 60,000 when absent.
+   * a folder has them.
    */
-  jobs(options?: { blobs?: BlobSource; claimMs?: number }): Promise<IngestJobs>;
+  jobs(options?: { blobs?: BlobSource }): Promise<IngestJobs>;
   close(): void | Promise<void>;
 }
 

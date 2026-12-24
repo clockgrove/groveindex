@@ -11,5 +11,5 @@ class SlowEmbedder extends CountingEmbedder {
   }
 }
 const index = await LocalIndex.open({ dir, embedder: new SlowEmbedder(), fields: {} });
-const { url } = await startServer({ indexes: [index], keys: JSON.parse(keys), jobClaimMs: 1500 });
+const { url } = await startServer({ indexes: [index], keys: JSON.parse(keys) });
 console.log(url);

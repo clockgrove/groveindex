@@ -74,33 +74,24 @@ describe("gidx collections", () => {
     assert.deepEqual(JSON.parse(asJson.stdout), { collections: [] });
   });
 
-  test("a store URL that cannot be opened fails with store_settings_invalid", async () => {
-    const scheme = await gidx(["collections", "--store", "gs://b/x", "--json"]);
-    assert.equal(scheme.code, 1);
-    assert.equal(errorCode(scheme), "store_settings_invalid");
-    const unset = await gidx([
-      "collections",
-      "--store",
-      "s3://b/x",
-      "--store-credential",
-      "accessKeyId=GIDX_UNSET_VAR",
-      "--store-credential",
-      "secretAccessKey=GIDX_UNSET_VAR",
-      "--json",
-    ]);
-    assert.equal(unset.code, 1);
-    assert.equal(errorCode(unset), "credential_missing");
+  test("a store that is no folder fails with store_settings_invalid", async () => {
+    for (const store of ["gs://b/x", "s3://b/x"]) {
+      const r = await gidx(["collections", "--store", store, "--json"]);
+      assert.equal(r.code, 1);
+      assert.equal(errorCode(r), "store_settings_invalid", store);
+    }
   });
 
-  test("refuses flags that do not fit together", async () => {
-    for (const args of [
-      ["--store-region", "auto"],
-      ["--store", empty, "--server", "http://127.0.0.1:1"],
-      ["--store", "s3://b/x", "--store-credential", "nofield"],
-    ]) {
-      const r = await gidx(["collections", ...args, "--json"]);
-      assert.equal(r.code, 1);
-      assert.equal(errorCode(r), "invalid_input", args.join(" "));
-    }
+  test("refuses --store with --server", async () => {
+    const r = await gidx([
+      "collections",
+      "--store",
+      empty,
+      "--server",
+      "http://127.0.0.1:1",
+      "--json",
+    ]);
+    assert.equal(r.code, 1);
+    assert.equal(errorCode(r), "invalid_input");
   });
 });

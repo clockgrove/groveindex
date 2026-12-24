@@ -121,4 +121,4 @@ jobs:
         run: corepack pnpm exec tsc --noEmit
 
       - name: Test what uses them
-        run: node --test "test/hosted*.test.ts" test/folder-convert.test.ts test/serve-s3.test.ts test/server-blob.test.ts test/blob-source.test.ts
+        run: node --test "test/hosted*.test.ts" test/folder-convert.test.ts test/server-blob.test.ts test/blob-source.test.ts
