@@ -188,6 +188,28 @@ test("a server lost at any point of a save loses nothing it has answered", {
   await until(async () => (await current())!.mark !== mark);
   await lost("landed", true);
   await saving;
+
+  // Several callers at once, lost before `current` changes and after it: what was answered is
+  // there, and each of the others is there whole or not at all.
+  for (const landed of [false, true]) {
+    const group = [0, 1, 2].map((i) => `group-${landed}-${i}`);
+    const before = (await current())!.mark;
+    const point = landed ? undefined : hold((path) => path.endsWith("/current"));
+    if (landed) s3.late("/current");
+    const saving = Promise.all(group.map((id) => server.client.put(note(id)).catch(() => {})));
+    await (point?.arrived ?? until(async () => (await current())!.mark !== before));
+    await server.lose();
+    server = await serve();
+    const held = await ids(server.client);
+    const there = group.filter((id) => held.includes(id));
+    assert.deepEqual(held, [...answered, ...there].sort());
+    assert.equal(there.length > 0, landed);
+    const hits = (await server.client.find({ words: "lantern", limit: 100 })).hits;
+    assert.deepEqual(hits.map(({ id }) => id).sort(), held);
+    answered.push(...there);
+    point?.release();
+    await saving;
+  }
   await server.stop();
 });
 
