@@ -65,7 +65,7 @@ console.log(server.url); // http://127.0.0.1:7700
 | `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                         |
 | `cacheLimit`            | a quarter of memory        | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory).          |
 | `bodyBudget`            | an eighth of memory        | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory).         |
-| `stopTimeoutMs`         | 20000                      | Milliseconds requests in progress may finish once `close()` or a signal stops the server (0 to 600000).      |
+| `stopTimeoutMs`         | 20000                      | Milliseconds the work in progress may finish once `close()` or a signal stops the server (0 to 600000).      |
 | `documentTimeoutMs`     | 600000                     | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages. |
 | `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                    |
 | `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                         |
@@ -94,7 +94,7 @@ curl -s http://127.0.0.1:7700/v1/collections/default/find \
   -d '{"words": "red lantern", "limit": 5, "deadlineMs": 500}'
 ```
 
-The [library and client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`, or `"passages": 3` for up to three [matching passages](concepts.md#passages) of each document, or `"context": 4000` for the [text around the matches](concepts.md#context).
+The [library and client](library.md#find) use the same query and result. `mode` defaults to `hybrid`, which [mixes full text and vectors by score](concepts.md#how-a-search-ranks). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`, or `"passages": 3` for up to three [matching passages](concepts.md#passages) of each document, or `"context": 4000` for the [text around the matches](concepts.md#context).
 
 No answer names a file's path. Where a document's `uri` is a `file:` address, a server gives its `id` as the `uri`, and it leaves out the file paths in `provenance`. Name such a document by `id`. A filter compares `uri` and `path` only with `=` and `!=` there.
 

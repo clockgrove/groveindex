@@ -25,14 +25,15 @@ gidx find red lantern at night --folder ~/photos
 `gidx index` reports what it did:
 
 ```text
-indexed: 3 written, 0 removed, 3 images, 0 audio windows and 6 texts embedded, 0 s transcribed
+indexed: 3 written, 0 removed, 3 images, 0 audio windows and 3 texts embedded, 0 s transcribed
 ```
 
 `gidx find` prints one line per hit: rank, document id and score, plus the moment that matched when the hit has one.
 
 ```text
-1. lamps/lantern.png  0.0656
-2. bridge.png  0.0484
+1. lamps/lantern.png  0.7778
+2. sea.png  0.0324
+3. bridge.png  0.0000
 ```
 
 [Command line](docs/cli.md) covers every command and option.
@@ -106,7 +107,7 @@ gidx find quarterly budget             # a page of a document
 ```
 
 ```text
-1. talks/harbour.mp3  0.0656  transcript 0:10.0–0:20.0
+1. talks/harbour.mp3  0.9130  transcript 0:10.0–0:20.0
 ```
 
 ### By example
@@ -124,7 +125,7 @@ Words, examples and `--where` field filters mix in one query.
 Audio is embedded by its sound with CLAP and by its speech with Parakeet. Video is indexed as frames at scene changes plus its audio track, with the FFmpeg that `gidx setup` installed or one on `PATH`. A video hit is a frame and its time span:
 
 ```text
-1. clips/market.mp4  0.0656  image 1:12.0–1:20.0
+1. clips/market.mp4  0.7421  image 1:12.0–1:20.0
 ```
 
 Podcast feeds index each episode as a document, and a hit is a moment in an episode:
@@ -135,7 +136,7 @@ gidx find the boats leave at five
 ```
 
 ```text
-1. https://example.com/feed.xml#episode-12  0.0656  transcript 12:05.0–12:15.0
+1. https://example.com/feed.xml#episode-12  0.9130  transcript 12:05.0–12:15.0
 ```
 
 **Recordings are taken to be in English unless you choose another speech model.** The default, Parakeet, also covers [24 other European languages](https://github.com/clockgrove/groveconvert/blob/main/docs/media.md#speech-models). For any other language, such as Japanese or Arabic, choose Whisper, a 3 GB download:
@@ -164,8 +165,7 @@ gidx find red lantern
 ```
 
 ```text
-1. https://example.com/shop  0.0656  text Red lantern
-2. https://example.com/shop  0.0492  image tile2
+1. https://example.com/shop  0.9322  text Red lantern
 ```
 
 `--sitemap <url>` indexes the pages a sitemap lists. Pages robots.txt disallows are skipped unless you pass `--ignore-robots`. A site that blocks browsers can be captured by a [service you name](docs/cli.md#capture-pages-with-a-service).
@@ -259,14 +259,26 @@ Over MCP, the `put` tool takes a markdown document by id:
 or a tool result, as the tool returned it:
 
 ```json
-{ "name": "put", "arguments": { "format": "firecrawl", "result": { "success": true, "data": {} } } }
+{
+  "name": "put",
+  "arguments": {
+    "format": "firecrawl",
+    "result": {
+      "success": true,
+      "data": {
+        "markdown": "# Harbour at dawn\n\nThe boats leave at five.",
+        "metadata": { "title": "Harbour at dawn", "sourceURL": "https://example.com/harbour" }
+      }
+    }
+  }
+}
 ```
 
 Putting the same content again writes nothing; a changed document is replaced. [Agent push](docs/agents.md) covers the formats, files and saved results by path, and the limits.
 
 ## Build it into your app
 
-Any app indexes its own media through one `Index` contract, with its own fields to filter on. This puts two images, then finds by words with a filter. It expects `media/red-lantern.png` and `media/stone-bridge.png`:
+Any app indexes its own media through one `Index` contract, with its own fields to filter on. This puts two images, then finds by words with a filter. It expects `media/red-lantern.png` and `media/stone-bridge.png`. Save it as `shop.mts` in a project that has the package and run `node shop.mts`; the first run downloads SigLIP 2 into `.models`:
 
 <!-- checked -->
 
@@ -305,7 +317,7 @@ The GroveIndex client runs the same contract [against a server](#run-a-server). 
 
 ### Run a server
 
-`gidx serve` puts an index behind an API key, and the server embeds. In `notes-demo`, with the server left running, search it from the CLI and over HTTP:
+`gidx serve` puts an index behind an API key, and the server embeds. In `notes-demo`, with the server left running, search it from the CLI and over HTTP. The commands use [jq](https://jqlang.org) to read the JSON:
 
 <!-- checked -->
 
@@ -496,7 +508,7 @@ Parakeet is the default speech model, for [recordings in English](#audio-and-vid
 
 Parakeet TDT 0.6B v3 by NVIDIA, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); int8 ONNX export by the k2-fsa sherpa-onnx project.
 
-Setup also installs FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB): about 2.3 GB in all, or 4.6 GB with Whisper. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
+Setup also installs FFmpeg (67 to 146 MB, by platform) and a headless browser (221 to 339 MB): about 2.3 GB in all, or 4.6 GB with Whisper. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
 
 - Node 26 or later (on an older one `gidx` says so and exits), on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - FFmpeg, for audio other than WAV and for video: installed by `gidx setup`, unless one is on `PATH` or named.
