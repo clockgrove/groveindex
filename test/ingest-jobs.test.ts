@@ -445,7 +445,7 @@ async function unstarted(open: () => Promise<LocalIndex>, request: SyncRequest) 
 }
 
 it("commits a queued removal although a later put is open, and that put adds the document again", async (t) => {
-  const { open } = await setup(t);
+  const { openBucketTables: open } = await setup(t);
   const index = await open();
   const jobs = await index.jobs();
   const a = listed("a", "red lantern");
@@ -506,7 +506,7 @@ it("indexes a document again whose removal another process commits while the put
 });
 
 it("records no sync that a later one replaced a part of, and never an older one over a newer", async (t) => {
-  const { open } = await setup(t);
+  const { openBucketTables: open } = await setup(t);
   const index = await open();
   const jobs = await index.jobs();
   const b = listed("b", "blue gate");
