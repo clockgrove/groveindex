@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { access, constants, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
@@ -352,6 +352,18 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     throw invalid("--follow needs the copy to follow.", "Add --copy <s3 url>.");
   if (o.savedInCopy && !copy)
     throw invalid("--saved-in-copy needs the copy.", "Add --copy <s3 url>.");
+  // A server is ready on an empty folder, so it makes its own. A follower's is made as it follows.
+  if (!o.follow)
+    try {
+      await mkdir(store.dir, { recursive: true });
+      await access(store.dir, constants.R_OK | constants.W_OK | constants.X_OK);
+    } catch (cause) {
+      throw new GroveIndexError(
+        "store_settings_invalid",
+        `The index folder ${store.dir} cannot be made or written: ${(cause as Error).message}`,
+        { hint: "Name a folder this user can write, with --index.", cause },
+      );
+    }
   // A follower that can no longer follow its copy ends, and its next start restores the copy.
   const ended = Promise.withResolvers<void>();
   // The address is the first line printed, before a resumed job's.

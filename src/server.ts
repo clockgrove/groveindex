@@ -315,6 +315,38 @@ function decoded(name: string) {
   }
 }
 
+const REASONS = {
+  starting: "The server has not opened its index yet.",
+  models: "The models are not loaded yet.",
+  store: "The index cannot be read where it is kept.",
+};
+
+/** What keeps a server from being ready: one of the reasons above, or the error a search would get. */
+async function notReady(
+  tenant: Tenant,
+): Promise<{ reason?: keyof typeof REASONS; error: GroveIndexError } | undefined> {
+  const waiting = (reason: keyof typeof REASONS) => ({
+    reason,
+    error: new GroveIndexError("unavailable", REASONS[reason]),
+  });
+  if (tenant.indexes.size === 0) return waiting("starting");
+  try {
+    for (const index of tenant.indexes.values()) {
+      const reason =
+        index instanceof LocalIndex
+          ? await index.unready()
+          : (await index.ready?.())
+            ? undefined
+            : "store";
+      if (reason) return waiting(reason);
+    }
+    return undefined;
+  } catch (error) {
+    if (error instanceof GroveIndexError) return { error };
+    return { error: new GroveIndexError("internal", "The index could not be read.") };
+  }
+}
+
 function errorBody(e: GroveIndexError): ErrorBody {
   const op = operation();
   if (op) op.outcome = e.code;
@@ -425,18 +457,24 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   });
   // Whether this server takes saves: one that follows a copy, or lost its copy to another, does not.
   app.get("/writez", (c) => c.body(null, tenant.writes ? 200 : 503));
+  // What kept the server from being ready at the last probe, so that the log has one line for it.
+  let unready: string | undefined;
   app.get("/readyz", async (c) => {
-    if (tenant.indexes.size === 0) return c.body(null, 503);
-    try {
-      const ready = await operate(new Usage(), async () => {
-        for (const index of tenant.indexes.values()) if (!(await index.ready?.())) return false;
-        return true;
-      });
-      if (ready) tenant.begin();
-      return c.body(null, ready ? 200 : 503);
-    } catch {
-      return c.body(null, 503);
+    const why = await operate(new Usage(), () => notReady(tenant));
+    const reason = why && (why.reason ?? why.error.code);
+    if (reason && reason !== unready) log({ event: "unready", reason, message: why.error.message });
+    unready = reason;
+    if (!why) {
+      tenant.begin();
+      return c.body(null, 200);
     }
+    // The probe needs no key, so it answers a fixed sentence: the error's own words go to the log.
+    const sentence = why.reason ? REASONS[why.reason] : "The index cannot be searched as it is.";
+    const message = `${sentence} The log says more.`;
+    return c.json(
+      { error: { code: why.error.code, message, details: {} } } satisfies ErrorBody,
+      503,
+    );
   });
   app.use("*", async (c, next) => {
     const op = new Usage();
