@@ -212,6 +212,39 @@ test("a publish that failed is followed by another commit, and both arrive", asy
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
 });
 
+test("a program killed after its swap landed finds its own mark in `current`", async (t) => {
+  const { bucket, copy, restored, dir, ledger, work } = await folderWithCopy(t);
+  await copy.publish();
+  await work();
+  // The swap reaches the bucket, and the program dies before it sees the reply.
+  let dying: BucketCopy | undefined;
+  const client = {
+    send: async (command: { constructor: { name: string }; input: { Key?: string } }) => {
+      const reply = await bucket.client.send(command as never);
+      if (
+        command.constructor.name !== "PutObjectCommand" ||
+        !command.input.Key?.endsWith("/current")
+      )
+        return reply;
+      dying?.close();
+      throw new Error("killed");
+    },
+  } as unknown as S3Client;
+  dying = await BucketCopy.open({ dir, ledger, bucket: { ...bucket, client }, format });
+  await assert.rejects(dying.publish());
+  const marks = ledger.marks();
+  assert.equal((await bucket.current()).mark, marks.sending);
+  assert.equal(ledger.outbox().length, 2);
+
+  const next = await BucketCopy.open({ dir, ledger, bucket, format });
+  const swaps = bucket.swaps();
+  await next.publish();
+  assert.equal(bucket.swaps(), swaps);
+  assert.deepEqual(ledger.marks(), { landed: marks.sending });
+  assert.deepEqual(ledger.outbox(), []);
+  assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
+});
+
 test("a swap is settled by reading `current`, and tried again until it lands", local, async (t) => {
   const { s3: proxy, bucket, copy, restored, dir, work } = await folderWithCopy(t, { retryMs: 10 });
   const s3 = proxy!;
