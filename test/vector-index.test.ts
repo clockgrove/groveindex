@@ -156,6 +156,7 @@ test("documents without a vector are added beside a vector index", {
     await store.putSources([source]);
     await store.recordBuiltFrom("t", { head: "h", at: "now" });
   });
+  await store.erase({ now: true });
   await store.optimize();
   assert.deepEqual(await store.sourcesByPaths("t", ["1.md"]), [source]);
   assert.equal((await store.query({ text: "20503", limit: 5 }))[0]?.row.key, "k20503");
