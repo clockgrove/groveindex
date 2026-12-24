@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { access, constants, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
-import { currentDevice, type Device, withDevice } from "./device.ts";
+import { askedForAccelerator, currentDevice, type Device, withDevice } from "./device.ts";
 import type { BaselinePiece } from "./contract/baseline.ts";
 import type { CaptureForecast } from "./contract/conversion.ts";
 import type { PutDocument } from "./contract/documents.ts";
@@ -114,7 +114,8 @@ function unreadLines(unread: UnreadDocument[] = []): string[] {
 
 const queuedLines = (r: SourceSyncResult): string[] => [
   ...unreadLines(r.unread),
-  ...("jobs" in r ? r.jobs.map((job) => `job: ${job}`) : (r.errors ?? []).map(failedLine)),
+  ...("jobs" in r ? r.jobs.map((job) => `job: ${job}`) : []),
+  ...(r.errors ?? []).map(failedLine),
 ];
 
 function jobLines(s: IngestJobStatus): string[] {
@@ -352,6 +353,18 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     throw invalid("--follow needs the copy to follow.", "Add --copy <s3 url>.");
   if (o.savedInCopy && !copy)
     throw invalid("--saved-in-copy needs the copy.", "Add --copy <s3 url>.");
+  // A server is ready on an empty folder, so it makes its own. A follower's is made as it follows.
+  if (!o.follow)
+    try {
+      await mkdir(store.dir, { recursive: true });
+      await access(store.dir, constants.R_OK | constants.W_OK | constants.X_OK);
+    } catch (cause) {
+      throw new GroveIndexError(
+        "store_settings_invalid",
+        `The index folder ${store.dir} cannot be made or written: ${(cause as Error).message}`,
+        { hint: "Name a folder this user can write, with --index.", cause },
+      );
+    }
   // A follower that can no longer follow its copy ends, and its next start restores the copy.
   const ended = Promise.withResolvers<void>();
   // The address is the first line printed, before a resumed job's.
@@ -482,6 +495,7 @@ class DeviceCommand extends Command {
   override action(fn: Parameters<Command["action"]>[0]): this {
     return super.action((...args) => {
       const { device } = this.optsWithGlobals<{ device?: Device }>();
+      if (device === "auto") askedForAccelerator();
       return withDevice(device ?? currentDevice(), () => fn.apply(this, args));
     });
   }
@@ -1735,9 +1749,13 @@ export async function main(
 }
 
 let stoppedServing = false;
-const entry = process.argv[1];
-if (entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
+
+/** Runs the command this process was started with, and sets what it exits with. */
+export async function run(): Promise<void> {
   process.exitCode = await main(process.argv.slice(2));
   // A model that was at work when the server stopped does not hold the process.
   if (stoppedServing) setTimeout(() => process.exit(), 500).unref();
 }
+
+const entry = process.argv[1];
+if (entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href) await run();

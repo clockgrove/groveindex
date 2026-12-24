@@ -32,7 +32,10 @@ it("requires a store probe for keyless readiness", async (t) => {
   };
   const response = await fetch(url);
   assert.equal(response.status, 503);
-  assert.equal(await response.text(), "");
+  assert.match(
+    await response.text(),
+    /The index cannot be read where it is kept\. The log says more\./,
+  );
 });
 
 it("is not ready on an index of other embedders, and takes a rebuild", async (t) => {

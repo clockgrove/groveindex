@@ -82,7 +82,14 @@ export async function answers(dir: string): Promise<unknown> {
 /** Every copied table of a folder's ledger, row by row, and the queue files its waiting work names. */
 export async function ledgerOf(dir: string): Promise<unknown> {
   const db = new DatabaseSync(join(dir, "ledger.db"), { readOnly: true });
-  const tables = Object.keys(COPIED).map((name) => db.prepare(`SELECT * FROM ${name}`).all());
+  // The rows, whatever order each ledger wrote them in.
+  const tables = Object.keys(COPIED).map((name) =>
+    db
+      .prepare(`SELECT * FROM ${name}`)
+      .all()
+      .map((row) => JSON.stringify(row))
+      .sort(),
+  );
   const files = db
     .prepare("SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL")
     .all()

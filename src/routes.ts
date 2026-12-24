@@ -49,6 +49,10 @@ export const JOB_ACTIONS = ["pause", "resume", "cancel"] as const;
 export const jobPath = (collection: string, id: string, action?: IngestJobAction): string =>
   `/v1/collections/${encodeURIComponent(collection)}/jobs/${encodeURIComponent(id)}${action ? `/${action}` : ""}`;
 
+/** A part of a collection: GET or HEAD asks whether the server holds it, PUT sends its bytes. */
+export const partPath = (collection: string, part: string): string =>
+  `/v1/collections/${encodeURIComponent(collection)}/parts/${part}`;
+
 export const operationPath = (collection: string, op: Operation): string =>
   `/v1/collections/${encodeURIComponent(collection)}/${op}`;
 
