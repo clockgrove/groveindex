@@ -764,7 +764,7 @@ export class LanceStore implements Store {
    * `platform_unsupported` before LanceDB is imported.
    */
   static async open(dir: string, options: LanceStoreOptions): Promise<LanceStore> {
-    if (!options.remote && existsSync(join(dir, ADOPTING)))
+    if (existsSync(join(dir, ADOPTING)))
       throw new GroveIndexError(
         "store_settings_invalid",
         `The folder ${dir} was not taken over completely: the adopt command ended early.`,
