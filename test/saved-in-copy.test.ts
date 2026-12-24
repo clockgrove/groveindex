@@ -430,6 +430,42 @@ test("a reset is in the copy with the save after it, also on a follower that too
   // The save after a reset is answered once the copy has the new tables, and a search shows it.
   const first = await open((dir) => ({ dir, copy }));
   await first.index.put(["a", "b"].map(note));
+
+  // A job is not done before a search shows its documents: here the copy has them, and the
+  // search does not yet.
+  const embedding = Promise.withResolvers<void>();
+  const embed = Promise.withResolvers<void>();
+  const texts = embedder.embedTexts.bind(embedder);
+  embedder.embedTexts = async (given) => {
+    if (given.some((text) => text.includes("late"))) {
+      embedding.resolve();
+      await embed.promise;
+    }
+    return texts(given);
+  };
+  const jobs = await first.index.jobs();
+  const { job } = await first.index.submit({ documents: note("late") });
+  await embedding.promise;
+  const showing = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  t.after(() => go.resolve());
+  const view = first.store.copy as unknown as { show: (copy: unknown) => void };
+  const show = view.show;
+  view.show = async (copy) => {
+    view.show = show;
+    showing.resolve();
+    await go.promise;
+    view.show(copy);
+  };
+  embedder.embedTexts = texts;
+  embed.resolve();
+  await showing.promise;
+  assert.equal((await jobs.known(job))?.outcome, "running");
+  assert.deepEqual(await found(first.index), ["a", "b"]);
+  go.resolve();
+  assert.equal((await jobs.wait(job)).outcome, "committed");
+  assert.deepEqual(await found(first.index), ["a", "b", "late"]);
+  await first.index.remove(["late"]);
   await first.store.reset({ keepVectors: false });
   await first.index.put(note("c"));
   assert.deepEqual(await found(first.index), ["c"]);

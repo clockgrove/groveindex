@@ -173,10 +173,9 @@ it("patches a document while it is embedded, and after another process takes it 
   const slow = (await first.jobs.submit({ documents: note("a", "slow words", { shelf: "a" }) }))
     .job;
   await began.promise;
-  // The patch takes its turn after the save it is for.
-  const patched = first.index.patch({ filter: shelf("a") }, { size: 1 });
+  // The patch is answered while the save it is for is still embedded.
+  assert.equal((await first.index.patch({ filter: shelf("a") }, { size: 1 })).queued, 1);
   go.resolve();
-  assert.equal((await patched).queued, 1);
   assert.equal((await first.jobs.wait(slow)).committed, 1);
   const waiting = await first.queue(note("b", "words", { shelf: "a" }));
   assert.equal((await first.index.patch({ filter: shelf("a") }, { size: 2 })).queued, 1);
@@ -242,10 +241,9 @@ it("takes back a document by filter while it is embedded", async (t) => {
   const { index, jobs, held } = await open({ embedder });
   const { job } = await jobs.submit({ documents: note("a", `text ${SECRET}`, { shelf: "a" }) });
   await began.promise;
-  // The removal takes its turn after the save it is for.
-  const removed = index.remove({ filter: shelf("a") });
+  // The removal is answered while the save it is for is still embedded.
+  assert.equal((await index.remove({ filter: shelf("a") })).queued, 1);
   go.resolve();
-  assert.equal((await removed).queued, 1);
   await jobs.wait(job);
   assert.equal(await held("a"), undefined);
   // Its worker may still be putting its result away.
