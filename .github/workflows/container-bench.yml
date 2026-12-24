@@ -76,6 +76,9 @@ on:
       soak_minutes:
         description: In place of times, minutes of mixed work on a deployed slim server
         default: "0"
+      awake_minutes:
+        description: In place of times, check that a deployed full server is always on, with this many minutes without requests
+        default: "0"
       size:
         description: The container size, or every size that holds an image
         type: choice
@@ -86,14 +89,14 @@ on:
         type: boolean
         default: false
       region:
-        description: Keep the container in this region of Cloudflare. The run stops if its bucket is in another
+        description: Keep the container in this region of Cloudflare. The run stops if its bucket is in another. The always-on check makes its bucket there
         type: choice
         options: [WNAM, ENAM, WEUR, EEUR, APAC, any]
         default: WNAM
 
 concurrency:
   # The storage check deploys nothing, and the others deploy under names of their own.
-  group: container-${{ inputs.name || (inputs.copy && format('folder-copy-{0}', github.run_id) || inputs.storage_only && 'storage' || inputs.soak_minutes != '0' && 'soak' || inputs.proof && 'proof' || 'bench') }}
+  group: container-${{ inputs.name || (inputs.copy && format('folder-copy-{0}', github.run_id) || inputs.storage_only && 'storage' || inputs.awake_minutes != '0' && 'awake' || inputs.soak_minutes != '0' && 'soak' || inputs.proof && 'proof' || 'bench') }}
   cancel-in-progress: false
 
 permissions:
@@ -151,10 +154,10 @@ jobs:
       DOCUMENTS: ${{ inputs.documents }}
       # Of this run alone, so that no other run deploys over it. A run that only removes takes the name it is given.
       BENCH_NAME: ${{ inputs.remove_only && inputs.name || format('groveindex-{0}-{1}', inputs.name || 'bench', github.run_id) }}
-      SHORT: ${{ inputs.short && '--short --queries 40 --wakes 1' || '' }}
+      SHORT: ${{ inputs.short && '--short --queries 40' || '' }}
       REGION: ${{ inputs.region != 'any' && inputs.region || '' }}
       # The full image needs no gateway.
-      IMAGES: ${{ (inputs.storage_only || inputs.remove_only) && 'full' || inputs.images }}
+      IMAGES: ${{ (inputs.storage_only || inputs.remove_only || inputs.awake_minutes != '0') && 'full' || inputs.images }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
@@ -213,19 +216,19 @@ jobs:
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
 
       - name: Time the longest commits
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
         run: node scripts/measure-commit.ts
 
       - name: Install the local models
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
         run: node src/cli.ts setup --models "$RUNNER_TEMP/models"
 
       - name: Compare the two copies of the slim image's model
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && contains(inputs.images, 'slim') }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' && contains(inputs.images, 'slim') }}
         run: node bench/container/same-model.ts --models "$RUNNER_TEMP/models" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build the collections
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
         run: |
           for image in $IMAGES; do
             node bench/container/build.ts --image "$image" --documents "$DOCUMENTS" --models "$RUNNER_TEMP/models"
@@ -234,23 +237,24 @@ jobs:
 
       - name: Build the server's images
         if: ${{ !inputs.remove_only && !inputs.storage_only }}
-        run: node scripts/image.ts
+        run: node scripts/image.ts ${{ inputs.awake_minutes != '0' && 'full' || '' }}
 
       - name: Measure each container size
-        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
         timeout-minutes: 180
         env:
           SIZE: ${{ inputs.size }}
         run: node bench/container/run.ts $SHORT ${REGION:+--region "$REGION"} --images "$IMAGES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Check a deployed server
-        if: ${{ !inputs.remove_only && !inputs.storage_only && (inputs.proof || inputs.soak_minutes != '0') }}
-        timeout-minutes: ${{ inputs.soak_minutes == '0' && 120 || 350 }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && (inputs.proof || inputs.soak_minutes != '0' || inputs.awake_minutes != '0') }}
+        timeout-minutes: ${{ inputs.soak_minutes == '0' && inputs.awake_minutes == '0' && 120 || 350 }}
         env:
           PROOF: ${{ inputs.proof && '--proof' || '' }}
           SOAK_MINUTES: ${{ inputs.soak_minutes }}
+          AWAKE_MINUTES: ${{ inputs.awake_minutes }}
           SIZE: ${{ inputs.size }}
-        run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+        run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --awake "$AWAKE_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       # A cancelled run stops before it removes its server and its index.
       - name: Remove the server and its index
