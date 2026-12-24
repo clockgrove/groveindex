@@ -133,29 +133,29 @@ The baseline below used the default local setup on Linux with Node 26.15.0 and G
 
 | Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
 | ---------- | --------: | --------: | -----: | --------------: |
-| Overall    |       335 |    0.9970 | 0.8865 |          0.7701 |
-| literal    |       101 |    1.0000 | 0.9736 |          0.9208 |
-| paraphrase |        99 |    0.9899 | 0.6750 |          0.4646 |
+| Overall    |       335 |    0.9970 | 0.9213 |          0.7970 |
+| literal    |       101 |    1.0000 | 0.9851 |          0.9307 |
+| paraphrase |        99 |    0.9899 | 0.7733 |          0.5354 |
 | name       |        13 |    1.0000 | 1.0000 |          1.0000 |
-| id         |        17 |    1.0000 | 0.9608 |          0.9412 |
-| code       |        18 |    1.0000 | 1.0000 |          0.8889 |
-| rare       |        25 |    1.0000 | 0.9600 |          0.9200 |
+| id         |        17 |    1.0000 | 0.9706 |          0.9412 |
+| code       |        18 |    1.0000 | 0.9213 |          0.7778 |
+| rare       |        25 |    1.0000 | 1.0000 |          1.0000 |
 | phrase     |        22 |    1.0000 | 1.0000 |          1.0000 |
 | name-many  |        11 |    1.0000 | 1.0000 |          0.5455 |
 | code-many  |         5 |    1.0000 | 1.0000 |          1.0000 |
-| one-word   |        11 |    1.0000 | 0.8636 |          0.5455 |
+| one-word   |        11 |    1.0000 | 0.9545 |          0.6364 |
 | name-plus  |        13 |    1.0000 | 1.0000 |          0.9231 |
-| docx       |        35 |    0.9714 | 0.8077 |          0.6571 |
-| pptx       |        23 |    1.0000 | 0.7678 |          0.6957 |
-| xlsx       |        40 |    1.0000 | 0.9135 |          0.8500 |
-| scan       |        25 |    1.0000 | 0.9213 |          0.8800 |
-| pdf        |        72 |    1.0000 | 0.9316 |          0.7778 |
-| md         |       105 |    1.0000 | 0.8786 |          0.7619 |
-| html       |        35 |    1.0000 | 0.9190 |          0.7714 |
+| docx       |        35 |    0.9714 | 0.8362 |          0.6857 |
+| pptx       |        23 |    1.0000 | 0.8040 |          0.7391 |
+| xlsx       |        40 |    1.0000 | 0.9244 |          0.8250 |
+| scan       |        25 |    1.0000 | 0.9680 |          0.9600 |
+| pdf        |        72 |    1.0000 | 0.9618 |          0.7778 |
+| md         |       105 |    1.0000 | 0.9202 |          0.7905 |
+| html       |        35 |    1.0000 | 0.9667 |          0.8571 |
 
 The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
 
-The same run took 9,909 ms per MB of input during sync, including conversion and indexing, and 4,628 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
+Another run, with the local reranker, took 9,909 ms per MB of input during sync, including conversion and indexing, and 4,628 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
 ### Rerankers
 
