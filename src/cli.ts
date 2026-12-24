@@ -1427,6 +1427,7 @@ export function build(io: Io): Command {
               : []),
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
+            ...(s.disk ? ["the disk is almost full: make room, or saves will fail"] : []),
             ...Object.entries(s.server ?? {}).map(([name, value]) => `server ${name}: ${value}`),
             ...(s.removal?.since
               ? [`copies left of what was removed since ${s.removal.since}`]

@@ -73,6 +73,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   source_unclean: 400,
   index_format_unsupported: 409,
   store_locked: 409,
+  disk_full: 507,
   store_corrupt: 500,
   version_unsupported: 409,
   embedder_changed: 409,

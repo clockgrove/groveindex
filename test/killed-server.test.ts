@@ -99,8 +99,13 @@ for (const place of ["folder", "bucket"] as const)
     const first = await start();
     const earlier = await submitted(first.remote, "public");
     const later = await submitted(first.remote, "private");
+    // A bucket holds the earlier one back while the later one waits. A folder's ledger has
+    // replaced it at once.
     const waits = (remote: GroveIndexClient) =>
-      until(async () => (await remote.job(earlier)).blocked?.code === "conflict", 120_000);
+      until(async () => {
+        const { blocked, superseded } = await remote.job(earlier);
+        return s3 ? blocked?.code === "conflict" : superseded === 1;
+      }, 120_000);
     // In a bucket the server dies with the result stored, before the queue's record says so.
     let staged = 0;
     s3?.onPut((path) => {

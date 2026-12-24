@@ -25,6 +25,7 @@ import {
   type RemoveSelector,
 } from "./contract.ts";
 import type { IngestJobs } from "./ingest-jobs.ts";
+import type { FolderSaves } from "./step.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
@@ -146,7 +147,7 @@ export class Tenant {
   private erasing?: NodeJS.Timeout;
   private readonly idle = Promise.withResolvers<void>();
   private readonly stores = new Set<LanceStore>();
-  private readonly working = new Map<Index, IngestJobs>();
+  private readonly working = new Map<Index, IngestJobs | FolderSaves>();
   private owned?: Index;
   private scratch?: string;
 

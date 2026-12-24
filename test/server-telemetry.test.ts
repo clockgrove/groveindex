@@ -168,7 +168,8 @@ it("logs one line for each request, naming the caller and its use but none of th
   assert.ok(steps.some((line) => (line.computeS as number) >= 0));
 
   const scraped = parse(await (await call("/metrics", undefined, metrics.secret)).text());
-  assert.equal(scraped.get('groveindex_ingest_items{state="committed"}'), 1);
+  // A folder's ledger holds every save: the two documents put directly, and the job's one.
+  assert.equal(scraped.get('groveindex_ingest_items{state="committed"}'), 3);
   assert.equal(scraped.get("groveindex_ingest_staging_bytes"), 0);
   assert.equal(scraped.get("groveindex_ingest_commit_lag_seconds_count"), 1);
   assert.ok(scraped.get("groveindex_ingest_commit_lag_seconds_sum")! < 60);

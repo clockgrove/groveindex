@@ -225,6 +225,16 @@ export async function readForWrite<T>(store: Store, read: () => Promise<T>): Pro
   return result;
 }
 
+/** After a write: the upkeep, at once or, where it runs beside the writes, when some is due. */
+export async function tended(store: Store): Promise<void> {
+  await (store.tendWhenDue ? store.tendWhenDue() : store.optimize());
+}
+
+/** Runs a write that reads a source under one number, where the store numbers its writes. */
+export function numbered<T>(store: Store, work: () => Promise<T>): Promise<T> {
+  return store.numbered ? store.numbered(work) : work();
+}
+
 export interface EraseOptions {
   /** Asked between two tables of a bucket's pruning. When true, the rest waits for the next call. */
   pause?: () => boolean;
@@ -243,6 +253,16 @@ export interface Store {
   ready?(): Promise<boolean>;
   /** Group related mutations on this store. Pass true after recovery if staged decisions must be rechecked. Staged writes may be invisible until the batch resolves. */
   batch?(work: (recovered?: boolean) => Promise<void>): Promise<void>;
+  /**
+   * Runs a write that is not queued, such as a refresh from a source, under one number taken
+   * before the source is read, so that what a newer save stored meanwhile stays. `work` can run
+   * again from its start.
+   */
+  numbered?<T>(work: () => Promise<T>): Promise<T>;
+  /** Called by a numbered write once it has found something to write, before it reads more. */
+  writes?(): void;
+  /** Between two batches of a long write: lets another program that waits to write go first. */
+  breathe?(): Promise<void>;
   /** A persistent root's format and last writer. Return undefined only before the first
    * write or for nonpersistent stores. Local status and served operations reject adapters without this method. */
   format(): Promise<IndexFormat | undefined>;
@@ -313,6 +333,8 @@ export interface Store {
   removeJobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<void>;
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
+  /** Where the upkeep runs beside the writes: starts it when some is due, and waits for nothing. */
+  tendWhenDue?(): Promise<void>;
   /**
    * Rewrites the files that still hold what was deleted, and deletes the replaced ones once no read
    * can be using them: after a delay, or at once with `now`. `removed` says the write just made

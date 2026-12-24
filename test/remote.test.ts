@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+import { tryLock } from "../src/ledger-lock.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import type { SearchIndex } from "../src/find.ts";
 import { LanceStore } from "../src/lance-store.ts";
@@ -66,7 +66,6 @@ describe("a shared remote store (a local folder URI)", () => {
       (e) => e instanceof GroveIndexError && e.code === "source_unclean",
     );
     await assert.rejects(snapshot(remoteDir), { code: "ENOENT" });
-    await assert.rejects(readFile(join(lockDir, "write.lock")), { code: "ENOENT" });
   });
 
   it("the shared index holds only the documents its source lists while find across both returns every document", async () => {
@@ -93,16 +92,10 @@ describe("a shared remote store (a local folder URI)", () => {
   });
 
   it("a rebuild records its embedder, local and shared, under each store's write lock", async () => {
-    const locks = {
-      [localDir]: join(localDir, "write.lock"),
-      [remoteDir]: join(lockDir, "write.lock"),
-    };
     const seen: { dir: string; held: boolean }[] = [];
     const original = LanceStore.prototype.recordEmbedders;
     LanceStore.prototype.recordEmbedders = async function (this: LanceStore, records) {
-      const lock = locks[this.dir];
-      const text = lock ? await readFile(lock, "utf8").catch(() => "") : "";
-      seen.push({ dir: this.dir, held: Number.parseInt(text, 10) === process.pid });
+      seen.push({ dir: this.dir, held: tryLock(this.dir, "step") === undefined });
       return original.call(this, records);
     };
     try {
@@ -113,13 +106,11 @@ describe("a shared remote store (a local folder URI)", () => {
     }
     assert.deepEqual(
       seen.map((s) => s.dir).sort(),
-      Object.keys(locks).sort(),
+      [localDir, remoteDir].sort(),
       "both stores record their embedder",
     );
     for (const s of seen) assert.equal(s.held, true, `${s.dir}: recorded while the lock is held`);
-    for (const lock of Object.values(locks)) {
-      await assert.rejects(readFile(lock), { code: "ENOENT" }, "released after");
-    }
+    for (const dir of [localDir, remoteDir]) tryLock(dir, "step")!.release();
   });
 
   it("fuses both stores in one query", async () => {

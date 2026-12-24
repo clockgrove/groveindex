@@ -581,6 +581,7 @@ type GroveIndexErrorCode =
   | "platform_unsupported"
   | "index_format_unsupported"
   | "store_locked"
+  | "disk_full"
   | "store_corrupt"
   | "version_unsupported"
   | "embedder_changed"
@@ -776,6 +777,14 @@ interface IndexStatus {
   documents: number;
   /** Whether every copy of removed documents is gone from the store. */
   removal?: RemovalStatus;
+  /**
+   * Set when the disk of an index folder is almost full, with its free bytes. Make room: with
+   * still fewer, saves fail with `disk_full`.
+   */
+  disk?: {
+    freeBytes: number;
+    low: boolean;
+  };
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**
@@ -3202,6 +3211,8 @@ interface OpenStoreOptions {
   /** Further vector spaces, after `embedder`. */
   spaces?: Embedder[];
   fields: Fields;
+  /** How long a write waits for another program's on the same folder; 60,000 ms when absent. */
+  lockTimeoutMs?: number;
 }
 ```
 
@@ -3331,6 +3342,16 @@ interface Store {
   ready?(): Promise<boolean>;
   /** Group related mutations on this store. Pass true after recovery if staged decisions must be rechecked. Staged writes may be invisible until the batch resolves. */
   batch?(work: (recovered?: boolean) => Promise<void>): Promise<void>;
+  /**
+   * Runs a write that is not queued, such as a refresh from a source, under one number taken
+   * before the source is read, so that what a newer save stored meanwhile stays. `work` can run
+   * again from its start.
+   */
+  numbered?<T>(work: () => Promise<T>): Promise<T>;
+  /** Called by a numbered write once it has found something to write, before it reads more. */
+  writes?(): void;
+  /** Between two batches of a long write: lets another program that waits to write go first. */
+  breathe?(): Promise<void>;
   /** A persistent root's format and last writer. Return undefined only before the first
    * write or for nonpersistent stores. Local status and served operations reject adapters without this method. */
   format(): Promise<IndexFormat | undefined>;
@@ -3427,6 +3448,8 @@ interface Store {
   ): Promise<void>;
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
+  /** Where the upkeep runs beside the writes: starts it when some is due, and waits for nothing. */
+  tendWhenDue?(): Promise<void>;
   /**
    * Rewrites the files that still hold what was deleted, and deletes the replaced ones once no read
    * can be using them: after a delay, or at once with `now`. `removed` says the write just made

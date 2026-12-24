@@ -20,6 +20,8 @@ export interface Removal {
   unusedIn?: string[];
   /** The collection being rebuilt from the cached vectors. They are kept until it is built. */
   rebuilding?: string;
+  /** The ids of the removed documents by collection, which the ledger's settled rows still name. */
+  ids?: Record<string, string[]>;
 }
 
 /** Whether every copy of removed documents is gone. */

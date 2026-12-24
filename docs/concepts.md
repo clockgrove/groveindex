@@ -191,10 +191,18 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 
 `openIndex` returns an `Index` from one of two backends. Every value it takes and returns is plain JSON, so the two behave the same.
 
-- **`local`** runs in your process. Its `dir` holds the filesystem write lock and, by default, a LanceDB store. `store` can point elsewhere: `{ memory: true }`, `{ dir }`, or an `s3://` URI with credentials read from named environment variables.
+- **`local`** runs in your process. Its `dir` holds, by default, a LanceDB store. `store` can point elsewhere: `{ memory: true }`, `{ dir }`, or an `s3://` URI with credentials read from named environment variables.
 - **`server`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
 
-Each tenant has one write queue across its collections. A filesystem writer waits up to `lockTimeoutMs` (60 seconds by default) for the lock, then fails with `store_locked`. An S3 writer takes a [lease in the tenant root](recipes.md#one-writer-per-tenant). If another writer holds it, wait `details.retryAfterMs` milliseconds before retrying `store_locked`.
+Each tenant has one write queue across its collections. Programs that share an index folder write one at a time. Each records its save in the folder's [ledger](#the-ingest-ledger) first, and then one of them at a time commits what waits. A save that waits longer than `lockTimeoutMs` (60 seconds by default) for its turn is taken back and fails with `store_locked`. If the program whose turn it is gets killed, the next one goes on at once and finishes what it left. The index folder must be on a disk attached to the machine, not a network drive. An S3 writer takes a [lease in the tenant root](recipes.md#one-writer-per-tenant). If another writer holds it, wait `details.retryAfterMs` milliseconds before retrying `store_locked`.
+
+### Tables
+
+In a folder, an index keeps one documents table for each set of embedders. It holds a row for each searchable part of a document, a row for the document itself, a row for the embedders and a row for each collection's build record. A save, a replacement or a removal is one commit on that table, with the parts a document no longer has leaving in the same commit, so a reader sees all of a save or none of it. A save that fails part way changes nothing. The key column is declared as the table's primary key.
+
+In a bucket, the parts, the documents, the build records and the embedders are tables of their own, and a journal finishes a save that was cut off.
+
+Both keep the cache of vectors, the vendor jobs, the ingest jobs and the record of removals in tables of their own.
 
 ### Tables
 
@@ -222,10 +230,10 @@ In object storage a write saves its rows and is then done. It updates the indexe
 
 In a filesystem store, a space's vectors are compared one by one until it holds 10,000 of them. In object storage that ends at 256, because a search would read every vector from the bucket each time. The next batch written then builds a vector index, one for each space, which a search keeps in memory while it fits in [LanceDB's cache](operations.md), unlike the column. A search whose filter and kinds keep at least half of the rows, or that has neither, reads the groups of the index nearest the question, and more of them when those do not fill the answer. That finds nearly all of the nearest rows, not all. When they keep fewer rows, or fewer than the search asks for, it compares every vector they keep, so none is missed. The [store bench](bench.md#vector-index) has the numbers and settings. Some rows are compared outside the index:
 
-- Rows the index does not cover yet, so a new document is found at once. In a filesystem store each batch adds them to the index. In object storage they are added when the table's files are merged, and once 256 wait, or 1 for every 128 the index covers if that is more, also while a job runs.
+- Rows the index does not cover yet, so a new document is found at once. In a folder the upkeep adds them, once more than 10,000 wait. In object storage they are added when the table's files are merged, and once 256 wait, or 1 for every 128 the index covers if that is more, also while a job runs.
 - The rows of a search filtered to named ids or hashes.
 
-LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 2 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. In object storage, the files of a table are merged after 8 writes, after more as it grows, and after 32 from about 130,000 rows. Each merge writes the table's text and scalar indexes again, so beyond that size the work per write grows with the table. Replaced versions are deleted after every 25 writes. A server answers a write to a bucket as soon as the document can be found, and does this upkeep after it; a write that comes meanwhile waits for one table at most when versions are deleted. Until the upkeep has run, a search reads the new rows without the help of the indexes, and finds the same. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
+LanceDB writes a new version of a table for each change. In a folder, the saves that wait are committed together as one new version, up to 64 documents at a time, and a `put` of the calling program goes first. The upkeep merges small data files, adds the new rows to the indexes and deletes the versions replaced more than 2 minutes before. It runs beside saves and searches, and only when more than 10,000 rows are outside the text index or a removal is to be erased, so disk use follows the size of the index. A save always wins over it: an upkeep that lost to a save runs again with the saves waiting. Reads already running keep the version they started on. In object storage, the files of a table are merged after 8 writes, after more as it grows, and after 32 from about 130,000 rows. Each merge writes the table's text and scalar indexes again, so beyond that size the work per write grows with the table. Replaced versions are deleted after every 25 writes. A server answers a write to a bucket as soon as the document can be found, and does this upkeep after it; a write that comes meanwhile waits for one table at most when versions are deleted. Until the upkeep has run, a search reads the new rows without the help of the indexes, and finds the same. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
 
 ### What saved means
 
@@ -239,7 +247,9 @@ A write that got no answer may be kept or not. Send it again: the same content i
 
 ### The ingest ledger
 
-The `ingest` table holds one row per document of each [ingest job](library.md#ingest-jobs), with its state and its place in the order of writes. It is the queue itself, shared by the collections of the store. Workers claim documents through files under `ingest/` in the store root, so only the writer that holds the store changes tables.
+In a folder, the ledger is the file `ledger.db`. It holds one row for each save, removal and document of an [ingest job](library.md#ingest-jobs), with its state and its number in the order of writes. Every write is recorded there, and forced to the disk, before the index changes. The documents that were sent wait in files under `queue/` until they are committed. One step takes up to 64 waiting documents in that order, converts and embeds them, and commits them to the index together. Each document's rows carry the number of their write, so a step that runs twice changes nothing the second time, and an older write never replaces a newer one. A program that is killed leaves its rows waiting, and the next program that saves or runs jobs commits them. A job's rows are dropped 30 days after it was sent, once it has ended.
+
+In a bucket, the `ingest` table holds one row per document of each job, with its state and its place in the order of writes. It is the queue itself, shared by the collections of the store. Workers claim documents through files under `ingest/` in the store root, so only the writer that holds the store changes tables.
 
 A step of a job takes up to 64 documents. It reads their records, and only the state of the job's others. The results wait under `ingest/` until a commit has them, and are then deleted. A job's records are dropped 30 days after it was sent, once it has ended, when a later job ends. They stay while an earlier job is still open.
 
@@ -251,11 +261,11 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 | Field               | Meaning                                                                           |
 | ------------------- | --------------------------------------------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 3 in a folder and format 2 in a bucket. |
+| `formatVersion`     | The index format. GroveIndex reads format 4 in a folder and format 2 in a bucket. |
 | `groveIndexVersion` | The last writer's GroveIndex version.                                             |
 | `lanceVersion`      | The last writer's `@lancedb/lancedb` version.                                     |
 
-An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, is refused by a version that reads format 3.
+An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, or of format 3, which kept waiting work and removals in tables, is refused by a version that reads format 4.
 
 ## Versions
 

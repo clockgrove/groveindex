@@ -235,6 +235,7 @@ export const ANSWERS = {
     recordedEmbedder: revision.extend({ dimension: count }).nullable(),
     documents: count,
     removal: z.object({ complete: z.boolean(), since: z.string().optional() }).optional(),
+    disk: z.object({ freeBytes: z.number(), low: z.boolean() }).optional(),
     builtFrom,
     fresh: z.boolean(),
     heardOtherwise: z

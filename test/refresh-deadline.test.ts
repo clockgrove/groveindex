@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
-import { acquireWriteLock } from "../src/lock.ts";
+import { lock as lockFolder } from "../src/ledger-lock.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -42,7 +42,7 @@ it("finishes replacing rows and sources when find is aborted during publication"
     code: "deadline_exceeded",
   });
   // The caller stops waiting immediately. Inspect the committed batch after the writer exits.
-  const lock = await acquireWriteLock(dir);
+  const lock = await lockFolder(dir, "step");
   try {
     assert.equal(await store.builtFrom(index.collection), undefined);
     assert.deepEqual(
