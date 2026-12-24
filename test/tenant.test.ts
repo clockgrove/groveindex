@@ -146,7 +146,7 @@ it("isolates MCP conversion ledgers for the same folder across two store roots",
   assert.notEqual(states[0], states[1]);
 });
 
-it("routes a direct library MCP put through the tenant write queue", async (t) => {
+it("routes a direct library MCP put through the tenant's writes", async (t) => {
   const dir = await tempDir("tenant-mcp");
   const owner = await Tenant.open({ store: { dir }, embedder: "scripted" });
   const index = owner.indexes.get("default")!;
@@ -159,9 +159,9 @@ it("routes a direct library MCP put through the tenant write queue", async (t) =
     await owner.close();
     await cleanup(dir);
   });
-  const queued = t.mock.method(tenant, "queued");
+  const write = t.mock.method(tenant, "write");
   await tool(tenant, "put", { documents: [{ id: "note", markdown: "green lantern" }] });
-  assert.equal(queued.mock.callCount(), 1);
+  assert.equal(write.mock.callCount(), 1);
   assert.equal((await index.status()).documents, 1);
 });
 

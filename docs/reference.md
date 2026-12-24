@@ -4449,7 +4449,7 @@ interface TenantOptions
   blobSource?: BlobSourceSettings;
   /** Serves /mcp behind the same authentication and body limit. */
   mcp?: Mcp;
-  /** Build an MCP handler over the server's collection, sharing its write queue. */
+  /** Build an MCP handler over the server's collection, which writes as its HTTP requests do. */
   mcpForIndex?: (index: Index, state: string) => Mcp;
   /**
    * Follows the copy that the store's `copy` names, in the store's folder, and only reads: the

@@ -815,7 +815,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         },
       );
     if (format && writes) {
-      await tenant.queued(format);
+      await tenant.write(raw, format);
     }
     // Validated above; the schemas mirror the contract's request types.
     const index = tenant.served(raw, format);
