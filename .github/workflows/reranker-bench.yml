@@ -42,7 +42,6 @@ jobs:
           - reranker: openrouter/cohere/rerank-5-fast
           - reranker: cloudflare/typesafe/jev-1.14.0
             retention: allow
-          - reranker: cloudflare/baai/bge-reranker-base
     env:
       RERANKER: ${{ matrix.reranker }}
       RETENTION: ${{ matrix.retention }}

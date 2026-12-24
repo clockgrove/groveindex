@@ -2552,10 +2552,6 @@ const HOSTED_RERANKERS: {
         readonly zeroRetention: false;
         readonly contextTokens: 32000;
     };
-    readonly "cloudflare/baai/bge-reranker-base": {
-        readonly kind: "reranking";
-        readonly zeroRetention: true;
-    };
 };
 ```
 

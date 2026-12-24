@@ -39,7 +39,6 @@ export const HOSTED_RERANKERS = {
     zeroRetention: false,
     contextTokens: 32_000,
   },
-  "cloudflare/baai/bge-reranker-base": { kind: "reranking", zeroRetention: true },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
 /** Short names for two of them. */
@@ -273,22 +272,6 @@ const cloudflare: Score = async (call, query, texts) => {
     fetch: call.fetch,
     baseUrl: ROUTES.cloudflare.baseUrl,
   };
-  if (call.kind === "reranking") {
-    // Workers AI takes the model in the path and refuses an empty text.
-    const body = JSON.stringify({
-      query,
-      contexts: texts.map((text) => ({ text: text || " " })),
-      top_k: texts.length,
-    });
-    const result = await runCloudflare(context, account, `run/@cf/${call.model}`, body);
-    const usage = result.usage as { prompt_tokens?: unknown } | undefined;
-    call.report(texts.length, { promptTokens: usage?.prompt_tokens });
-    const ranking = Array.isArray(result.response) ? result.response : [];
-    return inGivenOrder(
-      ranking.map(({ id, score }) => ({ index: id, score })),
-      texts.length,
-    );
-  }
   const scores = await Promise.all(
     withinContext(call.model, contextTokens, query, texts).map(async ({ body, count }) => {
       const result = await runCloudflare(context, account, "run", body);

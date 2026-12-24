@@ -24,17 +24,16 @@ The default local reranker is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes)
 
 A hosted reranker replaces the local one when you name it, as `<route>/<vendor>/<model>`. `jev` is short for `gateway/typesafe-ai/jev-1.16.0`, and `voyage` for `gateway/voyage/rerank-3`.
 
-| Name                                          | Data retention                            | US dollars per million tokens                                                     |
-| --------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
-| `gateway/typesafe-ai/jev-1.16.0`              | Zero by default                           | Reported with each request                                                        |
-| `gateway/voyage/rerank-3`                     | The provider's own terms; must be allowed | Reported with each request                                                        |
-| `openrouter/typesafe/jev-1.16`                | Zero by default                           | [0.042](https://docs.typesafe.ai/models.md); 0.021 through December 31, 2026      |
-| `openrouter/mongodb/rerank-3` (Voyage's)      | The provider's own terms; must be allowed | [0.05](https://openrouter.ai/mongodb/rerank-3)                                    |
-| `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite)                               |
-| `openrouter/cohere/rerank-5-pro`              | Zero by default                           | [0.05](https://openrouter.ai/cohere/rerank-5-pro)                                 |
-| `openrouter/cohere/rerank-5-fast`             | Zero by default                           | [0.02](https://openrouter.ai/cohere/rerank-5-fast)                                |
-| `cloudflare/typesafe/jev-1.14.0`              | The provider's own terms; must be allowed | [0.042](https://developers.cloudflare.com/ai/models/typesafe/jev-1.14.0/)         |
-| `cloudflare/baai/bge-reranker-base`           | Zero by default                           | [0.00311](https://developers.cloudflare.com/workers-ai/models/bge-reranker-base/) |
+| Name                                          | Data retention                            | US dollars per million tokens                                                |
+| --------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------- |
+| `gateway/typesafe-ai/jev-1.16.0`              | Zero by default                           | Reported with each request                                                   |
+| `gateway/voyage/rerank-3`                     | The provider's own terms; must be allowed | Reported with each request                                                   |
+| `openrouter/typesafe/jev-1.16`                | Zero by default                           | [0.042](https://docs.typesafe.ai/models.md); 0.021 through December 31, 2026 |
+| `openrouter/mongodb/rerank-3` (Voyage's)      | The provider's own terms; must be allowed | [0.05](https://openrouter.ai/mongodb/rerank-3)                               |
+| `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite)                          |
+| `openrouter/cohere/rerank-5-pro`              | Zero by default                           | [0.05](https://openrouter.ai/cohere/rerank-5-pro)                            |
+| `openrouter/cohere/rerank-5-fast`             | Zero by default                           | [0.02](https://openrouter.ai/cohere/rerank-5-fast)                           |
+| `cloudflare/typesafe/jev-1.14.0`              | The provider's own terms; must be allowed | [0.042](https://developers.cloudflare.com/ai/models/typesafe/jev-1.14.0/)    |
 
 ```sh
 export AI_GATEWAY_API_KEY=...
@@ -45,30 +44,27 @@ export OPENROUTER_API_KEY=...
 gidx find "when does the lease end" --reranker openrouter/cohere/rerank-5-pro
 
 export CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_GATEWAY_ID=...
-gidx find "when does the lease end" --reranker cloudflare/baai/bge-reranker-base
+gidx find "when does the lease end" --reranker cloudflare/typesafe/jev-1.14.0 --allow-retention
 ```
 
 - **`openrouter`** sends each request to the model's one provider, with no fallback. OpenRouter lists [no zero-retention endpoint](https://openrouter.ai/api/v1/endpoints/zdr) for Voyage's models.
-- **`cloudflare`** goes through your [AI Gateway](hosted.md#cloudflare-workers-ai) and reports no cost.
-  - **BGE** runs on Workers AI and can be asked for zero retention. Cloudflare did not report its tokens.
-  - **Jev** needs [prepaid credits](https://developers.cloudflare.com/ai-gateway/features/unified-billing/). It has been tried only on an account without them, where Cloudflare answers HTTP 402, so no reply from it has been read and it is not scored. No request can ask for zero retention, because Cloudflare's [catalog models do not read that setting](https://developers.cloudflare.com/agents/models/ai-sdk/). It takes 32,000 tokens there, so a search is split over as many requests as its passages need.
+- **`cloudflare`** goes through your [AI Gateway](hosted.md#cloudflare-workers-ai) and reports no cost. Jev there needs [prepaid credits](https://developers.cloudflare.com/ai-gateway/features/unified-billing/). It has been tried only on an account without them, where Cloudflare answers HTTP 402, so no reply from it has been read and it is not scored. No request can ask for zero retention, because Cloudflare's [catalog models do not read that setting](https://developers.cloudflare.com/agents/models/ai-sdk/). It takes 32,000 tokens there, so a search is split over as many requests as its passages need.
 
 On the 200 questions of the [document bench](bench.md#document-bars), a library of 19 documents:
 
-| Reranker                            | MRR    | Right document and place first | First hit's passage answers | First hit's text answers at 8,000 characters | Cost of 1,000 searches |
-| ----------------------------------- | ------ | ------------------------------ | --------------------------- | -------------------------------------------- | ---------------------- |
-| None                                | 0.7037 | 45.5%                          |                             |                                              |                        |
-| Local (`ms-marco-MiniLM-L-6-v2`)    | 0.8046 | 63.0%                          | 48.5%                       | 70.0%                                        |                        |
-| `gateway/typesafe-ai/jev-1.16.0`    | 0.9563 | 88.0%                          | 77.5%                       | 89.5%                                        | $0.23                  |
-| `gateway/voyage/rerank-3`           | 0.9611 | 89.0%                          | 78.5%                       | 91.0%                                        | $0.48                  |
-| `openrouter/typesafe/jev-1.16`      | 0.9473 | 84.5%                          | 76.0%                       | 89.5%                                        | $0.23                  |
-| `openrouter/mongodb/rerank-3-lite`  | 0.9492 | 87.5%                          | 77.0%                       | 89.0%                                        | $0.19                  |
-| `openrouter/cohere/rerank-5-pro`    | 0.9556 | 88.0%                          | 78.0%                       | 90.0%                                        | $0.46                  |
-| `cloudflare/baai/bge-reranker-base` | 0.8155 | 64.5%                          | 51.0%                       | 68.0%                                        | Not reported           |
+| Reranker                           | MRR    | Right document and place first | First hit's passage answers | First hit's text answers at 8,000 characters | Cost of 1,000 searches |
+| ---------------------------------- | ------ | ------------------------------ | --------------------------- | -------------------------------------------- | ---------------------- |
+| None                               | 0.7037 | 45.5%                          |                             |                                              |                        |
+| Local (`ms-marco-MiniLM-L-6-v2`)   | 0.8046 | 63.0%                          | 48.5%                       | 70.0%                                        |                        |
+| `gateway/typesafe-ai/jev-1.16.0`   | 0.9563 | 88.0%                          | 77.5%                       | 89.5%                                        | $0.23                  |
+| `gateway/voyage/rerank-3`          | 0.9611 | 89.0%                          | 78.5%                       | 91.0%                                        | $0.48                  |
+| `openrouter/typesafe/jev-1.16`     | 0.9473 | 84.5%                          | 76.0%                       | 89.5%                                        | $0.23                  |
+| `openrouter/mongodb/rerank-3-lite` | 0.9492 | 87.5%                          | 77.0%                       | 89.0%                                        | $0.19                  |
+| `openrouter/cohere/rerank-5-pro`   | 0.9556 | 88.0%                          | 78.0%                       | 90.0%                                        | $0.46                  |
 
 - These scores were all taken with the text index as it was before it learned to divide [Chinese, Japanese and Thai](concepts.md) into words. With the index as it is now, the local reranker's MRR is 0.7967 and its right document and place first 63.0%; the hosted ones have not been scored on it.
 - Hosted rerankers read up to four passages of each of the first 20 documents, the local one a single passage of each of the first ten.
-- `cloudflare/baai/bge-reranker-base` is close to the local one: ahead in the first three measures, behind in the fourth.
+- Cloudflare's `@cf/baai/bge-reranker-base` was scored and is not offered: with an MRR of 0.8155 and the right document and place first for 64.5%, it is too close to the local reranker to be worth a call over the network.
 - `openrouter/mongodb/rerank-3`, `openrouter/cohere/rerank-5-fast` and `cloudflare/typesafe/jev-1.14.0` have no scores.
 
 Each words search sends the query and up to 80 passages to the route and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages, `openrouter` needs `@openrouter/sdk`, and `cloudflare` needs none.

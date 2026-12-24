@@ -212,35 +212,6 @@ it("splits the passages over requests that each fit Jev's context on Cloudflare"
   assert.deepEqual(usage[0], { ...usage[0], promptTokens: 426 });
 });
 
-it("asks a Workers AI reranking model by its path, with zero retention", async () => {
-  // The documented schemas: https://developers.cloudflare.com/workers-ai/models/bge-reranker-base/.
-  const { sent, fetch } = service(() => ({
-    result: {
-      response: [
-        { id: 1, score: 0.7 },
-        { id: 0, score: 0.002 },
-      ],
-    },
-    success: true,
-    errors: [],
-    messages: [],
-  }));
-  const name = "cloudflare/baai/bge-reranker-base";
-  const score = hostedReranker(name, { env: cloudflare.env, fetch });
-  assert.deepEqual(await score("q", ["a", ""]), [0.002, 0.7]);
-  assert.equal(
-    sent[0]?.url,
-    "https://api.cloudflare.com/client/v4/accounts/acct/ai/run/@cf/baai/bge-reranker-base",
-  );
-  assert.equal(sent[0]?.headers.get("cf-aig-gateway-id"), "gw");
-  assert.equal(sent[0]?.headers.get("cf-aig-collect-log"), "false");
-  assert.deepEqual(sent[0]?.body, {
-    query: "q",
-    contexts: [{ text: "a" }, { text: " " }],
-    top_k: 2,
-  });
-});
-
 it("scores every hosted reranker in the workflow, allowing retention only where it must", () => {
   const url = new URL("../.github/workflows/reranker-bench.yml", import.meta.url);
   const entries = readFileSync(url, "utf8").matchAll(
