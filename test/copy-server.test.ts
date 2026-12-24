@@ -45,8 +45,12 @@ async function place(t: TestContext) {
       server.child.kill("SIGTERM");
       await server.closed;
     };
-    /** Resolves once the copy holds everything the server has saved. */
-    const published = () => until(async () => (await client.status()).copy?.lacking === 0);
+    /** Resolves once the copy holds everything the server has saved, and the server sends nothing more. */
+    const published = () =>
+      until(async () => {
+        const { copy } = await client.status();
+        return copy?.lacking === 0 && !copy.publishing;
+      });
     return { ...server, client, kill, stop, published };
   };
   const adopt = async (dir: string) => {
@@ -234,7 +238,9 @@ test("a server killed between a save and its publish publishes it at its next st
   await again.published();
   assert.equal(swaps().length, landed + 1);
 
-  // An idle server sends nothing: no swap, and no other request.
+  // An idle server sends nothing: no swap, and no other request. It is idle once the deletes
+  // that follow its publish have ended.
+  await again.published();
   const quiet = s3.requests.length;
   await sleep(3_500);
   assert.deepEqual(s3.requests.slice(quiet), []);
@@ -272,7 +278,11 @@ test("a replaced server takes no more saves and says how many the copy lacks", {
     assert.equal(error.code, "store_locked");
     assert.equal(error.details.lacking, 1);
   }
-  assert.deepEqual((await old.client.status()).copy, { writer: false, lacking: 1 });
+  assert.deepEqual((await old.client.status()).copy, {
+    writer: false,
+    lacking: 1,
+    publishing: false,
+  });
   assert.deepEqual(await ids(old.client), ["a", "b", "late"]);
   await old.stop();
 

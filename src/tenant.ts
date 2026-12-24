@@ -300,9 +300,14 @@ export class Tenant {
       const copy = o.follow && "dir" in o.store! ? serverStore(o.store.copy!) : undefined;
       if (copy?.savedInCopy)
         tenant.promote = async () => {
-          await tenant.follower!.takeOver();
-          for (const index of tenant.indexes.values())
-            await (index as LocalIndex).becomeWriter(copy);
+          const indexes = [...tenant.indexes.values()] as LocalIndex[];
+          for (const index of indexes) index.takingOver = true;
+          try {
+            await tenant.follower!.takeOver();
+            for (const index of indexes) await index.becomeWriter(copy);
+          } finally {
+            for (const index of indexes) index.takingOver = false;
+          }
           tenant.follower = undefined;
           // The jobs that wait and the upkeep are this server's from here on.
           await work();

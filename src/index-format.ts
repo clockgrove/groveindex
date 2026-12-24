@@ -120,3 +120,6 @@ export async function checkFormat(
     if (!handles) table?.close();
   }
 }
+
+/** In an index folder from the start of an adopt of a bucket's copy until the adopt is complete. */
+export const ADOPTING = "adopting";

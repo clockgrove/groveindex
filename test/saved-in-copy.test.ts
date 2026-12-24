@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Current } from "../src/bucket-copy.ts";
@@ -22,8 +23,8 @@ async function place(t: TestContext) {
     AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
   };
   const copy = ["--copy", `s3://${s3.bucket}/copy`, "--copy-endpoint", s3.endpoint];
-  const serve = async (flags: string[] = []) => {
-    const dir = await tempDir("saved-in-copy");
+  const serve = async (flags: string[] = [], on?: string) => {
+    const dir = on ?? (await tempDir("saved-in-copy"));
     t.after(() => cleanup(dir));
     const server = await serveProcess(
       t,
@@ -101,10 +102,13 @@ test("a save changes `current` once, and is answered and shown by a search only 
   assert.deepEqual(await ids(server.client), ["a"]);
   assert.equal(await server.client.get({ id: "b" }), null);
   assert.equal((await server.client.find({ words: "lantern" })).hits.length, 1);
-  assert.equal((await server.client.status()).documents, 1);
+  const sending = await server.client.status();
+  assert.equal(sending.documents, 1);
+  assert.equal(sending.copy?.publishing, true);
   assert.equal(answered, false);
   swap.release();
   await saving;
+  assert.equal((await server.client.status()).copy?.publishing, false);
   assert.deepEqual(await ids(server.client), ["a", "b"]);
   assert.equal(swaps(), before + 1);
 
@@ -249,7 +253,13 @@ test("a follower takes the copy over when told: no search fails, and no answered
 
   await sleep(500);
   next.child.kill("SIGUSR2");
-  await until(writes);
+  // Its status says that it sends while it takes the copy over.
+  const sending: unknown[] = [];
+  await until(async () => {
+    sending.push((await next.client.status()).copy?.publishing);
+    return writes();
+  });
+  assert.ok(sending.includes(true));
   assert.equal((await saves).code, "store_locked");
   await next.client.put(note("new"));
   searching = false;
@@ -263,6 +273,33 @@ test("a follower takes the copy over when told: no search fails, and no answered
   await next.lose();
   const third = await serve();
   assert.deepEqual(await ids(third.client), [...answered, "new"].sort());
+  await third.stop();
+});
+
+test("a server starts again on its folder, also one that a killed start left half restored", {
+  timeout,
+}, async (t) => {
+  const { serve } = await place(t);
+  const first = await serve();
+  await first.client.put(["a", "b"].map(note));
+  first.child.kill("SIGKILL");
+  await first.closed;
+
+  const again = await serve([], first.dir);
+  assert.deepEqual(await ids(again.client), ["a", "b"]);
+  await again.client.put(note("c"));
+  again.child.kill("SIGKILL");
+  await again.closed;
+
+  // What a start that is killed while it restores leaves: no ledger yet, and not every file.
+  for (const name of await readdir(first.dir))
+    if (name.startsWith("ledger.db")) await rm(join(first.dir, name));
+  const tables = (await readdir(first.dir)).filter((name) => name.endsWith(".lance"));
+  await rm(join(first.dir, tables[0]!, "data"), { recursive: true });
+  const third = await serve([], first.dir);
+  assert.deepEqual(await ids(third.client), ["a", "b", "c"]);
+  await third.client.put(note("d"));
+  assert.deepEqual(await ids(third.client), ["a", "b", "c", "d"]);
   await third.stop();
 });
 

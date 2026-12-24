@@ -13,8 +13,8 @@ import {
 } from "@aws-sdk/client-s3";
 import { adopt, type Current, restore } from "../src/bucket-copy.ts";
 import { normalize } from "../src/embedder.ts";
-import { ADOPTING, adoptCopy, copyBucket } from "../src/folder-copy.ts";
-import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
+import { adoptCopy, copyBucket } from "../src/folder-copy.ts";
+import { ADOPTING, FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
 import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
@@ -80,6 +80,17 @@ async function place(t: TestContext) {
     const { store } = index as unknown as { store: LanceStore };
     return { index, store, published: () => store.copy!.reach(true) };
   };
+  /** The folder `at` opened to read only, with no copy. */
+  const reader = async (at: string) =>
+    (await openIndex({
+      backend: "local",
+      dir: at,
+      store: { dir: at },
+      collection: "notes",
+      embedder,
+      fields: { owner: "string" },
+      readOnly: true,
+    })) as LocalIndex;
   /** Every object of the copy: its name and its bytes. */
   const objects = async () => {
     const page = await bucket.client.send(
@@ -104,7 +115,7 @@ async function place(t: TestContext) {
     await restore(bucket, to, { format });
     return to;
   };
-  return { s3, bucket, copy, dir, open, objects, current, restored };
+  return { s3, bucket, copy, dir, open, reader, objects, current, restored };
 }
 
 /** The forms bytes can take in a file: as they are, and in base64 at each of its three offsets. */
@@ -336,7 +347,7 @@ test("the copy deletes no object that is not its own, and starts in no place tha
 test("an adopt that ended early starts again, and finishes a removal the lost folder had not erased", {
   timeout,
 }, async (t) => {
-  const { bucket, copy, open, objects } = await place(t);
+  const { bucket, copy, open, reader, objects } = await place(t);
   const lost = await open();
   await lost.index.put([...ordinary.slice(0, 3), { id: "gone", markdown: `${WORD} gone` }]);
   // The removal is in the copy, and the files that held the document are too: the disk is lost
@@ -353,7 +364,9 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, ADOPTING), "");
   assert.ok(await adopt(bucket, dir, { format }));
+  // No program opens the folder, with the copy or without.
   await assert.rejects(open(dir), /was not taken over completely/);
+  await assert.rejects(reader(dir), { code: "store_settings_invalid", hint: /gidx adopt/ });
   await adoptCopy(dir, copy);
   assert.equal(existsSync(join(dir, ADOPTING)), false);
 
