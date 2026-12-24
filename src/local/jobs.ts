@@ -1,4 +1,5 @@
 /** The index's jobs and saves, opened once. */
+import { checkDeadline } from "../deadline.ts";
 import type { IngestJobAction, IngestJobStatus, IngestRequest } from "../contract/jobs.ts";
 import { LanceStore } from "../lance-store.ts";
 import type { FolderSaves, StepOptions } from "../step.ts";
@@ -31,7 +32,9 @@ export async function controlJob(
   return (await queue(index)).control(id, action);
 }
 
-export function queue(index: IndexState, options: StepOptions = {}): Promise<FolderSaves> {
+export async function queue(index: IndexState, options: StepOptions = {}): Promise<FolderSaves> {
+  // A call that a close ends opens nothing.
+  checkDeadline();
   index.opened ??= openJobs(index, options);
   index.opened.catch(() => {
     index.opened = undefined;
