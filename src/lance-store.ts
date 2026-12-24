@@ -43,7 +43,7 @@ import {
   type RemovalStatus,
   removalStatus,
 } from "./removal.ts";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -765,6 +765,13 @@ export class LanceStore implements Store {
    */
   async room(bytes: number): Promise<void> {
     await mkdir(this.dir, { recursive: true });
+    // Media that was sent and that no job came to name makes way first.
+    const { withRoom } = await import("./parts.ts");
+    await withRoom(this.dir, () => this.roomNow(bytes));
+  }
+
+  /** As `room`, of the disk as it is. */
+  async roomNow(bytes: number): Promise<void> {
     const needed = bytes + LEDGER_ROOM + (await this.measured()).indexes;
     const free = await this.free();
     if (free < needed) throw fullDisk(this.dir, free, needed);
@@ -2008,6 +2015,9 @@ export class LanceStore implements Store {
    */
   private async tend(now = false): Promise<void> {
     if (!(await this.ledger())) return;
+    // Media that was sent and that no job came to name, here and in the folder's copy.
+    await (await import("./parts.ts")).sweepParts(this.dir);
+    this.copy?.forgetAhead();
     const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
     const erasing = await this.eraseDue();
     if (!behind && !erasing) return;
@@ -2431,7 +2441,10 @@ export class LanceStore implements Store {
       });
       if (!bytes) continue;
       const file = JSON.parse(bytes.toString()) as {
-        documents: Record<string, { fields?: Record<string, FieldValue> }>;
+        documents: Record<
+          string,
+          { fields?: Record<string, FieldValue>; content?: { views?: { part?: string }[] } }
+        >;
         sourcePaths?: Record<string, string>;
       };
       for (const part of [file.documents, file.sourcePaths ?? {}])
@@ -2443,8 +2456,16 @@ export class LanceStore implements Store {
       const now = Buffer.from(JSON.stringify(file));
       if (now.equals(bytes)) continue;
       const next = await this.queueFile(now);
-      const old = ledger.refile(name, next) ? name : next;
-      await rm(join(this.dir, old), { force: true });
+      // The media of the documents that still wait stays with them, and the rest goes.
+      const parts = Object.values(file.documents).flatMap((doc) =>
+        (doc.content?.views ?? []).flatMap((v) => (v.part ? [`${QUEUE_FOLDER}/${v.part}`] : [])),
+      );
+      const { named, gone } = ledger.refile(name, next, parts);
+      await rm(join(this.dir, named ? name : next), { force: true });
+      for (const part of gone)
+        ledger.write(() => {
+          if (!ledger.named(part)) rmSync(join(this.dir, part), { force: true });
+        });
     }
   }
 
@@ -2575,9 +2596,9 @@ export class LanceStore implements Store {
     const names = [this.layout.rowsName, ...(o.keepVectors ? [] : ["vectors"])];
     if (await this.table(this.layout.rowsName, "read"))
       await this.forgetUnused(undefined, o.keepVectors ? o.tree : undefined);
-    if (!o.keepVectors) (await this.ledger())?.clearVendorJobs();
     // What the dropped rows leave behind is recorded before they go, and nothing waits for them.
     await this.commit();
+    if (!o.keepVectors) (await this.ledger())?.clearVendorJobs();
     // The record of the embedders is the folder's, wherever it was written.
     for (const name of await this.documentTables())
       if (name !== this.layout.rowsName)
@@ -2683,8 +2704,8 @@ export class LanceStore implements Store {
   async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
     const scope = `tree = ${sqlString(tree)}`;
     return this.batch(async () => {
-      if (o.keepVectors && (await this.table(this.layout.rowsName, "read")))
-        await this.forgetUnused(tree, tree);
+      if (await this.table(this.layout.rowsName, "read"))
+        await this.forgetUnused(tree, o.keepVectors ? tree : undefined);
       const { rowsName } = this.layout;
       // A collection can hold more documents than one commit should name, so each page is one.
       const paged = {
@@ -2707,7 +2728,8 @@ export class LanceStore implements Store {
           }
           return keep;
         },
-        () => this.clearBuild(tree, o),
+        // What the cached vectors leave in their files is recorded before they go.
+        () => this.commit().then(() => this.clearBuild(tree, o)),
       );
     });
   }
@@ -2717,6 +2739,8 @@ export class LanceStore implements Store {
       await this.forgetUnused(tree, o.keepVectors ? tree : undefined);
       // This takes the collection's parts, documents and build record.
       await this.change((changes) => changes.remove({ tree }));
+      // What the cached vectors leave in their files is recorded before they go.
+      await this.commit();
       await this.clearBuild(tree, o);
     });
   }
