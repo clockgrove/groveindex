@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { COPIED, Ledger, type Work } from "../src/ledger.ts";
 import { lock, tryLock } from "../src/ledger-lock.ts";
 
@@ -30,7 +31,7 @@ test("work for one id is taken in order, and a removal cancels its waiting saves
   const ledger = open();
   const queue = (job: string, documents: Work[]) =>
     ledger.queue({ job, collection: "c", documents, file: job });
-  assert.deepEqual(queue("one", [put("a"), put("b")]), { seqs: [1, 2], files: [] });
+  assert.deepEqual(queue("one", [put("a"), put("b")]), { seqs: [1, 2], files: [], known: false });
   assert.deepEqual(queue("two", [{ id: "a", kind: "patch" }])?.seqs, [3]);
   // The patch waits for the save before it; the other id does not.
   assert.deepEqual(seqs(ledger), [1, 2]);
@@ -38,27 +39,47 @@ test("work for one id is taken in order, and a removal cancels its waiting saves
   assert.deepEqual(seqs(ledger), [2, 3]);
 
   // A removal replaces the waiting patch of its id, and the patch's queue file is free.
-  assert.deepEqual(queue("three", [{ id: "a", kind: "remove" }]), { seqs: [4], files: ["two"] });
+  assert.partialDeepStrictEqual(queue("three", [{ id: "a", kind: "remove" }]), {
+    seqs: [4],
+    files: ["two"],
+  });
   assert.deepEqual(seqs(ledger), [2, 4]);
+  assert.deepEqual(
+    [...ledger.states([1, 3, 4, 9])],
+    [
+      [1, "done"],
+      [3, "replaced"],
+      [4, "waiting"],
+    ],
+  );
   assert.equal(ledger.job("two")?.replaced, 1);
   // Work replaced during its step stays replaced.
   assert.deepEqual(ledger.done([3]).seqs, []);
   assert.deepEqual(ledger.waiting("c").find(({ seq }) => seq === 2)?.fields, { title: "b" });
 
-  // Sent again, a request changes nothing.
-  assert.equal(queue("three", [{ id: "a", kind: "remove" }]), undefined);
+  // Sent again, a request changes nothing and answers its numbers.
+  assert.deepEqual(queue("three", [put("z")]), { seqs: [4], files: [], known: true });
   assert.equal(ledger.last(), 4);
+  assert.throws(() => ledger.queue({ job: "three", collection: "other", documents: [put("z")] }), {
+    code: "conflict",
+  });
 
   // Without its row, as in a copy that lacks it, the counter goes on from the highest number in use.
   const db = new DatabaseSync(join(dir, "ledger.db"));
   t.after(() => db.close());
   db.exec("DELETE FROM counter");
-  assert.deepEqual(queue("four", [put("a")])?.seqs, [5]);
-  // And it goes on after the rows are gone.
-  ledger.done([2, 4, 5]);
+  // A save does not replace a waiting removal of its id: it follows it.
+  assert.deepEqual(queue("four", [put("a")]).seqs, [5]);
+  assert.deepEqual(seqs(ledger), [2, 4]);
+  // And it goes on after the rows are gone, and from the highest number the index holds.
+  ledger.done([2, 4]);
+  ledger.done([5]);
   ledger.forget(Date.now() + 1);
   assert.equal(ledger.job("one"), undefined);
-  assert.deepEqual(queue("five", [put("a")])?.seqs, [6]);
+  assert.deepEqual(queue("five", [put("a")]).seqs, [6]);
+  ledger.atLeast(40);
+  ledger.atLeast(9);
+  assert.deepEqual(queue("six", [put("a")]).seqs, [41]);
 });
 
 test("a job is counted, paused and cancelled", (t) => {
@@ -138,7 +159,12 @@ test("a copy is a base and the outbox's changes, of keyed tables only", (t) => {
     if (n > through) assert.ok(base.applyChangeset(changes));
   assert.equal(dump(base), dump(source));
 
-  ledger.published(3);
+  // A removal done here waits for the publish that carries it.
+  other.queue({ job: "three", collection: "c", documents: [{ id: "b", kind: "remove" }] });
+  other.done([4]);
+  assert.deepEqual(ledger.unpublishedRemovals(), [{ seq: 4, n: 5 }]);
+  ledger.published(5);
+  assert.deepEqual(ledger.unpublishedRemovals(), []);
   assert.equal(other.outbox().length, 0);
   ledger.mark("landed", "m1");
   ledger.mark("sending", undefined);
@@ -154,11 +180,21 @@ test("a removed id leaves the ledger's files", (t) => {
   const db = new DatabaseSync(join(dir, "ledger.db"));
   t.after(() => db.close());
   const id = "canary-7f3a9c51e2";
-  ledger.queue({ job: "one", collection: "c", documents: [{ ...put(id), fields: { owner: id } }] });
+  ledger.queue({
+    job: "one",
+    collection: "c",
+    documents: [{ ...put(id), fields: { owner: id } }],
+    details: { needed: [id], sizes: { [id]: 1 } },
+  });
   ledger.queue({ job: "two", collection: "c", documents: [{ id, kind: "remove" }] });
   ledger.done([2]);
   ledger.erase("c", [id]);
-  ledger.checkpoint();
+  assert.deepEqual(ledger.job("one")?.details, { needed: [""], sizes: {} });
+  // A program in the middle of a read holds the checkpoint up, and it says so at once.
+  db.exec("BEGIN; SELECT count(*) FROM documents");
+  assert.equal(ledger.checkpoint(), false);
+  db.exec("COMMIT");
+  assert.equal(ledger.checkpoint(), true);
   for (const file of ["ledger.db", "ledger.db-wal"])
     assert.ok(!readFileSync(join(dir, file)).includes(id), file);
   // @ts-expect-error A transaction's work may not be asynchronous.
@@ -179,7 +215,7 @@ test("a lock is waited for on a timer, kept by a paused holder and freed by a ki
   tryLock(dir, "upkeep")!.release();
 
   const ledger = open();
-  const own = ledger.queue({ job: "one", collection: "c", documents: [put("a")] })!.seqs;
+  const own = ledger.queue({ job: "one", collection: "c", documents: [put("a")] }).seqs;
   let ticks = 0;
   const ticker = setInterval(() => ticks++, 5);
   await assert.rejects(lock(dir, "step", { timeoutMs: 300 }), { code: "store_locked" });
@@ -196,7 +232,30 @@ test("a lock is waited for on a timer, kept by a paused holder and freed by a ki
   const waiting = lock(dir, "step");
   holder.kill("SIGKILL");
   const [, start] = [await once(holder, "exit"), performance.now()];
-  (await waiting).release();
+  const held = await waiting;
   assert.ok(performance.now() - start < 1000);
+  held.release();
+  held.release();
   tryLock(dir, "step")!.release();
+});
+
+test("a waiting program is next, and a wait can be called off", async (t) => {
+  const { dir } = folder(t);
+  const first = tryLock(dir, "step")!;
+  const stop = new AbortController();
+  const stopped = assert.rejects(lock(dir, "step", { signal: stop.signal }), {
+    name: "AbortError",
+  });
+  stop.abort();
+  await stopped;
+
+  const waiter = lock(dir, "step").then((held) => ({ held, who: "waiter" }));
+  await sleep(50);
+  first.release();
+  // The program that just held the lock asks again at once, and still comes second.
+  const again = lock(dir, "step").then((held) => ({ held, who: "again" }));
+  const next = await Promise.race([waiter, again]);
+  assert.equal(next.who, "waiter");
+  next.held.release();
+  (await again).held.release();
 });
