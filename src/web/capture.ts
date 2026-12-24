@@ -21,10 +21,10 @@ export interface CapturedPage {
   /** The rendered DOM as HTML. */
   html: string;
   title: string;
-  /** PNG of the first viewport. */
-  viewport: Uint8Array;
-  /** PNG of the whole page. */
-  fullPage: Uint8Array;
+  /** PNG of the first viewport; cut from the top of `fullPage` when absent. */
+  viewport?: Uint8Array;
+  /** PNG of the whole page. With no picture at all, the page is indexed by its text. */
+  fullPage?: Uint8Array;
 }
 
 export const serverCapture = Symbol("serverCapture");
