@@ -75,6 +75,12 @@ export interface Current {
     /** The last change of the writing folder's outbox the record holds. Absent after a takeover. */
     through?: number;
   };
+  /**
+   * Whether the tables may hold a removal that the ledger here does not record: a publish cuts the
+   * ledger first and reads the tables after. A folder that takes such a copy over erases
+   * everything that no document uses. A record without the field counts as one that says so.
+   */
+  ahead?: boolean;
 }
 
 /** A record of `current` and the tag it was read or written under. */
@@ -580,6 +586,8 @@ export interface BucketCopyOptions {
   retryMs?: number;
   /** Told why, each time a publish or a delete failed and is tried again. */
   onFailure?: (error: unknown) => void;
+  /** For tests: awaited by a publish once its ledger is cut, before it reads the tables. */
+  afterCut?: () => Promise<void>;
 }
 
 /** Which file the folder's ledger is. Another one in its place is another folder. */
@@ -894,7 +902,11 @@ export class BucketCopy {
     // A queue file is deleted only after the transaction that stops naming it, so inside one
     // transaction every file the ledger names is there to link.
     const old = last?.record.ledger;
+    // How often an erasure was written when the ledger of this publish is cut, or a moment before
+    // its base is.
+    let erasures = 0;
     const changes = ledger.write(() => {
+      erasures = ledger.erasureWrites();
       const { bytes } = ledger.unpublished();
       if (
         old?.through === undefined ||
@@ -951,6 +963,7 @@ export class BucketCopy {
         break;
       }
     }
+    await this.options.afterCut?.();
     names.add(copy.base);
     for (let n = 1; n <= copy.changes; n++) names.add(`${copy.base}.${n}`);
     for (const file of files) names.add(file);
@@ -994,6 +1007,9 @@ export class BucketCopy {
         }
       }
     }
+    // A removal is recorded before its rows go. One that was recorded since the ledger was cut
+    // may be in the tables just read.
+    const ahead = ledger.erasureWrites() !== erasures;
     // A folder that is missing for a moment, as when its disk is not mounted, has no tables and
     // no ledger file.
     this.atHome();
@@ -1044,7 +1060,7 @@ export class BucketCopy {
       for (const key of own) this.sent.delete(key);
       throw error;
     }
-    const record: Current = { ...last?.record, format, mark, tables, ledger: copy };
+    const record: Current = { ...last?.record, format, mark, tables, ledger: copy, ahead };
     this.atHome();
     const { landed, now } = await swap(bucket, JSON.stringify(record), last?.etag, {
       closed,
@@ -1330,7 +1346,10 @@ async function place(
   }
 }
 
-/** The table folders a record does not name, and the files of the others that it does not name. */
+/**
+ * The table folders a record does not name, the files of the others that it does not name, and
+ * the queue files its ledger does not name.
+ */
 async function unnamed(
   dir: string,
   record: Current,
@@ -1352,6 +1371,10 @@ async function unnamed(
       if (entry.isFile() && !wanted.has(path) && !manifests.has(path)) found.files.push(path);
     }
   }
+  // No program has the folder open, so a queue file that the ledger does not name is nobody's:
+  // one that was written again and not yet deleted, or one of a save the copy never had.
+  for (const name of await readdir(join(dir, "queue")).catch(() => []))
+    if (!wanted.has(`queue/${name}`)) found.files.push(`queue/${name}`);
   return found;
 }
 
@@ -1385,6 +1408,8 @@ async function fill(
     throw unfit("its change files are not the ones that were published, in their order");
   const db = new DatabaseSync(part);
   try {
+    // As the ledger itself: a row that a change file deletes or changes leaves no bytes behind.
+    db.exec("PRAGMA secure_delete = 1");
     const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table'").all();
     const held = Object.fromEntries(tables.map(({ name, sql }) => [name, sql]));
     const copied = Object.entries(COPIED).map(([name, columns]) => [
