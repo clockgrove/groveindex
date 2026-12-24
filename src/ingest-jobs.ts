@@ -3,7 +3,7 @@
  * index: how a document is submitted, embedded away from the writer, and folded into the tables.
  */
 import type { BlobSource } from "./blob-source.ts";
-import { settled } from "./portable.ts";
+import { settled, withoutReads } from "./portable.ts";
 import type { PutDocument, PutOptions } from "./contract/documents.ts";
 import type { IngestJobStatus, IngestRequest, SourceReference } from "./contract/jobs.ts";
 import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sync.ts";
@@ -404,8 +404,9 @@ export class IngestJobs {
   }
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
-  async sync(request: SyncRequest): Promise<SyncResult> {
+  async sync(given: SyncRequest): Promise<SyncResult> {
     const { host } = this;
+    const request = await withoutReads(given);
     host.checkSync(request);
     const origin = host.originOf(request);
     const { changes, needed, gone } = await this.exclusive(async () => {

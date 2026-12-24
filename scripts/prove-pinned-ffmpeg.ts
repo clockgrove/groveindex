@@ -27,8 +27,8 @@ try {
   assert.equal(docs.length, 2);
   for (const doc of docs) {
     const { views } = await source.load(doc);
-    const frames = views.filter((v) => v.image !== undefined).length;
-    const sounds = views.filter((v) => v.audio !== undefined).length;
+    const frames = views.filter((v) => v.kind === "image").length;
+    const sounds = views.filter((v) => v.kind === "audio").length;
     console.log(`${doc.id}: ${frames} frames, ${sounds} windows of sound`);
     assert.ok(doc.id === "clip.mp4" ? frames > 0 : sounds > 0);
   }

@@ -30,7 +30,7 @@ import { resolveIngestSource } from "./ingest-source.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
-import { settled } from "./portable.ts";
+import { settled, withoutReads } from "./portable.ts";
 import { canonicalizePut, readPut } from "./push.ts";
 import type { Removal } from "./removal.ts";
 import {
@@ -375,9 +375,10 @@ export class FolderSaves {
   }
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
-  async sync(request: SyncRequest): Promise<SyncResult> {
+  async sync(given: SyncRequest): Promise<SyncResult> {
     const { host } = this;
     this.admit();
+    const request = await withoutReads(given);
     host.checkSync(request);
     const origin = host.originOf(request);
     const { changes, needed, gone } = await host.writing(async () => {

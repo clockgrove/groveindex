@@ -1,7 +1,7 @@
 /** Helpers the client shares with the rest of the package. Loads no `node:` module. */
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
-import type { SyncDocument } from "./contract/sync.ts";
+import type { SyncDocument, SyncRequest, SyncView } from "./contract/sync.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { SourceDocument, ViewKind } from "./source.ts";
@@ -138,4 +138,19 @@ export function waitForJob(
 ): Promise<IngestJobStatus> {
   if (!index.job) throw new GroveIndexError("invalid_input", "This index has no ingest jobs.");
   return settled(() => index.job!(job), options);
+}
+
+/** The request as JSON can hold it: what its views would `read`, in base64. */
+export async function withoutReads(request: SyncRequest): Promise<SyncRequest> {
+  const documents: SyncDocument[] = [];
+  for (const doc of request.documents) {
+    const views: SyncView[] = [];
+    for (const { read, size: _size, ...view } of doc.content?.views ?? []) {
+      const kind = modalityOf(view.kind);
+      if (read && kind !== "text") view[kind] = toBase64(await read());
+      views.push(view);
+    }
+    documents.push(doc.content ? { ...doc, content: { ...doc.content, views } } : doc);
+  }
+  return { ...request, documents };
 }
