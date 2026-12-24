@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { CANARY_TEXT } from "../src/canary.ts";
 import { blobSourceOptions, main } from "../src/cli.ts";
-import { syncSource } from "../src/contract.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import type { RouteFactory } from "../src/hosted/route.ts";
 import { LocalIndex } from "../src/local.ts";

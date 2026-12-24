@@ -5,41 +5,45 @@
 import type { ReadOptions } from "./deadline.ts";
 import type { FieldValue, FilterTerm } from "./store.ts";
 import type { CollectionInfo } from "./collections.ts";
+import type { IndexDescription } from "./contract/description.ts";
 import type {
   DocumentSelector,
-  PatchResult,
   GetRequest,
   ListRequest,
   ListResult,
-  StoredDocument,
-  Example,
-  FindQuery,
-  FindResult,
-  HeldViewsRequest,
-  HeldViewsResult,
-  Index,
-  IndexDescription,
-  IndexStatus,
-  IngestJobAction,
-  IngestJobStatus,
-  IngestRequest,
-  PendingResult,
+  PatchResult,
   PutDocument,
   PutOptions,
   PutResult,
-  Queued,
-  StatusOptions,
+  StoredDocument,
+} from "./contract/documents.ts";
+import type {
+  Example,
+  FindQuery,
+  FindResult,
   OutliersRequest,
   OutliersResult,
-  RemoveResult,
-  RemoveSelector,
+} from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type {
+  IngestJobAction,
+  IngestJobStatus,
+  IngestRequest,
+  Queued,
+  SourceReference,
+} from "./contract/jobs.ts";
+import type { RemoveResult, RemoveSelector } from "./contract/removal.ts";
+import type { IndexStatus, StatusOptions } from "./contract/status.ts";
+import type {
+  HeldViewsRequest,
+  HeldViewsResult,
+  PendingResult,
   SyncContent,
   SyncDocument,
   SyncRequest,
-  SyncView,
   SyncResult,
-  SourceReference,
-} from "./contract.ts";
+  SyncView,
+} from "./contract/sync.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -53,14 +57,27 @@ import {
 import { COLLECTIONS_PATH, FIND_PATH, jobPath, type Operation, operationPath } from "./routes.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 
-export type * from "./contract.ts";
 export type { CollectionInfo } from "./collections.ts";
+export type * from "./contract/baseline.ts";
+export type * from "./contract/conversion.ts";
+export type * from "./contract/description.ts";
+export type * from "./contract/documents.ts";
+export type * from "./contract/find.ts";
+export type * from "./contract/index-interface.ts";
+export type * from "./contract/jobs.ts";
+export type * from "./contract/removal.ts";
+export type * from "./contract/status.ts";
+export type * from "./contract/sync.ts";
 export type { ReadOptions } from "./deadline.ts";
 export type { Embedder, EmbedderInput } from "./embedder.ts";
 export { GroveIndexError, type GroveIndexErrorCode } from "./errors.ts";
-export { toBase64, waitForJob } from "./portable.ts";
-export { mintToken, type TokenOptions } from "./token.ts";
-export type { FieldValue, FilterOp, FilterTerm, Scalar } from "./store.ts";
+export type * from "./find-across.ts";
+export type { SignalName } from "./find.ts";
+export { type fromBase64, toBase64, waitForJob } from "./portable.ts";
+export type { RemovalStatus } from "./removal.ts";
+export type { FieldValue, FilterOp, FilterTerm, Provenance, Scalar } from "./store.ts";
+export type * from "./sync-source.ts";
+export { type TokenOptions, mintToken } from "./token.ts";
 
 function selection(selector: RemoveSelector) {
   return typeof selector === "string" || Array.isArray(selector)

@@ -4,8 +4,8 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { markdownToText } from "@clockgrove/groveconvert";
-import { syncSource } from "../../src/contract.ts";
-import type { IndexHit } from "../../src/contract.ts";
+import type { IndexHit } from "../../src/contract/find.ts";
+import { syncSource } from "../../src/sync-source.ts";
 import { folderSource } from "../../src/folder.ts";
 import { HOSTED_RERANKERS, hostedReranker } from "../../src/hosted/reranker.ts";
 import {

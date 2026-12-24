@@ -10,7 +10,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { type Embedder, normalize } from "../../src/embedder.ts";
-import type { FindQuery } from "../../src/contract.ts";
+import type { FindQuery } from "../../src/contract/find.ts";
 import type { LoadedView, Source } from "../../src/source.ts";
 
 const SENTENCES = 6;

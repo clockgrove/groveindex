@@ -29,7 +29,7 @@ import {
   mediaRevision,
   videoFrames,
 } from "@clockgrove/groveconvert/media";
-import type { DecoderStatus } from "./contract.ts";
+import type { DecoderStatus } from "./contract/status.ts";
 import { readOptions } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { defaultModelsDir } from "./paths.ts";

@@ -1,15 +1,9 @@
 import { type ClientDocument, GroveIndexClient, type GroveIndexClientOptions } from "./client.ts";
 import type { BlobSource } from "./blob-source.ts";
-import type {
-  Index,
-  IngestJobAction,
-  IngestJobStatus,
-  IngestRequest,
-  PutDocument,
-  PutOptions,
-  SyncRequest,
-  SyncResult,
-} from "./contract.ts";
+import type { PutDocument, PutOptions } from "./contract/documents.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobAction, IngestJobStatus, IngestRequest } from "./contract/jobs.ts";
+import type { SyncRequest, SyncResult } from "./contract/sync.ts";
 import { GroveIndexError } from "./errors.ts";
 import { LocalIndex as OpenedIndex, type LocalIndexOptions } from "./local.ts";
 import { readPutFile } from "./push.ts";

@@ -1,44 +1,61 @@
 export {
-  createKey,
-  createMetricsKey,
-  createSigningKeyPair,
-  type KeyEntry,
-  type MetricsKeyEntry,
-  type SigningKeyEntry,
-} from "./keys.ts";
-export * from "./contract.ts";
+  type BlobLimits,
+  type BlobRead,
+  type BlobSource,
+  type BlobSourceSettings,
+  blobKey,
+  openBlobSource,
+} from "./blob-source.ts";
+export { loadClap } from "./clap.ts";
+export { type ClientDocument, GroveIndexClient, type GroveIndexClientOptions } from "./client.ts";
+export { type CollectionInfo, listCollections } from "./collections.ts";
+export type * from "./contract/baseline.ts";
+export type * from "./contract/conversion.ts";
+export type * from "./contract/description.ts";
+export type * from "./contract/documents.ts";
+export type * from "./contract/find.ts";
+export type * from "./contract/index-interface.ts";
+export type * from "./contract/jobs.ts";
+export type * from "./contract/removal.ts";
+export type * from "./contract/status.ts";
+export type * from "./contract/sync.ts";
+export type { ConversionOptions } from "./conversion.ts";
 export type { ReadOptions } from "./deadline.ts";
-export { withDevice, type Device, type Provider, type Providers } from "./device.ts";
-export type { LocalIndexOptions } from "./local.ts";
-export { openIndex } from "./open-index.ts";
-export type { IngestJobs, LocalIndex, OpenIndexOptions } from "./open-index.ts";
-export { GroveIndexClient } from "./client.ts";
-export type { ClientDocument, GroveIndexClientOptions } from "./client.ts";
-export { mintToken, type TokenOptions } from "./token.ts";
-export type { QueryCaps } from "./query-caps.ts";
-export { startServer } from "./server.ts";
-export type { GroveIndexServer, ServerOptions } from "./server.ts";
-
-export { FOLDER_FIELDS, folderSource } from "./folder.ts";
+export { type Device, type Provider, type Providers, withDevice } from "./device.ts";
+export { type Download, type PinnedDownload, pinnedDownload } from "./download.ts";
+export {
+  type Embedder,
+  type EmbedderInput,
+  type JobEmbedding,
+  type JobSegment,
+  type JobStatus,
+  type LocalEndpoint,
+  cosine,
+  normalize,
+} from "./embedder.ts";
+export { GroveIndexError, type GroveIndexErrorCode } from "./errors.ts";
 export { FEED_FIELDS, type FeedSourceOptions, feedSource } from "./feed.ts";
-export { FORMAT_FIELDS, PUT_FORMATS, fetchPublicImage, fromFormat } from "./formats.ts";
-export type { PutFormat } from "./formats.ts";
-export { sha256Hex } from "./source.ts";
-export { DEFAULT_BODY_LIMIT, readPutFile } from "./push.ts";
-export type {
-  Anchor,
-  LoadedDocument,
-  ReadProblem,
-  UnreadDocument,
-  LoadedView,
-  MediaKind,
-  Source,
-  SourceDocument,
-  ViewKind,
-} from "./source.ts";
-
-export type { Measure, PassageModel } from "./passages.ts";
-export type { Reranker } from "./rerank.ts";
+export { findAcross, fuseHits } from "./find-across.ts";
+export type { SignalName } from "./find.ts";
+export { FOLDER_FIELDS, folderSource } from "./folder.ts";
+export {
+  FORMAT_FIELDS,
+  type FetchPublicImageOptions,
+  type FromFormatOptions,
+  PUT_FORMATS,
+  type PutFormat,
+  fetchPublicImage,
+  fromFormat,
+} from "./formats.ts";
+export {
+  type HostedDescriptor,
+  type HostedEmbedder,
+  type HostedOptions,
+  type HostedSpend,
+  type HostedUsage,
+  hostedEmbedder,
+} from "./hosted/embedder.ts";
+export type { PriceRow, PriceUnit, Units } from "./hosted/prices.ts";
 export {
   HOSTED_RERANKERS,
   type HostedRerankerName,
@@ -46,10 +63,155 @@ export {
   type HostedRerankerUsage,
   hostedReranker,
 } from "./hosted/reranker.ts";
+export type { HostedInput, Retention, RouteName } from "./hosted/route.ts";
 export type { IndexFormat } from "./index-format.ts";
-export { cosine, normalize } from "./embedder.ts";
-export { inputsOf } from "./portable.ts";
-export type { Embedder, EmbedderInput, JobEmbedding, JobSegment, JobStatus } from "./embedder.ts";
+export {
+  type KeyEntry,
+  type MetricsKeyEntry,
+  type SigningKeyEntry,
+  createKey,
+  createMetricsKey,
+  createSigningKeyPair,
+} from "./keys.ts";
+export { type LocalTextOptions, localTextEmbedder } from "./local-endpoint.ts";
+export type { LocalIndexOptions } from "./local.ts";
+export { type FfmpegLookup, resolveFfmpeg } from "./media.ts";
+export { MemoryStore } from "./memory-store.ts";
+export {
+  CLAP_MANIFEST,
+  MODEL_MANIFEST,
+  type ModelFile,
+  type ModelManifest,
+  RERANKER_MANIFEST,
+  TEXT_MANIFEST,
+} from "./model-manifest.ts";
+export {
+  type IngestJobs,
+  type LocalIndex,
+  type OpenIndexOptions,
+  openIndex,
+} from "./open-index.ts";
+export {
+  type CredentialsEnv,
+  type ObjectStoreSettings,
+  type OpenStoreOptions,
+  type StoreSpec,
+  openStore,
+} from "./open-store.ts";
+export type { Measure, PassageModel } from "./passages.ts";
+export { fromBase64, inputsOf, toBase64, waitForJob } from "./portable.ts";
+export { type CommonsOptions, commonsProvider } from "./public/commons.ts";
+export { type OpenverseOptions, openverseProvider } from "./public/openverse.ts";
+export { type PexelsOptions, pexelsProvider } from "./public/pexels.ts";
+export { type PixabayOptions, pixabayProvider } from "./public/pixabay.ts";
+export {
+  type KnownLicence,
+  LICENCES,
+  PUBLIC_MEDIA,
+  PUBLIC_USER_AGENT,
+  type PublicCall,
+  type PublicCallPurpose,
+  type PublicCandidate,
+  type PublicContext,
+  type PublicHit,
+  type PublicLicence,
+  type PublicMedia,
+  type PublicProvider,
+  type PublicRules,
+  type PublicSearchRequest,
+  type PublicSignal,
+  type PublicSignalName,
+  SITE_LICENCES,
+  type SiteLicence,
+  isLicence,
+  normaliseLicence,
+  providerFetch,
+} from "./public/provider.ts";
+export { publicProviders } from "./public/providers.ts";
+export { type SavePublicOptions, type SavedPublic, savePublic } from "./public/save.ts";
+export {
+  type FusedHit,
+  type PublicQuery,
+  type PublicResult,
+  type SearchPublicOptions,
+  fusePublic,
+  searchPublic,
+} from "./public/search.ts";
+export { type UnsplashOptions, unsplashProvider } from "./public/unsplash.ts";
+export { DEFAULT_BODY_LIMIT, readPutFile } from "./push.ts";
+export type { QueryCaps } from "./query-caps.ts";
+export type { RemovalStatus } from "./removal.ts";
+export type { Reranker } from "./rerank.ts";
+export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
+export { type GroveIndexServer, type ServerOptions, startServer } from "./server.ts";
+export { type SetupOptions, modelFolder, modelIsInstalled, setupModel } from "./setup.ts";
+export { loadSiglip2 } from "./siglip2.ts";
+export {
+  type Anchor,
+  type ListingOmission,
+  type LoadedDocument,
+  type LoadedView,
+  type MediaKind,
+  type ReadProblem,
+  type SidecarOmission,
+  type Source,
+  type SourceDocument,
+  type SourceOmission,
+  type UnreadDocument,
+  type ViewKind,
+  sha256Hex,
+} from "./source.ts";
+export {
+  chooseSpeech,
+  chosenSpeech,
+  installSpeechModel,
+  loadSpeech,
+  speechModelIds,
+} from "./speech.ts";
+export {
+  type BuiltFrom,
+  type CachedVector,
+  type CollectionRecord,
+  type EmbedderRecord,
+  type EraseOptions,
+  type FieldType,
+  type FieldValue,
+  type Fields,
+  type FilterOp,
+  type FilterTerm,
+  type Hit,
+  type JobRecord,
+  type LoadHashes,
+  type Provenance,
+  type Row,
+  type RowName,
+  type Scalar,
+  type SidecarFields,
+  type SourceRow,
+  type Store,
+  type StoreQuery,
+  type StoredRow,
+  checkFields,
+} from "./store.ts";
+export {
+  type FolderOptions,
+  type SurfaceOptions,
+  type SyncChoices,
+  defaultStateDir,
+  folderStatus,
+  indexFolder,
+  pendingFolder,
+} from "./surface.ts";
+export {
+  type SourceSyncQueued,
+  type SourceSyncResult,
+  type SyncSourceOptions,
+  pendingSource,
+  syncSource,
+} from "./sync-source.ts";
+export type { Mcp, TenantOptions } from "./tenant.ts";
+export { loadReranker, loadTextModel } from "./text-model.ts";
+export { type TokenOptions, mintToken } from "./token.ts";
 export type {
   AudioInput,
   AudioSamples,
@@ -58,146 +220,20 @@ export type {
   Transcript,
   TranscriptSegment,
 } from "./transcriber.ts";
-export { type FfmpegLookup, resolveFfmpeg } from "./media.ts";
-export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
-export { loadSiglip2 } from "./siglip2.ts";
-export { loadTextModel, loadReranker } from "./text-model.ts";
-export { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
-export { loadClap } from "./clap.ts";
-export {
-  chooseSpeech,
-  chosenSpeech,
-  installSpeechModel,
-  loadSpeech,
-  speechModelIds,
-} from "./speech.ts";
-
-export { checkFields } from "./store.ts";
 export type {
-  BuiltFrom,
-  CachedVector,
-  CollectionRecord,
-  EmbedderRecord,
-  EraseOptions,
-  Fields,
-  FieldType,
-  FieldValue,
-  FilterOp,
-  FilterTerm,
-  Hit,
-  JobRecord,
-  Provenance,
-  Row,
-  Scalar,
-  Store,
-  RowName,
-  StoredRow,
-  StoreQuery,
-  SourceRow,
-} from "./store.ts";
-export { MemoryStore } from "./memory-store.ts";
-export { blobKey, openBlobSource } from "./blob-source.ts";
-export type { BlobRead, BlobSource, BlobSourceSettings } from "./blob-source.ts";
-export { openStore } from "./open-store.ts";
-export { listCollections } from "./collections.ts";
-export type { CollectionInfo } from "./collections.ts";
-export type {
-  CredentialsEnv,
-  OpenStoreOptions,
-  ObjectStoreSettings,
-  StoreSpec,
-} from "./open-store.ts";
-
-export { GroveIndexError } from "./errors.ts";
-export type { GroveIndexErrorCode } from "./errors.ts";
-
-export { modelFolder, modelIsInstalled, setupModel } from "./setup.ts";
-export type { SetupOptions } from "./setup.ts";
-export { pinnedDownload } from "./download.ts";
-export type { Download, PinnedDownload } from "./download.ts";
-export {
-  CLAP_MANIFEST,
-  MODEL_MANIFEST,
-  TEXT_MANIFEST,
-  RERANKER_MANIFEST,
-} from "./model-manifest.ts";
-export type { ModelFile, ModelManifest } from "./model-manifest.ts";
-
-export { searchPublic, fusePublic } from "./public/search.ts";
-export type { PublicQuery, PublicResult, SearchPublicOptions, FusedHit } from "./public/search.ts";
-export { publicProviders } from "./public/providers.ts";
-export { openverseProvider } from "./public/openverse.ts";
-export type { OpenverseOptions } from "./public/openverse.ts";
-export { commonsProvider } from "./public/commons.ts";
-export type { CommonsOptions } from "./public/commons.ts";
-export { unsplashProvider } from "./public/unsplash.ts";
-export type { UnsplashOptions } from "./public/unsplash.ts";
-export { pexelsProvider } from "./public/pexels.ts";
-export type { PexelsOptions } from "./public/pexels.ts";
-export { pixabayProvider } from "./public/pixabay.ts";
-export type { PixabayOptions } from "./public/pixabay.ts";
-export { savePublic } from "./public/save.ts";
-export type { SavedPublic, SavePublicOptions } from "./public/save.ts";
-export {
-  LICENCES,
-  SITE_LICENCES,
-  isLicence,
-  normaliseLicence,
-  PUBLIC_USER_AGENT,
-  providerFetch,
-  PUBLIC_MEDIA,
-} from "./public/provider.ts";
-export type {
-  KnownLicence,
-  SiteLicence,
-  PublicLicence,
-  PublicRules,
-  PublicCandidate,
-  PublicCall,
-  PublicCallPurpose,
-  PublicContext,
-  PublicSearchRequest,
-  PublicProvider,
-  PublicSignal,
-  PublicSignalName,
-  PublicHit,
-  PublicMedia,
-} from "./public/provider.ts";
-
-export {
-  type Capture,
-  type CaptureOptions,
-  type CapturedPage,
-  type Viewport,
+  Capture,
+  CaptureOptions,
+  CapturedPage,
+  FetchedPage,
+  ProcessedPage,
+  Viewport,
 } from "./web/capture.ts";
-export { playwrightCapture, type PlaywrightCaptureOptions } from "./web/playwright.ts";
+export { type PlaywrightCaptureOptions, playwrightCapture } from "./web/playwright.ts";
 export { ScriptedCapture } from "./web/scripted-capture.ts";
-export { webSource, type WebSourceOptions, WEB_FIELDS, WEB_ORIGIN } from "./web/source.ts";
-export { defaultStateDir, folderStatus, indexFolder, pendingFolder } from "./surface.ts";
-export type { ConversionOptions } from "./conversion.ts";
 export {
-  setupWeb,
-  readBrowserChoice,
   type BrowserChoice,
   type SetupWebOptions,
+  readBrowserChoice,
+  setupWeb,
 } from "./web/setup.ts";
-export { hostedEmbedder } from "./hosted/embedder.ts";
-export type {
-  HostedDescriptor,
-  HostedEmbedder,
-  HostedOptions,
-  HostedSpend,
-  HostedUsage,
-} from "./hosted/embedder.ts";
-export type { RouteName, Retention } from "./hosted/route.ts";
-export type { Units } from "./hosted/prices.ts";
-export type { ListingOmission, SidecarOmission, SourceOmission } from "./source.ts";
-export type { LoadHashes, SidecarFields } from "./store.ts";
-export type { FetchPublicImageOptions, FromFormatOptions } from "./formats.ts";
-export type { LocalEndpoint } from "./embedder.ts";
-export type { BlobLimits } from "./blob-source.ts";
-export type { FetchedPage, ProcessedPage } from "./web/capture.ts";
-export type { FolderOptions, SurfaceOptions, SyncChoices } from "./surface.ts";
-export type { Mcp, TenantOptions } from "./tenant.ts";
-export type { HostedInput } from "./hosted/route.ts";
-export type { PriceRow, PriceUnit } from "./hosted/prices.ts";
+export { WEB_FIELDS, WEB_ORIGIN, type WebSourceOptions, webSource } from "./web/source.ts";

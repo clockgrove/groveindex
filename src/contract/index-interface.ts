@@ -1,0 +1,77 @@
+// The index contract uses plain JSON data except for library-only cancellation signals.
+import type { CollectionInfo } from "../collections.ts";
+import type { ReadOptions } from "../deadline.ts";
+import type { IndexFormat } from "../index-format.ts";
+import type { PassageModel } from "../passages.ts";
+import type { FieldValue, FilterTerm } from "../store.ts";
+import type { IndexDescription } from "./description.ts";
+import type {
+  DocumentSelector,
+  GetRequest,
+  ListRequest,
+  ListResult,
+  PatchResult,
+  PutDocument,
+  PutOptions,
+  PutResult,
+  StoredDocument,
+} from "./documents.ts";
+import type { Example, FindQuery, FindResult, OutliersRequest, OutliersResult } from "./find.ts";
+import type { IngestJobAction, IngestJobStatus, IngestRequest } from "./jobs.ts";
+import type { RemoveResult, RemoveSelector } from "./removal.ts";
+import type { IndexStatus, StatusOptions } from "./status.ts";
+import type {
+  HeldViewsRequest,
+  HeldViewsResult,
+  PendingResult,
+  SyncRequest,
+  SyncResult,
+} from "./sync.ts";
+
+export interface Index {
+  /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
+  format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
+  /** Local source preparation only. Never sent to a server. */
+  readonly passageModel?: PassageModel | undefined;
+  /** Open existing tables and load the collection's query models. */
+  warm(options?: ReadOptions): Promise<Record<string, never>>;
+  /** Probe live store and model state without starting a load. */
+  ready?(options?: ReadOptions): Promise<boolean>;
+  describe(options?: ReadOptions): Promise<IndexDescription>;
+  /** The collections of the store this index lives in, sorted by name: each with the store's spaces, its document count and built-from. */
+  collections(options?: ReadOptions): Promise<CollectionInfo[]>;
+  sync(request: SyncRequest): Promise<SyncResult>;
+  pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
+  /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
+  heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  get(request: GetRequest): Promise<StoredDocument | null>;
+  list(request?: ListRequest): Promise<ListResult>;
+  hasMedia?(request: ReadOptions & { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
+  find(query: FindQuery): Promise<FindResult>;
+  /** Runs a query over several indexes at once, when one request can reach them all. */
+  findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
+  /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
+  exampleVector(
+    example: Example,
+    space?: string,
+    options?: ReadOptions & { embedQuery?: boolean; filter?: FilterTerm[] },
+  ): Promise<number[] | null>;
+  /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
+  outliers(request: OutliersRequest): Promise<OutliersResult>;
+  status(options?: StatusOptions): Promise<IndexStatus>;
+  /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
+  put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
+  /** Records a durable job for documents given inline, by URL or by hash. Absent without a queue. */
+  submit?(request: IngestRequest): Promise<IngestJobStatus>;
+  /** A job's state, or a `not_found` error for an unknown one. */
+  job?(id: string): Promise<IngestJobStatus>;
+  controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  /** Sets declared fields on matching documents of any origin without converting or embedding. */
+  patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
+  /**
+   * Removes matching pushed documents, or the whole collection. Refuses explicit ids of another
+   * origin. Both mutations skip unknown ids. Searches stop finding the documents at once, and every
+   * copy goes some minutes later: `status().removal` says when.
+   */
+  remove(selector: RemoveSelector): Promise<RemoveResult>;
+}

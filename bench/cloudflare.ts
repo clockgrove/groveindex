@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
-import { syncSource } from "../src/contract.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { hostedEmbedder } from "../src/index.ts";
 import { type Bar, passes } from "./bars.ts";
 import { benchTree, find, openBench, precisionScores } from "./bench.ts";

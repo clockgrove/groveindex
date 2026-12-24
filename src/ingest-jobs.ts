@@ -4,17 +4,9 @@
  */
 import type { BlobSource } from "./blob-source.ts";
 import { settled } from "./portable.ts";
-import type {
-  IngestRequest,
-  IngestJobStatus,
-  Price,
-  PutDocument,
-  PutOptions,
-  SourceReference,
-  SyncDocument,
-  SyncRequest,
-  SyncResult,
-} from "./contract.ts";
+import type { PutDocument, PutOptions } from "./contract/documents.ts";
+import type { IngestJobStatus, IngestRequest, SourceReference } from "./contract/jobs.ts";
+import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sync.ts";
 import { CANARY_VIEW } from "./canary.ts";
 import { patchIndexed } from "./edits.ts";
 import { type Embedder, embedderKey } from "./embedder.ts";

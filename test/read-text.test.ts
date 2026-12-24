@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { Index } from "../src/contract.ts";
+import type { Index } from "../src/contract/index-interface.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { plainDocument } from "../src/canonical.ts";
 import { passages } from "../src/passages.ts";

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
-import { findAcross, type SyncDocument, type SyncView, toBase64 } from "../src/contract.ts";
+import type { SyncDocument, SyncView } from "../src/contract/sync.ts";
+import { findAcross } from "../src/find-across.ts";
+import { toBase64 } from "../src/portable.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";

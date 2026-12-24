@@ -1,5 +1,5 @@
 import { soundOf } from "../media.ts";
-import type { IndexHit } from "../contract.ts";
+import type { IndexHit } from "../contract/find.ts";
 import { cosine, type Embedder } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
 import { RRF_K } from "../find.ts";
