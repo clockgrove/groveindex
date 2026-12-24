@@ -133,11 +133,6 @@ interface LocalIndex extends Index {
 ### LocalIndexOptions
 
 ```ts
-/**
- * The local backend of the index contract: the existing embedders and stores behind `Index`, the
- * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
- * by document id: the engine's `path` for a document is its id.
- */
 interface LocalIndexOptions {
   /** The backend's folder. S3 stores coordinate writers in the bucket. */
   dir: string;
@@ -199,6 +194,13 @@ interface Reranker {
   readonly documents?: number;
   /** How many passages of each document it reads; 1 when absent. The best one becomes the hit. */
   readonly passages?: number;
+  /** Whether it reads each passage as plain text after its title and headings, and not the passage alone. */
+  readonly headings?: boolean;
+  /**
+   * Whether its order and the search's count alike in the result; its order replaces the search's
+   * when absent.
+   */
+  readonly blend?: boolean;
   /** The service the query and passages are sent to; absent for a local model. */
   readonly hosted?: {
     readonly id: string;
@@ -581,6 +583,7 @@ type GroveIndexErrorCode =
   | "platform_unsupported"
   | "index_format_unsupported"
   | "store_locked"
+  | "disk_full"
   | "store_corrupt"
   | "version_unsupported"
   | "embedder_changed"
@@ -776,6 +779,28 @@ interface IndexStatus {
   documents: number;
   /** Whether every copy of removed documents is gone from the store. */
   removal?: RemovalStatus;
+  /**
+   * The index's copy in a bucket, on the server that publishes it. `writer` is false once another
+   * server has taken the copy over: this one then takes no saves. `lacking` counts the saves,
+   * patches and removals made here that the copy does not hold yet, and `error` says why the last
+   * publish failed, while it is tried again.
+   */
+  copy?: {
+    writer: boolean;
+    lacking: number;
+    error?: {
+      code: string;
+      message: string;
+    };
+  };
+  /**
+   * Set when the disk of an index folder is almost full, with its free bytes. Make room: with
+   * still fewer, saves fail with `disk_full`.
+   */
+  disk?: {
+    freeBytes: number;
+    low: boolean;
+  };
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**
@@ -1090,6 +1115,12 @@ interface RemoveResult {
   queued: number;
   /** When they were removed. Every copy is gone once `status().removal` is complete, or names a later time. */
   at: string;
+  /**
+   * Set when the index keeps a copy in a bucket that does not have the removal yet: searches no
+   * longer find the documents, and a restore of the copy still would. The job with this id is done
+   * once the copy has the removal.
+   */
+  job?: string;
 }
 ```
 
@@ -1922,7 +1953,7 @@ interface SurfaceOptions {
   speech?: string;
   /** The collection's speech language; detected per document when absent. */
   language?: string;
-  /** Whether the local text models rerank; "bundled" when absent. */
+  /** "bundled" reranks with the local model, and is refused with a server, or a hosted embedder or space; "none" when absent. */
   reranker?: "bundled" | "none";
   /** What reranks in place of the bundled model. */
   rerankWith?: Reranker;
@@ -2313,7 +2344,14 @@ function loadClap(
 function loadReranker(
   modelsDir: string,
   manifest?: ModelManifest,
-): Promise<(query: string, texts: string[]) => Promise<number[]>>;
+): Promise<
+  ((query: string, texts: string[]) => Promise<number[]>) & {
+    readonly documents: 10;
+    readonly passages: 3;
+    readonly headings: true;
+    readonly blend: true;
+  }
+>;
 ```
 
 ### loadSiglip2
@@ -2680,7 +2718,7 @@ interface HostedOptions {
 ### HostedRerankerName
 
 ```ts
-type HostedRerankerName = keyof typeof HOSTED_RERANKERS | "jev" | "voyage";
+type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
 ```
 
 ### HostedRerankerOptions
@@ -3204,6 +3242,10 @@ interface OpenStoreOptions {
   /** Further vector spaces, after `embedder`. */
   spaces?: Embedder[];
   fields: Fields;
+  /** How long a write waits for another program's on the same folder; 60,000 ms when absent. */
+  lockTimeoutMs?: number;
+  /** The index only reads: a folder's copy in a bucket is not published. */
+  readOnly?: boolean;
 }
 ```
 
@@ -3333,6 +3375,16 @@ interface Store {
   ready?(): Promise<boolean>;
   /** Group related mutations on this store. Pass true after recovery if staged decisions must be rechecked. Staged writes may be invisible until the batch resolves. */
   batch?(work: (recovered?: boolean) => Promise<void>): Promise<void>;
+  /**
+   * Runs a write that is not queued, such as a refresh from a source, under one number taken
+   * before the source is read, so that what a newer save stored meanwhile stays. `work` can run
+   * again from its start.
+   */
+  numbered?<T>(work: () => Promise<T>): Promise<T>;
+  /** Called by a numbered write once it has found something to write, before it reads more. */
+  writes?(): void;
+  /** Between two batches of a long write: lets another program that waits to write go first. */
+  breathe?(): Promise<void>;
   /** A persistent root's format and last writer. Return undefined only before the first
    * write or for nonpersistent stores. Local status and served operations reject adapters without this method. */
   format(): Promise<IndexFormat | undefined>;
@@ -3353,7 +3405,7 @@ interface Store {
   /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
   /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
-  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors">): AsyncIterable<Hit[]>;
+  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors" | "searchText">): AsyncIterable<Hit[]>;
   /** Visit the names of matching rows once, in storage order, reading nothing else of them. */
   names?(filter: FilterTerm[]): AsyncIterable<RowName[]>;
   /** When supported, look up sidecars without reading vectors or text. */
@@ -3429,6 +3481,8 @@ interface Store {
   ): Promise<void>;
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
+  /** Where the upkeep runs beside the writes: starts it when some is due, and waits for nothing. */
+  tendWhenDue?(): Promise<void>;
   /**
    * Rewrites the files that still hold what was deleted, and deletes the replaced ones once no read
    * can be using them: after a delay, or at once with `now`. `removed` says the write just made
@@ -3464,6 +3518,8 @@ interface StoreQuery {
    * come back with neither.
    */
   vectors?: boolean;
+  /** Read `searchText` without the vectors. */
+  searchText?: boolean;
   /**
    * Rank without reading what the rows hold: a store may then return only what names each row
    * (`RowName`). A ranking reads many more rows than a search answers with.
@@ -3484,6 +3540,13 @@ type StoreSpec =
     }
   | {
       dir: string;
+      /**
+       * Where the folder keeps a copy of itself: an `s3://bucket/prefix` address. The program
+       * publishes what is saved there after each answer; a removal waits for it.
+       */
+      copy?: ObjectStoreSettings & {
+        env?: Record<string, string | undefined>;
+      };
     }
   | (ObjectStoreSettings & {
       env?: Record<string, string | undefined>;
@@ -4254,7 +4317,10 @@ interface GroveIndexServer {
   url: string;
   /** Answers one request in this process, as a request to `url` is answered. */
   fetch(request: Request): Promise<Response>;
-  /** Opens the stores and loads the query models, after which `/readyz` answers 200. */
+  /**
+   * Opens the stores and loads the query models, after which `/readyz` answers 200 and the waiting
+   * jobs go on. Fails with what keeps the server from being ready; call it again to retry.
+   */
   warm(): Promise<void>;
   close(): Promise<void>;
 }
@@ -4371,6 +4437,13 @@ interface TenantOptions
   mcp?: Mcp;
   /** Build an MCP handler over the server's collection, sharing its write queue. */
   mcpForIndex?: (index: Index, state: string) => Mcp;
+  /**
+   * Follows the copy that the store's `copy` names, in the store's folder, and only reads: the
+   * server downloads the copy, answers searches from it and keeps up with its writer.
+   */
+  follow?: boolean;
+  /** Told when the copy can no longer be followed, as after a reset. A new start restores it. */
+  onFollowEnd?: (error: unknown) => void;
 }
 ```
 

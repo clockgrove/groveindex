@@ -17,6 +17,11 @@ export const COPIED = {
   jobs: "job TEXT PRIMARY KEY, collection TEXT NOT NULL, control TEXT, created INTEGER NOT NULL, details TEXT",
   vendor_jobs:
     "embedder TEXT NOT NULL, sha256 TEXT NOT NULL, view TEXT NOT NULL, job TEXT NOT NULL, segments TEXT, PRIMARY KEY (embedder, sha256, view)",
+  /**
+   * What removed documents still leave in the index's files and caches. The record says how far
+   * its erasure has come, and the row goes only once it is done everywhere.
+   */
+  erasures: "id TEXT PRIMARY KEY, record TEXT NOT NULL",
 } as const;
 
 /** This folder's own book-keeping, which no copy carries. */
@@ -27,8 +32,8 @@ export const LOCAL = {
   marks: "name TEXT PRIMARY KEY, mark TEXT NOT NULL",
   /** Files of the copy that nothing names any more. */
   deletes: "name TEXT PRIMARY KEY",
-  /** Removals that are done here and not yet in the copy, with the outbox number that carries each. */
-  removals: "seq INTEGER PRIMARY KEY, n INTEGER NOT NULL",
+  /** Work that is done here and not yet in the copy, with the outbox number that carries each. */
+  unpublished: "seq INTEGER PRIMARY KEY, n INTEGER NOT NULL, removal INTEGER NOT NULL",
 } as const;
 
 const INDEXES = [
@@ -62,6 +67,8 @@ export interface Work {
   id: string;
   kind: "put" | "patch" | "remove";
   fields?: Record<string, FieldValue>;
+  /** What the work needs beside its queue file, such as its origin and version: names and hashes, held while it waits. */
+  details?: unknown;
 }
 
 export interface Waiting extends Work {
@@ -149,8 +156,8 @@ export class Ledger {
   private readonly db: DatabaseSync;
   private open = false;
 
-  /** Removals marked done in the open transaction. */
-  private removed: number[] = [];
+  /** Work marked done in the open transaction, and whether each is a removal. */
+  private settledNow: [seq: number, removal: number][] = [];
 
   /** Opens the ledger of the folder `dir`, making it when there is none. */
   constructor(dir: string) {
@@ -192,17 +199,22 @@ export class Ledger {
    */
   write<T>(work: () => Sync<T>): T {
     if (this.open) return work();
-    this.removed = [];
+    this.settledNow = [];
     const sessions = Object.keys(COPIED).map((table) => this.db.createSession({ table }));
     try {
       this.db.exec("BEGIN IMMEDIATE");
       this.open = true;
       const result = work();
       const changes = Buffer.concat(sessions.map((session) => session.changeset()));
-      if (changes.length && this.get("SELECT 1 FROM marks")) {
+      if (changes.length && this.copied()) {
         const n = this.db.prepare("INSERT INTO outbox(changes) VALUES (?)").run(changes);
-        for (const seq of this.removed)
-          this.all("INSERT OR REPLACE INTO removals VALUES (?, ?)", seq, n.lastInsertRowid);
+        for (const [seq, removal] of this.settledNow)
+          this.all(
+            "INSERT OR REPLACE INTO unpublished VALUES (?, ?, ?)",
+            seq,
+            n.lastInsertRowid,
+            removal,
+          );
       }
       this.db.exec("COMMIT");
       return result;
@@ -232,6 +244,69 @@ export class Ledger {
         seq,
       ),
     );
+  }
+
+  /** Takes the next number, for a write that is not queued. */
+  next(): number {
+    return this.write(() => {
+      const seq = this.last() + 1;
+      this.atLeast(seq);
+      return seq;
+    });
+  }
+
+  /** The number of the last write that removed a document without putting one in its place. */
+  lastRemoval(): number {
+    return Number(this.get("SELECT value FROM counter WHERE name = 'removed'")?.value ?? 0);
+  }
+
+  /** Records that the write `seq` removes a document. */
+  removal(seq: number) {
+    this.write(() =>
+      this.all(
+        `INSERT INTO counter VALUES ('removed', ?1)
+         ON CONFLICT (name) DO UPDATE SET value = max(value, ?1)`,
+        seq,
+      ),
+    );
+  }
+
+  /** The folder's facts whose names begin so, such as the tables it has. A copy carries them. */
+  facts(prefix: string): string[] {
+    return this.all(
+      "SELECT name FROM counter WHERE substr(name, 1, ?) = ? ORDER BY name",
+      prefix.length,
+      prefix,
+    ).map(({ name }) => String(name).slice(prefix.length));
+  }
+
+  /** States a fact of the folder, or with `false` that it no longer holds. */
+  fact(name: string, holds = true) {
+    this.write(() =>
+      holds
+        ? this.all("INSERT OR IGNORE INTO counter VALUES (?, 1)", name)
+        : this.all("DELETE FROM counter WHERE name = ?", name),
+    );
+  }
+
+  /** What is still to erase, in the order it was recorded. */
+  erasures<T>(): T[] {
+    return this.all("SELECT record FROM erasures ORDER BY rowid").map(({ record }) =>
+      parsed(record),
+    );
+  }
+
+  /** Records what an erasure has to do, or with no record that it is done. */
+  erasure(id: string, record?: unknown) {
+    this.write(() => {
+      if (record === undefined) this.all("DELETE FROM erasures WHERE id = ?", id);
+      else
+        this.all(
+          `INSERT INTO erasures VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET record = ?2`,
+          id,
+          JSON.stringify(record),
+        );
+    });
   }
 
   /** The state of each of these numbers that the ledger still holds. */
@@ -284,7 +359,7 @@ export class Ledger {
       let seq = Number(count?.value) - documents.length;
       const first = seq + 1;
       const replaced: number[] = [];
-      for (const { id, kind, fields } of documents) {
+      for (const { id, kind, fields, details } of documents) {
         if (kind !== "patch") {
           const older = this.all(
             "SELECT seq FROM documents WHERE collection = ? AND id = ? AND state = 'waiting' AND kind <> 'remove'",
@@ -294,7 +369,7 @@ export class Ledger {
           replaced.push(...older.map((row) => Number(row.seq)));
         }
         this.all(
-          "INSERT INTO documents VALUES (?, ?, ?, ?, ?, 'waiting', 0, ?, ?, NULL, NULL)",
+          "INSERT INTO documents VALUES (?, ?, ?, ?, ?, 'waiting', 0, ?, ?, NULL, ?)",
           ++seq,
           job,
           collection,
@@ -302,6 +377,7 @@ export class Ledger {
           kind,
           json(fields),
           file ?? null,
+          json(details),
         );
       }
       const { files } = this.settle("replaced", replaced);
@@ -319,16 +395,24 @@ export class Ledger {
 
   /**
    * The next batch, in order: work with no earlier waiting work for its id, in a job that is not
-   * paused. `skip` names work the caller leaves waiting, such as work it lacks a key for.
+   * paused. `skip` names work the caller leaves waiting, such as work it lacks a key for; `only`
+   * names the work it wants, and `collection` the one it serves.
    */
-  take(limit: number, skip: number[] = []): Waiting[] {
+  take(
+    limit: number,
+    o: { skip?: number[]; collection?: string; only?: number[] } = {},
+  ): Waiting[] {
     return this.all(
       `SELECT * FROM documents d WHERE state = 'waiting' AND seq NOT IN ${IN}
+       AND collection = ifnull(?, collection) AND (? IS NULL OR seq IN ${IN})
        AND NOT EXISTS (SELECT 1 FROM documents e WHERE e.collection = d.collection AND e.id = d.id
          AND e.state = 'waiting' AND e.seq < d.seq)
        AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job = d.job AND j.control = 'paused')
        ORDER BY seq LIMIT ?`,
-      JSON.stringify(skip),
+      JSON.stringify(o.skip ?? []),
+      o.collection ?? null,
+      o.only ? 1 : null,
+      JSON.stringify(o.only ?? []),
       limit,
     ).map(decode);
   }
@@ -343,13 +427,33 @@ export class Ledger {
     return this.write(() => this.settle("cancelled", seqs));
   }
 
+  /**
+   * Settles as replaced the waiting work, numbered below `seq`, of documents that a write outside
+   * the queue removed under that number: `ids`, or every document of the collection.
+   */
+  overtake(collection: string, ids: string[] | undefined, seq: number): Change {
+    return this.write(() => {
+      const rows = this.all(
+        `SELECT seq FROM documents WHERE state = 'waiting' AND collection = ? AND seq < ?
+         AND (? IS NULL OR id IN ${IN})`,
+        collection,
+        seq,
+        ids ? 1 : null,
+        JSON.stringify(ids ?? []),
+      );
+      return this.settle(
+        "replaced",
+        rows.map((row) => Number(row.seq)),
+      );
+    });
+  }
+
   /** Counts a try that failed. The work stays waiting when it is to be tried `again`. */
   fail(seq: number, error: Failure, again = false): Change {
     return this.write(() => {
       this.all(
-        "UPDATE documents SET tries = tries + 1, error = ?, details = ? WHERE seq = ? AND state = 'waiting'",
+        "UPDATE documents SET tries = tries + 1, error = ? WHERE seq = ? AND state = 'waiting'",
         error.code,
-        json(error.details),
         seq,
       );
       return again ? { seqs: [], files: [] } : this.settle("failed", [seq], error);
@@ -365,7 +469,8 @@ export class Ledger {
       list,
     );
     if (state === "done")
-      for (const row of rows) if (row.kind === "remove") this.removed.push(Number(row.seq));
+      for (const row of rows)
+        this.settledNow.push([Number(row.seq), Number(row.kind === "remove")]);
     this.all(
       `UPDATE documents SET state = ?, fields = NULL, file = NULL, error = ?, details = ? WHERE ${waiting}`,
       state,
@@ -390,6 +495,21 @@ export class Ledger {
     return this.all(
       "SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL ORDER BY file",
     ).map(({ file }) => String(file));
+  }
+
+  /** How many documents are in each state, over every job, and when the oldest waiting job was queued. */
+  backlog(): { states: Partial<Record<State, number>>; oldest?: number } {
+    const states = Object.fromEntries(
+      this.all("SELECT state, count(*) AS n FROM documents GROUP BY state").map(({ state, n }) => [
+        state,
+        Number(n),
+      ]),
+    );
+    const oldest = this.get(
+      `SELECT min(created) AS at FROM jobs WHERE EXISTS
+       (SELECT 1 FROM documents d WHERE d.job = jobs.job AND d.state = 'waiting')`,
+    )?.at;
+    return { states, ...(oldest != null && { oldest: Number(oldest) }) };
   }
 
   /** A job and its counts, or nothing when there is no such job. */
@@ -480,7 +600,14 @@ export class Ledger {
         );
       this.all(`UPDATE documents SET id = '', details = NULL WHERE ${settled}`, collection, list);
       // A change file already in the copy can hold the ids, so the next publish cuts a new base.
-      if (this.get("SELECT 1 FROM marks")) this.mark("base", crypto.randomUUID());
+      this.rebase();
+    });
+  }
+
+  /** Where the folder has a copy: its next publish cuts a new base and uploads no change file. */
+  rebase() {
+    this.write(() => {
+      if (this.copied()) this.mark("base", crypto.randomUUID());
     });
   }
 
@@ -540,22 +667,56 @@ export class Ledger {
     });
   }
 
+  /** Every recorded vendor job's key. */
+  vendorJobKeys(): (Key & { embedder: string })[] {
+    return this.all("SELECT embedder, sha256, view FROM vendor_jobs").map((row) => ({
+      embedder: String(row.embedder),
+      sha256: String(row.sha256),
+      view: String(row.view),
+    }));
+  }
+
+  /** Forgets the vendor jobs of the embedders whose name starts with `prefix`, or all of them. */
+  clearVendorJobs(prefix = "") {
+    this.write(() =>
+      this.all("DELETE FROM vendor_jobs WHERE substr(embedder, 1, length(?1)) = ?1", prefix),
+    );
+  }
+
   /**
    * The swap marks. The folder has a copy from its first mark on, and fills the outbox from then.
    * `base` is set, to a new value each time, when the copy needs a new base; `queue` is the
-   * publisher's list of the queue files in the copy.
+   * publisher's list of the queue files in the copy; `dropped` lists the tables a reset dropped
+   * that the copy still holds.
    */
-  marks(): { landed?: string; sending?: string; base?: string; queue?: string } {
+  marks(): { landed?: string; sending?: string; base?: string; queue?: string; dropped?: string } {
     return Object.fromEntries(
       this.all("SELECT * FROM marks").map(({ name, mark }) => [name, mark]),
     );
   }
 
   /** Sets a mark, or clears it. */
-  mark(name: "landed" | "sending" | "base" | "queue", mark: string | undefined) {
+  mark(name: "landed" | "sending" | "base" | "queue" | "dropped", mark: string | undefined) {
     this.write(() => {
       this.all("DELETE FROM marks WHERE name = ?", name);
       if (mark !== undefined) this.all("INSERT INTO marks VALUES (?, ?)", name, mark);
+    });
+  }
+
+  /** Whether the folder has a copy in a bucket: it has published, or adopted one. */
+  copied(): boolean {
+    return !!this.get("SELECT 1 FROM marks");
+  }
+
+  /**
+   * States that a reset dropped these tables, for the folder's copy: only a table named here leaves
+   * the copy. A table that is merely missing never does.
+   */
+  dropped(names: string[]) {
+    this.write(() => {
+      if (!this.copied() || !names.length) return;
+      const before: string[] = JSON.parse(this.marks().dropped ?? "[]");
+      this.mark("dropped", JSON.stringify([...new Set([...before, ...names])]));
     });
   }
 
@@ -579,16 +740,25 @@ export class Ledger {
   published(through: number) {
     this.write(() => {
       this.all("DELETE FROM outbox WHERE n <= ?", through);
-      this.all("DELETE FROM removals WHERE n <= ?", through);
+      this.all("DELETE FROM unpublished WHERE n <= ?", through);
     });
   }
 
-  /** Removals done here that the copy does not have yet, each with its outbox number. */
-  unpublishedRemovals(): { seq: number; n: number }[] {
-    return this.all("SELECT * FROM removals ORDER BY seq").map(({ seq, n }) => ({
-      seq: Number(seq),
-      n: Number(n),
-    }));
+  /**
+   * Removals done here that the copy does not have yet, each with its outbox number: all of them,
+   * or one job's.
+   */
+  unpublishedRemovals(job?: string): { seq: number; n: number }[] {
+    return this.all(
+      `SELECT seq, n FROM unpublished WHERE removal = 1 AND (?1 IS NULL OR seq IN
+       (SELECT seq FROM documents WHERE job = ?1)) ORDER BY seq`,
+      job ?? null,
+    ).map(({ seq, n }) => ({ seq: Number(seq), n: Number(n) }));
+  }
+
+  /** How many saves, patches and removals are done here that the copy does not have yet. */
+  lacking(): number {
+    return Number(this.get("SELECT count(*) AS n FROM unpublished")?.n);
   }
 
   /**
@@ -651,6 +821,7 @@ function decode(row: Row): Waiting {
     kind: row.kind as Work["kind"],
     tries: Number(row.tries),
     ...(row.fields != null && { fields: parsed(row.fields) }),
+    ...(row.details != null && { details: parsed(row.details) }),
     ...(row.file != null && { file: String(row.file) }),
   };
 }

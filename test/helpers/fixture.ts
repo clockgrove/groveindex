@@ -162,7 +162,9 @@ export async function openIndex(
 export async function snapshot(dir: string): Promise<string[]> {
   const out: string[] = [];
   for (const name of (await readdir(dir, { recursive: true })).sort()) {
-    const s = await stat(join(dir, name));
+    // A ledger that is being closed takes its two side files with it.
+    const s = await stat(join(dir, name)).catch(() => undefined);
+    if (!s) continue;
     // Listed with `/` on every system, so a caller can match a path the same way everywhere.
     out.push(`${name.replaceAll("\\", "/")} ${s.isDirectory() ? "d" : s.size} ${s.mtimeMs}`);
   }

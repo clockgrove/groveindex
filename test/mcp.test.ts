@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { BaselineReadiness } from "../src/contract.ts";
+import type { BaselineReadiness } from "../src/contract/baseline.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";

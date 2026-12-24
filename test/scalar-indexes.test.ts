@@ -16,7 +16,6 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
   const tables = new Map([
     [documentsTableName(embedders), ["tree", "key", "id", "uri", "path", "sha256", "_origin"]],
     ["vectors", ["embedder", "sha256"]],
-    ["jobs", ["embedder", "sha256"]],
   ]);
   try {
     for (const n of [1, 2]) {
@@ -42,7 +41,6 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
         await store.putSources([source]);
       });
       await store.cacheVectors("e", [{ sha256, view: "", vec: Float32Array.of(n) }]);
-      await store.recordJobs("e", [{ sha256, view: "", job: path }]);
       if (n === 2) await store.optimize();
       for (const [name, columns] of tables) {
         const table = await db.openTable(name);
@@ -52,9 +50,10 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
           assert.ok(index, `${name}.${column}`);
           const stats = await table.indexStats(index.name);
           assert.equal(stats?.indexType.toLowerCase(), "btree");
-          // A document is one row beside its one part.
-          assert.equal(stats?.numIndexedRows, name === "vectors" || name === "jobs" ? n : 2 * n);
-          assert.equal(stats?.numUnindexedRows, 0);
+          // A document is one row beside its one part. The upkeep takes the rows into the index.
+          const rows = name === "vectors" ? n : 2 * n;
+          assert.equal(stats!.numIndexedRows + stats!.numUnindexedRows, rows, `${name}.${column}`);
+          if (n === 2) assert.equal(stats?.numUnindexedRows, 0);
         }
         table.close();
       }
@@ -94,6 +93,8 @@ test("version-only sync keeps all source B-trees current", async (t) => {
   assert.equal((await index.sync({ documents: [{ ...doc, version: "1" }] })).written, 1);
   assert.equal((await index.sync({ documents: [{ ...doc, version: "2" }] })).written, 0);
   assert.equal((await store.sourcesByPaths("default", ["a"]))[0]?.version, "2");
+  // What the sync wrote is found before the upkeep, and the upkeep covers it.
+  await store.optimize();
   const table = await db.openTable(documentsTableName([embedder]));
   try {
     const indexes = await table.listIndices();
@@ -101,9 +102,8 @@ test("version-only sync keeps all source B-trees current", async (t) => {
       const found = indexes.find((i) => i.columns[0] === column);
       assert.ok(found);
       const stats = await table.indexStats(found.name);
-      // Only the build record, written once the sync is through, waits for the next upkeep.
-      assert.equal(stats?.numIndexedRows, (await table.countRows()) - 1);
-      assert.equal(stats?.numUnindexedRows, 1);
+      assert.equal(stats?.numIndexedRows, await table.countRows());
+      assert.equal(stats?.numUnindexedRows, 0);
     }
   } finally {
     table.close();

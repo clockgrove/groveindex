@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
@@ -42,10 +43,13 @@ async function place(t: TestContext, kind: string) {
   let everything: Everything = async () => {
     const found = [];
     for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
-      // The job queue takes and drops the lock meanwhile. It holds the number of a process.
-      if (!entry.isFile() || entry.name === "write.lock") continue;
+      if (!entry.isFile() || entry.name.endsWith(".lock")) continue;
       const name = join(entry.parentPath, entry.name);
-      found.push({ name, bytes: await readFile(name) });
+      // The ledger's files are read by another process: closing one here would drop its locks.
+      const bytes = entry.name.startsWith("ledger.db")
+        ? spawnSync("cat", [name], { maxBuffer: 1 << 30 }).stdout
+        : await readFile(name);
+      found.push({ name, bytes });
     }
     return found;
   };
@@ -100,7 +104,7 @@ async function place(t: TestContext, kind: string) {
     await index.close();
     await cleanup(dir);
   });
-  return { index, everything };
+  return { index, everything, dir: kind === "a folder" ? dir : undefined };
 }
 
 /** The forms bytes can take in a file: as they are, and in base64 at each of its three offsets. */
@@ -204,7 +208,7 @@ for (const kind of ["a folder", "a bucket"]) {
   test(`removed documents and collections leave no copy in ${kind}`, {
     timeout,
   }, async (t) => {
-    const { index, everything } = await place(t, kind);
+    const { index, everything, dir } = await place(t, kind);
     const texts = [`${WORD}one`, `${WORD}two`, `${WORD}three`, `${WORD}four`];
     const vectors = await embedder.embedTexts(texts);
     const planted = texts.map((markdown, i) => ({
@@ -240,6 +244,19 @@ for (const kind of ["a folder", "a bucket"]) {
     assert.deepEqual(await holding(everything, [WORD], vectors), []);
     assert.equal((await index.find({ words: "bridges" })).hits.length, 20);
     assert.equal((await index.status()).documents, 30);
+
+    // A removal killed after the ledger stopped naming its queue file leaves the file behind.
+    if (dir) {
+      const stray = join(dir, "queue", "stray");
+      await writeFile(stray, texts[1]!);
+      assert.equal((await index.remove("note-0")).removed, 1);
+      assert.equal((await index.finishRemoval({ now: true })).complete, false);
+      const old = new Date(Date.now() - 180_000);
+      await utimes(stray, old, old);
+      assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+      assert.deepEqual(await holding(everything, [WORD], vectors), []);
+      await index.put(ordinary[0]!);
+    }
 
     // The whole collection goes, with a document that a paused job has yet to index.
     const text = `${WORD}five`;

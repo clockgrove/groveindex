@@ -23,23 +23,24 @@ Keep `secret` for the client. Put `entry` in the server's `GROVEINDEX_CONFIG_JSO
 
 Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `GROVEINDEX_` and the flag's name in capitals, so `--store-endpoint` is `GROVEINDEX_STORE_ENDPOINT`. An empty variable counts as unset, and a flag on the command line wins. These are the ones a deploy usually sets:
 
-| Variable                                               | Secret | What it is                                                                               |
-| ------------------------------------------------------ | ------ | ---------------------------------------------------------------------------------------- |
-| `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md), and your own [fields](server.md#declare-fields)  |
-| `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`               |
-| `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                                  |
-| `GROVEINDEX_EMBEDDER_DIMENSION`                        | no     | Its vector length, for a model GroveIndex does not know                                  |
-| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                 |
-| `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `bundled`, `none`, or a [hosted reranker](models.md#hosted-rerankers), and its key       |
-| `GROVEINDEX_EMBED_WORDS`                               | no     | `false` stops a search from sending its words to a hosted embedder                       |
-| `GROVEINDEX_SPEECH`                                    | no     | The [speech model](#the-language-of-recordings)                                          |
-| `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                          |
-| `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                             |
-| `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket       |
-| `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region. Only with a source                                    |
-| `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET`     | no     | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory) |
-| `GROVEINDEX_STOP_TIMEOUT`                              | no     | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping)              |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                     |
+| Variable                                               | Secret | What it is                                                                                                     |
+| ------------------------------------------------------ | ------ | -------------------------------------------------------------------------------------------------------------- |
+| `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md), and your own [fields](server.md#declare-fields)                        |
+| `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`                                     |
+| `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                                                        |
+| `GROVEINDEX_EMBEDDER_DIMENSION`                        | no     | Its vector length, for a model GroveIndex does not know                                                        |
+| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                                       |
+| `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `none`, `bundled` (with the local models only) or a [hosted reranker](models.md#hosted-rerankers), and its key |
+| `GROVEINDEX_EMBED_WORDS`                               | no     | `false` stops a search from sending its words to a hosted embedder                                             |
+| `GROVEINDEX_SPEECH`                                    | no     | The [speech model](#the-language-of-recordings)                                                                |
+| `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                                                |
+| `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                                                   |
+| `GROVEINDEX_COPY`, `GROVEINDEX_COPY_ENDPOINT`          | no     | A [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket), and its endpoint                   |
+| `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket                             |
+| `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region. Only with a source                                                          |
+| `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET`     | no     | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory)                       |
+| `GROVEINDEX_STOP_TIMEOUT`                              | no     | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping)                                    |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                                           |
 
 ## Choose an embedder
 
@@ -58,7 +59,7 @@ Recordings are taken to be in English by default. The default speech model also 
 
 ## On a Docker host
 
-The recipe in [`deploy/docker`](https://github.com/clockgrove/groveindex/tree/main/deploy/docker) runs the image behind Caddy, which obtains and renews the TLS certificate. Point a DNS name at the host, open ports 80 and 443, then:
+The recipe in [`deploy/docker`](https://github.com/clockgrove/groveindex/tree/main/deploy/docker) runs the image behind Caddy, which obtains and renews the TLS certificate. It needs Docker Engine 25 or later with the Compose plugin. Point a DNS name at the host, open ports 80 and 443, then:
 
 ```sh
 cp .env.example .env   # then set the domain, the keys and any embedder
@@ -67,7 +68,7 @@ docker compose up --detach --wait
 
 On a host that already uses port 80 or 443, set `GROVEINDEX_HTTP_PORT` and `GROVEINDEX_HTTPS_PORT` in `.env`. The public ports 80 and 443 must still reach them, or Caddy cannot obtain the certificate.
 
-The index is kept in the `index` volume. To keep it in object storage instead, set `GROVEINDEX_STORE` to an `s3://` root.
+The command returns once the server has loaded its models. The index is kept in the `index` volume. To also keep a [copy of it in a bucket](operations.md#a-copy-in-a-bucket), set `GROVEINDEX_COPY`. To keep it [on another disk](#make-the-disk-or-the-machine-bigger), set `GROVEINDEX_DATA` to a folder there. To keep it in object storage, set `GROVEINDEX_STORE` to an `s3://` root.
 
 The server runs without root and without capabilities, on a read-only file system. It can write to the index and to `/tmp`, which is in memory. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
 
@@ -78,7 +79,78 @@ sudo cp groveindex.apparmor /etc/apparmor.d/groveindex
 sudo apparmor_parser --replace /etc/apparmor.d/groveindex
 ```
 
-To move to a new version, see [Update](#update).
+### Update without a gap
+
+Set `GROVEINDEX_IMAGE` in `.env` to the new version and digest, or change any other setting of the server there. Then:
+
+```sh
+./update.sh
+```
+
+Searches and saves go on during the update:
+
+1. A second server starts with the new settings beside the first, on the same index, and loads its models.
+2. Once it is ready, the proxy sends it every new request. The first server answers the requests it has, finishes its step and stops.
+3. The first server starts again with the new settings. Once it is ready it gets the requests back, and the second one stops the same way.
+
+A search never waits for a server to start. A save can wait while the other server finishes its step. A document that a stopping server does not finish within 30 seconds is indexed again by the other one. With the index in a bucket, a save can fail with `store_locked` until the other server has stopped; send it again.
+
+A new version that does not get ready gets no request. The script shows its last log lines, removes it and ends with an error, while the server before it goes on answering. That is the case when the server exits, when its models do not load, when it cannot read the [index format](concepts.md#index-format), and when it [uses another embedder](#change-the-embedder) than the index was built with. A server has 10 minutes to get ready before the script gives it up; set `GROVEINDEX_START_PERIOD` to change that, such as `20m`.
+
+- **To go back**, name the old image in `.env` and run the script again. This works while both versions read the same index format. The release's notes say when an index must be rebuilt.
+- **After an interrupted update**, run the script again: the second server may still be the one that answers. The script goes on from there.
+- **After a restart of the machine during an update**, the first server alone answers. It runs the old version or the new one, or does not run at all if the restart came while it was being replaced. Run the script again then too.
+- **The index stays the same.** The script refuses a changed `GROVEINDEX_DATA`, `GROVEINDEX_STORE` or `GROVEINDEX_COLLECTION`.
+- **The machine needs memory for two servers** during an update.
+- **The proxy's settings**, the domain and the ports, need `docker compose up --detach --wait`. That command also applies a new image, but nothing answers until the new server is ready.
+
+### Change the embedder
+
+An index holds the vectors of the embedders it was built with. A server with another embedder, or with one more space, is not ready, so `update.sh` refuses it. A release that changes a default model does the same; its notes say so. To change it on purpose, set it in `.env` and start the server without waiting for it to be ready:
+
+```sh
+docker compose up --detach --no-deps groveindex
+```
+
+Then send all documents again in a [`sync`](server.md#sync-modes) with `rebuild: true`. Searches fail with `embedder_changed` until then.
+
+### Make the disk or the machine bigger
+
+The index, the disk and the machine are separate: either can grow, and the index stays.
+
+**The disk.** Keep the index on a volume of its own, which most providers can enlarge while it is in use. Mount it, for example at `/mnt/index`, and list it in `/etc/fstab`, so that it is mounted before Docker starts after a restart. Give the server a folder on it before the first start:
+
+```sh
+sudo install --directory --owner 10001 /mnt/index/data
+echo "GROVEINDEX_DATA=/mnt/index/data" >> .env
+```
+
+To enlarge it later, enlarge the volume at the provider, then the file system on it. `lsblk --fs` shows the device and the file system:
+
+```sh
+sudo resize2fs /dev/sdb          # ext4
+sudo xfs_growfs /mnt/index       # XFS
+```
+
+If the volume has a partition table, enlarge the partition first, with `sudo growpart /dev/sdb 1`. The server sees the new space at once and needs no restart. Some providers want the volume unmounted first: run `docker compose stop groveindex` before, and `docker compose up --detach --wait` after. A volume cannot be made smaller.
+
+To move an index from the `index` volume to such a folder, finish an interrupted update first by running `./update.sh` again. Then stop the server and copy the index. The volume's name starts with the name of the recipe's folder, here `docker`; `docker volume ls` shows it.
+
+```sh
+docker compose stop groveindex
+sudo mkdir -p /mnt/index/data
+sudo cp -a "$(docker volume inspect --format '{{.Mountpoint}}' docker_index)/." /mnt/index/data/
+echo "GROVEINDEX_DATA=/mnt/index/data" >> .env
+docker compose up --detach --wait
+```
+
+The old volume still holds every document. Once the server answers from the new place, delete it:
+
+```sh
+docker volume rm docker_index
+```
+
+**The machine.** Run `docker compose stop`, change the machine's size at the provider, start it, and run `docker compose up --detach --wait`. The server reads the memory and the processors it has at each start, and [sizes its caches](operations.md#memory) to them. Nothing answers while the machine is off.
 
 ## On Cloudflare
 
@@ -101,7 +173,7 @@ The Worker checks the key or token of every request before it passes it on. With
 
 The server runs until you delete it. The Durable Object looks after it with an alarm every minute, a cron trigger sets that alarm again should it be lost, and:
 
-- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. In our runs of the full image on `standard-2`, nothing answered for 4 to 30 seconds, the longest when Cloudflare started it in another place. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. The first search after a start is slow too: it took 5 to 15 seconds.
+- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. In our runs of the full image on `standard-2`, nothing answered for 4 to 55 seconds: up to 11 when it came back in the same place, and 30 or more when Cloudflare started it in another. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. The first search after a start is slow too: it took 5 to 15 seconds.
 - **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes, or when you deploy a change. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
 
 No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again since the last update, and in `region` and `location`, where it runs.
@@ -126,7 +198,7 @@ The Durable Object keeps the image, the size and the `vars` its server was start
 
 **A new major version** (before 1.0, a new minor version) only works with a client of the same one: the others get `version_unsupported`. Your [own Worker](#in-your-own-worker) takes both in one deploy, so its client is the new one at once, while the old server still answers. Its searches fail until the new server takes over. If that update fails, they go on failing until you deploy the app's previous version. An update to any other version has no such gap.
 
-**To change the embedder,** change `GROVEINDEX_STORE` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index only works with the embedders it was built with: on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
+**To change the embedder,** change `GROVEINDEX_STORE` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index [only works with the embedders it was built with](#change-the-embedder): on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
 
 An update costs a second Container, from its start until the old one has stopped: a few minutes, or 10 for one that fails. For `standard-2` that is 1 to 2 cents. The rest of the time there is only one.
 
@@ -358,10 +430,11 @@ The index is all there is to back up: the `index` volume on a Docker host, or ev
 The server on Cloudflare always runs, so copy the bucket while nothing is written:
 
 1. **Stop sending documents**, and let the jobs you have sent end.
-2. **Copy everything** under the path to a new one, with the bucket's keys in the environment:
+2. **Copy everything** under the path to a new one, with the bucket's keys in the environment. R2 has no object tags, which the AWS CLI asks for when it copies a file in parts. The first line makes it copy files of up to 5 GB whole:
 
    ```sh
-   aws s3 sync s3://my-index/index s3://my-index/backup-2026-01-05 --delete --copy-props none \
+   aws configure set default.s3.multipart_threshold 5GB
+   aws s3 sync s3://my-index/index s3://my-index/backup-2026-01-05 --delete \
      --endpoint-url https://<account id>.r2.cloudflarestorage.com --region auto
    ```
 
@@ -383,7 +456,7 @@ An image is named by its version and its digest. The version says which release 
 
 4. **[Verify it](#verify-an-image).**
 5. **Name it and start it.**
-   - On a Docker host, set `GROVEINDEX_IMAGE` in `.env` to `ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>` and run `docker compose up --detach --wait`.
+   - On a Docker host, set `GROVEINDEX_IMAGE` in `.env` to `ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>` and run [`./update.sh`](#update-without-a-gap).
    - On Cloudflare, set the version and digest of both images in the template's `Dockerfile` and run `npm run deploy -- --secrets-file secrets.env`.
    - In your own Worker, set them in `groveindex/Dockerfile`, install the same version of the package, and deploy. For a [new major version](#updates), choose a quiet time.
 6. **[Check it](#check-it).**

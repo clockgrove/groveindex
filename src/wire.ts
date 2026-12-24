@@ -1,18 +1,10 @@
 /** The HTTP wire of the index contract: operation names, request schemas, and how errors cross. */
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { z } from "zod";
-import type {
-  Example,
-  FindQuery,
-  GetRequest,
-  ListRequest,
-  HeldViewsRequest,
-  PutDocument,
-  PutOptions,
-  OutliersRequest,
-  StatusOptions,
-  SyncRequest,
-} from "./contract.ts";
+import type { GetRequest, ListRequest, PutDocument, PutOptions } from "./contract/documents.ts";
+import type { Example, FindQuery, OutliersRequest } from "./contract/find.ts";
+import type { StatusOptions } from "./contract/status.ts";
+import type { HeldViewsRequest, SyncRequest } from "./contract/sync.ts";
 import type { Operation } from "./routes.ts";
 import type { FilterTerm } from "./store.ts";
 

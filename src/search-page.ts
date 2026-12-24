@@ -1,4 +1,5 @@
-import type { ContextPiece, FindQuery, StoredText, TextRequest } from "./contract.ts";
+import type { StoredText, TextRequest } from "./contract/documents.ts";
+import type { ContextPiece, FindQuery } from "./contract/find.ts";
 import { GroveIndexError } from "./errors.ts";
 import { isDocumentTextRow } from "./indexer.ts";
 import { documentText } from "./portable.ts";

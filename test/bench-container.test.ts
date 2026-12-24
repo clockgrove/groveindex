@@ -99,11 +99,14 @@ it("removes the server's container and both Workers, and says what it could not"
   const calls: string[] = [];
   const wrangler = (args: string[]) => {
     calls.push(args.slice(0, 3).join(" "));
-    if (args[1] === "images")
+    if (args[1] === "images") {
+      if (args[3]?.endsWith("wrangler-b"))
+        throw new Error("Failed to delete wrangler-b (digest: sha256:1): 404");
       return args[2] === "list"
         ? `[{ "name": "groveindex-bench-server-groveindexserver-server", "tags": ["wrangler-b", "wrangler-a"] },
             { "name": "another-groveindex-bench-server-groveindexserver-server", "tags": ["wrangler-a"] }]`
         : "";
+    }
     return args[1] === "list"
       ? `a notice\n${JSON.stringify([
           { id: "1", name: "groveindex-bench-server-groveindexserver" },

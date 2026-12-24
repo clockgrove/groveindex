@@ -4,17 +4,9 @@
  */
 import type { BlobSource } from "./blob-source.ts";
 import { settled } from "./portable.ts";
-import type {
-  IngestRequest,
-  IngestJobStatus,
-  Price,
-  PutDocument,
-  PutOptions,
-  SourceReference,
-  SyncDocument,
-  SyncRequest,
-  SyncResult,
-} from "./contract.ts";
+import type { PutDocument, PutOptions } from "./contract/documents.ts";
+import type { IngestJobStatus, IngestRequest, SourceReference } from "./contract/jobs.ts";
+import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sync.ts";
 import { CANARY_VIEW } from "./canary.ts";
 import { patchIndexed } from "./edits.ts";
 import { type Embedder, embedderKey } from "./embedder.ts";
@@ -57,7 +49,15 @@ import {
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import { several } from "./several.ts";
-import type { CachedVector, FieldValue, Fields, Row, SourceRow, Store } from "./store.ts";
+import type {
+  CachedVector,
+  FieldValue,
+  Fields,
+  FilterTerm,
+  Row,
+  SourceRow,
+  Store,
+} from "./store.ts";
 import { failureOf, operate, Operation, operation } from "./telemetry.ts";
 import { heardOtherwise, hearing, markOf, type Transcriber } from "./transcriber.ts";
 

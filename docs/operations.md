@@ -4,7 +4,7 @@ How to check that a GroveIndex [HTTP server](server.md) is healthy, read its log
 
 ## Health
 
-`GET /healthz` and `GET /readyz` need no credential and return an empty body. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
+`GET /healthz` and `GET /readyz` need no credential and return an empty body. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable, the index can be read, was built by the same embedders, and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
 
 ## Memory
 
@@ -21,6 +21,19 @@ The local models need room beside that. In a 6 GiB container with a small index,
 
 Both settings take a positive integer of bytes. Anything else stops the start with `invalid_input`.
 
+Files, recordings and web pages are read in processes beside the server. The limits leave each up to about 1.8 GiB:
+
+| What is read                 | Memory it takes |
+| ---------------------------- | --------------: |
+| PDF of a few pages           |         0.3 GiB |
+| PDF of 50 pages with figures |         1.1 GiB |
+| Sound, 90 minutes            |          12 MiB |
+| HD video                     |         0.2 GiB |
+| 4K video                     |  0.5 to 0.9 GiB |
+| Web page                     |  0.2 to 0.7 GiB |
+
+One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. A long video holds up those behind it. The decoded sound of a recording takes about 6 MB a minute on top, once in `/tmp`, which may be in memory, and once in the server. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait. One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
+
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 
 A server loads the text and vector indexes into the index cache when it starts, and for a bucket again each time a write changes them. A search then does not wait for them. An index that does not fit is not loaded, and searches read it from the store. Compare `groveindex_index_bytes` with `groveindex_cache_limit_bytes{cache="index"}`. A text index takes several times its files' size in memory, so leave room.
@@ -35,14 +48,20 @@ On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does 
 | --------------------- | ------------------------- | ------- | ------------------------------------------------------------------------------------- |
 | `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long requests in progress may finish, from 0 to 600000. In code: `stopTimeoutMs`. |
 
-`server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`.
+`server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`, and its [update script](deploy.md#update-without-a-gap) stops a server only after another one has its traffic.
+
+## Disk space
+
+An index folder checks the free space of its disk before each batch of saves. `status()` and `gidx status` say when the disk is almost full: fewer bytes are free than the documents table takes, which its upkeep can need for a time. With still fewer, a save is refused with [`disk_full`](errors.md) before anything of it is written, while searches go on. A removal always goes through, and room is kept for writing the files again without what was removed. Make room, then send the refused saves again.
+
+The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine.
 
 ## Back up and restore
 
-An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
+An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
-1. **Stop the server** and wait until it has exited. A copy made while it writes can hold files from different moments, and may not open.
-2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. Include `_groveindex/`, `ingest/` and folders that start with a dot.
+1. **Stop the server** and wait until it has exited. In the Docker recipe, finish an interrupted [update](deploy.md#update-without-a-gap) first, or a second server can still write. A copy made while it writes can hold files from different moments, and may not open.
+2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. For R2, [set the AWS CLI up](deploy.md#back-up) first. Include `_groveindex/`, `ingest/`, `queue/`, the `ledger.db` files and folders that start with a dot.
 3. **Start the server.**
 
 To restore:
@@ -54,6 +73,29 @@ To restore:
 Restore a folder's copy into a folder and a bucket's into a bucket. The two keep an index in different tables, so a copy put into the other is refused with `index_format_unsupported`.
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
+
+## A copy in a bucket
+
+A server on a host keeps its index in a folder on the host's disk. With [`--copy`](cli.md#gidx-serve) it also keeps a copy of the folder in a bucket, so that a lost disk loses nothing that was saved long enough ago to be copied.
+
+```sh
+gidx serve --config server.json --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com
+```
+
+- **A save** is answered once it is on the disk. The copy follows in the background, after each save. A server with nothing new sends the bucket nothing.
+- **A removal** is answered once the copy has it too, so a restore does not bring the documents back. While the bucket cannot be reached, `remove` answers HTTP 202 with a `job`: search no longer finds the documents, and the [job](server.md#ingest-jobs) is `running` until the copy has the removal. A job that removes documents waits the same way. Nothing has to be sent again.
+- **Status.** `copy` in the index's status holds `writer`, whether this server writes the copy, `lacking`, the number of saves the copy does not have yet, and `error` while publishing fails.
+- **Removed documents** leave the copy with the folder's own files: [`removal`](privacy.md#removed-documents) is complete only once no object or unfinished upload in the bucket holds them.
+
+One folder writes a copy. A server that starts with an empty folder and finds a copy in the bucket refuses to start, with `store_settings_invalid`, and changes nothing in the bucket: an empty or missing folder never replaces or deletes the copy. A server also refuses a prefix that holds anything else, so give the copy a prefix of its own. A table that is missing from the folder stops publishing until it is back or [rebuilt](errors.md).
+
+**After a lost disk**, run [`gidx adopt`](cli.md#gidx-adopt) with a new, empty folder, then start the server on it. If the command ends early, run it again on the same folder: a server does not start on a folder that was not taken over completely. The folder then holds what the copy held: every save the old disk made after its last publish is lost, which is what `lacking` counted.
+
+**A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy does not have. It still answers searches. Stop it, and send the writes to the new server. Files it was uploading at that moment can stay in the bucket until the new server next completes a removal.
+
+**A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. Each start needs an empty folder. A follower ends, with exit code 1, when the copy it follows was replaced by an older one.
+
+The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.
 
 ## Logs
 
@@ -141,7 +183,7 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_lease_epoch`                      | gauge     |                        | The writer lease's epoch, which rises each time a server takes it. Bucket stores that have been written only, as are the next two.                                                                                     |
 | `groveindex_lease_held`                       | gauge     |                        | 1 when this server holds the lease.                                                                                                                                                                                    |
 | `groveindex_lease_holder_info`                | info      | `holder`               | The random id of the lease's holder, while it is held.                                                                                                                                                                 |
-| `groveindex_ingest_items`                     | gauge     | `state`                | Documents in the ingest ledger: `queued`, `converting`, `embedded`, `committed`, `failed`, `superseded` or `cancelled`.                                                                                                |
+| `groveindex_ingest_items`                     | gauge     | `state`                | Documents in the ingest ledger: `queued`, `converting`, `embedded`, `committed`, `failed`, `superseded` or `cancelled`. In a folder every save goes through the ledger, so a direct `put` counts too.                  |
 | `groveindex_ingest_oldest_item_age_seconds`   | gauge     |                        | Age of the oldest document not yet settled.                                                                                                                                                                            |
 | `groveindex_ingest_staging_bytes`             | gauge     |                        | Size of the processed documents waiting to be committed.                                                                                                                                                               |
 | `groveindex_ingest_commit_lag_seconds`        | histogram |                        | Time each document waited between being processed and committed.                                                                                                                                                       |

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { readFile } from "node:fs/promises";
-import { findAcross } from "../src/contract.ts";
+import { findAcross } from "../src/find-across.ts";
 import { LocalIndex } from "../src/local.ts";
 import type { Reranker } from "../src/rerank.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";

@@ -20,7 +20,17 @@ export interface Removal {
   unusedIn?: string[];
   /** The collection being rebuilt from the cached vectors. They are kept until it is built. */
   rebuilding?: string;
+  /** The ids of the removed documents by collection, which the ledger's settled rows still name. */
+  ids?: Record<string, string[]>;
+  /**
+   * Set when this holds only earlier versions of documents that were saved again. Those start no
+   * rewrite of their own: they go with the next one, or once they are `REPLACED_KEEP_MS` old.
+   */
+  replaced?: true;
 }
+
+/** How long the earlier version of a document that was saved again may stay in the store's files. */
+export const REPLACED_KEEP_MS = 24 * 60 * 60_000;
 
 /** Whether every copy of removed documents is gone. */
 export interface RemovalStatus {
@@ -29,10 +39,13 @@ export interface RemovalStatus {
   since?: string;
 }
 
-export const removalStatus = (held: Removal[]): RemovalStatus =>
-  held.length === 0
+/** Counts removals. The earlier version of a document that was saved again is not one. */
+export function removalStatus(all: Removal[]): RemovalStatus {
+  const held = all.filter((r) => !r.replaced);
+  return held.length === 0
     ? { complete: true }
     : { complete: false, since: new Date(Math.min(...held.map((r) => r.at))).toISOString() };
+}
 
 /** Names a vector without holding it. */
 export function fingerprint(vector: ArrayLike<number>): string {

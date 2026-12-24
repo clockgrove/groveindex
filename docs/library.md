@@ -22,13 +22,13 @@ const index = await openIndex({
 
 | Option          | Required | What it is                                                                                                                                                                                                                                                         |
 | --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dir`           | yes      | The backend's folder. It holds the filesystem write lock and, by default, the LanceDB store.                                                                                                                                                                       |
+| `dir`           | yes      | The backend's folder. It holds, by default, the LanceDB store.                                                                                                                                                                                                     |
 | `embedder`      | yes      | The first space. It takes images and text.                                                                                                                                                                                                                         |
 | `fields`        | yes      | The collection's declared fields, `{ name: type }`.                                                                                                                                                                                                                |
 | `collection`    |          | The collection's name. Default `"default"`.                                                                                                                                                                                                                        |
 | `spaces`        |          | More embedders, one space each, with distinct ids.                                                                                                                                                                                                                 |
 | `pictureOdds`   |          | The factor on the picture model's match odds when a words search [mixes its rankings](concepts.md#how-a-search-ranks); 10 when absent. A higher factor brings pictures without text ahead of documents more readily, so a library of mostly pictures may raise it. |
-| `reranker`      |          | A local cross-encoder for the [top ten fused hits](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order.                                                                      |
+| `reranker`      |          | The local cross-encoder for the [first ten documents](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order.                                                                   |
 | `transcriber`   |          | Turns the audio of changed documents into `transcript` views.                                                                                                                                                                                                      |
 | `language`      |          | The language of the collection's speech. Without it, the transcriber finds each recording's.                                                                                                                                                                       |
 | `store`         |          | `{ memory: true }`, `{ dir }`, an object-store spec for `openStore`, or an open `Store`. Default `{ dir }`.                                                                                                                                                        |
@@ -37,7 +37,7 @@ const index = await openIndex({
 | `unchanged`     |          | For an index without a `source`: given the recorded documents, whether what they came from is unchanged. `fresh` reports the answer.                                                                                                                               |
 | `readOnly`      |          | Never write. `find` reports whether the store is fresh for the source.                                                                                                                                                                                             |
 | `bodyLimit`     |          | The most bytes a pushed document's body may have. Default 256 MiB (`DEFAULT_BODY_LIMIT`).                                                                                                                                                                          |
-| `lockTimeoutMs` |          | How long a writer waits for a filesystem lock before `store_locked`. Default 60,000. S3 uses a lease instead.                                                                                                                                                      |
+| `lockTimeoutMs` |          | How long a write waits for its turn in an index folder before `store_locked`. Default 60,000. S3 uses a lease instead.                                                                                                                                             |
 | `onProgress`    |          | `(done, total) => void`, called as a refresh from `source` embeds documents.                                                                                                                                                                                       |
 
 With `backend: "local"` it returns a `LocalIndex`, which adds `close()`, [`jobs()`](#ingest-jobs) and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done.
@@ -286,7 +286,7 @@ const { job } = await jobs.submit({
 const { outcome, committed, failed, errors } = await jobs.wait(job);
 ```
 
-`index.jobs({ blobs?, claimMs? })` opens the index's jobs once and continues any an earlier process left unfinished. `submit` returns as soon as every document is recorded.
+`index.jobs({ blobs?, claimMs? })` opens the index's jobs once (`claimMs` is for a bucket) and continues any an earlier process left unfinished. `submit` returns as soon as every document is recorded.
 
 | Method                                                 | What it does                                                                                                                                                     |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -305,12 +305,12 @@ const status = await waitForJob(client, job);
 ```
 
 - **Sources.** `{ id, url, mediaType }` is fetched when the document's turn comes, over public `https` only, up to 64 MiB in 30 seconds. `{ id, sha256, mediaType }` is read from the blob source in `blobs`. A document sent in the request may take up to 64 MiB as JSON. A server with less than 4 GB of memory [takes less](operations.md#memory).
-- **Queue.** The `ingest` table in the store is the queue and the record. Submitted documents wait beside it, under `ingest/`, until their job ends. The table keeps a URL as given, a signed one included, until the record is dropped, [30 days or more](concepts.md#the-ingest-ledger) after it was sent.
+- **Queue.** In a folder, the [ledger](concepts.md#the-ingest-ledger) is the queue and the record, and submitted documents wait under `queue/` until they are committed. In a bucket, the `ingest` table is, and submitted documents wait under `ingest/` until their job ends. Either keeps a URL as given, a signed one included, until the record is dropped, [30 days or more](concepts.md#the-ingest-ledger) after it was sent.
 - **Price.** Hosted work is priced for the whole job before any of it is sent. The price is `"unknown"` when it is unpublished or a document cannot be read yet.
 - **Failures.** A document gets three attempts, spaced by backoff, and then fails with its error while the rest of the job commits. An embedding service that limits its rate (`rate_limited`) or fails (HTTP 5xx) costs no attempt for the first day: the document waits as long as the service asks, or 10 seconds. When nothing can be processed, for example because another writer holds the store, `blocked` says why and the job tries again without charging a document.
 - **Resends.** The same request is the same job while its result stands, so a resend embeds and writes nothing. If the job failed or its documents changed since, the request becomes a new job. `runId` starts a new run: the same `runId` and documents give the same job while its result stands, and a new `runId` runs again, so URLs are fetched again. It is not an idempotency key.
 - **Unknown job.** A job id the index does not hold is `not_found` from `job`, `controlJob` and `IngestJobs.status`, as over HTTP.
-- **Order.** The last write of a document wins, whether a job or a direct `put` or `remove` by id made it. Earlier ones end `superseded`. An earlier put waits while a later write is in the queue, and is indexed only if every later one fails or is cancelled. A queued removal does not wait. A direct `patch` or `remove` reaches queued documents too. A filter compares the fields each was sent with, and if a removal takes the last version of a document, it takes all of it, even if that version would have failed and an earlier one not. One document can count in both `removed` and `queued`. A job with nothing left but such puts says so in `blocked`, with the code `conflict`. Do not send it again: that makes a new, later write. Waiting for it takes as long as the later job, and a paused one holds it for as long as it is paused. A sync whose documents a later write replaced is not recorded in `builtFrom`; the next sync records it.
+- **Order.** The last write of a document wins, whether a job or a direct `put` or `remove` by id made it. Earlier ones end `superseded`. In a folder, a write that waits ends `superseded` as soon as a later put or removal of its document is recorded, and stays so if the later one fails or is cancelled. The rest of this paragraph is about a bucket. An earlier put waits while a later write is in the queue, and is indexed only if every later one fails or is cancelled. A queued removal does not wait. A direct `patch` or `remove` reaches queued documents too. A filter compares the fields each was sent with, and if a removal takes the last version of a document, it takes all of it, even if that version would have failed and an earlier one not. One document can count in both `removed` and `queued`. A job with nothing left but such puts says so in `blocked`, with the code `conflict`. Do not send it again: that makes a new, later write. Waiting for it takes as long as the later job, and a paused one holds it for as long as it is paused. A sync whose documents a later write replaced is not recorded in `builtFrom`; the next sync records it.
 - **Long sources.** Audio and video are embedded in overlapping time windows and paged documents ten pages at a time. A retry repeats only the span that was interrupted.
 
 ### Mapped formats
@@ -539,11 +539,9 @@ A `Transcriber` is `{ id, revision, paid, leavesMachine, transcribe(audio, { lan
 ```ts
 import {
   CLAP_MANIFEST,
-  RERANKER_MANIFEST,
   TEXT_MANIFEST,
   installSpeechModel,
   loadClap,
-  loadReranker,
   loadSiglip2,
   loadSpeech,
   loadTextModel,
@@ -552,7 +550,7 @@ import {
 } from "@clockgrove/groveindex";
 
 const modelsDir = ".models";
-for (const manifest of [undefined, TEXT_MANIFEST, RERANKER_MANIFEST, CLAP_MANIFEST]) {
+for (const manifest of [undefined, TEXT_MANIFEST, CLAP_MANIFEST]) {
   await setupModel({ modelsDir, ...(manifest && { manifest }) });
 }
 await installSpeechModel({ modelsDir });
@@ -562,7 +560,6 @@ const index = await openIndex({
   collection: "media",
   embedder: await loadSiglip2(modelsDir),
   spaces: [await loadTextModel(modelsDir), await loadClap(modelsDir)],
-  reranker: await loadReranker(modelsDir),
   transcriber: await loadSpeech("parakeet-tdt-0.6b-v3", modelsDir),
   fields: {},
 });
@@ -592,11 +589,11 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. A 
 
 ## Server and blob source
 
-| Export                     | What it does                                                                                                                                                                                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, fetch(request), close() }`. With `listen: false` it opens no port and answers only through `fetch`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options.                                           |
-| `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
-| `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
+| Export                     | What it does                                                                                                                                                                                                                                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, fetch(request), warm(), close() }`. `warm()` loads the models, after which [waiting jobs go on](server.md#warm-up-and-health). With `listen: false` it opens no port and answers only through `fetch`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options. |
+| `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }`                                                          |
+| `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                                                                         |
 
 Give `startServer` either open `indexes` or a `store` to open. The server closes the index it opens. You close any indexes you supplied. Multiple indexes must be local collections opened on the same store root. The API key selects the only tenant, `default`. The collection name defaults independently to `default`.
 

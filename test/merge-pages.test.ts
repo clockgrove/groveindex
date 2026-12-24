@@ -2,7 +2,7 @@ import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { findAcross } from "../src/contract.ts";
+import { findAcross } from "../src/find-across.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openClient } from "./helpers/client.ts";

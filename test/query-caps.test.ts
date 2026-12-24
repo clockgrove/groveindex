@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { mcpHttpHandler } from "../src/mcp.ts";
 import { Tenant } from "../src/tenant.ts";
-import type { FindQuery } from "../src/contract.ts";
+import type { FindQuery } from "../src/contract/find.ts";
 import { it, type TestContext } from "node:test";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";

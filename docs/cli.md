@@ -30,7 +30,7 @@ Every command takes these. Put them before or after the command name.
 | `--space-key-env <name>`     | none                                             | The environment variable that holds the hosted space's key.                                                                                                                                                                                                                                                                                           |
 | `--space-dimension <n>`      | the model's                                      | The hosted space's vector dimension.                                                                                                                                                                                                                                                                                                                  |
 | `--space-region <region>`    | none                                             | The hosted space's region (`bedrock`).                                                                                                                                                                                                                                                                                                                |
-| `--reranker <name>`          | `bundled`                                        | What reorders the best hits of a words search: `bundled`, `none`, or a [hosted reranker](models.md#hosted-rerankers): `jev`, `voyage` or `<route>/<vendor>/<model>`. Local index only.                                                                                                                                                                |
+| `--reranker <name>`          | `none`                                           | What reorders the best hits of a words search: `none`, `bundled` for the local model, or a [hosted reranker](models.md#hosted-rerankers), as `<route>/<vendor>/<model>`. Local index only.                                                                                                                                                            |
 | `--reranker-key-env <name>`  | By route                                         | The environment variable that holds the hosted reranker's key: by default `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`.                                                                                                                                                                                                                               |
 | `--ffmpeg <path>`            | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH`     | The FFmpeg binary for video and for audio other than WAV.                                                                                                                                                                                                                                                                                             |
 | `--scene-threshold <x>`      | `0.4`                                            | The scene-change threshold for video frames, above 0 and below 1. Higher keeps fewer frames.                                                                                                                                                                                                                                                          |
@@ -47,11 +47,11 @@ By default local models try CUDA on Linux x64, DirectML on Windows x64 or CoreML
 
 The state directory is the first of: `--state`, `$GROVEINDEX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GROVEINDEX_MODELS`, and `models` in `$GROVEINDEX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
 
-With the default `siglip2`, the local index uses SigLIP 2 for images and [Bekko](models.md) for document and transcript passages. A MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten fused hits before applying the limit on local words searches. Run `gidx setup` and rebuild indexes created without the text space.
+With the default `siglip2`, the local index uses SigLIP 2 for images and [Bekko](models.md) for document and transcript passages. With `--reranker bundled`, a MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten documents of a local words search before applying the limit. Run `gidx setup` and rebuild indexes created without the text space.
 
 Use `--text-url` and `--text-model` together on a local index. They cannot be combined with `--server` or a hosted text space. Repeat the options for indexing, searching and `gidx mcp`. Rebuild with `gidx index --rebuild` when switching encoders.
 
-Adding a hosted `--space` that accepts text cuts [passages by characters](documents.md#views), for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out Bekko. Any hosted space disables reranking.
+Adding a hosted `--space` that accepts text cuts [passages by characters](documents.md#views), for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out Bekko. `--reranker bundled` is refused beside a hosted embedder or space: use `none` or a hosted reranker.
 
 Each command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
@@ -80,6 +80,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx get <id>`               | Read one stored document                                            |
 | `gidx list`                   | Page through stored documents                                       |
 | `gidx serve`                  | Serve a folder or object store over HTTP, with MCP at `/mcp`        |
+| `gidx adopt`                  | After a lost disk, take over an index's copy in a bucket            |
 | `gidx mcp`                    | Run the MCP server over stdio                                       |
 
 ### gidx setup
@@ -465,7 +466,7 @@ gidx remove --where sensitivityLabel=expired
 gidx remove --all
 ```
 
-Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `conflict`. `--all` removes every document of the collection, indexed files included. Prints `removed: <n>`.
+Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `conflict`. `--all` removes every document of the collection, indexed files included. Prints `removed: <n>`. Against a server whose [copy in a bucket](operations.md#a-copy-in-a-bucket) does not have the removal yet, it also prints the job that is done once it has.
 
 ### gidx erase
 
@@ -641,6 +642,11 @@ The server prints its address and runs until SIGINT or SIGTERM. The API key sele
 | `--blob-endpoint <url>`               | none                | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                                                                |
 | `--blob-region <name>`                | none                | An `s3://` source's region.                                                                                                                                                         |
 | `--blob-credential <field=VARIABLE>`  | none                | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                               |
+| `--copy <url>`                        | none                | Keep a [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket): an `s3://bucket/prefix` URL. Only with an index folder, not with an `s3://` store.                 |
+| `--copy-endpoint <url>`               | none                | The copy's endpoint, for an S3-compatible store such as R2.                                                                                                                         |
+| `--copy-region <region>`              | none                | The copy's region.                                                                                                                                                                  |
+| `--copy-credential <field=VARIABLE>`  | the AWS variables   | A credential field of the copy (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                            |
+| `--follow`                            | off                 | Follow the copy and only read: download it into the empty folder `--index` names, keep up with it, and answer searches from it. Needs `--copy`.                                     |
 
 For an S3 store, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. Use `--store-credential` to supply a different mapping. A bucket used as a blob source has its own explicit `--blob-credential` mapping and [SDK requirements](server.md#read-media-by-hash).
 
@@ -652,6 +658,14 @@ gidx serve --config server.json --store s3://bucket/indexes/photos --store-endpo
 Create `server.json` and set the client key as in [Access](access.md). `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
 
 There is no TLS. Put the server behind your own TLS terminator before it leaves the machine.
+
+### gidx adopt
+
+```sh
+gidx adopt --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com
+```
+
+After a lost disk, makes the empty folder `--index` names the writer of the index's [copy in a bucket](operations.md#a-copy-in-a-bucket), and downloads the copy into it. Start the server on the folder afterwards. A server that still ran on the old folder stops taking saves. A folder that holds an index is refused, and nothing in it is changed. If the command ends early, run it again on the same folder. Takes `--copy`, `--copy-endpoint`, `--copy-region` and `--copy-credential`, as [`gidx serve`](#gidx-serve) does.
 
 ### gidx mcp
 

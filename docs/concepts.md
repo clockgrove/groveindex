@@ -86,7 +86,7 @@ GroveIndex pins these local models and checks each download by hash.
 | SigLIP2 base (`siglip2-base`, 768 dimensions)                     | `loadSiglip2`   | `embedder`: images and word queries for images                                                            | `gidx setup`                                 |
 | Bekko (`bekko-embedding-v1-a25m`, 384 dimensions)                 | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries                                               | `gidx setup`                                 |
 | BGE base (`bge-base-en-v1.5`, 768 dimensions, English)            | none            | [the words of a search](hosted.md#words-embedded-on-the-server) beside `cloudflare/baai/bge-base-en-v1.5` | the server images                            |
-| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten fused hits                                                                   | `gidx setup`                                 |
+| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten documents                                                                    | `gidx setup`                                 |
 | CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)         | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound                                               | `gidx setup`                                 |
 | Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech`    | `transcriber`: speech to `transcript` views, one per sentence                                             | `gidx setup`                                 |
 | Whisper large-v3-turbo (`whisper-large-v3-turbo`)                 | `loadSpeech`    | `transcriber`: speech to `transcript` views                                                               | `gidx setup --speech whisper-large-v3-turbo` |
@@ -128,7 +128,7 @@ These scores are anchored in one index, so a search merged across several indexe
 
 An example's signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, the lists of its inputs fuse by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. An input with no matches still has an empty list and contributes nothing to any score. With one input, fusion ends there.
 
-For a words-only search on a single default local index, the MiniLM cross-encoder reads the query alongside the original text of each of the first ten distinct hits. It reorders those hits before applying the requested limit. Ties keep their fused order. A [hosted reranker](models.md#hosted-rerankers) reads the first 20 documents, up to four passages of each, and the best passage becomes the hit; it also runs beside hosted spaces. Queries with examples, hosted spaces (for the local model), merged searches across indexes and searches with no text or transcript in the first ten hits bypass reranking. The final `rank` reflects the returned order. The original `score` and `signals` still explain fusion, so sorting again by score can undo reranking.
+A search keeps this order unless the index has a [reranker](models.md#reranking). The local one, a MiniLM cross-encoder, reads the query beside up to three passages of each of the first ten documents, as plain text after their title and headings. Each document's best passage becomes the hit. The documents are then ordered by Reciprocal Rank Fusion (k = 60) of the reranker's order and the search's, before the limit is applied. A [hosted reranker](models.md#hosted-rerankers) reads the first 20 documents, up to four passages of each in the same form, and its own order replaces the search's; it also runs beside hosted spaces. The local one is refused beside a hosted embedder or space. Either reads text and transcripts only: a picture or sound keeps the place the search gave it, and the documents with passages share the other places. Queries with examples and merged searches across indexes bypass reranking. The final `rank` reflects the returned order. The original `score` and `signals` still explain fusion, so sorting again by score can undo reranking.
 
 When a local `find` runs just one ranking, each hit keeps that ranking's raw `score`. With words alone and several rankings, the score is the mix's, from 0 to 1. With one example and several rankings, it is Σ 1/(60 + rank) over the signals that placed the hit. With several inputs, it is Σ 1/(60 + rank) over the per-input lists that placed the hit, using its rank in each list. A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
 
@@ -191,10 +191,18 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 
 `openIndex` returns an `Index` from one of two backends. Every value it takes and returns is plain JSON, so the two behave the same.
 
-- **`local`** runs in your process. Its `dir` holds the filesystem write lock and, by default, a LanceDB store. `store` can point elsewhere: `{ memory: true }`, `{ dir }`, or an `s3://` URI with credentials read from named environment variables.
+- **`local`** runs in your process. Its `dir` holds, by default, a LanceDB store. `store` can point elsewhere: `{ memory: true }`, `{ dir }`, or an `s3://` URI with credentials read from named environment variables.
 - **`server`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
 
-Each tenant has one write queue across its collections. A filesystem writer waits up to `lockTimeoutMs` (60 seconds by default) for the lock, then fails with `store_locked`. An S3 writer takes a [lease in the tenant root](recipes.md#one-writer-per-tenant). If another writer holds it, wait `details.retryAfterMs` milliseconds before retrying `store_locked`.
+Each tenant has one write queue across its collections. Programs that share an index folder write one at a time. Each records its save in the folder's [ledger](#the-ingest-ledger) first, and then one of them at a time commits what waits. A save that waits longer than `lockTimeoutMs` (60 seconds by default) for its turn is taken back and fails with `store_locked`. If the program whose turn it is gets killed, the next one goes on at once and finishes what it left. The index folder must be on a disk attached to the machine, not a network drive. An S3 writer takes a [lease in the tenant root](recipes.md#one-writer-per-tenant). If another writer holds it, wait `details.retryAfterMs` milliseconds before retrying `store_locked`.
+
+### Tables
+
+In a folder, an index keeps one documents table for each set of embedders. It holds a row for each searchable part of a document, a row for the document itself, a row for the embedders and a row for each collection's build record. A save, a replacement or a removal is one commit on that table, with the parts a document no longer has leaving in the same commit, so a reader sees all of a save or none of it. A save that fails part way changes nothing. The key column is declared as the table's primary key.
+
+In a bucket, the parts, the documents, the build records and the embedders are tables of their own, and a journal finishes a save that was cut off.
+
+Both keep the cache of vectors, the vendor jobs, the ingest jobs and the record of removals in tables of their own.
 
 ### Tables
 
@@ -222,10 +230,10 @@ In object storage a write saves its rows and is then done. It updates the indexe
 
 In a filesystem store, a space's vectors are compared one by one until it holds 10,000 of them. In object storage that ends at 256, because a search would read every vector from the bucket each time. The next batch written then builds a vector index, one for each space, which a search keeps in memory while it fits in [LanceDB's cache](operations.md), unlike the column. A search whose filter and kinds keep at least half of the rows, or that has neither, reads the groups of the index nearest the question, and more of them when those do not fill the answer. That finds nearly all of the nearest rows, not all. When they keep fewer rows, or fewer than the search asks for, it compares every vector they keep, so none is missed. The [store bench](bench.md#vector-index) has the numbers and settings. Some rows are compared outside the index:
 
-- Rows the index does not cover yet, so a new document is found at once. In a filesystem store each batch adds them to the index. In object storage they are added when the table's files are merged, and once 256 wait, or 1 for every 128 the index covers if that is more, also while a job runs.
+- Rows the index does not cover yet, so a new document is found at once. In a folder the upkeep adds them, once more than 10,000 wait. In object storage they are added when the table's files are merged, and once 256 wait, or 1 for every 128 the index covers if that is more, also while a job runs.
 - The rows of a search filtered to named ids or hashes.
 
-LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 2 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. In object storage, the files of a table are merged after 8 writes, after more as it grows, and after 32 from about 130,000 rows. Each merge writes the table's text and scalar indexes again, so beyond that size the work per write grows with the table. Replaced versions are deleted after every 25 writes. A server answers a write to a bucket as soon as the document can be found, and does this upkeep after it; a write that comes meanwhile waits for one table at most when versions are deleted. Until the upkeep has run, a search reads the new rows without the help of the indexes, and finds the same. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
+LanceDB writes a new version of a table for each change. In a folder, the saves that wait are committed together as one new version, up to 64 documents at a time, and a `put` of the calling program goes first. The upkeep merges small data files, adds the new rows to the indexes and deletes the versions replaced more than 2 minutes before. It runs beside saves and searches, and only when more than 10,000 rows are outside the text index or a removal is to be erased, so disk use follows the size of the index. A save always wins over it: an upkeep that lost to a save runs again with the saves waiting. Reads already running keep the version they started on. In object storage, the files of a table are merged after 8 writes, after more as it grows, and after 32 from about 130,000 rows. Each merge writes the table's text and scalar indexes again, so beyond that size the work per write grows with the table. Replaced versions are deleted after every 25 writes. A server answers a write to a bucket as soon as the document can be found, and does this upkeep after it; a write that comes meanwhile waits for one table at most when versions are deleted. Until the upkeep has run, a search reads the new rows without the help of the indexes, and finds the same. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
 
 ### What saved means
 
@@ -239,7 +247,9 @@ A write that got no answer may be kept or not. Send it again: the same content i
 
 ### The ingest ledger
 
-The `ingest` table holds one row per document of each [ingest job](library.md#ingest-jobs), with its state and its place in the order of writes. It is the queue itself, shared by the collections of the store. Workers claim documents through files under `ingest/` in the store root, so only the writer that holds the store changes tables.
+In a folder, the ledger is the file `ledger.db`. It holds one row for each save, removal and document of an [ingest job](library.md#ingest-jobs), with its state and its number in the order of writes. Every write is recorded there, and forced to the disk, before the index changes. The documents that were sent wait in files under `queue/` until they are committed. One step takes up to 64 waiting documents in that order, converts and embeds them, and commits them to the index together. Each document's rows carry the number of their write, so a step that runs twice changes nothing the second time, and an older write never replaces a newer one. A program that is killed leaves its rows waiting, and the next program that saves or runs jobs commits them. A job's rows are dropped 30 days after it was sent, once it has ended.
+
+In a bucket, the `ingest` table holds one row per document of each job, with its state and its place in the order of writes. It is the queue itself, shared by the collections of the store. Workers claim documents through files under `ingest/` in the store root, so only the writer that holds the store changes tables.
 
 A step of a job takes up to 64 documents. It reads their records, and only the state of the job's others. The results wait under `ingest/` until a commit has them, and are then deleted. A job's records are dropped 30 days after it was sent, once it has ended, when a later job ends. They stay while an earlier job is still open.
 
@@ -251,11 +261,11 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 | Field               | Meaning                                                                           |
 | ------------------- | --------------------------------------------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 3 in a folder and format 2 in a bucket. |
+| `formatVersion`     | The index format. GroveIndex reads format 4 in a folder and format 2 in a bucket. |
 | `groveIndexVersion` | The last writer's GroveIndex version.                                             |
 | `lanceVersion`      | The last writer's `@lancedb/lancedb` version.                                     |
 
-An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, is refused by a version that reads format 3.
+An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, or of format 3, which kept waiting work and removals in tables, is refused by a version that reads format 4.
 
 ## Versions
 

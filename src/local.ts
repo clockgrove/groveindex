@@ -3,6 +3,7 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import { markdownToText } from "@clockgrove/groveconvert";
 import type { RemovalStatus } from "./removal.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { resolve } from "node:path";
@@ -16,55 +17,50 @@ import {
   wholeText,
 } from "./search-page.ts";
 import type {
-  DocumentSelector,
-  PatchResult,
   EmbedderIdentity,
-  Example,
-  FindQuery,
-  FindResult,
-  SpaceLeftOut,
-  HeldViewsRequest,
-  HeldViewsResult,
-  Index,
   IndexDescription,
-  IngestJobAction,
-  IngestJobStatus,
-  IngestRequest,
+  SpaceDescription,
+} from "./contract/description.ts";
+import type {
+  DocumentSelector,
+  GetRequest,
+  ListRequest,
+  ListResult,
+  PatchResult,
   PutDocument,
   PutOptions,
   PutWritten,
-  RemoveResult,
-  RemoveSelector,
-  SpaceDescription,
-  StatusOptions,
-} from "./contract.ts";
-import { sourceDocument } from "./portable.ts";
+  StoredDocument,
+} from "./contract/documents.ts";
 import type {
+  Example,
+  FindQuery,
+  FindResult,
   IndexHit,
-  Passage,
-  DecoderStatus,
-  IndexStatus,
-  PendingResult,
-  Price,
   OutliersRequest,
   OutliersResult,
+  Passage,
   Signal,
-  SignalName,
+  SpaceLeftOut,
+} from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobAction, IngestJobStatus, IngestRequest } from "./contract/jobs.ts";
+import type { RemoveResult, RemoveSelector } from "./contract/removal.ts";
+import type { DecoderStatus, IndexStatus, StatusOptions } from "./contract/status.ts";
+import type {
+  HeldViewsRequest,
+  HeldViewsResult,
+  PendingResult,
+  Price,
   SyncContent,
   SyncDocument,
   SyncRequest,
   SyncWritten,
-} from "./contract.ts";
+} from "./contract/sync.ts";
+import { sourceDocument, fromBase64 } from "./portable.ts";
 import { rerank, RERANK_LIMIT, type Reranker } from "./rerank.ts";
 import { checkDrift } from "./canary.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
-import {
-  type GetRequest,
-  type ListRequest,
-  type ListResult,
-  type StoredDocument,
-  fromBase64,
-} from "./contract.ts";
 import {
   cacheKey,
   type Embedder,
@@ -105,6 +101,7 @@ import {
   type SearchIndexOptions,
   startOver,
   storedVector,
+  type SignalName,
 } from "./find.ts";
 import {
   sourceBatches,
@@ -122,9 +119,10 @@ import {
   TEXT_VIEW,
   VECTOR_TAG,
 } from "./indexer.ts";
-import type { IngestJobs, JobOptions } from "./ingest-jobs.ts";
+import type { IngestJobs, JobHost, JobOptions } from "./ingest-jobs.ts";
 import type { IngestItem, QueuedFields } from "./ingest-ledger.ts";
 import { LanceStore } from "./lance-store.ts";
+import type { FolderSaves } from "./step.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
 import { embedding, staged } from "./telemetry.ts";
@@ -144,6 +142,8 @@ import {
 } from "./source.ts";
 import { filterTerm } from "./wire.ts";
 import {
+  numbered,
+  tended,
   readForWrite,
   writeBatch,
   type EraseOptions,
@@ -313,6 +313,16 @@ export class LocalIndex implements Index {
     return this.engine.leasedStore;
   }
 
+  /** The store when the index is kept in a folder, where every save goes through the ledger. */
+  private get folderStore(): LanceStore | undefined {
+    const { store } = this;
+    return store instanceof LanceStore && store.folder && !this.o.readOnly ? store : undefined;
+  }
+
+  private async saves(): Promise<FolderSaves> {
+    return (await this.queue()) as FolderSaves;
+  }
+
   /** Whether the index has ingest jobs: it is writable and kept in a folder or a bucket. */
   get durable(): boolean {
     return this.o.readOnly !== true && this.store instanceof LanceStore;
@@ -343,6 +353,8 @@ export class LocalIndex implements Index {
           fields: o.fields,
           platform: o.platform,
           importLance: o.importLance,
+          ...(o.lockTimeoutMs !== undefined && { lockTimeoutMs: o.lockTimeoutMs }),
+          ...(o.readOnly && { readOnly: true }),
         });
     if (o.language !== undefined && o.language.trim() === "") {
       throw invalid("The language must be a non-empty language code.", { language: o.language });
@@ -406,8 +418,18 @@ export class LocalIndex implements Index {
       options,
       async () =>
         this.spaces.every((space) => space.ready?.() ?? true) &&
-        ((await this.store.ready?.()) ?? false),
+        ((await this.store.ready?.()) ?? false) &&
+        (await this.usable()),
     );
+  }
+
+  /** Fails as every search would on an index of another format, or built by other embedders. */
+  private async usable(): Promise<true> {
+    await this.store.format?.();
+    // Another collection of the store may have been rebuilt with other embedders.
+    await this.engine.assertSameEmbedder({ sameTablesOnly: true });
+    await this.engine.assertNotElsewhere();
+    return true;
   }
 
   collections(options?: ReadOptions): Promise<CollectionInfo[]> {
@@ -564,7 +586,22 @@ export class LocalIndex implements Index {
     this.checkVectors(req);
     const lock = await this.engine.acquireWriter();
     try {
+      // Before the number, which reads the documents.
       if (req.rebuild) await this.store.dropDamaged?.();
+      return await numbered(this.store, () => this.syncUnder(req, docs, origin));
+    } finally {
+      await lock.release();
+      await this.tidyReleased();
+    }
+  }
+
+  /** Called with the writer held, under one number: a newer save of a document stands. */
+  private async syncUnder(
+    req: SyncRequest,
+    docs: SourceDocument[],
+    origin: string,
+  ): Promise<SyncWritten> {
+    {
       const { contents, changes, needed } = await readForWrite(this.store, async () => {
         if (!req.rebuild) await this.engine.assertSameEmbedder();
         return this.checkListing(req, docs, origin);
@@ -600,7 +637,7 @@ export class LocalIndex implements Index {
       await this.supersede(
         changes.stale.filter((d) => contents.get(d.id) !== undefined).map((d) => d.id),
       );
-      if (stats.written + stats.removed > 0) await this.store.optimize();
+      if (stats.written + stats.removed > 0) await tended(this.store);
       // The vectors a paid rebuild needs again are kept until every document is back.
       await this.tidyAfterWrite({
         removed: stats.removed > 0,
@@ -618,8 +655,6 @@ export class LocalIndex implements Index {
         embeddedVideo: stats.embeddedVideo,
         transcribedS: stats.transcribedS,
       };
-    } finally {
-      await lock.release();
     }
   }
 
@@ -1302,8 +1337,9 @@ export class LocalIndex implements Index {
             asked,
             ranked.map((hit) => hit.row),
             fields,
+            { searchText: classify.headings },
           ),
-          readRows(asked, others.flat(), fields),
+          readRows(asked, others.flat(), fields, { searchText: classify.headings }),
         ]);
         const byKey = new Map(passages.flatMap((row) => (row ? [[row.key, row]] : [])));
         const read = ranked.flatMap((hit, i) => {
@@ -1314,19 +1350,31 @@ export class LocalIndex implements Index {
         // A document that is gone since it was ranked gives its place to the next.
         documents.splice(0, ranked.length, ...read.map(({ hit }) => hit));
         return read.map(({ hit, row, more }) => {
-          const texts = more.filter((r) => r.text !== undefined).slice(0, perDocument - 1);
-          return [row, ...texts].map((row, i) => {
-            const own = i === 0 ? hit : { ...hit, row };
-            resolved.set(own, row);
-            return { hit: own, media: row.viewKind, text: row.text };
-          });
+          resolved.set(hit, row);
+          // A picture or sound has only its file name as text, which says nothing of what it holds.
+          return [row, ...more]
+            .filter((r) => r.viewKind === "text" || r.viewKind === "transcript")
+            .slice(0, perDocument)
+            .map((passage) => {
+              const own = passage === row ? hit : { ...hit, row: passage };
+              resolved.set(own, passage);
+              const text = classify.headings
+                ? markdownToText(passage.searchText ?? passage.text ?? "")
+                : passage.text;
+              return { hit: own, text };
+            });
         });
       });
       checkDeadline();
-      if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
+      // Documents without a passage to read keep their places; the others fill the rest.
+      const places = groups.flatMap((group, i) => (group.length > 0 ? [i] : []));
+      if (places.length > 0) {
         try {
-          const reordered = await staged("rerank", () => rerank(words, groups, classify));
-          documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
+          const read = places.map((i) => groups[i]!);
+          const reordered = await staged("rerank", () => rerank(words, read, classify));
+          reordered.forEach(({ hit }, i) => {
+            documents[places[i]!] = hit;
+          });
           if (classify.hosted) reranked = { by: classify.hosted.id };
         } catch (err) {
           // A service that is down must not take search with it: the fused order stands.
@@ -1458,8 +1506,10 @@ export class LocalIndex implements Index {
     const canonical = new Map<string, LoadedDocument>();
     const docs: SourceDocument[] = [];
     const unread: UnreadDocument[] = [];
+    const sent: Awaited<ReturnType<typeof readPut>>[] = [];
     for (const d of given) {
       const read = await readPut(d, limit);
+      sent.push(read);
       const { source, loaded, warnings } = await canonicalizePut(
         read.doc,
         this.o.fields,
@@ -1472,7 +1522,8 @@ export class LocalIndex implements Index {
       canonical.set(source.id, loaded);
       for (const { code, message } of warnings) unread.push({ id: source.id, code, message });
     }
-    const lock = await this.engine.acquireWriter();
+    const folder = this.folderStore && (await this.saves());
+    const lock = folder ? { release: async () => {} } : await this.engine.acquireWriter();
     try {
       const changes = await readForWrite(this.store, async () => {
         await this.engine.assertSameEmbedder();
@@ -1500,6 +1551,30 @@ export class LocalIndex implements Index {
             ),
         );
         if (audible) throw transcriberNotNamed(t, "put");
+      }
+      if (folder) {
+        // Written to the ledger first. A step, this program's or another's, commits them.
+        const saved = await folder.put(
+          docs.map((source, i) => ({
+            doc: sent[i]!.doc,
+            ...(sent[i]!.sourcePath !== undefined && { sourcePath: sent[i]!.sourcePath }),
+            prepared: {
+              doc: source,
+              loaded: canonical.get(source.id) as LoadedDocument,
+              warnings: unread.filter(({ id }) => id === source.id),
+            },
+          })),
+          options,
+        );
+        return {
+          writtenIds: saved.written,
+          unchangedIds: saved.unchanged,
+          embeddedImages: saved.counts.embeddedImages ?? 0,
+          embeddedTexts: saved.counts.embeddedTexts ?? 0,
+          embeddedAudio: saved.counts.embeddedAudio ?? 0,
+          transcribedS: saved.counts.transcribedS ?? 0,
+          ...(saved.unread.length > 0 && { unread: saved.unread }),
+        };
       }
       const stats = await refreshTree({
         store: this.store,
@@ -1620,8 +1695,8 @@ export class LocalIndex implements Index {
 
   async remove(selector: RemoveSelector): Promise<RemoveResult> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
-    const { changed, queued } = await this.mutateDocuments(selector);
-    return { removed: changed, queued, at: new Date().toISOString() };
+    const { changed, queued, job } = await this.mutateDocuments(selector);
+    return { removed: changed, queued, at: new Date().toISOString(), ...(job && { job }) };
   }
 
   /**
@@ -1633,7 +1708,8 @@ export class LocalIndex implements Index {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
     const due = await this.store.eraseDue?.();
     if (!due && !options.now) return this.removal();
-    const lock = await this.engine.acquireWriter();
+    // A folder's upkeep takes its own lock, beside the saves.
+    const lock = this.folderStore ? { release: async () => {} } : await this.engine.acquireWriter();
     try {
       // The files of a removal are replaced first, and deleted at the next look.
       const status = await this.tidy(options);
@@ -1659,7 +1735,7 @@ export class LocalIndex implements Index {
   /** Called with the writer held. */
   private async upkeep(changed: boolean, o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
     if (this.tendsLater(changed)) return;
-    if (changed) await this.store.optimize();
+    if (changed) await tended(this.store);
     await this.tidyAfterWrite(o);
   }
 
@@ -1670,6 +1746,10 @@ export class LocalIndex implements Index {
    */
   async tend(o: { written?: boolean; pause: () => boolean }): Promise<boolean> {
     const { store } = this;
+    if (this.folderStore) {
+      this.folderStore.upkeepSoon();
+      return false;
+    }
     if (!(store instanceof LanceStore) || !(o.written || (await store.eraseDue()))) return false;
     const lock = await this.engine.acquireWriter();
     try {
@@ -1690,19 +1770,34 @@ export class LocalIndex implements Index {
    * says that copies are left, and the next look or `finishRemoval` goes on.
    */
   private async tidyAfterWrite(o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
-    await this.tidy(o).catch(() => {});
+    const { folderStore } = this;
+    if (!folderStore) return void (await this.tidy(o).catch(() => {}));
+    // A folder's upkeep runs beside the saves. What a sync removed, and what a rebuild must erase
+    // now, wait only for the lock's release.
+    if (o?.now || o?.built || o?.removed) this.tidyNext = { ...this.tidyNext, ...o };
+    else folderStore.upkeepSoon();
   }
 
-  /** Called with the writer held. */
+  /** What a folder's write under the step lock left to erase once the lock is released. */
+  private tidyNext?: Parameters<LocalIndex["tidy"]>[0];
+
+  private async tidyReleased(): Promise<void> {
+    const o = this.tidyNext;
+    this.tidyNext = undefined;
+    if (o) await this.tidy(o).catch(() => {});
+  }
+
+  /** Called with a bucket's writer held, and for a folder without its step lock. */
   private async tidy(o: Omit<EraseOptions, "sweep"> = {}): Promise<RemovalStatus> {
     const { store } = this;
     if (!(store instanceof LanceStore)) return { complete: true };
+    if (store.folder) return store.erase(o);
     return store.erase({
       ...o,
       sweep: async (cutoff, removedAt) => {
         const [{ sweepIngest }, { files }] = await Promise.all([
           import("./ingest-sweep.ts"),
-          this.queue(),
+          this.queue() as Promise<IngestJobs>,
         ]);
         return sweepIngest(store, files, cutoff, removedAt);
       },
@@ -1746,7 +1841,43 @@ export class LocalIndex implements Index {
   private async mutateDocuments(
     selector: RemoveSelector,
     fields?: Record<string, FieldValue>,
-  ): Promise<{ changed: number; queued: number }> {
+  ): Promise<{ changed: number; queued: number; job?: string }> {
+    if (this.folderStore) {
+      // Queued in the ledger, after every waiting write of the same documents. They are chosen
+      // from what the index holds and what the waiting writes will make of it.
+      const saves = await this.saves();
+      const remove = !fields;
+      for (;;) {
+        const { at, documents } = await saves.pending();
+        const ids = new Set<string>();
+        let queued = 0;
+        for (const { path } of await this.selectDocuments(selector, remove))
+          if (!documents.has(path)) ids.add(path);
+        const named = isFilter(selector) ? undefined : new Set([selector as string[]].flat());
+        for (const [id, pending] of documents) {
+          if (pending.gone || (named && !isAll(selector) && !named.has(id))) continue;
+          const held = pending.put ? undefined : await this.get({ id });
+          if (!pending.put && !held) continue;
+          const now = { ...held?.fields, ...pending.put, ...pending.patch };
+          if (isFilter(selector) && !isAll(selector)) {
+            if (!meets(now as Record<string, FieldValue>, selector.filter, this.o.fields)) continue;
+          }
+          // A removal by filter leaves what another origin keeps.
+          if (remove && !isAll(selector)) {
+            if (pending.put && pending.origin !== PUSH_ORIGIN) continue;
+            if (held && !(await this.selectDocuments([id], true)).length) continue;
+          }
+          ids.add(id);
+          if (pending.put) queued++;
+        }
+        if (!ids.size) {
+          await this.engine.assertNotElsewhere();
+          return { changed: 0, queued: 0 };
+        }
+        const made = await saves.change([...ids], at, fields, remove && isAll(selector));
+        if (made) return { ...made, queued };
+      }
+    }
     const lock = await this.engine.acquireWriter();
     try {
       const selected = await readForWrite(this.store, () => this.selectWrites(selector, !fields));
@@ -1833,6 +1964,8 @@ export class LocalIndex implements Index {
         retention: r.retention,
       })),
     ];
+    const disk = await this.folderStore?.disk();
+    const copy = this.folderStore?.copy?.status();
     return {
       collection: this.collection,
       backend: "local",
@@ -1847,6 +1980,8 @@ export class LocalIndex implements Index {
           : { id: recorded.id, revision: recorded.revision, dimension: recorded.dimension },
       documents: engine.files,
       removal: await this.removal(),
+      ...(disk?.low && { disk }),
+      ...(copy && { copy }),
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? await this.fresh() : engine.fresh,
       ...(engine.heardOtherwise && { heardOtherwise: engine.heardOtherwise }),
@@ -1867,7 +2002,7 @@ export class LocalIndex implements Index {
 
   /** A write outside a job comes after everything jobs have yet to index for the same documents. */
   private async supersede(ids: string[]): Promise<number> {
-    if (!(this.store instanceof LanceStore) || !ids.length) return 0;
+    if (!(this.store instanceof LanceStore) || this.folderStore || !ids.length) return 0;
     const { IngestLedger } = await import("./ingest-ledger.ts");
     const queued = await new IngestLedger(this.store).supersede(this.collection, ids);
     (await this.opened)?.stir();
@@ -1875,7 +2010,7 @@ export class LocalIndex implements Index {
   }
 
   private async supersedeAll(): Promise<number> {
-    if (!(this.store instanceof LanceStore)) return 0;
+    if (!(this.store instanceof LanceStore) || this.folderStore) return 0;
     const { IngestLedger } = await import("./ingest-ledger.ts");
     const queued = await new IngestLedger(this.store).supersedeAll(this.collection);
     (await this.opened)?.stir();
@@ -1887,7 +2022,9 @@ export class LocalIndex implements Index {
    * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
    * a folder or a bucket has them. Closing the index stops them where they can resume.
    */
-  async jobs(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs> {
+  async jobs(
+    options: Omit<JobOptions, "files" | "objects"> = {},
+  ): Promise<IngestJobs | FolderSaves> {
     const jobs = await this.queue(options);
     jobs.start();
     return jobs;
@@ -1906,20 +2043,25 @@ export class LocalIndex implements Index {
     return (await this.queue()).control(id, action);
   }
 
-  private queue(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs> {
+  /** @internal As `jobs`, without continuing any. */
+  queue(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs | FolderSaves> {
     this.opened ??= this.openJobs(options);
     this.opened.catch(() => {
       this.opened = undefined;
     });
     return this.opened;
   }
-  private opened?: Promise<IngestJobs>;
+  private opened?: Promise<IngestJobs | FolderSaves>;
 
-  private async openJobs(options: Omit<JobOptions, "files" | "objects">): Promise<IngestJobs> {
+  private async openJobs(
+    options: Omit<JobOptions, "files" | "objects">,
+  ): Promise<IngestJobs | FolderSaves> {
     const { store } = this;
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
     if (!(store instanceof LanceStore))
       throw invalid("Ingest jobs need an index kept in a folder or a bucket.");
+    const host = this.jobHost(store);
+    if (store.folder) return new (await import("./step.ts")).FolderSaves(host, options);
     const [{ IngestJobs }, { IngestObjects }, { localIngestFiles }] = await Promise.all([
       import("./ingest-jobs.ts"),
       import("./ingest-objects.ts"),
@@ -1927,65 +2069,71 @@ export class LocalIndex implements Index {
     ]);
     const { bucket } = store;
     const objects = bucket && new IngestObjects(bucket.uri, bucket.options);
+    const jobs = new IngestJobs(host, {
+      ...options,
+      ...(objects && { objects }),
+      files: objects ?? localIngestFiles(store.dir),
+    });
+    return jobs;
+  }
+
+  /** The parts of this index its jobs and saves work with. */
+  private jobHost(store: LanceStore): JobHost {
     const single = (request: SyncRequest) => {
       const docs = this.documents(request);
       return { docs, contents: new Map(request.documents.map((d) => [d.id, d.content])) };
     };
-    const jobs = new IngestJobs(
-      {
-        store,
-        collection: this.collection,
-        spaces: this.spaces,
-        fields: this.o.fields,
-        ...(this.o.transcriber && { transcriber: this.o.transcriber }),
-        ...(this.language !== undefined && { language: this.language }),
-        bodyLimit: this.o.bodyLimit ?? DEFAULT_BODY_LIMIT,
-        hosted: this.spaces.some((space) => hostedOf(space) !== undefined),
-        writing: async (work) => {
-          const lock = await this.engine.acquireWriter();
-          try {
-            return await readForWrite(store, work);
-          } finally {
-            await lock.release();
-          }
-        },
-        assertSameEmbedder: () => this.engine.assertSameEmbedder(),
-        startOver: (origin) => startOver(store, this.spaces, this.collection, origin),
-        upkeep: async (done) => {
-          if (!this.tendsLater(true) && done) await store.optimize();
-        },
-        originOf: (request) => this.originOf(request),
-        checkSync: (request) => {
-          this.documents(request);
-          this.checkVectors(request);
-        },
-        listing: (request, view) =>
-          this.checkListing(request, this.documents(request), this.originOf(request), view),
-        checkSent: async (request, stale, into) => {
-          this.checkTranscriberNamed(request, stale);
-          await this.requireVectors(stale, single(request).contents, new Map(), into);
-        },
-        loadSent: (request) => {
-          const doc = single(request).docs[0]!;
-          return { doc, loaded: this.sentContent(request.documents[0]!, true) };
-        },
-        cacheSent: (request, into) => this.cacheSent(request, single(request).docs, into),
-        checkPut: (mediaType, { transcriber }) => {
-          const t = this.o.transcriber;
-          if (t && gated(t) && transcriber !== t.id && mediaType?.startsWith("audio/"))
-            throw transcriberNotNamed(t, "put");
-        },
-        price: async (doc, loaded) =>
-          this.priced(
-            await this.pendingOf(
-              { list: async () => [doc], load: async () => loaded },
-              { stale: [doc], previous: new Map() },
-            ),
-          ).price,
+    return {
+      store,
+      collection: this.collection,
+      spaces: this.spaces,
+      fields: this.o.fields,
+      ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+      ...(this.language !== undefined && { language: this.language }),
+      bodyLimit: this.o.bodyLimit ?? DEFAULT_BODY_LIMIT,
+      hosted: this.spaces.some((space) => hostedOf(space) !== undefined),
+      writing: async (work) => {
+        const lock = await this.engine.acquireWriter();
+        try {
+          return await readForWrite(store, work);
+        } finally {
+          await lock.release();
+        }
       },
-      { ...options, ...(objects && { objects }), files: objects ?? localIngestFiles(store.dir) },
-    );
-    return jobs;
+      assertSameEmbedder: () => this.engine.assertSameEmbedder(),
+      startOver: (origin) => startOver(store, this.spaces, this.collection, origin),
+      upkeep: async (done) => {
+        if (!this.tendsLater(true) && done) await tended(store);
+      },
+      originOf: (request) => this.originOf(request),
+      checkSync: (request) => {
+        this.documents(request);
+        this.checkVectors(request);
+      },
+      listing: (request, view) =>
+        this.checkListing(request, this.documents(request), this.originOf(request), view),
+      checkSent: async (request, stale, into) => {
+        this.checkTranscriberNamed(request, stale);
+        await this.requireVectors(stale, single(request).contents, new Map(), into);
+      },
+      loadSent: (request) => {
+        const doc = single(request).docs[0]!;
+        return { doc, loaded: this.sentContent(request.documents[0]!, true) };
+      },
+      cacheSent: (request, into) => this.cacheSent(request, single(request).docs, into),
+      checkPut: (mediaType, { transcriber }) => {
+        const t = this.o.transcriber;
+        if (t && gated(t) && transcriber !== t.id && mediaType?.startsWith("audio/"))
+          throw transcriberNotNamed(t, "put");
+      },
+      price: async (doc, loaded) =>
+        this.priced(
+          await this.pendingOf(
+            { list: async () => [doc], load: async () => loaded },
+            { stale: [doc], previous: new Map() },
+          ),
+        ).price,
+    };
   }
 
   /** Stops the jobs after the document in progress. The next `jobs()` continues them. */
@@ -1995,8 +2143,16 @@ export class LocalIndex implements Index {
     await (await opened)?.stop();
   }
 
+  /** Ends the jobs' step and a folder's upkeep in progress, then closes the store. */
   close(): void | Promise<void> {
-    if (!this.opened) return this.engine.close();
-    return this.stopJobs().finally(() => this.engine.close());
+    const { folderStore } = this;
+    if (!this.opened && !folderStore?.tending && !folderStore?.copy) return this.engine.close();
+    return (
+      this.stopJobs()
+        .then(() => folderStore?.idle())
+        // What this program saved goes to the folder's copy before it ends, if the bucket answers.
+        .then(async () => void (await folderStore?.copy?.reach()))
+        .finally(() => this.engine.close())
+    );
   }
 }

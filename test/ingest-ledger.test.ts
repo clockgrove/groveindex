@@ -4,7 +4,11 @@ import { INGEST_BATCH_SIZE, type IngestInput, IngestLedger } from "../src/ingest
 import { LanceStore } from "../src/lance-store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-const options = { embedders: [{ id: "text", revision: "1", dimension: 2 }], fields: {} };
+const options = {
+  embedders: [{ id: "text", revision: "1", dimension: 2 }],
+  fields: {},
+  bucketTables: true,
+};
 const input: IngestInput = {
   job: "job's id",
   collection: "a",

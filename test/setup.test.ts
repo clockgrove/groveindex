@@ -24,7 +24,7 @@ import { speechModels } from "@clockgrove/groveconvert/media";
 import { chooseSpeech, chosenSpeech, speechManifests } from "../src/speech.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { BaselineReadiness } from "../src/contract.ts";
+import type { BaselineReadiness } from "../src/contract/baseline.ts";
 import { serverScope } from "../src/sandbox.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { installedAudioModels, mcpSetup, setup } from "../src/surface.ts";

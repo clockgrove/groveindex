@@ -1,0 +1,304 @@
+import type { Index } from "./contract/index-interface.ts";
+import type {
+  PendingResult,
+  SyncContent,
+  SyncDocument,
+  SyncRequest,
+  SyncResult,
+  SyncView,
+  SyncWritten,
+} from "./contract/sync.ts";
+import { type ReadOptions, checkDeadline, readOptions, withDeadline } from "./deadline.ts";
+import { GroveIndexError } from "./errors.ts";
+import { imagePixels, mediaSeconds } from "./hosted/media.ts";
+import { toBase64, waitForJob } from "./portable.ts";
+import {
+  type ListingOmission,
+  type LoadedView,
+  type Source,
+  type SourceDocument,
+  SourceOmitted,
+  type UnreadDocument,
+  sha256Hex,
+  viewKind,
+  viewSha256,
+} from "./source.ts";
+import { transcriberNotNamed } from "./transcriber.ts";
+
+/** `syncSource` with `wait: false` against an index that queues: the jobs still to finish. */
+export interface SourceSyncQueued {
+  jobs: string[];
+  /** Files, sidecars and individual fields omitted during sync. */
+  leftOut?: ListingOmission[];
+  unread?: UnreadDocument[];
+}
+
+export type SourceSyncResult = SyncWritten | SourceSyncQueued;
+
+function listing(docs: SourceDocument[]): SyncDocument[] {
+  return docs.map((d) => {
+    const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
+    if (d.text !== undefined) entry.text = d.text;
+    if (d.textInViews !== undefined) entry.textInViews = d.textInViews;
+    if (d.passageTitle !== undefined) entry.passageTitle = d.passageTitle;
+    if (d.fields !== undefined) entry.fields = d.fields;
+    if (d.sidecar !== undefined) entry.sidecar = d.sidecar;
+    if (d.provenance !== undefined) entry.provenance = d.provenance;
+    return entry;
+  });
+}
+
+/** A loaded view as sent: its media as base64 only when `withMedia`; its text and anchor always. */
+function syncView(v: LoadedView, withMedia: boolean): SyncView {
+  const out: SyncView = { view: v.view, kind: viewKind(v), sha256: viewSha256(v) };
+  if (v.anchor !== undefined) out.anchor = v.anchor;
+  const pixels = v.pixels ?? (v.image === undefined ? undefined : imagePixels(v.image));
+  if (pixels !== undefined) out.pixels = pixels;
+  const media = v.audio ?? v.video;
+  const seconds =
+    v.anchor !== undefined && "startS" in v.anchor
+      ? undefined
+      : (v.seconds ??
+        (media === undefined || media.length === 0 ? undefined : mediaSeconds(media)));
+  if (seconds !== undefined) out.seconds = seconds;
+  if (withMedia && v.image !== undefined) out.image = toBase64(v.image);
+  if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
+  if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
+  if (v.text !== undefined) out.text = v.text;
+  if (v.plain !== undefined) out.plain = v.plain;
+  if (v.context !== undefined) out.context = v.context;
+  return out;
+}
+
+async function loadContent(
+  index: Index,
+  source: Source,
+  doc: SourceDocument,
+  includeBytes: boolean,
+  leftOut?: ListingOmission[],
+  unread?: Map<string, UnreadDocument>,
+): Promise<SyncContent | undefined> {
+  try {
+    const loaded = await source.load(doc, index.passageModel);
+    if (loaded.problem)
+      unread?.set(doc.id, {
+        id: doc.id,
+        code: loaded.problem.code,
+        message: loaded.problem.message,
+      });
+    return {
+      sha256: loaded.sha256 ?? sha256Hex(loaded.bytes),
+      views: loaded.views.map((v) => syncView(v, includeBytes)),
+    };
+  } catch (error) {
+    if (!(error instanceof SourceOmitted)) throw error;
+    leftOut?.push(error.omission);
+    return undefined;
+  }
+}
+
+export interface SyncSourceOptions {
+  rebuild?: boolean;
+  batch?: number;
+  transcriber?: string;
+  wait?: boolean;
+}
+
+/**
+ * Syncs a source: lists it, then loads and sends only the documents the backend asks for. A backend
+ * that queues them is waited for, unless `wait` is false; then `jobs` names what is left to finish.
+ */
+export async function syncSource(
+  index: Index,
+  source: Source,
+  o?: SyncSourceOptions & { wait?: true },
+): Promise<SyncWritten>;
+export async function syncSource(
+  index: Index,
+  source: Source,
+  o?: SyncSourceOptions,
+): Promise<SourceSyncResult>;
+export async function syncSource(
+  index: Index,
+  source: Source,
+  o: SyncSourceOptions = {},
+): Promise<SourceSyncResult> {
+  if ((await source.clean?.()) === false) {
+    throw new GroveIndexError(
+      "source_unclean",
+      "The source has uncommitted changes, so an index built from it would not match any commit.",
+      { hint: "Commit or stash the changes, then index again." },
+    );
+  }
+  const described = await index.describe();
+  const leftOut: ListingOmission[] = [];
+  const unread = new Map<string, UnreadDocument>();
+  const collect = (item: ListingOmission) => leftOut.push(item);
+  const docs = await source.list(collect, collect);
+  // The first request carries no content, so a gated transcriber's refusal could come only after
+  // a rebuild had emptied the collection: ask pending() first whether the sync would run it.
+  const t = described.transcriber;
+  if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
+    const work = await pendingListing(index, source, docs, o);
+    if (work.transcribeS > 0) throw transcriberNotNamed(t);
+  }
+  const head = await source.head?.();
+  let documents = listing(docs);
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  const batch = Math.max(1, o.batch ?? 64);
+
+  const first: SyncRequest = { documents };
+  if (head !== undefined) first.head = head;
+  if (o.rebuild !== undefined) first.rebuild = o.rebuild;
+  if (source.origin !== undefined) first.origin = source.origin;
+  if (o.transcriber !== undefined) first.transcriber = o.transcriber;
+  let result = await index.sync(first);
+  const total: SyncWritten = {
+    needed: [],
+    written: 0,
+    removed: 0,
+    embeddedImages: 0,
+    embeddedTexts: 0,
+    embeddedAudio: 0,
+    embeddedVideo: 0,
+    transcribedS: 0,
+  };
+  const jobs: string[] = [];
+  const add = (r: SyncResult) => {
+    if ("job" in r) {
+      jobs.push(r.job);
+      return;
+    }
+    for (const item of r.unread ?? []) unread.set(item.id, item);
+    if (r.failed) total.failed = (total.failed ?? 0) + r.failed;
+    if (r.errors) total.errors = [...(total.errors ?? []), ...r.errors];
+    total.written += r.written;
+    total.removed += r.removed;
+    total.embeddedImages += r.embeddedImages;
+    total.embeddedTexts += r.embeddedTexts;
+    total.embeddedAudio += r.embeddedAudio;
+    total.embeddedVideo += r.embeddedVideo;
+    total.transcribedS += r.transcribedS;
+  };
+  add(result);
+
+  while ((result.needed ?? []).length > 0) {
+    const needed = result.needed ?? [];
+    const ids = needed.slice(0, batch);
+    const content = new Map<string, SyncContent>();
+    for (const id of ids) {
+      const doc = byId.get(id);
+      if (doc === undefined) {
+        throw new GroveIndexError(
+          "invalid_input",
+          `The index asked for "${id}", which the source did not list.`,
+          {
+            details: { id },
+          },
+        );
+      }
+      const loaded = await loadContent(index, source, doc, true, leftOut, unread);
+      if (loaded === undefined) byId.delete(id);
+      else content.set(id, loaded);
+    }
+    if (byId.size !== documents.length) documents = documents.filter((d) => byId.has(d.id));
+    const request: SyncRequest = {
+      documents: documents.map((d) => {
+        const c = content.get(d.id);
+        return c === undefined ? d : { ...d, content: c };
+      }),
+    };
+    if (head !== undefined) request.head = head;
+    if (source.origin !== undefined) request.origin = source.origin;
+    if (o.transcriber !== undefined) request.transcriber = o.transcriber;
+    result = await index.sync(request);
+    add(result);
+    if (ids.every((id) => (result.needed ?? []).includes(id))) {
+      throw new GroveIndexError(
+        "invalid_input",
+        "The index asked again for content it was just given.",
+        {
+          details: { ids },
+        },
+      );
+    }
+  }
+  await source.forget?.({ rebuild: o.rebuild === true });
+  const unreadList = unread.size ? [...unread.values()] : undefined;
+  if (o.wait === false && jobs.length) {
+    return {
+      jobs,
+      ...(leftOut.length && { leftOut }),
+      ...(unreadList && { unread: unreadList }),
+    };
+  }
+  for (const id of jobs) {
+    const done = await waitForJob(index, id);
+    total.written += done.committed - done.removed;
+    total.removed += done.removed;
+    total.embeddedImages += done.embeddedImages;
+    total.embeddedTexts += done.embeddedTexts;
+    total.embeddedAudio += done.embeddedAudio;
+    total.embeddedVideo += done.embeddedVideo;
+    total.transcribedS += done.transcribedS;
+    if (done.failed) {
+      total.failed = (total.failed ?? 0) + done.failed;
+      total.errors = [...(total.errors ?? []), ...done.errors];
+    }
+  }
+  if (leftOut.length) total.leftOut = leftOut;
+  if (unreadList) total.unread = unreadList;
+  return { ...total, needed: result.needed ?? [] };
+}
+
+/** Counts a source's pending work: sends hashes, view names, anchors and texts, never image or audio bytes. */
+export async function pendingSource(
+  index: Index,
+  source: Source,
+  o: ReadOptions & { rebuild?: boolean } = {},
+): Promise<PendingResult> {
+  return withDeadline(o, async () => {
+    if (!source.forecastCaptures) return pendingListing(index, source, await source.list(), o);
+    const { docs, capture } = await source.forecastCaptures();
+    const work = await pendingListing(index, source, docs, o);
+    return { ...work, needed: [...work.needed, ...capture.ids], capture };
+  });
+}
+
+async function pendingListing(
+  index: Index,
+  source: Source,
+  docs: SourceDocument[],
+  o: { rebuild?: boolean },
+): Promise<PendingResult> {
+  const documents = listing(docs);
+  const request: SyncRequest = { documents };
+  if (o.rebuild !== undefined) request.rebuild = o.rebuild;
+  if (source.origin !== undefined) request.origin = source.origin;
+  const first = await index.pending({ ...request, ...readOptions() });
+  const needed = new Set(first.needed);
+  checkDeadline();
+  const forecast = source.forecastConversions
+    ? await source.forecastConversions(docs.filter((d) => needed.has(d.id)))
+    : undefined;
+  const withForecast = (r: PendingResult): PendingResult =>
+    forecast === undefined ? r : { ...r, conversion: forecast };
+  if (first.needed.length === 0) return withForecast(first);
+
+  const converting = new Set(forecast?.ids);
+  const withContent: SyncDocument[] = [];
+  for (const [i, doc] of docs.entries()) {
+    const entry = documents[i] as SyncDocument;
+    if (!needed.has(doc.id) || converting.has(doc.id)) {
+      withContent.push(entry);
+      continue;
+    }
+    checkDeadline();
+    const content = await loadContent(index, source, doc, false);
+    if (content !== undefined) withContent.push({ ...entry, content });
+  }
+  const second: SyncRequest = { documents: withContent };
+  if (o.rebuild !== undefined) second.rebuild = o.rebuild;
+  if (source.origin !== undefined) second.origin = source.origin;
+  return withForecast(await index.pending({ ...second, ...readOptions() }));
+}

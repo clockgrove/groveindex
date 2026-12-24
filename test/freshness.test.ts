@@ -2,6 +2,7 @@ import type { AudioInput } from "@clockgrove/groveconvert/media";
 import { spokenWav } from "./helpers/wav.ts";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { appendFile, readFile, rm, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -9,6 +10,7 @@ import { describe, it } from "node:test";
 import { SearchIndex } from "../src/find.ts";
 import { pendingWork, refreshTree } from "../src/indexer.ts";
 import { GroveIndexError } from "../src/errors.ts";
+import { tryLock } from "../src/ledger-lock.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import type { Source } from "../src/source.ts";
@@ -253,17 +255,22 @@ describe("freshness", () => {
   });
 });
 
+/** Another process that holds the folder's step lock until it is killed. */
+const holdStep = (store: string) =>
+  spawn(process.execPath, [join(import.meta.dirname, "helpers/hold-lock.ts"), store, "step"], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+
 describe("the write lock", () => {
   it("answers at once with fresh false and writes nothing while another process holds it", async () => {
     const repo = await fixtureRepo();
     const store = await tempDir("store");
     const { index, embedder } = await openIndex(store, repo);
-    const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-      stdio: "ignore",
-    });
+    let holder: ReturnType<typeof holdStep> | undefined;
     try {
       const first = await index.find({ words: "lantern" });
-      await writeFile(join(store, "write.lock"), `${holder.pid}\n`);
+      holder = holdStep(store);
+      await once(holder.stdout!, "data");
       await writeFile(join(repo, "tiles/stone-bridge.png"), "a changed bridge");
       await appendFile(join(repo, "photos/quoted.png"), " changed");
       embedder.reset();
@@ -294,13 +301,13 @@ describe("the write lock", () => {
       waiting.close();
 
       // Once released, the next query is fresh again.
-      holder.kill();
-      await new Promise((resolve) => holder.once("exit", resolve));
+      holder.kill("SIGKILL");
+      await once(holder, "exit");
       const after = await index.find({ words: "lantern" });
       assert.equal(after.fresh, true);
       assert.equal(embedder.images, 2);
     } finally {
-      holder.kill();
+      holder?.kill("SIGKILL");
       index.close();
       await cleanup(repo, store);
     }
@@ -309,19 +316,21 @@ describe("the write lock", () => {
   it("a query against a store another process holds before its first build answers empty", async () => {
     const repo = await fixtureRepo();
     const store = await tempDir("store");
-    const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-      stdio: "ignore",
-    });
+    const holder = holdStep(store);
     try {
-      await writeFile(join(store, "write.lock"), `${holder.pid}\n`);
+      await once(holder.stdout!, "data");
       const { index } = await openIndex(store, repo);
       const r = await index.find({ words: "lantern" });
       assert.deepEqual([r.fresh, r.hits, r.builtFrom], [false, [], undefined]);
       const files = (await snapshot(store)).map((l) => l.split(" ")[0]);
-      assert.deepEqual(files, ["write.lock"], "no table is created");
+      assert.deepEqual(
+        files.filter((name) => name?.includes(".lance")),
+        [],
+        "no table is created",
+      );
       index.close();
     } finally {
-      holder.kill();
+      holder.kill("SIGKILL");
       await cleanup(repo, store);
     }
   });
@@ -401,14 +410,13 @@ describe("the write lock", () => {
       let rows = -1;
       await index.index({
         before: async (s) => {
-          held =
-            Number.parseInt(await readFile(join(store, "write.lock"), "utf8"), 10) === process.pid;
+          held = tryLock(store, "step") === undefined;
           rows = (await s.query({ limit: 100 })).length;
         },
       });
       assert.equal(held, true, "the lock is this process's while the record is written");
       assert.equal(rows, 0, "before the refresh writes any row");
-      await assert.rejects(readFile(join(store, "write.lock")), "released after");
+      tryLock(store, "step")!.release();
       index.close();
     } finally {
       await cleanup(one, store);

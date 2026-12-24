@@ -70,6 +70,13 @@ export class Expected {
       return there;
     };
     const there = await listed();
+    const listAgain = async () => {
+      const now = await listed();
+      for (const other of this.open) {
+        if (now.has(other)) there.add(other);
+        else there.delete(other);
+      }
+    };
     const checkOne = async (id: string, again = true): Promise<void> => {
       const stored = await remote.get({ id });
       const version = Number((stored?.metadata as { version?: number } | undefined)?.version ?? 0);
@@ -84,27 +91,30 @@ export class Expected {
       if (there.has(id) !== version > 0) {
         // The new server can finish a write without an answer between the list and this read.
         assert.ok(again && this.open.has(id), `${id} in the list`);
-        const now = await listed();
-        for (const other of this.open) {
-          if (now.has(other)) there.add(other);
-          else there.delete(other);
-        }
+        await listAgain();
         return checkOne(id, false);
       }
       const finds = async (v: number, filter?: FilterTerm[]) => {
         const { hits } = await remote.find({ words: word(id, v), mode: "keyword", filter });
         return hits.filter((hit) => hit.id === id).length;
       };
-      for (const state of new Set([...allowed, held])) {
-        if (!state) continue;
-        const v = Math.floor(state);
-        assert.equal(await finds(v), v === version ? 1 : 0, `${id}: version ${v} of ${version}`);
-        if (state === v) continue;
-        // One passage left with the old value, or given the new one alone, would show here.
-        const by = (op: "=" | "!=") => finds(v, [{ field: "group", op, value: group(v) }]);
-        const holds = [await by("="), await by("!=")];
-        const wanted = [state === held ? 1 : 0, v === version && state !== held ? 1 : 0];
-        assert.deepEqual(holds, wanted, `${id}: the patch of ${v}, of ${held}`);
+      try {
+        for (const state of new Set([...allowed, held])) {
+          if (!state) continue;
+          const v = Math.floor(state);
+          assert.equal(await finds(v), v === version ? 1 : 0, `${id}: version ${v} of ${version}`);
+          if (state === v) continue;
+          // One passage left with the old value, or given the new one alone, would show here.
+          const by = (op: "=" | "!=") => finds(v, [{ field: "group", op, value: group(v) }]);
+          const holds = [await by("="), await by("!=")];
+          const wanted = [state === held ? 1 : 0, v === version && state !== held ? 1 : 0];
+          assert.deepEqual(holds, wanted, `${id}: the patch of ${v}, of ${held}`);
+        }
+      } catch (error) {
+        // The new server can finish a write without an answer between the read and a search.
+        if (!again || !this.open.has(id)) throw error;
+        await listAgain();
+        return checkOne(id, false);
       }
       this.known.set(id, held);
       if (!this.open.has(id)) this.asked.delete(id);

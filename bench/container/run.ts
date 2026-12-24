@@ -218,9 +218,14 @@ export async function remove(
   // The registry keeps what each deploy pushed, and an account holds 50 GB.
   await attempt("The images", async () => {
     for (const image of images(wrangler, SERVER))
-      await attempt(`The image ${image}`, () =>
-        wrangler(["containers", "images", "delete", image, "-y"]),
-      );
+      await attempt(`The image ${image}`, () => {
+        try {
+          wrangler(["containers", "images", "delete", image, "-y"]);
+        } catch (error) {
+          // The registry can still list an image that is gone.
+          if (!/Failed to delete .*: 404\b/.test(String(error))) throw error;
+        }
+      });
   });
   return failures;
 }

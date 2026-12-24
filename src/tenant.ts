@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,24 +14,21 @@ import {
   type QueryCaps,
   resolveExamples,
 } from "./query-caps.ts";
-import {
-  findAcross,
-  type FindQuery,
-  type FindResult,
-  type Index,
-  type IngestJobAction,
-  type IngestJobStatus,
-  type PutResult,
-  type Provenance,
-  type RemoveSelector,
-} from "./contract.ts";
+import type { PutResult } from "./contract/documents.ts";
+import type { FindQuery, FindResult } from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
+import type { RemoveSelector } from "./contract/removal.ts";
+import { findAcross } from "./find-across.ts";
 import type { IngestJobs } from "./ingest-jobs.ts";
+import type { FolderSaves } from "./step.ts";
+import type { Follower } from "./folder-copy.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
-import type { Fields } from "./store.ts";
+import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, operate, Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
@@ -105,6 +103,13 @@ export interface TenantOptions
   mcp?: Mcp;
   /** Build an MCP handler over the server's collection, sharing its write queue. */
   mcpForIndex?: (index: Index, state: string) => Mcp;
+  /**
+   * Follows the copy that the store's `copy` names, in the store's folder, and only reads: the
+   * server downloads the copy, answers searches from it and keeps up with its writer.
+   */
+  follow?: boolean;
+  /** Told when the copy can no longer be followed, as after a reset. A new start restores it. */
+  onFollowEnd?: (error: unknown) => void;
 }
 
 /** This many documents in one put make a job. */
@@ -120,7 +125,7 @@ function known(status: IngestJobStatus | undefined): IngestJobStatus {
 }
 
 /** An `s3://` place without credentials of its own takes the standard AWS variables. */
-function serverStore<T extends StoreSpec | BlobSourceSettings>(store: T): T {
+export function serverStore<T extends StoreSpec | BlobSourceSettings>(store: T): T {
   if (!("uri" in store) || !store.uri.startsWith("s3://") || store.credentialsEnv !== undefined)
     return store;
   return {
@@ -144,11 +149,18 @@ export class Tenant {
   private draining?: Promise<void>;
   private stopped = false;
   private erasing?: NodeJS.Timeout;
+  private background?: () => void;
   private readonly idle = Promise.withResolvers<void>();
   private readonly stores = new Set<LanceStore>();
-  private readonly working = new Map<Index, IngestJobs>();
+  private readonly working = new Map<Index, IngestJobs | FolderSaves>();
   private owned?: Index;
   private scratch?: string;
+  private follower?: Follower;
+
+  /** Whether the server follows a copy, and so takes no writes. */
+  get follows(): boolean {
+    return this.follower !== undefined;
+  }
 
   private reads = 0;
   private readonly caps: QueryCaps;
@@ -171,11 +183,21 @@ export class Tenant {
     );
     try {
       if (o.store !== undefined) {
-        const store = withServerHttp(serverStore(o.store));
+        const given = withServerHttp(serverStore(o.store));
+        const store =
+          "dir" in given && given.copy ? { ...given, copy: serverStore(given.copy) } : given;
         const place = "memory" in store ? undefined : storeLocation(store);
         // Keep conversion state out of the bucket and separate across tenants.
         if (!place || place.remote) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
         const dir = tenant.scratch ?? place!.dir;
+        if (o.follow) {
+          if (!("dir" in store) || !store.copy)
+            throw new GroveIndexError("invalid_input", "A follower needs a folder and a copy.", {
+              hint: "Give --index and --copy.",
+            });
+          const { Follower } = await import("./folder-copy.ts");
+          tenant.follower = await Follower.start(dir, store.copy, o.onFollowEnd ?? (() => {}));
+        }
         tenant.owned = await openSurfaceIndex(
           {
             folder: dir,
@@ -191,7 +213,12 @@ export class Tenant {
             rerankWith: o.rerankWith,
             embedWords: o.embedWords,
           },
-          { store, fields: o.fields, bodyLimit: defaultDocumentLimit() },
+          {
+            store: o.follow ? { dir } : store,
+            fields: o.fields,
+            bodyLimit: defaultDocumentLimit(),
+            ...(o.follow && { readOnly: true }),
+          },
         );
       }
       for (const index of tenant.owned ? [tenant.owned] : o.indexes!) {
@@ -237,7 +264,7 @@ export class Tenant {
           for (const [collection, index] of tenant.indexes) {
             if (!(index instanceof LocalIndex) || !index.durable) continue;
             recordTableRequests(await import("@lancedb/lancedb"));
-            const jobs = await index.jobs({
+            const jobs = await index.queue({
               ...(tenant.blobs && { blobs: tenant.blobs }),
               ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
               ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
@@ -245,10 +272,13 @@ export class Tenant {
             });
             tenant.working.set(index, jobs);
           }
+          tenant.background = AsyncResource.bind(() => {
+            for (const jobs of tenant.working.values()) jobs.start();
+            tenant.tend();
+          });
         },
         { timeoutMs: o.documentTimeoutMs },
       );
-      tenant.tend();
       return tenant;
     } catch (error) {
       await tenant.close();
@@ -308,8 +338,19 @@ export class Tenant {
     again(REMOVAL_LOOK_MS);
   }
 
+  /**
+   * Goes on with the waiting jobs and the upkeep, once the server is ready or gets a request. One
+   * that starts beside a server that answers, and never gets ready, leaves the index as it is.
+   */
+  begin() {
+    const { background } = this;
+    this.background = undefined;
+    if (!this.stopped) background?.();
+  }
+
   private admit() {
     if (this.stopped) throw new GroveIndexError("unavailable", "The server is stopping.");
+    this.begin();
   }
 
   async queued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
@@ -527,6 +568,7 @@ export class Tenant {
       try {
         for (const store of this.stores) await store.releaseLease();
       } finally {
+        this.follower?.close();
         if (this.owned) await closeIndex(this.owned);
       }
     } finally {

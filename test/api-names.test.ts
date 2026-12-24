@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
-import {
-  syncSource,
-  waitForJob,
-  type Index,
-  type PutResult,
-  type SyncResult,
-} from "../src/contract.ts";
+import type { PutResult } from "../src/contract/documents.ts";
+import type { Index } from "../src/contract/index-interface.ts";
+import type { SyncResult } from "../src/contract/sync.ts";
+import { waitForJob } from "../src/portable.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";

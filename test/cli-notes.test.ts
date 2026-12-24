@@ -4,7 +4,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { syncSource } from "../src/contract.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { folderSource } from "../src/folder.ts";
 import { createKey } from "../src/keys.ts";
 import { closeIndex, openSurfaceIndex } from "../src/surface.ts";

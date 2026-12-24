@@ -3,13 +3,9 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
-import {
-  type IngestJobStatus,
-  type PutResult,
-  type PutWritten,
-  type Queued,
-  waitForJob,
-} from "../src/contract.ts";
+import type { PutResult, PutWritten } from "../src/contract/documents.ts";
+import type { IngestJobStatus, Queued } from "../src/contract/jobs.ts";
+import { waitForJob } from "../src/portable.ts";
 import { createKey } from "../src/keys.ts";
 import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -114,7 +110,7 @@ it("resumes by itself after the server is killed, committing every document once
     return { child, exited, remote: await openClient({ url: String(line).trim() }) };
   };
   const first = await start();
-  const { job } = await first.remote.submit({ documents: notes(24) });
+  const { job } = await first.remote.submit({ documents: notes(200) });
   let before: IngestJobStatus;
   do before = await first.remote.job(job);
   while (before.committed === 0);
@@ -128,11 +124,11 @@ it("resumes by itself after the server is killed, committing every document once
     await second.exited;
   });
   const done = await waitForJob(second.remote, job);
-  assert.deepEqual([done.outcome, done.committed, done.failed], ["committed", 24, 0]);
-  const { documents } = await second.remote.list({ limit: 100 });
+  assert.deepEqual([done.outcome, done.committed, done.failed], ["committed", 200, 0]);
+  const { documents } = await second.remote.list({ limit: 1000 });
   assert.deepEqual(
     documents.map((d) => d.id).sort(),
-    notes(24)
+    notes(200)
       .map((d) => d.id)
       .sort(),
   );

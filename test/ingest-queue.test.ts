@@ -12,7 +12,11 @@ import { operate, Operation } from "../src/telemetry.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-const options = { embedders: [{ id: "text", revision: "1", dimension: 2 }], fields: {} };
+const options = {
+  embedders: [{ id: "text", revision: "1", dimension: 2 }],
+  fields: {},
+  bucketTables: true,
+};
 function input(id: string): Omit<IngestInput, "job"> {
   return {
     id,

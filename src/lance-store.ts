@@ -12,7 +12,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
-import { connectBucket, connectFolder, syncFolders } from "./durable.ts";
+import {
+  connectBucket,
+  connectFolder,
+  folderBytes,
+  freeBytes,
+  refuseNetworkDrive,
+  syncFolders,
+} from "./durable.ts";
 import { cachePrefix } from "./embedder.ts";
 import {
   builtKey,
@@ -30,9 +37,19 @@ import {
   toSource,
 } from "./documents-table.ts";
 import { halfMade } from "./half-made.ts";
+import type { FolderCopy } from "./folder-copy.ts";
+import { Ledger } from "./ledger.ts";
+import { type Held, lock, tryLock } from "./ledger-lock.ts";
 import { s3Root } from "./lease.ts";
 import { checkDeadline, finishChanges, publishChanges, readStart } from "./deadline.ts";
-import { fingerprint, type Removal, type RemovalStatus, removalStatus } from "./removal.ts";
+import {
+  fingerprint,
+  REPLACED_KEEP_MS,
+  type Removal,
+  type RemovalStatus,
+  removalStatus,
+} from "./removal.ts";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
@@ -110,6 +127,10 @@ export interface LanceStoreOptions {
    * a bucket. A folder and a bucket keep an index differently, so neither opens the other's.
    */
   bucketTables?: boolean;
+  /** How long a write waits for another program's step, in milliseconds; 60,000 when absent. */
+  lockTimeoutMs?: number;
+  /** For tests: the free bytes of the folder's disk. */
+  freeBytes?: (dir: string) => Promise<number>;
 }
 
 const importLanceDefault = async (): Promise<LanceModules> => ({
@@ -283,6 +304,8 @@ type Rework = { files: string[] } | { index: string; column: string } | { settle
 /** How long the vectors a rebuild needs again are kept for one that never ends. */
 const REBUILD_MS = 24 * 60 * 60_000;
 const REMOVALS_TABLE = "removals";
+/** Where a folder keeps the documents of requests that wait in its ledger, as they were sent. */
+export const QUEUE_FOLDER = "queue";
 /** Writes rows by their key, and with `replaces` deletes the others it matches in the same commit. */
 const merge = (t: Lance.Table, on: string | string[], replaces?: string) => {
   const builder = t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll();
@@ -290,6 +313,15 @@ const merge = (t: Lance.Table, on: string | string[], replaces?: string) => {
     ? builder
     : builder.whenNotMatchedBySourceDelete({ where: replaces });
 };
+
+/** About the bytes a record adds to the table: its words twice, and four for each number of a vector. */
+const sizeOf = (record: Record<string, unknown>) =>
+  Object.values(record).reduce<number>(
+    (sum, value) =>
+      sum +
+      (typeof value === "string" ? 2 * value.length : Array.isArray(value) ? 4 * value.length : 8),
+    0,
+  );
 
 const removalRecord = ({ id, at, rewrittenAt, ...details }: Removal) => ({
   id,
@@ -430,6 +462,38 @@ async function touchVector(t: Lance.Table, column: string): Promise<void> {
 
 const present = (v: unknown) => v !== null && v !== undefined;
 
+/**
+ * The rows that may wait outside a folder's text index. A search compares them one by one, so
+ * they are found all the same; past this many the upkeep takes them in.
+ */
+const UNINDEXED_ROWS = 10_000;
+/** What SQLite's file beside the ledger grows to before it is folded in: 1,000 pages of 4 KiB. */
+const LEDGER_ROOM = 4 * 1024 * 1024;
+/** How often a save that lost a commit to the upkeep is committed again. LanceDB lets the save win. */
+const CONFLICT_TRIES = 5;
+
+const isConflict = (error: unknown) =>
+  error instanceof Error &&
+  /Retryable commit conflict|preempted by concurrent/i.test(error.message);
+
+/** The ledger's facts of a folder: the tables it has, and the ones a reset is dropping. */
+const HAS = "has:";
+const DROPPING = "dropping:";
+
+/** A refresh met a removal made after it began: it cannot tell what that removed, so it begins again. */
+class Overtaken extends Error {}
+/** A write that has no number yet found something to write. */
+class Unnumbered extends Error {}
+
+/** The numbers a save's rows carry: one for all, or one for each document of a step. */
+type Numbering = { seq: number; seqs?: Map<string, number>; strict: boolean };
+
+const fullDisk = (dir: string, free: number, needed: number) =>
+  new GroveIndexError("disk_full", `The disk of the index folder ${dir} is almost full.`, {
+    hint: "Free some space or grow the disk, then send the documents again. Searches and removals go on.",
+    details: { path: dir, freeBytes: free, neededBytes: needed },
+  });
+
 /** Deletes the versions replaced before `cutoff` and changes nothing else. */
 async function pruneTable(t: Lance.Table, cutoff: number): Promise<void> {
   await pastNoVectors(t, () =>
@@ -457,6 +521,239 @@ export class LanceStore implements Store {
    * begun to fill them. Every write asks, and looking costs a store in a bucket several requests.
    */
   readonly settled = new Set<string>();
+  private readonly options: Pick<LanceStoreOptions, "lockTimeoutMs" | "freeBytes">;
+
+  /** Whether the index is kept as a folder: one documents table and a ledger beside it. */
+  get folder(): boolean {
+    return this.layout.documents;
+  }
+
+  /** The folder's copy in a bucket, when this program publishes it. */
+  copy?: FolderCopy;
+
+  private book?: Promise<Ledger>;
+
+  /**
+   * The folder's ledger. A read of a folder that has none yet gets nothing and makes nothing; a
+   * write makes it, and a ledger that is new beside documents goes on from their numbers.
+   */
+  async ledger(write: true): Promise<Ledger>;
+  async ledger(write?: boolean): Promise<Ledger | undefined>;
+  async ledger(write = false): Promise<Ledger | undefined> {
+    if (!this.layout.documents) throw new Error("Only an index in a folder keeps a ledger.");
+    if (!this.book && !write && !existsSync(join(this.dir, "ledger.db"))) return undefined;
+    this.book ??= (async () => {
+      const book = await this.bare();
+      this.opening = true;
+      try {
+        book.atLeast(await this.highestSeq());
+        return book;
+      } finally {
+        this.opening = false;
+      }
+    })();
+    this.book.catch(() => {
+      this.book = undefined;
+    });
+    return this.book;
+  }
+
+  private opened?: Promise<Ledger>;
+
+  /** The ledger before the documents are read, for what must work in a folder with damage. */
+  private bare(): Promise<Ledger> {
+    this.opened ??= (async () => {
+      await mkdir(this.dir, { recursive: true });
+      await refuseNetworkDrive(this.dir);
+      return new Ledger(this.dir);
+    })();
+    this.opened.catch(() => {
+      this.opened = undefined;
+    });
+    return this.opened;
+  }
+
+  /** Whether the ledger is being opened, which reads the documents table. */
+  private opening = false;
+
+  /**
+   * Whether the folder has had this table since its last reset. Then a missing one is damage: its
+   * documents are lost, and nothing dropped it on purpose.
+   */
+  private async has(name: string): Promise<boolean> {
+    if (!this.layout.documents || name !== this.layout.rowsName || this.opening) return false;
+    return (await this.ledger())?.facts(HAS).includes(name) ?? false;
+  }
+
+  /** Whether a reset is dropping this table, or was killed while it did. */
+  private async dropping(name: string): Promise<boolean> {
+    if (!this.layout.documents || !existsSync(join(this.dir, "ledger.db"))) return false;
+    return (await this.bare()).facts(DROPPING).includes(name);
+  }
+
+  /** Finishes the drop of tables that a reset was killed in. Called with the step lock held. */
+  private async finishDrops(): Promise<void> {
+    if (!this.layout.documents || !existsSync(join(this.dir, "ledger.db"))) return;
+    const ledger = await this.bare();
+    if (!ledger.facts(DROPPING).length) return;
+    await this.quiet(async () => {
+      const names = ledger.facts(DROPPING);
+      for (const name of names) {
+        this.tables.get(name)?.close();
+        this.tables.delete(name);
+        await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
+      }
+      await syncFolders(this.dir, this.dir);
+      this.db = undefined;
+      ledger.write(() => {
+        for (const name of names) ledger.fact(DROPPING + name, false);
+        ledger.dropped(names);
+      });
+    });
+  }
+
+  private async highestSeq(): Promise<number> {
+    const t = await this.table(this.layout.rowsName, "read");
+    let highest = 0;
+    if (t)
+      for await (const batch of t.query().where("_seq IS NOT NULL").select(["_seq"]))
+        for (const seq of batch.getChild("_seq")!) highest = Math.max(highest, seq as number);
+    return highest;
+  }
+
+  /** How long a write waits for another program's step, in milliseconds. */
+  get lockTimeoutMs(): number {
+    return this.options.lockTimeoutMs ?? 60_000;
+  }
+
+  /** The step lock this store holds, if it does. */
+  private slot?: { held: Held };
+
+  /**
+   * Takes the folder's step lock, which the operating system holds: one program writes at a time,
+   * and a killed one frees it at once. Fails with `store_locked` after the lock timeout.
+   */
+  async hold(o: { signal?: AbortSignal } = {}): Promise<{ release(): Promise<void> }> {
+    await mkdir(this.dir, { recursive: true });
+    const held = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs, ...o }));
+    try {
+      await this.finishDrops();
+    } catch (error) {
+      await held.release();
+      throw error;
+    }
+    return held;
+  }
+
+  /** As `hold`, or nothing when another program holds the lock or waits for it. */
+  async tryHold(): Promise<{ release(): Promise<void> } | undefined> {
+    await mkdir(this.dir, { recursive: true });
+    const held = tryLock(this.dir, "step");
+    return held && this.took(held);
+  }
+
+  private took(held: Held) {
+    const slot = { held };
+    this.slot = slot;
+    return {
+      release: async () => {
+        if (this.slot === slot) this.slot = undefined;
+        slot.held.release();
+      },
+    };
+  }
+
+  /** Between two batches of a long write: lets a program that waits for the lock take its step. */
+  async breathe(): Promise<void> {
+    const { slot } = this;
+    if (!slot) return;
+    slot.held.release();
+    // Nothing is held while it waits.
+    slot.held = { release() {} };
+    slot.held = await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs });
+  }
+
+  private readonly numbering = new AsyncLocalStorage<Numbering>();
+
+  /**
+   * Runs a write that is not queued, such as a refresh from a source, under one number taken
+   * before the source is read: what a newer save stored meanwhile stays. When a removal was made
+   * meanwhile, the write begins again under a new number. The work first runs without a number,
+   * and one that finds nothing to write takes none and writes nothing.
+   */
+  async numbered<T>(work: () => Promise<T>): Promise<T> {
+    if (!this.layout.documents || this.numbering.getStore()) return work();
+    for (let seq = -1; ; seq = (await this.ledger(true)).next()) {
+      try {
+        return await this.numbering.run({ seq, strict: true }, work);
+      } catch (error) {
+        if (!(error instanceof Overtaken || error instanceof Unnumbered)) throw error;
+      }
+    }
+  }
+
+  /** Called by a numbered write when it has found something to write, before it reads more. */
+  writes(): void {
+    const numbers = this.numbering.getStore();
+    if (numbers?.strict && numbers.seq < 0) throw new Unnumbered();
+  }
+
+  /** Runs a step's commit: each document's rows carry the number the ledger gave its work. */
+  stamped<T>(seqs: Map<string, number>, work: () => Promise<T>): Promise<T> {
+    return this.numbering.run({ seq: Math.max(0, ...seqs.values()), seqs, strict: false }, work);
+  }
+
+  /** The number of the save that wrote each of these documents, for those the index holds. */
+  async storedSeqs(tree: string, paths: string[]): Promise<Map<string, number>> {
+    const stored = new Map<string, number>();
+    const t = paths.length ? await this.table(this.layout.rowsName, "read") : undefined;
+    for (let i = 0; t && i < paths.length; i += FORGET_BATCH) {
+      const keys = paths.slice(i, i + FORGET_BATCH).map((path) => documentKey(tree, path));
+      const rows = await t
+        .query()
+        .where(`key IN (${sqlList(keys)})`)
+        .select(["path", "_seq"])
+        .toArray();
+      // A row without a number is older than any number.
+      for (const row of rows) stored.set(row.path, row._seq ?? 0);
+    }
+    return stored;
+  }
+
+  /** The bytes of the documents table and of its indexes, as last measured. */
+  private usage?: { table: number; indexes: number };
+
+  private async measured() {
+    const root = join(this.dir, `${this.layout.rowsName}.lance`);
+    this.usage ??= {
+      table: await folderBytes(root),
+      indexes: await folderBytes(join(root, "_indices")),
+    };
+    return this.usage;
+  }
+
+  private free(): Promise<number> {
+    return (this.options.freeBytes ?? freeBytes)(this.dir);
+  }
+
+  /**
+   * Refuses a save of `bytes` with `disk_full` when the disk has no room for it beside the ledger
+   * and what erasing a removal needs: the indexes are written again whole. A removal is never
+   * refused.
+   */
+  async room(bytes: number): Promise<void> {
+    await mkdir(this.dir, { recursive: true });
+    const needed = bytes + LEDGER_ROOM + (await this.measured()).indexes;
+    const free = await this.free();
+    if (free < needed) throw fullDisk(this.dir, free, needed);
+  }
+
+  /** The disk's free bytes, and whether they are fewer than one upkeep of the table can need. */
+  async disk(): Promise<{ freeBytes: number; low: boolean } | undefined> {
+    if (!this.layout.documents || !existsSync(this.dir)) return undefined;
+    const free = await this.free();
+    return { freeBytes: free, low: free < (await this.measured()).table + LEDGER_ROOM };
+  }
 
   private constructor(dir: string, m: LanceModules, options: LanceStoreOptions) {
     this.dir = dir;
@@ -471,6 +768,7 @@ export class LanceStore implements Store {
     };
     this.layout = tableLayout(origin, !options.remote && !options.bucketTables);
     this.storageOptions = options.storageOptions;
+    this.options = { lockTimeoutMs: options.lockTimeoutMs, freeBytes: options.freeBytes };
     if (options.remote) {
       this.remote = new LanceCommit(
         dir,
@@ -611,7 +909,7 @@ export class LanceStore implements Store {
   }
 
   async warm(signal?: AbortSignal): Promise<void> {
-    for (const name of [...this.ownTables, "vectors", "jobs"]) {
+    for (const name of [...this.ownTables, "vectors", ...(this.layout.documents ? [] : ["jobs"])]) {
       checkDeadline();
       signal?.throwIfAborted();
       await this.table(name, "read");
@@ -782,11 +1080,13 @@ export class LanceStore implements Store {
     const files = (part: string) => readdir(join(folder, part)).catch(() => undefined);
     // LanceDB makes the folder of a new table's versions before the first of them. Until that is
     // there, for a moment or for good after a kill, there is no table. Rows come after it, so rows
-    // beside an empty folder of versions are damage, which opening the table reports.
+    // beside an empty folder of versions are damage, which opening the table reports, unless a
+    // reset is dropping the table.
     const versions = await files("_versions");
     const present =
       versions !== undefined &&
-      (versions.some((file) => /^\w+\.manifest$/.test(file)) || !!(await files("data"))?.length);
+      (versions.some((file) => /^\w+\.manifest$/.test(file)) ||
+        (!!(await files("data"))?.length && !(await this.dropping(name))));
     checkDeadline();
     if (present) {
       const open = this.tables.get(name);
@@ -795,6 +1095,11 @@ export class LanceStore implements Store {
     }
     this.tables.delete(name);
     if (name === this.layout.rowsName) this.stored.clear();
+    // A table the folder has had and no reset dropped, as LanceDB says of one it cannot find:
+    // reported as damage when it is gone altogether or has no version left. One that lost the
+    // folder of its versions is made again.
+    if ((versions !== undefined || !existsSync(folder)) && (await this.has(name)))
+      throw new Error(`Not found: ${folder}/_versions`);
     if (mode !== "write") return undefined;
     await rm(folder, { recursive: true, force: true });
     if (name === this.layout.rowsName && !this.layout.documents) {
@@ -981,41 +1286,100 @@ export class LanceStore implements Store {
 
   /** What was gathered leaves the save only once it is written, so a failed commit loses nothing. */
   private async write(changes: Changes): Promise<void> {
-    const removals = [...changes.removals];
-    await this.mergeInto(
-      REMOVALS_TABLE,
-      removals.map(([, removal]) => removalRecord(removal)),
-    );
-    for (const [id, removal] of removals)
-      if (changes.removals.get(id) === removal) changes.removals.delete(id);
+    if (this.layout.documents && (!changes.empty || changes.removals.size)) this.writes();
+    const removals = [...changes.removals.values()];
+    const recorded = () => {
+      for (const removal of removals)
+        if (changes.removals.get(removal.id) === removal) changes.removals.delete(removal.id);
+    };
+    if (!this.layout.documents) {
+      await this.mergeInto(REMOVALS_TABLE, removals.map(removalRecord));
+      return recorded();
+    }
+    if (changes.empty && !removals.length) return;
+    const ledger = await this.ledger(true);
+    const numbers = this.numbering.getStore();
+    if (numbers?.strict) await this.yieldToNewer(changes, numbers.seq, ledger);
+    const seq = numbers?.seq ?? ledger.next();
+    // Before the rows go: a kill after the commit must not leave their copies unrecorded.
+    if (removals.length || changes.removesDocuments) {
+      const files = ledger.write(() => {
+        for (const removal of removals) ledger.erasure(removal.id, removal);
+        if (!changes.removesDocuments) return [];
+        ledger.removal(seq);
+        // A step's removal has replaced the older waiting work already, when it was queued. One
+        // made outside the queue does it here, or an older save that waits would bring back
+        // what it removed.
+        if (numbers && !numbers.strict) return [];
+        return [...changes.removed()].flatMap(
+          ([tree, paths]) => ledger.overtake(tree, paths && [...paths], seq).files,
+        );
+      });
+      for (const file of files) await rm(join(this.dir, file), { force: true });
+    }
+    recorded();
+    if (removals.length) this.tendLater();
     if (changes.empty) return;
     const { records, where, bounded, written } = changes.gathered();
     const name = this.layout.rowsName;
+    if (records.length) await this.room(records.reduce((sum, record) => sum + sizeOf(record), 0));
     const t = await this.table(name, records.length ? "write" : "modify");
     if (!t) return written();
-    if (!records.length) {
-      await t.delete(where!);
-      return written();
+    if (records.length) {
+      // The table is there, and from here a missing one is damage. Before the rows, or a kill
+      // after them would let a table lost later pass for an empty index. Read each time:
+      // another program may have reset it.
+      if (!ledger.facts(HAS).includes(name)) ledger.fact(HAS + name);
+      // Before the first rows, so that no kill leaves rows that a search by words cannot find.
+      // Rows are found outside the indexes until the upkeep takes them in.
+      await this.addFields(t);
+      const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
+      for (const column of [...this.scalarColumns(name), "_searchText"])
+        if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
     }
-    await this.addFields(t);
-    // A record that leaves a column out would make the merge one of some columns, which is slower.
-    const schema = await t.schema();
-    const blank = Object.fromEntries(schema.fields.map((field) => [field.name, null]));
-    const data = await arrowTable(
-      this.m.lancedb,
-      records.map((record) => ({ ...blank, ...record })),
-      schema,
-    );
-    await merge(
-      t,
-      "key",
-      (await this.takesOut(t, where, bounded, records)) ? where : undefined,
-    ).execute(data);
+    for (let tries = 1; ; tries++) {
+      try {
+        if (!records.length) await t.delete(where!);
+        else {
+          await this.addFields(t);
+          for (const record of records)
+            record._seq = numbers?.seqs?.get(record.path as string) ?? seq;
+          // A record that leaves a column out would make the merge one of some columns, which
+          // is slower.
+          const schema = await t.schema();
+          const blank = Object.fromEntries(schema.fields.map((field) => [field.name, null]));
+          const data = await arrowTable(
+            this.m.lancedb,
+            records.map((record) => ({ ...blank, ...record })),
+            schema,
+          );
+          const takesOut = await this.takesOut(t, where, bounded, records);
+          await merge(t, "key", takesOut ? where : undefined).execute(data);
+        }
+        break;
+      } catch (error) {
+        if (!isConflict(error) || tries >= CONFLICT_TRIES) throw error;
+        await t.checkoutLatest();
+      }
+    }
+    // Only now: a merge that failed leaves its changes with the save.
     written();
-    // Train on the first write.
-    const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
-    for (const column of this.scalarColumns(name))
-      if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
+  }
+
+  /**
+   * Takes out of a refresh's changes the documents a newer save has stored since the refresh took
+   * its number. A document the index does not hold may have been removed since: then the refresh
+   * begins again.
+   */
+  private async yieldToNewer(changes: Changes, seq: number, ledger: Ledger): Promise<void> {
+    for (const [tree, paths] of changes.documents()) {
+      const stored = await this.storedSeqs(tree, [...paths]);
+      changes.withdraw(tree, new Set([...paths].filter((path) => (stored.get(path) ?? 0) > seq)));
+      const added = [...paths].some(
+        (path) => !stored.has(path) && changes.rows.has(documentKey(tree, path)),
+      );
+      if (added && ledger.lastRemoval() > seq) throw new Overtaken();
+    }
   }
 
   /**
@@ -1276,7 +1640,9 @@ export class LanceStore implements Store {
     for (const column of columns) {
       if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
     }
-    if (have.size > 0 && (name === "jobs" || name === "vectors")) await compact(t, true);
+    // A folder's upkeep does this beside the saves.
+    if (have.size > 0 && (name === "jobs" || name === "vectors") && !this.layout.documents)
+      await compact(t, true);
   }
 
   private async deleteFrom(name: string, where: string): Promise<void> {
@@ -1309,7 +1675,11 @@ export class LanceStore implements Store {
     const where = pathsWhere(tree, paths);
     if (this.layout.documents)
       return this.change(async (changes) => {
-        await this.goodbye(where);
+        const written = new Set(rows.filter((row) => row.tree === tree).map((row) => row.path));
+        await this.goodbye(
+          where,
+          paths.every((path) => written.has(path)),
+        );
         changes.remove({ tree, paths });
         await this.putRows(rows);
       });
@@ -1441,15 +1811,11 @@ export class LanceStore implements Store {
 
   async *scan(
     filter: NonNullable<StoreQuery["filter"]>,
-    o: Pick<StoreQuery, "vectors"> = {},
+    o: Pick<StoreQuery, "vectors" | "searchText"> = {},
   ): AsyncIterable<Hit[]> {
     const t = await this.table(this.layout.rowsName, "read");
     if (t)
-      yield* this.scanRows(
-        t,
-        compileFilter(filter, this.layout.fields, await this.missing(t)),
-        o.vectors,
-      );
+      yield* this.scanRows(t, compileFilter(filter, this.layout.fields, await this.missing(t)), o);
   }
 
   async *names(filter: FilterTerm[]): AsyncIterable<RowName[]> {
@@ -1482,15 +1848,20 @@ export class LanceStore implements Store {
 
   /**
    * The columns a read of rows takes. The vectors, and the words the text index holds for a row, are
-   * for writing it again: only a read that asked for vectors takes them.
+   * for writing it again: only a read that asked for them takes them.
    */
-  private columns(missing: string[], vectors = false): string[] {
+  private columns(
+    missing: string[],
+    { vectors, searchText }: Pick<StoreQuery, "vectors" | "searchText"> = {},
+  ): string[] {
     const names = this.schemas(this.layout.rowsName)
       .fields.map((f) => f.name)
       .filter((n) => !missing.includes(n) && !(RECORD_COLUMNS as readonly string[]).includes(n));
     return vectors
       ? names
-      : names.filter((n) => n !== "_searchText" && !n.startsWith(VECTOR_COLUMN_PREFIX));
+      : names.filter(
+          (n) => (searchText || n !== "_searchText") && !n.startsWith(VECTOR_COLUMN_PREFIX),
+        );
   }
 
   /** Declared fields the rows are known to have a column for, so that a search need not ask. */
@@ -1536,8 +1907,12 @@ export class LanceStore implements Store {
     return true;
   }
 
-  private async *scanRows(t: Lance.Table, where?: string, vectors?: boolean): AsyncIterable<Hit[]> {
-    const all = t.query().select(this.columns(await this.missing(t), vectors));
+  private async *scanRows(
+    t: Lance.Table,
+    where?: string,
+    o?: Pick<StoreQuery, "vectors" | "searchText">,
+  ): AsyncIterable<Hit[]> {
+    const all = t.query().select(this.columns(await this.missing(t), o));
     const parts = this.parts(where);
     const query = parts ? all.where(parts) : all;
     let page: Hit[] = [];
@@ -1587,7 +1962,7 @@ export class LanceStore implements Store {
     const missing = await this.missing(t);
     const columns = q.names
       ? [...NAME_COLUMNS, ...(q.fields ?? []).filter((name) => !missing.includes(name))]
-      : this.columns(missing, q.vectors);
+      : this.columns(missing, q);
     const where = [
       q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
       compileFilter(q.filter ?? [], this.layout.fields, missing),
@@ -1629,7 +2004,7 @@ export class LanceStore implements Store {
         hits.sort((a, b) => byKey(a.row, b.row));
         if (hits.length > q.limit) hits.length = q.limit;
       };
-      for await (const page of this.scanRows(t, where, q.vectors)) {
+      for await (const page of this.scanRows(t, where, q)) {
         hits.push(...page);
         if (hits.length > 2 * q.limit + 1024) first();
       }
@@ -2167,6 +2542,7 @@ export class LanceStore implements Store {
 
   async jobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<JobRecord[]> {
     if (keys.length === 0) return [];
+    if (this.layout.documents) return (await this.ledger())?.vendorJobs(embedder, keys) ?? [];
     const wanted = new Set(keys.map((k) => `${k.sha256}\0${k.view}`));
     const shas = [...new Set(keys.map((k) => k.sha256))];
     const found = await this.select(
@@ -2186,6 +2562,7 @@ export class LanceStore implements Store {
 
   async recordJobs(embedder: string, jobs: JobRecord[]): Promise<void> {
     if (jobs.length === 0) return;
+    if (this.layout.documents) return (await this.ledger(true)).recordVendorJobs(embedder, jobs);
     await this.mergeInto(
       "jobs",
       jobs.map((j) => ({
@@ -2200,6 +2577,7 @@ export class LanceStore implements Store {
 
   async removeJobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<void> {
     if (keys.length === 0) return;
+    if (this.layout.documents) return (await this.ledger())?.removeVendorJobs(embedder, keys);
     const pairs = keys.map(
       (k) => `(sha256 = ${sqlString(k.sha256)} AND view = ${sqlString(k.view)})`,
     );
@@ -2251,7 +2629,7 @@ export class LanceStore implements Store {
             steps.push({ table, kind: "upkeep", payload: null });
         }
       });
-    await this.commit();
+    if (this.layout.documents) return this.tendNow();
     await this.guard("modify");
     const rows = await this.table(this.layout.rowsName, "read");
     if (rows && (await rows.countRows()) > 0) {
@@ -2262,16 +2640,154 @@ export class LanceStore implements Store {
       for (const column of await this.vectorsDue(rows))
         await rows.createIndex(column, { config: this.vectorIndex(), replace: true });
     }
-    const { documents, rowsName, sourcesName, builtName } = this.layout;
-    const kept = documents ? [rowsName] : [rowsName, sourcesName, builtName];
-    for (const name of [...kept, "vectors", "jobs", "ingest"]) {
+    const { rowsName, sourcesName, builtName } = this.layout;
+    for (const name of [rowsName, sourcesName, builtName, "vectors", "jobs", "ingest"]) {
       const t = await this.table(name, "read");
       if (t) await compact(t);
     }
   }
 
+  /** The upkeep in progress. */
+  tending?: Promise<void>;
+  private tendAgain = false;
+  private tendTimer?: NodeJS.Timeout;
+  /** The last upkeep lost a commit to a save. The next one runs alone. */
+  private lostUpkeep = false;
+  private closed = false;
+
+  /**
+   * Starts a folder's upkeep beside its saves and searches when some is due. Nothing waits for it:
+   * a program that stops leaves files no version names, which a later upkeep deletes.
+   */
+  upkeepSoon(): void {
+    if (this.closed || !this.layout.documents) return;
+    this.tendAgain = true;
+    this.tending ??= (async () => {
+      try {
+        while (this.tendAgain && !this.closed) {
+          this.tendAgain = false;
+          await this.tend();
+        }
+      } catch {
+        // What is left to do is still due at the next look.
+      } finally {
+        this.tending = undefined;
+      }
+    })();
+  }
+
+  /** After a write to a folder: what it gathered is committed, and the upkeep starts if due. */
+  async tendWhenDue(): Promise<void> {
+    if (!this.layout.documents) return this.optimize();
+    await this.commit();
+    this.upkeepSoon();
+  }
+
+  /** Runs a folder's upkeep now, due or not, unless another program is at it. */
+  private async tendNow(): Promise<void> {
+    await this.commit();
+    await this.idle();
+    await this.tend(true);
+    // Once more, alone, when a save won a conflict with it.
+    if (this.lostUpkeep) await this.tend(true);
+  }
+
+  /** Resolves once no upkeep is running. */
+  async idle(): Promise<void> {
+    while (this.tending) await this.tending;
+  }
+
+  /** The upkeep's wait for the step lock, which a drop of tables ends. */
+  private yielding?: AbortController;
+
+  /**
+   * Runs what closes and deletes tables with no upkeep at them: this store's has ended, and the
+   * upkeep lock keeps another program's out.
+   */
+  private async quiet<T>(work: () => Promise<T>): Promise<T> {
+    this.yielding?.abort();
+    await this.idle();
+    const turn = await lock(this.dir, "upkeep", { timeoutMs: this.lockTimeoutMs });
+    try {
+      return await work();
+    } finally {
+      turn.release();
+    }
+  }
+
+  /** Looks again when the oldest removal has waited long enough. Never keeps a process alive. */
+  tendLater(): void {
+    if (this.closed || this.tendTimer) return;
+    this.tendTimer = setTimeout(() => {
+      this.tendTimer = undefined;
+      this.upkeepSoon();
+    }, KEEP_VERSIONS_MS + 1000).unref();
+  }
+
+  /** The documents table when rows outside its text index are about to slow searches. */
+  private async behindIndex(): Promise<Lance.Table | undefined> {
+    const t = await this.table(this.layout.rowsName, "read");
+    const text = t && (await t.listIndices()).find(({ columns }) => columns[0] === "_searchText");
+    const stats = text && (await t.indexStats(text.name));
+    return stats && stats.numUnindexedRows > UNINDEXED_ROWS ? t : undefined;
+  }
+
+  /**
+   * One call of a folder's upkeep, when rows outside the text index are about to slow searches or
+   * a removal is to be erased. It holds the upkeep lock, so one call runs per folder, and not the
+   * step lock, so saves go on. LanceDB lets a save win a conflict; the call that lost runs again
+   * under the step lock.
+   */
+  private async tend(now = false): Promise<void> {
+    if (!(await this.ledger())) return;
+    const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
+    const erasing = await this.eraseDue();
+    if (!behind && !erasing) return;
+    // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. It gives up
+    // when this store holds the step lock itself, or comes to need the tables to itself. The step
+    // lock is always the first of the two: a drop of tables holds it and waits for the upkeep's.
+    let alone: { release(): Promise<void> } | undefined;
+    if (this.lostUpkeep) {
+      this.yielding = new AbortController();
+      try {
+        if (this.slot) this.yielding.abort();
+        // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
+        const { signal } = this.yielding;
+        alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs, signal }));
+      } catch {
+        return;
+      } finally {
+        this.yielding = undefined;
+      }
+    }
+    this.turn = tryLock(this.dir, "upkeep");
+    // Another program's call does it.
+    if (!this.turn) return alone?.release();
+    try {
+      if (behind) {
+        for (const column of await this.vectorsDue(behind))
+          await behind.createIndex(column, { config: this.vectorIndex(), replace: true });
+        await compact(behind);
+        const cache = await this.table("vectors", "read");
+        if (cache) await compact(cache, !now);
+        this.usage = undefined;
+      }
+      if (erasing) await this.erase();
+      this.lostUpkeep = false;
+    } catch (error) {
+      if (!isConflict(error)) throw error;
+      this.lostUpkeep = true;
+      this.tendAgain = true;
+    } finally {
+      this.letGo();
+      await alone?.release();
+    }
+  }
+
   /** What removing documents still has to do, the oldest first. */
   async removals(): Promise<Removal[]> {
+    if (this.layout.documents)
+      return ((await this.ledger())?.erasures<Removal>() ?? []).sort((a, b) => a.at - b.at);
     const rows = await this.stagingRead(() => this.select(REMOVALS_TABLE, "true"));
     return rows
       .map((o) => ({
@@ -2292,6 +2808,7 @@ export class LanceStore implements Store {
     if (!this.remote) {
       const open = this.pending;
       if (open) open.removals.set(id, removal);
+      else if (this.layout.documents) (await this.ledger(true)).erasure(id, removal);
       else await this.mergeInto(REMOVALS_TABLE, [record]);
       return;
     }
@@ -2309,6 +2826,21 @@ export class LanceStore implements Store {
 
   private async unrecordRemovals(removals: Removal[]): Promise<void> {
     const ids = removals.map((r) => r.id);
+    if (this.layout.documents) {
+      const ledger = await this.ledger(true);
+      // The record names the removed documents. The names go first, and the record only once
+      // nothing of them is left beside the ledger's file: until then the erasure is not done.
+      ledger.write(() => {
+        for (const { ids: _, ...removal } of removals) ledger.erasure(removal.id, removal);
+      });
+      if (!ledger.checkpoint()) return this.tendLater();
+      ledger.write(() => {
+        for (const id of ids) ledger.erasure(id);
+        // The change that drops the record names them too, so a copy gets a new base instead.
+        ledger.rebase();
+      });
+      return;
+    }
     if (ids.length) await this.deleteFrom(REMOVALS_TABLE, `id IN (${sqlList(ids)})`);
   }
 
@@ -2323,15 +2855,20 @@ export class LanceStore implements Store {
       vectors: [],
       media: [],
       unused: false,
+      replaced: true,
     };
     return this.removing;
   }
 
-  /** Records that the rows this matches are about to go, when there are any. */
-  private async goodbye(where: string): Promise<void> {
+  /**
+   * Records that the rows this matches are about to go, when there are any. `replaced` says that
+   * each of their documents is written again in the same batch.
+   */
+  private async goodbye(where: string, replaced = false): Promise<void> {
     const vectors = new Set<string>();
     const media = new Set<string>();
     let found = false;
+    const ids: Record<string, Set<string>> = {};
     await this.stagingRead(async () => {
       const t = await this.table(this.layout.rowsName, "read");
       if (!t) return;
@@ -2339,9 +2876,10 @@ export class LanceStore implements Store {
       for await (const batch of t
         .query()
         .where(this.parts(where)!)
-        .select(["tree", "sha256", "viewKind", ...columns])) {
+        .select(["tree", "path", "sha256", "viewKind", ...columns])) {
         for (const row of batch) {
           found = true;
+          (ids[row.tree] ??= new Set()).add(row.path);
           const own = cachePrefix(row.tree);
           if (MEDIA_KINDS.includes(row.viewKind)) media.add(own + row.sha256);
           for (const column of columns) {
@@ -2353,8 +2891,16 @@ export class LanceStore implements Store {
     });
     if (!found) return;
     const removal = this.startRemoval();
+    if (!replaced) delete removal.replaced;
     removal.vectors = [...new Set([...removal.vectors, ...vectors])];
     removal.media = [...new Set([...removal.media, ...media])];
+    if (this.layout.documents)
+      removal.ids = Object.fromEntries(
+        Object.entries(ids).map(([tree, gone]) => [
+          tree,
+          [...new Set([...(removal.ids?.[tree] ?? []), ...gone])],
+        ]),
+      );
     await this.recordRemoval(removal);
   }
 
@@ -2364,6 +2910,7 @@ export class LanceStore implements Store {
    */
   private async forgetUnused(tree?: string, rebuilding?: string): Promise<void> {
     const removal = this.startRemoval();
+    delete removal.replaced;
     const all = tree === undefined || (removal.unused && !removal.unusedIn);
     if (all) delete removal.unusedIn;
     else removal.unusedIn = [...new Set([...(removal.unusedIn ?? []), tree])];
@@ -2374,7 +2921,9 @@ export class LanceStore implements Store {
 
   /** Records that a batch took back documents the queue holds: they may be in no other table. */
   async withdrawn(): Promise<void> {
-    await this.recordRemoval(this.startRemoval());
+    const removal = this.startRemoval();
+    delete removal.replaced;
+    await this.recordRemoval(removal);
   }
 
   /** What a rewritten document still holds is not gone. */
@@ -2401,12 +2950,21 @@ export class LanceStore implements Store {
   }
 
   async removal(): Promise<RemovalStatus> {
-    return removalStatus(await this.removals());
+    const status = removalStatus(await this.removals());
+    if (!status.complete || !this.layout.documents) return status;
+    // A copy in a bucket still holds them until its new base has landed and its old files are deleted.
+    const ledger = await this.ledger();
+    const behind = ledger?.copied() && (ledger.marks().base || ledger.deletes().length);
+    return behind ? { complete: false } : status;
   }
 
-  /** Whether the oldest removal has waited long enough for its next step. */
-  private readonly ripe = ({ at, rewrittenAt }: Removal) =>
-    Math.max(at, rewrittenAt) < Date.now() - KEEP_VERSIONS_MS;
+  /**
+   * Whether a removal has waited long enough for its next step. The earlier version of a document
+   * that was saved again waits longer for its first, the rewrite, unless it goes with another's.
+   */
+  private readonly ripe = ({ at, rewrittenAt, replaced }: Removal) =>
+    Math.max(at, rewrittenAt) <
+    Date.now() - (replaced && !rewrittenAt ? REPLACED_KEEP_MS : KEEP_VERSIONS_MS);
 
   /** The removals that wait for no rebuild. */
   private async notRebuilding(held: Removal[]): Promise<Removal[]> {
@@ -2436,15 +2994,74 @@ export class LanceStore implements Store {
    * together. The replaced files go once no search can be reading them.
    */
   async erase(options: EraseOptions = {}): Promise<RemovalStatus> {
+    if (!this.layout.documents || this.turn) return this.eraseNow(options);
+    // One upkeep call runs per folder. A caller that holds the step lock never waits for it.
+    this.turn = this.slot
+      ? tryLock(this.dir, "upkeep")
+      : await lock(this.dir, "upkeep", { timeoutMs: this.lockTimeoutMs });
+    if (!this.turn) return this.removal();
+    try {
+      return await this.eraseNow(options);
+    } catch (error) {
+      if (!isConflict(error) || this.slot) throw error;
+    } finally {
+      this.letGo();
+    }
+    // A save won the commit. This try runs alone, and takes the step lock first, as every holder
+    // of both does.
+    const alone = await this.hold();
+    this.turn = tryLock(this.dir, "upkeep");
+    try {
+      if (!this.turn) return await this.removal();
+      return await this.eraseNow(options);
+    } finally {
+      this.letGo();
+      await alone.release();
+    }
+  }
+
+  /** The folder's upkeep lock, while this store holds it. */
+  private turn?: Held;
+
+  private letGo(): void {
+    this.turn?.release();
+    this.turn = undefined;
+  }
+
+  /**
+   * The step lock for upkeep that needs the tables to itself. A program that holds both locks took
+   * the step lock first, so when it is not free the upkeep's is given up and taken again after it.
+   * `false` when another program's upkeep came between.
+   */
+  private async alone(): Promise<{ release(): Promise<void> } | false | undefined> {
+    if (!this.layout.documents || this.slot) return undefined;
+    const free = await this.tryHold();
+    if (free) return free;
+    const held = this.turn !== undefined;
+    this.letGo();
+    // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
+    const alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs }));
+    if (!held) return alone;
+    this.turn = tryLock(this.dir, "upkeep");
+    if (this.turn) return alone;
+    await alone.release();
+    this.tendLater();
+    return false;
+  }
+
+  private async eraseNow(options: EraseOptions = {}): Promise<RemovalStatus> {
     await this.commit();
     const held = await this.removals();
     const free = options.now ? held : await this.notRebuilding(held);
     const due = free.filter((r) => !r.rewrittenAt);
     const rebuilt = options.built && due.some((r) => r.rebuilding !== undefined);
     const o = { ...options, now: options.now || rebuilt };
-    if (due.length > 0 && (o.now || (o.removed && !this.remote) || due.some(this.ripe))) {
+    // A sync that removed documents from a folder rewrites its files at once.
+    const atOnce = o.removed && !this.remote;
+    if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
       await this.forget(due);
-      await this.settleIngest();
+      if (this.layout.documents) await this.settleLedger(due);
+      else await this.settleIngest();
       await this.rewrite();
       const rewrittenAt = Date.now();
       await this.batch(async () => {
@@ -2461,10 +3078,22 @@ export class LanceStore implements Store {
     if (done.length === 0 && !o.now && !this.pruning && !this.pruneDue())
       return removalStatus(held);
     if (!(await this.prune(cutoff, o.pause))) return removalStatus(held);
-    const swept = (await o.sweep?.(cutoff, done.at(-1)?.at ?? 0)) ?? true;
+    const strays = this.layout.documents && (await this.sweepQueue(cutoff));
+    // A copy in a bucket lets go of the files first: the record stays until it has.
+    const swept = this.layout.documents
+      ? done.length === 0 || !this.copy || (await this.copy.reach(true))
+      : ((await o.sweep?.(cutoff, done.at(-1)?.at ?? 0)) ?? true);
     if (!swept || done.length === 0) return removalStatus(held);
+    // A queue file too new to tell from one being written may hold a removed document.
+    if (strays) {
+      this.tendLater();
+      return removalStatus(held);
+    }
     await this.batch(() => this.unrecordRemovals(done));
-    return removalStatus(held.filter((r) => !done.includes(r)));
+    if (!this.layout.documents) return removalStatus(held.filter((r) => !done.includes(r)));
+    // The copy in a bucket gets a base without the record; `removal` says so until it has.
+    await this.copy?.reach();
+    return this.removal();
   }
 
   /** Drops the cached vectors and vendor jobs of removed documents. */
@@ -2522,6 +3151,10 @@ export class LanceStore implements Store {
         for (const { sha256, embedder } of batch)
           if (goes(media, embedder, sha256))
             jobs.set(embedder, (jobs.get(embedder) ?? new Set()).add(sha256));
+    const ledger = this.layout.documents ? await this.ledger() : undefined;
+    for (const key of ledger?.vendorJobKeys() ?? [])
+      if (!key.embedder.startsWith("/") || goes(media, key.embedder, key.sha256))
+        ledger!.removeVendorJobs(key.embedder, [key]);
     if (!strays.length && !gone.length && !jobs.size) return;
     await this.batch(async () => {
       for (const name of strays) await this.deleteFrom(name, stray);
@@ -2596,6 +3229,48 @@ export class LanceStore implements Store {
       });
       await this.batch(() => this.putIngest(next));
     }
+  }
+
+  /**
+   * The ledger's settled rows keep their counts and nothing that names a removed document. Then the
+   * file beside the ledger is folded in, which is where a cleared row's bytes stay until then.
+   */
+  private async settleLedger(removals: Removal[]): Promise<void> {
+    const ledger = await this.ledger(true);
+    for (const tree of new Set(removals.flatMap((removal) => Object.keys(removal.ids ?? {})))) {
+      const ids = [...new Set(removals.flatMap((removal) => removal.ids?.[tree] ?? []))];
+      const kept = new Set(ledger.waiting(tree).map(({ id }) => id));
+      for (let i = 0; i < ids.length; i += FORGET_BATCH)
+        for (const { path } of await this.sourcesByPaths(tree, ids.slice(i, i + FORGET_BATCH)))
+          kept.add(path);
+      ledger.erase(
+        tree,
+        ids.filter((id) => !kept.has(id)),
+      );
+    }
+    // Early, and it may be refused: the one that counts follows the erasure's record.
+    ledger.checkpoint();
+  }
+
+  /**
+   * Deletes the queue files from before `cutoff` that no waiting work names. Answers whether one
+   * was left for being too new.
+   */
+  private async sweepQueue(cutoff: number): Promise<boolean> {
+    // A file is written before the ledger names it, so a new one is never a stray, whatever the
+    // caller's hurry. What a removed document was sent in went when its work was settled.
+    const before = Math.min(cutoff, Date.now() - KEEP_VERSIONS_MS);
+    const named = new Set((await this.ledger())?.files() ?? []);
+    const folder = join(this.dir, QUEUE_FOLDER);
+    let left = false;
+    for (const name of await readdir(folder).catch(() => [])) {
+      if (named.has(`${QUEUE_FOLDER}/${name}`)) continue;
+      const found = await stat(join(folder, name)).catch(() => undefined);
+      if (!found) continue;
+      if (found.mtimeMs < before) await rm(join(folder, name), { force: true });
+      else left = true;
+    }
+    return left;
   }
 
   /** Every table but the format record, those of other declared fields and embedders included. */
@@ -2678,8 +3353,15 @@ export class LanceStore implements Store {
   private async prune(cutoff: number, pause?: () => boolean): Promise<boolean> {
     const { remote } = this;
     if (!remote) {
-      for (const name of await this.tablesHeld())
-        await pruneTable((await this.table(name, "read"))!, cutoff);
+      // Files no version names are deleted here, so no write may be in flight.
+      const alone = await this.alone();
+      if (alone === false) return false;
+      try {
+        for (const name of await this.tablesHeld())
+          await pruneTable((await this.table(name, "read"))!, cutoff);
+      } finally {
+        await alone?.release();
+      }
       return true;
     }
     const held = await this.tablesHeld();
@@ -2738,12 +3420,26 @@ export class LanceStore implements Store {
       });
     if (await this.table(this.layout.rowsName, "read"))
       await this.forgetUnused(undefined, o.keepVectors ? o.tree : undefined);
+    if (this.layout.documents && !o.keepVectors) (await this.ledger())?.clearVendorJobs();
     // What the dropped rows leave behind is recorded before they go, and nothing waits for them.
     await this.commit();
     // The record of the embedders is the folder's, wherever it was written.
     for (const name of await this.documentTables())
       if (name !== this.layout.rowsName)
         await (await this.table(name, "modify"))?.delete(`key = ${sqlString(EMBEDDERS_KEY)}`);
+    if (this.layout.documents) return this.quiet(() => this.drop(names));
+    await this.drop(names);
+  }
+
+  private async drop(names: string[]): Promise<void> {
+    // In the ledger first: a reset that is killed in a drop is finished by the next step.
+    const ledger = this.layout.documents ? await this.ledger() : undefined;
+    ledger?.write(() => {
+      for (const name of names) {
+        ledger.fact(HAS + name, false);
+        if (existsSync(join(this.dir, `${name}.lance`))) ledger.fact(DROPPING + name);
+      }
+    });
     let dropped = false;
     for (const name of names) {
       this.tables.get(name)?.close();
@@ -2762,6 +3458,11 @@ export class LanceStore implements Store {
     }
     // Else a power cut can bring the tables back.
     if (dropped) await syncFolders(this.dir, this.dir);
+    ledger?.write(() => {
+      for (const name of names) ledger.fact(DROPPING + name, false);
+      // Said by name: a copy of the folder lets go only of a table that a reset dropped.
+      ledger.dropped(names);
+    });
   }
 
   /**
@@ -2777,26 +3478,38 @@ export class LanceStore implements Store {
     // The rows, the source versions and the build record describe each other and go together.
     const together = this.ownTables.filter((name) => name !== EMBEDDER_TABLE);
     const drop = new Set<string>();
-    for (const name of [
-      FORMAT_TABLE,
-      ...this.ownTables,
-      "vectors",
-      "jobs",
-      "ingest",
-      REMOVALS_TABLE,
-    ]) {
+    const known = [FORMAT_TABLE, ...this.ownTables, "vectors", "jobs", "ingest", REMOVALS_TABLE];
+    for (const name of known) {
       if (!present.includes(name) || drop.has(name) || !(await this.isDamaged(name))) continue;
       if (name === FORMAT_TABLE) for (const every of present) drop.add(every);
       else if (together.includes(name)) for (const one of together) drop.add(one);
       else drop.add(name);
     }
+    // A documents table that is gone altogether is rebuilt from nothing.
+    const { rowsName } = this.layout;
+    const ledger = this.layout.documents ? await this.bare() : undefined;
+    // One transaction decides it: the documents table goes, and what is dropped.
+    ledger?.write(() => {
+      if (drop.has(rowsName) || !present.includes(rowsName)) ledger.fact(HAS + rowsName, false);
+      for (const name of drop) ledger.fact(DROPPING + name);
+      // A rebuild writes the tables that are gone again from nothing, in a copy of the folder too.
+      ledger.dropped(known.filter((name) => !present.includes(name)));
+    });
     if (drop.size === 0) return;
-    for (const name of drop) {
-      this.tables.get(name)?.close();
-      this.tables.delete(name);
-      await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
-    }
-    this.db = undefined;
+    const remove = async () => {
+      for (const name of drop) {
+        this.tables.get(name)?.close();
+        this.tables.delete(name);
+        await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
+      }
+      await syncFolders(this.dir, this.dir);
+      ledger?.write(() => {
+        for (const name of drop) ledger.fact(DROPPING + name, false);
+        ledger.dropped([...drop]);
+      });
+      this.db = undefined;
+    };
+    await (this.layout.documents ? this.quiet(remove) : remove());
   }
 
   /** Reads all of a table and its indexes. */
@@ -2867,12 +3580,19 @@ export class LanceStore implements Store {
     if (!o.keepVectors) {
       const own = `starts_with(embedder, ${sqlString(cachePrefix(tree))})`;
       await this.deleteFrom("vectors", own);
-      await this.deleteFrom("jobs", own);
+      if (this.layout.documents) (await this.ledger())?.clearVendorJobs(cachePrefix(tree));
+      else await this.deleteFrom("jobs", own);
     }
   }
 
   /** Closes the open tables and the connection. */
   close(): void {
+    this.closed = true;
+    this.copy?.close();
+    clearTimeout(this.tendTimer);
+    this.opened?.then((book) => book.close()).catch(() => {});
+    this.opened = undefined;
+    this.book = undefined;
     this.warmed = false;
     this.remote?.close();
     for (const opened of [...this.tables.values(), this.db]) {

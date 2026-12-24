@@ -86,6 +86,10 @@ const WORKER = [
   "/app/src/parser-worker" + ext,
 ];
 
+// RLIMIT_AS counts what a process reserves, not what it uses. LiteParse starts a thread for each
+// processor, and glibc reserves 64 MiB for each thread. PDFium's allocator reserves 1 GiB at once.
+const ENV = { MALLOC_ARENA_MAX: "2", MIMALLOC_ARENA_RESERVE: "64MiB" };
+
 /** How long a sandbox for texts stays open with nothing to do. */
 const IDLE_MS = 60_000;
 
@@ -122,6 +126,7 @@ class TextSandboxes {
       }
     const opened = new OpenSandbox(process.execPath, [...WORKER, "texts"], {
       runtime: runtime(this.tokenizer),
+      env: ENV,
     });
     return this.put(opened, question, until);
   }
@@ -204,6 +209,9 @@ async function askOnce(bytes: Uint8Array, request: Request, tokenizer?: string):
     stdin: Buffer.from(JSON.stringify(request)),
     timeoutMs: documentTimeout(),
     runtime: runtime(tokenizer),
+    env: ENV,
+    // The time of a hosted conversion already runs at these two steps.
+    now: request.op === "finish" || request.op === "child",
   });
   if (code !== 0) throw new Error(stderr);
   return Buffer.from(stdout).toString();

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { main } from "../src/cli.ts";
-import { syncSource } from "../src/contract.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
@@ -133,6 +133,13 @@ test("later runs that change nothing finish removing deleted and edited text", a
   for (let run = 0; run < 2; run++) {
     t.mock.timers.tick(HOUR);
     await gidx(folder, "index");
+  }
+  assert.deepEqual(await holding(["zebrafish"], index), []);
+  // The old text of an edited file starts no rewrite alone, and goes once it is a day old.
+  t.mock.timers.tick(24 * HOUR);
+  for (let run = 0; run < 2; run++) {
+    await gidx(folder, "index");
+    t.mock.timers.tick(HOUR);
   }
   assert.deepEqual(await holding(["zebrafish", "xylophone"], index), []);
 

@@ -44,6 +44,7 @@ import { manifestFiles } from "./lance-files.ts";
 import { COPIED, Ledger, LOCAL } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
+import { slots } from "./several.ts";
 
 /** A bucket, or a place below a prefix in one. */
 export interface Bucket {
@@ -86,7 +87,7 @@ export interface Applied {
 export class Replaced extends GroveIndexError {
   constructor() {
     super("conflict", "Another server has taken over this index's copy in the bucket.", {
-      hint: "This folder no longer publishes. Stop this server, or make it the writer again with the adopt command once the other is stopped.",
+      hint: "This folder no longer publishes. Stop this server. Its saves since its last publish are in no other place.",
     });
   }
 }
@@ -97,6 +98,8 @@ class Gone extends Error {}
 class Moved extends Error {}
 
 const CURRENT = "current";
+/** The names a copy gives its objects: table files, the ledger's files, queue files and probes. */
+export const OWN = /^(?:[^/]+\.lance|ledger|queue|probe)\//;
 /** The folder inside the index folder that holds a running publish's links. */
 const STAGING = "publishing";
 const LAYOUT = createHash("sha256").update(JSON.stringify(COPIED)).digest("hex").slice(0, 16);
@@ -122,22 +125,6 @@ const status = (error: unknown) =>
 const refused = (error: unknown) => [409, 412].includes(status(error) ?? 0);
 const code = (error: unknown) => (error as { code?: unknown } | undefined)?.code;
 
-/** Runs the requests given to it at most `PARALLEL` at once, in the order they came. */
-function slots() {
-  let free = PARALLEL;
-  const waiting: (() => void)[] = [];
-  return async <T>(request: () => Promise<T>): Promise<T> => {
-    if (free) free--;
-    else await new Promise<void>((turn) => waiting.push(turn));
-    try {
-      return await request();
-    } finally {
-      const next = waiting.shift();
-      if (next) next();
-      else free++;
-    }
-  };
-}
 type Slot = ReturnType<typeof slots>;
 
 /**
@@ -296,6 +283,12 @@ async function readCurrent(bucket: Bucket, closed?: AbortSignal): Promise<Applie
     return { record: JSON.parse(bytes.toString()), etag: ETag };
   } catch (error) {
     if (status(error) === 404) return undefined;
+    if (error instanceof SyntaxError)
+      throw new GroveIndexError(
+        "store_settings_invalid",
+        "The bucket holds a `current` object at this place that is no record of an index's copy.",
+        { hint: "Give a prefix that holds nothing else." },
+      );
     throw error;
   }
 }
@@ -515,20 +508,23 @@ async function namesOf(bucket: Bucket, { tables, ledger }: Current, slot: Slot) 
   return names;
 }
 
+/** LanceDB names a manifest by its version, or by the largest 64-bit number less its version. */
+const versionOf = (name: string) => {
+  const n = BigInt(name.slice(0, -".manifest".length));
+  return name.length === 29 ? 2n ** 64n - 1n - n : n;
+};
+
 /**
- * The newest manifest file of a table folder. A folder that cannot be listed, or holds no manifest,
- * is an error.
+ * The newest manifest file of a table folder. A folder without its first version is no table: it
+ * is being made, or was left by a program that was killed while it made one.
  */
-async function newest(tableDir: string): Promise<string> {
-  const names = await readdir(join(tableDir, "_versions"));
-  // LanceDB names a manifest by its version, or by the largest 64-bit number less its version.
-  const version = (name: string) => {
-    const n = BigInt(name.slice(0, -".manifest".length));
-    return name.length === 29 ? 2n ** 64n - 1n - n : n;
-  };
+async function newest(tableDir: string): Promise<string | undefined> {
+  const names = await readdir(join(tableDir, "_versions")).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
   const found = names.filter((name) => /^\d+\.manifest$/.test(name));
-  if (!found.length) throw new Error(`The table folder ${tableDir} holds no manifest.`);
-  return found.sort((a, b) => (version(a) < version(b) ? -1 : 1)).at(-1) as string;
+  return found.sort((a, b) => (versionOf(a) < versionOf(b) ? -1 : 1)).at(-1);
 }
 
 const noLinks = (cause: unknown) =>
@@ -557,7 +553,15 @@ export interface BucketCopyOptions {
   format: number;
   /** The first pause before a failed publish or delete is tried again. */
   retryMs?: number;
+  /** Told why, each time a publish or a delete failed and is tried again. */
+  onFailure?: (error: unknown) => void;
 }
+
+/** Which file the folder's ledger is. Another one in its place is another folder. */
+const ledgerFile = (dir: string) => {
+  const { dev, ino } = statSync(join(dir, "ledger.db"));
+  return `${dev}:${ino}`;
+};
 
 /** What this folder last landed: the record, every file it names, and the queue files among them. */
 type Last = Applied & { names: Set<string>; queue: string[] };
@@ -578,13 +582,53 @@ export class BucketCopy {
   private publishFailure?: unknown;
   private deleteFailure?: unknown;
   private readonly closed = new AbortController();
-  private readonly uploads = slots();
-  private readonly deletes = slots();
+  private readonly uploads = slots(PARALLEL);
+  private readonly deletes = slots(PARALLEL);
 
   private readonly options: BucketCopyOptions;
+  /** The ledger file this program has open. */
+  private readonly home: string;
 
   private constructor(options: BucketCopyOptions) {
     this.options = options;
+    this.home = ledgerFile(options.dir);
+  }
+
+  /**
+   * Fails when the folder is not the one this program opened: it is gone, as when its disk is not
+   * mounted, or another folder is in its place. Nothing of such a folder is published.
+   */
+  private atHome() {
+    const { dir } = this.options;
+    let found: string | undefined;
+    try {
+      found = ledgerFile(dir);
+    } catch {}
+    if (found !== this.home)
+      throw new Error(
+        found
+          ? `The index folder ${dir} is not the one that was opened: its ledger is another file.`
+          : `The index folder ${dir} is not there: it has no ledger.`,
+      );
+  }
+
+  /**
+   * Whether this folder writes the copy, from one read of `current`: it holds a mark of this
+   * folder, or there is no copy yet and this folder never had one. False when another folder has
+   * taken the copy over, when the copy is another index's, or when it is gone.
+   */
+  async writes(): Promise<boolean> {
+    const held = await lock(this.options.dir, "publish", { signal: this.closed.signal });
+    try {
+      await this.load();
+      return true;
+    } catch (error) {
+      if (!(error instanceof Replaced)) throw error;
+      this.replaced = error;
+      return false;
+    } finally {
+      held.release();
+    }
   }
 
   /**
@@ -671,6 +715,7 @@ export class BucketCopy {
         }
         // The same callers wait for the next try, with any that came meanwhile.
         this.publishFailure = error;
+        this.options.onFailure?.(error);
         const later = this.waiting as PromiseWithResolvers<void> | undefined;
         later?.promise.then(callers.resolve, callers.reject);
         this.waiting = later ?? callers;
@@ -711,7 +756,13 @@ export class BucketCopy {
    */
   private landed(
     record: Current,
-    by: { queue?: string[]; garbage?: string[]; again?: string[]; base?: string } = {},
+    by: {
+      queue?: string[];
+      garbage?: string[];
+      again?: string[];
+      base?: string;
+      dropped?: string[];
+    } = {},
   ) {
     const { ledger } = this.options;
     ledger.write(() => {
@@ -720,9 +771,21 @@ export class BucketCopy {
       if (by.queue) ledger.mark("queue", JSON.stringify(by.queue));
       // An erase since the base was cut keeps its request.
       if (by.base && ledger.marks().base === by.base) ledger.mark("base", undefined);
+      if (by.dropped?.length) this.undropped(by.dropped);
       ledger.published(record.ledger.through ?? 0);
       ledger.deleted(by.again ?? []);
       ledger.toDelete(by.garbage ?? []);
+    });
+  }
+
+  /** Takes these tables off the list of dropped ones: the copy no longer holds them as they were. */
+  private undropped(names: string[]) {
+    const { ledger } = this.options;
+    ledger.write(() => {
+      const left = (JSON.parse(ledger.marks().dropped ?? "[]") as string[]).filter(
+        (name) => !names.includes(name),
+      );
+      ledger.mark("dropped", left.length ? JSON.stringify(left) : undefined);
     });
   }
 
@@ -761,6 +824,7 @@ export class BucketCopy {
   private async send(id: string, held: { deletes?: Held; again: string[] }): Promise<boolean> {
     const { dir, ledger, bucket, format } = this.options;
     const closed = this.closed.signal;
+    this.atHome();
     // On this program's first try, a killed program's try may have uploaded some of the files.
     const check = !this.tried && ledger.marks().sending !== undefined;
     this.tried = true;
@@ -854,12 +918,15 @@ export class BucketCopy {
     for (let n = 1; n <= copy.changes; n++) names.add(`${copy.base}.${n}`);
     for (const file of files) names.add(file);
 
+    // Read before the folder is: a table that a reset drops meanwhile fails this try.
+    const dropped: string[] = JSON.parse(marks.dropped ?? "[]");
     const tables: Record<string, string> = {};
     let changed = false;
     for (const folder of (await readdir(dir)).filter((name) => name.endsWith(".lance")).sort()) {
       const table = folder.slice(0, -".lance".length);
       for (let missed: string | undefined; ; ) {
         const manifest = await newest(join(dir, folder));
+        if (!manifest) break;
         const published = last?.record.tables[table];
         if (published?.startsWith(`${folder}/_versions/${manifest}.`)) {
           tables[table] = published;
@@ -888,14 +955,20 @@ export class BucketCopy {
         }
       }
     }
-    this.assertThere();
-    // A table that the copy holds and the folder lacks is never taken for dropped: nothing here
-    // says that it was, so the publish fails and deletes nothing.
+    // A folder that is missing for a moment, as when its disk is not mounted, has no tables and
+    // no ledger file.
+    this.atHome();
+    // A table that the copy holds and the folder lacks is never taken for dropped. Only a table
+    // that a reset has named leaves the copy; for any other the publish fails and deletes nothing.
     const gone = Object.keys(last?.record.tables ?? {}).filter((table) => !tables[table]);
-    if (gone.length)
-      throw new Error(`The index folder ${dir} lacks the table ${gone.join(", ")} of its copy.`);
+    const lost = gone.filter((table) => !dropped.includes(table));
+    if (lost.length)
+      throw new Error(`The index folder ${dir} lacks the table ${lost.join(", ")} of its copy.`);
     // An idle folder is silent.
-    if (changes && !changes.rows.length && !changed && !marks.sending) return false;
+    if (changes && !changes.rows.length && !changed && !gone.length && !marks.sending) {
+      if (dropped.length) this.undropped(dropped);
+      return false;
+    }
 
     // No file is deleted from the copy before a landed record has stopped naming it, and a name
     // is not used twice, so deletes need no look at `current` and run beside publishes. The one
@@ -933,10 +1006,12 @@ export class BucketCopy {
       throw error;
     }
     const record: Current = { ...last?.record, format, mark, tables, ledger: copy };
+    this.atHome();
     const { landed, now } = await swap(bucket, JSON.stringify(record), last?.etag, {
       closed,
       doubt: (error) => {
         this.publishFailure = error;
+        this.options.onFailure?.(error);
       },
     });
     if (!landed) {
@@ -949,7 +1024,7 @@ export class BucketCopy {
     // Only now is the reply certain: what the old record named and the new one does not can
     // never be named again.
     const garbage = [...(last?.names ?? []), ...queue].filter((name) => !names.has(name));
-    this.landed(record, { queue: files, garbage, again, base });
+    this.landed(record, { queue: files, garbage, again, base, dropped });
     this.last = { record, etag: now!.etag, names, queue: files };
     this.sent.clear();
     return false;
@@ -988,6 +1063,7 @@ export class BucketCopy {
           pause = first;
         } catch (error) {
           this.deleteFailure = error;
+          if (!signal.aborted) this.options.onFailure?.(error);
           await sleep(pause, undefined, { signal }).catch(() => {});
           pause = Math.min(pause * 2, RETRY_MAX_MS);
         }
@@ -1040,7 +1116,8 @@ export class BucketCopy {
           { abortSignal: signal },
         );
         for (const { Key, UploadId } of page.Uploads ?? [])
-          if (Key && UploadId) uploads.push({ Key, UploadId });
+          if (Key && UploadId && OWN.test(Key.slice(Prefix.length)))
+            uploads.push({ Key, UploadId });
         at = page.IsTruncated
           ? { KeyMarker: page.NextKeyMarker, UploadIdMarker: page.NextUploadIdMarker }
           : undefined;
@@ -1051,7 +1128,8 @@ export class BucketCopy {
       const queue: string[] = JSON.parse(marks.queue ?? "[]");
       const named = new Set([CURRENT, ...queue]);
       for (const name of await namesOf(bucket, now.record, this.uploads)) named.add(name);
-      const unnamed = listed.filter((key) => !named.has(key));
+      // Only what a copy writes is deleted: an object of any other name is somebody else's.
+      const unnamed = listed.filter((key) => !named.has(key) && OWN.test(key));
       await each(unnamed, (key) => this.deletes(() => dropS3Object(bucket, key)), signal);
       // Uploads and tidy share the publish lock, so no upload of this folder is running.
       await each(
@@ -1151,16 +1229,84 @@ export async function restore(
   }
 }
 
-async function fill(bucket: Bucket, dir: string, record: Current, mark: string | undefined) {
-  const slot = slots();
+/**
+ * The files of the tables a record names, each with its size, and the manifests by their LanceDB
+ * names.
+ */
+async function tablesOf(bucket: Bucket, record: Current, slot: Slot, closed?: AbortSignal) {
   const wanted = new Map<string, number | undefined>();
   const manifests = new Map<string, Buffer>();
-  await each(Object.values(record.tables), async (key, closed) => {
-    const bytes = await slot(() => get(bucket, key, closed));
-    const folder = key.slice(0, key.indexOf("/"));
-    for (const { path, size } of manifestFiles(bytes).files) wanted.set(`${folder}/${path}`, size);
-    manifests.set(key.slice(0, key.lastIndexOf(".")), bytes);
-  });
+  await each(
+    Object.values(record.tables),
+    async (key, stop) => {
+      const bytes = await slot(() => get(bucket, key, stop));
+      const folder = key.slice(0, key.indexOf("/"));
+      for (const { path, size } of manifestFiles(bytes).files)
+        wanted.set(`${folder}/${path}`, size);
+      manifests.set(key.slice(0, key.lastIndexOf(".")), bytes);
+    },
+    closed,
+  );
+  return { wanted, manifests };
+}
+
+/** Downloads the wanted files the folder lacks, then puts each manifest under its LanceDB name. */
+async function place(
+  bucket: Bucket,
+  dir: string,
+  { wanted, manifests }: Awaited<ReturnType<typeof tablesOf>>,
+  slot: Slot,
+  closed?: AbortSignal,
+) {
+  // A file that is there is whole: a download is moved into place only when it is complete.
+  await each(
+    wanted,
+    async ([path, size], stop) => {
+      const has = await stat(join(dir, path)).then(
+        (found) => found.size,
+        () => undefined,
+      );
+      if (has === undefined || (size !== undefined && has !== size))
+        await slot(() => download(bucket, path, join(dir, path), { size, closed: stop }));
+    },
+    closed,
+  );
+  for (const [path, bytes] of manifests) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, `${path}.part`), bytes, { flush: true });
+    await rename(join(dir, `${path}.part`), join(dir, path));
+  }
+}
+
+/** The table folders a record does not name, and the files of the others that it does not name. */
+async function unnamed(
+  dir: string,
+  record: Current,
+  { wanted, manifests }: Awaited<ReturnType<typeof tablesOf>>,
+) {
+  const found = { folders: [] as string[], files: [] as string[] };
+  for (const folder of (await readdir(dir)).filter((name) => name.endsWith(".lance"))) {
+    if (!record.tables[folder.slice(0, -".lance".length)]) {
+      found.folders.push(folder);
+      continue;
+    }
+    for (const entry of await readdir(join(dir, folder), {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      const path = join(entry.parentPath, entry.name)
+        .slice(dir.length + 1)
+        .replaceAll("\\", "/");
+      if (entry.isFile() && !wanted.has(path) && !manifests.has(path)) found.files.push(path);
+    }
+  }
+  return found;
+}
+
+async function fill(bucket: Bucket, dir: string, record: Current, mark: string | undefined) {
+  const slot = slots(PARALLEL);
+  const tables = await tablesOf(bucket, record, slot);
+  const { wanted } = tables;
 
   const { base, size, hash, changes, layout, chain } = record.ledger;
   const unfit = (why: string) =>
@@ -1204,36 +1350,74 @@ async function fill(bucket: Bucket, dir: string, record: Current, mark: string |
     db.close();
   }
 
-  // A file that is there is whole: a download is moved into place only when it is complete.
-  await each(wanted, async ([path, size], closed) => {
-    const has = await stat(join(dir, path)).then(
-      (found) => found.size,
-      () => undefined,
-    );
-    if (has === undefined || (size !== undefined && has !== size))
-      await slot(() => download(bucket, path, join(dir, path), { size, closed }));
-  });
-  for (const [path, bytes] of manifests) {
-    await mkdir(dirname(join(dir, path)), { recursive: true });
-    await writeFile(join(dir, `${path}.part`), bytes, { flush: true });
-    await rename(join(dir, `${path}.part`), join(dir, path));
-  }
-  for (const folder of (await readdir(dir)).filter((name) => name.endsWith(".lance"))) {
-    if (!record.tables[folder.slice(0, -".lance".length)]) {
-      await rm(join(dir, folder), { recursive: true });
-      continue;
-    }
-    for (const entry of await readdir(join(dir, folder), {
-      recursive: true,
-      withFileTypes: true,
-    })) {
-      const path = join(entry.parentPath, entry.name)
-        .slice(dir.length + 1)
-        .replaceAll("\\", "/");
-      if (entry.isFile() && !wanted.has(path) && !manifests.has(path)) await rm(join(dir, path));
-    }
-  }
+  await place(bucket, dir, tables, slot);
+  const left = await unnamed(dir, record, tables);
+  for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
+  for (const path of left.files) await rm(join(dir, path));
   await rename(part, join(dir, "ledger.db"));
+}
+
+/** What `follow` answers: the record it applied, and the table files that record does not name. */
+export interface Followed extends Applied {
+  unnamed: string[];
+}
+
+/**
+ * Brings the tables of a follower's folder `dir` to what `current` names, and answers nothing when
+ * that is still the record `from`. A follower only reads: its folder holds the tables and no
+ * ledger, so a program can search it while this runs. Each manifest goes in under its LanceDB name
+ * once its files are there, and a search then reads the new version.
+ *
+ * Without `from` the folder is made exactly what the record names, as at a start. With `from`,
+ * files the record no longer names are left for the caller to delete once no search reads them.
+ * A copy that was set back, by a reset or a table that is gone, cannot be followed in place: that
+ * fails with `conflict`, and a new start of the follower restores it.
+ */
+export async function follow(
+  bucket: Bucket,
+  dir: string,
+  { format, from, closed }: { format: number; from?: Applied; closed?: AbortSignal },
+): Promise<Followed | undefined> {
+  await mkdir(dir, { recursive: true });
+  if (existsSync(join(dir, "ledger.db")))
+    throw new GroveIndexError(
+      "store_settings_invalid",
+      `The folder ${dir} holds an index of its own, so it cannot follow a copy.`,
+      { hint: "Give a follower an empty folder." },
+    );
+  const slot = slots(PARALLEL);
+  for (let before: string | undefined; ; ) {
+    const now = readable(await readCurrent(bucket, closed), format);
+    if (now.etag === from?.etag) return undefined;
+    try {
+      const tables = await tablesOf(bucket, now.record, slot, closed);
+      for (const [table, key] of Object.entries(from?.record.tables ?? {})) {
+        const next = now.record.tables[table];
+        const number = (name: string) =>
+          versionOf(name.slice(name.lastIndexOf("/") + 1, name.lastIndexOf(".")));
+        if (!next || number(next) < number(key))
+          throw new GroveIndexError("conflict", "The index's copy in the bucket was set back.", {
+            hint: "Start the follower again: it then restores the copy as it is.",
+          });
+      }
+      await place(bucket, dir, tables, slot, closed);
+      const { folders, files } = await unnamed(dir, now.record, tables);
+      if (!from) {
+        for (const folder of folders) await rm(join(dir, folder), { recursive: true });
+        for (const path of files) await rm(join(dir, path));
+      }
+      return { ...now, unnamed: from ? files : [] };
+    } catch (error) {
+      // As in a restore: the writer published again and tidied.
+      if (!(error instanceof Gone)) throw error;
+      if (before === now.etag)
+        throw new GroveIndexError(
+          "store_corrupt",
+          `The copy in the bucket lacks ${error.message}.`,
+        );
+      before = now.etag;
+    }
+  }
 }
 
 /**

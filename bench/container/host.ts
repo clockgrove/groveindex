@@ -211,11 +211,22 @@ async function main() {
     await until("the app's own cron", async () => (await bench("state")).ownRuns > 0, 20);
     await say("The app's own cron trigger, its Durable Object and its other routes work too.");
 
-    const copy = () =>
+    // As docs/deploy.md says, also for a file that the AWS CLI would copy in parts by itself.
+    process.env.AWS_CONFIG_FILE = join(dir, "aws");
+    run(dir, "aws", ["configure", "set", "default.s3.multipart_threshold", "5GB"]);
+    const at = `s3://${bucket}/${PREFIX}`;
+    const copy = (from = "index", to = "backup") =>
       run(dir, "aws", [
-        ...["s3", "sync", `s3://${bucket}/${PREFIX}/index`, `s3://${bucket}/${PREFIX}/backup`],
-        ...["--delete", "--copy-props", "none", "--endpoint-url", endpoint, "--region", "auto"],
+        ...["s3", "sync", `${at}/${from}`, `${at}/${to}`, "--delete"],
+        ...["--endpoint-url", endpoint, "--region", "auto"],
       ]);
+    await mkdir(join(dir, "large"));
+    await writeFile(join(dir, "large/file"), Buffer.alloc(20 * 1024 * 1024));
+    run(dir, "aws", [
+      ...["s3", "cp", join(dir, "large/file"), `${at}/large/file`],
+      ...["--endpoint-url", endpoint, "--region", "auto"],
+    ]);
+    assert.match(copy("large", "large-backup"), /copy: /);
     let copies = 1;
     assert.match(copy(), /copy: /);
     while (copy().trim()) if (++copies > 5) throw new Error("The server writes without a request.");
