@@ -400,6 +400,8 @@ test("the earlier version of a document saved again waits for a removal's rewrit
   assert.equal((await index.status()).removal?.complete, false);
   t.mock.timers.tick(121_000);
   await looks();
+  // Complete once the copy has let go of its files too.
+  assert.ok(await published());
   assert.deepEqual((await index.status()).removal, { complete: true });
   assert.deepEqual(await holding(`${WORD}gone`), []);
   assert.deepEqual(await holding(`${WORD}old`), []);
