@@ -82,7 +82,7 @@ test("indexing rewrites the files that held a deleted file, and drops its conver
 
   // Only a replaced version, kept for reads that still use it, holds the text now.
   const index = join(folder, ".gidx");
-  const rows = (await readdir(index)).find((name) => name.startsWith("rows_"))!;
+  const rows = (await readdir(index)).find((name) => name.startsWith("documents_"))!;
   const db = await connect(index);
   const table = await db.openTable(rows.slice(0, -6));
   await table.optimize({ cleanupOlderThan: new Date(Date.now() + 1_000), deleteUnverified: true });
