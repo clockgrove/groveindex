@@ -20,7 +20,11 @@ MiniLM converts words and passages to 384-dimensional unit vectors. Each [passag
 
 A reranker reads the query beside each candidate passage, after the document, media and full-text rankings have been combined. A search uses none unless you name one: `--reranker bundled`, or a hosted one below.
 
-The local one is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes), for English. It reads three passages of each of the first ten documents, picks each document's passage, and [counts as much as the search's own order](concepts.md#how-a-search-ranks). It adds time to every search and stores no vectors. It runs beside the local text models only: a hosted space orders documents better without it.
+The local one is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes), for English. It reads three passages of each of the first ten documents, picks each document's passage, and [counts as much as the search's own order](concepts.md#how-a-search-ranks). It adds time to every search and stores no vectors.
+
+Use it for long documents, where it finds the place that answers. On [1,095 Wikipedia articles](bench.md#local-rerankers-on-a-larger-library) with MiniLM's vectors, it put the right passage first for 37.9% of 311 questions, against 31.2% without it, and the right document first for 93.6% against 94.9%.
+
+It does not run beside a hosted space, where it does harm. With the vectors of OpenAI's `text-embedding-3-large`, on 159 questions about 35 files, it would put the right document first for 84.9%, against 91.2% without it.
 
 ### Hosted rerankers
 

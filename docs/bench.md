@@ -157,6 +157,16 @@ Scores the same questions with a [reranker](models.md#reranking) as `rerankedQua
 
 `reranker-bench.yml`, started by hand, scores every hosted reranker this way, and the local one beside them. Each has a job of its own, so one that fails leaves the others' results. A job first sends two small searches, then runs `--measure` and `--context`, and writes one row to the run's summary and its two reports to an artifact. It reads the secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`; a route without its secret is skipped, and its row says so. The `reranker` input runs one of them alone.
 
+### Local rerankers on a larger library
+
+```sh
+python3 bench/documents/wikipedia.py library
+node bench/documents/rerankers.ts --headings --blend --read 10x3
+node bench/documents/rerankers.ts --headings --blend --read 10x3 --wikipedia library
+```
+
+Compares the [candidates](../bench/documents/rerankers.json) named with `--reranker`, each reading `--read` documents x passages, on the document bench or on a library of 1,095 Wikipedia articles with 623 questions. The library is one part of [Natural Questions](../bench/documents/wikipedia.json) (CC BY-SA 3.0): every article in it, and every question that at least two of its annotators answered. The script needs `pyarrow`. The questions about every second document are for choosing a setting (`choosing`), and the others for reporting it (`reporting`). `--time` measures the time of a search instead.
+
 ### Text returned with a hit
 
 ```sh
