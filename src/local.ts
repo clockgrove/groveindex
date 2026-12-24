@@ -421,8 +421,18 @@ export class LocalIndex implements Index {
       options,
       async () =>
         this.spaces.every((space) => space.ready?.() ?? true) &&
-        ((await this.store.ready?.()) ?? false),
+        ((await this.store.ready?.()) ?? false) &&
+        (await this.usable()),
     );
+  }
+
+  /** Fails as every search would on an index of another format, or built by other embedders. */
+  private async usable(): Promise<true> {
+    await this.store.format?.();
+    // Another collection of the store may have been rebuilt with other embedders.
+    await this.engine.assertSameEmbedder({ sameTablesOnly: true });
+    await this.engine.assertNotElsewhere();
+    return true;
   }
 
   collections(options?: ReadOptions): Promise<CollectionInfo[]> {
@@ -2034,9 +2044,8 @@ export class LocalIndex implements Index {
     return (await this.queue()).control(id, action);
   }
 
-  private queue(
-    options: Omit<JobOptions, "files" | "objects"> = {},
-  ): Promise<IngestJobs | FolderSaves> {
+  /** @internal As `jobs`, without continuing any. */
+  queue(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs | FolderSaves> {
     this.opened ??= this.openJobs(options);
     this.opened.catch(() => {
       this.opened = undefined;

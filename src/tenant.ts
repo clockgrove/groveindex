@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -145,6 +146,7 @@ export class Tenant {
   private draining?: Promise<void>;
   private stopped = false;
   private erasing?: NodeJS.Timeout;
+  private background?: () => void;
   private readonly idle = Promise.withResolvers<void>();
   private readonly stores = new Set<LanceStore>();
   private readonly working = new Map<Index, IngestJobs | FolderSaves>();
@@ -238,7 +240,7 @@ export class Tenant {
           for (const [collection, index] of tenant.indexes) {
             if (!(index instanceof LocalIndex) || !index.durable) continue;
             recordTableRequests(await import("@lancedb/lancedb"));
-            const jobs = await index.jobs({
+            const jobs = await index.queue({
               ...(tenant.blobs && { blobs: tenant.blobs }),
               ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
               ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
@@ -246,10 +248,13 @@ export class Tenant {
             });
             tenant.working.set(index, jobs);
           }
+          tenant.background = AsyncResource.bind(() => {
+            for (const jobs of tenant.working.values()) jobs.start();
+            tenant.tend();
+          });
         },
         { timeoutMs: o.documentTimeoutMs },
       );
-      tenant.tend();
       return tenant;
     } catch (error) {
       await tenant.close();
@@ -309,8 +314,19 @@ export class Tenant {
     again(REMOVAL_LOOK_MS);
   }
 
+  /**
+   * Goes on with the waiting jobs and the upkeep, once the server is ready or gets a request. One
+   * that starts beside a server that answers, and never gets ready, leaves the index as it is.
+   */
+  begin() {
+    const { background } = this;
+    this.background = undefined;
+    if (!this.stopped) background?.();
+  }
+
   private admit() {
     if (this.stopped) throw new GroveIndexError("unavailable", "The server is stopping.");
+    this.begin();
   }
 
   async queued<T>(work: () => Promise<T>, index?: Index): Promise<T> {

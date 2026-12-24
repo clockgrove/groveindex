@@ -4286,7 +4286,10 @@ interface GroveIndexServer {
   url: string;
   /** Answers one request in this process, as a request to `url` is answered. */
   fetch(request: Request): Promise<Response>;
-  /** Opens the stores and loads the query models, after which `/readyz` answers 200. */
+  /**
+   * Opens the stores and loads the query models, after which `/readyz` answers 200 and the waiting
+   * jobs go on. Fails with what keeps the server from being ready; call it again to retry.
+   */
   warm(): Promise<void>;
   close(): Promise<void>;
 }

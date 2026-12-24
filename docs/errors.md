@@ -63,7 +63,7 @@ Some `invalid_input` errors carry a `details.reason`:
 
 ## Serving an index
 
-The keyless [health probes](server.md#warm-up-and-health) return empty bodies. A 200 from `GET /healthz` confirms the process is up. A 503 from `GET /readyz` means the store root is unreachable or query models still need loading. Check store access and call `warm` for each served collection. If `/readyz` hasn't returned 200 within the caller's `deadlineMs`, the caller stops polling and returns `deadline_exceeded`.
+The keyless [health probes](server.md#warm-up-and-health) return empty bodies. A 200 from `GET /healthz` confirms the process is up. A 503 from `GET /readyz` means the store root is unreachable, the index is of another format or was built by other embedders, or query models still need loading. `gidx serve` prints which. Check store access and call `warm` for each served collection. If `/readyz` hasn't returned 200 within the caller's `deadlineMs`, the caller stops polling and returns `deadline_exceeded`.
 
 API keys and [signed tokens](access.md#signed-tokens) select the single tenant `default`. The collection in the URL does not select a tenant.
 

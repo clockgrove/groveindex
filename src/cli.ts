@@ -38,7 +38,7 @@ import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "./keys.ts";
 import { readSettings } from "./serve-settings.ts";
-import { type ServerOptions, startServer } from "./server.ts";
+import { keepWarming, type ServerOptions, startServer } from "./server.ts";
 import { defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
 import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
@@ -400,10 +400,14 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   for (const line of early) io.stdout(`${line}\n`);
   early = undefined;
   // Until then /readyz answers 503.
-  server
-    .warm()
-    .catch((error: Error) => io.stderr(`The query models did not load: ${error.message}\n`));
+  const stopping = new AbortController();
+  void keepWarming(
+    server,
+    (reason) => io.stderr(`The server is not ready: ${reason}\n`),
+    stopping.signal,
+  );
   await stopped;
+  stopping.abort();
   // Takes no new request, finishes those in progress up to the stop timeout, then exits.
   await server.close();
 }
