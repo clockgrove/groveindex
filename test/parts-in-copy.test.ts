@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
 import { Ledger } from "../src/ledger.ts";
+import { lock } from "../src/ledger-lock.ts";
 import { PartsAhead } from "../src/parts-copy.ts";
 import { sha256Hex } from "../src/source.ts";
 import { syncSource } from "../src/sync-source.ts";
@@ -12,6 +13,7 @@ import { bearer } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { picture, pictures } from "./helpers/pictures.ts";
+import { gidx } from "./helpers/gidx.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
@@ -35,13 +37,15 @@ async function place(t: TestContext) {
     },
   );
   const sent: string[] = [];
-  const client = (signal?: AbortSignal) =>
+  const syncs: string[] = [];
+  const client = (signal?: AbortSignal, retries = 0) =>
     new GroveIndexClient({
       url: server.url,
       key: bearer,
-      retries: 0,
+      retries,
       fetch: (input, init) => {
         if (init?.method === "PUT") sent.push(String(input));
+        if (String(input).endsWith("/sync")) syncs.push(String(input));
         return fetch(input, { ...init, ...(signal && { signal }) });
       },
     });
@@ -65,7 +69,20 @@ async function place(t: TestContext) {
       .map(([, key]) => key!)
       .filter((key) => PART.test(key));
   };
-  return { dir, client, sent, uploaded, hold, kept };
+  /** Another publish is under way for longer than a save waits. */
+  const busy = async () => {
+    const held = await lock(dir, "publish", { timeoutMs: 60_000 });
+    setTimeout(() => held.release(), 65_000);
+  };
+  const jobs = () => {
+    const ledger = new DatabaseSync(join(dir, "ledger.db"), { readOnly: true });
+    try {
+      return ledger.prepare("SELECT count(DISTINCT job) AS n FROM documents").get()?.n;
+    } finally {
+      ledger.close();
+    }
+  };
+  return { s3, url: server.url, dir, client, sent, syncs, uploaded, hold, kept, busy, jobs };
 }
 
 const recording = () =>
@@ -124,6 +141,74 @@ test("a request that ended while its parts went to the bucket goes on when it is
     (await client().list()).documents.map(({ id }) => id),
     ["lantern"],
   );
+});
+
+test("a sync that the copy does not confirm in time goes on by itself, and is made once", {
+  timeout,
+  concurrency: true,
+}, async (t) => {
+  await Promise.all([
+    t.test("from the client, with its parts already sent", async (t) => {
+      const { s3, client, sent, syncs, uploaded, busy, jobs } = await place(t);
+      const holding = Promise.withResolvers<void>();
+      let first = true;
+      s3.onPut(async (path) => {
+        if (!first || !PART.test(path)) return;
+        first = false;
+        await busy().then(holding.resolve, holding.reject);
+      });
+      const done = await syncSource(client(undefined, 3), recording());
+      await holding.promise;
+      assert.equal(done.written, 1);
+      assert.equal(done.errors, undefined);
+      // The listing, the document, and the document again.
+      assert.equal(syncs.length, 3);
+      assert.deepEqual([sent.length, uploaded().length, jobs()], [3, 3, 1]);
+    }),
+    t.test("from the client, before anything is sent", async (t) => {
+      const { client, sent, syncs, uploaded, busy, jobs } = await place(t);
+      await client().find({ words: "lantern" });
+      await busy();
+      const done = await syncSource(client(undefined, 3), recording());
+      assert.equal(done.written, 1);
+      assert.equal(syncs.length, 3);
+      assert.deepEqual([sent.length, uploaded().length, jobs()], [3, 3, 1]);
+    }),
+    t.test("with rebuild, which empties the index once", async (t) => {
+      const { client, syncs, busy, jobs } = await place(t);
+      const markdown = "a note about a lantern";
+      const view = { view: "body", kind: "text" as const, text: markdown };
+      const document = {
+        id: "note",
+        uri: "urn:note",
+        path: "note",
+        version: "1",
+        content: {
+          sha256: sha256Hex(markdown),
+          views: [{ ...view, sha256: sha256Hex(markdown) }],
+        },
+      };
+      await busy();
+      const queued = await client(undefined, 3).sync({ documents: [document], rebuild: true });
+      assert.ok("job" in queued);
+      assert.equal((await waitForJob(client(), queued.job)).outcome, "committed");
+      assert.equal(syncs.length, 2);
+      assert.equal(jobs(), 1);
+      assert.equal((await client().list()).documents.length, 1);
+    }),
+    t.test("from gidx index --server", async (t) => {
+      const { url, client, busy, jobs } = await place(t);
+      const docs = await tempDir("parts-in-copy-docs");
+      t.after(() => cleanup(docs));
+      for (const id of ["a", "b"]) await writeFile(join(docs, `${id}.md`), `# ${id}\n\nA lantern\n`);
+      await busy();
+      process.env.GROVEINDEX_API_KEY = bearer;
+      const { stdout } = await gidx(["index", docs, "--server", url]);
+      assert.match(stdout, /indexed: 2 written/);
+      assert.equal(jobs(), 1);
+      assert.equal((await client().list()).documents.length, 2);
+    }),
+  ]);
 });
 
 test("a part sent ahead whose job never came leaves the copy once its bytes are no longer kept here", async (t) => {

@@ -133,6 +133,8 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const expired = () => new GroveIndexError("deadline_exceeded", "The read deadline expired.");
 const LONGEST_TIMER = 2_147_483_647;
 const FIRST_RETRY_MS = 100;
+/** How long a `sync` the copy has not confirmed is sent again: with the last wait, 10 minutes. */
+const RESEND_MS = 9 * 60_000;
 /** Codes that say a read may work if sent again. */
 const TRANSIENT: ReadonlySet<string> = new Set([
   "store_locked",
@@ -567,16 +569,13 @@ export class GroveIndexClient implements Index {
 
   async sync(request: SyncRequest): Promise<SyncResult> {
     if (!request.documents.some((d) => d.content !== undefined) && this.spaces.length === 0)
-      return this.call("sync", request);
+      return this.synced(request);
     const partLimit = this.spaces.length > 0 ? undefined : (await this.describeServer()).partLimit;
     if (partLimit === undefined) {
       // A caller that embeds sends vectors, and a server that takes no parts takes base64.
       const { documents, unread } = await withBase64(request.documents);
       const withContent = documents.filter((d) => d.content !== undefined);
-      const result = await this.call<SyncResult>(
-        "sync",
-        await this.prepared({ ...request, documents }, withContent),
-      );
+      const result = await this.synced(await this.prepared({ ...request, documents }, withContent));
       return unread.length ? { ...result, unread: [...(result.unread ?? []), ...unread] } : result;
     }
     const held = await this.held(request.documents);
@@ -602,7 +601,7 @@ export class GroveIndexClient implements Index {
     const errors = [...sent.errors];
     for (;;) {
       try {
-        const result = await this.call<SyncResult>("sync", { ...request, documents });
+        const result = await this.synced({ ...request, documents });
         return {
           ...result,
           ...(sent.unread.length && { unread: [...(result.unread ?? []), ...sent.unread] }),
@@ -619,6 +618,23 @@ export class GroveIndexClient implements Index {
           const { content: _content, ...listed } = d;
           return listed;
         });
+      }
+    }
+  }
+
+  /**
+   * Sends one `sync`, again while the server has made it and the index's copy in the bucket has not
+   * confirmed it. The server knows it again, and only waits for the copy.
+   */
+  private async synced(request: SyncRequest): Promise<SyncResult> {
+    const until = Date.now() + RESEND_MS;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.call("sync", request);
+      } catch (error) {
+        if (!(error instanceof GroveIndexError) || error.details.unconfirmed !== true) throw error;
+        if (!this.retries || Date.now() > until) throw error;
+        await pause(retryDelay(error, Math.min(attempt, 3)), undefined);
       }
     }
   }
