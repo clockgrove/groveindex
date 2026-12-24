@@ -122,6 +122,66 @@ export class Changes {
     this.gone.push(gone);
   }
 
+  /** The documents this save takes out, by collection: `undefined` for a whole collection. */
+  removed(): Map<string, Set<string> | undefined> {
+    const found = new Map<string, Set<string> | undefined>();
+    for (const gone of this.gone) {
+      if (!("keys" in gone)) {
+        if (!("paths" in gone)) found.set(gone.tree, undefined);
+        continue;
+      }
+      for (const key of gone.keys) {
+        if (!key.startsWith("#document ") || this.rows.has(key)) continue;
+        const [tree, path] = JSON.parse(key.slice("#document ".length)) as [string, string];
+        if (!found.has(tree)) found.set(tree, new Set());
+        found.get(tree)?.add(path);
+      }
+    }
+    return found;
+  }
+
+  /** The documents this save writes or takes parts of, by collection. */
+  documents(): Map<string, Set<string>> {
+    const found = new Map<string, Set<string>>();
+    const add = (tree: unknown, path: unknown) => {
+      if (typeof tree !== "string" || typeof path !== "string") return;
+      found.set(tree, (found.get(tree) ?? new Set()).add(path));
+    };
+    for (const record of this.rows.values())
+      if (record._row === "part" || record._row === "document") add(record.tree, record.path);
+    for (const gone of this.gone)
+      if ("paths" in gone) for (const path of gone.paths) add(gone.tree, path);
+    return found;
+  }
+
+  /** Leaves these documents as the table holds them: a newer save wrote them. */
+  withdraw(tree: string, paths: Set<string>): void {
+    if (!paths.size) return;
+    for (const [key, record] of this.rows)
+      if (record.tree === tree && paths.has(record.path as string) && record._row !== "built")
+        this.rows.delete(key);
+    const keys = new Set([...paths].map((path) => documentKey(tree, path)));
+    for (const [i, gone] of this.gone.entries()) {
+      if ("keys" in gone) this.gone[i] = { keys: gone.keys.filter((key) => !keys.has(key)) };
+      else if ("paths" in gone && gone.tree === tree)
+        this.gone[i] = { tree, paths: gone.paths.filter((path) => !paths.has(path)) };
+    }
+    const left = this.gone.filter(
+      (gone) => !("keys" in gone ? !gone.keys.length : "paths" in gone && !gone.paths.length),
+    );
+    this.gone.length = 0;
+    this.gone.push(...left);
+  }
+
+  /** Whether a document goes and none takes its place. */
+  get removesDocuments(): boolean {
+    return this.gone.some((gone) =>
+      "keys" in gone
+        ? gone.keys.some((key) => key.startsWith("#document ") && !this.rows.has(key))
+        : !("paths" in gone),
+    );
+  }
+
   get empty(): boolean {
     return this.rows.size === 0 && this.gone.length === 0;
   }

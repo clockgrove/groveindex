@@ -39,7 +39,7 @@ import {
   viewSha256,
   type UnreadDocument,
 } from "./source.ts";
-import { readForWrite, writeBatch } from "./store.ts";
+import { readForWrite, tended, writeBatch } from "./store.ts";
 import { embedding, operation } from "./telemetry.ts";
 import type {
   CachedVector,
@@ -649,10 +649,12 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     (await readForWrite(store, () =>
       sourceChanges(store, tree, items, originOf(source), fields, false, undefined, heardBy(o)),
     ));
+  if (changes.stale.length) store.writes?.();
   if (!o.partial) {
     const listed = new Set(items.map((i) => i.path));
     for (const path of skip) listed.add(path);
     const gone = await missingPaths(store, tree, originOf(source), listed);
+    if (gone.length) store.writes?.();
     await removeDocuments(store, tree, gone, originOf(source), o.recordBuiltFrom !== false);
     stats.removed += gone.length;
   }
@@ -661,25 +663,31 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   for (let i = 0; i < stale.length; i += BATCH) {
     await refreshBatch(o, stale.slice(i, i + BATCH), changes.previous, stats);
     o.onProgress?.(Math.min(i + BATCH, stale.length), stale.length);
+    if (i + BATCH < stale.length) await store.breathe?.();
   }
 
   // Callers optimize after document writes or removals. Version-only batches also replace sources.
-  if (stale.length && stats.written + stats.removed === 0) await store.optimize();
+  if (stale.length && stats.written + stats.removed === 0) await tended(store);
 
-  if (
-    o.recordBuiltFrom !== false &&
-    (stats.written + stats.removed > 0 || !(await store.builtFrom(tree)))
-  ) {
-    const head = (await source.head?.()) ?? "";
-    await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
-  }
-  const recorded = await store.embedders();
-  const current = o.embedders.map(embedderRecord);
-  if (recorded.length === 0) await store.recordEmbedders(current);
-  else {
-    const widened = widenedRecords(recorded, current);
-    if (widened) await store.recordEmbedders(widened);
-  }
+  // A folder writes what the refresh records of itself in one commit.
+  const together = (work: () => Promise<void>) =>
+    store.numbered ? writeBatch(store, work) : work();
+  await together(async () => {
+    if (
+      o.recordBuiltFrom !== false &&
+      (stats.written + stats.removed > 0 || !(await store.builtFrom(tree)))
+    ) {
+      const head = (await source.head?.()) ?? "";
+      await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
+    }
+    const recorded = await store.embedders();
+    const current = o.embedders.map(embedderRecord);
+    if (recorded.length === 0) await store.recordEmbedders(current);
+    else {
+      const widened = widenedRecords(recorded, current);
+      if (widened) await store.recordEmbedders(widened);
+    }
+  });
   stats.embeddedTexts += await storeCanaries(store, o.embedders);
   return stats;
 }

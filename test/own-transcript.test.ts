@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
-import { type IndexHit, pendingSource, syncSource } from "../src/contract.ts";
+import type { IndexHit } from "../src/contract/find.ts";
+import { pendingSource, syncSource } from "../src/sync-source.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";

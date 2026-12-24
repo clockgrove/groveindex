@@ -12,7 +12,7 @@ import {
   JOB_ANSWER,
 } from "../src/answers.ts";
 import { GroveIndexClient } from "../src/client.ts";
-import { findAcross } from "../src/contract.ts";
+import { findAcross } from "../src/find-across.ts";
 import { createKey, createSigningKeyPair } from "../src/keys.ts";
 import { LocalIndex } from "../src/local.ts";
 import { OPERATIONS } from "../src/routes.ts";

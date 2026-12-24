@@ -1,6 +1,5 @@
 import type { GroveIndexErrorCode } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
-import { acquireWriteLock } from "./lock.ts";
 import type { FieldValue } from "./store.ts";
 
 export const INGEST_BATCH_SIZE = 64;
@@ -226,9 +225,7 @@ export class IngestLedger {
   }
 
   private async commit(stage: () => Promise<IngestItem[]>) {
-    const lock = await (this.store.usesLease
-      ? this.store.writerSlot()
-      : acquireWriteLock(this.store.dir));
+    const lock = await (this.store.usesLease ? this.store.writerSlot() : this.store.hold());
     try {
       let changed: IngestItem[] = [];
       await this.store.batch(async () => {

@@ -2462,6 +2462,18 @@
             },
             "required": ["complete"]
           },
+          "disk": {
+            "type": "object",
+            "properties": {
+              "freeBytes": {
+                "type": "number"
+              },
+              "low": {
+                "type": "boolean"
+              }
+            },
+            "required": ["freeBytes", "low"]
+          },
           "builtFrom": {
             "anyOf": [
               {

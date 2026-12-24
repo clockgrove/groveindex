@@ -1,0 +1,1207 @@
+/**
+ * The saves of an index kept in a folder. Every save, removal and job is written to the folder's
+ * ledger first. One step then takes waiting documents, converts and embeds them in memory, and
+ * writes them to the index in one commit, under the folder's step lock. Any program on the folder
+ * can run a step, and a step can run twice with the same result.
+ */
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { BlobSource } from "./blob-source.ts";
+import { CANARY_VIEW } from "./canary.ts";
+import type { PutDocument, PutOptions } from "./contract/documents.ts";
+import type { IngestJobStatus, IngestRequest, SourceReference } from "./contract/jobs.ts";
+import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sync.ts";
+import { syncFolders } from "./durable.ts";
+import { patchIndexed } from "./edits.ts";
+import { embedderKey } from "./embedder.ts";
+import { GroveIndexError } from "./errors.ts";
+import {
+  checkOwner,
+  embedderRecord,
+  missingPaths,
+  refreshTree,
+  type RefreshStats,
+  widenedRecords,
+} from "./indexer.ts";
+import type { JobHost } from "./ingest-jobs.ts";
+import { resolveIngestSource } from "./ingest-source.ts";
+import { ingestSpans } from "./ingest-spans.ts";
+import { QUEUE_FOLDER } from "./lance-store.ts";
+import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
+import { settled } from "./portable.ts";
+import { canonicalizePut, readPut } from "./push.ts";
+import type { Removal } from "./removal.ts";
+import {
+  documentMeta,
+  type LoadedDocument,
+  PUSH_ORIGIN,
+  type ReadProblem,
+  sha256Hex,
+  type SourceDocument,
+  type UnreadDocument,
+} from "./source.ts";
+import { type StagedWrites, stagedStore } from "./staged-store.ts";
+import type { CachedVector, FieldValue, Row, SourceRow, Store } from "./store.ts";
+import { failureOf, operate, Operation, operation } from "./telemetry.ts";
+import { heardOtherwise, hearing } from "./transcriber.ts";
+
+/** The documents one step takes. A save waits for at most one step of another's work. */
+const STEP_DOCUMENTS = 64;
+/** How often a document of a job is tried before it has failed. */
+const TRIES = 3;
+const RETRY_MS = 60_000;
+/** How often a save looks whether a step it cannot run itself has done its work. */
+const ASK_MS = 15;
+/** The most bytes of one document sent to a job. */
+const DOCUMENT_LIMIT = 64 * 1024 * 1024;
+/** How long an ended job is kept. */
+const KEPT_MS = 30 * 24 * 60 * 60_000;
+const COUNTED = [
+  "embeddedImages",
+  "embeddedTexts",
+  "embeddedAudio",
+  "embeddedVideo",
+  "transcribedS",
+] as const;
+type Counts = Partial<Record<(typeof COUNTED)[number] | "removed", number>>;
+
+/** What a waiting document's work needs beside the documents of its request. */
+type Facts =
+  | { kind: "put"; origin: string }
+  | { kind: "fetch"; origin: string }
+  | { kind: "sync"; origin: string; version: string; meta: string }
+  | { origin: string; whoever?: true };
+
+/** A request's queue file: its documents as they were sent, and what was asked with them. */
+type QueueFile = {
+  options?: PutOptions & Pick<SyncRequest, "vectorsBy">;
+  /** Where each document sent as a file was read from. */
+  sourcePaths?: Record<string, string>;
+  documents: Record<string, PutDocument | SyncDocument | SourceReference>;
+};
+
+/** What a job records of itself in the ledger: names, numbers and codes. */
+interface Details {
+  /** Set by a sync that lists the whole origin: what the collection is then built from. */
+  finish?: { origin: string; head: string };
+  price?: Price;
+  counts?: Counts;
+  unread?: Pick<UnreadDocument, "id" | "code">[];
+}
+
+type Prepared = {
+  doc: SourceDocument;
+  loaded: LoadedDocument;
+  seed?: SyncRequest;
+  warnings?: ReadProblem[];
+};
+
+/** What a step made of one waiting document, before the commit. */
+type Made = {
+  /** Rows to write in place of the document's. Absent when what the index holds is as sent. */
+  output?: { source: SourceRow; rows: Row[]; vectors: StagedWrites["vectors"] };
+  counts: Counts;
+  unread: UnreadDocument[];
+};
+
+/** What a step reads of the index once for all its documents. */
+interface Known {
+  held: Map<string, SourceRow>;
+  embedders?: ReturnType<JobHost["store"]["embedders"]>;
+}
+
+/** How a save that waited for its documents ended. */
+export interface Saved {
+  written: string[];
+  unchanged: string[];
+  counts: Counts;
+  unread: UnreadDocument[];
+}
+
+/** What the waiting writes of one document make of it. */
+export type Pending =
+  | { gone: true; put?: undefined; patch?: undefined }
+  | { put: Record<string, FieldValue>; origin: string; gone?: undefined; patch?: undefined }
+  | { patch: Record<string, FieldValue>; gone?: undefined; put?: undefined };
+
+export interface StepOptions {
+  /** Where a document given by content hash is read from. */
+  blobs?: BlobSource;
+  /** Told what each step used, once it ends, for each job it worked on. */
+  onStep?: (job: string, op: Operation) => void;
+}
+
+const invalid = (message: string, details: Record<string, unknown> = {}) =>
+  new GroveIndexError("invalid_input", message, { details });
+
+const shown = ({ code, message, hint }: GroveIndexError) => ({
+  code,
+  message,
+  ...(hint !== undefined && { hint }),
+});
+
+const typed = (error: unknown) =>
+  error instanceof GroveIndexError
+    ? error
+    : new GroveIndexError("unavailable", "The document could not be indexed.", { cause: error });
+
+/** What the ledger keeps of a failure: its code and the plain values of its details, no text of a document. */
+function failureFor(error: unknown): Failure {
+  const { code, details } = typed(error);
+  const safe = Object.entries(details).filter(
+    ([name, value]) =>
+      typeof value === "number" ||
+      typeof value === "boolean" ||
+      (typeof value === "string" && ["origin", "mediaType", "reason", "status"].includes(name)),
+  );
+  return { code, ...(safe.length > 0 && { details: Object.fromEntries(safe) }) };
+}
+
+const fromLedger = ({ code, details }: Failure) =>
+  new GroveIndexError(code, `The document could not be indexed (${code}).`, {
+    ...(details && { details }),
+  });
+
+/** The wait before the next try when a service was busy or down, which says nothing of the document. */
+function busyFor(error: unknown): number | undefined {
+  if (!(error instanceof GroveIndexError)) return;
+  const { retryAfterMs, status } = error.details as Record<string, unknown>;
+  const down = error.code === "remote_failed" && typeof status === "number" && status >= 500;
+  if (error.code !== "rate_limited" && !down) return;
+  return typeof retryAfterMs === "number" ? Math.max(1000, retryAfterMs) : RETRY_MS;
+}
+
+/** A program that lacks what a document needs leaves it waiting for one that has it. */
+const lacking = (error: unknown) =>
+  error instanceof GroveIndexError &&
+  ["credential_missing", "model_missing", "dependency_missing"].includes(error.code);
+
+const factsOf = (row: Waiting) => (row.details ?? { origin: PUSH_ORIGIN }) as Facts;
+
+export class FolderSaves {
+  private readonly host: JobHost;
+  private readonly o: StepOptions;
+  private readonly stopping = new AbortController();
+  /** When a document that failed is tried again, by its number. */
+  private readonly pauses = new Map<number, number>();
+  /** Documents this program converted when it took them, by number. */
+  private readonly prepared = new Map<number, Prepared>();
+  /** What became of the documents of saves that wait here, by number. */
+  private readonly results = new Map<number, Made | { error: unknown } | "unchanged">();
+  /** The numbers of the documents a caller of this program waits for. They are tried once. */
+  private readonly waited = new Set<number>();
+  private readonly canaries: StagedWrites["vectors"] = new Map();
+  private blocked?: IngestJobStatus["blocked"];
+  private wakeup = Promise.withResolvers<void>();
+  private running?: Promise<void>;
+
+  constructor(host: JobHost, o: StepOptions = {}) {
+    this.host = host;
+    this.o = o;
+  }
+
+  private ledger(): Promise<Ledger> {
+    return this.host.store.ledger(true);
+  }
+
+  private get collection() {
+    return this.host.collection;
+  }
+
+  /** Goes on with every waiting document of this collection, whichever program queued it. */
+  start() {
+    this.drive();
+  }
+
+  /** Ends after the step in progress. What still waits stays in the ledger. */
+  async stop(): Promise<void> {
+    this.stopping.abort();
+    this.wakeup.resolve();
+    await this.running?.catch(() => {});
+  }
+
+  stir() {}
+
+  async backlog() {
+    const ledger = await this.host.store.ledger();
+    const { states = {}, oldest } = ledger?.backlog() ?? {};
+    const { waiting, done, replaced, ...rest } = states;
+    return {
+      states: {
+        ...rest,
+        ...(waiting && { queued: waiting }),
+        ...(done && { committed: done }),
+        ...(replaced && { superseded: replaced }),
+      } as Record<string, number>,
+      oldest,
+      stagedBytes: 0,
+    };
+  }
+
+  async status(job: string): Promise<IngestJobStatus> {
+    const counts = (await this.host.store.ledger())?.job(job);
+    if (!counts)
+      throw new GroveIndexError("not_found", "Unknown job.", {
+        hint: "Use an id that submit, sync or a large put returned.",
+      });
+    return this.statusOf(counts);
+  }
+
+  private statusOf(counts: JobCounts): IngestJobStatus {
+    const details = (counts.details ?? {}) as Details;
+    const outcome =
+      counts.control ?? (counts.waiting ? "running" : counts.failed ? "failed" : "committed");
+    const blocked = outcome === "running" ? this.blocked : undefined;
+    return {
+      job: counts.job,
+      collection: counts.collection,
+      outcome,
+      total: counts.total,
+      embedded: 0,
+      committed: counts.done,
+      removed: details.counts?.removed ?? 0,
+      failed: counts.failed,
+      superseded: counts.replaced,
+      cancelled: counts.cancelled,
+      ...(this.host.hosted
+        ? details.price !== undefined && { price: details.price }
+        : { price: { usd: 0 } }),
+      ...(Object.fromEntries(COUNTED.map((name) => [name, details.counts?.[name] ?? 0])) as Pick<
+        IngestJobStatus,
+        (typeof COUNTED)[number]
+      >),
+      ...(details.unread?.length && {
+        unread: details.unread.map(({ id, code }) => ({
+          id,
+          code,
+          message: `Part of the document could not be read (${code}).`,
+        })),
+      }),
+      errors: counts.errors.map(({ id, error }) => ({ id, error: shown(fromLedger(error)) })),
+      ...(blocked && { blocked }),
+    };
+  }
+
+  /** As `status`, or undefined when there is no such job. */
+  async known(job: string): Promise<IngestJobStatus | undefined> {
+    const counts = (await this.host.store.ledger())?.job(job);
+    return counts && this.statusOf(counts);
+  }
+
+  async control(job: string, action: "pause" | "resume" | "cancel"): Promise<IngestJobStatus> {
+    await this.status(job);
+    await this.drop((await this.ledger()).control(job, action).files);
+    this.wake();
+    return this.status(job);
+  }
+
+  /** Resolves once the job is no longer running: it ended, or was paused. */
+  wait(job: string, options: { signal?: AbortSignal } = {}): Promise<IngestJobStatus> {
+    return settled(() => this.status(job), options);
+  }
+
+  async submit(request: IngestRequest): Promise<IngestJobStatus> {
+    const { client, transcriber, runId } = request;
+    const options: PutOptions = { ...(client && { client }), ...(transcriber && { transcriber }) };
+    const seen = new Set<string>();
+    const file: QueueFile = { options, documents: {}, sourcePaths: {} };
+    const works: Work[] = [];
+    for (const doc of [request.documents].flat()) {
+      if (seen.has(doc?.id))
+        throw invalid(`Document id "${doc.id}" is given twice.`, { id: doc.id });
+      seen.add(doc?.id);
+      if (doc.collection !== undefined && doc.collection !== this.collection)
+        throw invalid(
+          `Document "${doc.id}" names collection "${doc.collection}", not "${this.collection}".`,
+          { id: doc.id, collection: doc.collection },
+        );
+      if ("url" in doc || "sha256" in doc) {
+        if (typeof doc.id !== "string" || !doc.id)
+          throw invalid("A document needs a non-empty id.");
+        if (!doc.mediaType)
+          throw invalid(`Document "${doc.id}" needs a mediaType.`, { id: doc.id });
+        if ("sha256" in doc && !this.o.blobs)
+          throw invalid("Ingest by hash requires a blob source.", { id: doc.id });
+        this.host.checkPut(doc.mediaType, options);
+        file.documents[doc.id] = doc;
+        works.push({
+          id: doc.id,
+          kind: "put",
+          fields: doc.fields ?? {},
+          details: { kind: "fetch", origin: PUSH_ORIGIN } satisfies Facts,
+        });
+        continue;
+      }
+      const read = await readPut(doc, this.host.bodyLimit);
+      this.host.checkPut(read.doc.mediaType, options);
+      this.checkSize(doc.id, read.doc);
+      file.documents[doc.id] = read.doc;
+      if (read.sourcePath !== undefined) file.sourcePaths![doc.id] = read.sourcePath;
+      works.push({
+        id: doc.id,
+        kind: "put",
+        fields: read.doc.fields ?? {},
+        details: { kind: "put", origin: PUSH_ORIGIN } satisfies Facts,
+      });
+    }
+    if (!works.length) throw invalid("A job needs at least one document.");
+    return this.status(await this.enqueue(works, file, {}, runId));
+  }
+
+  /** As `Index.sync`, with the embedding and the removals left to the job it names. */
+  async sync(request: SyncRequest): Promise<SyncResult> {
+    const { host } = this;
+    host.checkSync(request);
+    const origin = host.originOf(request);
+    const { changes, needed, gone } = await host.writing(async () => {
+      if (request.rebuild) await host.store.dropDamaged?.();
+      if (!request.rebuild) await host.assertSameEmbedder();
+      const view = pendingView(host.store, (await this.ledger()).waiting(this.collection));
+      const found = await host.listing(request, view);
+      const { store } = stagedStore(host.store, (work) => work());
+      await host.cacheSent(request, store);
+      await host.checkSent(request, found.changes.stale, store);
+      if (request.rebuild) await host.startOver(origin);
+      const listed = new Set(request.documents.map((d) => d.id));
+      return { ...found, gone: await missingPaths(view, this.collection, origin, listed) };
+    });
+    const sent = new Map(request.documents.map((d) => [d.id, d]));
+    const file: QueueFile = {
+      options: {
+        ...(request.vectorsBy && { vectorsBy: request.vectorsBy }),
+        ...(request.transcriber !== undefined && { transcriber: request.transcriber }),
+      },
+      documents: {},
+    };
+    const works: Work[] = gone.map((id) => ({ id, kind: "remove", details: { origin } }));
+    for (const doc of changes.stale) {
+      const whole = sent.get(doc.id)!;
+      if (whole.content === undefined) continue;
+      this.checkSize(doc.id, whole);
+      file.documents[doc.id] = whole;
+      works.push({
+        id: doc.id,
+        kind: "put",
+        fields: doc.fields ?? {},
+        details: {
+          kind: "sync",
+          origin,
+          version: doc.version,
+          meta: documentMeta(doc, host.fields),
+        } satisfies Facts,
+      });
+    }
+    const finish = needed.length ? undefined : { origin, head: request.head ?? "" };
+    if (works.length) {
+      const job = await this.enqueue(works, file, { ...(finish && { finish }) });
+      return { job, ...(needed.length && { needed }) };
+    }
+    // Nothing is left to do, so the listing is what the collection was built from.
+    if (finish)
+      await host.writing(() =>
+        host.store.recordBuiltFrom(this.collection, {
+          head: finish.head,
+          at: new Date().toISOString(),
+        }),
+      );
+    return {
+      needed,
+      written: 0,
+      removed: 0,
+      embeddedImages: 0,
+      embeddedTexts: 0,
+      embeddedAudio: 0,
+      embeddedVideo: 0,
+      transcribedS: 0,
+    };
+  }
+
+  private checkSize(id: string, value: unknown) {
+    const size = Buffer.byteLength(JSON.stringify(value));
+    const limit = Math.min(DOCUMENT_LIMIT, this.host.bodyLimit);
+    if (size > limit)
+      throw new GroveIndexError("payload_too_large", `Document "${id}" is too large for a job.`, {
+        hint:
+          limit < DOCUMENT_LIMIT
+            ? "Split it, or give the server more memory."
+            : "Give its https URL, or its hash from the blob source.",
+        details: { id, size, limit },
+      });
+  }
+
+  /**
+   * Queues a request as a job: its documents in a queue file first, then its ledger rows. The same
+   * request is the same job while its result stands; later writes make it a new one.
+   */
+  private async enqueue(
+    works: Work[],
+    file: QueueFile,
+    details: Details,
+    runId?: string,
+  ): Promise<string> {
+    const ledger = await this.ledger();
+    const { collection } = this;
+    const bytes = Buffer.from(JSON.stringify(file));
+    const named = Object.keys(file.documents).length > 0;
+    let request = runId;
+    for (;;) {
+      const job = sha256Hex(
+        JSON.stringify([
+          collection,
+          works.map(({ id, kind, details }) => [id, kind, details]),
+          named ? sha256Hex(bytes) : "",
+          request ?? null,
+          details.finish ?? null,
+        ]),
+      );
+      const before = ledger.job(job);
+      if (before) {
+        const { seqs } = ledger.queue({ job, collection, documents: works });
+        if (await this.stands(before, works, seqs)) return job;
+        request = `${request ?? ""}#${seqs[0]}`;
+        continue;
+      }
+      // A save is refused before it is confirmed. A removal always goes through.
+      if (named) await this.host.store.room(2 * bytes.byteLength);
+      const name = named ? await this.keep(bytes) : undefined;
+      const queued = ledger.queue({
+        job,
+        collection,
+        documents: works,
+        ...(name && { file: name }),
+        details,
+      });
+      // Another program queued the same request in between.
+      await this.drop(queued.known && name ? [name] : queued.files);
+      this.wake();
+      return job;
+    }
+  }
+
+  /** Whether a job's result is still what the index holds: nothing failed or was written since. */
+  private async stands(counts: JobCounts, works: Work[], seqs: number[]): Promise<boolean> {
+    if (counts.failed || counts.cancelled || counts.replaced) return false;
+    if (counts.waiting) return true;
+    const stored = await this.host.store.storedSeqs(
+      this.collection,
+      works.map(({ id }) => id),
+    );
+    return works.every(({ id, kind }, i) =>
+      kind === "remove" ? !stored.has(id) : stored.has(id) && stored.get(id)! <= seqs[i]!,
+    );
+  }
+
+  /** Writes a queue file under a random name. It is on the disk when this returns. */
+  private async keep(bytes: Uint8Array): Promise<string> {
+    const folder = join(this.host.store.dir, QUEUE_FOLDER);
+    const made = await mkdir(folder, { recursive: true });
+    const name = randomUUID();
+    const part = join(folder, `${name}.part`);
+    await writeFile(part, bytes, { flush: true });
+    await rename(part, join(folder, name));
+    await syncFolders(folder, made ? this.host.store.dir : folder);
+    return name;
+  }
+
+  private async drop(files: string[]) {
+    for (const name of files)
+      await rm(join(this.host.store.dir, QUEUE_FOLDER, name), { force: true });
+  }
+
+  private async load(name: string, cache: Map<string, QueueFile>): Promise<QueueFile> {
+    let file = cache.get(name);
+    if (!file) {
+      const bytes = await readFile(join(this.host.store.dir, QUEUE_FOLDER, name)).catch(() => {
+        throw new GroveIndexError("unavailable", "The submitted document is missing.");
+      });
+      file = JSON.parse(bytes.toString()) as QueueFile;
+      cache.set(name, file);
+    }
+    return file;
+  }
+
+  /**
+   * Queues documents for a caller that waits for them, and answers once they are in the index.
+   * `prepared` are the documents as the caller already converted them.
+   */
+  async put(
+    documents: { doc: PutDocument; sourcePath?: string; prepared: Prepared }[],
+    options: PutOptions,
+  ): Promise<Saved> {
+    const file: QueueFile = { options, documents: {}, sourcePaths: {} };
+    for (const { doc, sourcePath } of documents) {
+      file.documents[doc.id] = doc;
+      if (sourcePath !== undefined) file.sourcePaths![doc.id] = sourcePath;
+    }
+    const works = documents.map(
+      ({ doc }): Work => ({
+        id: doc.id,
+        kind: "put",
+        fields: doc.fields ?? {},
+        details: { kind: "put", origin: PUSH_ORIGIN } satisfies Facts,
+      }),
+    );
+    const { job, seqs } = (await this.queue(works, file, (seqs) =>
+      seqs.forEach((seq, i) => this.prepared.set(seq, documents[i]!.prepared)),
+    ))!;
+    const made = await this.settle(job, seqs);
+    const saved: Saved = { written: [], unchanged: [], counts: {}, unread: [] };
+    documents.forEach(({ doc }, i) => {
+      const result = made[i];
+      if (result === "unchanged") return saved.unchanged.push(doc.id);
+      saved.written.push(doc.id);
+      if (!result) return;
+      saved.unread.push(...result.unread);
+      for (const [name, n] of Object.entries(result.counts))
+        saved.counts[name as keyof Counts] = (saved.counts[name as keyof Counts] ?? 0) + n;
+    });
+    return saved;
+  }
+
+  /**
+   * Patches or removes documents for a caller that waits, when no write was confirmed since it
+   * chose them at `at`: else it answers nothing, and the caller chooses again. Answers how many
+   * of them the index held at the commit. `whoever` removes them whichever origin added them.
+   */
+  async change(
+    ids: string[],
+    at: number,
+    fields?: Record<string, FieldValue>,
+    whoever = false,
+  ): Promise<number | undefined> {
+    const works = ids.map(
+      (id): Work => ({
+        id,
+        kind: fields ? "patch" : "remove",
+        ...(fields && { fields }),
+        details: { origin: PUSH_ORIGIN, ...(whoever && { whoever }) } satisfies Facts,
+      }),
+    );
+    const queued = await this.queue(works, undefined, undefined, at);
+    if (!queued) return;
+    // A change behind a paused job's write of its document stays in the ledger, and is made in
+    // its turn once that job goes on.
+    const made = await this.settle(queued.job, queued.seqs, false);
+    return made.filter((result) => result !== "unchanged").length;
+  }
+
+  /**
+   * The waiting writes of this collection, by document: the fields it will hold once they are
+   * committed, or that it will be gone. `at` is the ledger's last number then.
+   */
+  async pending(): Promise<{ at: number; documents: Map<string, Pending> }> {
+    const ledger = await this.ledger();
+    const [at, rows] = ledger.write(() => [ledger.last(), ledger.waiting(this.collection)]);
+    const documents = new Map<string, Pending>();
+    for (const row of rows) {
+      const before = documents.get(row.id);
+      if (row.kind === "remove") documents.set(row.id, { gone: true });
+      else if (row.kind === "put")
+        documents.set(row.id, { put: row.fields ?? {}, origin: factsOf(row).origin });
+      else if (before?.put) before.put = { ...before.put, ...row.fields };
+      else if (!before?.gone) documents.set(row.id, { patch: { ...before?.patch, ...row.fields } });
+    }
+    return { at, documents };
+  }
+
+  /** One job for a caller that waits, under a name no other request has. */
+  private async queue(
+    works: Work[],
+    file?: QueueFile,
+    queued?: (seqs: number[]) => void,
+    at?: number,
+  ): Promise<{ job: string; seqs: number[] } | undefined> {
+    const ledger = await this.ledger();
+    const bytes = file && Buffer.from(JSON.stringify(file));
+    if (bytes) await this.host.store.room(2 * bytes.byteLength);
+    const name = bytes && (await this.keep(bytes));
+    const job = randomUUID();
+    const added = ledger.write(() =>
+      at !== undefined && ledger.last() !== at
+        ? undefined
+        : ledger.queue({
+            job,
+            collection: this.collection,
+            documents: works,
+            ...(name && { file: name }),
+          }),
+    );
+    if (!added) {
+      // No row names the file.
+      if (name) await this.drop([name]);
+      return;
+    }
+    const { seqs, files } = added;
+    for (const seq of seqs) this.waited.add(seq);
+    queued?.(seqs);
+    await this.drop(files);
+    return { job, seqs };
+  }
+
+  /**
+   * Runs steps until these documents have left the queue, its own first. While another program
+   * holds the lock it may do them. Past the lock's timeout this takes back what still waits and
+   * fails with `store_locked`; what was done meanwhile is a success. When nothing can be done
+   * for them now, a caller that is not `patient` leaves them waiting.
+   */
+  private async settle(
+    job: string,
+    seqs: number[],
+    patient = true,
+  ): Promise<(Made | "unchanged" | undefined)[]> {
+    const ledger = await this.ledger();
+    const waiting = () => {
+      const states = ledger.states(seqs);
+      return seqs.filter((seq) => states.get(seq) === "waiting");
+    };
+    try {
+      let idleSince: number | undefined;
+      for (let left = waiting(); left.length; left = waiting()) {
+        const worked = (await this.step({ only: left })) || (await this.step());
+        if (worked) idleSince = undefined;
+        else if (!patient) break;
+        else {
+          // What holds them up is not this program's to do: a paused job's earlier write.
+          idleSince ??= performance.now();
+          if (performance.now() - idleSince > this.host.store.lockTimeoutMs)
+            throw new GroveIndexError(
+              "store_locked",
+              "An earlier write of the same documents is still waiting.",
+              { hint: "Resume or cancel the job that holds it, then send this again." },
+            );
+          await sleep(ASK_MS);
+        }
+      }
+    } catch (error) {
+      const taken = ledger.cancel(waiting());
+      await this.drop(taken.files);
+      // Done meanwhile, by this program or another: the save stands.
+      if (taken.seqs.length || !(error instanceof GroveIndexError && error.code === "store_locked"))
+        throw error;
+    }
+    // What a killed program left waiting is finished by the next one that saves.
+    this.drive();
+    const states = ledger.states(seqs);
+    const results = seqs.map((seq) => {
+      const result = this.results.get(seq);
+      this.results.delete(seq);
+      this.prepared.delete(seq);
+      this.waited.delete(seq);
+      return states.get(seq) === "waiting" ? "unchanged" : result;
+    });
+    for (const [i, seq] of seqs.entries()) {
+      const result = results[i];
+      if (result && result !== "unchanged" && "error" in result) throw result.error;
+      // Another program tried it. The ledger keeps the code, not the words.
+      if (states.get(seq) === "failed")
+        throw fromLedger(ledger.job(job)?.errors[0]?.error ?? { code: "unavailable" });
+    }
+    return results as (Made | "unchanged" | undefined)[];
+  }
+
+  private wake() {
+    this.woken = true;
+    this.wakeup.resolve();
+    this.drive();
+  }
+
+  /** Whether there may be work that the running loop has not looked for yet. */
+  private woken = false;
+
+  private drive() {
+    if (this.stopping.signal.aborted) return;
+    this.running ??= this.run().finally(() => {
+      this.running = undefined;
+      if (this.woken) this.drive();
+    });
+  }
+
+  /** One step at a time while documents wait. A step that fails is tried again later. */
+  private async run() {
+    let failures = 0;
+    while (!this.stopping.signal.aborted) {
+      this.wakeup = Promise.withResolvers<void>();
+      this.woken = false;
+      let wait: number | undefined;
+      try {
+        if ((await this.step()) || this.woken) {
+          failures = 0;
+          continue;
+        }
+        const next = Math.min(...this.pauses.values());
+        if (!Number.isFinite(next)) return;
+        wait = Math.max(1, next - Date.now());
+      } catch (error) {
+        if (this.stopping.signal.aborted) return;
+        this.blocked = shown(
+          error instanceof GroveIndexError
+            ? error
+            : new GroveIndexError("unavailable", "The index could not be written."),
+        );
+        wait = Math.min(RETRY_MS, 1000 * 2 ** failures++);
+      }
+      // Waiting to try again never keeps a process alive: the ledger remembers.
+      const timer = setTimeout(this.wakeup.resolve, wait);
+      timer.unref();
+      await this.wakeup.promise;
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * One step: takes the lock, takes waiting documents in the ledger's order, makes their rows in
+   * memory and commits them. Answers whether there was anything to take.
+   */
+  private async step(o: { only?: number[] } = {}): Promise<boolean> {
+    const { store } = this.host;
+    // A folder nothing was saved to has no ledger, and looking makes none.
+    if (!o.only && !(await store.ledger())) return false;
+    const held = await store.hold({ signal: this.stopping.signal });
+    // A caller's own save is counted in its request. What the loop does is a job's.
+    const own = o.only ? operation() : undefined;
+    const op = own ?? new Operation();
+    const jobs = new Set<string>();
+    try {
+      return await operate(op, async () => {
+        const ledger = await this.ledger();
+        const now = Date.now();
+        for (const [seq, at] of this.pauses) if (at <= now) this.pauses.delete(seq);
+        const rows = ledger.take(STEP_DOCUMENTS, {
+          skip: o.only ? [...this.pauses.keys()] : [...this.pauses.keys(), ...this.waited],
+          collection: this.collection,
+          ...(o.only && { only: o.only }),
+        });
+        if (!rows.length) return false;
+        for (const { job } of rows) jobs.add(job);
+        await this.host.assertSameEmbedder();
+        await this.priced(ledger, rows);
+        const began = performance.now();
+        const files = new Map<string, QueueFile>();
+        const made = new Map<number, Made | "unchanged">();
+        const puts = rows.filter(({ kind }) => kind === "put").map(({ id }) => id);
+        const known: Known = {
+          held: new Map(
+            (puts.length ? await store.sourcesByPaths(this.collection, puts) : []).map((row) => [
+              row.path,
+              row,
+            ]),
+          ),
+        };
+        for (const row of rows) {
+          if (this.stopping.signal.aborted) break;
+          // Paused, cancelled or replaced since it was taken: nothing is spent on it.
+          if (!ledger.take(1, { only: [row.seq] }).length) continue;
+          try {
+            made.set(row.seq, await this.make(row, files, known));
+          } catch (error) {
+            await this.failed(ledger, row, error);
+          }
+        }
+        op.computeMs += performance.now() - began;
+        const ready = rows.filter(({ seq }) => made.has(seq));
+        try {
+          await this.commit(ledger, ready, made);
+        } catch (error) {
+          if (!(error instanceof GroveIndexError && error.code === "disk_full")) throw error;
+          // A removal goes through on a full disk: it writes nothing new.
+          const removals = ledger
+            .waiting(this.collection)
+            .filter(({ kind }) => kind === "remove")
+            .map(({ seq }) => seq);
+          const free = ledger.take(STEP_DOCUMENTS, { collection: this.collection, only: removals });
+          await this.commit(ledger, free, new Map());
+          throw error;
+        }
+        this.blocked = undefined;
+        return true;
+      });
+    } catch (error) {
+      if (!own) {
+        op.outcome = error instanceof GroveIndexError ? error.code : "unavailable";
+        if (!(error instanceof GroveIndexError)) op.failure = failureOf(error);
+      }
+      throw error;
+    } finally {
+      await held.release();
+      if (!own) for (const job of jobs) this.o.onStep?.(job, op);
+      // Beside the saves, and only when some is due.
+      await store.tendWhenDue().catch(() => {});
+    }
+  }
+
+  /** The hosted work of a job is priced before any of it is spent. */
+  private async priced(ledger: Ledger, rows: Waiting[]) {
+    if (!this.host.hosted) return;
+    for (const job of new Set(rows.map((row) => row.job))) {
+      const details = (ledger.job(job)?.details ?? {}) as Details;
+      if (details.price !== undefined) continue;
+      const files = new Map<string, QueueFile>();
+      let price: Price = { usd: 0 };
+      for (const row of ledger.waiting(this.collection)) {
+        if (row.job !== job || row.kind !== "put" || price === "unknown") continue;
+        try {
+          const { doc, loaded } = await this.read(row, files);
+          const one = await this.host.price(doc, loaded);
+          price = one === "unknown" ? one : { usd: price.usd + one.usd };
+        } catch {
+          // The document itself fails with this error, or succeeds at a price not known now.
+          price = "unknown";
+        }
+      }
+      ledger.describe(job, { ...details, price });
+    }
+  }
+
+  /** Counts a try that failed. A document of a waiting caller fails at once; a job's is tried again. */
+  private async failed(ledger: Ledger, row: Waiting, error: unknown) {
+    if (lacking(error) && !this.waited.has(row.seq)) {
+      // Another program has what this one lacks. No try is counted.
+      this.pauses.set(row.seq, Date.now() + RETRY_MS);
+      return;
+    }
+    const direct = this.waited.has(row.seq);
+    const busy = busyFor(error);
+    const again = !direct && (busy !== undefined || row.tries + 1 < TRIES);
+    if (direct) this.results.set(row.seq, { error });
+    await this.drop(ledger.fail(row.seq, failureFor(error), again).files);
+    if (again) this.pauses.set(row.seq, Date.now() + (busy ?? 1000 * 2 ** row.tries));
+    const op = operation();
+    if (op) {
+      op.outcome = typed(error).code;
+      if (op.outcome === "rate_limited") op.pauses++;
+    }
+  }
+
+  /** A waiting put as a document to convert: from this program's memory, or from its queue file. */
+  private async read(row: Waiting, files: Map<string, QueueFile>): Promise<Prepared> {
+    const prepared = this.prepared.get(row.seq);
+    if (prepared) return prepared;
+    const { host } = this;
+    const facts = factsOf(row);
+    if (!row.file) throw new GroveIndexError("unavailable", "The submitted document is missing.");
+    const file = await this.load(row.file, files);
+    const sent = file.documents[row.id];
+    if (!sent) throw new GroveIndexError("unavailable", "The submitted document is missing.");
+    const canonical = async (doc: PutDocument): Promise<Prepared> => {
+      const { source, loaded, warnings } = await canonicalizePut(
+        doc,
+        host.fields,
+        file.options?.client ? { client: file.options.client } : {},
+        host.bodyLimit,
+        file.sourcePaths?.[row.id],
+        host.spaces.find((space) => space.passageModel)?.passageModel,
+      );
+      return { doc: source, loaded, warnings };
+    };
+    if ("kind" in facts && facts.kind === "fetch") {
+      const { url, sha256, ...rest } = sent as SourceReference & { url?: string; sha256?: string };
+      const { bytes } = await resolveIngestSource(
+        url === undefined ? { sha256: sha256! } : { url },
+        this.o.blobs,
+        { maxBytes: Math.min(DOCUMENT_LIMIT, host.bodyLimit) },
+      );
+      return canonical({ ...rest, bytes: Buffer.from(bytes).toString("base64") } as PutDocument);
+    }
+    if ("kind" in facts && facts.kind === "sync") {
+      const seed: SyncRequest = {
+        documents: [sent as SyncDocument],
+        origin: facts.origin,
+        ...(file.options?.vectorsBy && { vectorsBy: file.options.vectorsBy }),
+      };
+      return { ...host.loadSent(seed), seed };
+    }
+    return canonical(sent as PutDocument);
+  }
+
+  /** Converts and embeds one waiting document in memory. A removal and a patch have nothing to make. */
+  private async make(
+    row: Waiting,
+    files: Map<string, QueueFile>,
+    known: Known,
+  ): Promise<Made | "unchanged"> {
+    const none: Made = { counts: {}, unread: [] };
+    if (row.kind !== "put") return none;
+    const { host } = this;
+    const { fields } = host;
+    // What every document of the step asks of the index is read once: the step holds the lock.
+    const base = new Proxy(host.store, {
+      get(target, key) {
+        if (key === "embedders") return () => (known.embedders ??= target.embedders());
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const tree = this.collection;
+    const facts = factsOf(row);
+    const { doc, loaded, seed, warnings = [] } = await this.read(row, files);
+    const options = row.file ? (await this.load(row.file, files)).options : undefined;
+    const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
+    const held = known.held.get(doc.path);
+    checkOwner(doc.id, held, facts.origin);
+    if (
+      held?.version === doc.version &&
+      held.meta.split(":", 1)[0] === documentMeta(doc, fields) &&
+      !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language))
+    )
+      return unread.length ? { ...none, unread } : "unchanged";
+
+    const { store, staged } = stagedStore(base, (write) => write());
+    for (const [embedder, vectors] of this.canaries)
+      await store.cacheVectors(embedder, [...vectors.values()]);
+    if (seed) {
+      await host.cacheSent(seed, store);
+      await host.checkSent({ ...seed, transcriber: options?.transcriber }, [doc], store);
+    }
+    const counts: Counts = {};
+    const refresh = async (into: Store, content: LoadedDocument, whole: boolean) => {
+      const stats: RefreshStats = await refreshTree({
+        store: into,
+        embedders: host.spaces,
+        ...(whole &&
+          host.transcriber && {
+            transcriber: host.transcriber,
+            transcriberNamed: options?.transcriber === host.transcriber.id,
+            ...(host.language !== undefined && { language: host.language }),
+          }),
+        source: { origin: facts.origin, list: async () => [doc], load: async () => content },
+        fields,
+        tree,
+        changes: { stale: [doc], previous: new Map() },
+        partial: true,
+        span: !whole,
+        recordBuiltFrom: false,
+        ...(whole && { partly: unread }),
+      });
+      for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];
+    };
+    // A long source is embedded span by span. Each span's vectors go to the vector cache as it
+    // ends, so a step that is cut off repeats one span at most.
+    const versions = {
+      format: host.transcriber ? `1+${host.transcriber.id}@${host.transcriber.revision}` : "1",
+      embedder: host.spaces.map(embedderKey).join(","),
+    };
+    const spans = ingestSpans(
+      { ...loaded, bytes: Buffer.from(loaded.sha256 ?? sha256Hex(loaded.bytes)) },
+      versions,
+    );
+    if (spans.length > 1)
+      for (const { views } of spans) {
+        const span = stagedStore(store, (write) => write());
+        await refresh(span.store, { ...loaded, views }, false);
+        for (const [embedder, vectors] of span.staged.vectors) {
+          await base.cacheVectors(embedder, [...vectors.values()]);
+          await store.cacheVectors(embedder, [...vectors.values()]);
+        }
+      }
+    await refresh(store, loaded, true);
+    // The canary is embedded once, not once for each document of a step.
+    for (const [embedder, cached] of staged.vectors)
+      for (const [key, vector] of cached)
+        if (vector.view === CANARY_VIEW) this.canaries.set(embedder, new Map([[key, vector]]));
+    return {
+      output: { source: staged.source!, rows: staged.rows, vectors: staged.vectors },
+      counts,
+      unread,
+    };
+  }
+
+  /**
+   * The step's one commit, and then its record in the ledger. The stored number of each document
+   * and the ledger's states are read just before: a write that is not newer than what the index
+   * holds, or was replaced or cancelled meanwhile, changes nothing.
+   */
+  private async commit(ledger: Ledger, rows: Waiting[], made: Map<number, Made | "unchanged">) {
+    if (!rows.length) return;
+    const { store, spaces } = this.host;
+    const tree = this.collection;
+    const ids = rows.map(({ id }) => id);
+    const stored = await store.storedSeqs(tree, ids);
+    const held = new Map((await store.sourcesByPaths(tree, ids)).map((row) => [row.path, row]));
+    const states = ledger.states(rows.map(({ seq }) => seq));
+    const live = rows.filter(
+      (row) => states.get(row.seq) === "waiting" && (stored.get(row.id) ?? 0) < row.seq,
+    );
+    const failures = new Map<number, unknown>();
+    const applied = new Set<number>();
+    const paths: string[] = [];
+    const gone: string[] = [];
+    const outputs: NonNullable<Made["output"]>[] = [];
+    const patched: [SourceRow, Record<string, FieldValue>][] = [];
+    for (const row of live) {
+      try {
+        // A patch changes fields of a document whoever added it, and so does a removal of all.
+        const facts = factsOf(row);
+        if (row.kind !== "patch" && !("whoever" in facts))
+          checkOwner(row.id, held.get(row.id), facts.origin);
+      } catch (error) {
+        failures.set(row.seq, error);
+        continue;
+      }
+      const result = made.get(row.seq);
+      if (row.kind === "remove") {
+        if (held.has(row.id)) gone.push(row.id);
+      } else if (row.kind === "patch") {
+        if (held.has(row.id) && row.fields) patched.push([held.get(row.id)!, row.fields]);
+      } else applied.add(row.seq);
+      if (held.has(row.id)) applied.add(row.seq);
+      if (row.kind !== "put") continue;
+      if (result && result !== "unchanged" && result.output) {
+        outputs.push(result.output);
+        paths.push(row.id);
+      }
+    }
+    const finishing = this.finishing(ledger, rows, failures);
+    if (paths.length || gone.length || patched.length || finishing.length)
+      await store.stamped(new Map(live.map((row) => [row.id, row.seq])), () =>
+        store.batch(async () => {
+          for (const [source, fields] of patched)
+            await patchIndexed(store, tree, [source], fields, this.host.fields);
+          if (paths.length || gone.length) {
+            await store.clearBuiltFrom(tree);
+            // Documents that hold the same picture or passage share its vector.
+            const vectors = new Map<string, Map<string, CachedVector>>();
+            for (const output of outputs)
+              for (const [embedder, cached] of output.vectors) {
+                const all = vectors.get(embedder) ?? new Map<string, CachedVector>();
+                vectors.set(embedder, all);
+                for (const [key, vector] of cached) all.set(key, vector);
+              }
+            for (const [embedder, all] of vectors)
+              if (all.size) await store.cacheVectors(embedder, [...all.values()]);
+            await store.replacePaths(
+              tree,
+              [...paths, ...gone],
+              outputs.flatMap(({ rows }) => rows),
+            );
+            if (gone.length) await store.removeSources(tree, gone);
+          }
+          if (outputs.length) {
+            await store.putSources(outputs.map(({ source }) => source));
+            const recorded = await store.embedders();
+            const current = spaces.map(embedderRecord);
+            const records = recorded.length ? widenedRecords(recorded, current) : current;
+            if (records) await store.recordEmbedders(records);
+          }
+          for (const { head } of finishing)
+            await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
+        }),
+      );
+    // The commit is on the disk. Now the ledger says so, and what each job counts.
+    const dropped: string[] = [];
+    const waited = live.filter((row) => row.kind === "remove" && !gone.includes(row.id));
+    ledger.write(() => {
+      for (const [seq, error] of failures)
+        dropped.push(...ledger.fail(seq, failureFor(error)).files);
+      dropped.push(...ledger.done(rows.map(({ seq }) => seq)).files);
+      for (const [job, own] of Map.groupBy(live, (row) => row.job)) {
+        const details = (ledger.job(job)?.details ?? {}) as Details;
+        const counts: Counts = { ...details.counts };
+        const unread = [...(details.unread ?? [])];
+        for (const row of own) {
+          if (failures.has(row.seq)) continue;
+          if (row.kind === "remove" && gone.includes(row.id))
+            counts.removed = (counts.removed ?? 0) + 1;
+          const result = made.get(row.seq);
+          if (!result || result === "unchanged") continue;
+          for (const [name, n] of Object.entries(result.counts))
+            counts[name as keyof Counts] = (counts[name as keyof Counts] ?? 0) + n;
+          unread.push(...result.unread.map(({ id, code }) => ({ id, code })));
+        }
+        ledger.describe(job, {
+          ...details,
+          counts,
+          ...(unread.length > 0 && { unread }),
+        } satisfies Details);
+      }
+      // A removal of a document that only waited: the ledger and the queue still hold what was
+      // sent of it, until the upkeep erases it.
+      if (waited.length) {
+        const id = randomUUID();
+        ledger.erasure(id, {
+          id,
+          at: Date.now(),
+          rewrittenAt: 0,
+          vectors: [],
+          media: [],
+          // The spans of a long one that were embedded while it waited are in the vector cache.
+          unused: true,
+          unusedIn: [tree],
+          ids: { [tree]: waited.map((row) => row.id) },
+        } satisfies Removal);
+      }
+      ledger.forget(Date.now() - KEPT_MS);
+    });
+    await this.drop(dropped);
+    if (waited.length) store.tendLater();
+    // A job's documents are counted here, and how long each waited. A caller's own are its request's.
+    const op = operation();
+    const created = new Map<string, number>();
+    for (const row of live) {
+      if (!op || this.waited.has(row.seq) || failures.has(row.seq)) continue;
+      if (!created.has(row.job)) created.set(row.job, ledger.job(row.job)?.created ?? Date.now());
+      op.add("documents", 1);
+      op.commitLag.push(Math.max(0, Date.now() - created.get(row.job)!) / 1000);
+    }
+    for (const row of rows) {
+      this.pauses.delete(row.seq);
+      if (!this.waited.has(row.seq)) continue;
+      const error = failures.get(row.seq);
+      const result = applied.has(row.seq) ? made.get(row.seq) : undefined;
+      this.results.set(row.seq, error ? { error } : (result ?? "unchanged"));
+    }
+  }
+
+  /**
+   * The jobs this commit ends that list a whole origin: the collection is then built from their
+   * listing. Not when a document of the job failed or was replaced, or an earlier one still waits.
+   */
+  private finishing(ledger: Ledger, rows: Waiting[], failures: Map<number, unknown>) {
+    const ending: { origin: string; head: string }[] = [];
+    for (const [job, own] of Map.groupBy(rows, (row) => row.job)) {
+      const counts = ledger.job(job);
+      const finish = (counts?.details as Details | undefined)?.finish;
+      if (!counts || !finish || counts.failed || counts.replaced || counts.cancelled) continue;
+      if (own.some(({ seq }) => failures.has(seq))) continue;
+      const taken = new Set(rows.map(({ seq }) => seq));
+      const first = Math.min(...own.map(({ seq }) => seq));
+      const left = ledger.waiting(this.collection).filter(({ seq }) => !taken.has(seq));
+      if (left.some((row) => row.job === job || row.seq < first)) continue;
+      ending.push(finish);
+    }
+    return ending;
+  }
+}
+
+/** The sources as they stand once every waiting document is committed, so a resend is compared with its last state. */
+function pendingView(store: Store, waiting: Waiting[]): Store {
+  const last = new Map(waiting.filter(({ kind }) => kind !== "patch").map((row) => [row.id, row]));
+  const overlay = (tree: string, rows: SourceRow[], paths: Iterable<string>) => {
+    const held = new Map(rows.map((row) => [row.path, row]));
+    for (const path of paths) {
+      const row = last.get(path);
+      if (!row) continue;
+      const facts = factsOf(row);
+      if (row.kind === "remove") held.delete(path);
+      else {
+        const { version, meta } =
+          "kind" in facts && facts.kind === "sync" ? facts : { version: "", meta: "" };
+        held.set(path, { tree, path, origin: facts.origin, version, meta, sha256: "" });
+      }
+    }
+    return [...held.values()];
+  };
+  return {
+    sources: store.sources.bind(store),
+    sourcesByPaths: async (tree: string, paths: string[]) =>
+      overlay(tree, await store.sourcesByPaths!(tree, paths), paths),
+    async *sourcePaths(tree: string, origin: string) {
+      for await (const page of store.sourcePaths!(tree, origin))
+        yield page.filter((path) => !last.has(path));
+      yield [...last.values()]
+        .filter((row) => row.kind !== "remove" && factsOf(row).origin === origin)
+        .map((row) => row.id);
+    },
+  } as unknown as Store;
+}

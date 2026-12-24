@@ -97,7 +97,9 @@ async function traced(dir: string, log: string) {
 }
 
 /** The files and folders made under `root` that a power cut after `calls` could lose. */
-function unsynced(calls: Call[], root: string) {
+function unsynced(calls: Call[], root: string, before: Call[] = []) {
+  // SQLite opens its files as if to make them. One that an earlier step made is not new.
+  const old = new Set(before.flatMap((c) => (c.name === "open" ? c.path : [])));
   // Whether a file's content is on the disk, and whether its or a folder's name is.
   const contents = new Map<string, boolean>();
   const names = new Map<string, boolean>();
@@ -107,6 +109,7 @@ function unsynced(calls: Call[], root: string) {
       if (contents.has(path)) contents.set(path, true);
       for (const made of names.keys()) if (dirname(made) === path) names.set(made, true);
     } else if (name === "open") {
+      if (old.has(path)) continue;
       contents.set(path, false);
       names.set(path, false);
     } else if (name === "mkdir") names.set(path, false);
@@ -119,7 +122,10 @@ function unsynced(calls: Call[], root: string) {
       names.delete(path);
     }
   }
-  return [...new Set([...contents, ...names].flatMap(([path, done]) => (done ? [] : path)))];
+  // A lock file and the ledger's shared memory hold nothing: one that a power cut loses is made again.
+  return [...new Set([...contents, ...names].flatMap(([path, done]) => (done ? [] : path)))].filter(
+    (path) => !/\.lock$|-shm$/.test(path),
+  );
 }
 
 test("a write is on the disk before it is answered", { skip }, async (t) => {
@@ -132,14 +138,18 @@ test("a write is on the disk before it is answered", { skip }, async (t) => {
   );
   // A job goes on after its answer, so its steps are read together.
   const steps = { create, commit, remove, job: [...submit!, ...run!], record, clear };
+  const before: Call[] = [];
   for (const [step, calls] of Object.entries(steps)) {
     assert.ok(
-      calls!.some((c) => c.name === "open" && c.path.startsWith(dir)),
+      calls!.some((c) => c.name !== "sync" && c.path.startsWith(dir)),
       `${step} is traced`,
     );
-    assert.deepEqual(unsynced(calls!, root), [], step);
+    assert.deepEqual(unsynced(calls!, root, before), [], step);
+    before.push(...calls!);
   }
-  const inputs = join(dir, "ingest", "inputs");
+  // The ledger's own folder entry, and the documents a job was sent, which wait in the queue.
+  assert.ok(create!.some((c) => c.name === "open" && c.path === join(dir, "ledger.db")));
+  const inputs = join(dir, "queue");
   assert.ok(submit!.some((c) => c.name === "rename" && c.to.startsWith(inputs)));
   assert.deepEqual(
     unsynced(submit!, root).filter((p) => p.startsWith(inputs) || inputs.startsWith(p)),

@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,24 +14,20 @@ import {
   type QueryCaps,
   resolveExamples,
 } from "./query-caps.ts";
-import {
-  findAcross,
-  type FindQuery,
-  type FindResult,
-  type Index,
-  type IngestJobAction,
-  type IngestJobStatus,
-  type PutResult,
-  type Provenance,
-  type RemoveSelector,
-} from "./contract.ts";
+import type { PutResult } from "./contract/documents.ts";
+import type { FindQuery, FindResult } from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
+import type { RemoveSelector } from "./contract/removal.ts";
+import { findAcross } from "./find-across.ts";
 import type { IngestJobs } from "./ingest-jobs.ts";
+import type { FolderSaves } from "./step.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
-import type { Fields } from "./store.ts";
+import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, operate, Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
@@ -144,9 +141,10 @@ export class Tenant {
   private draining?: Promise<void>;
   private stopped = false;
   private erasing?: NodeJS.Timeout;
+  private background?: () => void;
   private readonly idle = Promise.withResolvers<void>();
   private readonly stores = new Set<LanceStore>();
-  private readonly working = new Map<Index, IngestJobs>();
+  private readonly working = new Map<Index, IngestJobs | FolderSaves>();
   private owned?: Index;
   private scratch?: string;
 
@@ -237,7 +235,7 @@ export class Tenant {
           for (const [collection, index] of tenant.indexes) {
             if (!(index instanceof LocalIndex) || !index.durable) continue;
             recordTableRequests(await import("@lancedb/lancedb"));
-            const jobs = await index.jobs({
+            const jobs = await index.queue({
               ...(tenant.blobs && { blobs: tenant.blobs }),
               ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
               ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
@@ -245,10 +243,13 @@ export class Tenant {
             });
             tenant.working.set(index, jobs);
           }
+          tenant.background = AsyncResource.bind(() => {
+            for (const jobs of tenant.working.values()) jobs.start();
+            tenant.tend();
+          });
         },
         { timeoutMs: o.documentTimeoutMs },
       );
-      tenant.tend();
       return tenant;
     } catch (error) {
       await tenant.close();
@@ -308,8 +309,19 @@ export class Tenant {
     again(REMOVAL_LOOK_MS);
   }
 
+  /**
+   * Goes on with the waiting jobs and the upkeep, once the server is ready or gets a request. One
+   * that starts beside a server that answers, and never gets ready, leaves the index as it is.
+   */
+  begin() {
+    const { background } = this;
+    this.background = undefined;
+    if (!this.stopped) background?.();
+  }
+
   private admit() {
     if (this.stopped) throw new GroveIndexError("unavailable", "The server is stopping.");
+    this.begin();
   }
 
   async queued<T>(work: () => Promise<T>, index?: Index): Promise<T> {

@@ -2,7 +2,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type IndexHit, syncSource, type SyncWritten } from "../../src/contract.ts";
+import type { IndexHit } from "../../src/contract/find.ts";
+import type { SyncWritten } from "../../src/contract/sync.ts";
+import { syncSource } from "../../src/sync-source.ts";
 import type { Embedder } from "../../src/embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "../../src/folder.ts";
 import { openIndex } from "../../src/open-index.ts";

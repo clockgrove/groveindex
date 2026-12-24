@@ -7,7 +7,7 @@ import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { ConvertError } from "@clockgrove/groveconvert";
-import type { PutDocument, PutOptions } from "./contract.ts";
+import type { PutDocument, PutOptions } from "./contract/documents.ts";
 import { type Cut, documentWarnings } from "./cut.ts";
 import { GroveIndexError } from "./errors.ts";
 import { detectFile, readDocument } from "./parser.ts";

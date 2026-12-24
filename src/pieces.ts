@@ -1,6 +1,6 @@
 /** The baseline's pieces by name, and where FFmpeg lands: free of imports, so any module may use them. */
 import { join } from "node:path";
-import type { BaselinePieceName } from "./contract.ts";
+import type { BaselinePieceName } from "./contract/baseline.ts";
 
 export const BASELINE_PIECES: BaselinePieceName[] = [
   "siglip2",

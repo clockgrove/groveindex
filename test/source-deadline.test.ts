@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { it } from "node:test";
-import { pendingSource } from "../src/contract.ts";
+import { pendingSource } from "../src/sync-source.ts";
 import { feedSource } from "../src/feed.ts";
 import { folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";

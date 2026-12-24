@@ -1,11 +1,12 @@
 name: Server image
 
 # Builds the slim server image from this checkout, runs it from the Compose recipe behind its TLS
-# proxy, and packs the Cloudflare template onto it. A run by hand also builds, runs and scans the full image.
+# proxy, updates it there while searches and saves go on, and packs the Cloudflare template onto it.
+# A run by hand also builds, runs and scans the full image.
 # Not a required check. The release builds both images, proves them and publishes them (release.yml).
 on:
   pull_request:
-    paths: ["deploy/**", "src/**", "scripts/image.ts", "scripts/prove-*.ts", "package.json", "pnpm-lock.yaml", ".github/workflows/server-image.yml"]
+    paths: ["deploy/**", "src/**", "scripts/image.ts", "scripts/prove-*.ts", "scripts/traffic.ts", "package.json", "pnpm-lock.yaml", ".github/workflows/server-image.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -66,13 +67,37 @@ jobs:
           } > .env
           docker compose up --detach --wait --wait-timeout 120
           docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/root.crt"
-          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/root.crt" node ../../scripts/prove-server.ts https://localhost:8443 "$(jq -r .secret <<< "$key")"
+          export NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/root.crt"
+          secret=$(jq -r .secret <<< "$key")
+          node ../../scripts/prove-server.ts https://localhost:8443 "$secret"
+          slim=$(sed -n 's/^GROVEINDEX_IMAGE=//p' .env)
+          docker build --tag groveindex:next - <<< "FROM $slim
+          LABEL update=next"
+          docker build --tag groveindex:broken - <<< "FROM $slim
+          ENTRYPOINT [\"sleep\", \"infinity\"]"
+          node ../../scripts/prove-update.ts https://localhost:8443 "$secret" groveindex:next groveindex:broken
+
+          # Moves the index to a folder, as docs/deploy.md says.
+          docker compose stop groveindex
+          sudo mkdir -p /mnt/index/data
+          sudo cp -a "$(docker volume inspect --format '{{.Mountpoint}}' docker_index)/." /mnt/index/data/
+          echo "GROVEINDEX_DATA=/mnt/index/data" >> .env
+          docker compose up --detach --wait --wait-timeout 120
+          GROVEINDEX_API_KEY=$secret node ../../src/cli.ts --server https://localhost:8443 find "red lantern" --json | grep -F doc:lantern
+          docker compose exec -T groveindex ls /data/ledger.db
+          docker volume rm docker_index
+
+          # An update keeps the index: another place for it is refused.
+          sed -i 's|^GROVEINDEX_DATA=.*|GROVEINDEX_DATA=/mnt/index/other|' .env
+          sudo install --directory --owner 10001 /mnt/index/other
+          if ./update.sh; then exit 1; fi
+          docker compose exec -T groveindex ls /data/ledger.db
 
       - name: Show the servers' logs
         if: failure()
         working-directory: deploy/docker
         run: |
-          docker compose logs
+          docker compose --profile update logs
           sudo ss --listening --tcp --numeric --processes
 
       - name: Dry-run the Cloudflare deploy on that image

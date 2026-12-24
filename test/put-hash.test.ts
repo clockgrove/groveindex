@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
-import type { PutWritten } from "../src/contract.ts";
+import type { PutWritten } from "../src/contract/documents.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
 import { operationPath } from "../src/wire.ts";

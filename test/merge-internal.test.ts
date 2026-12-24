@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
-import { findAcross, type Index } from "../src/contract.ts";
+import type { Index } from "../src/contract/index-interface.ts";
+import { findAcross } from "../src/find-across.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openApi } from "../src/openapi.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";

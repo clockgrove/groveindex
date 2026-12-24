@@ -1,0 +1,380 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { test, type TestContext } from "node:test";
+import * as lancedb from "@lancedb/lancedb";
+import { refuseNetworkDrive } from "../src/durable.ts";
+import { LanceStore, type LanceStoreOptions } from "../src/lance-store.ts";
+import { lock, tryLock } from "../src/ledger-lock.ts";
+import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { sha256Hex } from "../src/source.ts";
+import type { Row } from "../src/store.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
+
+const timeout = 600_000;
+
+async function folder(t: TestContext) {
+  const dir = await tempDir("step");
+  t.after(() => cleanup(dir));
+  return dir;
+}
+
+/** One program's index on the folder. */
+async function program(
+  t: TestContext,
+  dir: string,
+  o: Partial<LanceStoreOptions> & { embedder?: ScriptedEmbedder } = {},
+) {
+  const { embedder = new ScriptedEmbedder(), ...options } = o;
+  const store = await LanceStore.open(dir, { embedders: [embedder], fields: {}, ...options });
+  const index = await LocalIndex.open({ store, embedder, fields: {}, dir });
+  t.after(() => index.close());
+  return { index, store, ledger: await store.ledger(true) };
+}
+
+/** Another program on the folder, as test/helpers/saver.ts describes. */
+function saver(t: TestContext, dir: string, ...args: string[]) {
+  const child = spawn(
+    process.execPath,
+    [join(import.meta.dirname, "helpers/saver.ts"), dir, ...args],
+    {
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  t.after(() => child.kill("SIGKILL"));
+  const lines: string[] = [];
+  createInterface(child.stdout).on("line", (line) => lines.push(line));
+  const ended = once(child, "exit") as Promise<[number | null, NodeJS.Signals | null]>;
+  return {
+    child,
+    ended,
+    /** Resolves once the program has said this line. */
+    said: (line: string) => until(async () => lines.includes(line)),
+  };
+}
+
+const note = (id: string, text = `${id} is a note about a lantern`) => ({ id, markdown: text });
+const ids = async (index: LocalIndex) =>
+  (await index.list({ limit: 1000 })).documents.map((d) => d.id).sort();
+
+/** The documents table of the folder, as a program of its own reads it. */
+async function documents(dir: string) {
+  const db = await lancedb.connect(dir, { readConsistencyInterval: 0 });
+  const name = (await db.tableNames()).find((table) => table.startsWith("documents_"));
+  return db.openTable(name!);
+}
+
+const outsideTextIndex = async (dir: string) => {
+  const table = await documents(dir);
+  const text = (await table.listIndices()).find(({ columns }) => columns[0] === "_searchText");
+  return (await table.indexStats(text!.name))!.numUnindexedRows;
+};
+
+for (const at of ["before", "after"])
+  test(`a program killed ${at} a step's commit loses no save and repeats none`, {
+    timeout,
+  }, async (t) => {
+    const dir = await folder(t);
+    const killed = saver(t, dir, "put", "s", "3", `${at}:1`);
+    await killed.said("saved s0");
+    assert.deepEqual(await killed.ended, [null, "SIGKILL"]);
+
+    const { index, ledger } = await program(t, dir);
+    // The save that got its answer is there, and the next program finishes the one that got none.
+    assert.equal((await index.get({ id: "s0" }))?.id, "s0");
+    assert.deepEqual((await index.put(note("t"))).writtenIds, ["t"]);
+    await until(async () => ledger.waiting().length === 0);
+    assert.deepEqual(await ids(index), ["s0", "s1", "t"]);
+    // Each document's rows are there once: the step ran twice with the same result.
+    const table = await documents(dir);
+    const rows = (id: string) => table.countRows(`path = '${id}'`);
+    assert.equal(await rows("s1"), await rows("s0"));
+    assert.equal(
+      (await index.find({ words: "s1" })).hits.filter(({ id }) => id === "s1").length,
+      1,
+    );
+  });
+
+test("the next step finishes a reset that was killed while it dropped a table", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  assert.deepEqual(await saver(t, dir, "reset").ended, [null, "SIGKILL"]);
+  const tables = async () => (await readdir(dir)).filter((name) => name.endsWith(".lance"));
+  const left = await tables();
+  assert.ok(left.some((name) => name.startsWith("documents_")));
+  const { index, store } = await program(t, dir);
+  assert.deepEqual(await ids(index), []);
+  (await store.hold()).release();
+  assert.deepEqual(await tables(), ["index_format.lance"]);
+  assert.deepEqual((await index.put(note("new"))).writtenIds, ["new"]);
+  assert.deepEqual(await ids(index), ["new"]);
+
+  // A documents table that is gone without a reset is damage, and a rebuild starts it again.
+  await index.close();
+  const [documents] = (await tables()).filter((name) => name.startsWith("documents_"));
+  await rm(join(dir, documents!), { recursive: true });
+  const damaged = await program(t, dir);
+  await assert.rejects(damaged.index.find({ words: "lantern" }), { code: "store_corrupt" });
+  await assert.rejects(damaged.index.put(note("more")), { code: "store_corrupt" });
+  await damaged.index.sync({ documents: [], rebuild: true });
+  assert.deepEqual((await damaged.index.put(note("more"))).writtenIds, ["more"]);
+});
+
+test("programs take turns on a folder, and the next one finishes what a killed one left", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  // Several programs open the same new folder at once.
+  const opened = await Promise.all(
+    Array.from({ length: 4 }, () => saver(t, dir, "open").ended.then(([status]) => status)),
+  );
+  assert.deepEqual(opened, [0, 0, 0, 0]);
+
+  const { index, ledger } = await program(t, dir);
+  assert.deepEqual((await index.find({ words: "lantern" })).hits, []);
+  const other = saver(t, dir, "put", "k", "3", "hang:2");
+  await other.said("committing");
+  // A search finds what the other program saved, without opening the index again.
+  const found = (await index.find({ words: "lantern" })).hits.map(({ id }) => id).sort();
+  assert.deepEqual(found, ["k0", "k1"]);
+
+  // The other program holds the step lock, with k2 taken. A save here waits for it.
+  const mine = index.put(note("mine"));
+  await until(async () => ledger.waiting().length === 2);
+  other.child.kill("SIGKILL");
+  await other.ended;
+  assert.deepEqual((await mine).writtenIds, ["mine"]);
+  await until(async () => ledger.waiting().length === 0);
+  assert.deepEqual(await ids(index), ["k0", "k1", "k2", "mine"]);
+
+  // A save that waits past the lock's timeout fails, and is not done later.
+  const hurried = await program(t, dir, { lockTimeoutMs: 200 });
+  const holder = await lock(dir, "step");
+  await assert.rejects(hurried.index.put(note("late")), { code: "store_locked" });
+  holder.release();
+  assert.deepEqual((await index.put(note("after"))).writtenIds, ["after"]);
+  assert.deepEqual(await ids(index), ["after", "k0", "k1", "k2", "mine"]);
+});
+
+test("saves go on beside the upkeep, in one program and across two", { timeout }, async (t) => {
+  const dir = await folder(t);
+  const { index, store, ledger } = await program(t, dir);
+  const names = ["a", "b", "c", "d", "e"];
+  await index.put(note("first"));
+  const table = await documents(dir);
+  const before = await table.version();
+  for (const id of names) await index.put(note(id));
+  await store.idle();
+  // One commit for each save, and no upkeep while few rows are outside the text index.
+  await table.checkoutLatest();
+  assert.equal((await table.version()) - before, names.length);
+  assert.ok((await outsideTextIndex(dir)) >= names.length);
+
+  // Many rows outside the text index make the upkeep due. One that lost a commit to a save runs
+  // alone: it waits for the step lock, and a save that came later waits behind it.
+  const [hit] = await store.query({ vectors: true, limit: 1 });
+  const row = hit!.row;
+  await store.upsert(
+    Array.from({ length: 10_001 }, (_, i) => ({
+      ...(row as Row),
+      key: `bulk-${i}`,
+      id: `bulk-${i}`,
+      path: `bulk-${i}`,
+      tree: "bulk",
+    })),
+  );
+  const held = await lock(dir, "step");
+  const upkeep = store as unknown as { lostUpkeep: boolean; yielding?: AbortController };
+  upkeep.lostUpkeep = true;
+  store.upkeepSoon();
+  await until(async () => upkeep.yielding !== undefined);
+  assert.ok((await outsideTextIndex(dir)) > 10_000);
+  const behind = index.put(note("behind"));
+  await until(async () => ledger.waiting().length === 1);
+  held.release();
+  assert.deepEqual((await behind).writtenIds, ["behind"]);
+  await store.idle();
+  assert.ok((await outsideTextIndex(dir)) < 100);
+
+  // Removals wait for one upkeep call together. It runs beside the saves of this program and of
+  // another, and none of them fails or is lost.
+  for (const id of ["a", "b", "c"]) await index.remove(id);
+  await store.idle();
+  let rewrites = 0;
+  const inner = store as unknown as { rewrite(): Promise<void> };
+  const rewrite = inner.rewrite.bind(store);
+  inner.rewrite = () => {
+    rewrites++;
+    return rewrite();
+  };
+  const other = saver(t, dir, "put", "o", "8");
+  await other.said("saved o0");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 180_000 });
+  store.upkeepSoon();
+  for (let i = 0; i < 8; i++) await index.put(note(`m${i}`));
+  assert.deepEqual(await other.ended, [0, null]);
+  await store.idle();
+  assert.equal(rewrites, 1);
+  const kept = await ids(index);
+  for (let i = 0; i < 8; i++) assert.ok(kept.includes(`m${i}`) && kept.includes(`o${i}`), `${i}`);
+  assert.equal(kept.length, 3 + 16 + 1);
+  // The replaced files go at the next look, once no search can be reading them.
+  t.mock.timers.tick(180_000);
+  assert.deepEqual(await index.finishRemoval(), { complete: true });
+});
+
+/** An embedder that stops at one text until it is let go. */
+class Gated extends ScriptedEmbedder {
+  readonly reached = Promise.withResolvers<void>();
+  readonly open = Promise.withResolvers<void>();
+  override async embedTexts(texts: string[]) {
+    if (texts.some((text) => text.includes("older"))) {
+      this.reached.resolve();
+      await this.open.promise;
+    }
+    return super.embedTexts(texts);
+  }
+}
+
+for (const newer of ["save", "removal"])
+  test(`an older save does not undo a ${newer} confirmed while its step ran`, {
+    timeout,
+  }, async (t) => {
+    const dir = await folder(t);
+    const embedder = new Gated();
+    const slow = await program(t, dir, { embedder });
+    const { index, ledger } = await program(t, dir);
+    await index.put(note("a", "the first text"));
+    // The older save has more parts than the newer one, and its step holds the lock.
+    const long = Array.from({ length: 40 }, (_, i) => `older paragraph ${i} `.repeat(40)).join(
+      "\n\n",
+    );
+    const older = slow.index.put(note("a", long));
+    await embedder.reached.promise;
+    const later = newer === "save" ? index.put(note("a", "the newer text")) : index.remove("a");
+    await until(async () => ledger.waiting().length === 1);
+    embedder.open.resolve();
+    await Promise.all([older, later]);
+    const held = await index.get({ id: "a", text: {} });
+    if (newer === "removal") assert.equal(held, null);
+    else {
+      assert.match(JSON.stringify(held), /the newer text/);
+      assert.doesNotMatch(JSON.stringify(held), /older paragraph/);
+    }
+    // No part of the older save is left: the document has the rows of the newer text alone.
+    await index.put(note("same", "the newer text"));
+    const table = await documents(dir);
+    const rows = (id: string) => table.countRows(`path = '${id}'`);
+    assert.equal(await rows("a"), newer === "save" ? await rows("same") : 0);
+  });
+
+const listing = (word: string, reversed = false) => {
+  const documents = Array.from({ length: 65 }, (_, i) => {
+    const text = `${word} text of note ${i}`;
+    const sha256 = sha256Hex(text);
+    return {
+      id: `d${i}`,
+      uri: `doc:d${i}`,
+      version: word,
+      content: { sha256, views: [{ kind: "text" as const, view: "main", sha256, text }] },
+    };
+  });
+  return { documents: reversed ? documents.reverse() : documents };
+};
+
+test("a refresh that began before a save or a removal does not undo it", { timeout }, async (t) => {
+  const dir = await folder(t);
+  const first = await program(t, dir);
+  const second = await program(t, dir);
+  const texts = async () => {
+    const found = new Set<string>();
+    for (const { id } of (await first.index.list({ limit: 1000 })).documents) {
+      const held = await first.index.get({ id, text: {} });
+      found.add(/(\w+) text of note/.exec(JSON.stringify(held))![1]!);
+    }
+    return [...found];
+  };
+  // The first refresh takes its number, then reads. Between two of its batches the second, which
+  // began later, saves the last document the first one still has to write.
+  let began = first.ledger.last();
+  const early = first.index.sync(listing("early"));
+  await until(async () => first.ledger.last() > began);
+  await second.index.sync(listing("late", true));
+  await early;
+  assert.deepEqual(await texts(), ["late"]);
+  assert.equal((await ids(first.index)).length, 65);
+
+  // A removal between two batches of a refresh, of a document the refresh still has to write:
+  // the refresh cannot tell what the removal took, so it begins again as a newer one.
+  await second.index.remove({ all: true });
+  await first.index.sync({ documents: [listing("one").documents[64]!] });
+  began = first.ledger.last();
+  const again = first.index.sync(listing("again"));
+  await until(async () => first.ledger.last() > began);
+  assert.equal((await second.index.remove({ all: true })).removed, 1);
+  await again;
+  assert.deepEqual(await texts(), ["again"]);
+  assert.equal((await ids(first.index)).length, 65);
+  const written = (await first.store.storedSeqs("default", ["d64"])).get("d64")!;
+  assert.ok(written > first.ledger.lastRemoval());
+});
+
+test("an older save that waits does not bring back what a refresh removed", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const first = await program(t, dir);
+  const [a, b] = listing("old").documents;
+  await first.index.sync({ documents: [a!, b!] });
+  // A job that no program works on yet has a new text for both.
+  const jobs = await first.index.jobs();
+  await jobs.stop();
+  const [newA, newB] = listing("new").documents;
+  const queued = (await jobs.sync({ documents: [newA!, newB!] })) as { job: string };
+  // A refresh in which the second document is gone, made by another program.
+  const second = await program(t, dir);
+  assert.equal((await second.index.sync({ documents: [a!] })).removed, 1);
+  assert.deepEqual(await ids(second.index), ["d0"]);
+  const done = await (await second.index.jobs()).wait(queued.job);
+  assert.deepEqual([done.committed, done.superseded], [1, 1]);
+  assert.deepEqual(await ids(second.index), ["d0"]);
+});
+
+test("a full disk refuses saves, and searches and removals go on", { timeout }, async (t) => {
+  const dir = await folder(t);
+  let free = 1 << 30;
+  const { index, store } = await program(t, dir, { freeBytes: async () => free });
+  await index.put([note("a"), note("b")]);
+  assert.equal((await index.status()).disk, undefined);
+
+  free = 4096;
+  assert.deepEqual((await index.status()).disk, { freeBytes: 4096, low: true });
+  await assert.rejects(index.put(note("c")), { code: "disk_full" });
+  const jobs = await index.jobs();
+  await assert.rejects(jobs.submit({ documents: [note("d")] }), { code: "disk_full" });
+  assert.equal((await index.find({ words: "lantern" })).hits.length, 2);
+  assert.equal((await index.remove("a")).removed, 1);
+  assert.deepEqual(await ids(index), ["b"]);
+  // What was refused is not done later, and the folder opens as before.
+  await index.close();
+  const again = await program(t, dir, { freeBytes: async () => free });
+  assert.equal((await again.ledger.waiting()).length, 0);
+  free = 1 << 30;
+  assert.deepEqual((await again.index.put(note("c"))).writtenIds, ["c"]);
+  assert.deepEqual(await ids(again.index), ["b", "c"]);
+  void store;
+});
+
+test("an index folder on a network drive is refused", async () => {
+  await assert.rejects(
+    refuseNetworkDrive("/mnt/share/index", async () => 0x6969),
+    { code: "store_settings_invalid" },
+  );
+  await refuseNetworkDrive("/var/index", async () => 0xef53);
+});

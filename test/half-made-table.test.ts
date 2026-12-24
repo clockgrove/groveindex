@@ -101,11 +101,9 @@ test("a folder's table without its first version is none, and with rows it is da
   };
   await (await open()).put({ id: "a", markdown: "A lantern." });
   // What a kill, or a read in that moment, finds of a table that is being made.
-  for (const table of ["ingest", "vectors"]) {
-    const folder = join(dir, `${table}.lance`);
-    await rm(folder, { recursive: true, force: true });
-    await mkdir(join(folder, "_versions"), { recursive: true });
-  }
+  const folder = join(dir, "vectors.lance");
+  await rm(folder, { recursive: true, force: true });
+  await mkdir(join(folder, "_versions"), { recursive: true });
   const next = await open();
   assert.deepEqual(await found(next), ["a"]);
   const { job } = await next.submit({ documents: [{ id: "b", markdown: "Another lantern." }] });
@@ -115,5 +113,8 @@ test("a folder's table without its first version is none, and with rows it is da
   const rows = (await readdir(dir)).find((name) => name.startsWith("documents_"))!;
   for (const file of await readdir(join(dir, rows, "_versions")))
     await rm(join(dir, rows, "_versions", file));
+  await assert.rejects(found(await open()), { code: "store_corrupt" });
+  // The same without its rows: the folder has had this table, and no reset dropped it.
+  await rm(join(dir, rows, "data"), { recursive: true });
   await assert.rejects(found(await open()), { code: "store_corrupt" });
 });

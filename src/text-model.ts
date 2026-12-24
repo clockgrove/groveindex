@@ -128,18 +128,40 @@ export async function rerankerInputs(
   };
 }
 
+/** Scores ten passages at a time, those of like length together, so a short one is not padded to the longest. */
+export function inBatches(score: (query: string, texts: string[]) => Promise<number[]>) {
+  return async (query: string, texts: string[]): Promise<number[]> => {
+    const scores = new Array<number>(texts.length);
+    const order = [...texts.keys()].sort((a, b) => texts[a]!.length - texts[b]!.length);
+    for (let start = 0; start < order.length; start += 10) {
+      const batch = order.slice(start, start + 10);
+      const found = await score(
+        query,
+        batch.map((i) => texts[i]!),
+      );
+      batch.forEach((i, row) => {
+        scores[i] = found[row]!;
+      });
+    }
+    return scores;
+  };
+}
+
 export async function loadReranker(modelsDir: string, manifest: ModelManifest = RERANKER_MANIFEST) {
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "reranker");
   const session = modelSession(modelsDir, "reranker", (device) =>
     tjs.AutoModelForSequenceClassification.from_pretrained(dir, { ...options, device }),
   );
   await session.ready();
-  return async (query: string, texts: string[]): Promise<number[]> => {
-    if (texts.length === 0) return [];
-    if (texts.length > 10)
-      throw new GroveIndexError("invalid_input", "Reranking accepts at most ten hits.");
+  const score = inBatches(async (query, texts) => {
     const inputs = await rerankerInputs(tokenizer, query, texts);
     const { logits } = await session.run((model) => model(inputs));
     return Array.from(logits.data as Float32Array);
-  };
+  });
+  return Object.assign(score, {
+    documents: 10,
+    passages: 3,
+    headings: true,
+    blend: true,
+  } as const);
 }

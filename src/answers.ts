@@ -1,21 +1,13 @@
 /** The shape of each answer the server gives, for the OpenAPI document. */
 import { z } from "zod";
 import type { CollectionInfo } from "./collections.ts";
-import type {
-  FindResult,
-  HeldViewsResult,
-  IndexDescription,
-  IndexStatus,
-  IngestJobStatus,
-  ListResult,
-  PatchResult,
-  PendingResult,
-  PutResult,
-  OutliersResult,
-  RemoveResult,
-  StoredDocument,
-  SyncResult,
-} from "./contract.ts";
+import type { IndexDescription } from "./contract/description.ts";
+import type { ListResult, PatchResult, PutResult, StoredDocument } from "./contract/documents.ts";
+import type { FindResult, OutliersResult } from "./contract/find.ts";
+import type { IngestJobStatus } from "./contract/jobs.ts";
+import type { RemoveResult } from "./contract/removal.ts";
+import type { IndexStatus } from "./contract/status.ts";
+import type { HeldViewsResult, PendingResult, SyncResult } from "./contract/sync.ts";
 import { type Capabilities, type ErrorBody, type Operation } from "./routes.ts";
 import { anchor } from "./wire.ts";
 
@@ -235,6 +227,7 @@ export const ANSWERS = {
     recordedEmbedder: revision.extend({ dimension: count }).nullable(),
     documents: count,
     removal: z.object({ complete: z.boolean(), since: z.string().optional() }).optional(),
+    disk: z.object({ freeBytes: z.number(), low: z.boolean() }).optional(),
     builtFrom,
     fresh: z.boolean(),
     heardOtherwise: z

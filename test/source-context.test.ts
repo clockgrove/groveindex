@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it, type TestContext } from "node:test";
-import { syncSource } from "../src/contract.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { FEED_FIELDS, feedSource } from "../src/feed.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
