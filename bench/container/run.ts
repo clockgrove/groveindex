@@ -358,8 +358,8 @@ async function main() {
       bucket,
       region: values.region,
       vars: {
-        GROVEINDEX_STORE: `s3://${bucket}/${prefix}`,
-        GROVEINDEX_STORE_ENDPOINT: required("BENCH_REMOTE_ENDPOINT"),
+        GROVEINDEX_COPY: `s3://${bucket}/${prefix}`,
+        GROVEINDEX_COPY_ENDPOINT: required("BENCH_REMOTE_ENDPOINT"),
         ...(image === "slim" && {
           GROVEINDEX_EMBEDDER: `${HOSTED.route}/${HOSTED.vendor}/${HOSTED.model}`,
           CLOUDFLARE_ACCOUNT_ID: account,

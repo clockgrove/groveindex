@@ -135,6 +135,7 @@ Before sending traffic, call `POST /v1/indexes/{collection}/warm` with the API k
 Both probes return an empty body and require no API key.
 
 - `GET /healthz` returns 200 while the process is up.
+- `GET /writez` returns 200 from a server that takes saves, and 503 from one that [follows a copy](operations.md#a-copy-in-a-bucket).
 - `GET /readyz` returns 200 when the store root is reachable and all served collections' query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.

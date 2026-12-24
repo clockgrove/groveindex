@@ -1,5 +1,6 @@
 /**
- * Builds the container bench's collection in a bucket, or leaves the one already there:
+ * Builds the container bench's collection in a folder and publishes its copy to a bucket, as a
+ * server on a host does, or leaves the copy already there:
  * `node bench/container/build.ts --image full|slim [--documents 100000] [--models dir]`.
  * The bucket comes from the `BENCH_REMOTE_*` variables, as in `bench/remote.ts`.
  */
@@ -9,16 +10,19 @@ import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import {
   DeleteObjectsCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
-  S3Client,
+  type S3Client,
 } from "@aws-sdk/client-s3";
 import { loadClap } from "../../src/clap.ts";
 import { syncSource } from "../../src/contract.ts";
-import { FORMAT_VERSION } from "../../src/index-format.ts";
+import { copyBucket } from "../../src/folder-copy.ts";
+import { FOLDER_FORMAT_VERSION } from "../../src/index-format.ts";
 import type { Embedder } from "../../src/embedder.ts";
 import { hostedEmbedder, listCollections, openIndex, type StoreSpec } from "../../src/index.ts";
 import { LanceStore } from "../../src/lance-store.ts";
+import { dropS3Object, listS3Objects } from "../../src/s3-request.ts";
 import { loadSiglip2 } from "../../src/siglip2.ts";
 import { closeIndex, defaultModelsDir, SURFACE_FIELDS } from "../../src/surface.ts";
 import { loadTextModel } from "../../src/text-model.ts";
@@ -40,7 +44,7 @@ export const BENCH_FIELDS = { topic: "string", part: "string" } as const;
 
 /** The prefix the collection for an image lives under, kept from one run to the next of an index format. */
 export const prefixOf = (image: Image, documents: number) =>
-  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-topics-format-${FORMAT_VERSION}`;
+  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-topics-copy-format-${FOLDER_FORMAT_VERSION}`;
 
 /** The spaces the image's server loads. */
 export async function spacesOf(image: Image, models: string): Promise<Embedder[]> {
@@ -55,9 +59,9 @@ export async function build(o: { store: StoreSpec; spaces: Embedder[]; documents
   const [embedder, ...spaces] = o.spaces.map(blended);
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
   const fields = { ...SURFACE_FIELDS, ...BENCH_FIELDS };
-  // A folder here is on its way into a bucket, so it keeps a bucket's tables.
+  // A folder without a copy is on its way into a bucket file by file, so it keeps a bucket's tables.
   const store =
-    "dir" in o.store
+    "dir" in o.store && !o.store.copy
       ? await LanceStore.open(o.store.dir, {
           embedders: [embedder!, ...spaces],
           fields,
@@ -124,30 +128,37 @@ if (import.meta.main) {
   const target = targetFromEnv(process.env);
   const prefix = prefixOf(image, documents);
   const since = (start: number) => `${Math.round((performance.now() - start) / 1000)} s`;
-  const there = await listCollections(storeSpec(target, prefix)).catch(() => []);
-  if (there.some((c) => c.name === "default" && c.documents === documents)) {
+  const copy = storeSpec(target, prefix);
+  // Written beside the copy once it is whole: a build that was cut off is made again.
+  const whole = copyBucket({ ...copy, uri: `${copy.uri}-built` });
+  const mark = new HeadObjectCommand(whole.target("built"));
+  const built = await whole.client.send(mark).then(
+    () => true,
+    () => false,
+  );
+  if (built) {
     console.log("Already built");
+    whole.close();
     process.exit();
   }
   const folder = await mkdtemp(join(tmpdir(), "container-index-"));
   try {
     const start = performance.now();
+    const bucket = copyBucket(copy);
+    for await (const { key } of listS3Objects(bucket, "")) await dropS3Object(bucket, key);
+    bucket.close();
+    // Closing the index publishes what the copy still lacks.
     await build({
-      store: { dir: folder },
+      store: { dir: folder, copy },
       spaces: await spacesOf(image, values.models),
       documents,
     });
-    console.log(`Built ${documents} documents in a folder in ${since(start)}`);
-    const client = new S3Client({
-      endpoint: target.endpoint,
-      region: target.region ?? "auto",
-      forcePathStyle: true,
-    });
-    const copying = performance.now();
-    const files = await restore(folder, client, target.bucket, prefix);
-    client.destroy();
-    console.log(`Restored its ${files} files into the bucket in ${since(copying)}`);
+    await whole.client.send(new PutObjectCommand({ ...whole.target("built"), Body: "" }));
+    console.log(
+      `Built ${documents} documents in a folder and published its copy in ${since(start)}`,
+    );
   } finally {
+    whole.close();
     await rm(folder, { recursive: true, force: true });
   }
 }

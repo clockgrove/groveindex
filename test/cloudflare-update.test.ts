@@ -187,7 +187,12 @@ interface On {
   env: Record<string, string>;
   since: number;
   version: string;
+  /** Whether it was told to take the index over. */
+  told?: boolean;
 }
+
+/** Whether a server writes the index: it was started to, or was told to while it followed. */
+const writes = (on: On) => !on.env.GROVEINDEX_FOLLOW || on.told === true;
 
 /** A Container whose server answers after 3 s, and is ready after 20 s. */
 function fake(cf: { image: string; bad: Set<string> }) {
@@ -212,7 +217,10 @@ function fake(cf: { image: string; bad: Set<string> }) {
     inspect: async () =>
       container.on && { image: container.on.image, labels: { version: container.on.version } },
     setInactivityTimeout: async () => {},
-    signal: () => container.stop(),
+    signal(signal: number) {
+      if (signal !== 12) return container.stop();
+      if (container.on) container.on.told = true;
+    },
     destroy: async () => container.stop(),
     stop() {
       container.on = undefined;
@@ -223,6 +231,7 @@ function fake(cf: { image: string; bad: Set<string> }) {
         const { on } = container;
         const age = on ? Date.now() - on.since : 0;
         if (!on || age < 3 * SECOND) throw new Error("The container is not listening");
+        if (url.endsWith("/writez")) return new Response(null, { status: writes(on) ? 200 : 503 });
         if (url.endsWith("/readyz"))
           return new Response(null, {
             status: age < 20 * SECOND || cf.bad.has(on.image) ? 503 : 200,
@@ -260,9 +269,13 @@ test("an update moves the requests once the new server is ready, wherever the ro
         if (images.at(-1) !== image) images.push(image);
         const { serving } = cf.object("router").kept.get("route") as { serving: string };
         assert.ok(cf.object(serving).container.on, "the slot that serves has a server");
+        assert.ok(cf.running().filter(writes).length <= 1, "one server writes the index");
       });
       if (lostAt < 0) steps = cf.acts;
       assert.deepEqual(images, ["one", "two"]);
+      assert.deepEqual(cf.running().map(writes), [true], "the new server took the index over");
+      // Started again, it writes from the start.
+      assert.equal(cf.object("b").kept.has("follows"), false);
       assert.deepEqual(
         cf.running().map(({ image }) => image),
         ["two"],

@@ -122,6 +122,7 @@ import {
 } from "./indexer.ts";
 import type { IngestJobs, JobHost, JobOptions } from "./ingest-jobs.ts";
 import type { IngestItem, QueuedFields } from "./ingest-ledger.ts";
+import type { CopySettings } from "./folder-copy.ts";
 import { LanceStore } from "./lance-store.ts";
 import type { FolderSaves } from "./step.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
@@ -318,8 +319,26 @@ export class LocalIndex implements Index {
     return store instanceof LanceStore && store.folder && !this.o.readOnly ? store : undefined;
   }
 
+  /** A search or another read of a caller: where a save waits for the folder's copy, it sees what the copy holds. */
+  private shown<T>(work: () => Promise<T>): Promise<T> {
+    return this.folderStore?.published(work) ?? work();
+  }
+
   private async saves(): Promise<FolderSaves> {
     return (await this.queue()) as FolderSaves;
+  }
+
+  /**
+   * Makes an index that only read a follower's folder the one that writes it and publishes its
+   * copy, once the folder has taken the copy over.
+   */
+  async becomeWriter(copy: CopySettings): Promise<void> {
+    const { store } = this;
+    if (!(store instanceof LanceStore) || !store.folder)
+      throw invalid("Only an index in a folder publishes a copy.");
+    await store.publishTo(copy);
+    this.o.readOnly = false;
+    this.engine.becomeWriter();
   }
 
   /** Whether the index has ingest jobs: it is writable and kept in a folder or a bucket. */
@@ -422,7 +441,7 @@ export class LocalIndex implements Index {
   }
 
   collections(options?: ReadOptions): Promise<CollectionInfo[]> {
-    return listCollections(this.store, options);
+    return this.shown(() => listCollections(this.store, options));
   }
 
   async describe(options?: ReadOptions): Promise<IndexDescription> {
@@ -567,6 +586,13 @@ export class LocalIndex implements Index {
   }
 
   async sync(req: SyncRequest): Promise<SyncWritten> {
+    const written = await this.syncNow(req);
+    // Where a save waits for the folder's copy, so does this.
+    await this.folderStore?.copy?.confirmed();
+    return written;
+  }
+
+  private async syncNow(req: SyncRequest): Promise<SyncWritten> {
     if (this.o.readOnly) {
       throw invalid("This index is read-only and never writes.");
     }
@@ -1076,7 +1102,11 @@ export class LocalIndex implements Index {
   }
 
   async get(request: GetRequest): Promise<StoredDocument | null> {
-    return withDeadline(request, async () => {
+    return withDeadline(request, () => this.shown(() => this.readGet(request)));
+  }
+
+  private async readGet(request: GetRequest): Promise<StoredDocument | null> {
+    {
       const { id, where, text } = request;
       const filter: FilterTerm[] = [...(request.filter ?? []), { field: "id", op: "=", value: id }];
       const [found] = (await this.readList({ where, filter, limit: 1 })).documents;
@@ -1088,11 +1118,11 @@ export class LocalIndex implements Index {
       return rows.length > 0
         ? { ...found, text: textSlice(rows, text, this.passageModel !== undefined) }
         : found;
-    });
+    }
   }
 
   async list(request: ListRequest = {}): Promise<ListResult> {
-    return withDeadline(request, () => this.readList(request));
+    return withDeadline(request, () => this.shown(() => this.readList(request)));
   }
 
   private async readList(request: ListRequest): Promise<ListResult> {
@@ -1126,7 +1156,13 @@ export class LocalIndex implements Index {
   async hasMedia(
     request: ReadOptions & { sha256: string; filter?: FilterTerm[] },
   ): Promise<boolean> {
-    return withDeadline(request, async () => {
+    return withDeadline(request, () => this.shown(() => this.readHasMedia(request)));
+  }
+
+  private async readHasMedia(
+    request: ReadOptions & { sha256: string; filter?: FilterTerm[] },
+  ): Promise<boolean> {
+    {
       const filter = await this.storeTerms(request);
       checkDeadline();
       const rows = await this.store.query({
@@ -1135,15 +1171,17 @@ export class LocalIndex implements Index {
         limit: 1,
       });
       return rows.length > 0;
-    });
+    }
   }
 
   async find(q: FindQuery): Promise<FindResult> {
-    return withDeadline(q, async () => {
-      const result = await this.readFind(q);
-      if (result.hits.length === 0) await this.engine.assertNotElsewhere();
-      return result;
-    });
+    return withDeadline(q, () =>
+      this.shown(async () => {
+        const result = await this.readFind(q);
+        if (result.hits.length === 0) await this.engine.assertNotElsewhere();
+        return result;
+      }),
+    );
   }
 
   private async readFind(q: FindQuery): Promise<FindResult> {
@@ -1825,7 +1863,7 @@ export class LocalIndex implements Index {
         const named = isFilter(selector) ? undefined : new Set([selector as string[]].flat());
         for (const [id, pending] of documents) {
           if (pending.gone || (named && !isAll(selector) && !named.has(id))) continue;
-          const held = pending.put ? undefined : await this.get({ id });
+          const held = pending.put ? undefined : await this.readGet({ id });
           if (!pending.put && !held) continue;
           const now = { ...held?.fields, ...pending.put, ...pending.patch };
           if (isFilter(selector) && !isAll(selector)) {
@@ -1896,17 +1934,19 @@ export class LocalIndex implements Index {
   }
 
   async outliers(req: OutliersRequest): Promise<OutliersResult> {
-    return withDeadline(req, async () => {
-      const r = await outliers([this.engine], req.ids, await this.storeTerms(req));
-      return {
-        members: r.members,
-        ranking: r.ranking.map((m) => ({ id: m.id, distance: m.distance })),
-      };
-    });
+    return withDeadline(req, () =>
+      this.shown(async () => {
+        const r = await outliers([this.engine], req.ids, await this.storeTerms(req));
+        return {
+          members: r.members,
+          ranking: r.ranking.map((m) => ({ id: m.id, distance: m.distance })),
+        };
+      }),
+    );
   }
 
   async status(options?: StatusOptions): Promise<IndexStatus> {
-    return withDeadline(options, () => this.readStatus(options));
+    return withDeadline(options, () => this.shown(() => this.readStatus(options)));
   }
 
   private async readStatus(options?: StatusOptions): Promise<IndexStatus> {

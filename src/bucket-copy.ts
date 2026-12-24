@@ -290,7 +290,11 @@ async function download(
   await rename(`${path}.part`, path);
 }
 
-async function readCurrent(bucket: Bucket, closed?: AbortSignal): Promise<Applied | undefined> {
+/** `current` as the bucket holds it now, or nothing when it holds no copy. */
+export async function readCurrent(
+  bucket: Bucket,
+  closed?: AbortSignal,
+): Promise<Applied | undefined> {
   try {
     const { bytes, ETag } = await readS3Object(bucket, CURRENT, Number.MAX_SAFE_INTEGER, closed);
     return { record: JSON.parse(bytes.toString()), etag: ETag };
@@ -521,6 +525,22 @@ const versionOf = (name: string) => {
   return name.length === 29 ? 2n ** 64n - 1n - n : n;
 };
 
+/** The version of each table that a record names. */
+export function versionsOf({ tables }: Current): Map<string, number> {
+  const number = (key: string) =>
+    versionOf(key.slice(key.lastIndexOf("/") + 1, key.lastIndexOf(".")));
+  return new Map(Object.entries(tables).map(([table, key]) => [table, Number(number(key))]));
+}
+
+/**
+ * Whether the bucket holds an index that LanceDB wrote there itself, as versions before this one
+ * did: such an index has its own records and no `current`.
+ */
+export async function holdsOlderIndex(bucket: Bucket): Promise<boolean> {
+  for await (const _ of listS3Objects(bucket, "_groveindex/")) return true;
+  return false;
+}
+
 /**
  * The newest manifest file of a table folder. A folder that cannot be listed, or holds no manifest,
  * is an error.
@@ -660,6 +680,11 @@ export class BucketCopy {
         held.release();
       }
     return new BucketCopy(options);
+  }
+
+  /** The record this folder last landed, as far as this program knows it. */
+  get record(): Current | undefined {
+    return this.last?.record;
   }
 
   /** Why the last publish or delete failed, while it is being tried again. */
@@ -1191,7 +1216,8 @@ function readable(now: Applied | undefined, format: number): Applied {
 /**
  * Makes the folder `dir` what `current` names, whatever it held: downloads what is missing, puts
  * each manifest back under its LanceDB name, deletes table files that are not named, and builds the
- * ledger from its base and change files. `ledger.db` is moved into place last: a folder without it
+ * ledger from its base and change files. With `keep`, table files that are not named stay, for the
+ * searches of a follower that still read them. `ledger.db` is moved into place last: a folder without it
  * is not complete, and is restored again. With `mark`, the folder becomes the writer whose swap
  * carried that mark, and the restore fails when `current` no longer carries it. Answers the record
  * it applied.
@@ -1203,7 +1229,7 @@ function readable(now: Applied | undefined, format: number): Applied {
 export async function restore(
   bucket: Bucket,
   dir: string,
-  { format, mark }: { format: number; mark?: string },
+  { format, mark, keep }: { format: number; mark?: string; keep?: boolean },
 ): Promise<Applied> {
   await mkdir(dir, { recursive: true });
   unopened(dir);
@@ -1215,7 +1241,7 @@ export async function restore(
     for (const suffix of ["", "-wal", "-shm"])
       await rm(join(dir, `ledger.db${suffix}`), { force: true });
     try {
-      await fill(bucket, dir, now.record, mark);
+      await fill(bucket, dir, now.record, mark, keep);
       return now;
     } catch (error) {
       // A file is gone: the writer published again and tidied. Go on from the new record, keeping
@@ -1305,7 +1331,13 @@ async function unnamed(
   return found;
 }
 
-async function fill(bucket: Bucket, dir: string, record: Current, mark: string | undefined) {
+async function fill(
+  bucket: Bucket,
+  dir: string,
+  record: Current,
+  mark: string | undefined,
+  keep?: boolean,
+) {
   const slot = slots();
   const tables = await tablesOf(bucket, record, slot);
   const { wanted } = tables;
@@ -1353,9 +1385,11 @@ async function fill(bucket: Bucket, dir: string, record: Current, mark: string |
   }
 
   await place(bucket, dir, tables, slot);
-  const left = await unnamed(dir, record, tables);
-  for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
-  for (const path of left.files) await rm(join(dir, path));
+  if (!keep) {
+    const left = await unnamed(dir, record, tables);
+    for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
+    for (const path of left.files) await rm(join(dir, path));
+  }
   await rename(part, join(dir, "ledger.db"));
 }
 
@@ -1426,7 +1460,8 @@ export async function follow(
  * Makes the folder `dir` the writer of the copy. The swap comes first and changes nothing but the
  * mark: it fences the writer before, whose swaps are refused from then on. Without `applied` this
  * is the unplanned start: `current` is read, swapped, and the folder restored from it. With
- * `applied`, what a restore of this folder answered, it is the planned handover: the swap goes out
+ * `applied`, what a restore of this folder answered or the record a follower's folder holds, it is
+ * the planned handover: the swap goes out
  * under that record's tag, never a fresh read, so it is refused when the writer published since.
  * Answers nothing when another server's swap won; a handover then restores again and asks again.
  */
@@ -1446,6 +1481,9 @@ export async function adopt(
   );
   if (!landed) return undefined;
   if (!applied) return restore(bucket, dir, { format, mark });
+  // A follower's folder holds the tables of that record and no ledger: it gets the ledger now.
+  if (!existsSync(join(dir, "ledger.db")))
+    return restore(bucket, dir, { format, mark, keep: true });
   const ledger = new Ledger(dir);
   try {
     ledger.write(() => {

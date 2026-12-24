@@ -165,6 +165,28 @@ export class Tenant {
     return this.follower !== undefined;
   }
 
+  private promote?: () => Promise<void>;
+  private promoting?: Promise<void>;
+
+  /**
+   * Makes a server that follows a copy the one that writes it, in place: searches go on, and
+   * saves are taken once this has answered. Only where a save waits for the copy, so that the
+   * writer before has confirmed nothing that this one does not hold.
+   */
+  takeOver(): Promise<void> {
+    if (!this.follower) return Promise.resolve();
+    if (!this.promote)
+      throw new GroveIndexError(
+        "invalid_input",
+        "A follower takes its copy over only where a save waits for the copy.",
+        { hint: "Start it with --saved-in-copy, or stop the writer and run `gidx adopt`." },
+      );
+    this.promoting ??= this.promote().finally(() => {
+      this.promoting = undefined;
+    });
+    return this.promoting;
+  }
+
   private reads = 0;
   private readonly caps: QueryCaps;
 
@@ -262,23 +284,35 @@ export class Tenant {
       for (const index of tenant.indexes.values()) {
         if (index instanceof LocalIndex && index.leasedStore) tenant.stores.add(index.leasedStore);
       }
-      await serverScope(
-        async () => {
-          for (const [collection, index] of tenant.indexes) {
-            if (!(index instanceof LocalIndex) || !index.durable) continue;
-            recordTableRequests(await import("@lancedb/lancedb"));
-            const jobs = await index.jobs({
-              ...(tenant.blobs && { blobs: tenant.blobs }),
-              ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
-              ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
-              exclusive: (work) => tenant.enqueued(work, index),
-            });
-            tenant.working.set(index, jobs);
-          }
-        },
-        { timeoutMs: o.documentTimeoutMs },
-      );
+      const work = () =>
+        serverScope(
+          async () => {
+            for (const [collection, index] of tenant.indexes) {
+              if (!(index instanceof LocalIndex) || !index.durable) continue;
+              recordTableRequests(await import("@lancedb/lancedb"));
+              const jobs = await index.jobs({
+                ...(tenant.blobs && { blobs: tenant.blobs }),
+                ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
+                ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
+                exclusive: (work) => tenant.enqueued(work, index),
+              });
+              tenant.working.set(index, jobs);
+            }
+          },
+          { timeoutMs: o.documentTimeoutMs },
+        );
+      await work();
       tenant.tend();
+      const copy = o.follow && "dir" in o.store! ? serverStore(o.store.copy!) : undefined;
+      if (copy?.savedInCopy)
+        tenant.promote = async () => {
+          await tenant.follower!.takeOver();
+          for (const index of tenant.indexes.values())
+            await (index as LocalIndex).becomeWriter(copy);
+          tenant.follower = undefined;
+          await work();
+          tenant.tend();
+        };
       return tenant;
     } catch (error) {
       await tenant.close();

@@ -1,0 +1,274 @@
+import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import { type TestContext, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Current } from "../src/bucket-copy.ts";
+import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { bearer } from "./helpers/access.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { serveProcess } from "./helpers/serve.ts";
+import { until } from "./helpers/until.ts";
+
+const timeout = 600_000;
+const note = (id: string) => ({ id, markdown: `${id} is a note about a lantern` });
+
+/** A bucket, and what starts a server whose saves wait for its copy there, each on a folder of its own. */
+async function place(t: TestContext) {
+  const s3 = await startConditionalS3(t);
+  const env = {
+    AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
+    AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
+  };
+  const copy = ["--copy", `s3://${s3.bucket}/copy`, "--copy-endpoint", s3.endpoint];
+  const serve = async (flags: string[] = []) => {
+    const dir = await tempDir("saved-in-copy");
+    t.after(() => cleanup(dir));
+    const server = await serveProcess(
+      t,
+      ["--index", dir, ...copy, "--saved-in-copy", ...flags],
+      env,
+    );
+    // One try: a save that is sent again would be answered by the next server.
+    const client = new GroveIndexClient({ url: server.url, key: bearer, retries: 0 });
+    /** The container is lost: the process is killed, and its disk is gone. */
+    const lose = async () => {
+      server.child.kill("SIGKILL");
+      await server.closed;
+      await rm(dir, { recursive: true });
+    };
+    const stop = async () => {
+      server.child.kill("SIGTERM");
+      await server.closed;
+    };
+    return { ...server, dir, client, lose, stop };
+  };
+  const current = async () => {
+    const reply = await fetch(`${s3.endpoint}/${s3.bucket}/copy/current`);
+    return reply.ok ? ((await reply.json()) as Current) : undefined;
+  };
+  const swaps = () =>
+    s3.puts.filter(({ key, status }) => key === "copy/current" && status === 200).length;
+  /** Holds the first PUT that `which` names until `release`, and resolves `arrived` when it comes. */
+  const hold = (which: (path: string, nth: number) => boolean) => {
+    const held = Promise.withResolvers<void>();
+    const arrived = Promise.withResolvers<void>();
+    let nth = 0;
+    let found = false;
+    s3.onPut(async (path) => {
+      if (found || !which(path, ++nth)) return;
+      found = true;
+      arrived.resolve();
+      await held.promise;
+    });
+    const release = () => {
+      s3.onPut(undefined);
+      held.resolve();
+    };
+    return { arrived: arrived.promise, release };
+  };
+  return { s3, serve, current, swaps, hold };
+}
+
+const ids = async (client: GroveIndexClient) =>
+  (await client.list({ limit: 1000 })).documents.map(({ id }) => id).sort();
+
+const refused = async (work: Promise<unknown>) => {
+  const error = await work.then(
+    () => undefined,
+    (error) => error,
+  );
+  assert.ok(error instanceof GroveIndexError, "the write was refused");
+  return error;
+};
+
+test("a save changes `current` once, and is answered and shown by a search only then", {
+  timeout,
+}, async (t) => {
+  const { serve, swaps, hold } = await place(t);
+  const server = await serve();
+  await server.client.put(note("a"));
+
+  let before = swaps();
+  const swap = hold((path) => path.endsWith("/current"));
+  let answered = false;
+  const saving = server.client.put(note("b")).then(() => {
+    answered = true;
+  });
+  await swap.arrived;
+  // The disk has the save. No search shows it, and searches go on.
+  assert.deepEqual(await ids(server.client), ["a"]);
+  assert.equal(await server.client.get({ id: "b" }), null);
+  assert.equal((await server.client.find({ words: "lantern" })).hits.length, 1);
+  assert.equal((await server.client.status()).documents, 1);
+  assert.equal(answered, false);
+  swap.release();
+  await saving;
+  assert.deepEqual(await ids(server.client), ["a", "b"]);
+  assert.equal(swaps(), before + 1);
+
+  // A removal and a patch: one change each, and no job to ask about.
+  before = swaps();
+  assert.deepEqual(await server.client.remove(["a"]).then(({ removed, job }) => [removed, job]), [
+    1,
+    undefined,
+  ]);
+  assert.equal(swaps(), before + 1);
+  assert.deepEqual(await ids(server.client), ["b"]);
+
+  // A job is in the copy when it is answered, and done once the copy has its documents.
+  before = swaps();
+  const { job } = await server.client.submit({ documents: note("queued") });
+  assert.ok(swaps() > before);
+  assert.equal((await waitForJob(server.client, job)).outcome, "committed");
+  await server.lose();
+  const next = await serve();
+  assert.deepEqual(await ids(next.client), ["b", "queued"]);
+  assert.equal((await next.client.job(job)).outcome, "committed");
+  await next.stop();
+});
+
+test("a server lost at any point of a save loses nothing it has answered", {
+  timeout,
+}, async (t) => {
+  const { s3, serve, current, hold } = await place(t);
+  let server = await serve();
+  const answered: string[] = [];
+  const save = async (id: string) => {
+    await server.client.put(note(id));
+    answered.push(id);
+  };
+  await save("first");
+  // How many files a save sends to the bucket, `current` last.
+  const sent = s3.puts.length;
+  await save("second");
+  const files = s3.puts.length - sent;
+  assert.ok(files >= 2);
+
+  /** Loses the server, starts the next on an empty disk, and checks what it holds. */
+  const lost = async (id: string, landed: boolean) => {
+    await server.lose();
+    server = await serve();
+    const held = await ids(server.client);
+    assert.deepEqual(held, [...answered, ...(landed ? [id] : [])].sort());
+    assert.equal(
+      (await server.client.find({ words: "lantern", limit: 100 })).hits.length,
+      held.length,
+    );
+    if (landed) answered.push(id);
+    await save(`after-${id}`);
+  };
+
+  // Before each file of the save reaches the bucket, the change of `current` included.
+  for (let nth = 1; nth <= files; nth++) {
+    const id = `lost-${nth}`;
+    const point = hold((_, n) => n === nth);
+    const saving = server.client.put(note(id)).catch(() => {});
+    await point.arrived;
+    await lost(id, false);
+    point.release();
+    await saving;
+  }
+
+  // After `current` has changed, and before the answer.
+  const mark = (await current())!.mark;
+  s3.late("/current");
+  const saving = server.client.put(note("landed")).catch(() => {});
+  await until(async () => (await current())!.mark !== mark);
+  await lost("landed", true);
+  await saving;
+  await server.stop();
+});
+
+test("a server whose copy another took over confirms nothing more", { timeout }, async (t) => {
+  const { serve, hold } = await place(t);
+  const old = await serve();
+  await old.client.put(note("a"));
+
+  // It stalls in a save, and another server starts meanwhile: that one changes `current` first.
+  const swap = hold((path) => path.endsWith("/current"));
+  const late = refused(old.client.put(note("late")));
+  await swap.arrived;
+  const next = await serve();
+  assert.deepEqual(await ids(next.client), ["a"]);
+  await next.client.put(note("b"));
+
+  // It wakes: its change of `current` is refused, and so is the save.
+  swap.release();
+  assert.equal((await late).code, "store_locked");
+  assert.equal((await refused(old.client.put(note("later")))).code, "store_locked");
+  assert.equal((await refused(old.client.remove(["a"]))).code, "store_locked");
+  assert.equal((await old.client.status()).copy?.writer, false);
+  await old.stop();
+
+  // Nothing of the new one was deleted by the old.
+  await next.client.put(note("c"));
+  await next.lose();
+  const third = await serve();
+  assert.deepEqual(await ids(third.client), ["a", "b", "c"]);
+  await third.stop();
+});
+
+test("a follower takes the copy over when told: no search fails, and no answered save is lost", {
+  timeout,
+}, async (t) => {
+  const { serve } = await place(t);
+  const old = await serve();
+  await old.client.put(["a", "b"].map(note));
+
+  const next = await serve(["--follow"]);
+  const writes = async () => (await fetch(`${next.url}/writez`)).status === 200;
+  assert.equal(await writes(), false);
+  assert.equal((await refused(next.client.put(note("x")))).code, "store_locked");
+
+  // Searches of the new server all the while, and saves to the old one until it is refused.
+  let searching = true;
+  const failed: unknown[] = [];
+  let searches = 0;
+  const search = (async () => {
+    while (searching) {
+      const found = await next.client.find({ words: "lantern", limit: 100 }).catch((error) => {
+        failed.push(error);
+      });
+      if (found) assert.ok(found.hits.length >= 2);
+      searches++;
+    }
+  })();
+  const answered = ["a", "b"];
+  const saves = (async () => {
+    for (let i = 0; ; i++) {
+      try {
+        await old.client.put(note(`old-${i}`));
+        answered.push(`old-${i}`);
+      } catch (error) {
+        return error as GroveIndexError;
+      }
+    }
+  })();
+
+  await sleep(500);
+  next.child.kill("SIGUSR2");
+  await until(writes);
+  assert.equal((await saves).code, "store_locked");
+  await next.client.put(note("new"));
+  searching = false;
+  await search;
+  assert.deepEqual(failed, []);
+  assert.ok(searches > 0);
+  assert.deepEqual(await ids(next.client), [...answered, "new"].sort());
+  await old.stop();
+
+  // The new writer's copy holds it all.
+  await next.lose();
+  const third = await serve();
+  assert.deepEqual(await ids(third.client), [...answered, "new"].sort());
+  await third.stop();
+});
+
+test("a bucket that holds an index of an older version is refused", { timeout }, async (t) => {
+  const { s3, serve } = await place(t);
+  const lease = `${s3.endpoint}/${s3.bucket}/copy/_groveindex/lease.json`;
+  assert.equal((await fetch(lease, { method: "PUT", body: "{}" })).status, 200);
+  await assert.rejects(serve(), /older version.*\n?.*Build the index again/s);
+});

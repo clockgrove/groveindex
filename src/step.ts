@@ -302,7 +302,16 @@ export class FolderSaves {
   async known(job: string): Promise<IngestJobStatus | undefined> {
     const ledger = await this.host.store.ledger();
     const counts = ledger?.job(job);
-    return counts && this.statusOf(counts, ledger!.unpublishedRemovals(job).length > 0);
+    // Where a save waits for the folder's copy, a job is done once the copy has all of its work.
+    const behind = this.host.store.copy?.savedInCopy
+      ? ledger!.unpublishedOf(job)
+      : ledger!.unpublishedRemovals(job).length > 0;
+    return counts && this.statusOf(counts, behind);
+  }
+
+  /** Where a save waits for the folder's copy: answers once the copy holds what was written. */
+  private async confirmed(): Promise<void> {
+    await this.host.store.copy?.confirmed();
   }
 
   /** Refuses a write once another server has taken over the folder's copy in a bucket. */
@@ -315,6 +324,7 @@ export class FolderSaves {
    * the copy does so first, and waits for the swap or for its first failure.
    */
   private async behind(job: string): Promise<boolean> {
+    if (this.host.store.copy?.savedInCopy) return false;
     const ledger = await this.ledger();
     if (!ledger.unpublishedRemovals(job).length) return false;
     await this.host.store.copy?.reach();
@@ -324,6 +334,7 @@ export class FolderSaves {
   async control(job: string, action: "pause" | "resume" | "cancel"): Promise<IngestJobStatus> {
     await this.status(job);
     await this.drop((await this.ledger()).control(job, action).files);
+    await this.confirmed();
     this.wake();
     return this.status(job);
   }
@@ -379,11 +390,19 @@ export class FolderSaves {
       });
     }
     if (!works.length) throw invalid("A job needs at least one document.");
-    return this.status(await this.enqueue(works, file, {}, runId));
+    const job = await this.enqueue(works, file, {}, runId);
+    await this.confirmed();
+    return this.status(job);
   }
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
   async sync(request: SyncRequest): Promise<SyncResult> {
+    const result = await this.syncNow(request);
+    await this.confirmed();
+    return result;
+  }
+
+  private async syncNow(request: SyncRequest): Promise<SyncResult> {
     const { host } = this;
     this.admit();
     host.checkSync(request);
@@ -581,6 +600,7 @@ export class FolderSaves {
       seqs.forEach((seq, i) => this.prepared.set(seq, documents[i]!.prepared)),
     ))!;
     const made = await this.settle(job, seqs);
+    await this.confirmed();
     const saved: Saved = { written: [], unchanged: [], counts: {}, unread: [] };
     documents.forEach(({ doc }, i) => {
       const result = made[i];
@@ -622,6 +642,7 @@ export class FolderSaves {
     // A change behind a paused job's write of its document stays in the ledger, and is made in
     // its turn once that job goes on.
     const made = await this.settle(queued.job, queued.seqs, false);
+    await this.confirmed();
     const changed = made.filter((result) => result !== "unchanged").length;
     return { changed, ...(!fields && (await this.behind(queued.job)) && { job: queued.job }) };
   }

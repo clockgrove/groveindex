@@ -4,7 +4,7 @@ How to check that a GroveIndex [HTTP server](server.md) is healthy, read its log
 
 ## Health
 
-`GET /healthz` and `GET /readyz` need no credential and return an empty body. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
+`GET /healthz`, `GET /readyz` and `GET /writez` need no credential and return an empty body. `/writez` returns 503 from a [follower](#a-copy-in-a-bucket), and 200 otherwise. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
 
 ## Memory
 
@@ -79,6 +79,18 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 **A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy does not have. It still answers searches. Stop it, and send the writes to the new server.
 
 **A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. Each start needs an empty folder. A follower ends, with exit code 1, when the copy it follows was replaced by an older one.
+
+### A disk that does not outlive the server
+
+Where the disk goes with the server, as in a container, start it with `--saved-in-copy`. The copy is then what stays:
+
+- **A save, a patch, a removal and a job** are answered once the copy has them: the files are uploaded, and one small record in the bucket, `current`, is changed to name them. A small save changes it once. While the bucket cannot be reached, writes wait and searches go on.
+- **A search** shows a document only once the copy has it, so it never shows what a lost disk would take away again.
+- **A start** takes the copy over and then makes the folder what the copy holds. What the folder held beside that was never answered, and is discarded. A folder with an index that never had a copy is refused, not replaced. With no copy in the bucket yet, the folder is published as it is.
+- **A server that another one took the copy from** notices at its next save. That save and every later one is refused with `store_locked`, and nothing it had not answered is in the copy.
+- **A follower** started with `--follow --saved-in-copy` takes the copy over when it gets `SIGUSR2`, and goes on answering searches meanwhile. It takes over from the record it holds, so it holds every save the writer before has answered, and that writer's later saves are refused. `GET /writez` answers 200 from a server that takes saves, and 503 from a follower.
+
+A bucket that holds an index as earlier versions kept it there, written by LanceDB itself, is refused at the start, with `index_format_unsupported`: build the index again under an empty prefix.
 
 The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.
 

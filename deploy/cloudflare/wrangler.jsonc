@@ -64,10 +64,12 @@
     // For Workers AI through Cloudflare AI Gateway.
     // "CLOUDFLARE_ACCOUNT_ID": "",
     // "CLOUDFLARE_GATEWAY_ID": "",
-    // The index.
-    "GROVEINDEX_STORE": "s3://groveindex/index",
+    // The index is a folder on the server's disk, and this is its copy in the bucket.
+    "GROVEINDEX_COPY": "s3://groveindex/index",
     // https://<account id>.r2.cloudflarestorage.com
-    "GROVEINDEX_STORE_ENDPOINT": "",
-    "GROVEINDEX_STORE_REGION": "auto"
+    "GROVEINDEX_COPY_ENDPOINT": "",
+    "GROVEINDEX_COPY_REGION": "auto",
+    // The disk goes with the server, so a save is answered once the copy has it.
+    "GROVEINDEX_SAVED_IN_COPY": "true"
   }
 }

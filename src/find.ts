@@ -861,6 +861,11 @@ export class SearchIndex {
   readonly embedders: Embedder[];
   private readonly o: SearchIndexOptions;
 
+  /** Lets an index that only read write from now on. */
+  becomeWriter() {
+    this.o.readOnly = false;
+  }
+
   private constructor(o: SearchIndexOptions, store: Store) {
     this.o = o;
     this.dir = o.dir;

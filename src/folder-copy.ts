@@ -10,7 +10,17 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { S3Client } from "@aws-sdk/client-s3";
-import { type Applied, adopt, type Bucket, BucketCopy, follow, Replaced } from "./bucket-copy.ts";
+import {
+  type Applied,
+  adopt,
+  type Bucket,
+  BucketCopy,
+  follow,
+  holdsOlderIndex,
+  readCurrent,
+  Replaced,
+  versionsOf,
+} from "./bucket-copy.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { Ledger } from "./ledger.ts";
@@ -18,7 +28,14 @@ import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./ope
 import type { Removal } from "./removal.ts";
 
 /** Where a folder's copy is kept: an `s3://bucket/prefix` address, its endpoint and credentials. */
-export type CopySettings = ObjectStoreSettings & { env?: Record<string, string | undefined> };
+export type CopySettings = ObjectStoreSettings & {
+  env?: Record<string, string | undefined>;
+  /**
+   * A save is in the copy before it is answered, and a search shows it only then. For a disk that
+   * does not outlive its server: a start takes the copy over and makes the folder what it holds.
+   */
+  savedInCopy?: boolean;
+};
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
@@ -97,11 +114,24 @@ export class FolderCopy {
   private readonly doubts = new Set<() => void>();
   private reaching = 0;
   private timer?: NodeJS.Timeout;
+  /** Whether a save is answered, and shown by a search, only once the copy has it. */
+  readonly savedInCopy: boolean;
+  /** Told the version of each table that the copy holds, each time that is known anew. */
+  private readonly shows?: (versions: Map<string, number>) => void;
+  /** The mark of the record that was last told. */
+  private shown?: string;
 
-  private constructor(dir: string, ledger: Ledger, bucket: ReturnType<typeof copyBucket>) {
+  private constructor(
+    dir: string,
+    ledger: Ledger,
+    settings: CopySettings,
+    shows?: (versions: Map<string, number>) => void,
+  ) {
     this.dir = dir;
     this.ledger = ledger;
-    this.bucket = bucket;
+    this.bucket = copyBucket(settings);
+    this.savedInCopy = settings.savedInCopy === true;
+    this.shows = shows;
   }
 
   /**
@@ -109,14 +139,23 @@ export class FolderCopy {
    * with no copy: one that holds a copy belongs to another folder, and is taken over by the adopt
    * command alone, never by a start. A folder that has published starts also while the bucket
    * cannot be reached, and catches up later.
+   *
+   * With `savedInCopy` the bucket must answer: the folder is published before the start is over,
+   * and `shows` is told what the copy holds then and after every publish.
    */
-  static async open(dir: string, ledger: Ledger, settings: CopySettings): Promise<FolderCopy> {
-    const own = new FolderCopy(dir, ledger, copyBucket(settings));
+  static async open(
+    dir: string,
+    ledger: Ledger,
+    settings: CopySettings,
+    shows?: (versions: Map<string, number>) => void,
+  ): Promise<FolderCopy> {
+    const own = new FolderCopy(dir, ledger, settings, shows);
     try {
       await own.connect();
+      if (own.savedInCopy) await own.confirmed();
     } catch (error) {
       const passes = !(error instanceof GroveIndexError) || error.code === "unavailable";
-      if (!passes || !ledger.copied()) {
+      if (!passes || !ledger.copied() || own.savedInCopy) {
         own.close();
         throw error;
       }
@@ -195,11 +234,17 @@ export class FolderCopy {
     };
   }
 
-  /** Whether the copy lacks something this folder has, or holds files it is to delete. */
+  /**
+   * Whether the copy lacks something this folder has, or holds files it is to delete. Where a save
+   * waits for the copy, it publishes its own work: the timer then looks for what is done and not
+   * published, and for a publish of another program that searches here do not show yet.
+   */
   private behind(): boolean {
-    const { sending, base, dropped } = this.ledger.marks();
+    const { sending, base, dropped, landed } = this.ledger.marks();
     return (
-      this.ledger.unpublished().through > 0 ||
+      (this.savedInCopy
+        ? this.ledger.lacking() > 0 || landed !== this.shown
+        : this.ledger.unpublished().through > 0) ||
       [sending, base, dropped].some((mark) => mark !== undefined) ||
       this.ledger.deletes().length > 0
     );
@@ -221,6 +266,7 @@ export class FolderCopy {
     // After an erasure the copy gets a new base, and lets go of every file nothing names.
     const erased = thorough || this.ledger.marks().base !== undefined;
     await copy.publish();
+    this.show(copy);
     if (!erased) return;
     await copy.deleted();
     await copy.tidy();
@@ -260,6 +306,34 @@ export class FolderCopy {
     }
   }
 
+  private show(copy: BucketCopy) {
+    const { record } = copy;
+    if (!record || !this.shows) return;
+    this.shows(versionsOf(record));
+    this.shown = record.mark;
+  }
+
+  /**
+   * Where a save waits for the copy: answers once the copy holds everything committed before the
+   * call. While the bucket cannot be reached this waits, and the publish is tried again. Fails
+   * with `store_locked` when another server has taken the copy over: nothing is then confirmed.
+   */
+  async confirmed(): Promise<void> {
+    if (!this.savedInCopy) return;
+    this.admit();
+    this.reaching++;
+    try {
+      await this.publish(false);
+      this.failure = undefined;
+    } catch (error) {
+      this.failed(error);
+      this.admit();
+      throw error;
+    } finally {
+      this.reaching--;
+    }
+  }
+
   /** Publishes after the answer. */
   soon() {
     void this.reach();
@@ -292,22 +366,64 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
   const bucket = copyBucket(settings);
   try {
     const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION });
-    if (!applied)
-      throw new GroveIndexError(
-        "conflict",
-        "Another server took the index's copy over at the same moment.",
-      );
-    // A removal that was published half way is finished by the first upkeep: files that still
-    // hold removed rows are written again, and what no document uses leaves the caches.
-    const ledger = new Ledger(dir);
-    try {
-      const id = randomUUID();
-      const whole = { id, at: Date.now(), rewrittenAt: 0, vectors: [], media: [], unused: true };
-      ledger.erasure(id, whole satisfies Removal);
-    } finally {
-      ledger.close();
-    }
+    if (!applied) throw lostRace();
+    finishRemovals(dir);
     return applied;
+  } finally {
+    bucket.close();
+  }
+}
+
+const lostRace = () =>
+  new GroveIndexError("conflict", "Another server took the index's copy over at the same moment.");
+
+/**
+ * A removal that was published half way is finished by the first upkeep of a folder that took a
+ * copy over: files that still hold removed rows are written again, and what no document uses
+ * leaves the caches.
+ */
+function finishRemovals(dir: string) {
+  const ledger = new Ledger(dir);
+  try {
+    const id = randomUUID();
+    const whole = { id, at: Date.now(), rewrittenAt: 0, vectors: [], media: [], unused: true };
+    ledger.erasure(id, whole satisfies Removal);
+  } finally {
+    ledger.close();
+  }
+}
+
+/**
+ * The start of a server whose saves are in the copy before they are answered. Where the bucket
+ * holds a copy, the swap comes first, so a server that wrote it before publishes nothing more;
+ * then the folder is made what the copy holds, and what it held beside that is discarded: none of
+ * it was confirmed. Where the bucket holds no copy, the folder stays as it is and is published.
+ */
+export async function takeOver(dir: string, settings: CopySettings): Promise<void> {
+  const bucket = copyBucket(settings);
+  try {
+    if (!(await readCurrent(bucket))) {
+      if (await holdsOlderIndex(bucket))
+        throw new GroveIndexError(
+          "index_format_unsupported",
+          "The bucket holds an index in the format of an older version, which this version does not read.",
+          {
+            hint: "Build the index again: give an empty bucket or another prefix, and send the documents again.",
+          },
+        );
+      return;
+    }
+    if (existsSync(join(dir, "ledger.db"))) {
+      const ledger = new Ledger(dir);
+      try {
+        // An index that never had a copy is somebody's documents, and is not replaced.
+        if (!ledger.copied()) throw noFolder(dir, "be replaced by the copy in the bucket");
+      } finally {
+        ledger.close();
+      }
+    }
+    if (!(await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION }))) throw lostRace();
+    finishRemovals(dir);
   } finally {
     bucket.close();
   }
@@ -325,6 +441,9 @@ export class Follower {
   private readonly stale = new Map<string, number>();
   /** The record the folder holds. */
   applied!: Applied;
+  private dir!: string;
+  private running?: Promise<void>;
+  private taken = false;
 
   private constructor(bucket: ReturnType<typeof copyBucket>) {
     this.bucket = bucket;
@@ -348,7 +467,8 @@ export class Follower {
       follower.close();
       throw error;
     }
-    void follower.run(dir, ended);
+    follower.dir = dir;
+    follower.running = follower.run(dir, ended);
     return follower;
   }
 
@@ -377,6 +497,33 @@ export class Follower {
         if (error instanceof GroveIndexError && error.code !== "unavailable") return ended(error);
       }
     }
+  }
+
+  /**
+   * The planned handover: makes the folder the writer of the copy it followed, and ends the
+   * following. The swap goes out under the tag of the record the folder holds, so it is refused
+   * when the writer published since; the folder then catches up and asks again. So the new writer
+   * never holds less than what was confirmed. The folder gets the copy's ledger last.
+   */
+  async takeOver(): Promise<void> {
+    if (this.taken) return;
+    this.closed.abort(new GroveIndexError("unavailable", "The follower was closed."));
+    await this.running;
+    const format = FOLDER_FORMAT_VERSION;
+    try {
+      while (!(await adopt(this.bucket, this.dir, { format, applied: this.applied }))) {
+        const next = await follow(this.bucket, this.dir, { format, from: this.applied });
+        if (next) this.applied = { record: next.record, etag: next.etag };
+      }
+    } catch (error) {
+      // The next call goes on from here: the following has ended either way.
+      throw error instanceof GroveIndexError
+        ? error
+        : new GroveIndexError("unavailable", "The copy could not be taken over.", { cause: error });
+    }
+    finishRemovals(this.dir);
+    this.taken = true;
+    this.bucket.close();
   }
 
   close() {
