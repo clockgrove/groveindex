@@ -557,17 +557,6 @@ Writing only the changed column is not cheaper in general. LanceDB 0.42.1 then w
 - **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note. The searches go on until at least 40 notes are in. The first put, which comes after a pause, is a number of its own.
 - **While fields change.** A field of 1% of the documents is changed each minute, in ten patches a minute, for ten minutes. Each patch is timed to its answer, and to the first search with a filter that finds all of it.
 
-Measured on 24 December 2026 with the full image. Each p50 and p95 is over 200 searches, four at a time. `Restart` is the time from a kill of the server to its first answer, once for each row.
-
-| Documents | Size         | Words p50 | Words p95 | `like` p50 | `like` p95 | Restart |
-| --------- | ------------ | --------- | --------- | ---------- | ---------- | ------- |
-| 1,000     | `standard-2` | 387 ms    | 480 ms    | 1,580 ms   | 2,231 ms   | 19.6 s  |
-| 1,000     | `standard-4` | 334 ms    | 421 ms    | 837 ms     | 1,111 ms   | 18.0 s  |
-| 10,000    | `standard-2` | 687 ms    | 1,035 ms  | 1,917 ms   | 2,745 ms   | 52.7 s  |
-| 10,000    | `standard-4` | 268 ms    | 334 ms    | 656 ms     | 902 ms     | 17.2 s  |
-| 100,000   | `standard-2` | 1,481 ms  | 1,808 ms  | 2,329 ms   | 8,717 ms   | 94.3 s  |
-| 100,000   | `standard-4` | 382 ms    | 462 ms    | 833 ms     | 1,136 ms   | 44.0 s  |
-
 Four more runs of the workflow check a deployed server in place of its speed, on an index of their own that they remove. `proof` and `soak_minutes` use the first image that `images` names, `awake_minutes` the full one and `host` the slim one:
 
 - **`proof`.** A document is removed, and once the server says that is complete, every object of the index's copy in the bucket is read for its text and its vectors, those that the copy's record `current` names and all others. Both must have been there before. Then searches with a filter run while documents move in and out of it. Then the container is killed in writes, in a patch, in an ingest job, in an index build and in a removal, and every write it answered must be there when it is back. Last, requests without a valid key must all get 401.
