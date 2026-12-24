@@ -46,7 +46,7 @@ import type {
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, IngestJobStatus, IngestRequest } from "./contract/jobs.ts";
 import type { RemoveResult, RemoveSelector } from "./contract/removal.ts";
-import type { DecoderStatus, IndexStatus, StatusOptions } from "./contract/status.ts";
+import type { IndexStatus, StatusOptions } from "./contract/status.ts";
 import type {
   HeldViewsRequest,
   HeldViewsResult,
@@ -64,7 +64,6 @@ import { type CollectionInfo, listCollections } from "./collections.ts";
 import {
   cacheKey,
   type Embedder,
-  type EmbedderInput,
   hostedOf,
   indexedInputs,
   inputsOf,
@@ -101,7 +100,6 @@ import {
   type SearchIndexOptions,
   startOver,
   storedVector,
-  type SignalName,
 } from "./find.ts";
 import {
   sourceBatches,
@@ -136,7 +134,6 @@ import {
   sha256Hex,
   type Source,
   type SourceDocument,
-  type ViewKind,
   viewKind,
   type UnreadDocument,
 } from "./source.ts";
@@ -153,16 +150,9 @@ import {
   type FilterTerm,
   type Scalar,
   type Hit,
-  type Row,
   type Store,
 } from "./store.ts";
-import {
-  gated,
-  heardOtherwise,
-  markOf,
-  type Transcriber,
-  transcriberNotNamed,
-} from "./transcriber.ts";
+import { gated, heardOtherwise, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 import { checkTerms, resolveWhere, versionOrder } from "./where.ts";
 
 export interface LocalIndexOptions {
