@@ -1,8 +1,10 @@
 /**
  * That a deployed server is always on: it stays up without requests, comes back by itself after its
- * process is killed, is replaced by a deploy, and is not started in a fast loop when it cannot start.
+ * process is killed, and is replaced by an update without a gap, or not at all when the new one
+ * cannot start.
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { GroveIndexClient } from "../../src/client.ts";
 
@@ -18,17 +20,31 @@ export interface State {
   restarts: number;
 }
 
+/** What the template's router keeps. */
+export interface Route {
+  serving: string;
+  version: string;
+  update?: object;
+  stop?: string;
+  failed?: object;
+}
+
 export interface Awake {
   /** A client with a write key that tries nothing again. */
   client: GroveIndexClient;
   kill: () => Promise<void>;
+  /** The slot that serves. */
   state: () => Promise<State>;
+  slot: (slot: string) => Promise<State>;
+  route: () => Promise<Route>;
+  /** Ends the router's memory. */
+  lose: () => Promise<void>;
   /** Where the Container runs, what it has, and `server up <n> s`. */
   machine: () => Promise<string>;
   /** Waits until the server has loaded its models and indexes. */
   ready: () => Promise<unknown>;
-  /** Deploys again with these variables over the ones before. */
-  update: (vars: Record<string, unknown>) => Promise<void>;
+  /** Deploys again with these variables over the ones before, and with an image of its own. */
+  update: (vars: Record<string, unknown>, image?: string) => Promise<void>;
   /** The area the bucket is in. */
   bucket: string;
   log: (line: string) => void;
@@ -163,46 +179,141 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
     `Deployed again with nothing changed, and left alone for 3 minutes: a new object, the same process, ${same.age + older} s old.`,
   );
 
-  let { at } = now;
-  await o.update({ SERVER_SIZE: size, GROVEINDEX_STOP_TIMEOUT: "10000" });
-  const deployed = Date.now();
-  const replaced = await asked(o, async () => (await o.state()).at > at);
-  now = await o.state();
-  assert.equal(now.restarts, before.restarts + 4, "a deploy was counted as a restart");
+  await updated(o, size);
+}
+
+/**
+ * Uses the server as its callers do, and records how long each search and save waited. Saves go to a
+ * note each, so that none may be missing afterwards.
+ */
+function using({ client }: Awake) {
+  const seen = { slowest: 0, searches: 0, saves: 0, unsaved: 0 };
+  const failed = new Map<string, number>();
+  const fails = (what: string, error: unknown) => {
+    const why = `${what} ${(error as { code?: string }).code ?? error}`;
+    failed.set(why, (failed.get(why) ?? 0) + 1);
+  };
+  const saved: string[] = [];
+  let on = true;
+  const loop = async (pauseMs: number, act: () => Promise<void>) => {
+    while (on) {
+      await act();
+      await sleep(pauseMs);
+    }
+  };
+  const searching = loop(100, async () => {
+    const start = Date.now();
+    try {
+      const { hits } = await client.find({ words: "quillon", mode: "keyword" });
+      assert.equal(hits[0]?.id, "note");
+      seen.searches++;
+    } catch (error) {
+      fails("search", error);
+    }
+    seen.slowest = Math.max(seen.slowest, Date.now() - start);
+  });
+  let last = Date.now();
+  const saving = loop(1_000, async () => {
+    const id = `saved-${randomUUID()}`;
+    try {
+      await client.put({ id, markdown: `# Kept\n\nA line of ${id}.` });
+      saved.push(id);
+      seen.saves++;
+      seen.unsaved = Math.max(seen.unsaved, Date.now() - last);
+      last = Date.now();
+    } catch (error) {
+      fails("save", error);
+    }
+  });
+  return async () => {
+    on = false;
+    await Promise.all([searching, saving]);
+    for (const id of saved) assert.ok(await client.get({ id }), "a save is missing");
+    await client.remove(saved);
+    const text = `${seen.searches} searches, the slowest ${seconds(seen.slowest)}; ${seen.saves} saves, all kept, at most ${seconds(seen.unsaved)} between two. Failed: ${listed(failed)}.`;
+    return { text, searchesFailed: [...failed.keys()].filter((why) => why.startsWith("search")) };
+  };
+}
+
+/** An update, one whose server never gets ready, and one that repairs it. */
+async function updated(o: Awake, size: object): Promise<void> {
+  const { log } = o;
+  const until = async (done: (route: Route) => boolean, limitMs: number, each?: () => unknown) => {
+    for (const start = Date.now(); ; await sleep(2_000)) {
+      // The object can be reset by the deploy or by the bench.
+      const route = await o.route().catch(() => undefined);
+      if (route && done(route)) return route;
+      if (Date.now() - start > limitMs) throw new Error(`Not updated: ${JSON.stringify(route)}`);
+      await each?.();
+    }
+  };
+  const over = (from: Route) => (route: Route) =>
+    route.serving !== from.serving && !route.update && !route.stop;
+
+  const first = await o.route();
+  let ended = using(o);
+  await sleep(10_000);
+  await o.update({ SERVER_SIZE: size, GROVEINDEX_STOP_TIMEOUT: "10000" }, "2");
+  let deployed = Date.now();
+  let lost = 0;
+  const second = await until(over(first), 5 * 60_000, async () => {
+    await o.lose();
+    lost++;
+    await sleep(3_000);
+  });
+  const took = Date.now() - deployed;
+  await sleep(20_000);
+  const { text, searchesFailed } = await ended();
   log(
-    `Deployed again with the size in numbers: replaced ${seconds(now.at - deployed)} after the deploy ended, no answer for ${seconds(replaced.gap)}. Errors: ${listed(replaced.errors)}. ${await came()} The Container: ${await o.machine()}.`,
+    `Updated to another image and size in ${seconds(took)}, while the router was lost ${lost} times: ${text} The Container: ${await o.machine()}.`,
   );
-  await o.ready();
-  const loaded = Date.now();
-  await finds("windmill", "table");
+  assert.deepEqual(searchesFailed, []);
+  assert.equal((await o.slot(first.serving)).running, false, "the old server still runs");
+  const { restarts } = await o.state();
+  assert.equal(restarts, 0);
+
+  ended = using(o);
+  await o.update({ GROVEINDEX_BODY_LIMIT: "wrong" }, "3");
+  deployed = Date.now();
+  await until((route) => route.update !== undefined, 5 * 60_000);
+  await sleep(60_000);
+  const before = await ended();
+  assert.deepEqual(before.searchesFailed, []);
+  const killed = Date.now();
+  await o.kill();
+  const back = await asked(o, async () => (await o.state()).restarts > restarts);
   log(
-    `Its first search, once it was ready ${seconds(loaded - now.at)} after its start, took ${seconds(Date.now() - loaded)}.`,
+    `The next update cannot start. After a minute of it: ${before.text} Then the old server was killed: started again after ${seconds((await o.state()).at - killed)} with its own image and settings, no answer for ${seconds(back.gap)}.`,
+  );
+  const starts = new Set<number>();
+  const failed = await until(
+    (route) => route.failed !== undefined && !route.stop,
+    15 * 60_000,
+    async () => {
+      const { at, running } = await o.slot(first.serving);
+      if (running) starts.add(at);
+    },
+  );
+  assert.equal(failed.serving, second.serving);
+  assert.equal(failed.version, second.version);
+  assert.equal((await o.slot(first.serving)).running, false, "the new server still runs");
+  assert.ok(starts.size < 25, "the starts are not spaced");
+  // The router tells the slot with its next look.
+  await sleep(70_000);
+  const { server } = await o.client.status();
+  assert.ok(server?.failedUpdate, "the status does not say so");
+  log(
+    `Given up ${seconds(Date.parse(server.failedUpdate) - deployed)} after the deploy, after at least ${starts.size} starts. The old server serves, the other is stopped, and the status says: ${JSON.stringify(server)}.`,
   );
 
-  await o.update({ GROVEINDEX_BODY_LIMIT: "wrong" });
-  const broken: number[] = [];
-  for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(1_000)) {
-    client.status().catch(() => {});
-    ({ at } = await o.state());
-    if (at > now.at && at !== broken.at(-1)) broken.push(at);
-  }
-  const gaps = broken.slice(1).map((start, i) => Math.round((start - broken[i]!) / 1000));
-  log(`Unable to start for 5 minutes, under requests: ${broken.length} starts, ${gaps} s apart.`);
-  assert.ok(broken.length > 3 && broken.length < 12, "the starts are not spaced");
-
+  ended = using(o);
   await o.update({ GROVEINDEX_BODY_LIMIT: "" });
-  const { restarts: failed } = await o.state();
-  const repaired = Date.now();
-  await asked(o, async () => true);
-  const answered = Date.now();
-  await finds("quillon", "note");
-  const first = Date.now();
-  await finds("windmill", "table");
-  const second = Date.now();
-  await o.ready();
-  const loadedAgain = Date.now();
-  now = await o.state();
-  log(
-    `Repaired: started ${seconds(now.at - repaired)} after the deploy ended, answered after ${seconds(answered - repaired)}. The first search took ${seconds(first - answered)}, the second ${seconds(second - first)}. It was ready within ${seconds(loadedAgain - now.at)} of its start. Restarts ${failed} before, ${now.restarts} after. ${await came()}`,
-  );
+  deployed = Date.now();
+  await until(over(failed), 5 * 60_000);
+  const repaired = Date.now() - deployed;
+  await sleep(20_000);
+  const last = await ended();
+  log(`Repaired by the next deploy in ${seconds(repaired)}: ${last.text}`);
+  assert.deepEqual(last.searchesFailed, []);
+  assert.equal((await o.client.status()).server?.failedUpdate, undefined);
 }

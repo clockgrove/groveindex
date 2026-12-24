@@ -9,10 +9,10 @@
  * Cloudflare's regions, and stops the run when the bucket is in another. `--awake` makes its own there.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
  */
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, execFile, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -22,7 +22,7 @@ import { setupModel } from "../../src/setup.ts";
 import { loadTextModel } from "../../src/text-model.ts";
 import { packageVersion } from "../../src/version.ts";
 import { prepare } from "./account.ts";
-import { awake, type State, started } from "./awake.ts";
+import { awake, type Route, type State, started } from "./awake.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { tableVector } from "./table-vector.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
@@ -390,7 +390,10 @@ async function main() {
       vars: { SERVER_LOCATION: (await bucketPlace()).toLowerCase() },
       services: [{ binding: "API", service: SERVER }],
       durable_objects: {
-        bindings: [{ name: "SERVER", class_name: "GroveIndexServer", script_name: SERVER }],
+        bindings: [
+          { name: "SERVER", class_name: "GroveIndexServer", script_name: SERVER },
+          { name: "ROUTER", class_name: "Router", script_name: SERVER },
+        ],
       },
     };
     const keys = {
@@ -412,12 +415,19 @@ async function main() {
     follow();
   }
 
-  /** Deploys the server as it is with these variables over the ones before. */
-  async function update(vars: Record<string, unknown>) {
+  /** Deploys the server as it is with these variables over the ones before, while others go on. */
+  async function update(vars: Record<string, unknown>, image?: string) {
     const config = JSON.parse(await readFile(join(dir, "wrangler.jsonc"), "utf8"));
     Object.assign(config.vars, vars);
     await writeFile(join(dir, "wrangler.jsonc"), JSON.stringify(config));
-    deployServer();
+    if (image) await appendFile(join(dir, "Dockerfile"), `LABEL bench=${image}\n`);
+    await new Promise<void>((resolve, reject) => {
+      const args = ["deploy.ts", "--secrets-file", "secrets.json"];
+      execFile(process.execPath, args, { cwd: dir }, (error, stdout, stderr) => {
+        if (!error) return resolve();
+        reject(new Error(redacted(`The deploy failed:\n${stdout}\n${stderr}`)));
+      });
+    });
   }
 
   /** The caller answers a little after its first deploy, and a new size replaces the old container. */
@@ -563,7 +573,8 @@ async function main() {
     );
     const { result } = (await answer.json()) as { result?: { location?: string } };
     const place = result?.location?.toUpperCase() ?? "unknown";
-    if (values.region && place !== values.region)
+    // The always-on check's server follows its bucket, wherever Cloudflare made it.
+    if (values.region && !Number(values.awake) && place !== values.region)
       throw new Error(`The bucket's region is ${place}, and the container's ${values.region}.`);
     return place;
   }
@@ -616,7 +627,8 @@ async function main() {
   /** Checks and a long run against the deployed server, on an index of their own that is removed after. */
   async function prove(size: string, image: Image) {
     const objects = bucketAt(PREFIX);
-    await objects.empty();
+    // The always-on check's bucket is made by its deploy.
+    if (!Number(values.awake)) await objects.empty();
     await deploy(image, size, PREFIX);
     try {
       if (Number(values.awake)) await started(() => call<State>("/state"), say);
@@ -635,6 +647,9 @@ async function main() {
             client,
             kill: () => call("/kill"),
             state: () => call<State>("/state"),
+            slot: (slot) => call<State>("/slot", { slot }),
+            route: () => call<Route>("/route"),
+            lose: () => call("/lose"),
             machine: () => call<string>("/machine"),
             ready,
             update,
@@ -698,7 +713,7 @@ async function main() {
   }
 
   try {
-    await bucketPlace();
+    if (!Number(values.awake)) await bucketPlace();
     const image = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
     await writeFile(
       join(dir, "Dockerfile"),

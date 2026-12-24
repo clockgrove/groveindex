@@ -1,5 +1,5 @@
 /**
- * Keeps the server's Container running, for as long as the Durable Object exists.
+ * Keeps the server's Container running, for as long as its slot has something to run.
  *
  * Only the alarm starts or stops the Container. A Durable Object has one alarm and runs one at a time,
  * so two of them never act at once. A request, the cron trigger or the Container's end can only bring
@@ -34,18 +34,24 @@ export interface Machine<Options> {
   storage: {
     getAlarm(): Promise<number | null>;
     setAlarm(at: number): Promise<void>;
-    kv: { get<T>(key: string): T | undefined; put<T>(key: string, value: T): void };
+    deleteAlarm(): Promise<void>;
+    kv: {
+      get<T>(key: string): T | undefined;
+      put<T>(key: string, value: T): void;
+      delete(key: string): void;
+    };
   };
 }
 
 /** The last start. */
 export interface Start {
   at: number;
-  /** What it was started with, as `Wanted` names it. */
+  /** What it was started with, as `Wanted` names them. */
   version: string;
+  stopMs: number;
   /** The starts of this version before it that each followed the one before within `STEADY_MS`. */
   quick: number;
-  /** How many times the Container stopped by itself and was started again. */
+  /** How many times the Container of this version stopped by itself and was started again. */
   restarts: number;
 }
 
@@ -64,11 +70,12 @@ export interface Wanted<Options> {
 
 export class Keeper<Options> {
   readonly #machine: Machine<Options>;
-  readonly #wanted: () => Promise<Wanted<Options>>;
+  readonly #wanted: () => Wanted<Options> | undefined;
   /** The start that is watched, and a promise that resolves when its Container has ended. */
   #watched: { at: number | undefined; end: Promise<void> } | undefined;
 
-  constructor(machine: Machine<Options>, wanted: () => Promise<Wanted<Options>>) {
+  /** `wanted` is undefined for a slot that must not run. */
+  constructor(machine: Machine<Options>, wanted: () => Wanted<Options> | undefined) {
     this.#machine = machine;
     this.#wanted = wanted;
   }
@@ -81,10 +88,25 @@ export class Keeper<Options> {
   async wake(): Promise<void> {
     const { container, storage } = this.#machine;
     if (container.running) return this.#look();
-    const { version } = await this.#wanted();
-    const at = Math.max(Date.now(), nextStart(this.last, version));
+    const wanted = this.#wanted();
+    if (!wanted) return;
+    const at = Math.max(Date.now(), nextStart(this.last, wanted.version));
     const set = await storage.getAlarm();
     if (set === null || set > at) await storage.setAlarm(at);
+  }
+
+  /** Has a slot that no longer has anything to run stop its Container, and says whether it has. */
+  async retire(): Promise<boolean> {
+    const { container, storage } = this.#machine;
+    if (container.running) await storage.setAlarm(Date.now());
+    else await this.#rest();
+    return !container.running;
+  }
+
+  /** Nothing is due for a slot without a server. Should it run the same version again, it starts afresh. */
+  async #rest(): Promise<void> {
+    this.#machine.storage.kv.delete("start");
+    await this.#machine.storage.deleteAlarm();
   }
 
   async alarm(): Promise<void> {
@@ -92,10 +114,12 @@ export class Keeper<Options> {
     // First, so that no failure below is the last look.
     await storage.setAlarm(Date.now() + LOOK_MS);
     try {
-      const wanted = await this.#wanted();
-      if (container.running && (await this.#outdated(wanted.version)))
-        await this.#stop(wanted.stopMs);
-      if (!container.running) await this.#start(wanted);
+      if (container.running && (await this.#outdated(this.#wanted()?.version))) await this.#stop();
+      if (!container.running) {
+        const wanted = this.#wanted();
+        if (!wanted) return await this.#rest();
+        await this.#start(wanted);
+      }
     } catch (error) {
       console.error(`The server could not be started: ${error}`);
     }
@@ -119,18 +143,19 @@ export class Keeper<Options> {
     if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + LOOK_MS);
   }
 
-  async #start({ options, version }: Wanted<Options>): Promise<void> {
+  async #start({ options, version, stopMs }: Wanted<Options>): Promise<void> {
     const { container, storage } = this.#machine;
     const { last } = this;
     const at = Date.now();
     if (at < nextStart(last, version)) return this.wake();
-    // A new version starts afresh, and is no restart.
+    // A new version starts afresh.
     const again = last?.version === version;
     const start: Start = {
       at,
       version,
+      stopMs,
       quick: again && at - last.at < STEADY_MS ? last.quick + 1 : 0,
-      restarts: (last?.restarts ?? 0) + (again ? 1 : 0),
+      restarts: again ? last.restarts + 1 : 0,
     };
     storage.kv.put("start", start);
     container.start({ ...options(start.restarts), labels: { version } });
@@ -139,20 +164,21 @@ export class Keeper<Options> {
     console.log(`Started the server. Restarts so far: ${start.restarts}.`);
   }
 
-  async #outdated(version: string): Promise<boolean> {
+  async #outdated(version: string | undefined): Promise<boolean> {
+    if (version === undefined) return true;
     const running = await this.#machine.container.inspect();
     // A Container that is still starting has no image yet. The next look sees it.
     return running !== null && running.image !== "" && running.labels.version !== version;
   }
 
   /** Lets the server finish its requests and close its store, as the next one opens the same store. */
-  async #stop(stopMs: number): Promise<void> {
+  async #stop(): Promise<void> {
     const { container } = this.#machine;
-    console.log("Stopping the server, to start it with what was deployed.");
+    console.log("Stopping the server, as another version was deployed.");
     container.signal(SIGTERM);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, stopMs + CLOSE_MS);
+      timer = setTimeout(resolve, (this.last?.stopMs ?? 0) + CLOSE_MS);
     });
     await Promise.race([this.#watch(), late]);
     clearTimeout(timer);

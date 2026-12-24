@@ -1,22 +1,52 @@
 import { DurableObject } from "cloudflare:workers";
-import { answered } from "./answer.ts";
+import { answered, repeated, STARTING } from "./answer.ts";
 import { known } from "./gate.ts";
-import { Keeper, type Wanted } from "./keeper.ts";
+import { Keeper } from "./keeper.ts";
+import { deployed, type Plan, plannedValues } from "./plan.ts";
+import { type Deployed, type Failed, type Server, type Slot, Switch } from "./switch.ts";
 
 type Env = Record<string, unknown> & {
   SERVER: DurableObjectNamespace<GroveIndexServer>;
-  SERVER_SIZE?: ContainerStartupOptions["instance"];
+  ROUTER: DurableObjectNamespace<Router>;
+  DEPLOY: WorkerVersionMetadata;
   SERVER_LOCATION?: DurableObjectLocationHint;
   GROVEINDEX_CONFIG_JSON?: string;
 };
 
-const SETTING = /^(GROVEINDEX|AWS|CLOUDFLARE)_/;
 const PORT = 7700;
 /** How long a request waits for a server that is starting. */
 const WAIT_MS = 30_000;
+/** Names the slot that serves, on an answer that came through the other one. */
+const SERVING = "x-groveindex-serving";
 
-/** Runs the server in its Container, and passes it requests. */
-export class GroveIndexServer extends DurableObject<Env> {
+const near = ({ SERVER_LOCATION }: Env) => ({ locationHint: SERVER_LOCATION || undefined });
+const slot = (env: Env, name: Slot) => env.SERVER.getByName(name, near(env));
+const router = (env: Env) => env.ROUTER.getByName("router", near(env));
+
+/** Decides which slot serves. Requests go to the slot itself, not through here. */
+export class Router extends DurableObject<Env> {
+  readonly #switch: Switch;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.#switch = new Switch(ctx.storage, (name) => slot(env, name));
+  }
+
+  override alarm(): Promise<void> {
+    return this.#switch.look();
+  }
+
+  look(): Promise<void> {
+    return this.#switch.look();
+  }
+
+  serving(): Promise<Slot> {
+    return this.#switch.serving();
+  }
+}
+
+/** One of the two slots: runs a server in its Container, and passes it requests. */
+export class GroveIndexServer extends DurableObject<Env> implements Server {
   readonly #container: Container;
   readonly #keeper: Keeper<ContainerStartupOptions>;
   /** The start whose server is known to take requests. */
@@ -28,91 +58,149 @@ export class GroveIndexServer extends DurableObject<Env> {
     super(ctx, env);
     if (!ctx.container) throw new Error("This Durable Object has no Container.");
     this.#container = ctx.container;
-    this.#keeper = new Keeper({ container: ctx.container, storage: ctx.storage }, () =>
-      this.#wanted(),
-    );
+    this.#keeper = new Keeper({ container: ctx.container, storage: ctx.storage }, () => {
+      const plan = this.#plan;
+      return (
+        plan && {
+          version: plan.version,
+          stopMs: Number(plan.settings.GROVEINDEX_STOP_TIMEOUT) || 20_000,
+          options: (restarts) => ({
+            image: plan.image,
+            instance: plan.size as ContainerStartupOptions["instance"],
+            env: {
+              ...plannedValues(plan, env),
+              GROVEINDEX_RESTARTS: String(restarts),
+              GROVEINDEX_WANTED_REGION: env.SERVER_LOCATION ?? "",
+            },
+            // To R2 and hosted embedders.
+            enableInternet: true,
+          }),
+        }
+      );
+    });
     if (ctx.container.running) ctx.blockConcurrencyWhile(() => this.#keeper.hold());
+  }
+
+  /** What this slot runs. Without a plan it runs nothing. */
+  get #plan(): Plan | undefined {
+    return this.ctx.storage.kv.get<Plan>("plan");
   }
 
   override alarm(): Promise<void> {
     return this.#keeper.alarm();
   }
 
-  /** Has the server started if it does not run, without a request for it. */
-  wake(): Promise<void> {
-    return this.#keeper.wake();
+  async run(): Promise<string> {
+    const plan = await deployed(this.env, this.#container.images.server!);
+    if (this.#plan?.version === plan.version) await this.#keeper.wake();
+    else {
+      this.ctx.storage.kv.delete("serves");
+      this.ctx.storage.kv.put("plan", plan);
+      await this.ctx.storage.setAlarm(Date.now());
+    }
+    return plan.version;
+  }
+
+  async keep(failed?: Failed): Promise<Deployed> {
+    const { kv } = this.ctx.storage;
+    if (kv.get("failed") !== failed?.at) kv.put("failed", failed?.at);
+    if (this.#plan) await this.#keeper.wake();
+    else await this.run();
+    const { version } = await deployed(this.env, this.#container.images.server!);
+    return { version, deploy: this.env.DEPLOY.id };
+  }
+
+  async ready(version: string): Promise<boolean> {
+    if (!this.#container.running || this.#keeper.last?.version !== version) return false;
+    return this.#ok("/readyz");
+  }
+
+  async retire(): Promise<boolean> {
+    for (const kept of ["plan", "serves", "failed"]) this.ctx.storage.kv.delete(kept);
+    return this.#keeper.retire();
   }
 
   override async fetch(request: Request): Promise<Response> {
+    const { kv } = this.ctx.storage;
+    // Having a plan is not enough: during an update, the slot that is getting ready has one too. And
+    // the router's answer can be from before this slot was stopped, so it is asked again.
+    while (!this.#plan || !kv.get("serves")) {
+      const serving = await router(this.env).serving();
+      if (!this.env.SERVER.idFromName(serving).equals(this.ctx.id)) {
+        const answer = await slot(this.env, serving).fetch(request);
+        const told = new Response(answer.body, answer);
+        told.headers.set(SERVING, serving);
+        return told;
+      }
+      if (this.#plan) kv.put("serves", true);
+    }
     if (!this.#container.running || this.#up !== this.#keeper.last?.at)
       await (this.#waiting ??= this.#wait().finally(() => {
         this.#waiting = undefined;
       }));
     try {
-      return await this.#container
+      const answer = await this.#container
         .getTcpPort(PORT)
         .fetch(request.url.replace("https:", "http:"), request);
+      return await this.#withFailure(request, answer);
     } catch (error) {
       this.#up = undefined;
       throw error;
     }
   }
 
+  /** The server that goes on after a failed update cannot know of it, so its status is told here. */
+  async #withFailure(request: Request, answer: Response): Promise<Response> {
+    const failedUpdate = this.ctx.storage.kv.get<string>("failed");
+    if (!failedUpdate || !answer.ok || !new URL(request.url).pathname.endsWith("/status"))
+      return answer;
+    const status = (await answer.json()) as { server?: object };
+    const headers = new Headers(answer.headers);
+    for (const name of ["content-length", "content-encoding"]) headers.delete(name);
+    return Response.json({ ...status, server: { ...status.server, failedUpdate } }, { headers });
+  }
+
+  async #ok(path: string): Promise<boolean> {
+    const answer = await this.#container
+      .getTcpPort(PORT)
+      .fetch(`http://server${path}`, { signal: AbortSignal.timeout(5_000) })
+      .catch(() => undefined);
+    await answer?.body?.cancel();
+    return answer?.ok ?? false;
+  }
+
   async #wait(): Promise<void> {
     for (const until = Date.now() + WAIT_MS; Date.now() < until; ) {
+      if (!this.#plan) throw new Error("The other server took over.");
       await this.#keeper.wake();
       if (this.#container.running) {
         const start = this.#keeper.last?.at;
-        const answer = await this.#container
-          .getTcpPort(PORT)
-          .fetch("http://server/healthz")
-          .catch(() => undefined);
-        await answer?.body?.cancel();
-        if (answer?.ok) {
+        if (await this.#ok("/healthz")) {
           this.#up = start;
           return;
         }
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    throw new Error("It did not start in time.");
-  }
-
-  async #wanted(): Promise<Wanted<ContainerStartupOptions>> {
-    const { env } = this;
-    const image = this.#container.images.server;
-    const instance = env.SERVER_SIZE;
-    const settings = Object.entries(env)
-      .filter(
-        (entry): entry is [string, string] =>
-          SETTING.test(entry[0]) && typeof entry[1] === "string" && entry[1] !== "",
-      )
-      .sort(([a], [b]) => (a < b ? -1 : 1));
-    const all = new TextEncoder().encode(JSON.stringify([image, instance, settings]));
-    const digest = await crypto.subtle.digest("SHA-256", all);
-    return {
-      version: Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""),
-      stopMs: Number(env.GROVEINDEX_STOP_TIMEOUT) || 20_000,
-      options: (restarts) => ({
-        image,
-        instance,
-        env: {
-          ...Object.fromEntries(settings),
-          GROVEINDEX_RESTARTS: String(restarts),
-          GROVEINDEX_WANTED_REGION: env.SERVER_LOCATION ?? "",
-        },
-        // To R2 and hosted embedders.
-        enableInternet: true,
-      }),
-    };
+    throw new Error(STARTING);
   }
 }
 
-const server = ({ SERVER, SERVER_LOCATION }: Env) =>
-  SERVER.getByName("server", { locationHint: SERVER_LOCATION || undefined });
+/** The slot that served when it was last asked. The other one passes a request on, and names the right one. */
+let serving: Slot = "a";
+
+async function ask(request: Request, env: Env): Promise<Response> {
+  const answer = await slot(env, serving).fetch(request);
+  const now = answer.headers.get(SERVING);
+  if (!now) return answer;
+  serving = now as Slot;
+  const plain = new Response(answer.body, answer);
+  plain.headers.delete(SERVING);
+  return plain;
+}
 
 export default {
-  scheduled: (_event, env) => server(env).wake(),
+  scheduled: (_event, env) => router(env).look(),
   async fetch(request, env) {
     const authorization = request.headers.get("authorization");
     const holder = await known(authorization, env.GROVEINDEX_CONFIG_JSON ?? "");
@@ -130,6 +218,6 @@ export default {
         },
         { status: 401 },
       );
-    return answered(() => server(env).fetch(request));
+    return answered(() => repeated(request, (request) => ask(request, env)));
   },
 } satisfies ExportedHandler<Env>;

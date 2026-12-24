@@ -2594,6 +2594,10 @@
               "wantedRegion": {
                 "description": "The region it was asked to run in, only when it runs in another.",
                 "type": "string"
+              },
+              "failedUpdate": {
+                "description": "When an update failed: its server was not ready in time, and this older one goes on.",
+                "type": "string"
               }
             }
           },

@@ -1,7 +1,18 @@
 /** The template's Worker as it is, with a server the bench can also kill and ask about. */
-import worker, { GroveIndexServer as Template } from "./index.ts";
+import worker, { GroveIndexServer as Template, Router as TemplateRouter } from "./index.ts";
 
 export default worker;
+
+export class Router extends TemplateRouter {
+  route() {
+    return this.ctx.storage.kv.get("route");
+  }
+
+  /** Ends this object's memory, as Cloudflare may at any moment. */
+  lose() {
+    this.ctx.abort("Lost by the bench.");
+  }
+}
 
 export class GroveIndexServer extends Template {
   /** When this object's memory began: a deploy begins it anew. */
