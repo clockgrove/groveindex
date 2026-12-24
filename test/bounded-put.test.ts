@@ -112,7 +112,8 @@ it("sync checks freshness and ownership before reading the next source batch", a
     documents: documents.map((d) => (d.id === "0" ? { ...d, version: "2" } : d)),
   });
   assert.deepEqual(result.needed, ["0"]);
-  assert.equal(count, 513);
+  // A sync that finds something to write takes its number and reads from the start again.
+  assert.equal(count, 2 * 513);
 });
 
 it("remote put splits an oversized encoded intent without separating documents from sources", async (t) => {

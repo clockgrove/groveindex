@@ -2488,8 +2488,7 @@ export class LanceStore implements Store {
             steps.push({ table, kind: "upkeep", payload: null });
         }
       });
-    await this.commit();
-    if (this.layout.documents) return this.upkeepSoon();
+    if (this.layout.documents) return this.tendNow();
     await this.guard("modify");
     const rows = await this.table(this.layout.rowsName, "read");
     if (rows && (await rows.countRows()) > 0) {
@@ -2536,8 +2535,15 @@ export class LanceStore implements Store {
     })();
   }
 
+  /** After a write to a folder: what it gathered is committed, and the upkeep starts if due. */
+  async tendWhenDue(): Promise<void> {
+    if (!this.layout.documents) return this.optimize();
+    await this.commit();
+    this.upkeepSoon();
+  }
+
   /** Runs a folder's upkeep now, due or not, unless another program is at it. */
-  async tendNow(): Promise<void> {
+  private async tendNow(): Promise<void> {
     await this.commit();
     await this.idle();
     do await this.tend(true);

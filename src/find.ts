@@ -34,7 +34,7 @@ import type { IndexStatus } from "./contract.ts";
 import { gated, heardOtherwise, type Transcriber } from "./transcriber.ts";
 import { mkdir } from "node:fs/promises";
 import { lock as lockFolder, tryLock } from "./ledger-lock.ts";
-import { numbered, readForWrite, writeBatch } from "./store.ts";
+import { numbered, readForWrite, tended, writeBatch } from "./store.ts";
 import { embedding, staged } from "./telemetry.ts";
 import type {
   BuiltFrom,
@@ -913,7 +913,7 @@ export class SearchIndex {
       });
       // One optimize per batch, under the lock.
       checkDeadline();
-      if (stats.written + stats.removed > 0) await this.store.optimize();
+      if (stats.written + stats.removed > 0) await tended(this.store);
       return stats;
     } finally {
       await lock.release();

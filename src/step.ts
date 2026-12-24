@@ -820,7 +820,7 @@ export class FolderSaves {
       await held.release();
       if (!own) for (const job of jobs) this.o.onStep?.(job, op);
       // Beside the saves, and only when some is due.
-      await store.optimize().catch(() => {});
+      await store.tendWhenDue().catch(() => {});
     }
   }
 

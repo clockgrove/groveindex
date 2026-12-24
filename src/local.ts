@@ -144,6 +144,7 @@ import {
 import { filterTerm } from "./wire.ts";
 import {
   numbered,
+  tended,
   readForWrite,
   writeBatch,
   type EraseOptions,
@@ -624,7 +625,7 @@ export class LocalIndex implements Index {
       await this.supersede(
         changes.stale.filter((d) => contents.get(d.id) !== undefined).map((d) => d.id),
       );
-      if (stats.written + stats.removed > 0) await this.store.optimize();
+      if (stats.written + stats.removed > 0) await tended(this.store);
       // The vectors a paid rebuild needs again are kept until every document is back.
       await this.tidyAfterWrite({
         removed: stats.removed > 0,
@@ -1702,7 +1703,7 @@ export class LocalIndex implements Index {
   /** Called with the writer held. */
   private async upkeep(changed: boolean, o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
     if (this.tendsLater(changed)) return;
-    if (changed) await this.store.optimize();
+    if (changed) await tended(this.store);
     await this.tidyAfterWrite(o);
   }
 
@@ -2069,7 +2070,7 @@ export class LocalIndex implements Index {
       assertSameEmbedder: () => this.engine.assertSameEmbedder(),
       startOver: (origin) => startOver(store, this.spaces, this.collection, origin),
       upkeep: async (done) => {
-        if (!this.tendsLater(true) && done) await store.optimize();
+        if (!this.tendsLater(true) && done) await tended(store);
       },
       originOf: (request) => this.originOf(request),
       checkSync: (request) => {

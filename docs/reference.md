@@ -3427,6 +3427,8 @@ interface Store {
   ): Promise<void>;
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
+  /** Where the upkeep runs beside the writes: starts it when some is due, and waits for nothing. */
+  tendWhenDue?(): Promise<void>;
   /**
    * Rewrites the files that still hold what was deleted, and deletes the replaced ones once no read
    * can be using them: after a delay, or at once with `now`. `removed` says the write just made

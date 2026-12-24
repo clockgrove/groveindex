@@ -38,7 +38,7 @@ import {
   viewSha256,
   type UnreadDocument,
 } from "./source.ts";
-import { readForWrite, writeBatch } from "./store.ts";
+import { readForWrite, tended, writeBatch } from "./store.ts";
 import { embedding, operation } from "./telemetry.ts";
 import type {
   CachedVector,
@@ -666,7 +666,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   }
 
   // Callers optimize after document writes or removals. Version-only batches also replace sources.
-  if (stale.length && stats.written + stats.removed === 0) await store.optimize();
+  if (stale.length && stats.written + stats.removed === 0) await tended(store);
 
   // A folder writes what the refresh records of itself in one commit.
   const together = (work: () => Promise<void>) =>

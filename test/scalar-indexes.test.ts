@@ -41,7 +41,7 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
         await store.putSources([source]);
       });
       await store.cacheVectors("e", [{ sha256, view: "", vec: Float32Array.of(n) }]);
-      if (n === 2) await store.tendNow();
+      if (n === 2) await store.optimize();
       for (const [name, columns] of tables) {
         const table = await db.openTable(name);
         const indexes = await table.listIndices();
@@ -94,7 +94,7 @@ test("version-only sync keeps all source B-trees current", async (t) => {
   assert.equal((await index.sync({ documents: [{ ...doc, version: "2" }] })).written, 0);
   assert.equal((await store.sourcesByPaths("default", ["a"]))[0]?.version, "2");
   // What the sync wrote is found before the upkeep, and the upkeep covers it.
-  await store.tendNow();
+  await store.optimize();
   const table = await db.openTable(documentsTableName([embedder]));
   try {
     const indexes = await table.listIndices();
