@@ -25,8 +25,16 @@ export interface Deployed {
 
 /** What this uses of a slot. */
 export interface Server {
-  /** Runs what is deployed now in place of what it ran, and says which version that is. */
-  run(): Promise<string>;
+  /**
+   * Runs what is deployed now in place of what it ran, and says which version that is. `beside`
+   * is where the server that serves keeps its index: one that keeps its own in the same place
+   * follows that index until it is told to write. One with another place is a server of its own.
+   */
+  run(beside?: string): Promise<string>;
+  /** Where its server keeps its index, or nothing when it runs none. */
+  place(): Promise<string | undefined>;
+  /** Has its server write the index from now on, and says whether it does. */
+  write(): Promise<boolean>;
   /** Whether the server of this version answers searches with its models and indexes loaded. */
   ready(version: string): Promise<boolean>;
   /**
@@ -148,7 +156,9 @@ export class Switch {
   async #begun(slot: Slot, version: string): Promise<boolean> {
     try {
       const next = this.#server(slot);
-      return (await next.run()) === version && (await next.ready(version));
+      // Beside the one that serves: on the same index it follows until it takes it over.
+      const beside = (await this.#server(other(slot)).place()) ?? "";
+      return (await next.run(beside)) === version && (await next.ready(version));
     } catch (error) {
       console.error(`The new server could not be reached: ${error}`);
       return false;
@@ -156,11 +166,12 @@ export class Switch {
   }
 
   /**
-   * Has the serving slot be the one that writes, and says whether it can. The other one gives up the
-   * right to write when it stops.
+   * Has the serving slot be the one that writes, and says whether it is. The other one stops first,
+   * and all it has answered is in the bucket by then. The serving one then takes the index over
+   * from the record it holds, so it never holds less.
    */
-  #takeOverWriting(old: Slot): Promise<boolean> {
-    return this.#server(old).retire();
+  async #takeOverWriting(old: Slot): Promise<boolean> {
+    return (await this.#server(old).retire()) && (await this.#server(other(old)).write());
   }
 
   #decide(route: Route): Route {

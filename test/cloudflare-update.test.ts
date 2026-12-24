@@ -191,7 +191,12 @@ interface On {
   env: Record<string, string>;
   since: number;
   version: string;
+  /** Whether it was told to take the index over. */
+  told?: boolean;
 }
+
+/** Whether a server writes the index: it was started to, or was told to while it followed. */
+const writes = (on: On) => !on.env.GROVEINDEX_FOLLOW || on.told === true;
 
 /** A Container whose server answers after 3 s, and is ready after 20 s. */
 function fake(cf: { image: string; bad: Set<string>; dead: string }) {
@@ -216,7 +221,10 @@ function fake(cf: { image: string; bad: Set<string>; dead: string }) {
     inspect: async () =>
       container.on && { image: container.on.image, labels: { version: container.on.version } },
     setInactivityTimeout: async () => {},
-    signal: () => container.stop(),
+    signal(signal: number) {
+      if (signal !== 12) return container.stop();
+      if (container.on) container.on.told = true;
+    },
     destroy: async () => container.stop(),
     stop() {
       container.on = undefined;
@@ -228,6 +236,7 @@ function fake(cf: { image: string; bad: Set<string>; dead: string }) {
         const age = on ? Date.now() - on.since : 0;
         if (!on || age < 3 * SECOND || on.image === cf.dead)
           throw new Error("The container is not listening");
+        if (url.endsWith("/writez")) return new Response(null, { status: writes(on) ? 200 : 503 });
         if (url.endsWith("/readyz"))
           return new Response(null, {
             status: age < 20 * SECOND || cf.bad.has(on.image) ? 503 : 200,
@@ -249,6 +258,46 @@ test("a deploy starts the server without a request, and costs one Container", as
   assert.equal(cf.object("router").alarm, null);
 });
 
+test("an update to another place for the index starts a server of its own, which follows nothing", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  const at = (copy: string) => ({
+    GROVEINDEX_COPY: copy,
+    OPEN_SETTINGS: JSON.stringify({
+      GROVEINDEX_A: "1",
+      GROVEINDEX_SECRET: "",
+      GROVEINDEX_COPY: copy,
+    }),
+  });
+  cf.deploy({ env: at("s3://bucket/first") });
+  await cf.pass(3 * MINUTE);
+  assert.deepEqual(
+    cf.running().map(({ env }) => env.GROVEINDEX_COPY),
+    ["s3://bucket/first"],
+  );
+
+  // Another place: the new server never follows, and the old one writes its own until it stops.
+  cf.deploy({ env: at("s3://bucket/second") });
+  await cf.pass(3 * MINUTE, async () => {
+    assert.equal((await cf.ask()).status, 200);
+    for (const on of cf.running()) assert.equal(on.env.GROVEINDEX_FOLLOW, undefined);
+  });
+  assert.deepEqual(
+    cf.running().map(({ env }) => env.GROVEINDEX_COPY),
+    ["s3://bucket/second"],
+  );
+
+  // The same place and another image: the new server follows until it takes the index over.
+  cf.deploy({ image: "two" });
+  let followed = false;
+  await cf.pass(3 * MINUTE, async () => {
+    followed ||= cf.running().some((on) => on.env.GROVEINDEX_FOLLOW === "true");
+    assert.ok(cf.running().filter(writes).length <= 1, "one server writes the index");
+  });
+  assert.ok(followed);
+  assert.deepEqual(cf.running().map(writes), [true]);
+});
+
 test("an update moves the requests once the new server is ready, wherever the router is lost", async (t) => {
   let steps = Number.POSITIVE_INFINITY;
   for (let lostAt = -1; lostAt < steps; lostAt++) {
@@ -265,9 +314,13 @@ test("an update moves the requests once the new server is ready, wherever the ro
         if (images.at(-1) !== image) images.push(image);
         const { serving } = cf.object("router").kept.get("route") as { serving: string };
         assert.ok(cf.object(serving).container.on, "the slot that serves has a server");
+        assert.ok(cf.running().filter(writes).length <= 1, "one server writes the index");
       });
       if (lostAt < 0) steps = cf.acts;
       assert.deepEqual(images, ["one", "two"]);
+      assert.deepEqual(cf.running().map(writes), [true], "the new server took the index over");
+      // Started again, it writes from the start.
+      assert.equal(cf.object("b").kept.has("follows"), false);
       assert.deepEqual(
         cf.running().map(({ image }) => image),
         ["two"],

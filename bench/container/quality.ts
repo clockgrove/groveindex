@@ -26,7 +26,7 @@ export async function vectorsOf(
   const db = await connect(uri, { ...(storageOptions && { storageOptions }) });
   const all: Vectors[] = [];
   try {
-    const name = (await db.tableNames()).find((table) => table.startsWith("rows_"));
+    const name = (await db.tableNames()).find((table) => /^(rows|documents)_/.test(table));
     if (!name) throw new Error("The index has no rows.");
     const table = await db.openTable(name);
     const column = (await table.schema()).fields.find((f) => f.name.startsWith("vec_"))!.name;

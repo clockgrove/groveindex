@@ -107,9 +107,15 @@ export type StoreSpec =
       dir: string;
       /**
        * Where the folder keeps a copy of itself: an `s3://bucket/prefix` address. The program
-       * publishes what is saved there after each answer; a removal waits for it.
+       * publishes what is saved there after each answer; a removal waits for it. With
+       * `savedInCopy`, for a disk that does not outlive its server, every save waits for it, a
+       * search shows only what the copy holds, and the program starts by taking the copy over
+       * and making the folder what the copy holds.
        */
-      copy?: ObjectStoreSettings & { env?: Record<string, string | undefined> };
+      copy?: ObjectStoreSettings & {
+        env?: Record<string, string | undefined>;
+        savedInCopy?: boolean;
+      };
     }
   | (ObjectStoreSettings & { env?: Record<string, string | undefined> });
 
@@ -160,6 +166,8 @@ export function storeLocation(spec: Exclude<StoreSpec, { memory: true }>): {
 export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store> {
   if ("memory" in spec) return new MemoryStore();
   const { dir, ...place } = storeLocation(spec);
+  const copied = "dir" in spec && !o.readOnly ? spec.copy : undefined;
+  if (copied?.savedInCopy) await (await import("./folder-copy.ts")).takeOver(dir, copied);
   const store = await LanceStore.open(dir, {
     embedders: [o.embedder, ...(o.spaces ?? [])],
     fields: o.fields,
@@ -168,10 +176,9 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
     ...(o.lockTimeoutMs !== undefined && { lockTimeoutMs: o.lockTimeoutMs }),
     ...place,
   });
-  if ("dir" in spec && spec.copy && !o.readOnly) {
+  if (copied) {
     try {
-      const { FolderCopy } = await import("./folder-copy.ts");
-      store.copy = await FolderCopy.open(dir, await store.ledger(true), spec.copy);
+      await store.publishTo(copied);
     } catch (error) {
       store.close();
       throw error;

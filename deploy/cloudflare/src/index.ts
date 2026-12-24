@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { answered, repeated, STARTING } from "./answer.ts";
 import { known } from "./gate.ts";
 import { Keeper } from "./keeper.ts";
-import { deployed, type Plan, plannedValues } from "./plan.ts";
+import { deployed, type Plan, placeOf, plannedValues } from "./plan.ts";
 import { type Deployed, type Failed, type Server, type Slot, Switch } from "./switch.ts";
 
 type Env = Record<string, unknown> & {
@@ -14,6 +14,8 @@ type Env = Record<string, unknown> & {
 };
 
 const PORT = 7700;
+/** Tells a server that follows the index to take it over. */
+const SIGUSR2 = 12;
 /** How long a request waits for a server that is starting. */
 const WAIT_MS = 30_000;
 /** Names the slot that serves, on an answer that came through the other one. */
@@ -69,6 +71,7 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
             instance: plan.size as ContainerStartupOptions["instance"],
             env: {
               ...plannedValues(plan, env),
+              ...(ctx.storage.kv.get("follows") ? { GROVEINDEX_FOLLOW: "true" } : {}),
               GROVEINDEX_RESTARTS: String(restarts),
               GROVEINDEX_WANTED_REGION: env.SERVER_LOCATION ?? "",
             },
@@ -90,11 +93,18 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
     return this.#keeper.alarm();
   }
 
-  async run(): Promise<string> {
+  async place(): Promise<string | undefined> {
+    return this.#plan && placeOf(this.#plan);
+  }
+
+  async run(beside?: string): Promise<string> {
     const plan = await deployed(this.env, this.#container.images.server!);
     if (this.#plan?.version === plan.version) await this.#keeper.wake();
     else {
       this.ctx.storage.kv.delete("serves");
+      // Beside a server that serves the same index, the new one follows it until `write`.
+      if (beside === placeOf(plan)) this.ctx.storage.kv.put("follows", true);
+      else this.ctx.storage.kv.delete("follows");
       this.ctx.storage.kv.put("plan", plan);
       await this.ctx.storage.setAlarm(Date.now());
     }
@@ -115,8 +125,21 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
     return this.#ok("/readyz");
   }
 
+  async write(): Promise<boolean> {
+    const { kv } = this.ctx.storage;
+    if (!kv.get("follows")) return true;
+    // A server that is still starting is told at the next look.
+    if (!this.#container.running || !(await this.#ok("/healthz"))) return false;
+    if (await this.#ok("/writez")) {
+      kv.delete("follows");
+      return true;
+    }
+    this.#container.signal(SIGUSR2);
+    return false;
+  }
+
   async retire(): Promise<boolean> {
-    for (const kept of ["plan", "serves", "failed"]) this.ctx.storage.kv.delete(kept);
+    for (const kept of ["plan", "serves", "failed", "follows"]) this.ctx.storage.kv.delete(kept);
     return this.#keeper.retire();
   }
 
