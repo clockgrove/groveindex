@@ -17,22 +17,23 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 5
       matrix:
-        model:
-          - name: L6
-            args: --reranker ms-marco-MiniLM-L-6-v2
-          - name: tiny
-            args: --reranker ms-marco-TinyBERT-L-2-v2 --reranker ms-marco-MiniLM-L-2-v2
-        variant:
-          - { name: whole-plain, args: --whole --plain }
-          - { name: whole, args: --whole }
-          - { name: bare, args: "" }
         library: [wikipedia, documents]
         text: [all-MiniLM-L6-v2, bge-base-en-v1.5]
+        model:
+          - { name: L4-L12, args: --reranker ms-marco-MiniLM-L-4-v2 --reranker ms-marco-MiniLM-L-12-v2 }
+          - { name: jina, args: --reranker jina-reranker-v1-tiny-en }
+          - { name: xsmall, args: --reranker mxbai-rerank-xsmall-v1 }
+          - { name: mxbai-base, args: --reranker mxbai-rerank-base-v1 }
+          - { name: gte, args: --reranker gte-reranker-modernbert-base }
+          - { name: bge-m3, args: --reranker bge-reranker-v2-m3 }
+        variant:
+          - { name: whole-plain, args: --whole --plain }
         exclude:
-          - { model: { name: tiny }, variant: { name: bare } }
-          - { model: { name: tiny }, variant: { name: whole } }
+          - { text: bge-base-en-v1.5, model: { name: jina } }
+          - { text: bge-base-en-v1.5, model: { name: mxbai-base } }
+          - { text: bge-base-en-v1.5, model: { name: gte } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,10 +53,42 @@ jobs:
       - run: >-
           node bench/documents/rerankers.ts --text ${{ matrix.text }} --index /tmp/run/index --scores /tmp/out --details /tmp/out/details.json
           ${{ matrix.library == 'wikipedia' && '--wikipedia /tmp/run/wiki' || '' }} ${{ matrix.model.args }} ${{ matrix.variant.args }}
-          --order model,blend,passage --read 3x3,5x3,10x1,10x2,10x3,10x4,20x3 | tee /tmp/out/table.jsonl
+          --read 10x1,10x2,10x3 | tee /tmp/out/table.jsonl
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scores-${{ matrix.model.name }}-${{ matrix.variant.name }}-${{ matrix.library }}-${{ matrix.text }}
           path: /tmp/out
           retention-days: 5
+  time:
+    name: times on ${{ matrix.processors }} ${{ matrix.variant.name }} ${{ matrix.text }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        processors: [1, 2, 4]
+        text: [all-MiniLM-L6-v2, bge-base-en-v1.5]
+        variant:
+          - { name: whole-plain, args: --whole --plain }
+          - { name: bare, args: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - run: corepack pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: index-wikipedia-${{ matrix.text }}
+          path: /tmp
+          run-id: 51466274557
+          github-token: ${{ github.token }}
+      - run: tar -C /tmp -xzf /tmp/run.tgz && lscpu | grep -E 'Model name|^CPU'
+      - run: >-
+          taskset -c 0-$((${{ matrix.processors }} - 1)) node bench/documents/rerankers.ts --time --questions 100 --text ${{ matrix.text }} ${{ matrix.variant.args }}
+          --index /tmp/run/index --wikipedia /tmp/run/wiki --reranker ms-marco-MiniLM-L-6-v2 --reranker ms-marco-MiniLM-L-4-v2 --reranker ms-marco-MiniLM-L-2-v2
+          --read 10x1,3x3,5x3,10x2,10x3,10x4
