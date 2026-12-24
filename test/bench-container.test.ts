@@ -99,6 +99,14 @@ it("removes the server's container and both Workers, and says what it could not"
   const calls: string[] = [];
   const wrangler = (args: string[]) => {
     calls.push(args.slice(0, 3).join(" "));
+    if (args[1] === "images") {
+      if (args[3]?.endsWith("wrangler-b"))
+        throw new Error("Failed to retrieve info for wrangler-b: 404");
+      return args[2] === "list"
+        ? `[{ "name": "groveindex-bench-server-groveindexserver-server", "tags": ["wrangler-b", "wrangler-a"] },
+            { "name": "another-groveindex-bench-server-groveindexserver-server", "tags": ["wrangler-a"] }]`
+        : "";
+    }
     return args[1] === "list"
       ? `a notice\n${JSON.stringify([
           { id: "1", name: "groveindex-bench-server-groveindexserver" },
@@ -117,6 +125,9 @@ it("removes the server's container and both Workers, and says what it could not"
     "containers list --per-page",
     "containers delete 1",
     ...Array(6).fill("containers list --per-page"),
+    "containers images list",
+    "containers images delete",
+    "containers images delete",
   ]);
   assert.equal(failures.length, 2);
   assert.match(failures[0]!, /Worker groveindex-bench-server was not removed: .*403/);
@@ -157,14 +168,14 @@ it("times searches of a server through the caller's Worker", async (t) => {
       fetch: (input, init) =>
         fetch(String(input).replace("https://groveindex.internal", url), init),
     },
-    SERVER: {
+    GROVEINDEX_SERVER: {
       getByName: () => ({
         state: async () => ({ running: false }),
         machine: async () => "",
         kill: async () => {},
       }),
     },
-    ROUTER: {
+    GROVEINDEX_ROUTER: {
       getByName: () => ({
         serving: async () => "a",
         route: async () => ({}),

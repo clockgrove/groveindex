@@ -491,6 +491,38 @@ test("a reset is in the copy with the save after it, also on a follower that too
   assert.deepEqual(await found(last.index), ["g"]);
 });
 
+test("an index opens its tables again while searches read them", { timeout }, async (t) => {
+  const dir = await tempDir("saved-in-copy");
+  t.after(() => cleanup(dir));
+  const index = (await openIndex({
+    backend: "local",
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: {},
+  })) as LocalIndex;
+  t.after(() => index.close());
+  await index.put(note("a"));
+  let reading = true;
+  const searches = [1, 2, 3, 4].map(async () => {
+    while (reading) {
+      const { hits } = await index.find({ words: "lantern", limit: 50 });
+      assert.deepEqual(
+        hits.map(({ id }) => id),
+        ["a"],
+      );
+    }
+  });
+  try {
+    for (let n = 0; n < 50; n++) {
+      index.reopen();
+      await sleep(2);
+    }
+  } finally {
+    reading = false;
+  }
+  await Promise.all(searches);
+});
+
 test("a bucket that holds an index of an older version is refused", { timeout }, async (t) => {
   const { s3, serve } = await place(t);
   const lease = `${s3.endpoint}/${s3.bucket}/copy/_groveindex/lease.json`;

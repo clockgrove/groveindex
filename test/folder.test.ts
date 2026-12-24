@@ -81,7 +81,7 @@ describe("a plain folder as a source", () => {
     );
   });
 
-  it("reports a file that is gone or leads elsewhere when it is read as changed", async () => {
+  it("reports a file that is gone, or no longer that file, as changed", async () => {
     const files = { "sub/note.md": "a red lantern", "boat.png": "a green boat" };
     const other = await folder({ "note.md": "another note", "boat.png": "another boat" });
     const move = (from: string) => rename(from, `${from}.kept`);
