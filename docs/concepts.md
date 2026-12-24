@@ -245,16 +245,6 @@ A `put`, `patch`, `remove` or `sync` is answered once its change is kept. A job 
 
 A write that got no answer may be kept or not. Send it again: the same content is written once. In a folder, every program that has the index open finds a saved document at its next search, without opening the index again. [Commits to a folder](bench.md#commits-to-a-folder) says what forcing data to the disk costs.
 
-### What saved means
-
-A `put`, `patch`, `remove` or `sync` is answered once its change is kept. A job is answered once its record and the documents sent with it are, and is `committed` once their rows are.
-
-- **In a folder**, kept means forced to the disk, so a power cut right after the answer loses nothing. This was checked on Linux, by tracing the sync calls. It relies on the disk: one that reports data as written before it is can still lose it. The folder is the only copy, so [back it up](operations.md#back-up-and-restore).
-- **In a bucket**, kept means that the object storage has confirmed the objects.
-- **In memory**, nothing outlives the process.
-
-A write that got no answer may be kept or not. Send it again: the same content is written once. In a folder, every program that has the index open finds a saved document at its next search, without opening the index again. [Commits to a folder](bench.md#commits-to-a-folder) says what forcing data to the disk costs.
-
 ### The ingest ledger
 
 In a folder, the ledger is the file `ledger.db`. It holds one row for each save, removal and document of an [ingest job](library.md#ingest-jobs), with its state and its number in the order of writes. Every write is recorded there, and forced to the disk, before the index changes. The documents that were sent wait in files under `queue/` until they are committed. One step takes up to 64 waiting documents in that order, converts and embeds them, and commits them to the index together. Each document's rows carry the number of their write, so a step that runs twice changes nothing the second time, and an older write never replaces a newer one. A program that is killed leaves its rows waiting, and the next program that saves or runs jobs commits them. A job's rows are dropped 30 days after it was sent, once it has ended.
