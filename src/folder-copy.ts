@@ -17,6 +17,7 @@ import {
   BucketCopy,
   follow,
   holdsOlderIndex,
+  OWN,
   readCurrent,
   Replaced,
   versionsOf,
@@ -184,8 +185,10 @@ export class FolderCopy {
     }
     if (!landed()) {
       try {
+        // A folder that began its first publish and was killed finds its own files there.
+        const began = ledger.copied();
         for await (const { key } of listS3Objects(own.bucket, "")) {
-          if (key.startsWith("probe/")) continue;
+          if (began ? OWN.test(key) : key.startsWith("probe/")) continue;
           throw new GroveIndexError(
             "store_settings_invalid",
             `The place for the copy holds objects that are not this index's, such as ${key}.`,
