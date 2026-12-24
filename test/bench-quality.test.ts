@@ -11,7 +11,7 @@ import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { SURFACE_FIELDS } from "../src/surface.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 /** Texts that share words are near each other. */
 const words: Embedder = {
@@ -36,7 +36,7 @@ it("finds the nearest through a server, with tokens limited by a filter or to a 
   timeout: 120_000,
 }, async (t) => {
   const dir = await tempDir("bench-quality");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await build({ store: { dir }, spaces: [words], documents: 8_000 });
   const lines = await sentences();
   const fields = { ...SURFACE_FIELDS, ...BENCH_FIELDS };
@@ -92,7 +92,7 @@ it("finds the nearest texts and pictures of a server with a space for each", {
   timeout: 120_000,
 }, async (t) => {
   const dir = await tempDir("bench-quality");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const pictures = new ScriptedEmbedder();
   const spaces = [pictures, words];
   await build({ store: { dir }, spaces, documents: 1_000 });

@@ -6,7 +6,7 @@ import { documentsTableName, LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import type { Row } from "../src/store.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 const embedder = new ScriptedEmbedder();
 const record = { id: embedder.id, revision: embedder.revision, dimension: embedder.dimension };
@@ -20,8 +20,8 @@ test("a save in a folder is one commit on its documents table", async (t) => {
   const index = await LocalIndex.open({ dir, embedder, fields: {}, store });
   const db = await connect(dir);
   t.after(async () => {
-    db.close();
-    index.close();
+    await db.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.put({ id: "one", markdown: LONG });
@@ -68,10 +68,8 @@ test("a save in a folder is one commit on its documents table", async (t) => {
 test("a save that fails part way changes nothing, and what a store records is read back", async (t) => {
   const dir = await tempDir("all-or-nothing");
   const store = await LanceStore.open(dir, { embedders: [embedder], fields: {} });
-  t.after(async () => {
-    store.close();
-    await cleanup(dir);
-  });
+  t.after(() => store.close());
+  cleanupLast(t, dir);
   const part = (path: string, view: string): Row => ({
     key: `t:${path}#${view}`,
     tree: "t",
@@ -151,7 +149,7 @@ test("the first sync of a folder writes its embedders in the commit of its first
   };
   const index = await LocalIndex.open({ dir, embedder, fields: {}, store, source });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   let saving = false;
