@@ -10,6 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
+import { connectBucket, connectFolder, syncFolders } from "./durable.ts";
 import { cachePrefix } from "./embedder.ts";
 import { halfMade } from "./half-made.ts";
 import { s3Root } from "./lease.ts";
@@ -132,10 +133,6 @@ function sharedSession(lancedb: typeof Lance): Lance.Session {
   }
   return shared.session;
 }
-
-const sessionOption = (lancedb: typeof Lance): { session: Lance.Session } => ({
-  session: sharedSession(lancedb),
-});
 
 const sqlString = (s: string): string => `'${s.replaceAll("'", "''")}'`;
 const sqlList = (xs: string[]): string => xs.map(sqlString).join(", ");
@@ -625,13 +622,11 @@ export class LanceStore implements Store {
 
   private async connection(): Promise<Lance.Connection> {
     checkDeadline();
-    // Strong consistency: every read sees what another process committed.
-    this.db ??= await this.m.lancedb.connect(this.dir, {
-      // In a bucket every look costs a request, so `latest` decides when to.
-      ...(!this.remote && { readConsistencyInterval: 0 }),
-      ...sessionOption(this.m.lancedb),
-      ...(this.storageOptions && { storageOptions: this.storageOptions }),
-    });
+    const { lancedb } = this.m;
+    // In a bucket every look costs a request, so `latest` decides when to.
+    this.db ??= await (this.remote
+      ? connectBucket(lancedb, this.dir, this.storageOptions ?? {}, sharedSession(lancedb))
+      : connectFolder(lancedb, this.dir, sharedSession(lancedb)));
     checkDeadline();
     return this.db;
   }
@@ -677,7 +672,7 @@ export class LanceStore implements Store {
     await mkdir(this.dir, { recursive: true });
     const staging = await mkdtemp(join(this.dir, ".format-"));
     try {
-      const db = await this.m.lancedb.connect(staging, sessionOption(this.m.lancedb));
+      const db = await connectFolder(this.m.lancedb, staging, sharedSession(this.m.lancedb));
       let record: IndexFormat;
       try {
         record = await initializeFormat(db);
@@ -686,6 +681,8 @@ export class LanceStore implements Store {
       }
       const folder = `${FORMAT_TABLE}.lance`;
       await rename(join(staging, folder), join(this.dir, folder));
+      // The store's folder can be new, and those above it.
+      await syncFolders(this.dir);
       return record;
     } finally {
       await rm(staging, { recursive: true, force: true });

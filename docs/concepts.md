@@ -183,6 +183,16 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 
 Each tenant has one write queue across its collections. A filesystem writer waits up to `lockTimeoutMs` (60 seconds by default) for the lock, then fails with `store_locked`. An S3 writer takes a [lease in the tenant root](recipes.md#one-writer-per-tenant). If another writer holds it, wait `details.retryAfterMs` milliseconds before retrying `store_locked`.
 
+### What saved means
+
+A `put`, `patch`, `remove` or `sync` is answered once its change is kept. A job is answered once its record and the documents sent with it are, and is `committed` once their rows are.
+
+- **In a folder**, kept means forced to the disk, so a power cut right after the answer loses nothing. This was checked on Linux, by tracing the sync calls. It relies on the disk: one that reports data as written before it is can still lose it. The folder is the only copy, so [back it up](operations.md#back-up-and-restore).
+- **In a bucket**, kept means that the object storage has confirmed the objects.
+- **In memory**, nothing outlives the process.
+
+A write that got no answer may be kept or not. Send it again: the same content is written once. In a folder, every program that has the index open finds a saved document at its next search, without opening the index again. [Commits to a folder](bench.md#commits-to-a-folder) says what forcing data to the disk costs.
+
 ### LanceDB indexes
 
 The full-text index and a B-tree on each of these columns are built by the first write to a table in a filesystem store. In object storage, and for the ingest jobs, the B-trees wait until the table holds 1,000 rows.

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
+import { syncFolders } from "./durable.ts";
 import { sha256Hex } from "./source.ts";
 
 /** What the queue keeps beside its ledger: submitted documents and the vectors of finished spans. */
@@ -20,10 +21,12 @@ export function localIngestFiles(dir: string): IngestFiles {
     async save(name, bytes) {
       const path = at(name);
       const part = `${path}.${randomUUID()}`;
-      await mkdir(dirname(path), { recursive: true });
+      const made = await mkdir(dirname(path), { recursive: true });
       try {
-        await writeFile(part, bytes);
+        // A job is answered once its documents are here, so they survive a power cut.
+        await writeFile(part, bytes, { flush: true });
         await rename(part, path);
+        await syncFolders(dirname(path), dirname(made ?? path));
       } finally {
         await rm(part, { force: true });
       }

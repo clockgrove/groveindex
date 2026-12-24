@@ -337,6 +337,14 @@ From 10,000 vectors a space is searched through a [vector index](concepts.md#lan
 
 It was checked against comparing every vector on 2026-12-23, with 100,000 short texts, mostly image captions. 400 questions without a filter found the same 10 and the same 100. So did 150 questions, for their 10, with each of these filters: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one.
 
+### Commits to a folder
+
+A folder store forces every commit to the disk before it returns, as [what saved means](concepts.md#what-saved-means) describes. In four runs on 2026-12-23, each with 100 commits of one row of 768 numbers, the median was 21 to 57 ms. It was 8 to 13 ms when LanceDB left the writing to the system, as it does by default.
+
+A `put` of one short document into an index of 300 makes about 12 commits and updates the indexes, with some 240 sync calls in all. Its median rose from 0.56 to 1.9 seconds, and that of a `put` of 60 documents from 0.9 to 2.3 seconds, so send documents together. Searches took the same time.
+
+The machine was busy with other work, which slows every sync call. A disk that is slower to sync costs more, and a faster one less. To measure yours, set `TMPDIR` to a folder on it and run `node --test-name-pattern folder scripts/measure-commit.ts` from the repository root.
+
 ## Remote store round trip
 
 ```sh

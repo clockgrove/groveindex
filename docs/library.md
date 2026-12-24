@@ -272,7 +272,7 @@ A PNG, JPEG, WebP or GIF image and any `audio/…` recording are indexed as them
 
 ### Ingest jobs
 
-A job indexes documents in the background and survives a crash or a restart. A local index kept in a folder or an S3 bucket has them:
+A job indexes documents in the background and survives a crash, a restart or a [power cut](concepts.md#what-saved-means). A local index kept in a folder or an S3 bucket has them:
 
 ```ts
 const jobs = await index.jobs();
