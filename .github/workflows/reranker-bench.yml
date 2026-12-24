@@ -39,6 +39,7 @@ jobs:
           - reranker: openrouter/mongodb/rerank-3-lite
             retention: allow
           - reranker: openrouter/cohere/rerank-5-pro
+          - reranker: openrouter/cohere/rerank-5-fast
     env:
       RERANKER: ${{ matrix.reranker }}
       RETENTION: ${{ matrix.retention }}
