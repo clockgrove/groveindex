@@ -29,7 +29,7 @@ import { defaultDocumentLimit } from "./memory.ts";
 import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
 import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
-import { carried, operate, Operation, operation, recordTableRequests } from "./telemetry.ts";
+import { carried, operate, Operation, operation } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 
 export type Mcp = {
@@ -283,7 +283,6 @@ export class Tenant {
           async () => {
             for (const [collection, index] of tenant.indexes) {
               if (!(index instanceof LocalIndex) || !index.durable) continue;
-              recordTableRequests(await import("@lancedb/lancedb"));
               const jobs = await index.queue({
                 ...(tenant.blobs && { blobs: tenant.blobs }),
                 ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),

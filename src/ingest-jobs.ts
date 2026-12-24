@@ -19,8 +19,6 @@ export interface JobHost {
   writing<T>(work: () => Promise<T>): Promise<T>;
   assertSameEmbedder(): Promise<void>;
   startOver(origin: string): Promise<void>;
-  /** After each commit of a job, and once it is `done`: merges small files and extends the indexes. */
-  upkeep(done: boolean): Promise<void>;
   originOf(request: SyncRequest): string;
   checkSync(request: SyncRequest): void;
   /** Splits a listing into what the index already has, what it needs and what was sent. */

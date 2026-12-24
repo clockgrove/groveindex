@@ -2011,9 +2011,6 @@ export class LocalIndex implements Index {
       },
       assertSameEmbedder: () => this.engine.assertSameEmbedder(),
       startOver: (origin) => startOver(store, this.spaces, this.collection, origin),
-      upkeep: async (done) => {
-        if (done) await tended(store);
-      },
       originOf: (request) => this.originOf(request),
       checkSync: (request) => {
         this.documents(request);

@@ -18,15 +18,11 @@ interface Vectors {
 }
 
 /** The vector of every passage of a collection, as the index's table holds it. */
-export async function vectorsOf(
-  uri: string,
-  storageOptions?: Record<string, string>,
-  collection = "default",
-) {
-  const db = await connect(uri, { ...(storageOptions && { storageOptions }) });
+export async function vectorsOf(uri: string, collection = "default") {
+  const db = await connect(uri);
   const all: Vectors[] = [];
   try {
-    const name = (await db.tableNames()).find((table) => /^(rows|documents)_/.test(table));
+    const name = (await db.tableNames()).find((table) => table.startsWith("documents_"));
     if (!name) throw new Error("The index has no rows.");
     const table = await db.openTable(name);
     const column = (await table.schema()).fields.find((f) => f.name.startsWith("vec_"))!.name;

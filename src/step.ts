@@ -222,8 +222,6 @@ export class FolderSaves {
     await this.running?.catch(() => {});
   }
 
-  stir() {}
-
   async backlog() {
     const ledger = await this.host.store.ledger();
     const { states = {}, oldest } = ledger?.backlog() ?? {};
