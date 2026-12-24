@@ -1190,7 +1190,7 @@ async function refreshBatch(
     const writes = toWrite.filter((w) => paths.has(w.item.path));
     checkDeadline();
     await writeBatch(store, async (recovered) => {
-      // Loading content and embedding may have outlived the preflight lease.
+      // Loading content and embedding may have outlived what the preflight read.
       if (recovered) await checkOwners(store, tree, documents, origin);
       for (const space of embedders) {
         const ek = cacheKey(tree, space);

@@ -37,12 +37,10 @@ const index = await openIndex({
 | `unchanged`     |          | For an index without a `source`: given the recorded documents, whether what they came from is unchanged. `fresh` reports the answer.                                                                                                                               |
 | `readOnly`      |          | Never write. `find` reports whether the store is fresh for the source.                                                                                                                                                                                             |
 | `bodyLimit`     |          | The most bytes a pushed document's body may have. Default 256 MiB (`DEFAULT_BODY_LIMIT`).                                                                                                                                                                          |
-| `lockTimeoutMs` |          | How long a write waits for its turn in an index folder before `store_locked`. Default 60,000. S3 uses a lease instead.                                                                                                                                             |
+| `lockTimeoutMs` |          | How long a write waits for its turn in an index folder before `store_locked`. Default 60,000.                                                                                                                                                                      |
 | `onProgress`    |          | `(done, total) => void`, called as a refresh from `source` embeds documents.                                                                                                                                                                                       |
 
 With `backend: "local"` it returns a `LocalIndex`, which adds `close()`, [`jobs()`](#ingest-jobs) and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done.
-
-An S3 write that cannot acquire or renew the [tenant lease](recipes.md#one-writer-per-tenant) throws a retryable `store_locked`. Wait `error.details.retryAfterMs` milliseconds before retrying. A lease lasts 60 seconds from acquisition or renewal. Allow for expiry when reopening a directly closed index.
 
 #### Writing a store adapter
 
@@ -273,7 +271,7 @@ A PNG, JPEG, WebP or GIF image and any `audio/…` recording are indexed as them
 
 ### Ingest jobs
 
-A job indexes documents in the background and survives a crash, a restart or a [power cut](concepts.md#what-saved-means). A local index kept in a folder or an S3 bucket has them:
+A job indexes documents in the background and survives a crash, a restart or a [power cut](concepts.md#what-saved-means). A local index kept in a folder has them:
 
 ```ts
 const jobs = await index.jobs();
@@ -286,7 +284,7 @@ const { job } = await jobs.submit({
 const { outcome, committed, failed, errors } = await jobs.wait(job);
 ```
 
-`index.jobs({ blobs?, claimMs? })` opens the index's jobs once (`claimMs` is for a bucket) and continues any an earlier process left unfinished. `submit` returns as soon as every document is recorded.
+`index.jobs({ blobs? })` opens the index's jobs once and continues any an earlier process left unfinished. `submit` returns as soon as every document is recorded.
 
 | Method                                                 | What it does                                                                                                                                                     |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -305,12 +303,12 @@ const status = await waitForJob(client, job);
 ```
 
 - **Sources.** `{ id, url, mediaType }` is fetched when the document's turn comes, over public `https` only, up to 64 MiB in 30 seconds. `{ id, sha256, mediaType }` is read from the blob source in `blobs`. A document sent in the request may take up to 64 MiB as JSON. A server with less than 4 GB of memory [takes less](operations.md#memory).
-- **Queue.** In a folder, the [ledger](concepts.md#the-ingest-ledger) is the queue and the record, and submitted documents wait under `queue/` until they are committed. In a bucket, the `ingest` table is, and submitted documents wait under `ingest/` until their job ends. Either keeps a URL as given, a signed one included, until the record is dropped, [30 days or more](concepts.md#the-ingest-ledger) after it was sent.
+- **Queue.** The folder's [ledger](concepts.md#the-ingest-ledger) is the queue and the record, and submitted documents wait under `queue/` until they are committed. It keeps a URL as given, a signed one included, until the record is dropped, [30 days or more](concepts.md#the-ingest-ledger) after it was sent.
 - **Price.** Hosted work is priced for the whole job before any of it is sent. The price is `"unknown"` when it is unpublished or a document cannot be read yet.
 - **Failures.** A document gets three attempts, spaced by backoff, and then fails with its error while the rest of the job commits. An embedding service that limits its rate (`rate_limited`) or fails (HTTP 5xx) costs no attempt for the first day: the document waits as long as the service asks, or 10 seconds. When nothing can be processed, for example because another writer holds the store, `blocked` says why and the job tries again without charging a document.
 - **Resends.** The same request is the same job while its result stands, so a resend embeds and writes nothing. If the job failed or its documents changed since, the request becomes a new job. `runId` starts a new run: the same `runId` and documents give the same job while its result stands, and a new `runId` runs again, so URLs are fetched again. It is not an idempotency key.
 - **Unknown job.** A job id the index does not hold is `not_found` from `job`, `controlJob` and `IngestJobs.status`, as over HTTP.
-- **Order.** The last write of a document wins, whether a job or a direct `put` or `remove` by id made it. Earlier ones end `superseded`. In a folder, a write that waits ends `superseded` as soon as a later put or removal of its document is recorded, and stays so if the later one fails or is cancelled. The rest of this paragraph is about a bucket. An earlier put waits while a later write is in the queue, and is indexed only if every later one fails or is cancelled. A queued removal does not wait. A direct `patch` or `remove` reaches queued documents too. A filter compares the fields each was sent with, and if a removal takes the last version of a document, it takes all of it, even if that version would have failed and an earlier one not. One document can count in both `removed` and `queued`. A job with nothing left but such puts says so in `blocked`, with the code `conflict`. Do not send it again: that makes a new, later write. Waiting for it takes as long as the later job, and a paused one holds it for as long as it is paused. A sync whose documents a later write replaced is not recorded in `builtFrom`; the next sync records it.
+- **Order.** The last write of a document wins, whether a job or a direct `put` or `remove` by id made it. Earlier ones end `superseded`: a write that waits ends `superseded` as soon as a later put or removal of its document is recorded, and stays so if the later one fails or is cancelled. A direct `patch` or `remove` reaches queued documents too. A sync whose documents a later write replaced is not recorded in `builtFrom`; the next sync records it.
 - **Long sources.** Audio and video are embedded in overlapping time windows and paged documents ten pages at a time. A retry repeats only the span that was interrupted.
 
 ### Mapped formats
@@ -575,11 +573,11 @@ Pass your own `download` (a `Download`: `(file: PinnedDownload) => Promise<strin
 | `MemoryStore`                                    | An exact in-memory store, for tests and tiny collections                                    |
 | `checkFields(fields)`                            | Returns the declaration, or `invalid_input` for a bad name or type                          |
 
-An object-store `uri` is `s3://bucket/prefix` or `file://`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field is `store_settings_invalid`, and an unset variable `credential_missing`. A store is never opened with credentials it finds on the machine by itself.
+A store is `{ dir }`, a folder, or `{ memory: true }`. Its `copy` is an `s3://bucket/prefix` `uri`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field is `store_settings_invalid`, and an unset variable `credential_missing`. A copy is never opened with credentials it finds on the machine by itself.
 
 ### List collections
 
-`listCollections(store)` lists the collections in a store, sorted by name, without opening an index or loading a model. `store` is a store spec (`{ dir }`, a `file://` or `s3://` `uri` with `options`, `credentialsEnv` and `env` as above, including an S3-compatible store such as Cloudflare R2 through `options.endpoint`) or an open `Store`, `{ memory: true }` included. Each entry is `{ name, spaces, documents, builtFrom }`:
+`listCollections(store)` lists the collections in a store, sorted by name, without opening an index or loading a model. `store` is a store spec (`{ dir }`) or an open `Store`, `{ memory: true }` included. Each entry is `{ name, spaces, documents, builtFrom }`:
 
 - `spaces` are the store's recorded embedders, `{ id, revision, dimension, retention? }`, shared by every collection in the store.
 - `documents` is the count the store's sources ledger records, read without scanning rows. A store keeps one ledger per table layout (the index's embedders and fields), so the count is taken from one layout, never summed: `Index.collections()` and an open `Store` count in their own layout, what `status().documents` reports; a listing from a store spec takes, for each collection, the layout written last. `builtFrom` comes from the same layout.
@@ -600,10 +598,7 @@ Give `startServer` either open `indexes` or a `store` to open. The server closes
 ```ts
 const server = await startServer({
   keys: [api.entry],
-  store: {
-    uri: "s3://bucket/indexes/photos",
-    options: { endpoint: "https://s3.example.com", region: "auto" },
-  },
+  store: { dir: "/data/indexes/photos" },
   collection: "photos",
   host: "0.0.0.0",
   bodyLimit: 8388608,
@@ -611,7 +606,7 @@ const server = await startServer({
 });
 ```
 
-`store` corresponds to `gidx serve --store`. Use `{ dir: "/data/index" }` for a folder. For S3 or R2, `options.endpoint` and `options.region` match `--store-endpoint` and `--store-region`. For this server, omitting `credentialsEnv` on an S3 store selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--store-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
+`store` corresponds to `gidx serve --store`, and its `copy` to `--copy`: `options.endpoint` and `options.region` match `--copy-endpoint` and `--copy-region`. For this server, omitting `credentialsEnv` on a copy selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--copy-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
 
 `host: "0.0.0.0"` matches bare `--host`. The default is loopback. Server `bodyLimit` (`--body-limit`) applies to the entire HTTP request body. It accepts 1 to 268435456 bytes, default 256 MiB. Larger requests fail with [`payload_too_large`](errors.md) (413).
 

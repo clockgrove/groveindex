@@ -375,9 +375,9 @@ For another language, generate a client from the server's OpenAPI document at `/
 
 An agent reaches the server through `gidx mcp --server <url>`, or with an unrestricted write key over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md), and [Run your own server](docs/deploy.md) for the container image, Docker and Cloudflare.
 
-### Keep the index in object storage
+### Keep a copy of the index in object storage
 
-An index's rows can live in an S3-compatible bucket, such as Cloudflare R2 or Amazon S3, while its lock stays in a local folder. Credentials come only from the environment variables you name. A server can also read media from a bucket by content hash, through [GroveStore](https://github.com/clockgrove/grovestore) (`gidx serve --blob-source`): a client sends a view as its sha256 and media type, and the server fetches the bytes itself. See [Keep the index in object storage](docs/recipes.md#keep-the-index-in-object-storage) and [HTTP server](docs/server.md).
+An index lives in a folder on a local disk, and can keep a copy of it in an S3-compatible bucket, such as Cloudflare R2 or Amazon S3. Credentials come only from the environment variables you name. A server can also read media from a bucket by content hash, through [GroveStore](https://github.com/clockgrove/grovestore) (`gidx serve --blob-source`): a client sends a view as its sha256 and media type, and the server fetches the bytes itself. See [Keep a copy of the index in object storage](docs/recipes.md#keep-a-copy-of-the-index-in-object-storage) and [HTTP server](docs/server.md).
 
 ## Use a local model server
 

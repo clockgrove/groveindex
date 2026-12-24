@@ -166,7 +166,7 @@ import {
 import { checkTerms, resolveWhere, versionOrder } from "./where.ts";
 
 export interface LocalIndexOptions {
-  /** The backend's folder. S3 stores coordinate writers in the bucket. */
+  /** The backend's folder. */
   dir: string;
   /** The collection's key, chosen by the caller; "default" when absent. */
   collection?: string;
@@ -342,7 +342,7 @@ export class LocalIndex implements Index {
     return this.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   }
 
-  /** Whether the index has ingest jobs: it is writable and kept in a folder or a bucket. */
+  /** Whether the index has ingest jobs: it is writable and kept in a folder. */
   get durable(): boolean {
     return this.o.readOnly !== true && this.store instanceof LanceStore;
   }

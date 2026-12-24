@@ -5,7 +5,7 @@ Each recipe is a complete program for one common job. They load the model from `
 - [Index your own catalog](#index-your-own-catalog)
 - [Let an agent save what it reads](#let-an-agent-save-what-it-reads)
 - [Serve one index to other machines](#serve-one-index-to-other-machines)
-- [Keep the index in object storage](#keep-the-index-in-object-storage)
+- [Keep a copy of the index in object storage](#keep-a-copy-of-the-index-in-object-storage)
 - [See the work before a paid transcriber runs](#see-the-work-before-a-paid-transcriber-runs)
 - [Search several indexes at once](#search-several-indexes-at-once)
 - [Find openly licensed images](#find-openly-licensed-images)
@@ -136,9 +136,9 @@ const { hits } = await photos.find({ words: "red lantern" });
 
 It has the same methods and errors as a local index. Serve over TLS through your own terminator: the server has no TLS. See [HTTP server](server.md).
 
-## Keep the index in object storage
+## Keep a copy of the index in object storage
 
-The index's rows can live in an S3-compatible bucket, such as Cloudflare R2 or Amazon S3 (`s3://`). The bucket must support atomic conditional PUTs with `If-None-Match: *` for creation and `If-Match` on an ETag for replacement. Credentials come only from the environment variables you name.
+The index lives in a folder on a local disk. It can keep a copy of that folder in an S3-compatible bucket, such as Cloudflare R2 or Amazon S3 (`s3://`), so that a lost disk loses nothing that was copied. Credentials come only from the environment variables you name.
 
 ```ts
 import { loadSiglip2, openIndex } from "@clockgrove/groveindex";
@@ -150,30 +150,17 @@ const index = await openIndex({
   embedder: await loadSiglip2(".models"),
   fields: {},
   store: {
-    uri: "s3://my-bucket/groveindex",
-    options: { endpoint: "https://s3.example.com", region: "auto" },
-    credentialsEnv: { accessKeyId: "S3_ACCESS_KEY_ID", secretAccessKey: "S3_SECRET_ACCESS_KEY" },
+    dir: ".index",
+    copy: {
+      uri: "s3://my-bucket/groveindex",
+      options: { endpoint: "https://s3.example.com", region: "auto" },
+      credentialsEnv: { accessKeyId: "S3_ACCESS_KEY_ID", secretAccessKey: "S3_SECRET_ACCESS_KEY" },
+    },
   },
 });
 ```
 
-A credential variable that is not set fails with `credential_missing` before anything is opened.
-
-### One writer per tenant
-
-Both `openIndex` and the server use a lease at `_groveindex/lease.json` under the tenant's S3 root to coordinate writes across hosts. The object records the holder ID, epoch and expiry. A writer creates it with `If-None-Match: *` and uses `If-Match` on its ETag to renew or take over an expired lease. Keep the hosts' clocks synchronized. Deleting local files cannot bypass the S3 lease.
-
-If another writer holds the lease, the write fails with a retryable `store_locked` (HTTP 409). Wait `details.retryAfterMs` milliseconds before retrying. The holder can renew during writes, so a retry can encounter the same error. The tenant queue shares the lease across writes. Renewals are spaced more than a second apart. The holder checks the remaining time before each step and renews between steps of a multi-table write. A failed renewal stops the write.
-
-On SIGTERM the server stops taking writes, lets the active write settle and releases its lease by expiring the object. This preserves the epoch for the next writer. A direct index close, crash or forced shutdown can leave a live lease. Expiry lets the next writer recover even if the previous one never released it.
-
-Each takeover increments the lease epoch. Before changing tables, the writer records the intended changes and epoch in the tenant's S3 journal. A stalled writer can still finish one table commit after its last lease check, even after another writer takes over. On takeover, the new holder checks table versions against the journal's recorded versions and epochs, restores affected tables to their last confirmed versions and replays interrupted work. A late commit that lands after this check may remain until the next takeover.
-
-### S3 write lease timing
-
-The S3 lease defaults to **60 seconds** with a **30-second budget per write step**.
-
-On 2026-12-23, on a `standard-2` Cloudflare Container and a bucket in the same region, an index grew from 60,000 to 72,000 documents in commits of up to 64 documents. The slowest of its 591 table merges took 3.5 seconds. Run `node scripts/measure-commit.ts` to time commits on your own store.
+A credential variable that is not set fails with `credential_missing` before anything is opened. One folder writes a copy, and a folder that is no longer its writer refuses writes with `store_locked`. [A copy in a bucket](operations.md#a-copy-in-a-bucket) says when a save is in the copy, how a lost disk is replaced, and how a second server follows the copy.
 
 ## See the work before a paid transcriber runs
 

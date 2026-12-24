@@ -1,4 +1,3 @@
-
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";

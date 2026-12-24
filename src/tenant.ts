@@ -529,7 +529,7 @@ export class Tenant {
         const jobs = this.jobsOf(index);
         if (!jobs)
           throw new GroveIndexError("invalid_input", "This collection has no ingest jobs.", {
-            hint: "Keep the store in a folder or a bucket.",
+            hint: "Keep the store in a folder.",
           });
         return jobs.submit(request);
       },

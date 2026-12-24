@@ -428,7 +428,7 @@ export class LanceStore implements Store {
   private readonly tables = new Map<string, Lance.Table>();
   /**
    * The collections known to live in this store's tables: they hold documents, or a rebuild has
-   * begun to fill them. Every write asks, and looking costs a store in a bucket several requests.
+   * begun to fill them. Every write asks.
    */
   readonly settled = new Set<string>();
   private readonly options: Pick<LanceStoreOptions, "lockTimeoutMs" | "freeBytes">;
