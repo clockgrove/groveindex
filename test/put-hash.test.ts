@@ -43,7 +43,7 @@ it("HTTP put verifies a folder view by hash and indexes the same document as inl
   );
   await writeFile(file, "wrong");
   const mismatch = await put(view);
-  assert.equal(mismatch.status, 500);
+  assert.equal(mismatch.status, 400);
   assert.equal(
     ((await mismatch.json()) as { error: { code: string } }).error.code,
     "hash_mismatch",

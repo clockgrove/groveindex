@@ -21,9 +21,9 @@ import { setCacheLimit } from "./lance-store.ts";
 import { defaultBodyBudget, defaultDocumentLimit } from "./memory.ts";
 import { LocalIndex } from "./local.ts";
 import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
-import { type BlobSource, checkSize, readBlob } from "./blob-source.ts";
+import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
-import type { PutDocument } from "./contract/documents.ts";
+import type { PutDocument, PutWritten } from "./contract/documents.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, SourceReference } from "./contract/jobs.ts";
 import type { ServerRun } from "./contract/status.ts";
@@ -37,6 +37,7 @@ import { failureOf, operate, Operation as Usage, operation, serverTiming } from 
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openApi } from "./openapi.ts";
+import { partRoutes, partsOf } from "./parts-routes.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 import { checkTerms, parseWhere } from "./where.ts";
 import type { ViewKind } from "./source.ts";
@@ -225,7 +226,10 @@ async function resolvePut(
   return resolved;
 }
 
-/** The request with each byte-less view's bytes read from the source and checked against its hash. */
+/**
+ * The request with a way to read each byte-less view from the source, which checks it against its
+ * hash. A view is read when its document's turn comes, so a request holds one at a time.
+ */
 async function resolveViews(
   request: SyncRequest,
   index: Index,
@@ -247,42 +251,36 @@ async function resolveViews(
     for (const h of (await index.heldViews({ views: hashes, kind })).views)
       held.add(`${kind}\0${h}`);
   }
-  const blobs = new Map<string, string>();
-  // A document's views together take no more than a document may.
-  const left = new Map<string, number>();
-  const sizes = new Map<string, number>();
-  for (const p of pending) {
-    const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
-    if (held.has(mine)) continue;
-    const room = left.get(p.id) ?? limit;
-    if (!blobs.has(p.sha256)) {
-      const bytes = await readView(source, p, room);
-      sizes.set(p.sha256, bytes.length);
-      blobs.set(p.sha256, toBase64(bytes));
-    }
-    const size = sizes.get(p.sha256)!;
-    checkSize(size, room);
-    left.set(p.id, room - size);
-  }
   return {
     ...request,
-    documents: request.documents.map((d) =>
-      d.content === undefined
-        ? d
-        : {
-            ...d,
-            content: {
-              ...d.content,
-              views: d.content.views.map((v) => {
-                const bytes = blobs.get(v.sha256);
-                if (!byteless(v) || bytes === undefined) return v;
-                return blobKindOf(v.kind) === "audio"
-                  ? { ...v, audio: bytes }
-                  : { ...v, image: bytes };
-              }),
-            },
-          },
-    ),
+    documents: request.documents.map((d) => {
+      if (d.content === undefined) return d;
+      // A document's views together take no more than a document may.
+      let left = limit;
+      return {
+        ...d,
+        content: {
+          ...d.content,
+          views: d.content.views.map((v) => {
+            if (!byteless(v) || held.has(`${blobKindOf(v.kind)}\0${v.sha256}`)) return v;
+            const { mediaType: _mediaType, ...view } = v;
+            return {
+              ...view,
+              kind: v.kind ?? blobKindOf(v.kind),
+              read: async () => {
+                const bytes = await readView(
+                  source,
+                  { id: d.id, view: v.view, sha256: v.sha256 },
+                  left,
+                );
+                left -= bytes.length;
+                return bytes;
+              },
+            };
+          }),
+        },
+      };
+    }),
   };
 }
 
@@ -681,8 +679,13 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       switch (op) {
         case "warm":
           return c.json(await index.warm(options));
-        case "describe":
-          return c.json(await index.describe(options));
+        case "describe": {
+          const held = await partsOf(raw);
+          return c.json({
+            ...(await index.describe(options)),
+            ...(held && { partLimit: held.partLimit }),
+          });
+        }
         case "status":
           return c.json({
             ...(await index.status(request)),
@@ -759,6 +762,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     fail("invalid_input", invalidBodyMessage(issues), 400, { issues });
   const unknownCollection = (collection: string) =>
     fail("not_found", `No collection "${collection}" is served here.`, 404, { collection });
+  partRoutes(app, (c, collection) => permits(c.var.key, "sync", collection), forbidden);
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
     const read = await parsed(c);
@@ -850,9 +854,40 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           });
           return c.json(queuedPut(job), 202);
         }
-        const resolved = await resolvePut(given, tenant.blobs, documentLimit(raw));
-        const result = await index.put(resolved, options);
-        return c.json(result, "job" in result ? 202 : 200);
+        if (!given.some((d) => "sha256" in d)) {
+          const result = await index.put(given as PutDocument[], options);
+          return c.json(result, "job" in result ? 202 : 200);
+        }
+        // Each document read by reference is read and written in its turn.
+        const all: PutWritten = {
+          writtenIds: [],
+          unchangedIds: [],
+          embeddedImages: 0,
+          embeddedTexts: 0,
+          embeddedAudio: 0,
+          transcribedS: 0,
+        };
+        const seen = new Set<string>();
+        for (const d of given) {
+          if (seen.has(d.id))
+            throw new GroveIndexError("invalid_input", `Document id "${d.id}" is given twice.`, {
+              details: { id: d.id },
+            });
+          seen.add(d.id);
+        }
+        for (const d of given) {
+          const [one] = await resolvePut([d], tenant.blobs, documentLimit(raw));
+          const result = await index.put(one!, options);
+          if ("job" in result) return c.json(result, 202);
+          all.writtenIds.push(...result.writtenIds);
+          all.unchangedIds.push(...result.unchangedIds);
+          all.embeddedImages += result.embeddedImages;
+          all.embeddedTexts += result.embeddedTexts;
+          all.embeddedAudio += result.embeddedAudio;
+          all.transcribedS += result.transcribedS;
+          if (result.unread) all.unread = [...(all.unread ?? []), ...result.unread];
+        }
+        return c.json(all);
       }
       case "patch": {
         const request = body as RequestBodies["patch"];

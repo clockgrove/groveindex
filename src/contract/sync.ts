@@ -102,9 +102,9 @@ export interface SyncWritten {
   needed: string[];
   /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
   unread?: UnreadDocument[];
-  /** How many documents a job could not index; `errors` lists them. */
+  /** How many documents could not be sent or indexed; `errors` lists them. */
   failed?: number;
-  /** The documents a job could not index. */
+  /** The documents that could not be sent, were refused, or that a job could not index. */
   errors?: IngestJobStatus["errors"];
   written: number;
   removed: number;
@@ -121,6 +121,8 @@ export interface SyncQueued {
   needed?: string[];
   /** Parts that documents in `needed` name and the server does not hold: send them again. */
   missing?: string[];
+  /** Documents that could not be sent or were refused. The index keeps what it has of them. */
+  errors?: IngestJobStatus["errors"];
   /** Documents with a view that could not be read, which the job indexes without it. */
   unread?: UnreadDocument[];
 }

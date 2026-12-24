@@ -34,6 +34,9 @@ import { transcriberNotNamed } from "./transcriber.ts";
 /** `syncSource` with `wait: false` against an index that queues: the jobs still to finish. */
 export interface SourceSyncQueued {
   jobs: string[];
+  /** How many documents could not be sent; `errors` lists them. */
+  failed?: number;
+  errors?: SyncWritten["errors"];
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   unread?: UnreadDocument[];
@@ -192,6 +195,10 @@ export async function syncSource(
     transcribedS: 0,
   };
   const jobs: string[] = [];
+  const refused = new Set<string>();
+  /** How often in a row the index lacked media it had been sent, by document. */
+  const lacked = new Map<string, number>();
+  const wanted = () => (result.needed ?? []).filter((id) => !refused.has(id));
   /** Lists a document as the index keeps it. */
   const keep = (id: string, problem?: UnreadDocument) => {
     if (problem?.again)
@@ -204,12 +211,17 @@ export async function syncSource(
       unread.set(item.id, item);
       keep(item.id, item);
     }
+    // A document the index refused stays as the index has it, and is not sent again in this run.
+    for (const item of r.errors ?? []) {
+      if (refused.has(item.id)) continue;
+      refused.add(item.id);
+      total.failed = (total.failed ?? 0) + 1;
+      total.errors = [...(total.errors ?? []), item];
+    }
     if ("job" in r) {
       jobs.push(r.job);
       return;
     }
-    if (r.failed) total.failed = (total.failed ?? 0) + r.failed;
-    if (r.errors) total.errors = [...(total.errors ?? []), ...r.errors];
     total.written += r.written;
     total.removed += r.removed;
     total.embeddedImages += r.embeddedImages;
@@ -220,8 +232,8 @@ export async function syncSource(
   };
   add(result);
 
-  while ((result.needed ?? []).length > 0) {
-    const needed = result.needed ?? [];
+  while (wanted().length > 0) {
+    const needed = wanted();
     const ids: string[] = [];
     const content = new Map<string, SyncContent>();
     let size = 0;
@@ -265,7 +277,13 @@ export async function syncSource(
     if (o.transcriber !== undefined) request.transcriber = o.transcriber;
     result = await index.sync(request);
     add(result);
-    if (ids.every((id) => (result.needed ?? []).includes(id))) {
+    const again = ids.filter((id) => wanted().includes(id));
+    // Media that was sent and then gone from the index is sent again, a few times.
+    if (result.missing?.length && again.every((id) => (lacked.get(id) ?? 0) < 3)) {
+      for (const id of again) lacked.set(id, (lacked.get(id) ?? 0) + 1);
+      continue;
+    }
+    if (again.length === ids.length) {
       throw new GroveIndexError(
         "invalid_input",
         "The index asked again for content it was just given.",
@@ -280,6 +298,7 @@ export async function syncSource(
   if (o.wait === false && jobs.length) {
     return {
       jobs,
+      ...(total.errors && { failed: total.failed, errors: total.errors }),
       ...(leftOut.length && { leftOut }),
       ...(unreadList && { unread: unreadList }),
     };

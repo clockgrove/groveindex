@@ -201,6 +201,11 @@ export class FolderSaves {
   /** The media of this collection's documents on their way in. */
   readonly parts: Parts;
 
+  /** The most bytes one part may have. */
+  get partLimit(): number {
+    return Math.min(DOCUMENT_LIMIT, this.host.bodyLimit);
+  }
+
   constructor(host: JobHost, o: StepOptions = {}) {
     this.host = host;
     this.o = o;
