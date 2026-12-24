@@ -390,10 +390,9 @@ test("saves made together share a change of `current`", {
   const before = swaps();
   const arrived = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
-  let first = true;
+  // Each one: a change that gets no answer in five seconds is sent again.
   s3.onPut(async (path) => {
-    if (!first || !path.endsWith("/current")) return;
-    first = false;
+    if (!path.endsWith("/current")) return;
     arrived.resolve();
     await held.promise;
   });
