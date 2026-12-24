@@ -101,6 +101,9 @@ export const GATEWAY_LIMITS: Record<string, number> = {
   cohere: 96,
 };
 
+/** The most tokens a vendor takes in one request, over all its inputs. A token is at least one byte of UTF-8, so a request of no more bytes always fits. */
+export const REQUEST_TOKENS: Record<string, number> = { openai: 300_000 };
+
 /**
  * Models whose OpenRouter provider takes fewer inputs per request than the vendor's limit:
  * `google-vertex` takes one input per request for `google/gemini-embedding-2`.
@@ -108,6 +111,9 @@ export const GATEWAY_LIMITS: Record<string, number> = {
 const OPENROUTER_MODEL_LIMITS: Record<string, number> = {
   "google/gemini-embedding-2@google-vertex": 1,
 };
+
+/** Models of the cloudflare route that take many texts in one request. */
+const CLOUDFLARE_BATCH = 100;
 
 /** On openrouter a per-provider limit applies only to that provider; `provider` defaults to the zero-retention pin. */
 export function maxInputsFor(
@@ -121,7 +127,12 @@ export function maxInputsFor(
     const own = OPENROUTER_MODEL_LIMITS[`${vendor}/${model}@${pinned}`];
     if (own !== undefined) return own;
   }
-  if (route === "gateway" || route === "openrouter") {
+  if (route === "cloudflare" && model !== undefined && isBge(model)) return CLOUDFLARE_BATCH;
+  if (
+    route === "gateway" ||
+    route === "openrouter" ||
+    (model !== undefined && catalogModel(route, vendor, model)?.vendorPath !== undefined)
+  ) {
     return GATEWAY_LIMITS[vendor] ?? ROUTES[route].maxInputs;
   }
   return ROUTES[route].maxInputs;
@@ -145,6 +156,8 @@ export interface CatalogModel {
   provider?: string;
   /** The OpenRouter provider slug pinned under `retention: "provider-terms"`, where it differs from `provider`. */
   retainingProvider?: string;
+  /** Cloudflare AI Gateway's path to the vendor's own API, for a model the vendor serves under its own retention terms. */
+  vendorPath?: string;
 }
 
 const m = (
@@ -167,6 +180,15 @@ const m = (
   ...(jobInputs === undefined ? {} : { jobInputs }),
 });
 
+/** An English BGE model, whose vectors are read at the first token (`cls`), as its authors do. */
+export const isBge = (model: string) => /^bge-.*-en-/.test(model);
+
+const bge = (model: string, dims: number): CatalogModel => ({
+  ...m("cloudflare", "baai", model, dims),
+  version: `${model}+cls`,
+  contextTokens: 512,
+});
+
 const both: HostedInput[] = ["text", "image"];
 
 // OpenRouter's model id split at the first "/"; dimensions come from the native catalog row of
@@ -185,13 +207,14 @@ const OPENROUTER: [string, string, number, EmbedderInput[], number[], string, st
   ],
   ["mongodb", "voyage-multimodal-3.5", 1024, ["text", "image"], [], "voyageai"],
   ["mongodb", "voyage-4", 1024, ["text"], [256, 512, 2048], "voyageai"],
-  ["openai", "text-embedding-3-large", 3072, ["text"], [256, 1024], "openai"],
+  ["openai", "text-embedding-3-large", 3072, ["text"], [256, 1024], "azure", "openai"],
+  ["openai", "text-embedding-3-small", 1536, ["text"], [512], "azure", "openai"],
 ];
 
 export const CATALOG: readonly CatalogModel[] = [
-  { ...m("cloudflare", "baai", "bge-small-en-v1.5", 384), contextTokens: 512 },
-  { ...m("cloudflare", "baai", "bge-base-en-v1.5", 768), contextTokens: 512 },
-  { ...m("cloudflare", "baai", "bge-large-en-v1.5", 1024), contextTokens: 512 },
+  bge("bge-small-en-v1.5", 384),
+  bge("bge-base-en-v1.5", 768),
+  bge("bge-large-en-v1.5", 1024),
   { ...m("cloudflare", "baai", "bge-m3", 1024), contextTokens: 60000 },
   { ...m("cloudflare", "pfnet", "plamo-embedding-1b", 2048), contextTokens: 4096 },
   { ...m("cloudflare", "qwen", "qwen3-embedding-0.6b", 1024), contextTokens: 8192 },
@@ -205,6 +228,17 @@ export const CATALOG: readonly CatalogModel[] = [
       [128, 256, 512],
     ),
     contextTokens: 8192,
+  },
+  {
+    ...m(
+      "cloudflare",
+      "google",
+      "gemini-embedding-2",
+      3072,
+      ["text", "image", "audio", "video"],
+      [768, 1536],
+    ),
+    vendorPath: "google-ai-studio/v1beta",
   },
   m("openai", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
   m(

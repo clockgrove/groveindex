@@ -30,30 +30,32 @@
   "vars": {
     // How long the Container stays up after its last request: 30s, 10m, 1h.
     "SLEEP_AFTER": "10m",
-    // Every GROVEINDEX_*, AWS_* and CLOUDFLARE_* value that is not empty reaches the server.
+    // Every GROVEINDEX_*, AWS_* and CLOUDFLARE_* value that is not empty reaches the server. The ones
+    // that most deploys leave out are comments: the Deploy to Cloudflare button asks for each empty one.
+    // Media read by hash, from sha256/<hash> under this root. It may be another bucket. For one in R2,
+    // set the endpoint as above and the region to auto. The server refuses them without a source.
+    // "GROVEINDEX_BLOB_SOURCE": "",
+    // "GROVEINDEX_BLOB_ENDPOINT": "",
+    // "GROVEINDEX_BLOB_REGION": "",
+    // A hosted embedder, <route>/<vendor>/<model>. Without it: the full image's local models.
+    // "GROVEINDEX_EMBEDDER": "",
+    // "GROVEINDEX_DIMENSION": "",
+    // A second, text space from a hosted embedder.
+    // "GROVEINDEX_SPACE": "",
+    // "GROVEINDEX_SPACE_DIMENSION": "",
+    // bundled, none, jev or voyage.
+    // "GROVEINDEX_RERANKER": "",
+    // whisper-large-v3-turbo for recordings in a language other than the European ones.
+    // "GROVEINDEX_SPEECH": "",
+    // true lets hosted services keep data under their own retention terms.
+    // "GROVEINDEX_ALLOW_RETENTION": "",
+    // For Workers AI through Cloudflare AI Gateway.
+    // "CLOUDFLARE_ACCOUNT_ID": "",
+    // "CLOUDFLARE_GATEWAY_ID": "",
+    // The index.
     "GROVEINDEX_STORE": "s3://groveindex/index",
     // https://<account id>.r2.cloudflarestorage.com
     "GROVEINDEX_STORE_ENDPOINT": "",
-    "GROVEINDEX_STORE_REGION": "auto",
-    // Media read by hash, from sha256/<hash> under this root. It may be another bucket. For one in R2,
-    // set the endpoint as above and the region to auto. The server refuses them without a source.
-    "GROVEINDEX_BLOB_SOURCE": "",
-    "GROVEINDEX_BLOB_ENDPOINT": "",
-    "GROVEINDEX_BLOB_REGION": "",
-    // A hosted embedder, <route>/<vendor>/<model>. Empty: the full image's local models.
-    "GROVEINDEX_EMBEDDER": "",
-    "GROVEINDEX_DIMENSION": "",
-    // A second, text space from a hosted embedder.
-    "GROVEINDEX_SPACE": "",
-    "GROVEINDEX_SPACE_DIMENSION": "",
-    // bundled, none, jev or voyage.
-    "GROVEINDEX_RERANKER": "",
-    // whisper-large-v3-turbo for recordings in a language other than the European ones.
-    "GROVEINDEX_SPEECH": "",
-    // true lets hosted services keep data under their own retention terms.
-    "GROVEINDEX_ALLOW_RETENTION": "",
-    // For Workers AI through Cloudflare AI Gateway.
-    "CLOUDFLARE_ACCOUNT_ID": "",
-    "CLOUDFLARE_GATEWAY_ID": ""
+    "GROVEINDEX_STORE_REGION": "auto"
   }
 }

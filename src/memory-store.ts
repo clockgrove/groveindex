@@ -1,4 +1,5 @@
-import { queryText } from "./portable.ts";
+import { tellingWords } from "./common-words.ts";
+import { plainWords, queryText } from "./portable.ts";
 import { cachePrefix, cosine } from "./embedder.ts";
 import type {
   BuiltFrom,
@@ -34,7 +35,12 @@ function valueOf(row: Row, field: string): unknown {
 
 const matches = (row: Row, t: FilterTerm): boolean => meetsTerm(valueOf(row, t.field), t);
 
-const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+// Text in Chinese, Japanese or Thai has no spaces between its words.
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+const words = (s: string): string[] =>
+  [...segmenter.segment(plainWords(s).toLowerCase())]
+    .filter((part) => part.isWordLike)
+    .map((part) => part.segment);
 
 /** An exact in-memory store: flat cosine search, term-count full text. For tests and tiny collections. */
 export class MemoryStore implements Store {
@@ -95,7 +101,7 @@ export class MemoryStore implements Store {
 
   async query(q: StoreQuery): Promise<Hit[]> {
     const text = q.text === undefined ? undefined : queryText(q.text);
-    const terms = text && words([...text.phrases, text.words].join(" "));
+    const terms = text && words([...text.phrases, tellingWords(text.words)].join(" "));
     const phrases = text?.phrases.map((p) => ` ${words(p).join(" ")} `) ?? [];
     const hits: Hit[] = [];
     const trim = () => {

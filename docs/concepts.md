@@ -81,14 +81,15 @@ The default local index uses [MiniLM](models.md) for text and transcripts. It em
 
 GroveIndex pins these local models and checks each download by hash.
 
-| Model                                                             | Loader          | Role                                                          | Installed by                                 |
-| ----------------------------------------------------------------- | --------------- | ------------------------------------------------------------- | -------------------------------------------- |
-| SigLIP2 base (`siglip2-base`, 768 dimensions)                     | `loadSiglip2`   | `embedder`: images and word queries for images                | `gidx setup`                                 |
-| MiniLM (`all-MiniLM-L6-v2`, 384 dimensions)                       | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries   | `gidx setup`                                 |
-| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten fused hits                       | `gidx setup`                                 |
-| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)         | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound   | `gidx setup`                                 |
-| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech`    | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup`                                 |
-| Whisper large-v3-turbo (`whisper-large-v3-turbo`)                 | `loadSpeech`    | `transcriber`: speech to `transcript` views                   | `gidx setup --speech whisper-large-v3-turbo` |
+| Model                                                             | Loader          | Role                                                                                                      | Installed by                                 |
+| ----------------------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| SigLIP2 base (`siglip2-base`, 768 dimensions)                     | `loadSiglip2`   | `embedder`: images and word queries for images                                                            | `gidx setup`                                 |
+| MiniLM (`all-MiniLM-L6-v2`, 384 dimensions)                       | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries                                               | `gidx setup`                                 |
+| BGE base (`bge-base-en-v1.5`, 768 dimensions, English)            | none            | [the words of a search](hosted.md#words-embedded-on-the-server) beside `cloudflare/baai/bge-base-en-v1.5` | the server images                            |
+| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten fused hits                                                                   | `gidx setup`                                 |
+| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)         | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound                                               | `gidx setup`                                 |
+| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech`    | `transcriber`: speech to `transcript` views, one per sentence                                             | `gidx setup`                                 |
+| Whisper large-v3-turbo (`whisper-large-v3-turbo`)                 | `loadSpeech`    | `transcriber`: speech to `transcript` views                                                               | `gidx setup --speech whisper-large-v3-turbo` |
 
 The default `gidx` index requires MiniLM. Rebuild indexes created without it. `gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. [Recordings are taken to be in English](models.md#the-language-of-recordings), or another European language, unless you choose Whisper, which transcribes in the collection's `language` or detects each recording's. Parakeet cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 
@@ -122,7 +123,7 @@ Each ranking first reads its best passages: four times the limit, at least 100. 
 
 In full text, words in quotes are a phrase: a match holds them next to each other, in that order, ignoring case. The query's other words then raise its score. Quotes narrow the full-text signal alone, so in the default mode another signal can still bring in a document without the phrase. Use `mode: "keyword"` for documents that hold it. Other punctuation is ignored.
 
-Full text finds words that have spaces or punctuation between them, and is set up for English: it matches forms of a word, such as "lanterns" and "lantern", ignores accents, and leaves out common words such as "the". It does not split Chinese, Japanese or Thai into words. Vector search works in the languages its [model](models.md) knows.
+Full text splits words by language and at punctuation, so it finds words in Chinese, Japanese and Thai, which are written without spaces, and "song" finds `song.mp3`. A Korean word is found as it stands between spaces, with its particle. Full text matches forms of English words, such as "lanterns" and "lantern", and ignores accents on Latin letters. Common words of the search's own language, such as "the" or "der", count only in a search made of nothing else, or in quotes. GroveIndex knows them in English, Danish, Dutch, Finnish, French, German, Hungarian, Italian, Norwegian, Portuguese, Russian, Spanish, Swedish, Arabic and Hindi, and takes a search to be in English unless at least three of its words, and more than its common English ones, are common only in another of these. Vector search works in the languages its [model](models.md) knows.
 
 The original signal ranks determine which view a hit reports. If full text locates the words in a text or transcript view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
 
@@ -197,12 +198,22 @@ A source lookup combines the collection (`tree`) and path. A cache lookup combin
 
 In object storage a write saves its rows and is then done. It updates the indexes only once enough rows wait for it, and a search reads the waiting rows one by one, so every saved document is found at once. Index work that fails or takes more than 10 minutes is dropped without losing the write, and a later write tries again.
 
-In a filesystem store, a space's vectors are compared one by one until it holds 10,000 of them. In object storage that ends at 256, because a search would read every vector from the bucket each time. The next batch written then builds a vector index, one for each space, which groups near vectors so that a search reads the nearest groups. It can miss a match; the [store bench](bench.md#store) says how often. Some rows are always compared one by one, so nothing is missed among them:
+In a filesystem store, a space's vectors are compared one by one until it holds 10,000 of them. In object storage that ends at 256, because a search would read every vector from the bucket each time. The next batch written then builds a vector index, one for each space, which a search keeps in memory while it fits in [LanceDB's cache](operations.md), unlike the column. A search compares every vector in it, so no match is missed; the [store bench](bench.md#store) says how that was checked. Some rows are compared outside the index:
 
 - Rows the index does not cover yet, so a new document is found at once. In a filesystem store each batch adds them to the index. In object storage they are added when the table's files are merged, and once 256 wait, or 1 for every 128 the index covers if that is more, also while a job runs.
 - The rows of a search filtered to named ids or hashes.
 
 LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 2 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. In object storage, the files of a table are merged after 8 writes, after more as it grows, and after 32 from about 130,000 rows. Each merge writes the table's text and scalar indexes again, so beyond that size the work per write grows with the table. Replaced versions are deleted after every 25 writes. A server answers a write to a bucket as soon as the document can be found, and does this upkeep after it; a write that comes meanwhile waits for one table at most when versions are deleted. Until the upkeep has run, a search reads the new rows without the help of the indexes, and finds the same. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
+
+### What saved means
+
+A `put`, `patch`, `remove` or `sync` is answered once its change is kept. A job is answered once its record and the documents sent with it are, and is `committed` once their rows are.
+
+- **In a folder**, kept means forced to the disk, so a power cut right after the answer loses nothing. This was checked on Linux, by tracing the sync calls. It relies on the disk: one that reports data as written before it is can still lose it. The folder is the only copy, so [back it up](operations.md#back-up-and-restore).
+- **In a bucket**, kept means that the object storage has confirmed the objects.
+- **In memory**, nothing outlives the process.
+
+A write that got no answer may be kept or not. Send it again: the same content is written once. In a folder, every program that has the index open finds a saved document at its next search, without opening the index again. [Commits to a folder](bench.md#commits-to-a-folder) says what forcing data to the disk costs.
 
 ### The ingest ledger
 

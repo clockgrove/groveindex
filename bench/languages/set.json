@@ -1,0 +1,45 @@
+{
+  "name": "Belebele",
+  "authors": "Bandarkar et al., Meta AI",
+  "source": "https://huggingface.co/datasets/facebook/belebele",
+  "revision": "c8e56b6fb6e58e7000e648ffb8828375ac7c059b",
+  "license": "CC-BY-SA-4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+  "files": [
+    {
+      "language": "en",
+      "path": "data/eng_Latn.jsonl",
+      "sha256": "15af884c2b5994fdc71199e79d553a1864b08ce1b31894aa87f6be925a064a31"
+    },
+    {
+      "language": "es",
+      "path": "data/spa_Latn.jsonl",
+      "sha256": "04741f3bc179d9d21a71d5fc0fa3eb1873986d0bef1ad47fbbbb3f710428a5b9"
+    },
+    {
+      "language": "de",
+      "path": "data/deu_Latn.jsonl",
+      "sha256": "ca04cfec5a865a803dfe70636b6f6c4696efbbfa66f4eb5e8cf89c86b0a74f09"
+    },
+    {
+      "language": "ja",
+      "path": "data/jpn_Jpan.jsonl",
+      "sha256": "c5cc2184b7468196ea8a1c37382ab9e80640edd410266a381a42a05cbc0d2605"
+    },
+    {
+      "language": "zh",
+      "path": "data/zho_Hans.jsonl",
+      "sha256": "f3b7915eaa27e44225979ffd38708c5beee63d28bea27a91253e5fe68e2fa147"
+    },
+    {
+      "language": "ar",
+      "path": "data/arb_Arab.jsonl",
+      "sha256": "a2282b0974826172b1ce76a5d9e362091cfc8a7a25023df2d011f88f588b56e0"
+    },
+    {
+      "language": "hi",
+      "path": "data/hin_Deva.jsonl",
+      "sha256": "41d34aab7f8fc4d57dc5d61fb36c3ce6ce230fe8e1c156c4d3cff0ba4710ed8f"
+    }
+  ]
+}

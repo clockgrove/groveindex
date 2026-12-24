@@ -48,6 +48,8 @@ const embedder = hostedEmbedder({
 await index.find({ words: "red lantern" });
 ```
 
+On the document bench, OpenAI's `text-embedding-3-small` and `-large` put the right document and place first more often than the local text encoder: [the scores and what they cost](bench.md#score-a-hosted-embedder).
+
 ## Cloudflare Workers AI
 
 Set the account id, gateway id and API token in your environment. The token needs the [AI Gateway Run permission](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) to run Workers AI through the authenticated gateway. The CLI reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` and takes the token variable's name from `--embedder-key-env`.
@@ -73,7 +75,7 @@ const embedder = hostedEmbedder({
 });
 ```
 
-GroveIndex sends one input per POST to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run/@cf/<vendor>/<model>` with `Authorization: Bearer <token>` and `cf-aig-gateway-id: <gateway>`. If the gateway returns HTTP 401, check the token and its AI Gateway Run permission.
+GroveIndex sends one input per POST, or up to 100 texts for the three `-en-` BGE models, to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run/@cf/<vendor>/<model>` with `Authorization: Bearer <token>` and `cf-aig-gateway-id: <gateway>`. If the gateway returns HTTP 401, check the token and its AI Gateway Run permission.
 
 Prefix a model below with `cloudflare/` for its GroveIndex id. Each link gives Cloudflare's model details and US dollar rate per million input tokens.
 
@@ -92,6 +94,28 @@ Use the per-input maximum where Cloudflare gives one. For example, BGE Base acce
 Workers AI can silently truncate long Qwen inputs. Before sending any request, `embedTexts()` checks every text against the model's catalog limit (`contextTokens`). The CLI and library count tokens locally with the model's bundled tokenizer. No download is needed. In the library, you can override this check's token counter by passing `countTokens`. If any text exceeds the limit, the whole call fails with `invalid_input`. The same error covers a context limit rejection from EmbeddingGemma 2 (Cloudflare code 8007).
 
 EmbeddingGemma 2 counts media against the same token budget as text. Cloudflare gives approximate media token counts. `pending()` reports `"unknown"` when the exact token count is unavailable, including for media. The bundled tokenizers only check input limits. For text, pass the model's tokenizer as `countTokens` to price a sync before sending it.
+
+The English BGE models are read at their first token (`"pooling": "cls"`), as their authors do.
+
+### Google's model through the gateway
+
+The `cloudflare` route also sends Google's own `gemini-embedding-2` through your gateway: text, images, audio and video, in 3072 dimensions, or 768 or 1536.
+
+```sh
+gidx index ~/documents --embedder cloudflare/google/gemini-embedding-2 --embedder-key-env CLOUDFLARE_API_TOKEN --allow-retention
+```
+
+Store your Google AI Studio key in the gateway under [Provider Keys](https://developers.cloudflare.com/ai-gateway/configuration/bring-your-own-keys/), with the alias `default`. AI Gateway credits do not pay for this model. GroveIndex sends only the Cloudflare token, as `cf-aig-authorization`, to `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/google-ai-studio`, and the gateway adds the stored key.
+
+Google receives the inputs under its own terms, so the model needs `retention: "provider-terms"` (`--allow-retention`) and fails as `invalid_input` without it. It runs on the same packages as the [`google` route](#packages-and-models). If the gateway refuses a request, the error carries its message.
+
+### Words embedded on the server
+
+With `cloudflare/baai/bge-base-en-v1.5`, Cloudflare embeds the documents and the server embeds the words of a search itself, with its own copy of the same model. A search then waits for no other service, and its words go nowhere and cost nothing, so `embedQuery: false` and `--no-embed-words` do not concern them. `describe` shows it as `localQueries: true`. The stored vectors are the same with and without the copy.
+
+The server images hold the copy, 111 MB, and load it only for this embedder. Without the image, the words go to Cloudflare like the documents.
+
+**This model is for English only.** It reads at most 512 tokens of a passage. For other languages, choose `cloudflare/qwen/qwen3-embedding-0.6b` before you load documents: changing the embedder means a rebuild. It embeds the words of each search at Cloudflare, which adds a call to the search. [Languages other than English](models.md#languages-other-than-english) compares the settings. For recordings, also set [the speech model](models.md#the-language-of-recordings).
 
 ## Bedrock
 
@@ -137,7 +161,7 @@ The answer's `spacesLeftOut` names each space left out, as `{ space, input: "wor
 
 A hosted embedder sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes (a document's views are of five kinds: `image`, `audio`, `video`, `transcript` and `text`). A find sends its words to a hosted space unless turned off (see [What a search sends](#what-a-search-sends)). Public search (`gidx public`, `find_public`, `searchPublic`) refuses a hosted embedder unless `embedQuery` is set, since it would send the words, every thumbnail and the example image. `pending()` sends nothing. Per route:
 
-- `cloudflare`: text, and for EmbeddingGemma 2 also image, audio and video bytes, to Workers AI through the named Cloudflare AI Gateway. The default `"zero"` asks the gateway to skip content logging and bypass caching. With `"provider-terms"`, the gateway’s settings apply. See [Cloudflare retention and exceptions](privacy.md#cloudflare-workers-ai).
+- `cloudflare`: text, and for EmbeddingGemma 2 also image, audio and video bytes, to Workers AI through the named Cloudflare AI Gateway. For [Google's model](#googles-model-through-the-gateway) the same go through `gateway.ai.cloudflare.com` to Google. The default `"zero"` asks the gateway to skip content logging and bypass caching. With `"provider-terms"`, the gateway’s settings apply. See [Cloudflare retention and exceptions](privacy.md#cloudflare-workers-ai).
 - `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`). Under `retention: "zero"` (the default), every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options and pins no host, so the Gateway sends it to a host that serves the model with zero data retention, which may be another than the model's maker (such as Azure for OpenAI's models and Vertex for Google's). A model that no Gateway host serves with zero data retention fails as it does without the option. Under `retention: "provider-terms"`, `zeroDataRetention` is omitted and `disallowPromptTraining` is still sent.
 - `openrouter`: texts, and image, audio and video bytes for the kinds the model takes, to `openrouter.ai`, with `dimensions` unless the catalog lists one fixed size. The one provider [OpenRouter embedding models](openrouter.md) lists as pinned is sent with fallbacks off and, under `retention: "zero"`, `zdr: true`; for open-weight models it is a host other than the model's maker.
 - `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts, and image bytes (data URIs) for `mistral-multimodal-embed`, to `api.mistral.ai`.
@@ -145,7 +169,7 @@ A hosted embedder sends its route the key from the variable named and the inputs
 - `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for `voyage-multimodal-3.5`, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`, media as embedding tasks.
 
-OpenAI, Google, Cohere, Voyage, Jina, Mistral, Twelve Labs and Bedrock document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it. The caller's own vendor account governs retention, so each requires `retention: "provider-terms"` and fails as `invalid_input` naming the option without it.
+OpenAI, Google, Cohere, Voyage, Jina, Mistral, Twelve Labs and Bedrock document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it. The caller's own vendor account governs retention, so each requires `retention: "provider-terms"` and fails as `invalid_input` naming the option without it. So does Google's model on the `cloudflare` route.
 
 `hostedEmbedder({ ..., retention })` takes `"zero"` (the default) or `"provider-terms"`; `embedder.hosted.retention` reports it. `"zero"` asks the route for zero data retention, and a model with no zero-data-retention host fails. `"provider-terms"` sends no such request, so the host's own terms apply. The index records the terms that applied to each hosted embedder, and once any run sent data under `"provider-terms"`, the record stays `"provider-terms"` while the index holds that embedder's vectors, a rebuild included. A query embedded under `"provider-terms"` (the words of a default search, or an example image or sound sent with `embedQuery: true`) widens the record before it is sent; a read-only index cannot write the record, so a search that did not say `embedQuery: true` leaves that space out (`read_only`) and one that did is refused as `invalid_input`; `gidx status` and the `status` tool report it (see [gidx status](cli.md#gidx-status)). On the CLI, `--allow-retention` sets `"provider-terms"`.
 

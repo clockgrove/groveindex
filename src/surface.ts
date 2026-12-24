@@ -35,7 +35,13 @@ import type { PublicHit } from "./public/provider.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
-import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
+import { embedQueriesHere } from "./hosted/embedder.ts";
+import {
+  BGE_MANIFEST,
+  CLAP_MANIFEST,
+  MODEL_MANIFEST,
+  type ModelManifest,
+} from "./model-manifest.ts";
 import { readProviders } from "./device.ts";
 import { loadClap } from "./clap.ts";
 import {
@@ -48,7 +54,7 @@ import {
 } from "./speech.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
-import { lazyEmbedder, lazySpeech } from "./lazy-model.ts";
+import { lazyEmbedder, lazyQueries, lazySpeech } from "./lazy-model.ts";
 import { loadReranker, loadTextModel } from "./text-model.ts";
 import type { Reranker } from "./rerank.ts";
 import { loadSiglip2 } from "./siglip2.ts";
@@ -64,6 +70,8 @@ import {
   setupBaseline,
 } from "./baseline.ts";
 import { WEB_FIELDS, webSource } from "./web/source.ts";
+import { recordedServices } from "./web/service.ts";
+import type { PageCapture } from "@clockgrove/groveconvert/capture";
 
 export interface SurfaceOptions {
   folder: string;
@@ -281,6 +289,7 @@ export async function openSurfaceIndex(
     ...(endpoint ? [endpoint] : []),
     ...(o.spaces ?? []),
   ];
+  await queriesHere([embedder, ...spaces], o.models ?? defaultModelsDir());
   const { spaces: _audioSpaces, ...audioRest } = audio;
   return openIndex({
     backend: "local",
@@ -314,6 +323,29 @@ export async function openSurfaceIndex(
   });
 }
 
+/** Whether all of a model's files are in the models folder. */
+async function present(modelsDir: string, m: ModelManifest): Promise<boolean> {
+  for (const f of m.files)
+    if (!(await exists(join(modelFolder(modelsDir, m), f.path)))) return false;
+  return true;
+}
+
+/** Embeds the words of searches with the local copy of each hosted space's model that is installed. */
+export async function queriesHere(spaces: Embedder[], modelsDir: string): Promise<void> {
+  for (const space of spaces) {
+    const { route, vendor, model } = hostedOf(space) ?? {};
+    if (
+      `${route}/${vendor}/${model}` === `cloudflare/baai/${BGE_MANIFEST.id}` &&
+      space.embedQueries === undefined &&
+      (await present(modelsDir, BGE_MANIFEST))
+    )
+      embedQueriesHere(
+        space,
+        lazyQueries(() => loadTextModel(modelsDir, BGE_MANIFEST)),
+      );
+  }
+}
+
 /** The CLAP space and the chosen speech model, each only when all of its files are in the models folder. */
 export async function installedAudioModels(
   modelsDir: string,
@@ -323,19 +355,13 @@ export async function installedAudioModels(
   } = {},
   speechId?: string,
 ): Promise<{ spaces?: Embedder[]; transcriber?: Transcriber }> {
-  const present = async (m: ModelManifest): Promise<boolean> => {
-    for (const f of m.files) {
-      if (!(await exists(join(modelFolder(modelsDir, m), f.path)))) return false;
-    }
-    return true;
-  };
-  const clap = (await present(CLAP_MANIFEST))
+  const clap = (await present(modelsDir, CLAP_MANIFEST))
     ? ((await loaders.clap?.(modelsDir)) ??
       lazyEmbedder(CLAP_MANIFEST, "audio", () => loadClap(modelsDir)))
     : undefined;
   const chosen = speechId ?? (await chosenSpeech(modelsDir));
   let speechReady = true;
-  for (const m of speechManifests(chosen)) if (!(await present(m))) speechReady = false;
+  for (const m of speechManifests(chosen)) if (!(await present(modelsDir, m))) speechReady = false;
   const speech = speechReady
     ? ((await loaders.speech?.(chosen, modelsDir)) ??
       lazySpeech(speechModel(chosen), () => loadSpeech(chosen, modelsDir)))
@@ -499,10 +525,63 @@ export interface WebIndexOptions {
   models?: string;
   /** Renders changed pages; the recorded browser choice when absent. */
   capture?: () => Capture | Promise<Capture>;
+  /** The service that captures changed pages, in place of any browser. */
+  captureWith?: PageCapture;
+  /** "provider-terms" accepts a service that is sent addresses under its own retention terms. */
+  retention?: Retention;
+}
+
+type Skipped = { skipped: { url: string; reason: string }[] };
+
+function webSourceFor(index: Index, o: WebIndexOptions, skipped: Skipped["skipped"]) {
+  const stateDir = o.state ?? defaultStateDir();
+  return webSource({
+    ...(o.urls !== undefined && { urls: o.urls }),
+    ...(o.urlFile !== undefined && { urlFile: o.urlFile }),
+    ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
+    stateDir,
+    robots: o.ignoreRobots !== true,
+    force: o.rebuild === true,
+    onSkip: (url, reason) => skipped.push({ url, reason }),
+    ...(o.captureWith !== undefined
+      ? {
+          captureWith: o.captureWith,
+          isIndexed: async (id) => (await index.get({ id })) !== null,
+          ...(o.retention !== undefined && { retention: o.retention }),
+        }
+      : {
+          capture:
+            o.capture ??
+            (async () => {
+              const choice = await readBrowserChoice(stateDir);
+              const own = Object.keys(choice).length === 0;
+              const executablePath = own
+                ? browserExecutable(o.models ?? defaultModelsDir())
+                : undefined;
+              return playwrightCapture({
+                ...choice,
+                ...(executablePath !== undefined && { executablePath }),
+              });
+            }),
+        }),
+  });
+}
+
+/** What `indexWeb` would capture and embed. With `captureWith` it sends the service nothing: the pages to capture and their price are in `capture`. */
+export async function pendingWeb(
+  index: Index,
+  o: WebIndexOptions & ReadOptions,
+): Promise<PendingResult & Skipped> {
+  const skipped: Skipped["skipped"] = [];
+  const result = await pendingSource(index, webSourceFor(index, o, skipped), {
+    ...(o.deadlineMs !== undefined && { deadlineMs: o.deadlineMs }),
+    ...(o.signal !== undefined && { signal: o.signal }),
+    ...(o.rebuild !== undefined && { rebuild: o.rebuild }),
+  });
+  return { ...result, skipped };
 }
 
 /** Indexes the pages a URL list, a URL file or a sitemap names, here, into any index; no link is followed. */
-type Skipped = { skipped: { url: string; reason: string }[] };
 export async function indexWeb(
   index: Index,
   o: WebIndexOptions & { wait?: true },
@@ -515,29 +594,8 @@ export async function indexWeb(
   index: Index,
   o: WebIndexOptions,
 ): Promise<SourceSyncResult & Skipped> {
-  const stateDir = o.state ?? defaultStateDir();
-  const skipped: { url: string; reason: string }[] = [];
-  const source = webSource({
-    ...(o.urls !== undefined && { urls: o.urls }),
-    ...(o.urlFile !== undefined && { urlFile: o.urlFile }),
-    ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
-    stateDir,
-    robots: o.ignoreRobots !== true,
-    force: o.rebuild === true,
-    onSkip: (url, reason) => skipped.push({ url, reason }),
-    capture:
-      o.capture ??
-      (async () => {
-        const choice = await readBrowserChoice(stateDir);
-        const own = Object.keys(choice).length === 0;
-        const executablePath = own ? browserExecutable(o.models ?? defaultModelsDir()) : undefined;
-        return playwrightCapture({
-          ...choice,
-          ...(executablePath !== undefined && { executablePath }),
-        });
-      }),
-  });
-  const result = await syncSource(index, source, syncChoices(o));
+  const skipped: Skipped["skipped"] = [];
+  const result = await syncSource(index, webSourceFor(index, o, skipped), syncChoices(o));
   return { ...result, skipped };
 }
 
@@ -572,6 +630,8 @@ export async function folderStatus(
     checkDeadline();
     const hidden = await source.hidden?.();
     checkDeadline();
+    const captureServices = await recordedServices(o.state ?? defaultStateDir());
+    checkDeadline();
     const retention = [
       ...(theirRetention ?? []).filter((r) => r.kind === "embedder"),
       ...(conversion?.retention ?? []).map((r) => ({
@@ -586,6 +646,7 @@ export async function folderStatus(
       ...(hidden && hidden.files + hidden.folders > 0 && { hidden }),
       ...(conversion !== undefined && { conversion }),
       ...(retention.length > 0 && { retention }),
+      ...(captureServices.length > 0 && { captureServices }),
       providers: await readProviders(o.models ?? defaultModelsDir()),
       baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
         ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),

@@ -1,0 +1,147 @@
+name: Reranker bench
+
+# Scores each hosted reranker, and the local one beside them, on the 200 questions of the document
+# bench. See docs/bench.md. The hosted ones are billed to the keys in the secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      reranker:
+        description: One reranker by its full name, or all
+        default: all
+
+concurrency:
+  group: reranker-bench
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+jobs:
+  score:
+    name: ${{ matrix.reranker }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      # One that fails leaves the others running.
+      fail-fast: false
+      matrix:
+        include:
+          - reranker: local
+          - reranker: gateway/typesafe-ai/jev-1.16.0
+          - reranker: gateway/voyage/rerank-3
+            retention: allow
+          - reranker: openrouter/typesafe/jev-1.16
+          - reranker: openrouter/mongodb/rerank-3
+            retention: allow
+          - reranker: openrouter/mongodb/rerank-3-lite
+            retention: allow
+          - reranker: openrouter/cohere/rerank-5-pro
+          - reranker: openrouter/cohere/rerank-5-fast
+    env:
+      RERANKER: ${{ matrix.reranker }}
+      RETENTION: ${{ matrix.retention }}
+    steps:
+      # A job holds only the secret of its own route.
+      - name: Look for the route's secret
+        id: route
+        env:
+          ONLY: ${{ inputs.reranker }}
+          AI_GATEWAY_API_KEY: ${{ startsWith(matrix.reranker, 'gateway/') && secrets.AI_GATEWAY_API_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ startsWith(matrix.reranker, 'openrouter/') && secrets.OPENROUTER_API_KEY || '' }}
+        run: |
+          if [ "$ONLY" != all ] && [ "$ONLY" != "$RERANKER" ]; then
+            echo "Not asked for."
+            exit 0
+          fi
+          case "$RERANKER" in
+            gateway/*) needs="AI_GATEWAY_API_KEY" ;;
+            openrouter/*) needs="OPENROUTER_API_KEY" ;;
+            *) needs="" ;;
+          esac
+          for name in $needs; do
+            if [ -z "${!name}" ]; then
+              echo "::warning title=$RERANKER skipped::The secret $name is not set."
+              echo "\`$RERANKER\`: skipped, the secret \`$name\` is not set." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out
+        if: steps.route.outputs.run
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        if: steps.route.outputs.run
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        if: steps.route.outputs.run
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Score the questions
+        if: steps.route.outputs.run
+        env:
+          AI_GATEWAY_API_KEY: ${{ startsWith(matrix.reranker, 'gateway/') && secrets.AI_GATEWAY_API_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ startsWith(matrix.reranker, 'openrouter/') && secrets.OPENROUTER_API_KEY || '' }}
+        run: |
+          export GROVEINDEX_MODELS="$RUNNER_TEMP/models"
+          mkdir reports
+          args=()
+          if [ "$RERANKER" != local ]; then
+            args+=(--reranker "$RERANKER")
+            if [ "$RETENTION" = allow ]; then args+=(--allow-retention); fi
+            # Two searches show whether the route answers, before the models are downloaded.
+            node bench/documents/run.ts --fixture "${args[@]}"
+          fi
+          node src/cli.ts setup
+          node bench/documents/run.ts --measure "${args[@]}" > reports/measure.json
+          node bench/documents/run.ts --context "${args[@]}" > reports/context.json
+
+      # Also after a failure, for what was measured before it.
+      - name: Write the row
+        if: always() && steps.route.outputs.run
+        run: |
+          if [ ! -s reports/measure.json ]; then
+            echo "\`$RERANKER\`: failed, see the job's log." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cat reports/*.json
+          [ -s reports/context.json ] || echo '{}' > reports/context.json
+          {
+            echo "| Reranker | MRR | Right document and place first | First hit's passage answers | Added ms | Tokens of 200 searches | US dollars of 200 searches |"
+            echo "| --- | --- | --- | --- | --- | --- | --- |"
+            jq -r --arg name "$RERANKER" --slurpfile context reports/context.json '
+              (.rerankedQuality // .quality).overall as $all
+              | $context[0].contexts.passage as $passage
+              | [
+                  "`\($name)`", $all.mrr, $all.anchorAccuracy,
+                  (if $passage then
+                    ([$passage[] | .count * .first] | add) / ([$passage[].count] | add)
+                  else "failed" end),
+                  (.meanAddedMs // ""), (.promptTokens // ""), (.usd // "")
+                ]
+              | "| " + (map(tostring) | join(" | ")) + " |"
+            ' reports/measure.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Name the reports
+        if: always() && steps.route.outputs.run
+        id: name
+        run: echo "name=${RERANKER//\//-}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the reports
+        if: always() && steps.route.outputs.run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reranker-bench-${{ steps.name.outputs.name }}
+          path: reports/
+          if-no-files-found: warn

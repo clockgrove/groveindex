@@ -8,6 +8,8 @@ import {
   RejectedKeyError,
   type RouteFactory,
 } from "../route.ts";
+import { catalogModel, isBge } from "../catalog.ts";
+import { cloudflareVendor } from "./cloudflare-vendor.ts";
 import { MAX_RETRIES, realSleep, waitMs } from "./retry.ts";
 
 /** A failure of the service is mostly over at once, and a search waits for it. */
@@ -32,6 +34,8 @@ function mediaPart(kind: HostedInput, bytes: Uint8Array) {
 
 export const cloudflare: RouteFactory = (ctx) => {
   if (!ctx.cloudflare) throw new GroveIndexError("invalid_input", "missing Cloudflare gateway");
+  const vendorPath = catalogModel("cloudflare", ctx.vendor, ctx.model)?.vendorPath;
+  if (vendorPath !== undefined) return cloudflareVendor(ctx, vendorPath);
   const { accountId, gatewayId } = ctx.cloudflare;
   const url = `${ctx.baseUrl}/accounts/${accountId}/ai/run/@cf/${ctx.vendor}/${ctx.model}`;
   const headers = new Headers({
@@ -49,7 +53,7 @@ export const cloudflare: RouteFactory = (ctx) => {
       const gemma = ctx.model === "embeddinggemma-2";
       const item = items[0]!;
       const body = !gemma
-        ? { text: items }
+        ? { text: items, ...(isBge(ctx.model) && { pooling: "cls" }) }
         : typeof item === "string"
           ? { input: items, dimensions: ctx.dimension }
           : {
@@ -102,20 +106,20 @@ export const cloudflare: RouteFactory = (ctx) => {
       }
       const result = record(reply.result) ? reply.result : {};
       const rows = result.data;
-      const row: unknown = Array.isArray(rows) ? rows[0] : undefined;
-      const vector = gemma ? (record(row) ? row.embedding : undefined) : row;
+      const vectors: unknown[] = (Array.isArray(rows) ? rows : []).map((row: unknown) =>
+        gemma ? (record(row) ? row.embedding : undefined) : row,
+      );
       if (
-        !Array.isArray(rows) ||
-        rows.length !== 1 ||
-        !Array.isArray(vector) ||
-        !vector.every(Number.isFinite)
+        vectors.length !== items.length ||
+        !vectors.every((v): v is number[] => Array.isArray(v) && v.every(Number.isFinite))
       ) {
         throw new GroveIndexError("remote_failed", "invalid Workers AI embedding response");
       }
-      if (vector.length === ctx.dimension) ctx.recordCloudflare?.(serialized, vector);
+      if (vectors.length === 1 && vectors[0]!.length === ctx.dimension)
+        ctx.recordCloudflare?.(serialized, vectors[0]!);
       const promptTokens = record(result.usage) ? result.usage.prompt_tokens : undefined;
       return {
-        vectors: [vector],
+        vectors,
         ...(typeof promptTokens === "number" &&
           Number.isSafeInteger(promptTokens) &&
           promptTokens >= 0 && { usage: { promptTokens } }),

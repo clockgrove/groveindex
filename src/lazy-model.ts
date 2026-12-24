@@ -49,6 +49,20 @@ export function lazyEmbedder(
   };
 }
 
+/** The query half of a local text model, loaded on first use. */
+export function lazyQueries(
+  load: () => Promise<Pick<Required<Embedder>, "embedQueries">>,
+): Pick<Required<Embedder>, "embedQueries" | "ready" | "warm"> {
+  const model = deferred(load);
+  return {
+    ready: model.ready,
+    async warm() {
+      await model.get();
+    },
+    embedQueries: async (texts) => (await model.get()).embedQueries(texts),
+  };
+}
+
 export function lazySpeech(
   model: Pick<ReturnType<typeof speechModel>, "id" | "revision">,
   load: () => Promise<Transcriber>,

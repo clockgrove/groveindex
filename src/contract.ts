@@ -55,6 +55,8 @@ export interface EmbedderIdentity {
 /** One vector space of an index: its embedder and what it takes in. */
 export type SpaceDescription = EmbedderIdentity & {
   inputs: EmbedderInput[];
+  /** Present when a hosted space embeds a search's words with a local copy of its model. */
+  localQueries?: true;
   /** A hosted space's route, model, key variable name (never the key) and published prices. */
   hosted?: HostedDescriptor & { prices: Pick<PriceRow, "input" | "unit" | "usd" | "source">[] };
 };
@@ -225,6 +227,26 @@ export interface ConversionForecast {
   ids: string[];
 }
 
+/** Pages a sync would have a service capture, counted without asking it. */
+export interface CaptureForecast {
+  /** The service's id. */
+  service: string;
+  pages: number;
+  /** What the service charges for them. */
+  price: Price;
+  /** The ids of the documents that would be captured. */
+  ids: string[];
+}
+
+/** A service that captured web pages. */
+export interface CaptureService {
+  id: string;
+  /** True when it was sent the pages' addresses. */
+  leavesMachine: boolean;
+  /** The terms under which it keeps what it is sent. */
+  retention?: Retention;
+}
+
 /** A converter that would improve results but cannot run here, and the command that installs what it needs. */
 export interface MissingConverter {
   converter: string;
@@ -288,6 +310,8 @@ export interface PendingResult {
   fingerprint: string;
   /** Present when the source converts; counted before any conversion runs. */
   conversion?: ConversionForecast;
+  /** Present when a named service captures the source's pages. They are in `needed`; what embedding them takes is not counted, nor is this price part of `price`. */
+  capture?: CaptureForecast;
 }
 
 export interface FindQuery extends ReadOptions {
@@ -655,6 +679,8 @@ export interface IndexStatus {
   conversion?: ConversionStatus;
   /** The retention terms each hosted embedder and converter this index used worked under; absent when none is hosted. */
   retention?: { kind: "embedder" | "converter"; id: string; retention: Retention }[];
+  /** The services that captured web pages with this machine's state directory; added by the folder surfaces, absent when there are none. */
+  captureServices?: CaptureService[];
   /** One entry per hosted space, only when `checkDrift` was asked. */
   drift?: SpaceDrift[];
 }
@@ -1282,7 +1308,12 @@ export async function pendingSource(
   source: Source,
   o: ReadOptions & { rebuild?: boolean } = {},
 ): Promise<PendingResult> {
-  return withDeadline(o, async () => pendingListing(index, source, await source.list(), o));
+  return withDeadline(o, async () => {
+    if (!source.forecastCaptures) return pendingListing(index, source, await source.list(), o);
+    const { docs, capture } = await source.forecastCaptures();
+    const work = await pendingListing(index, source, docs, o);
+    return { ...work, needed: [...work.needed, ...capture.ids], capture };
+  });
 }
 
 async function pendingListing(
