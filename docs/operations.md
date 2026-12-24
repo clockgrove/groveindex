@@ -19,6 +19,8 @@ One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. I
 
 Both settings take a positive integer of bytes. Anything else stops the start with `invalid_input`.
 
+Files are read in processes beside the server. A PDF of a few pages takes about 0.3 GiB, one of 50 pages with figures about 1.1 GiB, and the limits leave one up to about 1.7 GiB. One file is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. The steps of a hosted conversion don't wait. When the container still runs out of memory, the kernel ends one of these processes before the server, and that file fails with `decode_failed`.
+
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 
 A server loads the text and vector indexes into the index cache when it starts, and for a bucket again each time a write changes them. A search then does not wait for them. An index that does not fit is not loaded, and searches read it from the store. Compare `groveindex_index_bytes` with `groveindex_cache_limit_bytes{cache="index"}`. A text index takes several times its files' size in memory, so leave room.

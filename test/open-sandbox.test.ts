@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
+import { deflateSync } from "node:zlib";
 import { convert } from "@clockgrove/groveconvert";
 import { readDocument } from "../src/parser.ts";
 import { OpenSandbox, serverScope } from "../src/sandbox.ts";
+import { pdf } from "./helpers/documents.ts";
 
 // CI's `check` job allows the sandbox and sets this, so there it must start.
 const required = process.env.GROVEINDEX_TEST_SANDBOX === "1";
@@ -59,7 +61,11 @@ test("texts share a sandbox, and one that fails fails alone", { skip }, async (t
   assert.equal(used(), 2, "the one that was stopped is replaced");
 
   // Its process is gone by the time the next text comes, or goes while it is asked.
-  const last = asked.mock.calls.at(-1)!.this as unknown as { child: { kill(s: string): void } };
+  const last = asked.mock.calls.at(-1)!.this as unknown as {
+    child: { pid: number; kill(s: string): void };
+  };
+  const score = await readFile(`/proc/${last.child.pid}/oom_score_adj`, "utf8");
+  assert.equal(score, "1000\n", "the kernel ends it before the server");
   last.child.kill("SIGKILL");
   assert.ok((await read("fourth")).cut);
 
@@ -74,6 +80,38 @@ test("texts share a sandbox, and one that fails fails alone", { skip }, async (t
   gate.resolve();
   await long;
   assert.equal(used(), before + 1, "the texts a long one held up share a new process");
+});
+
+const readPdf = (bytes: Uint8Array) =>
+  serverScope(() => readDocument({ bytes, hints: { mediaType: "application/pdf" } }, "file"));
+
+test("a server's parser has the memory for a PDF of many pages", { skip }, async () => {
+  const pages = Array.from({ length: 30 }, (_, n) => `Page ${n} of a report`);
+  const { document } = await readPdf(pdf(pages));
+  for (const page of pages) assert.ok(document.markdown.includes(page), page);
+});
+
+test("a PDF that needs too much memory fails alone", { skip }, async () => {
+  // Its one page is the same 64 MiB of spaces, 32 times.
+  const spaces = deflateSync(Buffer.alloc(64 * 1024 ** 2, " "));
+  const huge = Buffer.concat([
+    Buffer.from(`%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${"4 0 R ".repeat(32)}] >> endobj
+4 0 obj << /Filter /FlateDecode /Length ${spaces.length} >> stream
+`),
+    spaces,
+    Buffer.from("\nendstream endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n"),
+  ]);
+  const [refused, other] = await Promise.allSettled([
+    readPdf(new Uint8Array(huge)),
+    readPdf(pdf(["another file"])),
+  ]);
+  assert.equal(refused.status, "rejected");
+  assert.equal(refused.reason.code, "decode_failed");
+  assert.match(refused.reason.message, /too much memory|out of memory/);
+  assert.equal(other.status, "fulfilled");
 });
 
 test("a long text that starts the sandbox holds no other up", { skip }, async (t) => {
