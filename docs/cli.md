@@ -65,7 +65,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx outliers <ids...>`      | Order documents by distance from the rest, most distant first       |
 | `gidx warm`                   | Open existing tables and load query models                          |
 | `gidx status`                 | Show the index's state                                              |
-| `gidx collections`            | List the collections in a store                                     |
+| `gidx collections`            | List an index's collections                                         |
 | `gidx put [file]`             | Index documents you hand over, by id                                |
 | `gidx job <id>`               | Follow, pause, resume or cancel an ingest job                       |
 | `gidx patch [ids...]`         | Set declared fields on documents of any origin                      |
@@ -79,7 +79,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx token`                  | Mint a [signed read token](access.md#signed-tokens) offline         |
 | `gidx get <id>`               | Read one stored document                                            |
 | `gidx list`                   | Page through stored documents                                       |
-| `gidx serve`                  | Serve a folder or object store over HTTP, with MCP at `/mcp`        |
+| `gidx serve`                  | Serve an index over HTTP, with MCP at `/mcp`                        |
 | `gidx adopt`                  | After a lost disk, take over an index's copy in a bucket            |
 | `gidx mcp`                    | Run the MCP server over stdio                                       |
 
@@ -320,6 +320,8 @@ Output, one line per hit: rank, id and [score](concepts.md#how-a-search-ranks).
 With `--passages`, each hit is followed by one indented line per passage: its kind, where it lies, and its text. With `--context`, the text around the matches follows, indented.
 
 A hit whose best view is anchored also shows that view's kind and moment, such as `transcript 0:10.0–0:15.0` for an audio file in an index with a transcriber.
+
+`note: there are more hits; raise --limit.` follows the hits when the limit left some out.
 
 `note: the index is stale; run gidx index.` follows the hits when an index was built from a folder and that folder changed since the last run, or when a folder build never finished. An index filled only by `put`, and the answer to a filtered key or token, get no note. See [what is compared](concepts.md#sync-and-freshness).
 
@@ -673,20 +675,21 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 ## Environment variables
 
-| Variable                                                                                                                           | Read by                                      | What it holds                                                                             |
-| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `GROVEINDEX_API_KEY`                                                                                                               | `--server`                                   | The server's API key (rename with `--server-key-env`)                                     |
-| `GROVEINDEX_<FLAG>`                                                                                                                | `serve`                                      | Any flag of `serve`, such as `GROVEINDEX_STORE_ENDPOINT` ([settings](deploy.md#settings)) |
-| `GROVEINDEX_MODELS`                                                                                                                | every command                                | The model folder, when `--models` is not given                                            |
-| `GROVEINDEX_DEVICE`                                                                                                                | local inference                              | Device mode when `--device` is absent (`auto` or `cpu`)                                   |
-| `GROVEINDEX_STATE`                                                                                                                 | every command                                | The state directory, when `--state` is not given                                          |
-| `GROVEINDEX_FFMPEG`                                                                                                                | commands that decode audio                   | The FFmpeg binary, when `--ffmpeg` is not given                                           |
-| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                   | `find-public`, `mcp --public`                | Openverse app credentials, for higher rate limits                                         |
-| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                                                         | `find-public`, `save-public`, `mcp --public` | The key of each keyed provider, read only when it is named                                |
-| `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `find-public`, `save-public`, `mcp --public` | Other endpoints for the providers, such as a test server                                  |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                                                  | `serve`, `adopt`                             | Default credentials of the copy                                                           |
-| the names given to `--copy-credential`                                                                                             | `serve`, `adopt`                             | Explicit credentials of the copy                                                          |
-| the names given to `--blob-credential`                                                                                             | `serve`                                      | `s3://` blob source credentials                                                           |
+| Variable                                                                                                                           | Read by                                      | What it holds                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `GROVEINDEX_API_KEY`                                                                                                               | `--server`                                   | The server's API key (rename with `--server-key-env`)                                    |
+| `GROVEINDEX_<FLAG>`                                                                                                                | `serve`                                      | Any flag of `serve`, such as `GROVEINDEX_COPY_ENDPOINT` ([settings](deploy.md#settings)) |
+| `GROVEINDEX_EMBEDDER_KEY`, `GROVEINDEX_SPACE_KEY`, `GROVEINDEX_TEXT_KEY`, `GROVEINDEX_RERANKER_KEY`                                | `serve`                                      | The key of each hosted service, when no `--…-key-env` names a variable                   |
+| `GROVEINDEX_MODELS`                                                                                                                | every command                                | The model folder, when `--models` is not given                                           |
+| `GROVEINDEX_DEVICE`                                                                                                                | local inference                              | Device mode when `--device` is absent (`auto` or `cpu`)                                  |
+| `GROVEINDEX_STATE`                                                                                                                 | every command                                | The state directory, when `--state` is not given                                         |
+| `GROVEINDEX_FFMPEG`                                                                                                                | commands that decode audio                   | The FFmpeg binary, when `--ffmpeg` is not given                                          |
+| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                   | `find-public`, `mcp --public`                | Openverse app credentials, for higher rate limits                                        |
+| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                                                         | `find-public`, `save-public`, `mcp --public` | The key of each keyed provider, read only when it is named                               |
+| `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `find-public`, `save-public`, `mcp --public` | Other endpoints for the providers, such as a test server                                 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                                                  | `serve`, `adopt`                             | Default credentials of the copy                                                          |
+| the names given to `--copy-credential`                                                                                             | `serve`, `adopt`                             | Explicit credentials of the copy                                                         |
+| the names given to `--blob-credential`                                                                                             | `serve`                                      | `s3://` blob source credentials                                                          |
 
 ## Output and errors
 
