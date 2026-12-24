@@ -297,6 +297,22 @@ test("the next sync reads what could not be read, and nothing else", async (t) =
   loads.length = 0;
   await syncSource(index, documents);
   assert.deepEqual(loads, []);
+
+  // Now all are indexed. One that can't be read keeps what the index has of it.
+  const later: Source = {
+    ...documents,
+    list: async () => (await documents.list()).map((d) => ({ ...d, version: "2" })),
+  };
+  for (const readsViews of [true, false]) {
+    Object.defineProperty(index, "readsViews", { value: readsViews, configurable: true });
+    await chmod(paths.closed!, 0);
+    await writeFile(paths.changed!, spokenWav("fresh words", { leadS: 20 }));
+    spoil = true;
+    const third = await syncSource(index, later);
+    assert.deepEqual(failed(third)?.length, 2);
+    for (const id of ["changed", "closed"])
+      assert.equal((await index.find({ words: id })).hits[0]?.view, "t0", id);
+  }
 });
 
 test("a batch ends by the size of its media", async () => {

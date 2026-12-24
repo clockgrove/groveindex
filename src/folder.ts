@@ -38,7 +38,6 @@ import {
   type SourceDocument,
   type SourceOmission,
   SourceOmitted,
-  changed,
   isSidecarValue,
   matchesFieldType,
   problemOf,
@@ -261,7 +260,7 @@ export function folderSource(
   const root = resolve(dir);
   const conversions = folderConversions(root, options);
   const NATIVE_IMAGES = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
-  /** The files as they were listed, by path. */
+  /** The files as they were listed, by path: a recording is read only while it is the same. */
   const listed = new Map<string, string>();
 
   /** Opens a file of the folder. */
@@ -402,18 +401,19 @@ export function folderSource(
       let media: Awaited<ReturnType<typeof mediaOf>>;
       let bytes = new Uint8Array();
       try {
-        const file = await openFile(abs);
-        try {
-          s = await file.stat();
-          media = await mediaOf(abs, () => openFile(abs));
-          // A recording is never held whole.
-          if (media === undefined || pointerSize(s.size))
-            bytes = new Uint8Array(await file.readFile({ signal: readOptions().signal }));
-          const now = identity(await file.stat());
-          if (now !== (listed.get(doc.path) ?? identity(s)) && !isLfsPointer(bytes))
-            throw changed();
-        } finally {
-          await file.close();
+        media = await mediaOf(abs, () => openFile(abs));
+        // One that is written while it is read is read once more. The next run reads it again.
+        for (let tries = 2; ; ) {
+          const file = await openFile(abs);
+          try {
+            s = await file.stat();
+            // A recording is never held whole.
+            if (media === undefined || pointerSize(s.size))
+              bytes = new Uint8Array(await file.readFile({ signal: readOptions().signal }));
+            if (--tries === 0 || identity(await file.stat()) === identity(s)) break;
+          } finally {
+            await file.close();
+          }
         }
       } catch (error) {
         if (!unreadable(error)) throw error;
@@ -451,7 +451,7 @@ export function folderSource(
       if (media !== undefined)
         return mediaDocument(
           media,
-          { path: abs, within: root, listed: identity(s) },
+          { path: abs, within: root, listed: listed.get(doc.path) ?? identity(s) },
           { ...options, ...videoOptions },
         );
       const only = { bytes, views: [{ view: "", image: bytes }] };

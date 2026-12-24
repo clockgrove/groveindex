@@ -1334,6 +1334,8 @@ interface SyncDocument {
   sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
+  /** Set when it could not be read: what the index holds of it stays as it is. */
+  keep?: boolean;
   content?: SyncContent;
 }
 ```
@@ -1833,6 +1835,8 @@ interface SourceDocument {
   fields?: Record<string, FieldValue>;
   sidecar?: SidecarFields;
   provenance?: Omit<Provenance, "origin">;
+  /** Set when it could not be read: what the index holds of it stays as it is. */
+  keep?: boolean;
   metadata?: Record<string, unknown>;
 }
 ```

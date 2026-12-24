@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -81,14 +81,12 @@ describe("a plain folder as a source", () => {
     );
   });
 
-  it("reports a file that is replaced between listing and reading as changed", async () => {
+  it("reports a file that is gone or leads elsewhere when it is read as changed", async () => {
     const files = { "sub/note.md": "a red lantern", "boat.png": "a green boat" };
     const other = await folder({ "note.md": "another note", "boat.png": "another boat" });
     const move = (from: string) => rename(from, `${from}.kept`);
     const cases: Record<string, (root: string) => Promise<unknown>> = {
       gone: (root) => Promise.all(Object.keys(files).map((f) => rm(join(root, f)))),
-      edited: (root) =>
-        Promise.all(Object.keys(files).map((f) => writeFile(join(root, f), "edited"))),
       link: async (root) => {
         for (const f of Object.keys(files)) {
           await move(join(root, f));
@@ -110,6 +108,69 @@ describe("a plain folder as a source", () => {
         const { views, problem } = await source.load(doc);
         assert.deepEqual([views, problem?.code, problem?.again], [[], "decode_failed", true], name);
       }
+    }
+  });
+
+  it("indexes a file with its text that is written to all the time, or saved by replacing it", async () => {
+    const root = await folder({ "log.md": "lantern\n", "note.md": "a green boat" });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    const source = folderSource(root);
+    const list = source.list;
+    source.list = async (...args) => {
+      const docs = await list(...args);
+      await writeFile(join(root, "saved"), "a blue harbour");
+      await rename(join(root, "saved"), join(root, "note.md"));
+      return docs;
+    };
+    let writing = true;
+    const writer = (async () => {
+      while (writing) {
+        await appendFile(join(root, "log.md"), "lantern\n");
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    })();
+    try {
+      const { unread } = await syncSource(index, source);
+      assert.equal(unread, undefined);
+      assert.equal((await index.find({ words: "lantern" })).hits[0]?.id, "log.md");
+      assert.equal((await index.find({ words: "blue harbour" })).hits[0]?.id, "note.md");
+    } finally {
+      writing = false;
+      await writer;
+      await index.close();
+    }
+  });
+
+  it("keeps the text of a document whose file cannot be read this time", async () => {
+    const root = await folder({ "note.md": "a red lantern", "other.md": "a green boat" });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      await syncSource(index, folderSource(root));
+      await writeFile(join(root, "note.md"), "a blue harbour");
+      await writeFile(join(root, "other.md"), "a green boat at sea");
+      const source = folderSource(root);
+      const load = source.load;
+      source.load = async (doc, model) => {
+        if (doc.id === "note.md") await rename(join(root, doc.id), join(root, ".away"));
+        return load(doc, model);
+      };
+      const { unread, written } = await syncSource(index, source);
+      assert.deepEqual([unread?.map((u) => u.id), written], [["note.md"], 1]);
+      assert.equal((await index.find({ words: "red lantern" })).hits[0]?.id, "note.md");
+
+      await rename(join(root, ".away"), join(root, "note.md"));
+      assert.equal((await syncSource(index, folderSource(root))).written, 1);
+      assert.equal((await index.find({ words: "blue harbour" })).hits[0]?.id, "note.md");
+    } finally {
+      await index.close();
     }
   });
 

@@ -631,6 +631,7 @@ export async function sourceChanges(
       const row = held.get(item.path);
       checkOwner(item.id, row, origin);
       if (!rebuild && row) {
+        if (item.keep) continue;
         if (
           row.version === item.version &&
           row.meta.split(":", 1)[0] === documentMeta(item, fields) &&
@@ -1043,6 +1044,10 @@ async function refreshBatch(
     const model = passageModelOf(o.embedders);
     const loaded = await source.load(item, model);
     checkDeadline();
+    if (was && loaded.problem?.again) {
+      o.unread?.push({ id: item.id, ...loaded.problem });
+      continue;
+    }
     const sha256 = loaded.sha256 ?? memo?.sha256 ?? sha256Hex(loaded.bytes);
     const meta = listedMeta + metaSuffix(loaded.views, o);
     const version = keptVersion(item.version, loaded.problem);
@@ -1151,16 +1156,24 @@ async function refreshBatch(
   const settled = await Promise.allSettled(calls.map((c) => c.result));
   checkDeadline();
   for (const s of settled) if (s.status === "rejected") throw s.reason;
-  for (const { item, pieces } of toWrite) {
+  for (const { item, pieces } of [...toWrite]) {
     const error = pieces.map((p) => damaged.get(p.sha256)).find((e) => e !== undefined);
     // The transcriber may have reported it.
     if (error && !o.unread?.some((u) => u.id === item.id && u.message === error.message))
       o.unread?.push({ id: item.id, ...problemOf(error) });
     const again = o.unread?.find((u) => u.id === item.id && u.again);
-    const kept = again && sources.find((row) => row.path === item.path);
-    if (kept) {
-      kept.version = keptVersion(kept.version, again);
-      kept.sha256 = contentHash(kept.sha256, again);
+    if (!again) continue;
+    const at = sources.findIndex((row) => row.path === item.path);
+    const row = sources[at]!;
+    row.version = keptVersion(row.version, again);
+    row.sha256 = contentHash(row.sha256, again);
+    // What the index holds of it stays until it can be read.
+    if (previous.has(item.path)) {
+      sources.splice(at, 1);
+      toWrite.splice(
+        toWrite.findIndex((w) => w.item === item),
+        1,
+      );
     }
   }
   const fresh = new Map<string, CachedVector[]>();

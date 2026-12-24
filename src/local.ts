@@ -689,7 +689,10 @@ export class LocalIndex implements Index {
         });
       }
       await this.supersede(
-        changes.stale.filter((d) => contents.get(d.id) !== undefined).map((d) => d.id),
+        changes.stale
+          .filter((d) => contents.get(d.id) !== undefined)
+          .filter((d) => !unread.some((u) => u.id === d.id && u.again))
+          .map((d) => d.id),
       );
       if (stats.written + stats.removed > 0) await tended(this.store);
       // The vectors a paid rebuild needs again are kept until every document is back.
