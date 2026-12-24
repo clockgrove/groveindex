@@ -99,7 +99,7 @@ describe("the index tool with urls and sitemap", () => {
         fields: SURFACE_FIELDS,
       }),
     );
-    (index as LocalIndex).close();
+    await (index as LocalIndex).close();
   });
 
   test("on a remote index", async () => {

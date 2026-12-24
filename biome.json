@@ -166,6 +166,10 @@
       }
     },
     {
+      "includes": ["test/**/*.ts"],
+      "linter": { "rules": { "nursery": { "noFloatingPromises": "error" } } }
+    },
+    {
       "includes": ["skills/**/*.md"],
       "markdown": { "formatter": { "enabled": false } }
     }

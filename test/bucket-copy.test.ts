@@ -204,7 +204,7 @@ test("a program killed at any upload of a publish leaves a copy the next one com
     let first: BucketCopy | undefined;
     const dying = failing(bucket, (command) => {
       if (!/^(Put|Complete)/.test(command) || ++uploads !== kill) return false;
-      first?.close();
+      void first?.close();
       return true;
     });
     first = await BucketCopy.open({ dir, ledger, bucket: dying, format });
@@ -240,7 +240,7 @@ test("a publish that failed is followed by another commit, and both arrive", asy
   const failed = await BucketCopy.open({ dir, ledger, bucket: dying, format, retryMs: 3_600_000 });
   const lost = failed.publish();
   await until(() => !!failed.failure);
-  failed.close();
+  void failed.close();
   await assert.rejects(lost, { code: "unavailable" });
   await work();
   await copy.publish();
@@ -265,7 +265,7 @@ test("a program killed after its swap landed finds its own mark in `current`", a
         !command.input.Key?.endsWith("/current")
       )
         return reply;
-      dying?.close();
+      void dying?.close();
       throw new Error("killed");
     },
   } as unknown as S3Client;
@@ -866,7 +866,7 @@ test("an erase, then a kill before the publish: the next program's publish leave
   await copy.publish();
   ledger.done(queued!.seqs);
   await copy.publish();
-  copy.close();
+  await copy.close();
   close();
   // Another program erases the id and is killed before it publishes.
   const program = `import { writeSync } from "node:fs";
@@ -963,7 +963,7 @@ test("a swap that is refused for good is shown, a failed upload in parts is ende
   await published;
   assert.equal(copy.failure, undefined);
   assert.deepEqual(await bucket.unfinished(), []);
-  copy.close();
+  await copy.close();
 
   // An upload that never ends is ended when the copy is closed, and so is every stream of it:
   // the bucket here takes the start of a body and nothing more.
@@ -1000,7 +1000,7 @@ test("a swap that is refused for good is shown, a failed upload in parts is ende
   const lost = stuck.publish();
   await until(() => waiting);
   await new Promise((resolve) => setTimeout(resolve, 100));
-  stuck.close();
+  void stuck.close();
   await assert.rejects(lost, { code: "unavailable" });
   await new Promise((resolve) => setTimeout(resolve, 100));
 });

@@ -248,7 +248,7 @@ test("the next step finishes a reset that was killed while it dropped a table", 
   assert.ok(left.some((name) => name.startsWith("documents_")));
   const { index, store } = await program(t, dir);
   assert.deepEqual(await ids(index), []);
-  (await store.hold()).release();
+  await (await store.hold()).release();
   assert.deepEqual(await tables(), ["index_format.lance"]);
   assert.deepEqual((await index.put(note("new"))).writtenIds, ["new"]);
   assert.deepEqual(await ids(index), ["new"]);

@@ -592,6 +592,8 @@ test("the earlier version of a document saved again waits for a removal's rewrit
 
   // Saved again: the old text starts no rewrite, and no removal waits.
   await index.put({ id: "kept", markdown: "a new text about bridges" });
+  // Not complete for the moment in which the copy deletes what its last publish replaced.
+  assert.ok(await published());
   assert.deepEqual((await index.status()).removal, { complete: true });
   await looks();
   assert.ok((await holding(`${WORD}old`)).length > 0, "it waits");

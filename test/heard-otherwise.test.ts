@@ -177,11 +177,11 @@ it("a search says whether it is fresh without reading every record, and sees eac
     assert.deepEqual(await search(same), [true, undefined]);
     assert.deepEqual(await search(other), [false, undefined]);
   }
-  writer.close();
+  await writer.close();
   await syncSource(other, source());
   assert.deepEqual(await search(same), [false, undefined]);
   assert.deepEqual(await search(other), [true, undefined]);
-  for (const index of [same, other]) index.close();
+  for (const index of [same, other]) await index.close();
 });
 
 it("a search of a build that never finished names its source without reading every record", async (t) => {
