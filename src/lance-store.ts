@@ -676,7 +676,6 @@ export class LanceStore implements Store {
     await this.quiet(async () => {
       const names = ledger.facts(DROPPING);
       for (const name of names) {
-        this.tables.get(name)?.close();
         this.tables.delete(name);
         this.unshow(name);
         await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
@@ -690,10 +689,12 @@ export class LanceStore implements Store {
     });
   }
 
-  /** A table that is dropped is shown by no search from then on. */
+  /**
+   * A table that is dropped is shown by no search from then on. Like every table the store lets
+   * go of while it runs, it is not closed: LanceDB refuses to close a table that a search reads.
+   */
   private unshow(name: string) {
     this.pins?.delete(name);
-    this.shown.get(name)?.t.close();
     this.shown.delete(name);
   }
 
@@ -1144,7 +1145,6 @@ export class LanceStore implements Store {
       });
     if (names.includes(FORMAT_TABLE))
       return checkFormat(await this.connection(), mode !== "read", this.tables, this.formatVersion);
-    this.tables.get(FORMAT_TABLE)?.close();
     this.tables.delete(FORMAT_TABLE);
     if (names.length) throw unsupportedFormat();
     if (this.remote || mode !== "write") return undefined;
@@ -3553,7 +3553,6 @@ export class LanceStore implements Store {
     });
     let dropped = false;
     for (const name of names) {
-      this.tables.get(name)?.close();
       this.tables.delete(name);
       this.unshow(name);
       const folder = join(this.dir, `${name}.lance`);
@@ -3610,7 +3609,6 @@ export class LanceStore implements Store {
     if (drop.size === 0) return;
     const remove = async () => {
       for (const name of drop) {
-        this.tables.get(name)?.close();
         this.tables.delete(name);
         await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
       }
