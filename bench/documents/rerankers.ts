@@ -7,11 +7,7 @@ import { markdownToText } from "@clockgrove/groveconvert";
 import { syncSource } from "../../src/contract.ts";
 import type { IndexHit } from "../../src/contract.ts";
 import { folderSource } from "../../src/folder.ts";
-import {
-  HOSTED_RERANKERS,
-  type HostedRerankerName,
-  hostedReranker,
-} from "../../src/hosted/reranker.ts";
+import { HOSTED_RERANKERS, hostedReranker } from "../../src/hosted/reranker.ts";
 import {
   BGE_MANIFEST,
   CLAP_MANIFEST,
@@ -348,7 +344,7 @@ try {
     for (const id of values["index-only"] ? [] : values.reranker) {
       let loaded: Reranker;
       if (Object.hasOwn(HOSTED_RERANKERS, id)) {
-        const name = id as HostedRerankerName;
+        const name = id as keyof typeof HOSTED_RERANKERS;
         // Billed. The scores are kept in `--scores`, so a second run pays nothing.
         loaded = hostedReranker(name, {
           retention: HOSTED_RERANKERS[name].zeroRetention ? "zero" : "provider-terms",
