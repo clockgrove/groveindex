@@ -241,19 +241,25 @@ export class FolderSaves {
   }
 
   async status(job: string): Promise<IngestJobStatus> {
-    const counts = (await this.host.store.ledger())?.job(job);
-    if (!counts)
+    const status = await this.known(job);
+    if (!status)
       throw new GroveIndexError("not_found", "Unknown job.", {
         hint: "Use an id that submit, sync or a large put returned.",
       });
-    return this.statusOf(counts);
+    return status;
   }
 
-  private statusOf(counts: JobCounts): IngestJobStatus {
+  /**
+   * A job with a removal is not done before the folder's copy in a bucket has the removal: until
+   * then a restore of the copy would bring the document back.
+   */
+  private statusOf(counts: JobCounts, behind: boolean): IngestJobStatus {
     const details = (counts.details ?? {}) as Details;
     const outcome =
-      counts.control ?? (counts.waiting ? "running" : counts.failed ? "failed" : "committed");
-    const blocked = outcome === "running" ? this.blocked : undefined;
+      counts.control ??
+      (counts.waiting || behind ? "running" : counts.failed ? "failed" : "committed");
+    const copy = behind && !counts.waiting ? this.host.store.copy?.status().error : undefined;
+    const blocked = outcome === "running" ? (copy ?? this.blocked) : undefined;
     return {
       job: counts.job,
       collection: counts.collection,
@@ -286,8 +292,25 @@ export class FolderSaves {
 
   /** As `status`, or undefined when there is no such job. */
   async known(job: string): Promise<IngestJobStatus | undefined> {
-    const counts = (await this.host.store.ledger())?.job(job);
-    return counts && this.statusOf(counts);
+    const ledger = await this.host.store.ledger();
+    const counts = ledger?.job(job);
+    return counts && this.statusOf(counts, ledger!.unpublishedRemovals(job).length > 0);
+  }
+
+  /** Refuses a write once another server has taken over the folder's copy in a bucket. */
+  private admit() {
+    this.host.store.copy?.admit();
+  }
+
+  /**
+   * Whether the folder's copy in a bucket lacks a removal of this job. A program that publishes
+   * the copy does so first, and waits for the swap or for its first failure.
+   */
+  private async behind(job: string): Promise<boolean> {
+    const ledger = await this.ledger();
+    if (!ledger.unpublishedRemovals(job).length) return false;
+    await this.host.store.copy?.reach();
+    return ledger.unpublishedRemovals(job).length > 0;
   }
 
   async control(job: string, action: "pause" | "resume" | "cancel"): Promise<IngestJobStatus> {
@@ -303,6 +326,7 @@ export class FolderSaves {
   }
 
   async submit(request: IngestRequest): Promise<IngestJobStatus> {
+    this.admit();
     const { client, transcriber, runId } = request;
     const options: PutOptions = { ...(client && { client }), ...(transcriber && { transcriber }) };
     const seen = new Set<string>();
@@ -353,6 +377,7 @@ export class FolderSaves {
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
   async sync(request: SyncRequest): Promise<SyncResult> {
     const { host } = this;
+    this.admit();
     host.checkSync(request);
     const origin = host.originOf(request);
     const { changes, needed, gone } = await host.writing(async () => {
@@ -502,18 +527,18 @@ export class FolderSaves {
     await writeFile(part, bytes, { flush: true });
     await rename(part, join(folder, name));
     await syncFolders(folder, made ? this.host.store.dir : folder);
-    return name;
+    // As the ledger names it: its place in the folder, which is its name in a copy too.
+    return `${QUEUE_FOLDER}/${name}`;
   }
 
   private async drop(files: string[]) {
-    for (const name of files)
-      await rm(join(this.host.store.dir, QUEUE_FOLDER, name), { force: true });
+    for (const name of files) await rm(join(this.host.store.dir, name), { force: true });
   }
 
   private async load(name: string, cache: Map<string, QueueFile>): Promise<QueueFile> {
     let file = cache.get(name);
     if (!file) {
-      const bytes = await readFile(join(this.host.store.dir, QUEUE_FOLDER, name)).catch(() => {
+      const bytes = await readFile(join(this.host.store.dir, name)).catch(() => {
         throw new GroveIndexError("unavailable", "The submitted document is missing.");
       });
       file = JSON.parse(bytes.toString()) as QueueFile;
@@ -530,6 +555,7 @@ export class FolderSaves {
     documents: { doc: PutDocument; sourcePath?: string; prepared: Prepared }[],
     options: PutOptions,
   ): Promise<Saved> {
+    this.admit();
     const file: QueueFile = { options, documents: {}, sourcePaths: {} };
     for (const { doc, sourcePath } of documents) {
       file.documents[doc.id] = doc;
@@ -564,13 +590,17 @@ export class FolderSaves {
    * Patches or removes documents for a caller that waits, when no write was confirmed since it
    * chose them at `at`: else it answers nothing, and the caller chooses again. Answers how many
    * of them the index held at the commit. `whoever` removes them whichever origin added them.
+   *
+   * A removal waits for the folder's copy in a bucket, where it has one. When the copy does not
+   * have the removal yet, the answer names its job, which is done once the copy has it.
    */
   async change(
     ids: string[],
     at: number,
     fields?: Record<string, FieldValue>,
     whoever = false,
-  ): Promise<number | undefined> {
+  ): Promise<{ changed: number; job?: string } | undefined> {
+    this.admit();
     const works = ids.map(
       (id): Work => ({
         id,
@@ -584,7 +614,8 @@ export class FolderSaves {
     // A change behind a paused job's write of its document stays in the ledger, and is made in
     // its turn once that job goes on.
     const made = await this.settle(queued.job, queued.seqs, false);
-    return made.filter((result) => result !== "unchanged").length;
+    const changed = made.filter((result) => result !== "unchanged").length;
+    return { changed, ...(!fields && (await this.behind(queued.job)) && { job: queued.job }) };
   }
 
   /**
@@ -1134,6 +1165,8 @@ export class FolderSaves {
       ledger.forget(Date.now() - KEPT_MS);
     });
     await this.drop(dropped);
+    // The answer does not wait for the folder's copy in a bucket. A removal's does, in `change`.
+    store.copy?.soon();
     if (waited.length) store.tendLater();
     // A job's documents are counted here, and how long each waited. A caller's own are its request's.
     const op = operation();

@@ -10,4 +10,10 @@ export interface RemoveResult {
   queued: number;
   /** When they were removed. Every copy is gone once `status().removal` is complete, or names a later time. */
   at: string;
+  /**
+   * Set when the index keeps a copy in a bucket that does not have the removal yet: searches no
+   * longer find the documents, and a restore of the copy still would. The job with this id is done
+   * once the copy has the removal.
+   */
+  job?: string;
 }

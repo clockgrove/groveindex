@@ -781,7 +781,16 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     if (checked.issues) return invalidBody(checked.issues);
     // Even configuration-only reads must check the root, inside the tenant's read slot.
     const format = raw.format?.bind(raw);
-    if (format && (op === "sync" || op === "put" || op === "patch" || op === "remove")) {
+    const writes = op === "sync" || op === "put" || op === "patch" || op === "remove";
+    if (writes && tenant.follows)
+      throw new GroveIndexError(
+        "store_locked",
+        "This server follows an index's copy and takes no writes.",
+        {
+          hint: "Send writes to the server that writes the index.",
+        },
+      );
+    if (format && writes) {
       await tenant.queued(format);
     }
     // Validated above; the schemas mirror the contract's request types.
@@ -830,7 +839,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       }
       case "remove": {
         const request = body as RequestBodies["remove"];
-        return c.json(await index.remove("ids" in request ? request.ids : request));
+        const result = await index.remove("ids" in request ? request.ids : request);
+        // Accepted, and not complete until the index's copy in a bucket has it.
+        return c.json(result, result.job ? 202 : 200);
       }
     }
 

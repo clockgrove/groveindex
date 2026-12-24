@@ -884,6 +884,16 @@
               }
             }
           },
+          "202": {
+            "description": "Removed, and not yet in the index's copy in a bucket; wait for `job`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveAnswer"
+                }
+              }
+            }
+          },
           "default": {
             "description": "A failure",
             "content": {
@@ -2461,6 +2471,40 @@
               }
             },
             "required": ["complete"]
+          },
+          "copy": {
+            "description": "The index's copy in a bucket, when it keeps one.",
+            "type": "object",
+            "properties": {
+              "writer": {
+                "type": "boolean",
+                "description": "Whether this server writes the copy."
+              },
+              "lacking": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "The saves made here that the copy does not have yet."
+              },
+              "error": {
+                "description": "Why publishing fails right now.",
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "Stable. A later server may send a code this version does not define; accept it."
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "hint": {
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "message"]
+              }
+            },
+            "required": ["writer", "lacking"]
           },
           "disk": {
             "type": "object",
@@ -5268,6 +5312,10 @@
             "maximum": 9007199254740991
           },
           "at": {
+            "type": "string"
+          },
+          "job": {
+            "description": "Set, with HTTP 202, when the index's copy in a bucket does not have the removal yet. The job is done once it has.",
             "type": "string"
           }
         },

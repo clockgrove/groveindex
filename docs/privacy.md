@@ -77,12 +77,16 @@ Standalone local conversion and browser capture, and MCP over stdio on macOS and
 1. Every file and index that held the documents is written again without them. A folder does this with the removal itself.
 2. The replaced files are deleted.
 
-Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. A document replaced by a new version goes the same way.
+Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. With a [copy in a bucket](operations.md#a-copy-in-a-bucket), that includes every object and unfinished upload of the copy there. A [replaced server](operations.md#a-copy-in-a-bucket) can upload a file after that; it goes when the next removal completes.
+
+This holds for a removal: `remove`, a document a sync removes, and a rebuild.
+
+**A document saved again** is different. Search finds only the new version at once, but the earlier version's text stays in the store's files until the next removal's rewrite takes it along, or for up to a day when there is none. It is not counted in `removal`. To clear it sooner, run [`gidx erase`](cli.md#gidx-erase), or remove the document and save it again.
 
 `index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since` is when the oldest removal with copies left was made. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
 
 - **A server** does both steps on its own and looks every 30 seconds, so it takes about 5 minutes.
-- **In code or at the command line**, a later write does them, or `index.finishRemoval()`. `gidx erase` does both at once, without waiting for searches, which can then fail.
+- **In code or at the command line**, a later write does them, or `index.finishRemoval()`. `gidx erase` does both at once, for removals and for earlier versions of saved documents, without waiting for searches, which can then fail.
 
 To compare an index with your own records, `index.list({ limit: 1000, offset })` returns every document's id in pages. To ask about a few ids, use `index.list({ filter: [{ field: "id", op: "in", value: ids }] })`: an id it does not return is not stored.
 
@@ -97,7 +101,7 @@ Search stops finding a deleted file at the next `gidx index`. Its text leaves th
 - **The conversion**, in the [state directory](cli.md#global-options), is deleted by that `gidx index`, or by a later one if it is less than 10 minutes old.
 - **The index**, `<folder>/.gidx`, is rewritten without the text by that `gidx index`. The replaced files stay at least 2 minutes, for searches still reading them, and the next `gidx index` after that deletes them. `gidx erase` does it at once.
 
-The old text of an edited file goes the same way, but its index files may be rewritten one `gidx index` later.
+The old text of an edited file is the earlier version of [a document saved again](#removed-documents): its index files are rewritten with the next deleted file's, or by the first `gidx index` after it is a day old.
 
 To remove both at once, run `gidx index --rebuild`. It embeds every file again, and a search running at that moment can fail.
 
