@@ -118,7 +118,9 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
         };
         await assert.rejects(sync(store, source("b", ["z"])), /interrupted/);
         store.putSources = write;
-        assert.ok((await rowsOf(store)).some((r) => r.id === "z"));
+        // A folder's save is one commit, so there it leaves no rows without a source.
+        if (!(store instanceof LanceStore))
+          assert.ok((await rowsOf(store)).some((r) => r.id === "z"));
         await startOver(store, [emb], "t", "b");
         await sync(store, source("b", []));
         assert.deepEqual(await rowsOf(store), before);

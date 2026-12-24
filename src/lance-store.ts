@@ -19,8 +19,8 @@ import {
   Changes,
   documentKey,
   documentRecord,
-  embedderRecords,
-  type Gone,
+  EMBEDDERS_KEY,
+  embeddersRecord,
   PARTS,
   RECORD_COLUMNS,
   SOURCE_COLUMNS,
@@ -30,7 +30,7 @@ import {
 } from "./documents-table.ts";
 import { halfMade } from "./half-made.ts";
 import { s3Root } from "./lease.ts";
-import { checkDeadline, publishChanges, readStart } from "./deadline.ts";
+import { checkDeadline, finishChanges, publishChanges, readStart } from "./deadline.ts";
 import { fingerprint, type Removal, type RemovalStatus, removalStatus } from "./removal.ts";
 import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,6 +50,7 @@ import {
   checkFormat,
   FOLDER_FORMAT_VERSION,
   FORMAT_TABLE,
+  FORMAT_VERSION,
   formatRecord,
   type IndexFormat,
   initializeFormat,
@@ -102,6 +103,11 @@ export interface LanceStoreOptions {
   storageOptions?: Record<string, string>;
   /** The location is an object-store URI, not a local folder: table presence comes from the connection. */
   remote?: boolean;
+  /**
+   * A folder that keeps a bucket's tables, for an index that is built on disk and then copied into
+   * a bucket. A folder and a bucket keep an index differently, so neither opens the other's.
+   */
+  bucketTables?: boolean;
 }
 
 const importLanceDefault = async (): Promise<LanceModules> => ({
@@ -452,7 +458,7 @@ export class LanceStore implements Store {
       })),
       fields: options.fields,
     };
-    this.layout = tableLayout(origin, !options.remote);
+    this.layout = tableLayout(origin, !options.remote && !options.bucketTables);
     this.storageOptions = options.storageOptions;
     if (options.remote) {
       this.remote = new LanceCommit(
@@ -690,6 +696,11 @@ export class LanceStore implements Store {
     return this.db;
   }
 
+  /** The format of an index that is kept as this store keeps it. */
+  private get formatVersion(): number {
+    return this.layout.documents ? FOLDER_FORMAT_VERSION : FORMAT_VERSION;
+  }
+
   format(): Promise<IndexFormat | undefined> {
     return this.guard("read");
   }
@@ -719,12 +730,7 @@ export class LanceStore implements Store {
         }
       });
     if (names.includes(FORMAT_TABLE))
-      return checkFormat(
-        await this.connection(),
-        mode !== "read",
-        this.tables,
-        FOLDER_FORMAT_VERSION,
-      );
+      return checkFormat(await this.connection(), mode !== "read", this.tables, this.formatVersion);
     this.tables.get(FORMAT_TABLE)?.close();
     this.tables.delete(FORMAT_TABLE);
     if (names.length) throw unsupportedFormat();
@@ -739,7 +745,7 @@ export class LanceStore implements Store {
       const db = await this.m.lancedb.connect(staging, sessionOption(this.m.lancedb));
       let record: IndexFormat;
       try {
-        record = await initializeFormat(db, formatRecord(FOLDER_FORMAT_VERSION));
+        record = await initializeFormat(db, formatRecord(this.formatVersion));
       } finally {
         db.close();
       }
@@ -776,13 +782,21 @@ export class LanceStore implements Store {
     if (name === this.layout.rowsName) this.stored.clear();
     if (mode !== "write") return undefined;
     await rm(folder, { recursive: true, force: true });
+    if (name === this.layout.rowsName && !this.layout.documents) {
+      this.tables.delete(this.layout.sourcesName);
+      await rm(join(this.dir, `${this.layout.sourcesName}.lance`), {
+        recursive: true,
+        force: true,
+      });
+    }
     // A deleted store folder leaves the connection pointing at nothing; connect afresh.
     this.db = undefined;
     const t = await (await this.connection()).createEmptyTable(name, this.schemas(name), {
       mode: "overwrite",
     });
     // Two merges that overlap can then never leave one key twice.
-    if (name === this.layout.rowsName) await t.setUnenforcedPrimaryKey("key");
+    if (name === this.layout.rowsName && this.layout.documents)
+      await t.setUnenforcedPrimaryKey("key");
     this.tables.set(name, t);
     return t;
   }
@@ -895,13 +909,18 @@ export class LanceStore implements Store {
       }
     };
     if (this.remote) return this.remote.batch(() => run(true));
+    await this.save(() => work());
+  }
+
+  /** Runs one save of a folder: what it changes in the documents table is one commit, or nothing. */
+  private async save(work: () => Promise<void>): Promise<void> {
     if (this.pending) return work();
     const changes = new Changes();
     await this.saving.run(changes, async () => {
       this.removing = undefined;
       try {
         await work();
-        await this.commit(changes);
+        await finishChanges(() => this.commit(changes));
       } finally {
         changes.closed = true;
         this.removing = undefined;
@@ -921,7 +940,7 @@ export class LanceStore implements Store {
   private async change(add: (changes: Changes) => void | Promise<void>): Promise<void> {
     const open = this.pending;
     if (open) await add(open);
-    else await this.batch(() => this.change(add));
+    else await this.save(() => this.change(add));
   }
 
   /**
@@ -1544,9 +1563,13 @@ export class LanceStore implements Store {
       const t = await this.table(name, "read");
       if (!t) continue;
       checkDeadline();
-      const rows = await t.query().where("_row = 'embedder'").select(["_record"]).toArray();
-      const held = toEmbedders(rows);
-      if (rows.length && (!newest || held.at > newest.at)) newest = held;
+      const [row] = await t
+        .query()
+        .where(`key = ${sqlString(EMBEDDERS_KEY)}`)
+        .select(["_record"])
+        .toArray();
+      const held = row && toEmbedders(row);
+      if (held && (!newest || held.at > newest.at)) newest = held;
     }
     return newest?.records ?? [];
   }
@@ -1569,10 +1592,7 @@ export class LanceStore implements Store {
 
   async recordEmbedders(records: EmbedderRecord[]): Promise<void> {
     if (this.layout.documents)
-      return this.change((changes) => {
-        changes.remove({ kind: "embedder" });
-        changes.put(embedderRecords(records, Date.now()));
-      });
+      return this.change((changes) => changes.put([embeddersRecord(records, Date.now())]));
     const rows = records.map((r, position) => ({
       position,
       ...r,
@@ -1755,7 +1775,10 @@ export class LanceStore implements Store {
   async sourcesByPaths(tree: string, paths: string[]): Promise<SourceRow[]> {
     if (!paths.length) return [];
     if (this.layout.documents)
-      return this.readSources(`key IN (${sqlList(paths.map((path) => documentKey(tree, path)))})`);
+      return this.readSources(
+        `key IN (${sqlList(paths.map((path) => documentKey(tree, path)))})`,
+        true,
+      );
     return this.readSources(`tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`);
   }
 
@@ -1803,13 +1826,17 @@ export class LanceStore implements Store {
     }
   }
 
-  private async readSources(where: string): Promise<SourceRow[]> {
+  /** With `named`, the filter names documents' rows by key, and nothing else is asked of them. */
+  private async readSources(where: string, named = false): Promise<SourceRow[]> {
     // Without a rows table its sources describe nothing that exists.
     const rows = await this.table(this.layout.rowsName, "read");
     if (!rows) return [];
     if (this.layout.documents) {
       checkDeadline();
-      const held = rows.query().where(`_row = 'document' AND (${where})`).select(SOURCE_COLUMNS);
+      const held = rows
+        .query()
+        .where(named ? where : `_row = 'document' AND ${where}`)
+        .select(SOURCE_COLUMNS);
       return (await held.toArray()).map(toSource);
     }
     return (await this.select(this.layout.sourcesName, where)).map((o) => ({
@@ -2139,7 +2166,9 @@ export class LanceStore implements Store {
       for (const column of await this.vectorsDue(rows))
         await rows.createIndex(column, { config: this.vectorIndex(), replace: true });
     }
-    for (const name of [this.layout.rowsName, "vectors", "jobs", "ingest"]) {
+    const { documents, rowsName, sourcesName, builtName } = this.layout;
+    const kept = documents ? [rowsName] : [rowsName, sourcesName, builtName];
+    for (const name of [...kept, "vectors", "jobs", "ingest"]) {
       const t = await this.table(name, "read");
       if (t) await compact(t);
     }
@@ -2618,7 +2647,7 @@ export class LanceStore implements Store {
     // The record of the embedders is the folder's, wherever it was written.
     for (const name of await this.documentTables())
       if (name !== this.layout.rowsName)
-        await (await this.table(name, "modify"))?.delete("_row = 'embedder'");
+        await (await this.table(name, "modify"))?.delete(`key = ${sqlString(EMBEDDERS_KEY)}`);
     for (const name of names) {
       this.tables.get(name)?.close();
       this.tables.delete(name);
@@ -2645,11 +2674,20 @@ export class LanceStore implements Store {
     const present = (await readdir(this.dir).catch(() => []))
       .filter((name) => name.endsWith(".lance"))
       .map((name) => name.slice(0, -6));
-    const { rowsName } = this.layout;
+    // The rows, the source versions and the build record describe each other and go together.
+    const together = this.ownTables.filter((name) => name !== EMBEDDER_TABLE);
     const drop = new Set<string>();
-    for (const name of [FORMAT_TABLE, rowsName, "vectors", "jobs", "ingest", REMOVALS_TABLE]) {
+    for (const name of [
+      FORMAT_TABLE,
+      ...this.ownTables,
+      "vectors",
+      "jobs",
+      "ingest",
+      REMOVALS_TABLE,
+    ]) {
       if (!present.includes(name) || drop.has(name) || !(await this.isDamaged(name))) continue;
       if (name === FORMAT_TABLE) for (const every of present) drop.add(every);
+      else if (together.includes(name)) for (const one of together) drop.add(one);
       else drop.add(name);
     }
     if (drop.size === 0) return;

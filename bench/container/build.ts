@@ -18,6 +18,7 @@ import { syncSource } from "../../src/contract.ts";
 import { FORMAT_VERSION } from "../../src/index-format.ts";
 import type { Embedder } from "../../src/embedder.ts";
 import { hostedEmbedder, listCollections, openIndex, type StoreSpec } from "../../src/index.ts";
+import { LanceStore } from "../../src/lance-store.ts";
 import { loadSiglip2 } from "../../src/siglip2.ts";
 import { closeIndex, defaultModelsDir, SURFACE_FIELDS } from "../../src/surface.ts";
 import { loadTextModel } from "../../src/text-model.ts";
@@ -50,10 +51,19 @@ export async function build(o: { store: StoreSpec; spaces: Embedder[]; documents
   if (found.some((c) => c.name === "default" && c.documents === o.documents)) return false;
   const [embedder, ...spaces] = o.spaces.map(blended);
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
+  // A folder here is on its way into a bucket, so it keeps a bucket's tables.
+  const store =
+    "dir" in o.store
+      ? await LanceStore.open(o.store.dir, {
+          embedders: [embedder!, ...spaces],
+          fields: SURFACE_FIELDS,
+          bucketTables: true,
+        })
+      : o.store;
   const index = await openIndex({
     backend: "local",
     dir,
-    store: o.store,
+    store,
     embedder: embedder!,
     spaces,
     fields: SURFACE_FIELDS,

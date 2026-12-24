@@ -53,7 +53,7 @@ test("a save in a folder is one commit on its documents table", async (t) => {
   assert.equal((await index.status()).documents, 1);
   // The document, its embedders and its parts are rows of the one table.
   assert.equal(await table.countRows("_row = 'document'"), 1);
-  assert.equal(await table.countRows("_row = 'embedder'"), 1);
+  assert.equal(await table.countRows("_row = 'embedders'"), 1);
   const tables = (await readdir(dir)).filter((name) => name.endsWith(".lance"));
   assert.deepEqual(
     tables.filter((name) => /^(rows|sources|built|embedders)/.test(name)),

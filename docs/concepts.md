@@ -185,7 +185,7 @@ Each tenant has one write queue across its collections. A filesystem writer wait
 
 ### Tables
 
-In a folder, an index keeps one documents table for each set of embedders. It holds a row for each searchable part of a document, a row for the document itself, a row for each embedder and a row for each collection's build record. A save, a replacement or a removal is one commit on that table, with the parts a document no longer has leaving in the same commit, so a reader sees all of a save or none of it. A save that fails part way changes nothing. The key column is declared as the table's primary key.
+In a folder, an index keeps one documents table for each set of embedders. It holds a row for each searchable part of a document, a row for the document itself, a row for the embedders and a row for each collection's build record. A save, a replacement or a removal is one commit on that table, with the parts a document no longer has leaving in the same commit, so a reader sees all of a save or none of it. A save that fails part way changes nothing. The key column is declared as the table's primary key.
 
 In a bucket, the parts, the documents, the build records and the embedders are tables of their own, and a journal finishes a save that was cut off.
 

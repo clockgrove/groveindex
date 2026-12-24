@@ -1,13 +1,13 @@
 /**
  * The documents table of an index in a folder: one row per searchable part of a document, one per
- * document, one per embedder and one per collection's build record. A save changes all of them in
+ * document, one for the embedders and one per collection's build record. A save changes all of them in
  * one commit.
  */
 import type { Removal } from "./removal.ts";
 import type { BuiltFrom, EmbedderRecord, SourceRow } from "./store.ts";
 
 /** What a row is. Only a part has a vector or words, so only a part is found by a search. */
-export type RowKind = "part" | "document" | "embedder" | "built";
+export type RowKind = "part" | "document" | "embedders" | "built";
 
 /**
  * The columns the table has beside a part's. A declared field starts with a letter, so it never
@@ -60,24 +60,18 @@ export const builtRecord = (tree: string, built: BuiltFrom): Record_ => ({
 
 export const toBuilt = (o: Record_): BuiltFrom => JSON.parse(o._record as string) as BuiltFrom;
 
-/** One row per space, in order. `at` says when the set was recorded: a folder's newest set stands. */
-export const embedderRecords = (records: EmbedderRecord[], at: number): Record_[] =>
-  records.map((record, position) => ({
-    key: `#embedder ${position}`,
-    _row: "embedder",
-    _record: JSON.stringify({ position, at, record }),
-  }));
+export const EMBEDDERS_KEY = "#embedders";
 
-/** The recorded set and when it was recorded, from its rows. */
-export function toEmbedders(rows: Record_[]): { at: number; records: EmbedderRecord[] } {
-  const held = rows
-    .map(
-      (o) =>
-        JSON.parse(o._record as string) as { position: number; at: number; record: EmbedderRecord },
-    )
-    .sort((a, b) => a.position - b.position);
-  return { at: held[0]?.at ?? 0, records: held.map((h) => h.record) };
-}
+/** One row for the set, in order. `at` says when it was recorded: a folder's newest set stands. */
+export const embeddersRecord = (records: EmbedderRecord[], at: number): Record_ => ({
+  key: EMBEDDERS_KEY,
+  _row: "embedders",
+  _record: JSON.stringify({ at, records }),
+});
+
+/** The recorded set and when it was recorded. */
+export const toEmbedders = (o: Record_): { at: number; records: EmbedderRecord[] } =>
+  JSON.parse(o._record as string);
 
 /** Rows that a save takes out. */
 export type Gone =
@@ -85,12 +79,10 @@ export type Gone =
   /** Every part of these documents. */
   | { tree: string; paths: string[] }
   /** Everything of a collection: its parts, documents and build record. */
-  | { tree: string }
-  | { kind: RowKind };
+  | { tree: string };
 
 export function goneWhere(gone: Gone): string {
   if ("keys" in gone) return `key IN (${sqlList(gone.keys)})`;
-  if ("kind" in gone) return `_row = ${sqlString(gone.kind)}`;
   const tree = `tree = ${sqlString(gone.tree)}`;
   return "paths" in gone ? `${PARTS} AND ${tree} AND path IN (${sqlList(gone.paths)})` : tree;
 }
@@ -101,7 +93,6 @@ function taker(gone: Gone): (o: Record_) => boolean {
     const keys = new Set(gone.keys);
     return (o) => keys.has(o.key as string);
   }
-  if ("kind" in gone) return (o) => o._row === gone.kind;
   const paths = "paths" in gone ? new Set(gone.paths) : undefined;
   return (o) =>
     o.tree === gone.tree && (!paths || (o._row === "part" && paths.has(o.path as string)));
