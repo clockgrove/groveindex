@@ -1,123 +1,292 @@
 import type * as Ai from "ai";
-import { readFetch } from "../deadline.ts";
+import { readFetch, withDeadline } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
 import type { Reranker } from "../rerank.ts";
+import { ROUTES } from "./catalog.ts";
 import { loadPeer } from "./peer.ts";
 import type { Retention } from "./route.ts";
+import { openrouterClient } from "./routes/openrouter.ts";
+import { realSleep, waitMs } from "./routes/retry.ts";
 
-/** The rerankers served through Vercel AI Gateway, by the name a setting gives. */
+interface HostedRerankerInfo {
+  /** A decision model answers one yes-or-no question per passage; a reranking model scores them itself. */
+  kind: "decision" | "reranking";
+  /** Whether a request can ask the route to keep nothing. */
+  zeroRetention: boolean;
+  /** The OpenRouter provider slug a request is pinned to. */
+  provider?: string;
+}
+
+/** The hosted rerankers, by `<route>/<vendor>/<model>`. */
 export const HOSTED_RERANKERS = {
-  jev: { model: "typesafe-ai/jev-1.16.0", kind: "decision", zeroRetention: true },
-  voyage: { model: "voyage/rerank-3", kind: "reranking", zeroRetention: false },
+  "gateway/typesafe-ai/jev-1.16.0": { kind: "decision", zeroRetention: true },
+  "gateway/voyage/rerank-3": { kind: "reranking", zeroRetention: false },
+  "openrouter/typesafe/jev-1.16": { kind: "decision", zeroRetention: true, provider: "typesafe" },
+  "openrouter/mongodb/rerank-3": { kind: "reranking", zeroRetention: false, provider: "voyageai" },
+  "openrouter/mongodb/rerank-3-lite": {
+    kind: "reranking",
+    zeroRetention: false,
+    provider: "voyageai",
+  },
+  "openrouter/cohere/rerank-5-pro": { kind: "reranking", zeroRetention: true, provider: "cohere" },
+  "openrouter/cohere/rerank-5-fast": { kind: "reranking", zeroRetention: true, provider: "cohere" },
+} as const satisfies Record<string, HostedRerankerInfo>;
+
+/** Short names for two of them. */
+const SHORT_NAMES = {
+  jev: "gateway/typesafe-ai/jev-1.16.0",
+  voyage: "gateway/voyage/rerank-3",
+} as const satisfies Record<string, keyof typeof HOSTED_RERANKERS>;
+
+export type HostedRerankerName = keyof typeof HOSTED_RERANKERS | "jev" | "voyage";
+
+/** Every name `hostedReranker` takes, the short ones first. */
+export const RERANKER_NAMES = [
+  ...Object.keys(SHORT_NAMES),
+  ...Object.keys(HOSTED_RERANKERS),
+] as HostedRerankerName[];
+
+const KEY_ENV = {
+  gateway: "AI_GATEWAY_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
 } as const;
 
-export type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
+type RerankerRoute = keyof typeof KEY_ENV;
 
 export interface HostedRerankerOptions {
-  /** The environment variable holding the Vercel AI Gateway key; `AI_GATEWAY_API_KEY` when absent. */
+  /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`. */
   keyEnv?: string;
-  /** `"zero"` (default) asks for zero data retention. Voyage offers none there and needs `"provider-terms"`. */
+  /** `"zero"` (default) asks for zero data retention. A model that cannot be asked for it on its route needs `"provider-terms"`. */
   retention?: Retention;
   /** How long to wait for the scores, in milliseconds; 5,000 when absent. */
   timeoutMs?: number;
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
+  /** Another address for the route. */
   baseUrl?: string;
-  /** Called after each request with the dollars the gateway reported, if it did. */
-  onUsage?: (usage: { model: string; count: number; usd?: number }) => void;
+  /** Called after each request with what the route reported: the tokens read and the dollars charged. */
+  onUsage?: (usage: HostedRerankerUsage) => void;
 }
 
-/** A reranker on Vercel AI Gateway: each words search sends it the query and the leading documents' passages. */
+export interface HostedRerankerUsage {
+  /** `<vendor>/<model>`. */
+  model: string;
+  /** Passages in the request. */
+  count: number;
+  promptTokens?: number;
+  usd?: number;
+}
+
+/** What a route needs for one request. */
+interface Call extends HostedRerankerInfo {
+  model: string;
+  apiKey: string;
+  retention: Retention;
+  fetch: typeof fetch;
+  baseUrl?: string;
+  report: (count: number, usage: { promptTokens?: unknown; usd?: unknown }) => void;
+}
+
+type Score = (call: Call, query: string, texts: string[]) => Promise<number[]>;
+
+const question = (i: number) => `Does passages[${i}] contain the answer to the query?`;
+
+/** The state and questions a decision model reads, in TypeSafe's own shape. */
+function decision(query: string, texts: string[]) {
+  return {
+    state: { query, passages: texts },
+    questions: Object.fromEntries(
+      texts.map((_, i) => [`p${i}`, { type: "noul" as const, instructions: question(i) }]),
+    ),
+  };
+}
+
+function probabilities(answers: unknown, count: number): number[] {
+  const given = (answers ?? {}) as Record<string, { type?: unknown; noul?: unknown } | undefined>;
+  return Array.from({ length: count }, (_, i) => {
+    const answer = given[`p${i}`];
+    return answer?.type === "noul" && typeof answer.noul === "number" ? answer.noul : Number.NaN;
+  });
+}
+
+const inGivenOrder = (ranking: { index: number; score: number }[], count: number): number[] => {
+  const scores = new Array<number>(count).fill(Number.NaN);
+  for (const { index, score } of ranking) scores[index] = score;
+  return scores;
+};
+
+const RETRY_WAIT_MS = 200;
+
+/** Asks a service that is busy, failing or out of reach once more, unless it wants a longer wait: a search is waiting. */
+const askingTwice =
+  (send: typeof fetch): typeof fetch =>
+  async (input, init) => {
+    const again = input instanceof Request ? input.clone() : input;
+    let res: Response | undefined;
+    try {
+      res = await send(input, init);
+    } catch (err) {
+      // What fetch throws when the connection fails.
+      if (!(err instanceof TypeError)) throw err;
+    }
+    if (res && res.status !== 429 && res.status < 500) return res;
+    const wait = waitMs(res?.headers, RETRY_WAIT_MS);
+    if (res && wait > RETRY_WAIT_MS) return res;
+    await res?.body?.cancel();
+    await realSleep(wait);
+    return send(again, init);
+  };
+
+const gateway: Score = async (call, query, texts) => {
+  const { createGateway } = await loadPeer<typeof import("@ai-sdk/gateway")>("@ai-sdk/gateway");
+  const { rerank, experimental_decide: decide } = await loadPeer<typeof Ai>("ai");
+  const provider = createGateway({
+    apiKey: call.apiKey,
+    // The SDK's own default otherwise: the embeddings route's older address has no decision models.
+    ...(call.baseUrl !== undefined && { baseURL: call.baseUrl }),
+    fetch: call.fetch,
+  });
+  const shared = {
+    // `call.fetch` retries, sooner than the SDK does.
+    maxRetries: 0,
+    providerOptions: {
+      gateway: {
+        ...(call.retention === "zero" && { zeroDataRetention: true }),
+        disallowPromptTraining: true,
+      },
+    },
+  };
+  const report = (metadata: Record<string, unknown> | undefined) => {
+    const cost = (metadata?.gateway as { cost?: unknown } | undefined)?.cost;
+    const usd = typeof cost === "string" && cost.trim() !== "" ? Number(cost) : cost;
+    call.report(texts.length, { usd });
+  };
+  if (call.kind === "reranking") {
+    const result = await rerank({
+      model: provider.rerankingModel(call.model),
+      query,
+      documents: texts,
+      ...shared,
+    });
+    report(result.providerMetadata);
+    return inGivenOrder(
+      result.ranking.map(({ originalIndex, score }) => ({ index: originalIndex, score })),
+      texts.length,
+    );
+  }
+  const result = await decide({
+    model: provider.decisionModel(call.model),
+    state: { query, passages: texts },
+    questions: Object.fromEntries(
+      texts.map((_, i) => [`p${i}`, { type: "boolean" as const, instructions: question(i) }]),
+    ),
+    ...shared,
+  });
+  report(result.providerMetadata);
+  return texts.map((_, i) => {
+    const answer = result.answers[`p${i}`];
+    return answer?.type === "boolean" ? answer.probability : Number.NaN;
+  });
+};
+
+const openrouter: Score = async (call, query, texts) => {
+  const client = await openrouterClient(
+    call.apiKey,
+    call.baseUrl ?? ROUTES.openrouter.baseUrl,
+    call.fetch,
+  );
+  const provider = {
+    only: [call.provider as string],
+    allowFallbacks: false,
+    ...(call.retention === "zero" && { zdr: true }),
+  };
+  // `call.fetch` retries; the SDK's own retries have no limit but time.
+  const options = { retries: { strategy: "none" as const } };
+  if (call.kind === "decision") {
+    const result = await client.decisions.create(
+      { decisionsV1Request: { model: call.model, provider, ...decision(query, texts) } },
+      options,
+    );
+    call.report(texts.length, { promptTokens: result.usage.inputTokens, usd: result.usage.cost });
+    return probabilities(result.answers, texts.length);
+  }
+  const result = await client.rerank.rerank(
+    { requestBody: { model: call.model, provider, query, documents: texts } },
+    options,
+  );
+  if (typeof result === "string") {
+    throw new GroveIndexError("remote_failed", "openrouter returned a body that is not JSON");
+  }
+  call.report(texts.length, { promptTokens: result.usage?.totalTokens, usd: result.usage?.cost });
+  return inGivenOrder(
+    result.results.map(({ index, relevanceScore }) => ({ index, score: relevanceScore })),
+    texts.length,
+  );
+};
+
+const ROUTE_SCORES: Record<RerankerRoute, Score> = { gateway, openrouter };
+
+/** A reranker on a hosted route: each words search sends it the query and the leading documents' passages. */
 export function hostedReranker(
   name: HostedRerankerName,
   options: HostedRerankerOptions = {},
 ): Reranker {
-  if (!Object.hasOwn(HOSTED_RERANKERS, name)) {
+  if (!RERANKER_NAMES.includes(name)) {
     throw new GroveIndexError("invalid_input", `There is no hosted reranker "${name}".`, {
-      details: { known: Object.keys(HOSTED_RERANKERS) },
+      details: { known: RERANKER_NAMES },
     });
   }
-  const { model, kind, zeroRetention } = HOSTED_RERANKERS[name];
+  const id = name === "jev" || name === "voyage" ? SHORT_NAMES[name] : name;
+  const info: HostedRerankerInfo = HOSTED_RERANKERS[id];
+  const route = id.slice(0, id.indexOf("/")) as RerankerRoute;
+  const model = id.slice(route.length + 1);
   const retention = options.retention ?? "zero";
   if (retention !== "zero" && retention !== "provider-terms") {
     throw new GroveIndexError("invalid_input", 'retention must be "zero" or "provider-terms"');
   }
-  if (retention === "zero" && !zeroRetention) {
+  if (retention === "zero" && !info.zeroRetention) {
     throw new GroveIndexError(
       "invalid_input",
-      `${model} has no zero-retention host on the gateway; give retention: "provider-terms"`,
+      `${model} cannot be asked for zero retention on the ${route} route; give retention: "provider-terms"`,
       { details: { option: "retention", reranker: name }, hint: 'retention: "provider-terms"' },
     );
   }
-  const keyEnv = options.keyEnv ?? "AI_GATEWAY_API_KEY";
+  const keyEnv = options.keyEnv ?? KEY_ENV[route];
   const apiKey = (options.env ?? process.env)[keyEnv];
   if (!apiKey) {
     throw new GroveIndexError(
       "credential_missing",
       `the environment variable ${keyEnv} is not set`,
-      { details: { keyEnv }, hint: `set ${keyEnv} to the Vercel AI Gateway key` },
+      { details: { keyEnv }, hint: `set ${keyEnv} to the ${route} key` },
     );
   }
-  const score = async (query: string, texts: string[]): Promise<number[]> => {
-    const { createGateway } = await loadPeer<typeof import("@ai-sdk/gateway")>("@ai-sdk/gateway");
-    const { rerank, experimental_decide: decide } = await loadPeer<typeof Ai>("ai");
-    const provider = createGateway({
-      apiKey,
-      // The SDK's own default otherwise: the embeddings route's older address has no decision models.
-      ...(options.baseUrl !== undefined && { baseURL: options.baseUrl }),
-      // A cancelled search stops its request, which would be billed.
-      fetch: readFetch(options.fetch),
-    });
-    const shared = {
-      maxRetries: 1,
-      abortSignal: AbortSignal.timeout(options.timeoutMs ?? 5000),
-      providerOptions: {
-        gateway: {
-          ...(retention === "zero" && { zeroDataRetention: true }),
-          disallowPromptTraining: true,
-        },
-      },
-    };
-    const report = (metadata: Record<string, unknown> | undefined) => {
-      const cost = (metadata?.gateway as { cost?: unknown } | undefined)?.cost;
-      const usd = typeof cost === "string" && cost.trim() !== "" ? Number(cost) : cost;
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const finite = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value);
+  const call: Call = {
+    ...info,
+    model,
+    apiKey,
+    retention,
+    // A cancelled search stops its request, which would be billed.
+    fetch: askingTwice(readFetch(options.fetch)),
+    ...(options.baseUrl !== undefined && { baseUrl: options.baseUrl }),
+    report: (count, { promptTokens, usd }) =>
       options.onUsage?.({
         model,
-        count: texts.length,
-        ...(typeof usd === "number" && Number.isFinite(usd) && { usd }),
-      });
-    };
-    if (kind === "reranking") {
-      const result = await rerank({
-        model: provider.rerankingModel(model),
-        query,
-        documents: texts,
-        ...shared,
-      });
-      report(result.providerMetadata);
-      const scores = new Array<number>(texts.length).fill(Number.NaN);
-      for (const { originalIndex, score } of result.ranking) scores[originalIndex] = score;
-      return scores;
-    }
-    const result = await decide({
-      model: provider.decisionModel(model),
-      state: { query, passages: texts },
-      questions: Object.fromEntries(
-        texts.map((_, i) => [
-          `p${i}`,
-          {
-            type: "boolean" as const,
-            instructions: `Does passages[${i}] contain the answer to the query?`,
-          },
-        ]),
-      ),
-      ...shared,
-    });
-    report(result.providerMetadata);
-    return texts.map((_, i) => {
-      const answer = result.answers[`p${i}`];
-      return answer?.type === "boolean" ? answer.probability : Number.NaN;
-    });
+        count,
+        ...(finite(promptTokens) && { promptTokens }),
+        ...(finite(usd) && { usd }),
+      }),
   };
-  return Object.assign(score, { documents: 20, passages: 4, hosted: { id: `gateway/${model}` } });
+  const score = (query: string, texts: string[]) =>
+    withDeadline({ deadlineMs: timeoutMs }, () =>
+      // Voyage refuses a whole request for one empty text, which is what a picture has.
+      ROUTE_SCORES[route](
+        call,
+        query,
+        texts.map((text) => text || " "),
+      ),
+    );
+  return Object.assign(score, { documents: 20, passages: 4, hosted: { id } });
 }

@@ -40,6 +40,20 @@ function statusError(err: unknown): unknown {
   return new HttpStatusError(e.statusCode, e.headers ?? {}, e.message);
 }
 
+export async function openrouterClient(key: string, serverURL: string, fetcher: typeof fetch) {
+  const sdk = await loadPeer<typeof import("@openrouter/sdk")>("@openrouter/sdk");
+  // Explicit empty globals and a silent logger keep OPENROUTER_* variables out of the request and the log.
+  return new sdk.OpenRouter({
+    apiKey: key,
+    serverURL,
+    httpClient: new sdk.HTTPClient({ fetcher }),
+    httpReferer: "",
+    appTitle: "",
+    appCategories: "",
+    debugLogger: { group() {}, groupEnd() {}, log() {} },
+  });
+}
+
 export const openrouter: RouteFactory = (ctx) => {
   const info = catalogModel("openrouter", ctx.vendor, ctx.model);
   const resizable = (info?.allowedDims.length ?? 0) !== 1;
@@ -47,19 +61,7 @@ export const openrouter: RouteFactory = (ctx) => {
   if (pinned === undefined) {
     throw new GroveIndexError("invalid_input", `give provider for ${ctx.vendor}/${ctx.model}`);
   }
-  const client = (async () => {
-    const sdk = await loadPeer<typeof import("@openrouter/sdk")>("@openrouter/sdk");
-    // Explicit empty globals and a silent logger keep OPENROUTER_* variables out of the request and the log.
-    return new sdk.OpenRouter({
-      apiKey: ctx.key,
-      serverURL: ctx.baseUrl,
-      httpClient: new sdk.HTTPClient({ fetcher: ctx.fetch }),
-      httpReferer: "",
-      appTitle: "",
-      appCategories: "",
-      debugLogger: { group() {}, groupEnd() {}, log() {} },
-    });
-  })();
+  const client = openrouterClient(ctx.key, ctx.baseUrl, ctx.fetch);
   return {
     async embed(kind, items) {
       // OpenRouter's embeddings API takes no document pages; no OpenRouter model lists them.

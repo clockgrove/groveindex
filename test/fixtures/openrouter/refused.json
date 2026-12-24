@@ -6,7 +6,7 @@
     "encoding_format": "float",
     "dimensions": 256,
     "provider": {
-      "only": ["openai"],
+      "only": ["azure"],
       "allow_fallbacks": false,
       "zdr": true,
       "data_collection": "deny"
