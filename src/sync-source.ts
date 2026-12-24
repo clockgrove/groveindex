@@ -19,8 +19,10 @@ import {
   type SourceDocument,
   SourceOmitted,
   type UnreadDocument,
+  contentHash,
   heldBytes,
   sha256Hex,
+  unreadable,
   viewBytes,
   viewKind,
   viewSha256,
@@ -102,9 +104,21 @@ async function loadContent(
         message: loaded.problem.message,
       });
     const views: SyncView[] = [];
-    for (const v of loaded.views) views.push(await syncView(v, send));
+    let failed: GroveIndexError | undefined;
+    for (const v of loaded.views) {
+      try {
+        views.push(await syncView(v, send));
+      } catch (error) {
+        if (!unread || !unreadable(error)) throw error;
+        failed = error;
+      }
+    }
+    if (failed) unread?.set(doc.id, { id: doc.id, code: failed.code, message: failed.message });
     return {
-      content: { sha256: loaded.sha256 ?? sha256Hex(loaded.bytes), views },
+      content: {
+        sha256: contentHash(loaded.sha256 ?? sha256Hex(loaded.bytes), failed),
+        views,
+      },
       size: loaded.views.reduce((sum, v) => sum + (sizeOf(v) ?? 0), 0),
     };
   } catch (error) {
@@ -182,11 +196,11 @@ export async function syncSource(
   };
   const jobs: string[] = [];
   const add = (r: SyncResult) => {
+    for (const item of r.unread ?? []) unread.set(item.id, item);
     if ("job" in r) {
       jobs.push(r.job);
       return;
     }
-    for (const item of r.unread ?? []) unread.set(item.id, item);
     if (r.failed) total.failed = (total.failed ?? 0) + r.failed;
     if (r.errors) total.errors = [...(total.errors ?? []), ...r.errors];
     total.written += r.written;

@@ -14,8 +14,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { open } from "node:fs/promises";
-import { delimiter, extname, join } from "node:path";
+import { lstat, open, readlink, realpath } from "node:fs/promises";
+import { delimiter, extname, join, sep } from "node:path";
 import { ConvertError } from "@clockgrove/groveconvert";
 import {
   type AudioSamples,
@@ -37,7 +37,7 @@ import { GroveIndexError } from "./errors.ts";
 import { imagePixels } from "./hosted/media.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { ffmpegPathFor, missingPiece } from "./pieces.ts";
-import { inServer, neverStarted, runSandbox, turn } from "./sandbox.ts";
+import { inServer, neverStarted, OPEN_FILES, openRegular, runSandbox, turn } from "./sandbox.ts";
 import { changed, type LoadedDocument, type LoadedView, sha256Hex } from "./source.ts";
 
 export { mediaKind };
@@ -246,6 +246,49 @@ export const captionsOf = async (text: string, type?: "vtt" | "srt") =>
 const TOO_LARGE =
   "The recording takes more room to decode than the limit of 512 MiB. If its channels or sample rate change midway, only about 90 minutes fit: convert it to one format first.";
 
+/** Runs work on a recording, which is opened for that work alone. */
+type Use = <T>(work: (source: MediaSource) => Promise<T>) => Promise<T>;
+
+/**
+ * Opens a recording for each piece of work on it, and fails with `changed` when it isn't the file it
+ * was at first: another one, one with another size or time, a link, or one outside `within`.
+ */
+function recording(source: { path: string; within?: string }): Use {
+  const { path, within } = source;
+  const same = (s: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }) =>
+    `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}`;
+  let first: string | undefined;
+  return async (work) => {
+    const file = await openRegular(path).catch((cause) => {
+      if (first !== undefined || cause.code === "ENOENT") throw changed();
+      throw new GroveIndexError("decode_failed", "The recording can't be opened.", {
+        details: { reason: "not_opened" },
+        cause,
+      });
+    });
+    try {
+      // On Linux an open file has a path of its own, which is read here.
+      const own = process.platform === "linux" ? OPEN_FILES + file.fd : undefined;
+      if (within !== undefined) {
+        const at = await (own ? readlink(own) : realpath(path)).catch(() => "");
+        if (!at.startsWith(join(await realpath(within), sep))) throw changed();
+      }
+      const now = same(await file.stat({ bigint: true }));
+      first ??= now;
+      if (now !== first) throw changed();
+      // An FFmpeg outside the sandbox is given the path itself.
+      const [done] = await Promise.allSettled([work({ path: own && inServer() ? own : path })]);
+      readOptions().signal?.throwIfAborted();
+      const after = await lstat(path, { bigint: true }).catch(() => undefined);
+      if (!after || same(after) !== first) throw changed();
+      if (done.status === "rejected") throw done.reason;
+      return done.value;
+    } finally {
+      await file.close();
+    }
+  };
+}
+
 /** One window of sound or one kept frame, decoded. */
 interface Decoded {
   startS: number;
@@ -344,33 +387,35 @@ function forPart(options: MediaOptions): MediaOptions {
   };
 }
 
-function soundViews(source: MediaSource, options: MediaOptions, inTurn: InTurn, partS: number) {
+function soundViews(use: Use, options: MediaOptions, inTurn: InTurn, partS: number) {
   let ended = false;
   const parts = new Parts((n) =>
-    inTurn(async () => {
-      const out: Decoded[] = [];
-      const chunks = audioChunks(source, {
-        ...forPart(options),
-        sampleRate: AUDIO_RATE,
-        chunkS: WINDOW_S,
-        startS: n * partS,
-        maxS: partS,
-        onEnd: () => {
-          ended = true;
-        },
-      });
-      for await (const { samples, sampleRate, startS = 0 } of chunks) {
-        const endS = startS + samples.length / sampleRate;
-        out.push({ startS, endS, bytes: encodeWav({ samples, sampleRate }) });
-      }
-      return out;
-    }),
+    inTurn(() =>
+      use(async (source) => {
+        const out: Decoded[] = [];
+        const chunks = audioChunks(source, {
+          ...forPart(options),
+          sampleRate: AUDIO_RATE,
+          chunkS: WINDOW_S,
+          startS: n * partS,
+          maxS: partS,
+          onEnd: () => {
+            ended = true;
+          },
+        });
+        for await (const { samples, sampleRate, startS = 0 } of chunks) {
+          const endS = startS + samples.length / sampleRate;
+          out.push({ startS, endS, bytes: encodeWav({ samples, sampleRate }) });
+        }
+        return out;
+      }),
+    ),
   );
   return streamViews("w", parts, () => ended);
 }
 
 function frameViews(
-  source: MediaSource,
+  use: Use,
   options: MediaOptions,
   inTurn: InTurn,
   partS: number,
@@ -379,37 +424,39 @@ function frameViews(
   let ended = false;
   const parts = new Parts(
     (n) =>
-      inTurn(async () => {
-        const out: Decoded[] = [];
-        const frames = videoFrames(source, {
-          ...forPart(options),
-          sceneThreshold,
-          everyS: frameEveryS,
-          startS: n * partS,
-          maxS: partS,
-          onEnd: () => {
-            ended = true;
-          },
-        });
-        for await (const { startS, endS, image } of frames)
-          out.push({ startS, endS, bytes: image });
-        return out;
-      }),
+      inTurn(() =>
+        use(async (source) => {
+          const out: Decoded[] = [];
+          const frames = videoFrames(source, {
+            ...forPart(options),
+            sceneThreshold,
+            everyS: frameEveryS,
+            startS: n * partS,
+            maxS: partS,
+            onEnd: () => {
+              ended = true;
+            },
+          });
+          for await (const { startS, endS, image } of frames)
+            out.push({ startS, endS, bytes: image });
+          return out;
+        }),
+      ),
     KEPT_FRAMES,
   );
   return streamViews("f", parts, () => ended);
 }
 
 async function videoViews(
-  source: MediaSource,
+  use: Use,
   options: MediaOptions,
   inTurn: InTurn,
   partS: number,
   video: Required<VideoOptions>,
 ) {
-  const frames = await frameViews(source, options, inTurn, partS, video);
+  const frames = await frameViews(use, options, inTurn, partS, video);
   try {
-    return [...frames, ...(await soundViews(source, options, inTurn, partS))];
+    return [...frames, ...(await soundViews(use, options, inTurn, partS))];
   } catch (error) {
     if (error instanceof ConvertError && error.details.reason === "no_audio") return frames;
     throw error;
@@ -435,22 +482,26 @@ export function mediaVersion(
  */
 export async function mediaDocument(
   kind: "audio" | "video",
-  source: MediaSource,
+  source: { bytes: Uint8Array } | { path: string; within?: string },
   options: FfmpegLookup & Required<VideoOptions>,
   partS = PART_S,
 ): Promise<LoadedDocument> {
   const ffmpeg = resolveFfmpeg(options);
   const read = mediaOptions(ffmpeg);
-  const file = "path" in source ? await fileSha256(source.path) : sha256Hex(source.bytes);
+  const use: Use = "path" in source ? recording(source) : (work) => work(source);
+  let file = "";
   const hash = (how: string) => sha256Hex(`${how}:${file}`);
   // What FFmpeg wrote may be in memory too, so the turn lasts until it is read and deleted.
   const inTurn: InTurn = inServer() ? turn : (work) => work();
   const bytes = new Uint8Array();
   try {
+    file = await use((s) =>
+      "path" in s ? fileSha256(s.path) : Promise.resolve(sha256Hex(s.bytes)),
+    );
     const views = await reading(() =>
       kind === "video"
-        ? videoViews(source, read, inTurn, partS, options)
-        : soundViews(source, read, inTurn, partS),
+        ? videoViews(use, read, inTurn, partS, options)
+        : soundViews(use, read, inTurn, partS),
     );
     return { bytes, sha256: hash(`${kind}${mediaVersion(kind, options, "")}`), views };
   } catch (error) {

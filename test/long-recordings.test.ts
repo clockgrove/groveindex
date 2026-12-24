@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { openIndex } from "../src/index.ts";
@@ -7,7 +7,8 @@ import type { TranscriptSegment } from "../src/transcriber.ts";
 import { checkVideoOptions, mediaDocument } from "../src/media.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import type { LoadedDocument, Source } from "../src/source.ts";
-import { sha256Hex, viewBytes } from "../src/source.ts";
+import { changed, sha256Hex, viewBytes, withoutReads } from "../src/source.ts";
+import { serverScope } from "../src/sandbox.ts";
 import { syncSource } from "../src/sync-source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { videoStandIn } from "./helpers/video.ts";
@@ -134,6 +135,114 @@ test("a recording that changes while it is read fails alone", async () => {
     heard.map((h) => h.text),
     ["harbour lantern"],
   );
+});
+
+const failed = ({ unread }: { unread?: { id: string; code: string }[] }) =>
+  unread?.map(({ id, code }) => [id, code]);
+
+test("a recording that is gone or changed fails alone, however its views are sent", async () => {
+  const { wav, options } = await recordings();
+  const kept = await readFile(wav);
+  for (const [readsViews, spoil] of [
+    [true, () => rm(wav)],
+    [false, () => rm(wav)],
+    [false, () => writeFile(wav, spokenWav("something else", { leadS: 25 }))],
+  ] as const) {
+    await writeFile(wav, kept);
+    const { index } = await open();
+    if (!readsViews) Object.defineProperty(index, "readsViews", { value: false });
+    const sync = index.sync.bind(index);
+    const reported: string[] = [];
+    index.sync = async (request) => {
+      const result = await sync(request);
+      reported.push(...(result.unread ?? []).map((u) => u.id));
+      return result;
+    };
+    const documents = {
+      spoiled: async () => {
+        const doc = await mediaDocument("audio", { path: wav }, options, 10);
+        await spoil();
+        return doc;
+      },
+      other: () => mediaDocument("audio", { bytes: kept }, options),
+    };
+    const done = await syncSource(index, source(documents));
+    assert.deepEqual(failed(done), [["spoiled", "decode_failed"]]);
+    assert.deepEqual(reported, readsViews ? ["spoiled"] : []);
+    assert.equal((await index.find({ words: "harbour" })).hits[0]?.id, "other");
+  }
+});
+
+test("a queued document with a view that cannot be read goes without it", async () => {
+  const view = { view: "w0", kind: "audio" as const, sha256: "a".repeat(64) };
+  const read = async () => {
+    throw changed("w0");
+  };
+  const text = { view: "p0", kind: "text" as const, sha256: "b".repeat(64), text: "kept" };
+  const { request, unread } = await withoutReads({
+    documents: [
+      {
+        id: "talk",
+        uri: "talk",
+        version: "1",
+        content: { sha256: "c", views: [{ ...view, read }, text] },
+      },
+    ],
+  });
+  assert.deepEqual(failed({ unread }), [["talk", "decode_failed"]]);
+  assert.deepEqual(request.documents[0]?.content?.views, [text]);
+  assert.notEqual(request.documents[0]?.content?.sha256, "c");
+});
+
+test("a recording that changes takes no view from another with the same silence", async () => {
+  const { wav, options } = await recordings();
+  const other = join(wav, "../other.wav");
+  await writeFile(other, spokenWav("quiet meadow", { leadS: 20 }));
+  const { index } = await open();
+  const done = await syncSource(
+    index,
+    source({
+      good: () => mediaDocument("audio", { path: other }, options, 10),
+      changed: async () => {
+        const doc = await mediaDocument("audio", { path: wav }, options, 10);
+        await writeFile(wav, "RIFF____WAVEfmt ");
+        return doc;
+      },
+    }),
+  );
+  assert.deepEqual(failed(done), [["changed", "decode_failed"]]);
+  assert.equal(done.embeddedAudio, 2);
+});
+
+test("a recording that is replaced while it is read is reported as changed", async () => {
+  const { wav, options } = await recordings();
+  const folder = join(wav, "../folder");
+  await mkdir(folder);
+  const path = join(folder, "talk.wav");
+  const kept = join(wav, "../kept.wav");
+  const copy = () =>
+    rename(path, kept).then(() => writeFile(path, spokenWav("another talk", { leadS: 20 })));
+  const link = () => rename(path, kept).then(() => symlink(kept, path));
+  const moved = async () => {
+    await rename(folder, `${folder}-moved`);
+    await symlink(`${folder}-moved`, folder);
+  };
+  for (const [name, replace] of Object.entries({ copy, link, moved })) {
+    await writeFile(path, spokenWav("harbour lantern", { leadS: 20 }));
+    const doc = await serverScope(() =>
+      mediaDocument("audio", { path, within: join(wav, "..", "folder") }, options, 10),
+    );
+    assert.equal(doc.views.length, 3);
+    await replace();
+    const again = serverScope(() => viewBytes(doc.views[0]!));
+    if (name === "moved") {
+      // Its folder is a link now, and leads to the same file.
+      assert.equal(sha256Hex((await again)!), doc.views[0]!.sha256);
+    } else await assert.rejects(again, { code: "decode_failed", details: { reason: "changed" } });
+    if (name !== "moved") await rm(path);
+  }
+  const outside = await mediaDocument("audio", { path: wav, within: folder }, options);
+  assert.deepEqual([outside.views, outside.problem?.code], [[], "decode_failed"]);
 });
 
 test("a batch ends by the size of its media", async () => {

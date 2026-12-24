@@ -30,7 +30,7 @@ import { resolveIngestSource } from "./ingest-source.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
-import { settled, withoutReads } from "./portable.ts";
+import { settled } from "./portable.ts";
 import { canonicalizePut, readPut } from "./push.ts";
 import type { Removal } from "./removal.ts";
 import {
@@ -41,6 +41,7 @@ import {
   sha256Hex,
   type SourceDocument,
   type UnreadDocument,
+  withoutReads,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, FieldValue, Row, SourceRow, Store } from "./store.ts";
@@ -397,7 +398,7 @@ export class FolderSaves {
   private async syncNow(given: SyncRequest): Promise<SyncResult> {
     const { host } = this;
     this.admit();
-    const request = await withoutReads(given);
+    const { request, unread } = await withoutReads(given);
     host.checkSync(request);
     const origin = host.originOf(request);
     const { changes, needed, gone } = await host.writing(async () => {
@@ -441,7 +442,7 @@ export class FolderSaves {
     const finish = needed.length ? undefined : { origin, head: request.head ?? "" };
     if (works.length) {
       const job = await this.enqueue(works, file, { ...(finish && { finish }) });
-      return { job, ...(needed.length && { needed }) };
+      return { job, ...(needed.length && { needed }), ...(unread.length && { unread }) };
     }
     // Nothing is left to do, so the listing is what the collection was built from.
     if (finish)
@@ -460,6 +461,7 @@ export class FolderSaves {
       embeddedAudio: 0,
       embeddedVideo: 0,
       transcribedS: 0,
+      ...(unread.length && { unread }),
     };
   }
 

@@ -6,7 +6,6 @@
 import { setImmediate } from "node:timers/promises";
 import { checkDeadline, publishChanges, readOptions } from "./deadline.ts";
 import { reading, viewSamples } from "./media.ts";
-import { neverStarted } from "./sandbox.ts";
 import { unknownLanguage } from "./speech.ts";
 import { plainDocument, wrapMarkdown } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -40,6 +39,7 @@ import {
   viewKind,
   viewSha256,
   type UnreadDocument,
+  unreadable,
 } from "./source.ts";
 import { readForWrite, tended, writeBatch } from "./store.ts";
 import { embedding, operation } from "./telemetry.ts";
@@ -358,9 +358,10 @@ interface Wanted {
   sha256: string;
   view: string;
   modality: EmbedderInput;
-  /** With neither this nor `read`, as for a view that names only its hash, its vector comes from the cache or not at all. */
+  /** With neither this nor `reads`, as for a view that names only its hash, its vector comes from the cache or not at all. */
   content?: Uint8Array | string;
-  read?: () => Promise<Uint8Array | undefined>;
+  /** Reads the bytes from each view that has them, for the next to be tried where one fails. */
+  reads?: (() => Promise<Uint8Array | undefined>)[];
   /** The view's length in seconds, for audio or video with a time anchor. */
   seconds?: number;
   pixels?: number;
@@ -376,15 +377,18 @@ function wantedBy(space: Embedder, spaces: Embedder[], pieces: Piece[]): Map<str
     const view = VECTOR_TAG[p.modality];
     const { sha256, content } = space.passageModel && p.passage ? p.passage : p;
     const key = vecKey(sha256, view);
-    if (content === undefined && (!p.read || out.get(key)?.content !== undefined) && out.has(key))
+    const known = out.get(key);
+    if (known && content === undefined) {
+      if (p.read && known.content === undefined) (known.reads ??= []).push(p.read);
       continue;
+    }
     const seconds = secondsOf(p.anchor) ?? p.seconds;
     out.set(key, {
       sha256,
       view,
       modality: p.modality,
       ...(content !== undefined && { content }),
-      ...(p.read && { read: p.read }),
+      ...(p.read && { reads: [p.read] }),
       ...(seconds !== undefined && { seconds }),
       ...(p.pixels !== undefined && { pixels: p.pixels }),
     });
@@ -1124,7 +1128,7 @@ async function refreshBatch(
     bySpace.set(space.id, cached);
     const missing = [...wanted.entries()]
       .filter(
-        ([k, w]) => !cached.has(k) && !segmented.has(k) && (w.content !== undefined || w.read),
+        ([k, w]) => !cached.has(k) && !segmented.has(k) && (w.content !== undefined || w.reads),
       )
       .map(([, w]) => w);
     return (["image", "text", "audio", "video"] as const).flatMap((modality) => {
@@ -1145,7 +1149,9 @@ async function refreshBatch(
   for (const s of settled) if (s.status === "rejected") throw s.reason;
   for (const { item, pieces } of toWrite) {
     const error = pieces.map((p) => damaged.get(p.sha256)).find((e) => e !== undefined);
-    if (error) o.unread?.push({ id: item.id, code: error.code, message: error.message });
+    // The transcriber may have reported it.
+    if (error && !o.unread?.some((u) => u.id === item.id && u.message === error.message))
+      o.unread?.push({ id: item.id, code: error.code, message: error.message });
   }
   const fresh = new Map<string, CachedVector[]>();
   calls.forEach((c, i) => {
@@ -1272,23 +1278,23 @@ async function refreshBatch(
 /** What embedding holds at once of media it reads again, unless a single view has more. */
 const GROUP_BYTES = 32 * 1024 * 1024;
 
-/** Whether an error says that a document can't be read, not that its reader can't run. */
-const unreadable = (error: unknown): error is GroveIndexError =>
-  error instanceof GroveIndexError && error.code === "decode_failed" && !neverStarted(error);
-
-/** The bytes to embed, or nothing for a view that can't be read again, which goes into `damaged`. */
+/** The bytes to embed, or nothing where no view that has them can be read again, which goes into `damaged`. */
 async function bytesOf(
-  { sha256, content, read }: Wanted,
+  { sha256, content, reads = [] }: Wanted,
   damaged?: Map<string, GroveIndexError>,
 ): Promise<Uint8Array | undefined> {
   if (content !== undefined) return content as Uint8Array;
-  try {
-    return await read?.();
-  } catch (error) {
-    if (!damaged || !unreadable(error)) throw error;
-    damaged.set(sha256, error);
-    return undefined;
+  let failed: GroveIndexError | undefined;
+  for (const read of reads) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!damaged || !unreadable(error)) throw error;
+      failed ??= error;
+    }
   }
+  if (failed) damaged?.set(sha256, failed);
+  return undefined;
 }
 
 /**

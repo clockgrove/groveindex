@@ -110,6 +110,8 @@ export interface SyncWritten {
 export interface SyncQueued {
   job: string;
   needed?: string[];
+  /** Documents with a view that could not be read, which the job indexes without it. */
+  unread?: UnreadDocument[];
 }
 
 export type SyncResult = SyncWritten | SyncQueued;

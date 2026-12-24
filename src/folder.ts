@@ -370,11 +370,20 @@ export function folderSource(
       const ext = extname(doc.path).slice(1).toLowerCase();
       const abs = resolveInside(root, doc.path);
       const media = await mediaOf(abs);
-      const s = await stat(abs);
+      // A recording that is gone is reported by its reader.
+      const s = await stat(abs).catch((error) => {
+        if (media === undefined) throw error;
+        return undefined;
+      });
       // A recording is never held whole.
       const bytes =
-        media === undefined || pointerSize(s.size)
-          ? new Uint8Array(await readFile(abs))
+        media === undefined || (s && pointerSize(s.size))
+          ? new Uint8Array(
+              await readFile(abs).catch((error) => {
+                if (media === undefined) throw error;
+                return new Uint8Array();
+              }),
+            )
           : new Uint8Array();
       if (isLfsPointer(bytes)) {
         const omission: SourceOmission = { path: doc.path, reason: "lfs_pointer" };
@@ -382,7 +391,7 @@ export function folderSource(
         throw new SourceOmitted(omission);
       }
       if (!NATIVE_IMAGES.has(ext) && media === undefined) {
-        const loaded = await conversions.load(doc.path, abs, s, bytes);
+        const loaded = await conversions.load(doc.path, abs, s!, bytes);
         await conversions.persist();
         return {
           bytes,
@@ -401,11 +410,11 @@ export function folderSource(
         };
       }
       if (media !== undefined)
-        return mediaDocument(media, { path: abs }, { ...options, ...videoOptions });
+        return mediaDocument(media, { path: abs, within: root }, { ...options, ...videoOptions });
       const only = { bytes, views: [{ view: "", image: bytes }] };
       // Only the local OCR converter reads a native image: a hosted one is never called for it.
-      if ((await conversions.plan(doc.path, abs, s, bytes)).ocr !== true) return only;
-      const loaded = await conversions.load(doc.path, abs, s, bytes);
+      if ((await conversions.plan(doc.path, abs, s!, bytes)).ocr !== true) return only;
+      const loaded = await conversions.load(doc.path, abs, s!, bytes);
       await conversions.persist();
       if (loaded.plan.error || !loaded.document || !loaded.key || !loaded.plan.ocr) return only;
       const text = viewsOf(loaded.document, loaded.assets, doc.id, model).filter(

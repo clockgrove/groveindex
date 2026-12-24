@@ -10,7 +10,8 @@ import type {
 } from "./contract/conversion.ts";
 import type { DecoderStatus } from "./contract/status.ts";
 import { GroveIndexError } from "./errors.ts";
-import { documentInput, documentText, viewInput } from "./portable.ts";
+import type { SyncDocument, SyncRequest, SyncView } from "./contract/sync.ts";
+import { documentInput, documentText, modalityOf, toBase64, viewInput } from "./portable.ts";
 import type { PassageModel } from "./passages.ts";
 import {
   checkFields,
@@ -178,11 +179,21 @@ export const viewSha256 = (v: LoadedView): string =>
 export const heldBytes = (v: LoadedView): Uint8Array | undefined => v.image ?? v.audio ?? v.video;
 
 /** The refusal of a view that is not what it was when its hash was taken. */
-export const changed = (view: string): GroveIndexError =>
+export const changed = (view?: string): GroveIndexError =>
   new GroveIndexError("decode_failed", "The file changed while it was read.", {
-    details: { reason: "changed", view },
+    details: { reason: "changed", ...(view !== undefined && { view }) },
     hint: "Index it again.",
   });
+
+/** Whether an error says that a document can't be read, not that its reader can't run. */
+export const unreadable = (error: unknown): error is GroveIndexError =>
+  error instanceof GroveIndexError &&
+  error.code === "decode_failed" &&
+  error.details.started !== false;
+
+/** A document's hash, or another one where a view is missing, so that the whole is not taken for known. */
+export const contentHash = (sha256: string, missing: unknown): string =>
+  missing ? sha256Hex(`unread:${sha256}`) : sha256;
 
 /** A view's image, audio or video, read again when it holds none; then it must be what was hashed. */
 export async function viewBytes(v: LoadedView): Promise<Uint8Array | undefined> {
@@ -251,4 +262,39 @@ export function checkDocument(doc: SourceDocument, fields: Fields): void {
       );
     }
   }
+}
+
+/**
+ * The request as JSON can hold it: what its views would `read`, in base64. A document with a view
+ * that can't be read goes without that view, and is reported.
+ */
+export async function withoutReads(
+  request: SyncRequest,
+): Promise<{ request: SyncRequest; unread: UnreadDocument[] }> {
+  const documents: SyncDocument[] = [];
+  const unread: UnreadDocument[] = [];
+  for (const doc of request.documents) {
+    const views: SyncView[] = [];
+    let failed: GroveIndexError | undefined;
+    for (const { read, size: _size, ...view } of doc.content?.views ?? []) {
+      const kind = modalityOf(view.kind);
+      try {
+        if (read && kind !== "text") view[kind] = toBase64(await read());
+        views.push(view);
+      } catch (error) {
+        if (!unreadable(error)) throw error;
+        failed = error;
+      }
+    }
+    if (failed) unread.push({ id: doc.id, code: failed.code, message: failed.message });
+    documents.push(
+      doc.content
+        ? {
+            ...doc,
+            content: { ...doc.content, sha256: contentHash(doc.content.sha256, failed), views },
+          }
+        : doc,
+    );
+  }
+  return { request: { ...request, documents }, unread };
 }
