@@ -898,7 +898,11 @@ export class FolderSaves {
     };
     let preparing: Held | undefined;
     if (!o.only) {
-      if (!(await this.ledger()).take(1, asked).length) return false;
+      const ledger = await this.ledger();
+      // The saves of a program that was killed are everybody's again.
+      for (const holder of ledger.claimers())
+        if (holder !== this.holder && holderEnded(store.dir, holder)) ledger.unclaim(holder);
+      if (!ledger.take(1, asked).length) return false;
       preparing = tryLock(store.dir, "prepare");
       if (!preparing) return "busy";
     }
@@ -984,10 +988,6 @@ export class FolderSaves {
       const states = ledger.states([...this.kept.keys()]);
       for (const seq of this.kept.keys()) if (states.get(seq) !== "waiting") this.kept.delete(seq);
     }
-    // The saves of a program that was killed are everybody's again.
-    if (!only)
-      for (const holder of ledger.claimers())
-        if (holder !== this.holder && holderEnded(store.dir, holder)) ledger.unclaim(holder);
     const taken = ledger.take(STEP_DOCUMENTS, {
       ...asked,
       ...(only && { only: [...only, ...ledger.beside(only, "before")] }),
