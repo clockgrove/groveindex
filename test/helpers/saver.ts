@@ -5,14 +5,15 @@
  * kills itself `before` or `after` the commit, or `hang`s in it with the step lock held.
  * `saver <dir> reset` saves a document, then is killed while a reset drops a table.
  * `saver <dir> job <at>` queues a job of the documents `first` and `second` and is killed in its
- * step: after the `take`, in the `prepare` of the second document, or `before` or `after` the
- * commit.
+ * step: after the `take`, in the `prepare` of the second document (the first took over two seconds
+ * to embed), or `before` or `after` the commit.
  * `saver <dir> group <at>` saves the document `kept`, then the documents `g0`, `g1` and `g2` at
  * once, so that one commit carries the three, and is killed `before` that commit's write of the
  * table, `between` that write and the ledger's record, or `after` both and before any answer.
  */
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Connection } from "@lancedb/lancedb";
 import { LanceStore } from "../../src/lance-store.ts";
 import { LocalIndex } from "../../src/local.ts";
@@ -62,6 +63,8 @@ if (action === "job") {
     const embedTexts = embedder.embedTexts.bind(embedder);
     embedder.embedTexts = async (texts) => {
       if (texts.some((text) => text.includes("second"))) die();
+      // Long enough that its vectors are written at once, not with the next documents'.
+      if (texts.some((text) => text.includes("first"))) await sleep(2100);
       return embedTexts(texts);
     };
   }
