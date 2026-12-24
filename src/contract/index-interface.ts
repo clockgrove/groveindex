@@ -31,9 +31,9 @@ import type {
 export interface Index {
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
-  /** Local source preparation only. Never sent to a server. */
+  /** @internal Local source preparation only. Never sent to a server. */
   readonly passageModel?: PassageModel | undefined;
-  /** Whether `sync` takes a view's `read` in place of its base64, as an index in the same process can. */
+  /** @internal Whether `sync` takes a view's `read` in place of its base64, as an index in the same process can. */
   readonly readsViews?: boolean;
   /** Open existing tables and load the collection's query models. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
@@ -50,7 +50,7 @@ export interface Index {
   list(request?: ListRequest): Promise<ListResult>;
   hasMedia?(request: ReadOptions & { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
-  /** Runs a query over several indexes at once, when one request can reach them all. */
+  /** @internal Runs a query over several indexes at once, when one request can reach them all. */
   findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
   /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
   exampleVector(

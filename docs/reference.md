@@ -30,7 +30,6 @@ class GroveIndexClient implements Index {
   find(query: FindQuery): Promise<FindResult>;
   /** One query over several of the server's collections, ranked together. */
   findCollections(collections: string[], query: FindQuery): Promise<FindResult>;
-  findTogether(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
   exampleVector(
     example: Example,
     space?: string,
@@ -40,8 +39,6 @@ class GroveIndexClient implements Index {
     },
   ): Promise<number[] | null>;
   outliers(request: OutliersRequest): Promise<OutliersResult>;
-  /** `sync` takes a view's `read`: its bytes go to the server in parts, a part at a time. */
-  readonly readsViews = true;
   sync(request: SyncRequest): Promise<SyncResult>;
 }
 ```
@@ -621,10 +618,6 @@ interface HeldViewsResult {
 interface Index {
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
-  /** Local source preparation only. Never sent to a server. */
-  readonly passageModel?: PassageModel | undefined;
-  /** Whether `sync` takes a view's `read` in place of its base64, as an index in the same process can. */
-  readonly readsViews?: boolean;
   /** Open existing tables and load the collection's query models. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   /** Probe live store and model state without starting a load. */
@@ -645,8 +638,6 @@ interface Index {
     },
   ): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
-  /** Runs a query over several indexes at once, when one request can reach them all. */
-  findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
   /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
   exampleVector(
     example: Example,
@@ -1329,8 +1320,6 @@ interface SyncDocument {
   sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
-  /** Set when it could not be read: what the index holds of it stays as it is. */
-  keep?: boolean;
   content?: SyncContent;
 }
 ```
@@ -1409,13 +1398,6 @@ interface SyncView {
   image?: string;
   audio?: string;
   video?: string;
-  /**
-   * Reads the view's image, audio or video, as often as it is called: in place of base64, for an
-   * index that `readsViews`. JSON has no place for it.
-   */
-  read?: () => Promise<Uint8Array>;
-  /** How many bytes `read` gives. */
-  size?: number;
   /**
    * Where a server finds the view's image, audio or video: in the part of this name, sent before
    * with `PUT …/parts/{sha256}`, from byte `at` on, `bytes` bytes long.
