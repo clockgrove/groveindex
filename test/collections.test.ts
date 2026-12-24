@@ -117,13 +117,14 @@ describe("listCollections", () => {
   });
 
   it("refuses a store it cannot open with the code openStore gives", async () => {
-    const specs: StoreSpec[] = [
-      { uri: "gs://bucket/x" },
-      { uri: "s3://bucket/x", credentialsEnv: { accessKeyId: "COLLECTIONS_TEST_UNSET" }, env: {} },
+    const unset = { accessKeyId: "COLLECTIONS_TEST_UNSET" };
+    const specs: [StoreSpec, string][] = [
+      [{ uri: "gs://bucket/x" }, "store_settings_invalid"],
+      [{ uri: "s3://bucket/x", credentialsEnv: unset, env: {} }, "credential_missing"],
     ];
-    for (const spec of specs) {
+    for (const [spec, expected] of specs) {
       const opened = await code(openStore(spec, { embedder, fields: {} }));
-      assert.equal(opened, "store_settings_invalid");
+      assert.equal(opened, expected);
       assert.equal(await code(listCollections(spec)), opened);
     }
   });

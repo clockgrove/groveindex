@@ -42,7 +42,7 @@ test("generated CLI entries configure remote get and paged list", async (t) => {
     await server.close();
     await cleanup(dir);
   });
-  const put = await fetch(server.url + "/v1/indexes/default/put", {
+  const put = await fetch(server.url + "/v1/collections/default/put", {
     method: "POST",
     headers: { authorization: `Bearer ${key.secret}` },
     body: JSON.stringify({ documents: ["a", "b"].map((id) => ({ id, markdown: "red lantern" })) }),

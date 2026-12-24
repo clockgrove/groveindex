@@ -144,7 +144,7 @@ describe("status reports drift only when asked", () => {
     assert.equal(drift?.[0]?.space, space.id);
     assert.ok(Math.abs((drift?.[0]?.cosine ?? 0) - 1) < 1e-6);
 
-    const response = await fetch(`${server.url}/v1/indexes/c/status`, {
+    const response = await fetch(`${server.url}/v1/collections/c/status`, {
       method: "POST",
       headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
       body: JSON.stringify({ checkdrift: true }),

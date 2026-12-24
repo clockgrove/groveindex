@@ -139,7 +139,7 @@ test("a long run logs a failed attempt with what the server answered", async () 
       }),
     (line) => lines.push(line),
   );
-  await fetch("https://index.example.com/v1/indexes/a/find");
+  await fetch("https://index.example.com/v1/collections/a/find");
   const { at, ms, ...logged } = JSON.parse(lines[0]!.replace("REQUEST ", ""));
   assert.ok(Date.parse(at) > 0 && ms >= 0);
   assert.deepEqual(logged, {

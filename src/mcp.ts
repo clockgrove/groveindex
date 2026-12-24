@@ -375,7 +375,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         include: z
           .array(z.literal("documentText"))
           .optional()
-          .describe("also return each document's whole text; prefer the read tool for long ones"),
+          .describe("also return each document's whole text; prefer the get tool for long ones"),
         deadlineMs: z.number().int().min(0).optional(),
         embedQuery: z
           .boolean()
@@ -438,7 +438,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   );
 
   server.registerTool(
-    "read",
+    "get",
     {
       description: `Read a document's text by id: from the start, from an offset, or around the passage a hit's \`view\` names. \`nextOffset\` says where to go on. ${SHARED_NOTICE}`,
       inputSchema: z.strictObject({
@@ -745,7 +745,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   );
 
   server.registerTool(
-    "list_collections",
+    "collections",
     {
       description:
         "List the collections in the index's store: each with its spaces, document count and built-from.",

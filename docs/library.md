@@ -577,7 +577,7 @@ Pass your own `download` (a `Download`: `(file: PinnedDownload) => Promise<strin
 | `MemoryStore`                                    | An exact in-memory store, for tests and tiny collections                                    |
 | `checkFields(fields)`                            | Returns the declaration, or `invalid_input` for a bad name or type                          |
 
-An object-store `uri` is `s3://bucket/prefix` or `file://`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field or unset variable is `store_settings_invalid`. A store is never opened with credentials it finds on the machine by itself.
+An object-store `uri` is `s3://bucket/prefix` or `file://`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field is `store_settings_invalid`, and an unset variable `credential_missing`. A store is never opened with credentials it finds on the machine by itself.
 
 ### List collections
 
@@ -587,7 +587,7 @@ An object-store `uri` is `s3://bucket/prefix` or `file://`; any other scheme is 
 - `documents` is the count the store's sources ledger records, read without scanning rows. A store keeps one ledger per table layout (the index's embedders and fields), so the count is taken from one layout, never summed: `Index.collections()` and an open `Store` count in their own layout, what `status().documents` reports; a listing from a store spec takes, for each collection, the layout written last. `builtFrom` comes from the same layout.
 - `builtFrom` is `{ head, at }`, or `null` when none is recorded.
 
-It never writes: an empty store, or a folder that does not exist, lists `[]`. A URL that cannot be opened (an unsupported scheme, a credential variable not named or not set) is `store_settings_invalid`, as in `openStore`. `Store.collections()` returns the `{ name, documents, builtFrom }` records, and `Index.collections()` the listing of the index's own store.
+It never writes: an empty store, or a folder that does not exist, lists `[]`. A URL that cannot be opened (an unsupported scheme, a credential variable not named) is `store_settings_invalid`, and an unset variable `credential_missing`, as in `openStore`. `Store.collections()` returns the `{ name, documents, builtFrom }` records, and `Index.collections()` the listing of the index's own store.
 
 ## Server and blob source
 

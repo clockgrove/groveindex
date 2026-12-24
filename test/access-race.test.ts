@@ -39,7 +39,7 @@ test("a filtered key never gets a version it may not read, saved during its requ
     await cleanup(dir);
   });
   const call = async (key: string, op: string, body: object) => {
-    const response = await fetch(`${server.url}/v1/indexes/notes/${op}`, {
+    const response = await fetch(`${server.url}/v1/collections/notes/${op}`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
       body: JSON.stringify(body),

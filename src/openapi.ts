@@ -136,12 +136,16 @@ export function openApi(): Json {
         default: other,
       };
     }
-    paths[`/v1/indexes/{collection}/${op}`] = { parameters: [inPath("collection")], post };
+    paths[`/v1/collections/{collection}/${op}`] = { parameters: [inPath("collection")], post };
   }
   const status = json(ref("Job", JOB_ANSWER));
   for (const [suffix, root, parameters] of [
     ["", "/v1/jobs/{id}", [inPath("id")]],
-    ["InCollection", "/v1/indexes/{collection}/jobs/{id}", [inPath("collection"), inPath("id")]],
+    [
+      "InCollection",
+      "/v1/collections/{collection}/jobs/{id}",
+      [inPath("collection"), inPath("id")],
+    ],
   ] as const) {
     paths[root] = { parameters, get: operation(`job${suffix}`, "A job's state", status) };
     for (const action of JOB_ACTIONS)

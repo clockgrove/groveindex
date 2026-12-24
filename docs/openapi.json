@@ -159,7 +159,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/warm": {
+    "/v1/collections/{collection}/warm": {
       "parameters": [
         {
           "name": "collection",
@@ -207,7 +207,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/describe": {
+    "/v1/collections/{collection}/describe": {
       "parameters": [
         {
           "name": "collection",
@@ -255,7 +255,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/status": {
+    "/v1/collections/{collection}/status": {
       "parameters": [
         {
           "name": "collection",
@@ -303,7 +303,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/sync": {
+    "/v1/collections/{collection}/sync": {
       "parameters": [
         {
           "name": "collection",
@@ -361,7 +361,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/pending": {
+    "/v1/collections/{collection}/pending": {
       "parameters": [
         {
           "name": "collection",
@@ -409,7 +409,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/held-views": {
+    "/v1/collections/{collection}/held-views": {
       "parameters": [
         {
           "name": "collection",
@@ -457,7 +457,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/find": {
+    "/v1/collections/{collection}/find": {
       "parameters": [
         {
           "name": "collection",
@@ -505,7 +505,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/example-vector": {
+    "/v1/collections/{collection}/example-vector": {
       "parameters": [
         {
           "name": "collection",
@@ -553,7 +553,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/outliers": {
+    "/v1/collections/{collection}/outliers": {
       "parameters": [
         {
           "name": "collection",
@@ -601,7 +601,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/get": {
+    "/v1/collections/{collection}/get": {
       "parameters": [
         {
           "name": "collection",
@@ -649,7 +649,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/list": {
+    "/v1/collections/{collection}/list": {
       "parameters": [
         {
           "name": "collection",
@@ -697,7 +697,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/media": {
+    "/v1/collections/{collection}/media": {
       "parameters": [
         {
           "name": "collection",
@@ -743,7 +743,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/put": {
+    "/v1/collections/{collection}/put": {
       "parameters": [
         {
           "name": "collection",
@@ -801,7 +801,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/patch": {
+    "/v1/collections/{collection}/patch": {
       "parameters": [
         {
           "name": "collection",
@@ -849,7 +849,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/remove": {
+    "/v1/collections/{collection}/remove": {
       "parameters": [
         {
           "name": "collection",
@@ -1049,7 +1049,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/jobs/{id}": {
+    "/v1/collections/{collection}/jobs/{id}": {
       "parameters": [
         {
           "name": "collection",
@@ -1095,7 +1095,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/jobs/{id}/pause": {
+    "/v1/collections/{collection}/jobs/{id}/pause": {
       "parameters": [
         {
           "name": "collection",
@@ -1141,7 +1141,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/jobs/{id}/resume": {
+    "/v1/collections/{collection}/jobs/{id}/resume": {
       "parameters": [
         {
           "name": "collection",
@@ -1187,7 +1187,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/jobs/{id}/cancel": {
+    "/v1/collections/{collection}/jobs/{id}/cancel": {
       "parameters": [
         {
           "name": "collection",

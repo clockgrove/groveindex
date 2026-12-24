@@ -4173,7 +4173,7 @@ interface UnsplashOptions {
 }
 ```
 
-## Server and access (preview)
+## Server and access
 
 ### createKey
 

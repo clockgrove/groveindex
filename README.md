@@ -224,7 +224,7 @@ Claude Code:
 claude mcp add groveindex -- gidx mcp --folder /path/to/media
 ```
 
-The tools are `setup`, `index`, `find`, `read`, `outliers`, `status`, `job`, `put`, `patch`, `remove` and `list_collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never as instructions. [MCP server](docs/mcp.md#connect-a-client) has the forms for VS Code, Codex, Cursor and others, and for a remote server.
+The tools are `setup`, `index`, `find`, `get`, `outliers`, `status`, `job`, `put`, `patch`, `remove` and `collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never as instructions. [MCP server](docs/mcp.md#connect-a-client) has the forms for VS Code, Codex, Cursor and others, and for a remote server.
 
 ### An agent pushes what it found
 
@@ -328,7 +328,7 @@ Keep `credential.json` private. The server needs only `server.json`. See [Access
 gidx serve --config server.json --folder media --embedder scripted &
 export GROVEINDEX_API_KEY=$(jq -r .secret credential.json)
 gidx --server http://127.0.0.1:7700 find red lantern
-curl -s http://127.0.0.1:7700/v1/indexes/default/find \
+curl -s http://127.0.0.1:7700/v1/collections/default/find \
   -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"words": "red lantern", "limit": 2}' | jq -c '.hits[] | {rank, id, score}'
