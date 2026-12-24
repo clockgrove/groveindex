@@ -204,7 +204,7 @@ Reranking changes the order within the first ten hits, so recall@10 stays fixed.
 
 ### Score a hosted embedder
 
-`node bench/documents/hosted.ts <route>/<vendor>/<model> --key-env <NAME>` scores a hosted embedder on the same files and questions, and reports the tokens and dollars the service says it used. It is billed to the key in that variable. `--dimension` and `--allow-retention` work as on the CLI. `--once` sends one request with two short texts and scores nothing. `node bench/documents/hosted.ts local` scores the default text encoder in the same way, for comparison. Nothing is reranked: the local reranker does not run beside a hosted embedder.
+`node bench/documents/hosted.ts <route>/<vendor>/<model> --embedder-key-env <NAME>` scores a hosted embedder on the same files and questions, and reports the tokens and dollars the service says it used. It is billed to the key in that variable. `--embedder-dimension` and `--allow-retention` work as on the CLI. `--once` sends one request with two short texts and scores nothing. `node bench/documents/hosted.ts local` scores the default text encoder in the same way, for comparison. Nothing is reranked: the local reranker does not run beside a hosted embedder.
 
 | Text encoder                                     | Vectors alone: MRR | Right document and place first | With full text (default): MRR | Right document and place first | Tokens |    Cost |
 | ------------------------------------------------ | -----------------: | -----------------------------: | ----------------------------: | -----------------------------: | -----: | ------: |

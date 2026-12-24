@@ -8,7 +8,7 @@ import { sha256Hex } from "../src/source.ts";
 import type { FilterTerm } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-it("pages stored documents and resolves examples and rank only among matching rows", async (t) => {
+it("pages stored documents and resolves examples and outliers only among matching rows", async (t) => {
   const dir = await tempDir("access");
   const index = await LocalIndex.open({
     dir,
@@ -45,7 +45,10 @@ it("pages stored documents and resolves examples and rank only among matching ro
   assert.deepEqual(await index.get({ filter, id: "a" }), page.documents[0]);
   assert.equal(await index.get({ filter, id: "b" }), null);
   assert.equal(await index.get({ filter, id: "d" }), null);
-  assert.deepEqual(await index.rank({ ids: ["a", "b", "d"], filter }), { members: 1, ranking: [] });
+  assert.deepEqual(await index.outliers({ ids: ["a", "b", "d"], filter }), {
+    members: 1,
+    ranking: [],
+  });
   const hash = (id: string) => sha256Hex(image(id));
   assert.equal(await index.hasMedia({ sha256: hash("b"), filter }), false);
   assert.equal(await index.hasMedia({ sha256: hash("a"), filter }), true);
