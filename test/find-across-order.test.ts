@@ -8,7 +8,7 @@ import { syncSource } from "../src/sync-source.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import { cleanup, type FixtureFile, PROJECT, projectRoot, tempDir } from "./helpers/fixture.ts";
 import { FIELDS, withHead } from "./helpers/source.ts";
 
@@ -36,7 +36,7 @@ const ARCHIVE: Record<string, FixtureFile> = {
 describe("findAcross over a local and a shared index", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
-  const servers: GroveIndexServer[] = [];
+  const servers: RunningServer[] = [];
 
   async function open(collection: string, files: Record<string, FixtureFile>) {
     const root = await projectRoot(files);

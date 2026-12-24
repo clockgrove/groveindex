@@ -40,7 +40,7 @@ const index = await openIndex({
 | `lockTimeoutMs` |          | How long a write waits for its turn in an index folder before `store_locked`. Default 60,000.                                                                                                                                                                      |
 | `onProgress`    |          | `(done, total) => void`, called as a refresh from `source` embeds documents.                                                                                                                                                                                       |
 
-With `backend: "local"` it returns a `LocalIndex`, which adds `close()`, [`jobs()`](#ingest-jobs) and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done.
+With `backend: "local"` it returns a `LocalIndex`, which adds `close()`, [`jobs()`](#ingest-jobs) and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done, and await that: `close()` ends the calls in progress, which fail with `unavailable`, and waits only for a write that is being committed and for the document a job is at. A write that failed this way is not made later.
 
 #### Writing a store adapter
 
@@ -169,7 +169,7 @@ const result = await index.find({
 | `like`        | One example or a list. See the table below.                                                                                                                                                                                               |
 | `where`       | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                                                                                                                            |
 | `filter`      | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list).                                                                                                     |
-| `mode`        | `"hybrid"` (default) combines BM25 and vector rankings by reciprocal rank fusion. `"keyword"` uses only BM25. `"vector"` uses only vectors. There are no per-signal weights.                                                              |
+| `mode`        | `"hybrid"` (default) [mixes full text and vectors by score](concepts.md#how-a-search-ranks). `"keyword"` uses only full text. `"vector"` uses only vectors. There are no per-signal weights.                                              |
 | `minScore`    | Keep scores at or above this number. Scores depend on which rankings participate.                                                                                                                                                         |
 | `passages`    | List up to this many matching passages of each hit, 1 to 20, in its `passages`.                                                                                                                                                           |
 | `context`     | The most characters of text around its matches each hit returns, up to 200,000, in its `context`. Absent or 0, none. See [context](concepts.md#context).                                                                                  |
@@ -212,7 +212,7 @@ Each hit (`IndexHit`) has:
 
 Keyword mode requires words and rejects `like`. Vector mode requires words, examples or both.
 
-Each ranking supplies up to `max(100, 4 * limit)` candidate rows. Keep the query, including `limit`, and the data unchanged when paging. Ranks continue across pages of the same candidate set. Stop when `nextCursor` is absent. A cursor is opaque: pass it back as given and do not read or build one. For example, with a local index or the [remote client](#remote-options):
+Each ranking supplies up to `max(100, 4 * limit)` candidate rows. Keep the query, including `limit`, and the data unchanged when paging. Ranks continue across pages of the same candidate set. Stop when `nextCursor` is absent. A cursor is opaque: pass it back as given and do not read or build one. For example, with a local index or the [client](#the-groveindex-client):
 
 ```ts
 const query = { words: "red lantern", mode: "keyword", limit: 5 } as const;
@@ -606,7 +606,7 @@ const server = await startServer({
 });
 ```
 
-`store` corresponds to `gidx serve --store`, and its `copy` to `--copy`: `options.endpoint` and `options.region` match `--copy-endpoint` and `--copy-region`. For this server, omitting `credentialsEnv` on a copy selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--copy-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
+`store.dir` corresponds to `gidx serve --index`, and its `copy` to `--copy`: `options.endpoint` and `options.region` match `--copy-endpoint` and `--copy-region`. For this server, omitting `credentialsEnv` on a copy selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--copy-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
 
 `host: "0.0.0.0"` matches bare `--host`. The default is loopback. Server `bodyLimit` (`--body-limit`) applies to the entire HTTP request body. It accepts 1 to 268435456 bytes, default 256 MiB. Larger requests fail with [`payload_too_large`](errors.md) (413).
 
@@ -626,7 +626,7 @@ With a `blobSource`, HTTP `put` accepts `{ id, sha256, mediaType }` in place of 
 | `PUBLIC_USER_AGENT`, `providerFetch`                                             | For writing a provider of your own                                                                                                                                                                                                                                              |
 | `PUBLIC_MEDIA`                                                                   | The media kinds: `image`, `audio` and `video`                                                                                                                                                                                                                                   |
 
-A `PublicQuery` is `{ words, media?, example?, providers?, limit?, licences?, dryRun?, embedQuery? }`. With a paid (hosted) `embedder` (or `audioEmbedder` for `audio`), `searchPublic` is `invalid_input` before any request unless `embedQuery` is set, since it would send the words, every thumbnail or preview, and the example to that embedder. `words` is required. `media` is `image` (the default), `audio` or `video`: Openverse searches images and audio, Commons images and video, the keyed providers images only; naming a provider that does not search the kind is `invalid_input`. `example` (`{ image }`, `{ audio }` or `{ vector }`) only re-ranks; `{ audio }` fits only `audio`, `{ image }` only `image` and `video`. `limit` defaults to 10. A provider that is paid or has a key is called only when `providers` names it, and a named one whose key is not set fails with `credential_missing`. `dryRun` checks the query and fills `planned` without any request or embedding.
+A `PublicQuery` is `{ words, media?, like?, providers?, limit?, licences?, dryRun?, embedQuery? }`. With a paid (hosted) `embedder` (or `audioEmbedder` for `audio`), `searchPublic` is `invalid_input` before any request unless `embedQuery` is set, since it would send the words, every thumbnail or preview, and the example to that embedder. `words` is required. `media` is `image` (the default), `audio` or `video`: Openverse searches images and audio, Commons images and video, the keyed providers images only; naming a provider that does not search the kind is `invalid_input`. `example` (`{ image }`, `{ audio }` or `{ vector }`) only re-ranks; `{ audio }` fits only `audio`, `{ image }` only `image` and `video`. `limit` defaults to 10. A provider that is paid or has a key is called only when `providers` names it, and a named one whose key is not set fails with `credential_missing`. `dryRun` checks the query and fills `planned` without any request or embedding.
 
 `searchPublic` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`. `calls` lists every HTTP request made, with its purpose and status. `providers` lists each called provider's `paid` flag and `rules` (`cache`, `save`, `hotlink` and a `note`). `paidCalls` counts the calls to paid providers. `planned` gives, per provider, the `search` requests and the most `thumbnails` and audio `previews` a search would fetch; `plannedCalls` is their sum. Previews, thumbnails and vectors are kept for the query only.
 

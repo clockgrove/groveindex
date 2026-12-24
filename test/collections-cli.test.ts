@@ -36,9 +36,8 @@ describe("gidx collections", () => {
     await cleanup(empty);
   });
 
-  test("lists the collections of a file:// store as JSON, sorted by name", async () => {
-    const url = pathToFileURL(join(folder, ".gidx")).href;
-    const r = await gidx(["collections", "--store", url, "--json"]);
+  test("lists the collections of an index as JSON, sorted by name", async () => {
+    const r = await gidx(["collections", "--index", join(folder, ".gidx"), "--json"]);
     assert.equal(r.code, 0, r.stderr);
     const { collections } = JSON.parse(r.stdout);
     assert.deepEqual(
@@ -50,7 +49,7 @@ describe("gidx collections", () => {
   });
 
   test("prints one line per collection", async () => {
-    const r = await gidx(["collections", "--store", join(folder, ".gidx")]);
+    const r = await gidx(["collections", "--index", join(folder, ".gidx")]);
     assert.equal(r.code, 0, r.stderr);
     const lines = r.stdout.trimEnd().split("\n");
     assert.equal(lines.length, 2);
@@ -61,37 +60,24 @@ describe("gidx collections", () => {
     assert.match(lines[1] ?? "", /^zebras /);
   });
 
-  test("lists the folder's own index without --store", async () => {
+  test("lists the folder's own index without --index", async () => {
     const r = await gidx(["collections", "--folder", folder, "--json"]);
     assert.equal(r.code, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).collections.length, 2);
   });
 
-  test("an empty store lists nothing", async () => {
-    const plain = await gidx(["collections", "--store", empty]);
+  test("an empty folder lists nothing", async () => {
+    const plain = await gidx(["collections", "--index", empty]);
     assert.equal(plain.stdout, "no collections\n");
-    const asJson = await gidx(["collections", "--store", empty, "--json"]);
+    const asJson = await gidx(["collections", "--index", empty, "--json"]);
     assert.deepEqual(JSON.parse(asJson.stdout), { collections: [] });
   });
 
-  test("a store that is no folder fails with store_settings_invalid", async () => {
-    for (const store of ["gs://b/x", "s3://b/x"]) {
-      const r = await gidx(["collections", "--store", store, "--json"]);
+  test("refuses an --index that is no path", async () => {
+    for (const index of ["s3://b/x", pathToFileURL(empty).href]) {
+      const r = await gidx(["collections", "--index", index, "--json"]);
       assert.equal(r.code, 1);
-      assert.equal(errorCode(r), "store_settings_invalid", store);
+      assert.equal(errorCode(r), "invalid_input", index);
     }
-  });
-
-  test("refuses --store with --server", async () => {
-    const r = await gidx([
-      "collections",
-      "--store",
-      empty,
-      "--server",
-      "http://127.0.0.1:1",
-      "--json",
-    ]);
-    assert.equal(r.code, 1);
-    assert.equal(errorCode(r), "invalid_input");
   });
 });

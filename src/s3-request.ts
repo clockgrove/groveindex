@@ -123,7 +123,11 @@ export async function* listS3Objects(
   } while (ContinuationToken);
 }
 
-export async function dropS3Object({ client, target }: Root, key: string): Promise<void> {
+export async function dropS3Object(
+  { client, target }: Root,
+  key: string,
+  closed?: AbortSignal,
+): Promise<void> {
   const command = new DeleteObjectCommand(target(key));
-  await repeatable((abortSignal) => client.send(command, { abortSignal }));
+  await repeatable((abortSignal) => client.send(command, { abortSignal }), closed);
 }

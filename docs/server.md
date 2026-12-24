@@ -14,10 +14,10 @@ First [configure keys](access.md). From the command line, over a folder:
 gidx serve --config server.json --folder ~/photos --port 7700
 ```
 
-To serve the store root directly, use `--store ~/photos/.gidx` or a `file://` URL. To keep a copy of the index in S3 or R2, add [`--copy`](operations.md#a-copy-in-a-bucket). The [blob source](#read-media-by-hash) is configured separately.
+To serve an index kept elsewhere, name its folder with `--index`. To keep a copy of the index in S3 or R2, add [`--copy`](operations.md#a-copy-in-a-bucket). The [blob source](#read-media-by-hash) is configured separately.
 
 ```sh
-gidx serve --config server.json --store /data/indexes/photos \
+gidx serve --config server.json --index /data/indexes/photos \
   --collection photos --host --body-limit 8388608
 ```
 
@@ -94,7 +94,7 @@ curl -s http://127.0.0.1:7700/v1/collections/default/find \
   -d '{"words": "red lantern", "limit": 5, "deadlineMs": 500}'
 ```
 
-The [library and client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`, or `"passages": 3` for up to three [matching passages](concepts.md#passages) of each document, or `"context": 4000` for the [text around the matches](concepts.md#context).
+The [library and client](library.md#find) use the same query and result. `mode` defaults to `hybrid`, which [mixes full text and vectors by score](concepts.md#how-a-search-ranks). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`, or `"passages": 3` for up to three [matching passages](concepts.md#passages) of each document, or `"context": 4000` for the [text around the matches](concepts.md#context).
 
 No answer names a file's path. Where a document's `uri` is a `file:` address, a server gives its `id` as the `uri`, and it leaves out the file paths in `provenance`. Name such a document by `id`. A filter compares `uri` and `path` only with `=` and `!=` there.
 

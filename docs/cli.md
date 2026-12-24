@@ -9,7 +9,7 @@ Every command takes these. Put them before or after the command name.
 | Option                       | Default                                          | What it does                                                                                                                                                                                                                                                                                                                                          |
 | ---------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--folder <dir>`             | the current folder                               | The folder to index. The local index goes in it.                                                                                                                                                                                                                                                                                                      |
-| `--index <dir>`              | `<folder>/.gidx`                                 | Where the local index is kept.                                                                                                                                                                                                                                                                                                                        |
+| `--index <dir>`              | `<folder>/.gidx`                                 | The local index's folder, as a path.                                                                                                                                                                                                                                                                                                                  |
 | `--collection <name>`        | `default`                                        | The collection to use.                                                                                                                                                                                                                                                                                                                                |
 | `--server <url>`             | none                                             | Use a GroveIndex server instead of the local index.                                                                                                                                                                                                                                                                                                   |
 | `--server-key-env <name>`    | `GROVEINDEX_API_KEY`                             | The environment variable that holds the server's API key.                                                                                                                                                                                                                                                                                             |
@@ -198,7 +198,7 @@ Every other file is a document. GroveConvert converts it: PDF, Word, PowerPoint,
 Output:
 
 ```text
-indexed: 3 written, 0 removed, 3 images, 0 audio windows and 6 texts embedded, 0 s transcribed
+indexed: 3 written, 0 removed, 3 images, 0 audio windows and 3 texts embedded, 0 s transcribed
 ```
 
 `gidx find` does not re-index. Run `gidx index` after the folder changes.
@@ -313,8 +313,9 @@ A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`,
 Output, one line per hit: rank, id and [score](concepts.md#how-a-search-ranks).
 
 ```text
-1. lamps/lantern.png  0.0656
-2. bridge.png  0.0484
+1. lamps/lantern.png  0.7778
+2. sea.png  0.0324
+3. bridge.png  0.0000
 ```
 
 With `--passages`, each hit is followed by one indented line per passage: its kind, where it lies, and its text. With `--context`, the text around the matches follows, indented.
@@ -323,7 +324,7 @@ A hit whose best view is anchored also shows that view's kind and moment, such a
 
 `note: there are more hits; raise --limit.` follows the hits when the limit left some out.
 
-`note: the index is stale; run gidx index.` follows the hits when an index was built from a folder and that folder changed since the last run, or when a folder build never finished. An index filled only by `put`, and the answer to a filtered key or token, get no note. See [what is compared](concepts.md#sync-and-freshness).
+``note: the index is stale; run `gidx index`.`` follows the hits when an index was built from a folder and that folder changed since the last run, or when a folder build never finished. An index filled only by `put`, and the answer to a filtered key or token, get no note. See [what is compared](concepts.md#sync-and-freshness).
 
 ### gidx outliers
 
@@ -386,16 +387,11 @@ A folder index's status also lists its conversions, each only when there is one:
 ### gidx collections
 
 ```sh
-gidx collections [--store <folder>]
+gidx collections
+gidx collections --index ./my-index
 ```
 
-Lists the collections in a store, loading no model. Without `--store` it lists the store of the local index (`--index`, default `<folder>/.gidx`), or with `--server` the server's store.
-
-| Option             | What it does                 |
-| ------------------ | ---------------------------- |
-| `--store <folder>` | A folder, or a `file://` URL |
-
-`--store` with `--server` is `invalid_input`, and a store that is no folder is `store_settings_invalid`. Each line is `<name>  <documents> documents  spaces <id>@<revision>[, ...]  builtFrom <{"head","at"} as JSON>|none`, or `no collections`. `--json` prints `{"collections":[...]}`, each entry `{ name, spaces, documents, builtFrom }`.
+Lists the collections of the local index (`--index`, default `<folder>/.gidx`), or with `--server` the server's, loading no model. Each line is `<name>  <documents> documents  spaces <id>@<revision>[, ...]  builtFrom <{"head","at"} as JSON>|none`, or `no collections`. `--json` prints `{"collections":[...]}`, each entry `{ name, spaces, documents, builtFrom }`.
 
 ### gidx put
 
@@ -545,13 +541,15 @@ licence: unsplash
 indexed: 1 written, 0 removed
 ```
 
+With `--json`, it prints `{ id, path, fields, calls, indexed }`: the saved file, what its sidecar holds, the requests made, and the result of indexing the folder.
+
 A keyed provider whose key is not set is refused with `credential_missing`. `gidx save-public` writes into this machine's folder, so `--server` is refused.
 
 ### gidx get
 
 ```sh
 gidx get <id>                                # one stored document, or null
-gidx get <id> --where kind=photo             # null too when it does not match
+gidx get <id> --where media=image            # null too when it does not match
 gidx get <id> --text                         # with its text, up to 200,000 characters
 gidx get <id> --offset 200000                # the text from there, as `nextOffset` says
 ```
@@ -559,7 +557,7 @@ gidx get <id> --offset 200000                # the text from there, as `nextOffs
 ### gidx list
 
 ```sh
-gidx list --where kind=photo --limit 50      # the first page
+gidx list --where media=image --limit 50     # the first page
 gidx list --limit 50 --offset 50             # the next
 ```
 
@@ -573,25 +571,25 @@ gidx list --limit 50 --offset 50             # the next
 
 Prints a bearer key, `secret`, and the `entry` for the server's configuration, which holds only its hash. [Access](access.md) explains keys and tokens.
 
-| Option                  | Default   | What it does                                                      |
-| ----------------------- | --------- | ----------------------------------------------------------------- |
-| `--collections <names>` | every one | The collections it opens, separated by commas.                    |
-| `--base-filter <json>`  | none      | An array of filter terms that every document it reads must match. |
-| `--field-types <json>`  | inferred  | The types of the filter's fields, such as `{"team":"string"}`.    |
-| `--scope <scope>`       | `read`    | `read`, or `write` for a key that may also change the index.      |
-| `--label <text>`        | none      | A name for the entry.                                             |
+| Option                 | Default   | What it does                                                      |
+| ---------------------- | --------- | ----------------------------------------------------------------- |
+| `--collections <name>` | every one | A collection it opens. Repeatable.                                |
+| `--base-filter <json>` | none      | An array of filter terms that every document it reads must match. |
+| `--field-types <json>` | inferred  | The types of the filter's fields, such as `{"team":"string"}`.    |
+| `--scope <scope>`      | `read`    | `read`, or `write` for a key that may also change the index.      |
+| `--label <text>`       | none      | A name for the entry.                                             |
 
 ### gidx signing-keys new
 
 Prints an Ed25519 private key, `secret`, and the public `entry` for the server's configuration.
 
-| Option                                   | Default   | What it does                                                 |
-| ---------------------------------------- | --------- | ------------------------------------------------------------ |
-| `--max-token-lifetime-seconds <seconds>` | required  | The longest a token signed with it may last.                 |
-| `--expires-at <seconds>`                 | never     | When the key itself ends, in Unix seconds.                   |
-| `--collections <names>`                  | every one | The collections its tokens may open, separated by commas.    |
-| `--base-filter <json>`                   | none      | Filter terms that every document its tokens read must match. |
-| `--field-types <json>`                   | inferred  | The types of the filter's fields.                            |
+| Option                           | Default   | What it does                                                 |
+| -------------------------------- | --------- | ------------------------------------------------------------ |
+| `--max-token-lifetime <seconds>` | required  | The longest a token signed with it may last.                 |
+| `--expires-at <seconds>`         | never     | When the key itself ends, in Unix seconds.                   |
+| `--collections <name>`           | every one | A collection its tokens may open. Repeatable.                |
+| `--base-filter <json>`           | none      | Filter terms that every document its tokens read must match. |
+| `--field-types <json>`           | inferred  | The types of the filter's fields.                            |
 
 ### gidx metrics-keys new
 
@@ -601,15 +599,15 @@ Prints a credential for a server's [metrics](operations.md#metrics) and its `ent
 
 Mints a [signed read token](access.md#signed-tokens) offline.
 
-| Option                   | Default           | What it does                                   |
-| ------------------------ | ----------------- | ---------------------------------------------- |
-| `--private-key <file>`   | required          | The signing key's `secret`, as a PEM file.     |
-| `--key-id <id>`          | required          | The `keyId` of the signing key's entry.        |
-| `--expires-at <seconds>` | required          | When the token ends, in Unix seconds.          |
-| `--collections <names>`  | the signing key's | The collections it opens, separated by commas. |
-| `--filter <json>`        | none              | Filter terms to add to the signing key's own.  |
-| `--sub <id>`             | none              | An opaque user id, which the server logs.      |
-| `--jti <id>`             | none              | An id for the token, which the server logs.    |
+| Option                   | Default           | What it does                                  |
+| ------------------------ | ----------------- | --------------------------------------------- |
+| `--private-key <file>`   | required          | The signing key's `secret`, as a PEM file.    |
+| `--key-id <id>`          | required          | The `keyId` of the signing key's entry.       |
+| `--expires-at <seconds>` | required          | When the token ends, in Unix seconds.         |
+| `--collections <name>`   | the signing key's | A collection it opens. Repeatable.            |
+| `--filter <json>`        | none              | Filter terms to add to the signing key's own. |
+| `--sub <id>`             | none              | An opaque user id, which the server logs.     |
+| `--jti <id>`             | none              | An id for the token, which the server logs.   |
 
 ### gidx serve
 
@@ -618,13 +616,12 @@ gidx serve --config server.json --folder ~/photos --port 7700
 gidx --server http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
 
 | Option                               | Default             | What it does                                                                                                                                                                                                                |
 | ------------------------------------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--config <file>`                    | none                | The server JSON with [keys](access.md) and [fields](server.md#declare-fields). This or `--config-json` is required.                                                                                                         |
 | `--config-json <json>`               | none                | The same JSON itself, for a host that passes it as a secret in the environment.                                                                                                                                             |
-| `--store <root>`                     | local index         | The index root, a folder or a `file://` URL.                                                                                                                                                                                |
 | `--body-limit <bytes>`               | 268435456           | Largest HTTP request body in bytes, from 1 to 268435456 (256 MiB). Larger bodies return HTTP 413 (`payload_too_large`).                                                                                                     |
 | `--cache-limit <bytes>`              | a quarter of memory | Bytes for the LanceDB caches, shared by every store in the process. See [Memory](operations.md#memory).                                                                                                                     |
 | `--body-budget <bytes>`              | an eighth of memory | Bytes of request bodies held at once. Past it, HTTP 429 (`quota_exceeded`).                                                                                                                                                 |
@@ -648,8 +645,8 @@ The server prints its address and runs until SIGINT or SIGTERM. The API key sele
 For a [copy in a bucket](operations.md#a-copy-in-a-bucket), set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. Use `--copy-credential` to supply a different mapping. A bucket used as a blob source has its own explicit `--blob-credential` mapping and [SDK requirements](server.md#read-media-by-hash).
 
 ```sh
-gidx serve --config server.json --store ~/indexes/photos
-gidx serve --config server.json --store /data/indexes/photos --copy s3://bucket/indexes/photos --copy-endpoint https://s3.example.com --copy-region auto --host --body-limit 8388608
+gidx serve --config server.json --index ~/indexes/photos
+gidx serve --config server.json --index /data/indexes/photos --copy s3://bucket/indexes/photos --copy-endpoint https://s3.example.com --copy-region auto --host --body-limit 8388608
 ```
 
 Create `server.json` and set the client key as in [Access](access.md). `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
@@ -708,7 +705,7 @@ With `--json`, the error goes to stderr as JSON:
   "error": {
     "code": "invalid_input",
     "message": "Unknown filter field \"bogus\".",
-    "hint": "Allowed fields: folder, name, ext, size, media, provider, licence, licenceVersion, licenceUrl, attribution, landing, creator, id, uri, path, view.",
+    "hint": "Allowed fields: title, description, language, statusCode, etag, contentType, sensitivityLabel, folder, name, ext, size, media, provider, licence, licenceVersion, licenceUrl, attribution, landing, creator, mediaUrl, feed, published, duration, enclosureType, host, finalUrl, capturedAt, id, uri, path, view.",
     "details": { "filter": "bogus=1" }
   }
 }

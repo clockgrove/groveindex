@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
-import { filtered, killed, loaded, removal, type Deployed } from "../bench/container/proof.ts";
+import {
+  changing,
+  filtered,
+  killed,
+  loaded,
+  removal,
+  type Deployed,
+} from "../bench/container/proof.ts";
 import { growing, type Sample, soak, watched } from "../bench/container/soak.ts";
 import { GroveIndexClient } from "../src/client.ts";
 import { createKey, createMetricsKey } from "../src/keys.ts";
@@ -23,7 +30,7 @@ async function deployed(t: TestContext): Promise<Deployed> {
     return serveEnv(t, {
       GROVEINDEX_EMBEDDER: "scripted",
       GROVEINDEX_PORT: "0",
-      GROVEINDEX_STORE: join(disks.at(-1)!, "index"),
+      GROVEINDEX_INDEX: join(disks.at(-1)!, "index"),
       GROVEINDEX_COPY: `s3://${bucket}/index`,
       GROVEINDEX_COPY_ENDPOINT: endpoint,
       GROVEINDEX_COPY_REGION: region,
@@ -78,6 +85,13 @@ describe("proved through a server", { concurrency: true, timeout: 900_000, skip 
   });
   test("a filter is right while documents change", async (t) => {
     t.diagnostic(await filtered(await deployed(t), 0.3, 12));
+  });
+  test("a changed field is found", async (t) => {
+    const { client } = await deployed(t);
+    const ids = Array.from({ length: 12 }, (_, n) => `changed-${n}`);
+    await client.put(ids.map((id) => ({ id, markdown: "A lantern.", fields: { group: "old" } })));
+    const { visible } = await changing({ client }, ids, "group", 0.2);
+    assert.equal(visible.length, 2);
   });
   test("a load says where its time went", async (t) => {
     const lines: string[] = [];

@@ -169,7 +169,7 @@ An index without a source is fresh once any sync has run, unless it is given an 
 
 `gidx` and its MCP server over stdio check the indexed folder. The index is stale when a file was added, removed or renamed since the last sync, or has another size, modification time or [public sidecar](cli.md#gidx-index). The check reads no other file contents and re-indexes nothing. It covers the folder only: not feeds, not web pages, not a changed setting such as `--convert-with`. A server is never compared with a folder.
 
-`gidx find` prints `note: the index is stale; run gidx index.` when an index is not fresh and was built from a folder (it has a build head), or holds documents a folder, feed or web run wrote before that run finished (`fromSource` in `find`'s `indexes`). An index filled only by `put`, and the answer to a filtered key or token, get no note.
+`gidx find` prints ``note: the index is stale; run `gidx index`.`` when an index is not fresh and was built from a folder (it has a build head), or holds documents a folder, feed or web run wrote before that run finished (`fromSource` in `find`'s `indexes`). An index filled only by `put`, and the answer to a filtered key or token, get no note.
 
 ## Origins
 

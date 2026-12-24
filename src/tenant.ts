@@ -583,7 +583,7 @@ export class Tenant {
     await Promise.all([...this.working.keys()].map((index) => (index as LocalIndex).stopJobs()));
     await Promise.all([this.draining, this.idle.promise]);
     try {
-      this.follower?.close();
+      await this.follower?.close();
       if (this.owned) await closeIndex(this.owned);
     } finally {
       if (this.scratch) await rm(this.scratch, { recursive: true, force: true });

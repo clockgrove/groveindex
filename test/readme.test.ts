@@ -225,19 +225,27 @@ describe("README checked blocks", () => {
     assertOutput(run(process.execPath, [file]), block);
   }
 
-  it("every json block parses, and the MCP config starts a server", TIMEOUT, async () => {
+  it("every json block parses, and the MCP config's server takes each call", TIMEOUT, async () => {
     const configs: { args: string[] }[] = [];
+    const calls: { name: string; arguments: Record<string, unknown> }[] = [];
     for (let i = 0; i < lines.length; i++) {
       const f = fenceAt(i);
       if (!f) continue;
       i = f.end;
       if (f.lang !== "json") continue;
-      const value = JSON.parse(f.code) as { mcpServers?: Record<string, { args?: string[] }> };
+      const value = JSON.parse(f.code) as {
+        mcpServers?: Record<string, { args?: string[] }>;
+        name?: string;
+        arguments?: Record<string, unknown>;
+      };
+      if (value.name && value.arguments)
+        calls.push({ name: value.name, arguments: value.arguments });
       for (const s of Object.values(value.mcpServers ?? {})) {
         if (s.args?.[0] === "mcp" && s.args[1] === "--folder") configs.push({ args: s.args });
       }
     }
     assert.ok(configs.length >= 1, "an mcpServers config with mcp --folder");
+    assert.ok(calls.length >= 1, "a tool call");
     for (const config of configs) {
       const folder = join(dir, "mcp-folder");
       await mkdir(folder, { recursive: true });
@@ -256,6 +264,10 @@ describe("README checked blocks", () => {
         );
         const names = (await client.listTools()).tools.map((t) => t.name);
         for (const n of ["find", "put", "index", "status"]) assert.ok(names.includes(n), n);
+        for (const call of calls) {
+          const answer = await client.callTool(call);
+          assert.notEqual(answer.isError, true, JSON.stringify(answer.content));
+        }
       } finally {
         await client.close();
       }

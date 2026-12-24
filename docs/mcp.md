@@ -137,8 +137,8 @@ For `setup` and `status`, `ready` requires a complete local installation and a d
 | `job`         | `id`                                                                                                                                                 | How far an ingest job is, with an error for each document that failed                                                                                          |
 | `collections` | none                                                                                                                                                 | The collections in the store of the index this server serves, as `{ collections }`.                                                                            |
 | `put`         | `documents`, or `format` with `result` or `file`; `transcriber?`                                                                                     | Indexes documents the agent hands over, by id                                                                                                                  |
-| `patch`       | `fields` and either `ids` or `filter`                                                                                                                | Sets declared fields on documents of any origin without sending media again. Returns `{ patched, queued }`.                                                    |
-| `remove`      | `ids`, `filter` or `all`                                                                                                                             | Removes pushed documents, or with `all` the whole collection. Returns `{ removed, queued, at }`.                                                               |
+| `patch`       | `fields`, and `ids` or `filter`, `where` or both                                                                                                     | Sets declared fields on documents of any origin without sending media again. Returns `{ patched, queued }`.                                                    |
+| `remove`      | `ids`, or `filter`, `where` or both, or `all`                                                                                                        | Removes pushed documents, or with `all` the whole collection. Returns `{ removed, queued, at }`.                                                               |
 | `find_public` | `words`, `media?`, `like?`, `providers?`, `licences?`, `limit?`, `dryRun?`, `embedQuery?`                                                            | Searches public images, sounds and videos. Only over stdio with `--public`.                                                                                    |
 | `save_public` | `provider`, `id`                                                                                                                                     | Saves a hit this server's `find_public` returned into the folder, with its licence and attribution, then indexes it. Only over stdio with `--public`.          |
 
@@ -155,7 +155,7 @@ Inputs:
 - `index` with `feeds` (feed URLs) or `opml` (an OPML file inside the server's folder) indexes those [podcast feeds](cli.md#podcast-feeds) instead of the folder. Over Streamable HTTP it fetches feed, enclosure and transcript URLs only from public `https` addresses: `http`, or a host that is or resolves to a private, loopback or link-local address, is refused with `invalid_input`.
 - `urls` is a list of http(s) URLs and `sitemap` a sitemap URL; either indexes those pages as [`gidx index --urls` and `--sitemap`](cli.md#index-web-pages) do, and `ignoreRobots` skips robots.txt. They are offered only by the stdio server (`gidx mcp`, on a local or `--server` index). The HTTP `/mcp` of `gidx serve` does not offer them, so a key holder cannot make the server browse URLs.
 - `where` is a list of [`where` expressions](cli.md#gidx-find), such as `"ext=png"`.
-- For `patch` and `remove`, give ids or a nonempty array of [filter terms](server.md#patch-and-remove). All terms must match. Both tools commit before returning.
+- For `patch` and `remove`, give ids, or as `filter` a nonempty array of [filter terms](server.md#patch-and-remove), or as `where` a list of [`where` expressions](cli.md#gidx-find) on declared fields. All of them must match, and a document without the field never does. Both tools commit before returning.
 - A `put` document has the keys of [`PutDocument`](library.md#put-and-remove). Over stdio, `file` is a path the server process can read, so an agent can index a saved tool result without sending it again. Over HTTP, a `file` is read only when its real path lies under a root given with `gidx serve --allow-root <dir>`; any other path is `invalid_input`, and with no roots every file is. A symlink that leads out of a root is refused.
 - `put` with 64 documents or more over Streamable HTTP returns a `job` at once. Call `job` with it as `id` to follow it.
 - `put` with `format` (`firecrawl` or `workiq`) maps a tool result to documents. Give exactly one of `result` (the tool result JSON as returned) or `file` (the path of a saved tool result), and no `documents`. [Agent push](agents.md) shows both formats end to end.
@@ -175,19 +175,22 @@ A `find` hit looks like this:
 ```json
 {
   "rank": 1,
-  "score": 0.7312,
+  "score": 0.75,
   "view": "",
   "media": "image",
-  "signals": [{ "signal": "words-image", "rank": 1, "score": 0.5774, "space": "siglip2-base" }],
+  "signals": [
+    { "signal": "words-image", "rank": 1, "score": 0.0778, "space": "siglip2-base" },
+    { "signal": "words-text", "rank": 1, "score": 0.6321, "space": "bekko-embedding-v1-a25m" },
+    { "signal": "words-fulltext", "rank": 1, "score": 0.9687 }
+  ],
   "shared": {
     "id": "lamps/lantern.png",
     "uri": "file:///path/to/media/lamps/lantern.png",
-    "text": "lamps\nlantern.png\npng\nimage",
     "fields": {
       "folder": "lamps",
       "name": "lantern.png",
       "ext": "png",
-      "size": 17,
+      "size": 528,
       "media": "image"
     },
     "provenance": { "origin": "folder" }

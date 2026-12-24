@@ -277,3 +277,21 @@ test("an open sandbox does not keep a process alive", { skip, timeout: 60_000 },
   assert.match(stdout, /^\d+\n$/);
   assert.ok(Date.now() - began < 50_000, "it would close after a minute");
 });
+
+test("a server reads pushed files for a model it cannot measure in the sandbox, as many at once as have a turn", {
+  skip,
+  timeout: 120_000,
+}, async () => {
+  const model = { window: 1000, count: (input: string) => input.length };
+  const turns = Math.max(1, Math.floor(processMemory() / (4 * 1024 ** 3)));
+  const bytes = new Uint8Array(Buffer.from("The harbour is quiet at night."));
+  const read = await serverScope(() =>
+    Promise.all(
+      Array.from({ length: turns }, (_, i) =>
+        readDocument({ bytes, hints: { mediaType: "text/plain" } }, `file-${i}`, model),
+      ),
+    ),
+  );
+  assert.equal(read.length, turns);
+  for (const { document } of read) assert.match(JSON.stringify(document), /harbour is quiet/);
+});

@@ -694,9 +694,23 @@ export class BucketCopy {
     return this.publishFailure ?? this.deleteFailure;
   }
 
-  /** Stops trying, and ends the transfers that are running. A publish that has not landed fails. */
-  close() {
+  /**
+   * Stops trying, and ends the transfers that are running. A publish that has not landed fails.
+   * Answers once no publish or delete holds a file of the folder.
+   */
+  async close(): Promise<void> {
     this.closed.abort(new GroveIndexError("unavailable", "The copy was closed."));
+    await Promise.allSettled(this.work);
+  }
+
+  /** The publishes and deletes in progress, each of which holds a lock of the folder. */
+  private readonly work = new Set<Promise<unknown>>();
+
+  private during<T>(work: Promise<T>): Promise<T> {
+    this.work.add(work);
+    const ended = () => this.work.delete(work);
+    work.then(ended, ended);
+    return work;
   }
 
   /**
@@ -714,7 +728,7 @@ export class BucketCopy {
     const { promise } = this.waiting;
     // A new call tries now: the pause after a failure is for a publish nobody waits for.
     this.pause?.abort();
-    if (!this.running) void this.run();
+    if (!this.running) void this.during(this.run());
     return promise;
   }
 
@@ -737,7 +751,7 @@ export class BucketCopy {
         this.publishFailure = undefined;
         callers.resolve();
         pause = first;
-        void this.sweep();
+        void this.during(this.sweep());
       } catch (error) {
         if (error instanceof Replaced) this.replaced = error;
         const passes =
@@ -1093,7 +1107,11 @@ export class BucketCopy {
               this.deleteFailure = undefined;
               return;
             }
-            await each(names, (name) => this.deletes(() => dropS3Object(bucket, name)), signal);
+            await each(
+              names,
+              (name) => this.deletes(() => dropS3Object(bucket, name, signal)),
+              signal,
+            );
             ledger.deleted(names);
           } finally {
             held.release();
@@ -1127,7 +1145,7 @@ export class BucketCopy {
       this.closed.signal.throwIfAborted();
       if (this.replaced) throw this.replaced;
       const round = this.swept.promise;
-      void this.sweep();
+      void this.during(this.sweep());
       await round;
     }
   }
@@ -1139,7 +1157,11 @@ export class BucketCopy {
    * with no swap in doubt. Otherwise nothing is deleted, and the answer is false. A young probe
    * stays: another server may be starting, and would take its loss for a bucket it cannot use.
    */
-  async tidy(): Promise<boolean> {
+  tidy(): Promise<boolean> {
+    return this.during(this.tidyNow());
+  }
+
+  private async tidyNow(): Promise<boolean> {
     const { dir, ledger, bucket } = this.options;
     const signal = this.closed.signal;
     const held = await lock(dir, "publish", { signal });
@@ -1171,7 +1193,7 @@ export class BucketCopy {
       for (const name of await namesOf(bucket, now.record, this.uploads)) named.add(name);
       // Only what a copy writes is deleted: an object of any other name is somebody else's.
       const unnamed = listed.filter((key) => !named.has(key) && OWN.test(key));
-      await each(unnamed, (key) => this.deletes(() => dropS3Object(bucket, key)), signal);
+      await each(unnamed, (key) => this.deletes(() => dropS3Object(bucket, key, signal)), signal);
       // Uploads and tidy share the publish lock, so no upload of this folder is running.
       await each(
         uploads,
