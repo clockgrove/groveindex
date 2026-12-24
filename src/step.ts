@@ -5,6 +5,7 @@
  * can run a step, and a step can run twice with the same result.
  */
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -27,7 +28,7 @@ import {
 } from "./indexer.ts";
 import type { JobHost } from "./ingest-jobs.ts";
 import { resolveIngestSource } from "./ingest-source.ts";
-import { Parts, queuedDocument } from "./parts.ts";
+import { Parts, partWent, queuedDocument } from "./parts.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
@@ -429,9 +430,16 @@ export class FolderSaves {
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
   async sync(request: SyncRequest): Promise<SyncResult> {
-    const result = await this.syncNow(request);
-    await this.confirmed();
-    return result;
+    for (;;) {
+      try {
+        const result = await this.syncNow(request);
+        await this.confirmed();
+        return result;
+      } catch (error) {
+        // A job that ended took a part with it: the request is looked at again, and lacks it now.
+        if (!partWent(error)) throw error;
+      }
+    }
   }
 
   private async syncNow(given: SyncRequest): Promise<SyncResult> {
@@ -441,7 +449,7 @@ export class FolderSaves {
     const lacking = await this.parts.lacking(given.documents);
     const request: SyncRequest = {
       ...given,
-      documents: this.parts.reading(
+      documents: await this.parts.reading(
         given.documents.map((doc) => {
           if (!lacking.has(doc.id)) return doc;
           const { content: _content, ...listed } = doc;
@@ -582,17 +590,21 @@ export class FolderSaves {
       await this.host.store.copy?.ahead(this.parts.sources(parts));
       const name = named ? await this.keep(bytes) : undefined;
       await this.parts.name(parts);
-      const queued = ledger.queue({
-        job,
-        collection,
-        documents: works,
-        ...(name && { file: name, parts }),
-        details,
+      // A job that ends deletes its parts where the ledger stops naming them: so they are here.
+      const queued = ledger.write(() => {
+        this.parts.present(parts);
+        return ledger.queue({
+          job,
+          collection,
+          documents: works,
+          ...(name && { file: name, parts }),
+          details,
+        });
       });
       // Another program queued the same request in between.
       await this.drop(queued.known && name ? [name] : queued.files);
-      // A job that ended just now may have taken a part they shared with it: it is put back.
-      if (!queued.known) await this.parts.name(parts).catch(() => {});
+      // The job keeps its parts now: as they arrived they are no longer needed.
+      await this.parts.recorded(parts);
       this.wake();
       return job;
     }
@@ -624,8 +636,17 @@ export class FolderSaves {
     return `${QUEUE_FOLDER}/${name}`;
   }
 
+  /**
+   * Deletes files that waiting work stopped naming. Each goes inside a transaction of the ledger
+   * and only if nothing names it there: a part may be another job's by now.
+   */
   private async drop(files: string[]) {
-    for (const name of files) await rm(join(this.host.store.dir, name), { force: true });
+    if (!files.length) return;
+    const ledger = await this.ledger();
+    for (const name of files)
+      ledger.write(() => {
+        if (!ledger.named(name)) rmSync(join(this.host.store.dir, name), { force: true });
+      });
   }
 
   private async load(name: string, cache: Map<string, QueueFile>): Promise<QueueFile> {

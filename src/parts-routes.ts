@@ -8,21 +8,28 @@ import { checkPartName, type Parts } from "./parts.ts";
 /** A part of a collection: HEAD asks whether the server holds it, PUT sends its bytes. */
 export const PARTS_ROUTE = "/v1/collections/:collection/parts/:part";
 
-/** Where an index keeps parts, and the most bytes one may have; undefined when it keeps none. */
+/**
+ * Where an index keeps parts, and the most bytes one may have: no more than one document, and no
+ * more than the server takes in one request, `body`. Undefined when the index keeps none.
+ */
 export async function partsOf(
   index: Index | undefined,
+  body: number,
 ): Promise<{ parts: Parts; partLimit: number } | undefined> {
   if (!(index instanceof LocalIndex) || !index.durable) return undefined;
   const queue = await index.queue();
-  return "parts" in queue ? { parts: queue.parts, partLimit: queue.partLimit } : undefined;
+  return "parts" in queue
+    ? { parts: queue.parts, partLimit: Math.min(queue.partLimit, body) }
+    : undefined;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: the server's own variables are its business.
 type Asked = Context<any>;
 
 /**
- * Adds the routes. `permitted` says whether the request's key may write the collection, and
- * `mistaken` answers a failure that is the caller's own with 400.
+ * Adds the routes. `permitted` says whether the request's key may write the collection,
+ * `mistaken` answers a failure that is the caller's own with 400, and `most` is the most bytes the
+ * server takes in one request.
  */
 export function partRoutes(
   // biome-ignore lint/suspicious/noExplicitAny: as above.
@@ -30,6 +37,7 @@ export function partRoutes(
   permitted: (c: Asked, collection: string) => boolean,
   forbidden: () => Response,
   mistaken: (c: Asked, error: GroveIndexError) => Response,
+  most: number,
 ): void {
   const indexOf = (c: Asked): Index | undefined =>
     (c.var.tenant as { indexes: Map<string, Index> }).indexes.get(c.req.param("collection")!);
@@ -45,7 +53,7 @@ export function partRoutes(
   app.on(["HEAD", "GET"], PARTS_ROUTE, async (c: Asked) => {
     const name = c.req.param("part")!;
     checkPartName(name);
-    const held = await partsOf(indexOf(c));
+    const held = await partsOf(indexOf(c), most);
     if (!held) throw none();
     const bytes = await held.parts.held(name);
     if (bytes === undefined) throw new GroveIndexError("not_found", "No such part.");
@@ -56,7 +64,7 @@ export function partRoutes(
   app.put(PARTS_ROUTE, async (c: Asked) => {
     const name = c.req.param("part")!;
     checkPartName(name);
-    const held = await partsOf(indexOf(c));
+    const held = await partsOf(indexOf(c), most);
     if (!held) throw none();
     const { body } = c.req.raw;
     if (!body) throw new GroveIndexError("invalid_input", "A part has at least one byte.");

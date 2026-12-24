@@ -206,18 +206,19 @@ export async function syncSource(
         d.id === id ? { ...d, version: keptVersion(d.version, problem) } : d,
       );
   };
+  const refuse = (item: NonNullable<SyncResult["errors"]>[number]) => {
+    if (refused.has(item.id)) return;
+    refused.add(item.id);
+    total.failed = (total.failed ?? 0) + 1;
+    total.errors = [...(total.errors ?? []), item];
+  };
   const add = (r: SyncResult) => {
     for (const item of r.unread ?? []) {
       unread.set(item.id, item);
       keep(item.id, item);
     }
     // A document the index refused stays as the index has it, and is not sent again in this run.
-    for (const item of r.errors ?? []) {
-      if (refused.has(item.id)) continue;
-      refused.add(item.id);
-      total.failed = (total.failed ?? 0) + 1;
-      total.errors = [...(total.errors ?? []), item];
-    }
+    for (const item of r.errors ?? []) refuse(item);
     if ("job" in r) {
       jobs.push(r.job);
       return;
@@ -237,7 +238,9 @@ export async function syncSource(
     const ids: string[] = [];
     const content = new Map<string, SyncContent>();
     let size = 0;
-    for (const id of needed.slice(0, batch)) {
+    // A document whose media the index lacked goes alone: nothing else's media is beside it then.
+    const alone = needed.find((id) => lacked.has(id));
+    for (const id of alone === undefined ? needed.slice(0, batch) : [alone]) {
       if (size >= BATCH_BYTES) break;
       ids.push(id);
       const doc = byId.get(id);
@@ -278,9 +281,21 @@ export async function syncSource(
     result = await index.sync(request);
     add(result);
     const again = ids.filter((id) => wanted().includes(id));
-    // Media that was sent and then gone from the index is sent again, a few times.
-    if (result.missing?.length && again.every((id) => (lacked.get(id) ?? 0) < 3)) {
-      for (const id of again) lacked.set(id, (lacked.get(id) ?? 0) + 1);
+    // Media that was sent and then gone from the index is sent again, a few times. A document the
+    // index still lacks then has more media than the index has room to hold while it is sent.
+    if (result.missing?.length && again.length) {
+      for (const id of again) {
+        const times = (lacked.get(id) ?? 0) + 1;
+        lacked.set(id, times);
+        if (times > 3)
+          refuse({
+            id,
+            error: {
+              code: "disk_full",
+              message: "The index has no room to hold the document's media while it is sent.",
+            },
+          });
+      }
       continue;
     }
     if (again.length === ids.length) {

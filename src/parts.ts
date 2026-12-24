@@ -6,10 +6,12 @@
  * A part arrives in its collection's folder under `parts/`, where nothing names it: it goes when
  * it has rested a day, or sooner when its room is needed. Once a job's document names it, it is a
  * hard link beside the job's queue file as well, and the ledger keeps it as it keeps that file.
- * There its name ends in the folder's own mark, so that no two folders give a file of a copy in a
- * bucket the same name.
+ * There its name ends in its collection and the folder's own mark: no collection reads another's
+ * part, and no two folders give a file of a copy in a bucket the same name. Once the job is
+ * recorded the part is only there, and it goes with the job.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { link, mkdir, open, readdir, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { SyncDocument, SyncView } from "./contract/sync.ts";
@@ -38,8 +40,8 @@ export const PART_BYTES = 8 * 1024 * 1024;
 const HEAD_BYTES = 64 * 1024;
 
 const NAME = /^[0-9a-f]{64}$/;
-/** A part as a job keeps it: its name and the mark of the folder that took it. */
-const KEPT = /^[0-9a-f]{64}\.[0-9a-f-]{36}$/;
+/** A part as a job keeps it: its name, its collection and the mark of the folder that took it. */
+const KEPT = /^[0-9a-f]{64}\.[0-9a-f]{16}\.[0-9a-f-]{36}$/;
 
 /** A part as the ledger and a copy name it: a file beside the queue files. */
 export const partFile = (name: string): string => `${QUEUE_FOLDER}/${name}`;
@@ -59,9 +61,22 @@ export type PartView = SyncView & { part: string; at: number; bytes: number };
 
 export const inPart = (v: SyncView): v is PartView => v.part !== undefined;
 
-/** Refuses a view whose place in its part is not one. */
+/** Refuses a view whose place in its part is not one, or that has bytes of its own as well. */
 function checkRange(id: string, v: PartView, kept = false): void {
   if (kept ? !KEPT.test(v.part) : !NAME.test(v.part)) checkPartName("");
+  if (
+    modalityOf(v.kind) === "text" ||
+    v.image !== undefined ||
+    v.audio !== undefined ||
+    v.video !== undefined
+  )
+    throw invalid(
+      `View "${v.view}" of "${id}" is in a part, so it gives no bytes or text itself.`,
+      {
+        id,
+        view: v.view,
+      },
+    );
   const whole = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n);
   if (!whole(v.at) || !whole(v.bytes) || v.at < 0 || v.bytes < 1)
     throw invalid(`View "${v.view}" of "${id}" names no bytes of its part.`, { id, view: v.view });
@@ -102,6 +117,8 @@ export class Parts {
 
   /** The folder's own mark. */
   private readonly home: () => Promise<string>;
+  /** What a kept part's name says of its collection. */
+  private readonly mark: string;
 
   constructor(
     dir: string,
@@ -110,6 +127,7 @@ export class Parts {
     home: () => Promise<string>,
   ) {
     this.home = home;
+    this.mark = sha256Hex(collection).slice(0, 16);
     this.dir = dir;
     this.folder = join(dir, PARTS_FOLDER, sha256Hex(collection));
     this.room = room;
@@ -120,36 +138,32 @@ export class Parts {
     return join(this.folder, name);
   }
 
-  /** How long a part of this collection is, when it is here; asking keeps it a day longer. */
-  async held(name: string): Promise<number | undefined> {
-    const path = this.path(name);
-    try {
-      const { size } = await stat(path);
-      const now = new Date();
-      await utimes(path, now, now);
-      return size;
-    } catch (error) {
-      if (missing(error)) return undefined;
-      throw error;
-    }
+  /** The name a job of this collection keeps a part under. */
+  private async kept(name: string): Promise<string> {
+    return `${name}.${this.mark}.${await this.home()}`;
   }
 
-  /** Room for `bytes`: parts that nothing names make way, the oldest first. */
-  private async makeRoom(bytes: number): Promise<void> {
-    try {
-      return await this.room(bytes);
-    } catch (error) {
-      if (!(error instanceof GroveIndexError) || error.code !== "disk_full") throw error;
-      for (const { path } of await unnamed(this.dir)) {
-        await rm(path, { force: true });
-        try {
-          return await this.room(bytes);
-        } catch (again) {
-          if (!(again instanceof GroveIndexError) || again.code !== "disk_full") throw again;
-        }
+  /** Where a part's bytes may be: as they arrived, and beside the queue files once a job has them. */
+  private async places(name: string): Promise<string[]> {
+    return [this.path(name), join(this.dir, partFile(await this.kept(name)))];
+  }
+
+  /**
+   * How long a part of this collection is, when it is here: as it arrived, or kept by a job of
+   * this collection. Asking keeps it a day longer.
+   */
+  async held(name: string): Promise<number | undefined> {
+    for (const path of await this.places(name)) {
+      try {
+        const { size } = await stat(path);
+        const now = new Date();
+        await utimes(path, now, now);
+        return size;
+      } catch (error) {
+        if (!missing(error)) throw error;
       }
-      throw error;
     }
+    return undefined;
   }
 
   /**
@@ -166,7 +180,7 @@ export class Parts {
       const size = await this.held(name);
       if (size !== undefined) return { part: name, bytes: size };
     }
-    await this.makeRoom(2 * (expected ?? limit));
+    await this.room(2 * (expected ?? limit));
     const made = await mkdir(this.folder, { recursive: true });
     const temporary = join(this.folder, `${randomUUID()}.part`);
     const hash = createHash("sha256");
@@ -213,7 +227,14 @@ export class Parts {
     for (const doc of documents) {
       const gone = new Set<string>();
       for (const v of doc.content?.views ?? []) {
-        if (!inPart(v)) continue;
+        if (!inPart(v)) {
+          if (v.at !== undefined || v.bytes !== undefined)
+            throw invalid(`View "${v.view}" of "${doc.id}" names a place and no part.`, {
+              id: doc.id,
+              view: v.view,
+            });
+          continue;
+        }
         checkRange(doc.id, v);
         if (!sizes.has(v.part)) sizes.set(v.part, await this.held(v.part));
         const size = sizes.get(v.part);
@@ -231,20 +252,21 @@ export class Parts {
   }
 
   /** The request with a way to read each view that is in a part of this collection. */
-  reading(documents: SyncDocument[]): SyncDocument[] {
-    return documents.map((doc) =>
-      doc.content?.views.some(inPart)
-        ? {
-            ...doc,
-            content: {
-              ...doc.content,
-              views: doc.content.views.map((v) =>
-                inPart(v) ? { ...v, read: reader(this.path(v.part), v), size: v.bytes } : v,
-              ),
-            },
-          }
-        : doc,
-    );
+  async reading(documents: SyncDocument[]): Promise<SyncDocument[]> {
+    const out: SyncDocument[] = [];
+    for (const doc of documents) {
+      if (!doc.content?.views.some(inPart)) {
+        out.push(doc);
+        continue;
+      }
+      const views: SyncView[] = [];
+      for (const v of doc.content.views)
+        views.push(
+          inPart(v) ? { ...v, read: reader(await this.places(v.part), v), size: v.bytes } : v,
+        );
+      out.push({ ...doc, content: { ...doc.content, views } });
+    }
+    return out;
   }
 
   /**
@@ -261,21 +283,37 @@ export class Parts {
       try {
         await link(this.path(name.slice(0, 64)), to);
       } catch (error) {
-        if (missing(error))
-          throw new GroveIndexError("unavailable", "A part went while its document was taken.", {
-            details: { part: name, retryAfterMs: 0 },
-          });
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        // A job of this collection keeps it already, or it has gone.
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" && !missing(error)) throw error;
       }
       // A new name beside the queue files is not a stray, however old its bytes are.
-      await utimes(to, now, now);
+      await utimes(to, now, now).catch((error) => {
+        throw missing(error) ? went(name) : error;
+      });
     }
     await syncFolders(queue, made ? this.dir : queue);
   }
 
-  /** Where the bytes of parts are before a job names them, by the name the job gives each. */
+  /**
+   * Fails when one of these parts is not beside the queue files. Run where the ledger names them,
+   * inside its transaction: a job that ends deletes its parts inside one as well, so a part that
+   * is here then stays.
+   */
+  present(files: string[]): void {
+    for (const file of files) if (!existsSync(join(this.dir, file))) throw went(file);
+  }
+
+  /** Deletes parts as they arrived, once a job keeps them. */
+  async recorded(files: string[]): Promise<void> {
+    for (const name of partNames(files)) await rm(this.path(name.slice(0, 64)), { force: true });
+  }
+
+  /** Where the bytes of parts are, by the name a job gives each. */
   sources(files: string[]): { key: string; from: string }[] {
-    return files.map((key) => ({ key, from: this.path(partNames([key])[0]!.slice(0, 64)) }));
+    return files.map((key) => {
+      const arrived = this.path(partNames([key])[0]!.slice(0, 64));
+      return { key, from: existsSync(arrived) ? arrived : join(this.dir, key) };
+    });
   }
 
   /**
@@ -352,8 +390,8 @@ export class Parts {
     }
     await flush();
     const problem = failed && problemOf(failed);
-    const home = await this.home();
-    const kept = (name: string) => `${name}.${home}`;
+    const kept = new Map<string, string>();
+    for (const name of names) kept.set(name, await this.kept(name));
     return {
       doc: {
         ...doc,
@@ -361,10 +399,10 @@ export class Parts {
         content: {
           ...content,
           sha256: contentHash(content.sha256, failed),
-          views: views.map((v) => (inPart(v) ? { ...v, part: kept(v.part) } : v)),
+          views: views.map((v) => (inPart(v) ? { ...v, part: kept.get(v.part)! } : v)),
         },
       },
-      files: [...names].map((name) => partFile(kept(name))),
+      files: [...kept.values()].map(partFile),
       ...(problem && { problem }),
     };
   }
@@ -374,18 +412,37 @@ export class Parts {
 export const partNames = (files: string[]): string[] =>
   files.map((file) => file.slice(QUEUE_FOLDER.length + 1));
 
-/** Reads a view from its place in a file. Fewer bytes than it names means the file is not the part. */
-const reader = (path: string, v: PartView) => async (): Promise<Uint8Array> => {
-  let bytes: Uint8Array;
-  try {
-    bytes = await range(path, v.at, v.bytes);
-  } catch (error) {
-    if (!missing(error)) throw error;
-    throw changed(v.view);
+/**
+ * Reads a view from its place in the first of these files that is there. Fewer bytes than it names
+ * means the file is not the part.
+ */
+const reader = (paths: string[], v: PartView) => async (): Promise<Uint8Array> => {
+  for (const path of paths) {
+    let bytes: Uint8Array;
+    try {
+      bytes = await range(path, v.at, v.bytes);
+    } catch (error) {
+      if (!missing(error)) throw error;
+      continue;
+    }
+    if (bytes.length !== v.bytes) throw changed(v.view);
+    return bytes;
   }
-  if (bytes.length !== v.bytes) throw changed(v.view);
-  return bytes;
+  throw changed(v.view);
 };
+
+class PartWent extends GroveIndexError {
+  constructor(part: string) {
+    super("unavailable", "A part went while its document was taken.", {
+      details: { part, retryAfterMs: 0 },
+    });
+  }
+}
+
+const went = (part: string) => new PartWent(part);
+
+/** Whether a request failed because a job that ended took a part with it. */
+export const partWent = (error: unknown): boolean => error instanceof PartWent;
 
 /**
  * A queued document with a way to read each view that is in a part, and with each such view's
@@ -401,16 +458,30 @@ export async function queuedDocument(dir: string, doc: SyncDocument): Promise<Sy
     }
     checkRange(doc.id, v, true);
     const path = join(dir, partFile(v.part));
-    const read = reader(path, v);
-    const measure = modalityOf(v.kind) === "image" ? imagePixels : mediaSeconds;
+    const whole = reader([path], v);
+    const pictured = modalityOf(v.kind) === "image";
+    const measure = pictured ? imagePixels : mediaSeconds;
     let measured: number | undefined;
+    let there = true;
     try {
       const head = await range(path, v.at, Math.min(v.bytes, HEAD_BYTES));
-      measured = measure(head) ?? (v.bytes > HEAD_BYTES ? measure(await read()) : undefined);
+      measured = measure(head) ?? (v.bytes > HEAD_BYTES ? measure(await whole()) : undefined);
     } catch (error) {
       // The view fails when it is read, and its document with it or without it, as the reader decides.
       if (!missing(error) && !unreadable(error)) throw error;
+      there = false;
     }
+    // Sound and video whose length their bytes do not say are not taken on the sender's word.
+    const read =
+      there && !pictured && measured === undefined
+        ? async (): Promise<Uint8Array> => {
+            throw new GroveIndexError(
+              "decode_failed",
+              `The length of view "${v.view}" cannot be read from its bytes.`,
+              { details: { view: v.view, reason: "unmeasured" } },
+            );
+          }
+        : whole;
     const { pixels: _pixels, seconds: _seconds, ...rest } = v;
     views.push({
       ...rest,
@@ -441,4 +512,26 @@ async function unnamed(dir: string): Promise<{ path: string; at: number }[]> {
 export async function sweepParts(dir: string, now = Date.now()): Promise<void> {
   for (const { path, at } of await unnamed(dir))
     if (at < now - PART_KEPT_MS) await rm(path, { force: true });
+}
+
+/**
+ * Does `check`, which fails with `disk_full` when a save has no room. Parts that nothing names
+ * then make way, the oldest first, until it passes or none is left.
+ */
+export async function withRoom(dir: string, check: () => Promise<void>): Promise<void> {
+  const full = (error: unknown) => error instanceof GroveIndexError && error.code === "disk_full";
+  try {
+    return await check();
+  } catch (error) {
+    if (!full(error)) throw error;
+    for (const { path } of await unnamed(dir)) {
+      await rm(path, { force: true });
+      try {
+        return await check();
+      } catch (again) {
+        if (!full(again)) throw again;
+      }
+    }
+    throw error;
+  }
 }

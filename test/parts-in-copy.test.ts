@@ -16,7 +16,7 @@ import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
 const timeout = 600_000;
-const PART = /\/queue\/[0-9a-f]{64}\.[0-9a-f-]{36}$/;
+const PART = /\/queue\/[0-9a-f]{64}\.[0-9a-f]{16}\.[0-9a-f-]{36}$/;
 
 /** A bucket and a server whose saves wait for its copy there. */
 async function place(t: TestContext) {
@@ -136,7 +136,9 @@ test("a part sent ahead whose job never came leaves the copy once its bytes are 
     await cleanup(dir);
   });
   const name = sha256Hex("a part");
-  const key = `queue/${name}.${ledger.home()}`;
+  const key = `queue/${name}.${"0".repeat(16)}.${ledger.home()}`;
+  // Its mark does not make a folder one that has a copy.
+  assert.equal(ledger.copied(), false);
   const from = join(dir, "parts", "c", name);
   await mkdir(join(dir, "parts", "c"), { recursive: true });
   await writeFile(from, "a part");

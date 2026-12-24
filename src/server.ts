@@ -23,7 +23,7 @@ import { LocalIndex } from "./local.ts";
 import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
 import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
-import type { PutDocument, PutWritten } from "./contract/documents.ts";
+import type { PutDocument } from "./contract/documents.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, SourceReference } from "./contract/jobs.ts";
 import type { ServerRun } from "./contract/status.ts";
@@ -209,8 +209,10 @@ async function resolvePut(
   documents: (PutDocument | SourceReference)[],
   source: BlobSource | undefined,
   limit: number,
+  together: number,
 ): Promise<PutDocument[]> {
   const resolved: PutDocument[] = [];
+  let left = together;
   for (const doc of documents) {
     if (!("sha256" in doc)) {
       resolved.push(doc as PutDocument);
@@ -220,7 +222,8 @@ async function resolvePut(
       throw new GroveIndexError("invalid_input", "Putting media by hash requires a blob source.");
     }
     const { sha256, ...rest } = doc;
-    const bytes = await readView(source, { id: doc.id, view: "", sha256 }, limit);
+    const bytes = await readView(source, { id: doc.id, view: "", sha256 }, Math.min(limit, left));
+    left -= bytes.length;
     resolved.push({ ...rest, bytes: toBase64(bytes) });
   }
   return resolved;
@@ -680,7 +683,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         case "warm":
           return c.json(await index.warm(options));
         case "describe": {
-          const held = await partsOf(raw);
+          const held = await partsOf(raw, Math.min(limit, budget));
           return c.json({
             ...(await index.describe(options)),
             ...(held && { partLimit: held.partLimit }),
@@ -767,6 +770,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     (c, collection) => permits(c.var.key, "sync", collection),
     forbidden,
     (c, error) => c.json(errorBody(error), 400),
+    Math.min(limit, budget),
   );
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
@@ -859,40 +863,11 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           });
           return c.json(queuedPut(job), 202);
         }
-        if (!given.some((d) => "sha256" in d)) {
-          const result = await index.put(given as PutDocument[], options);
-          return c.json(result, "job" in result ? 202 : 200);
-        }
-        // Each document read by reference is read and written in its turn.
-        const all: PutWritten = {
-          writtenIds: [],
-          unchangedIds: [],
-          embeddedImages: 0,
-          embeddedTexts: 0,
-          embeddedAudio: 0,
-          transcribedS: 0,
-        };
-        const seen = new Set<string>();
-        for (const d of given) {
-          if (seen.has(d.id))
-            throw new GroveIndexError("invalid_input", `Document id "${d.id}" is given twice.`, {
-              details: { id: d.id },
-            });
-          seen.add(d.id);
-        }
-        for (const d of given) {
-          const [one] = await resolvePut([d], tenant.blobs, documentLimit(raw));
-          const result = await index.put(one!, options);
-          if ("job" in result) return c.json(result, 202);
-          all.writtenIds.push(...result.writtenIds);
-          all.unchangedIds.push(...result.unchangedIds);
-          all.embeddedImages += result.embeddedImages;
-          all.embeddedTexts += result.embeddedTexts;
-          all.embeddedAudio += result.embeddedAudio;
-          all.transcribedS += result.transcribedS;
-          if (result.unread) all.unread = [...(all.unread ?? []), ...result.unread];
-        }
-        return c.json(all);
+        // One put is written whole or not at all, so what it reads by reference is held
+        // together: no more of it than the server may hold of request bodies.
+        const resolved = await resolvePut(given, tenant.blobs, documentLimit(raw), budget);
+        const result = await index.put(resolved, options);
+        return c.json(result, "job" in result ? 202 : 200);
       }
       case "patch": {
         const request = body as RequestBodies["patch"];

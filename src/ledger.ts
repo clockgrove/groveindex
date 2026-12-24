@@ -34,6 +34,8 @@ export const LOCAL = {
   marks: "name TEXT PRIMARY KEY, mark TEXT NOT NULL",
   /** Files of the copy that nothing names any more. */
   deletes: "name TEXT PRIMARY KEY",
+  /** This folder's own mark, which a folder restored from its copy does not get. */
+  home: "mark TEXT NOT NULL",
   /** Parts sent to the copy ahead of the job that names them, and whether each is there. */
   ahead: "name TEXT PRIMARY KEY, done INTEGER NOT NULL",
   /** Work that is done here and not yet in the copy, with the outbox number that carries each. */
@@ -762,10 +764,7 @@ export class Ledger {
   }
 
   /** Sets a mark, or clears it. */
-  mark(
-    name: "landed" | "sending" | "base" | "queue" | "dropped" | "home",
-    mark: string | undefined,
-  ) {
+  mark(name: "landed" | "sending" | "base" | "queue" | "dropped", mark: string | undefined) {
     this.write(() => {
       this.all("DELETE FROM marks WHERE name = ?", name);
       if (mark !== undefined) this.all("INSERT INTO marks VALUES (?, ?)", name, mark);
@@ -775,10 +774,10 @@ export class Ledger {
   /** This folder's own mark, which no copy carries: a folder restored from one has another. */
   home(): string {
     return this.write(() => {
-      const held = this.get("SELECT mark FROM marks WHERE name = 'home'")?.mark;
+      const held = this.get("SELECT mark FROM home")?.mark;
       if (held != null) return String(held);
       const made = crypto.randomUUID();
-      this.all("INSERT INTO marks VALUES ('home', ?)", made);
+      this.all("INSERT INTO home VALUES (?)", made);
       return made;
     });
   }

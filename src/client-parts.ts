@@ -34,7 +34,13 @@ type Failed = IngestJobStatus["errors"][number];
 /** A failure that is about one document and not about the server or the run. */
 export const isDocumentFailure = (error: unknown): error is GroveIndexError =>
   error instanceof GroveIndexError &&
-  ["decode_failed", "payload_too_large", "invalid_input", "unsupported_media"].includes(error.code);
+  [
+    "decode_failed",
+    "payload_too_large",
+    "invalid_input",
+    "unsupported_media",
+    "disk_full",
+  ].includes(error.code);
 
 export const failureOf = (id: string, error: GroveIndexError): Failed => ({
   id,

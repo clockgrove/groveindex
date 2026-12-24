@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { GroveIndexClient } from "../src/client.ts";
+import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { LanceStore } from "../src/lance-store.ts";
 import type { SyncView } from "../src/contract/sync.ts";
 import { createKey, startServer } from "../src/index.ts";
-import { PART_KEPT_MS, Parts, queuedDocument, sweepParts } from "../src/parts.ts";
+import { PART_KEPT_MS, Parts, queuedDocument, sweepParts, withRoom } from "../src/parts.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -16,6 +17,7 @@ import { partPath } from "../src/wire.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { picture, pictures } from "./helpers/pictures.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
 
 const MiB = 2 ** 20;
 const reader = createKey({ scope: "read", label: "reader" });
@@ -140,13 +142,38 @@ test("a part is only for those who may write its collection, and must be what it
     at: 1,
     bytes: bytes.length,
   };
+  // So is one that has bytes or text of its own as well, and one that names a place and no part.
+  const whole = { ...view, at: 0 };
+  const lies: Record<string, SyncView> = {
+    a: view,
+    c: { ...whole, kind: "text", text: "words" },
+    d: { view: "f0", kind: "image", sha256: name, at: 0, bytes: bytes.length },
+  };
   const result = await client.sync({
-    documents: [{ id: "a", uri: "a", version: "1", content: { sha256: "c", views: [view] } }],
+    documents: [
+      ...Object.entries(lies).map(([id, v]) => ({
+        id,
+        uri: id,
+        version: "1",
+        content: { sha256: "c", views: [v] },
+      })),
+      { id: "e", uri: "e", version: "1", content: { sha256: "c", views: [whole] } },
+    ],
   });
   assert.deepEqual(
     result.errors?.map(({ id, error }) => [id, error.code]),
-    [["a", "invalid_input"]],
+    Object.keys(lies).map((id) => [id, "invalid_input"]),
   );
+  assert.ok("job" in result);
+  const both = { ...whole, image: Buffer.from(bytes).toString("base64") };
+  const sent = await fetch(`${server.url}/v1/collections/default/sync`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${bearer}` },
+    body: JSON.stringify({
+      documents: [{ id: "b", uri: "b", version: "1", content: { sha256: "c", views: [both] } }],
+    }),
+  });
+  assert.equal(sent.status, 400);
 });
 
 test("a queued view is measured from its bytes, whatever was said of it", async (t) => {
@@ -164,7 +191,7 @@ test("a queued view is measured from its bytes, whatever was said of it", async 
   assert.equal(put.status, 200);
   const { link, mkdir } = await import("node:fs/promises");
   await mkdir(join(dir, "queue"), { recursive: true });
-  const kept = `${name}.${randomUUID()}`;
+  const kept = `${name}.${sha256Hex("default").slice(0, 16)}.${randomUUID()}`;
   await link(join(dir, "parts", sha256Hex("default"), name), join(dir, "queue", kept));
   const view = { view: "f0", kind: "image" as const, sha256: name, part: kept, at: 0, bytes: 33 };
   const doc = await queuedDocument(dir, {
@@ -174,6 +201,17 @@ test("a queued view is measured from its bytes, whatever was said of it", async 
     content: { sha256: "c", views: [{ ...view, pixels: 1 }] },
   });
   assert.equal(doc.content?.views[0]?.pixels, 6);
+  // Sound whose length its bytes do not say is not taken on the sender's word.
+  const sound = await queuedDocument(dir, {
+    id: "b",
+    uri: "b",
+    version: "1",
+    content: {
+      sha256: "c",
+      views: [{ ...view, kind: "audio", seconds: 1, anchor: { startS: 0, endS: 1 } }],
+    },
+  });
+  await assert.rejects(sound.content!.views[0]!.read!(), { code: "decode_failed" });
 });
 
 test("an index in the same process takes a document larger than one queued document may be", async (t) => {
@@ -198,11 +236,10 @@ test("an index in the same process takes a document larger than one queued docum
 test("a part that nothing names goes after a day, or when its room is needed", async (t) => {
   const dir = await tempDir("parts-kept");
   t.after(() => cleanup(dir));
-  let room = async () => {};
   const parts = new Parts(
     dir,
     "c",
-    () => room(),
+    async () => {},
     async () => "home",
   );
   const first = picture("a part");
@@ -223,12 +260,156 @@ test("a part that nothing names goes after a day, or when its room is needed", a
   assert.equal(await parts.held(one.part), undefined);
   // With the disk full, the older part makes way for the one that comes.
   await parts.take(give(first), MiB);
-  room = async () => {
+  await withRoom(dir, async () => {
     if ((await parts.held(one.part)) !== undefined)
       throw new GroveIndexError("disk_full", "The disk is full.");
-  };
-  const next = picture("another part");
-  const taken = await parts.take(give(next), MiB);
+  });
   assert.equal(await parts.held(one.part), undefined);
-  assert.equal(await parts.held(taken.part), next.length);
+});
+
+/** Every file of a folder that holds `word`. */
+async function holding(dir: string, word: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    if ((await readFile(path).catch(() => Buffer.alloc(0))).includes(word)) found.push(path);
+  }
+  return found;
+}
+
+test("a document's media leaves the disk with it, and a part that no job named with the upkeep", async (t) => {
+  const { dir, server, client } = await serve(t);
+  await syncSource(
+    client,
+    pictures({ a: [picture("xylophone", 3000)], b: [picture("blue boat", 3000)] }),
+  );
+  // Once the job has a part, it is kept in one place only.
+  assert.deepEqual(await readdir(join(dir, "parts", sha256Hex("default"))), []);
+  // A part of two days ago that no job came to name.
+  const stray = picture("zeppelin", 3000);
+  const put = await fetch(server.url + partPath("default", sha256Hex(stray)), {
+    method: "PUT",
+    headers: { authorization: `Bearer ${bearer}` },
+    body: stray,
+  });
+  assert.equal(put.status, 200);
+  const old = new Date(Date.now() - 2 * PART_KEPT_MS);
+  await utimes(join(dir, "parts", sha256Hex("default"), sha256Hex(stray)), old, old);
+  await client.remove({ all: true });
+  await server.close();
+  const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields: {} });
+  t.after(() => index.close());
+  await until(async () => {
+    await index.finishRemoval({ now: true });
+    return (await index.status()).removal?.complete === true;
+  });
+  assert.deepEqual(await holding(dir, "xylophone"), []);
+  assert.deepEqual(await holding(dir, "zeppelin"), []);
+});
+
+/** A disk of `size` bytes for parts and queue files. */
+function disk(t: TestContext, size: number) {
+  t.mock.method(LanceStore.prototype, "roomNow", async function (this: LanceStore, bytes: number) {
+    let used = 0;
+    const seen = new Set<number>();
+    for (const folder of ["parts", "queue"])
+      for (const entry of await readdir(join(this.dir, folder), {
+        recursive: true,
+        withFileTypes: true,
+      }).catch(() => [])) {
+        if (!entry.isFile()) continue;
+        const file = await stat(join(entry.parentPath, entry.name)).catch(() => undefined);
+        if (!file || seen.has(file.ino)) continue;
+        seen.add(file.ino);
+        used += file.size;
+      }
+    if (size - used < bytes) throw new GroveIndexError("disk_full", "The disk is full.");
+  });
+}
+
+test("parts that nothing names make way for a save, and a document over the disk's room fails alone", async (t) => {
+  const { server, client } = await serve(t);
+  disk(t, 40 * MiB);
+  for (let i = 0; i < 40; i++) {
+    const bytes = picture(`stray ${i}`, MiB);
+    const sent = await fetch(server.url + partPath("default", sha256Hex(bytes)), {
+      method: "PUT",
+      headers: { authorization: `Bearer ${bearer}` },
+      body: bytes,
+    });
+    if (!sent.ok) break;
+  }
+  await client.put({ id: "small", markdown: "x ".repeat(MiB) });
+  const result = await syncSource(
+    client,
+    pictures({
+      a: [picture("green door")],
+      large: Array.from({ length: 30 }, (_, i) => picture(`film ${i}`, 2 * MiB - 1024)),
+      c: [picture("blue boat")],
+    }),
+  );
+  assert.deepEqual(
+    result.errors?.map(({ id, error }) => [id, error.code]),
+    [["large", "disk_full"]],
+  );
+  assert.equal(result.written, 2);
+});
+
+test("a part is no larger than the server takes in one request", async (t) => {
+  t.mock.method(process, "constrainedMemory", () => 4096 * MiB);
+  const dir = await tempDir("media-in-parts-limit");
+  const server = await startServer({ store: { dir }, embedder: "scripted", keys, bodyLimit: MiB });
+  t.after(async () => {
+    await server.close();
+    await cleanup(dir);
+  });
+  const client = new GroveIndexClient({ url: server.url, key: bearer, retries: 0 });
+  assert.equal((await client.describe()).partLimit, MiB);
+  const film = Array.from({ length: 6 }, (_, i) => picture(`film ${i}`, 400 * 1024));
+  assert.equal((await syncSource(client, pictures({ film }))).written, 1);
+});
+
+test("jobs that share a part each keep it", async (t) => {
+  const { server } = await serve(t);
+  const client = new GroveIndexClient({ url: server.url, key: bearer });
+  const jobs: string[] = [];
+  for (let round = 0; round < 8; round++) {
+    const bytes = picture(`round ${round}`, 2000);
+    const part = sha256Hex(bytes);
+    const views = Array.from({ length: 6 }, (_, i) => ({
+      view: `f${i}`,
+      kind: "image" as const,
+      sha256: part,
+      part,
+      at: 0,
+      bytes: bytes.length,
+    }));
+    for (let k = 0; k < 4; k++) {
+      const id = `r${round}-${k}`;
+      // A job that is done has taken the part with it: the answer says so, and it is sent again.
+      for (;;) {
+        const put = await fetch(server.url + partPath("default", part), {
+          method: "PUT",
+          headers: { authorization: `Bearer ${bearer}` },
+          body: bytes,
+        });
+        assert.equal(put.status, 200);
+        const queued = await client.sync({
+          origin: id,
+          documents: [{ id, uri: id, version: "1", content: { sha256: id, views } }],
+        });
+        if (!("job" in queued)) {
+          assert.deepEqual(queued.missing, [part]);
+          continue;
+        }
+        jobs.push(queued.job);
+        break;
+      }
+    }
+  }
+  for (const job of jobs) {
+    const done = await waitForJob(client, job);
+    assert.deepEqual([done.outcome, done.unread], ["committed", undefined]);
+  }
 });

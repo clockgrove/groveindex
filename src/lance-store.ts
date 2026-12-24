@@ -733,6 +733,13 @@ export class LanceStore implements Store {
    */
   async room(bytes: number): Promise<void> {
     await mkdir(this.dir, { recursive: true });
+    // Media that was sent and that no job came to name makes way first.
+    const { withRoom } = await import("./parts.ts");
+    await withRoom(this.dir, () => this.roomNow(bytes));
+  }
+
+  /** As `room`, of the disk as it is. */
+  async roomNow(bytes: number): Promise<void> {
     const needed = bytes + LEDGER_ROOM + (await this.measured()).indexes;
     const free = await this.free();
     if (free < needed) throw fullDisk(this.dir, free, needed);
@@ -1958,6 +1965,9 @@ export class LanceStore implements Store {
    */
   private async tend(now = false): Promise<void> {
     if (!(await this.ledger())) return;
+    // Media that was sent and that no job came to name, here and in the folder's copy.
+    await (await import("./parts.ts")).sweepParts(this.dir);
+    this.copy?.forgetAhead();
     const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
     const erasing = await this.eraseDue();
     if (!behind && !erasing) return;
@@ -2357,9 +2367,6 @@ export class LanceStore implements Store {
     // A file is written before the ledger names it, so a new one is never a stray, whatever the
     // caller's hurry. What a removed document was sent in went when its work was settled.
     const before = Math.min(cutoff, Date.now() - KEEP_VERSIONS_MS);
-    // Media that was sent and that no job came to name.
-    await (await import("./parts.ts")).sweepParts(this.dir);
-    this.copy?.forgetAhead();
     const named = new Set((await this.ledger())?.files() ?? []);
     const folder = join(this.dir, QUEUE_FOLDER);
     let left = false;
