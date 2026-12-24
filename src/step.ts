@@ -1034,6 +1034,43 @@ export class FolderSaves {
     const op = operation() ?? new Operation();
     return operate(op, async () => {
       const mine = () => only.flatMap((seq) => this.took.get(seq) ?? []);
+      const unmade = () =>
+        mine().filter(({ row }) => row.kind === "put" && !this.kept.has(row.seq));
+      const made = new Map<number, Made | "unchanged">();
+      /** The commit, with the step lock held. */
+      const write = async () => {
+        const own = new Set(only);
+        const mine = only.flatMap((seq) => this.took.get(seq) ?? []);
+        const others = [...this.took.entries()].flatMap(([seq, entry]) =>
+          !own.has(seq) && (entry.row.kind !== "put" || this.kept.has(seq)) ? [entry] : [],
+        );
+        const commit = async (group: { row: Waiting; taken: Taken }[]) => {
+          if (!group.length) return;
+          const rows = this.once(group.map(({ row }) => row).sort((a, b) => a.seq - b.seq));
+          const results = new Map<number, Made | "unchanged">();
+          for (const { seq, kind } of rows) {
+            const result = kind === "put" ? (made.get(seq) ?? this.kept.get(seq)) : undefined;
+            if (kind !== "put") results.set(seq, { counts: {}, unread: [] });
+            else if (result) results.set(seq, result);
+          }
+          const judged = new Map(group.flatMap(({ taken }) => [...taken.judged]));
+          const { known, resets } = group[0]!.taken;
+          try {
+            await this.committed(ledger, { rows, known, judged, resets }, results);
+          } finally {
+            // A row that still waits is read again by the next take.
+            for (const { seq } of rows) this.took.delete(seq);
+          }
+        };
+        try {
+          await commit([...mine, ...others].slice(0, STEP_DOCUMENTS));
+        } catch (error) {
+          if (!others.length) throw error;
+          // Each caller gets its own error: this one commits its own, and the others theirs.
+          await commit(mine);
+        }
+      };
+      let wrote = false;
       if (mine().length < only.length)
         await this.asking(async () => {
           if (mine().length === only.length) return;
@@ -1046,15 +1083,18 @@ export class FolderSaves {
               if (!taken?.rows.some(({ seq }) => !this.took.has(seq))) break;
               for (const row of taken.rows) this.took.set(row.seq, { row, taken });
             }
+            // A patch or a removal is made in the hold that took it.
+            if (mine().length && !unmade().length) {
+              await write();
+              wrote = true;
+            }
           } finally {
             await held.release();
           }
         });
-      const own = mine();
       // An earlier write of the same documents still waits.
-      if (!own.length) return false;
-      const made = new Map<number, Made | "unchanged">();
-      const puts = own.filter(({ row }) => row.kind === "put" && !this.kept.has(row.seq));
+      if (!wrote && !mine().length) return false;
+      const puts = wrote ? [] : unmade();
       if (puts.length)
         // The callers' saves are made one after another, beside the one step of the jobs: the
         // models hold the work of two steps at most.
@@ -1082,44 +1122,16 @@ export class FolderSaves {
         const states = ledger.states(only);
         return only.some((seq) => states.get(seq) === "waiting" && this.took.has(seq));
       };
-      await this.asking(async () => {
-        if (!left()) return;
-        const held = await store.hold();
-        try {
-          const own = new Set(only);
-          const mine = only.flatMap((seq) => this.took.get(seq) ?? []);
-          const others = [...this.took.entries()].flatMap(([seq, entry]) =>
-            !own.has(seq) && (entry.row.kind !== "put" || this.kept.has(seq)) ? [entry] : [],
-          );
-          const commit = async (group: { row: Waiting; taken: Taken }[]) => {
-            if (!group.length) return;
-            const rows = this.once(group.map(({ row }) => row).sort((a, b) => a.seq - b.seq));
-            const results = new Map<number, Made | "unchanged">();
-            for (const { seq, kind } of rows) {
-              const result = kind === "put" ? (made.get(seq) ?? this.kept.get(seq)) : undefined;
-              if (kind !== "put") results.set(seq, { counts: {}, unread: [] });
-              else if (result) results.set(seq, result);
-            }
-            const judged = new Map(group.flatMap(({ taken }) => [...taken.judged]));
-            const { known, resets } = group[0]!.taken;
-            try {
-              await this.committed(ledger, { rows, known, judged, resets }, results);
-            } finally {
-              // A row that still waits is read again by the next take.
-              for (const { seq } of rows) this.took.delete(seq);
-            }
-          };
+      if (!wrote)
+        await this.asking(async () => {
+          if (!left()) return;
+          const held = await store.hold();
           try {
-            await commit([...mine, ...others].slice(0, STEP_DOCUMENTS));
-          } catch (error) {
-            if (!others.length) throw error;
-            // Each caller gets its own error: this one commits its own, and the others theirs.
-            await commit(mine);
+            await write();
+          } finally {
+            await held.release();
           }
-        } finally {
-          await held.release();
-        }
-      });
+        });
       this.blocked = undefined;
       // Beside the saves, and only when some is due.
       await store.tendWhenDue().catch(() => {});
