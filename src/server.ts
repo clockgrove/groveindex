@@ -762,7 +762,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     fail("invalid_input", invalidBodyMessage(issues), 400, { issues });
   const unknownCollection = (collection: string) =>
     fail("not_found", `No collection "${collection}" is served here.`, 404, { collection });
-  partRoutes(app, (c, collection) => permits(c.var.key, "sync", collection), forbidden);
+  partRoutes(
+    app,
+    (c, collection) => permits(c.var.key, "sync", collection),
+    forbidden,
+    (c, error) => c.json(errorBody(error), 400),
+  );
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
     const read = await parsed(c);

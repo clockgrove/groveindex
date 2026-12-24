@@ -20,12 +20,16 @@ export async function partsOf(
 // biome-ignore lint/suspicious/noExplicitAny: the server's own variables are its business.
 type Asked = Context<any>;
 
-/** Adds the routes. `permitted` says whether the request's key may write the collection. */
+/**
+ * Adds the routes. `permitted` says whether the request's key may write the collection, and
+ * `mistaken` answers a failure that is the caller's own with 400.
+ */
 export function partRoutes(
   // biome-ignore lint/suspicious/noExplicitAny: as above.
   app: Hono<any>,
   permitted: (c: Asked, collection: string) => boolean,
   forbidden: () => Response,
+  mistaken: (c: Asked, error: GroveIndexError) => Response,
 ): void {
   const indexOf = (c: Asked): Index | undefined =>
     (c.var.tenant as { indexes: Map<string, Index> }).indexes.get(c.req.param("collection")!);
@@ -57,14 +61,21 @@ export function partRoutes(
     const { body } = c.req.raw;
     if (!body) throw new GroveIndexError("invalid_input", "A part has at least one byte.");
     const length = Number(c.req.header("content-length"));
-    const taken = await held.parts.take(
-      body as unknown as AsyncIterable<Uint8Array>,
-      held.partLimit,
-      name,
-      Number.isSafeInteger(length) && length > 0
-        ? Math.min(length, held.partLimit)
-        : held.partLimit,
-    );
-    return c.json(taken);
+    try {
+      const taken = await held.parts.take(
+        body as unknown as AsyncIterable<Uint8Array>,
+        held.partLimit,
+        name,
+        Number.isSafeInteger(length) && length > 0
+          ? Math.min(length, held.partLimit)
+          : held.partLimit,
+      );
+      return c.json(taken);
+    } catch (error) {
+      // The sender named the part and sent other bytes: no stored bytes are wrong.
+      if (error instanceof GroveIndexError && error.code === "hash_mismatch")
+        return mistaken(c, error);
+      throw error;
+    }
   });
 }

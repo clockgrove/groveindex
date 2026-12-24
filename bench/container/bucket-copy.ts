@@ -165,6 +165,93 @@ if (mode === "prepare") {
   await copy.publish();
   console.log("published");
   process.exit(0);
+} else if (mode === "recording") {
+  // Thirty minutes of sound as a client sends it: 180 windows of ten seconds, over HTTP to a server
+  // on this machine. Once to a server with no copy, once to one whose saves wait for the bucket.
+  const { GroveIndexClient, waitForJob } = await import("../../src/client.ts");
+  const { createKey } = await import("../../src/keys.ts");
+  const { sha256Hex } = await import("../../src/source.ts");
+  const { syncSource } = await import("../../src/sync-source.ts");
+  const WINDOWS = 180;
+  const BYTES = 960_044;
+  const s3 = client();
+  const key = createKey({ scope: "write", label: "bench" });
+  const window = (i: number) => {
+    const bytes = Buffer.alloc(BYTES, i);
+    bytes.write(`window ${i} of the recording`);
+    return new Uint8Array(bytes);
+  };
+  const source = {
+    list: async () => [{ id: "recording", uri: "recording", path: "recording", version: "1" }],
+    load: async () => ({
+      bytes: new Uint8Array(),
+      sha256: sha256Hex("recording"),
+      views: Array.from({ length: WINDOWS }, (_, i) => ({
+        view: `w${i}`,
+        kind: "image" as const,
+        sha256: sha256Hex(window(i)),
+        size: BYTES,
+        read: async () => window(i),
+      })),
+    }),
+  };
+  const send = async (prefix?: string) => {
+    const dir = await mkdtemp(join(tmpdir(), "recording-"));
+    const config = join(dir, "server.json");
+    await writeFile(config, JSON.stringify({ keys: [key.entry] }));
+    const index = join(dir, "index");
+    const copy = prefix
+      ? [
+          ...["--copy", `s3://${env("GROVEINDEX_TEST_BUCKET")}/${prefix}`],
+          ...["--copy-endpoint", env("GROVEINDEX_TEST_ENDPOINT"), "--copy-region", "auto"],
+          "--saved-in-copy",
+        ]
+      : [];
+    const server = spawn(
+      process.execPath,
+      [
+        ...["src/cli.ts", "serve", "--index", index, "--config", config, "--port", "0", "--json"],
+        ...["--embedder", "scripted", ...copy],
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    try {
+      const [line] = (await once(server.stdout, "data")) as [Buffer];
+      const { url } = JSON.parse(line.toString().split("\n", 1)[0]!) as { url: string };
+      const index = new GroveIndexClient({ url, key: key.secret });
+      const parts = () => (prefix ? keys(s3, `${prefix}/queue/`) : Promise.resolve([]));
+      const sent = await timed(() => syncSource(index, source, { wait: false }));
+      const there = (await parts()).length;
+      const [job] = "jobs" in sent.value ? sent.value.jobs : [];
+      const done = await timed(() => waitForJob(index, job!));
+      for (let left = there; prefix && left > 0; left = (await parts()).length)
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      return { ms: sent.ms, there, outcome: done.value.outcome, jobMs: done.ms };
+    } finally {
+      server.kill("SIGTERM");
+      await once(server, "close");
+    }
+  };
+  const alone = await send();
+  const copied = await send(`recording-${randomUUID()}`);
+  const megabytes = Math.round((WINDOWS * BYTES) / 1e6);
+  const lines = [
+    "## A recording of 30 minutes over HTTP, with its parts in R2",
+    "",
+    `${WINDOWS} windows, ${megabytes} MB, from a client to a server on the GitHub runner.`,
+    "",
+    "| | No copy | Saves wait for the copy |",
+    "| --- | --- | --- |",
+    `| From the first part until the job is answered | ${alone.ms} ms | ${copied.ms} ms |`,
+    `| Files under \`queue/\` in the bucket then: the parts and the queue file | | ${copied.there} |`,
+    `| The job then took, and ended | ${alone.jobMs} ms, ${alone.outcome} | ${copied.jobMs} ms, ${copied.outcome} |`,
+    "| Files under `queue/` once the job was done | | 0 |",
+  ];
+  console.log(lines.join("\n"));
+  if (process.env.GITHUB_STEP_SUMMARY)
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);
+  if (alone.outcome !== "committed" || copied.outcome !== "committed") process.exit(1);
+  process.exit(0);
 } else {
   const s3 = client();
   const rows: string[] = [];

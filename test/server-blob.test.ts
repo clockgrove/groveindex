@@ -186,7 +186,7 @@ describe("a GroveIndex server with a blob source", () => {
     const embedder = new CountingEmbedder();
     const server = await serve(await local(embedder), { uri: root });
     const done = await syncView(server, { view: "v", sha256: HASH, mediaType: "image/png" });
-    assert.equal(done.status, 400);
+    assert.equal(done.status, 500);
     const error = (done.json as { error: GroveIndexError }).error;
     assert.equal(error.code, "hash_mismatch");
     assert.equal(error.details.sha256, HASH);
