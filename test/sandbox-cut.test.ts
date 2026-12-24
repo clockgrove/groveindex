@@ -11,6 +11,7 @@ import { AutoTokenizer } from "@huggingface/transformers";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { checkCanonical } from "../src/canonical.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
+import { processMemory } from "../src/memory.ts";
 import { run } from "../src/parser-work.ts";
 import { runtime } from "../src/parser.ts";
 import { CHARACTERS, type ModelSpec, type PassageModel } from "../src/passages.ts";
@@ -208,6 +209,30 @@ test("a server that cannot start its sandbox still takes Markdown and canonical 
     if (previous === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = previous;
   }
+});
+
+test("a server reads pushed files for a model it cannot measure in the sandbox, as many at once as have a turn", {
+  timeout: 120_000,
+}, async () => {
+  const model: PassageModel = { window: 1000, count: (input) => input.length };
+  const turns = Math.max(1, Math.floor(processMemory() / (4 * 1024 ** 3)));
+  const bytes = Buffer.from("The harbour is quiet at night.").toString("base64");
+  const read = await serverScope(() =>
+    Promise.all(
+      Array.from({ length: turns }, (_, i) =>
+        canonicalizePut(
+          { id: `file-${i}`, bytes, mediaType: "text/plain" },
+          FOLDER_FIELDS,
+          {},
+          undefined,
+          undefined,
+          model,
+        ),
+      ),
+    ),
+  );
+  assert.equal(read.length, turns);
+  for (const { loaded } of read) assert.match(JSON.stringify(loaded.views), /harbour is quiet/);
 });
 
 test("the files the sandbox holds are enough to cut with a tokenizer", async (t) => {

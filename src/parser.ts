@@ -454,17 +454,19 @@ export async function readDocument(
   id: string,
   model?: PassageModel,
 ): Promise<{ document: CanonicalDocument; assets: Map<string, Uint8Array>; cut?: Cut }> {
+  // Each one converted in this process has a worker thread of its own: they take turns as the
+  // files do. A server converts a file in its sandbox, which takes its turn there.
   const inProcess = async () => {
-    if ("markdown" in body) return convertMarkdown(body.markdown);
+    if ("markdown" in body) return turn(() => convertMarkdown(body.markdown));
     if ("canonical" in body)
       return {
         document: checkCanonical(id, body.canonical),
         assets: new Map<string, Uint8Array>(),
       };
-    return convertFile(body.bytes, { hints: body.hints });
+    const file = () => convertFile(body.bytes, { hints: body.hints });
+    return inServer() ? file() : turn(file);
   };
-  // Each one read in this process has a worker thread of its own: they take turns as the files do.
-  if (!inServer() || (model && !model.measure)) return turn(inProcess);
+  if (!inServer() || (model && !model.measure)) return inProcess();
   let spec: ModelSpec | undefined;
   let tokenizer: string | undefined;
   if (model?.measure) {
