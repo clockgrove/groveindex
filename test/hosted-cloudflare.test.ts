@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { withDeadline } from "../src/deadline.ts";
+import type { GroveIndexError } from "../src/errors.ts";
 import { normalize } from "../src/embedder.ts";
 import { hostedEmbedder, type HostedOptions } from "../src/hosted/embedder.ts";
 import { operate, Operation } from "../src/telemetry.ts";
@@ -418,5 +419,31 @@ describe("Google's model through Cloudflare AI Gateway", () => {
       hint: /TOKEN.*check the google key stored in the gateway/,
     });
     assert.equal(calls.length, 2);
+  });
+
+  it("passes on what the gateway says in any other refusal", async () => {
+    const refusal = (status: number, code: number, message: string) => ({
+      status,
+      body: { success: false, error: [{ code, message }] },
+    });
+    const down = refusal(503, 7005, "Temporarily unavailable");
+    const { calls, fetch } = replay(
+      refusal(404, 2001, "Please configure AI Gateway"),
+      ...[down, down, down],
+    );
+    const client = hostedEmbedder({ ...google, fetch, dimension: 768 });
+    await assert.rejects(client.embedTexts(["a"]), {
+      code: "remote_failed",
+      message: "Cloudflare AI Gateway refused the request: Please configure AI Gateway",
+      details: { status: 404, code: 2001 },
+    });
+    // Sent again twice, as any failure of a service.
+    await assert.rejects(client.embedTexts(["a"]), (err: GroveIndexError) => {
+      assert.equal(err.code, "remote_failed");
+      assert.equal(err.details.status, 503);
+      assert.match(err.message, /refused the request: Temporarily unavailable/);
+      return true;
+    });
+    assert.equal(calls.length, 4);
   });
 });

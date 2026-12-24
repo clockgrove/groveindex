@@ -105,7 +105,7 @@ gidx index ~/documents --embedder cloudflare/google/gemini-embedding-2 --embedde
 
 Store your Google AI Studio key in the gateway under [Provider Keys](https://developers.cloudflare.com/ai-gateway/configuration/bring-your-own-keys/), with the alias `default`. AI Gateway credits do not pay for this model. GroveIndex sends only the Cloudflare token, as `cf-aig-authorization`, to `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/google-ai-studio`, and the gateway adds the stored key.
 
-Google receives the inputs under its own terms, so the model needs `retention: "provider-terms"` (`--allow-retention`) and fails as `invalid_input` without it. It runs on the same packages as the [`google` route](#packages-and-models). If the gateway refuses a request, the error carries its message, and its code in `details.code`.
+Google receives the inputs under its own terms, so the model needs `retention: "provider-terms"` (`--allow-retention`) and fails as `invalid_input` without it. It runs on the same packages as the [`google` route](#packages-and-models). If the gateway refuses a request, the error carries its message.
 
 ### Words embedded on the server
 

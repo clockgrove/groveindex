@@ -4,6 +4,9 @@ import { google } from "./ai-sdk.ts";
 
 const GATEWAY = "https://gateway.ai.cloudflare.com/v1";
 
+/** The gateway's codes for a request with no vendor key: https://developers.cloudflare.com/ai-gateway/reference/troubleshooting/ */
+const NO_KEY = new Set([2044, 2049]);
+
 /** The gateway's own refusal (`error: [{ code, message }]`); a vendor's error has another shape. */
 async function refusal(res: Response): Promise<{ code: number; message: string } | undefined> {
   const body = (await res
@@ -28,20 +31,25 @@ export function cloudflareVendor(ctx: RouteContext, path: string): RouteClient {
     headers.delete("x-goog-api-key");
     headers.set("cf-aig-authorization", `Bearer ${ctx.key}`);
     const res = await ctx.fetch(url, { ...init, headers, redirect: "error" });
-    if (res.status === 400 || res.status === 402 || res.status === 403) {
-      const refused = await refusal(res);
-      if (refused) {
-        throw new GroveIndexError(
-          "remote_failed",
-          `Cloudflare AI Gateway refused the request: ${refused.message}`,
-          {
-            details: { status: res.status, code: refused.code },
-            hint: `store your ${ctx.vendor} key in the gateway's Provider Keys`,
-          },
-        );
-      }
+    // A rejected key and a rate limit have errors of their own.
+    if (res.ok || res.status === 401 || res.status === 429) return res;
+    const refused = await refusal(res);
+    if (!refused) return res;
+    const { code } = refused;
+    const message = `Cloudflare AI Gateway refused the request: ${refused.message}`;
+    // The SDK sends a failed request again, and reads the message from Google's shape.
+    if (res.status >= 500) {
+      return Response.json(
+        { error: { code, message, status: "" } },
+        { status: res.status, headers: res.headers },
+      );
     }
-    return res;
+    throw new GroveIndexError("remote_failed", message, {
+      details: { status: res.status, code },
+      ...(NO_KEY.has(code) && {
+        hint: `store your ${ctx.vendor} key in the gateway's Provider Keys`,
+      }),
+    });
   };
   return google({ ...ctx, baseUrl: `${GATEWAY}/${accountId}/${gatewayId}/${path}`, fetch: send });
 }
