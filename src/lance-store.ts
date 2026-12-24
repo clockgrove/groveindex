@@ -437,7 +437,7 @@ export class LanceStore implements Store {
   private readonly m: LanceModules;
   private readonly layout: ReturnType<typeof tableLayout>;
   private db: Lance.Connection | undefined;
-  private readonly tables = new Map<string, Lance.Table>();
+  private tables = new Map<string, Lance.Table>();
   /**
    * The collections known to live in this store's tables: they hold documents, or a rebuild has
    * begun to fill them. Every write asks.
@@ -803,9 +803,10 @@ export class LanceStore implements Store {
    */
   reopen(): void {
     // Not closed: a read that is under way ends on the table it holds, and LanceDB refuses to
-    // close a table in use. A table is freed when the last read lets go of it.
-    this.tables.clear();
-    this.stored.clear();
+    // close a table in use. A table is freed when the last read lets go of it. The lists are new
+    // ones: a read that is opening a table puts it in the list it began with.
+    this.tables = new Map();
+    this.stored = new Set();
     this.db = undefined;
     this.usage = undefined;
     shared = undefined;
@@ -923,9 +924,13 @@ export class LanceStore implements Store {
   private async connection(): Promise<Lance.Connection> {
     checkDeadline();
     const { lancedb } = this.m;
-    this.db ??= await connectFolder(lancedb, this.dir, sharedSession(lancedb));
+    if (this.db) return this.db;
+    const { tables } = this;
+    const db = await connectFolder(lancedb, this.dir, sharedSession(lancedb));
+    // The tables can have been replaced meanwhile: the next call then connects afresh.
+    if (tables === this.tables) this.db = db;
     checkDeadline();
-    return this.db;
+    return db;
   }
 
   format(): Promise<IndexFormat | undefined> {
@@ -942,8 +947,10 @@ export class LanceStore implements Store {
     )
       .filter((entry) => entry.isDirectory() && entry.name.endsWith(".lance"))
       .map((entry) => entry.name.slice(0, -6));
-    if (names.includes(FORMAT_TABLE))
-      return checkFormat(await this.connection(), mode !== "read", this.tables);
+    if (names.includes(FORMAT_TABLE)) {
+      const { tables } = this;
+      return checkFormat(await this.connection(), mode !== "read", tables);
+    }
     this.tables.delete(FORMAT_TABLE);
     if (names.length) throw unsupportedFormat();
     if (mode !== "write") return undefined;
@@ -1021,6 +1028,7 @@ export class LanceStore implements Store {
   }
 
   private async openTable(name: string): Promise<Lance.Table> {
+    const { tables } = this;
     const t = await (await this.connection()).openTable(name);
     // A field declared with another type is refused before anything is written.
     if (name === this.layout.rowsName)
@@ -1029,9 +1037,9 @@ export class LanceStore implements Store {
         throw error;
       });
     // Another read can have opened it meanwhile.
-    const other = this.tables.get(name);
+    const other = tables.get(name);
     if (other) t.close();
-    else this.tables.set(name, t);
+    else tables.set(name, t);
     return other ?? t;
   }
 
@@ -1445,12 +1453,13 @@ export class LanceStore implements Store {
   }
 
   /** Declared fields the rows are known to have a column for, so that a search need not ask. */
-  private readonly stored = new Set<string>();
+  private stored = new Set<string>();
 
   /** The declared fields the rows have no column for yet: no document has set them. */
   private async missing(t: Lance.Table, layout = this.layout): Promise<string[]> {
     const declared = Object.keys(layout.fields);
-    if (declared.every((name) => this.stored.has(name))) return [];
+    const { stored } = this;
+    if (declared.every((name) => stored.has(name))) return [];
     const typesOf = (schema: Arrow.Schema) =>
       new Map(schema.fields.map((f) => [f.name, String(f.type)]));
     const held = typesOf(await t.schema());
@@ -1465,7 +1474,7 @@ export class LanceStore implements Store {
           }.`,
           { hint: "Declare it with that type, or give the new field another name." },
         );
-      if (layout === this.layout) this.stored.add(name);
+      if (layout === this.layout) stored.add(name);
       return false;
     });
   }
