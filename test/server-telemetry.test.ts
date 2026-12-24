@@ -298,13 +298,13 @@ it("reports a bucket's lease and the requests a find and a job step made", async
 it("logs where an unexpected error was thrown, without its message", async (t) => {
   const dir = await tempDir("telemetry-failure");
   t.after(() => cleanup(dir));
-  t.mock.method(LocalIndex.prototype, "rank", async () => {
+  t.mock.method(LocalIndex.prototype, "outliers", async () => {
     throw new TypeError("lantern\n    at lantern (/lantern.ts:1:1)", {
       cause: new Error("lance error: LanceError(IO): lantern"),
     });
   });
   const { call, lines, logged } = await served(t, { dir });
-  const response = await call("/v1/indexes/a/rank", { ids: ["lantern"] });
+  const response = await call("/v1/indexes/a/outliers", { ids: ["lantern"] });
   assert.equal(response.status, 500);
   const { failure } = logged().at(-1)! as unknown as { failure: Failure };
   assert.equal(failure.error, "TypeError");

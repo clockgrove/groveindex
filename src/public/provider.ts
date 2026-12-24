@@ -259,7 +259,7 @@ export async function readCapped(response: Response, max: number): Promise<Uint8
 export function credentialMissing(provider: string, variable: string): GroveIndexError {
   return new GroveIndexError("credential_missing", `${provider} needs an API key`, {
     hint: `Set ${variable} in the environment to the ${provider} API key.`,
-    details: { provider, variable },
+    details: { provider, keyEnv: variable },
   });
 }
 

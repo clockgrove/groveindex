@@ -171,9 +171,9 @@ Each takeover increments the lease epoch. Before changing tables, the writer rec
 
 ### S3 write lease timing
 
-The S3 lease defaults to **60 seconds** with a **30-second budget per write step**. These values are provisional pending measurements on Dedicated R2 in #174.
+The S3 lease defaults to **60 seconds** with a **30-second budget per write step**.
 
-The longest single-table Lance commit in one run against a local S3 emulator was **111 ms**. Creating a table of 100,000 synthetic text documents took 111 ms, merging updates to all documents took 108 ms, and deleting them took 16 ms. The budget leaves room for slower writes, but this loopback sample cannot predict remote latency. Run `node scripts/measure-commit.ts` from the repository root to repeat the measurement.
+On 2026-12-23, on a `standard-2` Cloudflare Container and a bucket in the same region, an index grew from 60,000 to 72,000 documents in commits of up to 64 documents. The slowest of its 591 table merges took 3.5 seconds. Run `node scripts/measure-commit.ts` to time commits on your own store.
 
 ## See the work before a paid transcriber runs
 
@@ -277,14 +277,14 @@ for (const item of fusePublic(own.hits, pub.hits, 10)) {
 }
 ```
 
-Every public hit carries its licence and an attribution line built from what the provider reported. `pub.calls` lists each HTTP request made, and `pub.paidCalls` counts those that cost money. To keep a hit, `savePublic(hit, { folder, providers })` copies it into the folder with a sidecar of its licence and attribution; the next `gidx index` or `syncSource` with `folderSource` makes those fields searchable. `gidx save` does both in one step ([command line](cli.md#gidx-save)).
+Every public hit carries its licence and an attribution line built from what the provider reported. `pub.calls` lists each HTTP request made, and `pub.paidCalls` counts those that cost money. To keep a hit, `savePublic(hit, { folder, providers })` copies it into the folder with a sidecar of its licence and attribution; the next `gidx index` or `syncSource` with `folderSource` makes those fields searchable. `gidx save-public` does both in one step ([command line](cli.md#gidx-save-public)).
 
 ## Find the odd one out
 
-`rank` orders a set of documents by how far each is from the rest. Use it to spot the image that does not belong in a set.
+`outliers` orders a set of documents by how far each is from the rest. Use it to spot the image that does not belong in a set.
 
 ```sh
-gidx rank tiles/grass-1.png tiles/grass-2.png tiles/grass-3.png tiles/sand-1.png
+gidx outliers tiles/grass-1.png tiles/grass-2.png tiles/grass-3.png tiles/sand-1.png
 ```
 
 The first line is the most distant document. Only documents with an image or audio view count, so a pushed text-only note is skipped. With fewer than three such documents the ranking is empty.

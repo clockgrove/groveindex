@@ -11,7 +11,7 @@ export const OPERATIONS = [
   "held-views",
   "find",
   "example-vector",
-  "rank",
+  "outliers",
   "get",
   "list",
   "media",
