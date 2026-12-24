@@ -660,6 +660,11 @@ export interface IndexStatus {
   documents: number;
   /** Whether every copy of removed documents is gone from the store. */
   removal?: RemovalStatus;
+  /**
+   * Set when the disk of an index folder is almost full, with its free bytes. Make room: with
+   * still fewer, saves fail with `disk_full`.
+   */
+  disk?: { freeBytes: number; low: boolean };
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**

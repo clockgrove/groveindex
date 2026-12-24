@@ -225,6 +225,11 @@ export async function readForWrite<T>(store: Store, read: () => Promise<T>): Pro
   return result;
 }
 
+/** Runs a write that reads a source under one number, where the store numbers its writes. */
+export function numbered<T>(store: Store, work: () => Promise<T>): Promise<T> {
+  return store.numbered ? store.numbered(work) : work();
+}
+
 export interface EraseOptions {
   /** Asked between two tables of a bucket's pruning. When true, the rest waits for the next call. */
   pause?: () => boolean;
@@ -243,6 +248,14 @@ export interface Store {
   ready?(): Promise<boolean>;
   /** Group related mutations on this store. Pass true after recovery if staged decisions must be rechecked. Staged writes may be invisible until the batch resolves. */
   batch?(work: (recovered?: boolean) => Promise<void>): Promise<void>;
+  /**
+   * Runs a write that is not queued, such as a refresh from a source, under one number taken
+   * before the source is read, so that what a newer save stored meanwhile stays. `work` can run
+   * again from its start.
+   */
+  numbered?<T>(work: () => Promise<T>): Promise<T>;
+  /** Between two batches of a long write: lets another program that waits to write go first. */
+  breathe?(): Promise<void>;
   /** A persistent root's format and last writer. Return undefined only before the first
    * write or for nonpersistent stores. Local status and served operations reject adapters without this method. */
   format(): Promise<IndexFormat | undefined>;

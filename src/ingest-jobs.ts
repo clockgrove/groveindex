@@ -57,7 +57,15 @@ import {
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import { several } from "./several.ts";
-import type { CachedVector, FieldValue, Fields, Row, SourceRow, Store } from "./store.ts";
+import type {
+  CachedVector,
+  FieldValue,
+  Fields,
+  FilterTerm,
+  Row,
+  SourceRow,
+  Store,
+} from "./store.ts";
 import { failureOf, operate, Operation, operation } from "./telemetry.ts";
 import { heardOtherwise, hearing, markOf, type Transcriber } from "./transcriber.ts";
 

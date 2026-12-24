@@ -8,12 +8,14 @@ import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { canonicalizePut } from "../src/push.ts";
 import { LanceStore } from "../src/lance-store.ts";
+import { lock } from "../src/ledger-lock.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import type { LoadedView } from "../src/source.ts";
 import type { Row, Store } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
 
 const dirs: string[] = [];
 const locals: LocalIndex[] = [];
@@ -220,40 +222,38 @@ describe("put and remove", () => {
     const index = await LocalIndex.open({ store, embedder, fields, dir });
     locals.push(index);
     await index.put(["a", "b"].map((id) => ({ id, markdown: id, fields: { access: "public" } })));
-    return { index, store };
+    return { index, store, embedder, fields };
   }
 
   for (const operation of ["patch", "remove"] as const) {
-    it(`${operation} rechecks matching rows and sources on lease recovery`, async () => {
-      const { index, store } = await mutationBatch();
+    it(`${operation} chooses by what a waiting save will make of a document`, async () => {
+      const { index, store, embedder, fields } = await mutationBatch();
       const selector = { filter: [{ field: "access", op: "=" as const, value: "public" }] };
-      let batch = 0;
-      store.batch = async (work) => {
-        // Another holder changes a's fields and b's source version after selection.
-        if (++batch === 2) {
-          const hits = await store.query({
-            vectors: true,
-            limit: 10,
-            filter: [{ field: "id", op: "=", value: "a" }],
-          });
-          await store.upsert(
-            hits.map(({ row }) => ({ ...(row as Row), fields: { access: "private" } })),
-          );
-          const [source] = await store.sourcesByPaths("default", ["b"]);
-          assert.ok(source);
-          await store.putSources([{ ...source, version: "newer" }]);
-        }
-        await work(true);
-      };
+      // Another program's save of a waits in the ledger when the documents are selected.
+      const other = await LocalIndex.open({
+        store: await LanceStore.open(store.dir, { embedders: [embedder], fields }),
+        embedder,
+        fields,
+        dir: store.dir,
+      });
+      locals.push(other);
+      const held = await lock(store.dir, "step");
+      const ledger = await store.ledger(true);
+      const earlier = other.put({ id: "a", markdown: "a", fields: { access: "private" } });
+      await until(async () => ledger.waiting().length === 1);
+      const change =
+        operation === "patch"
+          ? index.patch(selector, { access: "hidden" })
+          : index.remove(selector);
+      await until(async () => ledger.waiting().length === 2);
+      held.release();
+      const changed = await change;
+      await earlier;
       if (operation === "patch") {
-        assert.deepEqual(await index.patch(selector, { access: "hidden" }), {
-          patched: 1,
-          queued: 0,
-        });
+        assert.deepEqual(changed, { patched: 1, queued: 0 });
         assert.deepEqual((await index.get({ id: "b" }))?.fields, { access: "hidden" });
-        assert.equal((await store.sourcesByPaths("default", ["b"]))[0]?.version, "newer");
       } else {
-        assert.equal((await index.remove(selector)).removed, 1);
+        assert.equal((changed as { removed: number }).removed, 1);
         assert.equal(await index.get({ id: "b" }), null);
       }
       assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "private" });

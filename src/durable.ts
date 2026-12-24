@@ -1,5 +1,6 @@
-import { open } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { open, readdir, stat, statfs } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { GroveIndexError } from "./errors.ts";
 import type * as Lance from "@lancedb/lancedb";
 
 const sync = { local_fsync: "true" };
@@ -67,4 +68,42 @@ export async function syncFolders(folder: string, top?: string): Promise<void> {
     }
     if (path === last || path === dirname(path)) return;
   }
+}
+
+/** The free bytes of the disk that holds `dir`, for a program that is not root. */
+export async function freeBytes(dir: string): Promise<number> {
+  const { bavail, bsize } = await statfs(dir);
+  return bavail * bsize;
+}
+
+/** The bytes of the files under `dir`; 0 when there is none. */
+export async function folderBytes(dir: string): Promise<number> {
+  let bytes = 0;
+  for (const entry of await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => []))
+    if (entry.isFile())
+      bytes += (await stat(join(entry.parentPath, entry.name)).catch(() => undefined))?.size ?? 0;
+  return bytes;
+}
+
+/** The file systems of Linux that reach a disk over a network: NFS, SMB and CIFS, 9p, AFS, Ceph, Lustre. */
+const NETWORK = new Set([
+  0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x01021997, 0x5346414f, 0x00c36400, 0x0bd00bd0,
+]);
+
+/**
+ * Refuses an index folder on a network drive: the ledger's locks are not reliable there. Linux
+ * says what a folder's file system is; on Windows a path to a share is refused.
+ */
+export async function refuseNetworkDrive(
+  dir: string,
+  type: (dir: string) => Promise<number> = async (dir) => (await statfs(dir)).type,
+): Promise<void> {
+  const share = process.platform === "win32" && /^[\\/]{2}[^\\/.?]/.test(resolve(dir));
+  const network = share || (process.platform === "linux" && NETWORK.has((await type(dir)) >>> 0));
+  if (network)
+    throw new GroveIndexError(
+      "store_settings_invalid",
+      `The index folder ${dir} is on a network drive.`,
+      { hint: "Keep the index on a disk attached to this machine.", details: { path: dir } },
+    );
 }

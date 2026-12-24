@@ -32,8 +32,9 @@ import {
 } from "./source.ts";
 import type { IndexStatus } from "./contract.ts";
 import { gated, heardOtherwise, type Transcriber } from "./transcriber.ts";
-import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
-import { readForWrite, writeBatch } from "./store.ts";
+import { mkdir } from "node:fs/promises";
+import { lock as lockFolder, tryLock } from "./ledger-lock.ts";
+import { numbered, readForWrite, writeBatch } from "./store.ts";
 import { embedding, staged } from "./telemetry.ts";
 import type {
   BuiltFrom,
@@ -724,7 +725,7 @@ export async function startOver(
 }
 
 export interface SearchIndexOptions {
-  /** The store folder; it holds `write.lock`. */
+  /** The store folder; it holds the lock files. */
   dir: string;
   /** The image-text space: the first of the index's spaces. */
   embedder: Embedder;
@@ -878,33 +879,38 @@ export class SearchIndex {
         fields: o.fields,
         platform: o.platform,
         importLance: o.importLance,
+        ...(o.lockTimeoutMs !== undefined && { lockTimeoutMs: o.lockTimeoutMs }),
       }));
     return new SearchIndex(o, store);
   }
 
   /** `recordHead`: record the source's head as built-from even when nothing changed (`index`). */
   private async refreshUnder(
-    lock: Pick<WriteLock, "release">,
+    lock: { release(): Promise<void> },
     before?: (store: Store) => Promise<void>,
     recordHead = false,
   ): Promise<RefreshStats> {
     try {
       if (before) await before(this.store);
       checkDeadline();
-      const stats = await refreshTree({
-        store: this.store,
-        embedders: this.embedders,
-        ...(this.o.transcriber && { transcriber: this.o.transcriber }),
-        source: this.o.source,
-        fields: this.o.fields,
-        tree: this.tree,
-        ...(this.o.language !== undefined && { language: this.o.language }),
-        onProgress: this.o.onProgress,
+      // The number is taken before the source is read, so that a newer save of a document stands.
+      const stats = await numbered(this.store, async () => {
+        const stats = await refreshTree({
+          store: this.store,
+          embedders: this.embedders,
+          ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+          source: this.o.source,
+          fields: this.o.fields,
+          tree: this.tree,
+          ...(this.o.language !== undefined && { language: this.o.language }),
+          onProgress: this.o.onProgress,
+        });
+        if (recordHead) {
+          const head = (await this.o.source.head?.()) ?? "";
+          await this.store.recordBuiltFrom(this.tree, { head, at: new Date().toISOString() });
+        }
+        return stats;
       });
-      if (recordHead) {
-        const head = (await this.o.source.head?.()) ?? "";
-        await this.store.recordBuiltFrom(this.tree, { head, at: new Date().toISOString() });
-      }
       // One optimize per batch, under the lock.
       checkDeadline();
       if (stats.written + stats.removed > 0) await this.store.optimize();
@@ -918,11 +924,25 @@ export class SearchIndex {
     return this.store instanceof LanceStore && this.store.usesLease ? this.store : undefined;
   }
 
-  acquireWriter() {
-    return (
-      this.leasedStore?.writerSlot() ??
-      acquireWriteLock(this.dir, { timeoutMs: this.o.lockTimeoutMs })
-    );
+  /**
+   * The store's writer: a bucket's slot, or the step lock of the folder, which the operating
+   * system holds. A store that is no folder locks the index's own folder the same way.
+   */
+  async acquireWriter(): Promise<{ release(): Promise<void> }> {
+    const { store } = this;
+    if (store instanceof LanceStore) return store.usesLease ? store.writerSlot() : store.hold();
+    await mkdir(this.dir, { recursive: true });
+    const held = await lockFolder(this.dir, "step", { timeoutMs: this.o.lockTimeoutMs });
+    return { release: async () => held.release() };
+  }
+
+  /** As `acquireWriter`, or nothing when another program is writing. */
+  private async tryWriter(): Promise<{ release(): Promise<void> } | undefined> {
+    const { store } = this;
+    if (store instanceof LanceStore) return store.usesLease ? store.writerSlot() : store.tryHold();
+    await mkdir(this.dir, { recursive: true });
+    const held = tryLock(this.dir, "step");
+    return held && { release: async () => held.release() };
   }
 
   private async sharedFreshness(): Promise<boolean> {
@@ -942,7 +962,7 @@ export class SearchIndex {
     if (this.o.readOnly) return { fresh: await this.sharedFreshness() };
     const remote = this.leasedStore;
     if (remote?.writing) return { fresh: false };
-    const lock = await (remote?.writerSlot() ?? tryAcquireWriteLock(this.dir));
+    const lock = await this.tryWriter();
     if (!lock) return { fresh: false };
     try {
       return { fresh: true, stats: await this.refreshUnder(lock) };

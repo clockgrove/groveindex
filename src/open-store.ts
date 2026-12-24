@@ -119,6 +119,8 @@ export interface OpenStoreOptions {
   /** Further vector spaces, after `embedder`. */
   spaces?: Embedder[];
   fields: Fields;
+  /** How long a write waits for another program's on the same folder; 60,000 ms when absent. */
+  lockTimeoutMs?: number;
   /** @internal */
   platform?: LanceStoreOptions["platform"];
   /** @internal */
@@ -153,6 +155,7 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
     fields: o.fields,
     platform: o.platform,
     importLance: o.importLance,
+    ...(o.lockTimeoutMs !== undefined && { lockTimeoutMs: o.lockTimeoutMs }),
     ...place,
   });
 }
