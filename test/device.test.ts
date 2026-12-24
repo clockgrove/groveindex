@@ -176,3 +176,23 @@ it("failed fallback recording warns about stale status and preserves inference",
     ],
   );
 });
+
+it("a machine without CUDA's libraries loads on the CPU, with no failed try", async (t) => {
+  const dir = await folder(t);
+  const warn = t.mock.method(console, "warn", () => {});
+  const loads: string[] = [];
+  const session = withDevice("auto", () =>
+    modelSession(
+      dir,
+      "text",
+      async (device) => {
+        loads.push(device);
+        return device;
+      },
+      { platform: "linux", arch: "x64", cudaLacks: () => "libcublasLt.so.13" },
+    ),
+  );
+  assert.equal(await session.run((device) => device), "cpu");
+  assert.deepEqual(loads, ["cpu"]);
+  assert.equal(warn.mock.callCount(), 0);
+});
