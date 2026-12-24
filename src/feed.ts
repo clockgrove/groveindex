@@ -10,6 +10,7 @@
  */
 import { checkDeadline, readOptions } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
+import { readInside } from "./inside.ts";
 import { parseFeed, parseOpml } from "feedsmith";
 import { htmlToText } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
@@ -44,6 +45,8 @@ export interface FeedSourceOptions {
   feeds?: string[];
   /** The path of a local OPML file whose outlines' `xmlUrl` are feed URLs too. */
   opml?: string;
+  /** The folder `opml` must lie in, by its real path. */
+  within?: string;
   /** Where fetched bodies are kept, content-addressed: `<state>/feeds`. */
   cacheDir: string;
   /** Fetch only public https URLs. */
@@ -331,7 +334,10 @@ export function feedSource(o: FeedSourceOptions): Source {
       let opml: string | undefined;
       if (o.opml !== undefined) {
         try {
-          opml = await readFile(o.opml, { encoding: "utf8", signal: readOptions().signal });
+          opml =
+            o.within === undefined
+              ? await readFile(o.opml, { encoding: "utf8", signal: readOptions().signal })
+              : (await readInside(o.opml, [o.within])).toString("utf8");
         } catch (cause) {
           throw new GroveIndexError("invalid_input", `The OPML file "${o.opml}" cannot be read.`, {
             cause,

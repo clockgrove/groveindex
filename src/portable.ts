@@ -114,6 +114,7 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     ...(d.fields !== undefined && { fields: d.fields }),
     ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
     ...(d.provenance !== undefined && { provenance: d.provenance }),
+    ...(d.keep !== undefined && { keep: d.keep }),
   };
 }
 

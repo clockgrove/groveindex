@@ -1066,6 +1066,8 @@ interface PutOptions {
   };
   /** The id of a paid or off-machine transcriber the caller allows to run on this put's audio. */
   transcriber?: string;
+  /** Folders a document's `file` must lie in, by its real path. */
+  within?: string[];
 }
 ```
 
@@ -1332,6 +1334,8 @@ interface SyncDocument {
   sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
+  /** Set when it could not be read: what the index holds of it stays as it is. */
+  keep?: boolean;
   content?: SyncContent;
 }
 ```
@@ -1611,6 +1615,8 @@ interface FeedSourceOptions {
   feeds?: string[];
   /** The path of a local OPML file whose outlines' `xmlUrl` are feed URLs too. */
   opml?: string;
+  /** The folder `opml` must lie in, by its real path. */
+  within?: string;
   /** Where fetched bodies are kept, content-addressed: `<state>/feeds`. */
   cacheDir: string;
   /** Fetch only public https URLs. */
@@ -1829,6 +1835,8 @@ interface SourceDocument {
   fields?: Record<string, FieldValue>;
   sidecar?: SidecarFields;
   provenance?: Omit<Provenance, "origin">;
+  /** Set when it could not be read: what the index holds of it stays as it is. */
+  keep?: boolean;
   metadata?: Record<string, unknown>;
 }
 ```

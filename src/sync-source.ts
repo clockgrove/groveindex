@@ -192,11 +192,11 @@ export async function syncSource(
     transcribedS: 0,
   };
   const jobs: string[] = [];
-  /** Lists a document as the index keeps it. */
+  /** Lists a document as the index keeps it: with what it held before, if it held any. */
   const keep = (id: string, problem?: UnreadDocument) => {
     if (problem?.again)
       documents = documents.map((d) =>
-        d.id === id ? { ...d, version: keptVersion(d.version, problem) } : d,
+        d.id === id ? { ...d, version: keptVersion(d.version, problem), keep: true } : d,
       );
   };
   const add = (r: SyncResult) => {
