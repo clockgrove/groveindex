@@ -58,13 +58,9 @@ const HARMS = {
 };
 
 const PLACES = [
-  ["rows_", "_versions"],
-  ["rows_", "data"],
-  ["rows_", "_indices"],
-  ["sources_", "_versions"],
-  ["sources_", "data"],
-  ["built_", "data"],
-  ["embedders", "_versions"],
+  ["documents_", "_versions"],
+  ["documents_", "data"],
+  ["documents_", "_indices"],
   ["vectors", "data"],
   ["index_format", "_versions"],
 ] as const;
@@ -87,11 +83,11 @@ it("a damaged index says so, without the path, and how to recover", async () => 
     ["_versions", HARMS.overwritten],
     ["data", HARMS.missing],
   ] as const) {
-    const folder = await harmed("rows_", part, harm);
+    const folder = await harmed("documents_", part, harm);
     const error = await gidx(folder, "find", "granite");
     assert.equal(error.code, "store_corrupt");
     assert.match(error.hint, /gidx index --rebuild/);
-    assert.match(error.details.table, /^rows_/);
+    assert.match(error.details.table, /^documents_/);
     assert.ok(!JSON.stringify(error).includes(folder));
   }
   assert.equal(statusFor("store_corrupt"), 500);

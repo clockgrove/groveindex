@@ -4,7 +4,7 @@ import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { connect } from "@lancedb/lancedb";
 import pkg from "../package.json" with { type: "json" };
-import { FORMAT_VERSION } from "../src/index-format.ts";
+import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
 import type { IndexStatus } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LanceStore } from "../src/lance-store.ts";
@@ -40,7 +40,7 @@ test("library, HTTP and CLI status report the stored format and writer versions"
   assert.equal((await index.status()).format, undefined);
   await index.put({ id: "note", markdown: "green lantern" });
   const expected = {
-    formatVersion: FORMAT_VERSION,
+    formatVersion: FOLDER_FORMAT_VERSION,
     groveIndexVersion: pkg.version,
     lanceVersion: pkg.dependencies["@lancedb/lancedb"],
   };
@@ -73,7 +73,7 @@ test("status includes the first writer when a put commits during engine status",
   const status = await index.status();
   assert.equal(status.documents, 1);
   assert.deepEqual(status.format, {
-    formatVersion: FORMAT_VERSION,
+    formatVersion: FOLDER_FORMAT_VERSION,
     groveIndexVersion: pkg.version,
     lanceVersion: pkg.dependencies["@lancedb/lancedb"],
   });
@@ -133,7 +133,7 @@ for (const state of ["newer", "missing"]) {
     try {
       if (state === "newer") {
         const table = await db.openTable("index_format");
-        await table.update({ values: { formatVersion: FORMAT_VERSION + 1 } });
+        await table.update({ values: { formatVersion: FOLDER_FORMAT_VERSION + 1 } });
         table.close();
       } else {
         await db.dropTable("index_format");

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { PNG } from "pngjs";
-import { FORMAT_VERSION } from "../src/index-format.ts";
+import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
 import { flattenPng } from "../src/flatten.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
@@ -436,7 +436,7 @@ describe("LanceDB store tables", () => {
     try {
       assert.equal(await store.format(), undefined);
       await store.upsert(await rowsFor());
-      assert.equal((await store.format())?.formatVersion, FORMAT_VERSION);
+      assert.equal((await store.format())?.formatVersion, FOLDER_FORMAT_VERSION);
       assert.equal(await readFile(file, "utf8"), "report");
     } finally {
       store.close();
@@ -467,7 +467,7 @@ describe("LanceDB store tables", () => {
     try {
       await writer.upsert(await rowsFor());
       assert.ok(observed);
-      assert.equal((await reader.format())?.formatVersion, FORMAT_VERSION);
+      assert.equal((await reader.format())?.formatVersion, FOLDER_FORMAT_VERSION);
     } finally {
       db.close();
       reader.close();
@@ -488,7 +488,7 @@ describe("LanceDB store tables", () => {
       await store.upsert(await rowsFor());
       const { default: pkg } = await import("../package.json", { with: { type: "json" } });
       const expected = {
-        formatVersion: FORMAT_VERSION,
+        formatVersion: FOLDER_FORMAT_VERSION,
         groveIndexVersion: pkg.version,
         lanceVersion: pkg.dependencies["@lancedb/lancedb"],
       };
@@ -499,7 +499,7 @@ describe("LanceDB store tables", () => {
       assert.deepEqual(await store.format(), { ...expected, ...old });
       await store.remove(["obsolete"]);
       assert.deepEqual(await store.format(), expected);
-      await table.update({ values: { formatVersion: FORMAT_VERSION + 1 } });
+      await table.update({ values: { formatVersion: FOLDER_FORMAT_VERSION + 1 } });
       await assert.rejects(store.reset({ keepVectors: false }), {
         code: "index_format_unsupported",
       });
@@ -520,7 +520,7 @@ describe("LanceDB store tables", () => {
     const s = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
     await s.upsert(await rowsFor());
     await s.optimize();
-    const [table] = (await readdir(dir)).filter((name) => name.startsWith("rows_"));
+    const [table] = (await readdir(dir)).filter((name) => name.startsWith("documents_"));
     const db = await connect(dir);
     const rows = await db.openTable(table!.replace(/\.lance$/, ""));
     const index = (await rows.listIndices()).find((i) => i.columns.includes("_searchText"));
@@ -553,7 +553,7 @@ describe("LanceDB store tables", () => {
     const [first, ...rest] = await rowsFor();
     await s.upsert([{ ...first!, searchText: "a harbour at night" }, ...rest]);
     await s.optimize();
-    const [table] = (await readdir(dir)).filter((name) => name.startsWith("rows_"));
+    const [table] = (await readdir(dir)).filter((name) => name.startsWith("documents_"));
     const db = await connect(dir);
     t.after(() => db.close());
     const rows = await db.openTable(table!.replace(/\.lance$/, ""));
