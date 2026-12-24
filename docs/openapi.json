@@ -2486,6 +2486,10 @@
                 "maximum": 9007199254740991,
                 "description": "The saves made here that the copy does not have yet."
               },
+              "publishing": {
+                "type": "boolean",
+                "description": "Whether the server is sending to the bucket now."
+              },
               "error": {
                 "description": "Why publishing fails right now.",
                 "type": "object",
@@ -2504,7 +2508,7 @@
                 "required": ["code", "message"]
               }
             },
-            "required": ["writer", "lacking"]
+            "required": ["writer", "lacking", "publishing"]
           },
           "disk": {
             "type": "object",

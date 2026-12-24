@@ -85,6 +85,8 @@ export interface CopyStatus {
   writer: boolean;
   /** The saves, patches and removals made here that the copy does not hold yet. */
   lacking: number;
+  /** Whether this server is sending to the bucket now: a publish, or the deletes that follow one. */
+  publishing: boolean;
   /** Why the last publish failed, while it is tried again. */
   error?: { code: string; message: string };
 }
@@ -224,6 +226,7 @@ export class FolderCopy {
     return {
       writer: !this.replaced,
       lacking: this.ledger.lacking(),
+      publishing: this.reaching > 0,
       ...(!this.replaced && this.failure !== undefined && { error: shown(this.failure) }),
     };
   }

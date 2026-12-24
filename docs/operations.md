@@ -84,7 +84,7 @@ gidx serve --config server.json --index /data --copy s3://bucket/index --copy-en
 
 - **A save** is answered once it is on the disk. The copy follows in the background, after each save. A server with nothing new sends the bucket nothing.
 - **A removal** is answered once the copy has it too, so a restore does not bring the documents back. While the bucket cannot be reached, `remove` answers HTTP 202 with a `job`: search no longer finds the documents, and the [job](server.md#ingest-jobs) is `running` until the copy has the removal. A job that removes documents waits the same way. Nothing has to be sent again.
-- **Status.** `copy` in the index's status holds `writer`, whether this server writes the copy, `lacking`, the number of saves the copy does not have yet, and `error` while publishing fails.
+- **Status.** `copy` in the index's status holds `writer`, whether this server writes the copy, `lacking`, the number of saves the copy does not have yet, `publishing`, whether the server is sending to the bucket now, and `error` while publishing fails.
 - **Removed documents** leave the copy with the folder's own files: [`removal`](privacy.md#removed-documents) is complete only once no object or unfinished upload in the bucket holds them.
 
 One folder writes a copy. A server that starts with an empty folder and finds a copy in the bucket refuses to start, with `store_settings_invalid`, and changes nothing in the bucket: an empty or missing folder never replaces or deletes the copy. A server also refuses a prefix that holds anything else, so give the copy a prefix of its own. A table that is missing from the folder stops publishing until it is back or [rebuilt](errors.md).

@@ -386,7 +386,7 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
 test("a follower goes on after the writer's reset, and answers from the new index", {
   timeout,
 }, async (t) => {
-  const { copy, open, reader, current } = await place(t);
+  const { copy, open, reader } = await place(t);
   const { index, store, published } = await open();
   t.after(() => index.close());
   await index.put(ordinary.slice(0, 5));
@@ -413,18 +413,11 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   // A search can fail while the tables change; the last failure is shown if it never ends.
   let last: unknown;
   const done = until(async () => (last = await found().catch((error) => error)) === 2, 20_000);
-  const outcome = await Promise.race([done.then(() => "follows"), ended.promise]).catch(
-    async () => ({
-      found: last,
-      follower: String(follower.failure),
-      holds: follower.applied.record.tables,
-      writer: await current(),
-      did,
-      files: (await readdir(dir, { recursive: true })).filter((name) =>
-        name.includes("documents_"),
-      ),
-    }),
-  );
+  const outcome = await Promise.race([done.then(() => "follows"), ended.promise]).catch(() => ({
+    found: last,
+    follower: String(follower.failure),
+    did,
+  }));
   assert.equal(outcome, "follows");
   await index.put(ordinary.slice(2, 3));
   assert.ok(await published());
