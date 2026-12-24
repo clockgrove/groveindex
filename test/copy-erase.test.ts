@@ -103,12 +103,15 @@ async function place(t: TestContext) {
     );
     return Promise.all(
       (page.Contents ?? []).map(async ({ Key }) => {
-        const { Body } = await bucket.client.send(
-          new GetObjectCommand({ ...bucket.target(""), Key }),
-        );
-        return { name: Key!, bytes: Buffer.from(await Body!.transformToByteArray()) };
+        const got = await bucket.client
+          .send(new GetObjectCommand({ ...bucket.target(""), Key }))
+          .catch((error) => {
+            // Deleted since the listing, so the copy does not hold it.
+            if (error.name !== "NoSuchKey") throw error;
+          });
+        return got && { name: Key!, bytes: Buffer.from(await got.Body!.transformToByteArray()) };
       }),
-    );
+    ).then((all) => all.filter((object) => object !== undefined));
   };
   const current = async () =>
     JSON.parse(

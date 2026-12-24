@@ -128,7 +128,7 @@ describe("find over a shared store", () => {
     remoteDir = join(await tempDir("remote-rank"), "remote");
   });
   after(async () => {
-    for (const ix of open) ix.close();
+    for (const ix of open) await ix.close();
     await cleanup(...roots, remoteDir, join(remoteDir, ".."));
   });
 

@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import { startTraffic } from "../scripts/traffic.ts";
 import { GroveIndexClient } from "../src/client.ts";
 import { bearer, configFile } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
@@ -18,7 +18,7 @@ const ready = async (url: string) => (await fetch(`${url}/readyz`)).status === 2
 /** A client whose requests go to the server that has the traffic, as through the recipe's proxy. */
 async function updated(t: TestContext) {
   const dir = await tempDir("update");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const start = () => serveProcess(t, ["--index", dir], {});
   const first = await start();
   await until(() => ready(first.url));

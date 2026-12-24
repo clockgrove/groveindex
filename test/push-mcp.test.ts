@@ -230,7 +230,7 @@ describe("put and remove through an MCP server over a remote index", () => {
   });
   after(async () => {
     await server.close();
-    local.close();
+    await local.close();
     await cleanup(dir);
   });
 
@@ -265,7 +265,7 @@ describe("the HTTP MCP endpoint", () => {
   });
   after(async () => {
     await server.close();
-    local.close();
+    await local.close();
     await cleanup(dir);
   });
 
@@ -350,7 +350,7 @@ describe("the HTTP MCP endpoint reads files only under its allowed roots", () =>
   after(async () => {
     await server.close();
     await bare.close();
-    local.close();
+    await local.close();
     await cleanup(dir);
   });
 

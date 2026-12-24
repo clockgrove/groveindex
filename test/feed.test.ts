@@ -136,7 +136,7 @@ describe("a podcast feed source", () => {
   });
 
   after(async () => {
-    for (const l of locals) l.close();
+    for (const l of locals) await l.close();
     server.close();
     await cleanup(...dirs);
   });
