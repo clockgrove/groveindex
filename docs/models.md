@@ -32,6 +32,7 @@ A hosted reranker replaces the local one when you name it, as `<route>/<vendor>/
 | `openrouter/mongodb/rerank-3` (Voyage's)      | The provider's own terms; must be allowed | [0.05](https://openrouter.ai/mongodb/rerank-3)                               |
 | `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite)                          |
 | `openrouter/cohere/rerank-5-pro`              | Zero by default                           | [0.05](https://openrouter.ai/cohere/rerank-5-pro)                            |
+| `openrouter/cohere/rerank-5-fast`             | Zero by default                           | [0.02](https://openrouter.ai/cohere/rerank-5-fast)                           |
 
 ```sh
 export AI_GATEWAY_API_KEY=...
@@ -56,6 +57,7 @@ On the 200 questions of the [document bench](bench.md#document-bars), a library 
 | `openrouter/mongodb/rerank-3`      | 0.9611 | 89.0%                          | 78.5%                       | 90.5%                                        | $0.48                  |
 | `openrouter/mongodb/rerank-3-lite` | 0.9492 | 87.5%                          | 77.0%                       | 89.0%                                        | $0.19                  |
 | `openrouter/cohere/rerank-5-pro`   | 0.9556 | 88.0%                          | 78.0%                       | 90.0%                                        | $0.46                  |
+| `openrouter/cohere/rerank-5-fast`  | 0.9477 | 85.0%                          | 74.0%                       | 89.5%                                        | $0.20                  |
 
 - These scores were all taken with the text index as it was before it learned to divide [Chinese, Japanese and Thai](concepts.md) into words. With the index as it is now, the local reranker's MRR is 0.7967 and its right document and place first 63.0%; the hosted ones have not been scored on it.
 - Hosted rerankers read up to four passages of each of the first 20 documents, the local one a single passage of each of the first ten.
