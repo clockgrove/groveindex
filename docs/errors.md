@@ -67,6 +67,6 @@ The keyless [health probes](server.md#warm-up-and-health) return empty bodies. A
 
 API keys and [signed tokens](access.md#signed-tokens) select the single tenant `default`. The collection in the URL does not select a tenant.
 
-`gidx serve --store` takes a folder or a `file://` URL. For `store_settings_invalid`, check the scheme and the [credential variable names](cli.md#gidx-serve) for the copy and blob source separately. A server with `--copy` also answers it when its folder is not the writer of the copy in the bucket, or the copy's prefix holds anything else: see [A copy in a bucket](operations.md#a-copy-in-a-bucket).
+For `store_settings_invalid`, check the scheme and the [credential variable names](cli.md#gidx-serve) for the copy and blob source separately. A server with `--copy` also answers it when its folder is not the writer of the copy in the bucket, or the copy's prefix holds anything else: see [A copy in a bucket](operations.md#a-copy-in-a-bucket).
 
 `--body-limit` (`startServer`'s `bodyLimit`) must be a positive integer in bytes. The default and maximum are 268435456 bytes (256 MiB). An invalid setting fails startup with `invalid_input`. A request body over the configured limit returns `payload_too_large` (413) with the limit in bytes in `details.limit`. To keep media bytes out of the body, [send views by hash](server.md#read-media-by-hash).
