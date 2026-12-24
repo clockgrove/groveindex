@@ -18,7 +18,7 @@ async function open(t: TestContext, collection: string, reranker?: Reranker) {
     ...(reranker && { reranker }),
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   return index;

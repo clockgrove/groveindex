@@ -616,7 +616,7 @@ gidx serve --config server.json --folder ~/photos --port 7700
 gidx --server http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. It makes the index folder when there is none, and ends with `store_settings_invalid` when it cannot make or write it. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
 
 | Option                               | Default             | What it does                                                                                                                                                                                                                |
 | ------------------------------------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

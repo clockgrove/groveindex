@@ -36,7 +36,7 @@ async function serve(t: TestContext, collection: string) {
   const server = await startServer({ indexes: [index], keys, host: "127.0.0.1" });
   t.after(async () => {
     await server.close();
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   return server;

@@ -1,6 +1,7 @@
 import { bearer, keys, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -352,7 +353,9 @@ describe("gidx against gidx serve", () => {
     });
   });
   after(async () => {
-    server?.kill("SIGTERM");
+    const ended = once(server, "exit");
+    server.kill("SIGTERM");
+    await ended;
     await cleanup(folder);
   });
 
@@ -444,7 +447,9 @@ describe("gidx against gidx serve with audio", () => {
     });
   });
   after(async () => {
-    server?.kill("SIGTERM");
+    const ended = once(server, "exit");
+    server.kill("SIGTERM");
+    await ended;
     await cleanup(folder);
   });
 

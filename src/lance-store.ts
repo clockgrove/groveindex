@@ -43,7 +43,7 @@ import {
   type RemovalStatus,
   removalStatus,
 } from "./removal.ts";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -394,6 +394,8 @@ const present = (v: unknown) => v !== null && v !== undefined;
 const UNINDEXED_ROWS = 500;
 /** What SQLite's file beside the ledger grows to before it is folded in: 1,000 pages of 4 KiB. */
 const LEDGER_ROOM = 4 * 1024 * 1024;
+/** How often the deletion of replaced files is tried again when a save comes between. */
+const PRUNE_ROUNDS = 20;
 /** How often a save that lost a commit to the upkeep is committed again. LanceDB lets the save win. */
 const CONFLICT_TRIES = 5;
 
@@ -476,8 +478,19 @@ export class LanceStore implements Store {
 
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
-    return this.pins ? this.showing.run(true, work) : work();
+    if (!this.pins) return work();
+    const read = this.showing.run(true, work);
+    const over = read.then(
+      () => {},
+      () => {},
+    );
+    this.reads.add(over);
+    void over.then(() => this.reads.delete(over));
+    return read;
   }
+
+  /** The reads of callers that are running, where they see what the folder's copy holds. */
+  private readonly reads = new Set<Promise<void>>();
 
   /** The table at the version the copy holds, or nothing when the copy does not hold it. */
   private async shownTable(name: string): Promise<Lance.Table | undefined> {
@@ -753,6 +766,13 @@ export class LanceStore implements Store {
    */
   async room(bytes: number): Promise<void> {
     await mkdir(this.dir, { recursive: true });
+    // Media that was sent and that no job came to name makes way first.
+    const { withRoom } = await import("./parts.ts");
+    await withRoom(this.dir, () => this.roomNow(bytes));
+  }
+
+  /** As `room`, of the disk as it is. */
+  async roomNow(bytes: number): Promise<void> {
     const needed = bytes + LEDGER_ROOM + (await this.measured()).indexes;
     const free = await this.free();
     if (free < needed) throw fullDisk(this.dir, free, needed);
@@ -2021,6 +2041,9 @@ export class LanceStore implements Store {
    */
   private async tend(now = false): Promise<void> {
     if (!(await this.ledger())) return;
+    // Media that was sent and that no job came to name, here and in the folder's copy.
+    await (await import("./parts.ts")).sweepParts(this.dir);
+    this.copy?.forgetAhead();
     const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
     const erasing = await this.eraseDue();
     if (!behind && !erasing) return;
@@ -2319,7 +2342,11 @@ export class LanceStore implements Store {
     const cutoff = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
     if (done.length === 0 && !o.now) return removalStatus(held);
-    if (!(await this.prune(cutoff))) return removalStatus(held);
+    const rewritten = Math.max(0, ...done.map((r) => r.rewrittenAt));
+    if (!(await this.prune(cutoff, rewritten))) {
+      this.tendLater();
+      return removalStatus(held);
+    }
     const strays = await this.sweepQueue(cutoff);
     // A copy in a bucket lets go of the files first: the record stays until it has.
     const swept = done.length === 0 || !this.copy || (await this.copy.reach(true));
@@ -2440,7 +2467,10 @@ export class LanceStore implements Store {
       });
       if (!bytes) continue;
       const file = JSON.parse(bytes.toString()) as {
-        documents: Record<string, { fields?: Record<string, FieldValue> }>;
+        documents: Record<
+          string,
+          { fields?: Record<string, FieldValue>; content?: { views?: { part?: string }[] } }
+        >;
         sourcePaths?: Record<string, string>;
       };
       for (const part of [file.documents, file.sourcePaths ?? {}])
@@ -2452,8 +2482,16 @@ export class LanceStore implements Store {
       const now = Buffer.from(JSON.stringify(file));
       if (now.equals(bytes)) continue;
       const next = await this.queueFile(now);
-      const old = ledger.refile(name, next) ? name : next;
-      await rm(join(this.dir, old), { force: true });
+      // The media of the documents that still wait stays with them, and the rest goes.
+      const parts = Object.values(file.documents).flatMap((doc) =>
+        (doc.content?.views ?? []).flatMap((v) => (v.part ? [`${QUEUE_FOLDER}/${v.part}`] : [])),
+      );
+      const { named, gone } = ledger.refile(name, next, parts);
+      await rm(join(this.dir, named ? name : next), { force: true });
+      for (const part of gone)
+        ledger.write(() => {
+          if (!ledger.named(part)) rmSync(join(this.dir, part), { force: true });
+        });
     }
   }
 
@@ -2541,21 +2579,42 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Deletes every table version replaced before `cutoff`, and the files only they used. Answers
-   * whether it is through.
+   * Deletes every table version replaced before `cutoff`, and the files only they used: at least
+   * those from before `rewritten`, or none. Answers whether it is through. Where searches read what
+   * the copy holds, they move to a version from after `rewritten` first.
    */
-  private async prune(cutoff: number): Promise<boolean> {
-    // Files no version names are deleted here, so no write may be in flight.
-    const alone = await this.alone();
-    if (alone === false) return false;
-    try {
-      const kept = await this.keptFrom(cutoff);
-      for (const name of await this.tablesHeld())
-        await pruneTable((await this.table(name, "read"))!, kept);
-    } finally {
-      await alone?.release();
+  private async prune(cutoff: number, rewritten: number): Promise<boolean> {
+    for (let round = 0; round < PRUNE_ROUNDS; round++) {
+      if (this.pins && !(await this.copy?.reach())) return false;
+      const shown = new Map(this.pins);
+      // Every later search reads these versions or newer ones. This waits without the step lock,
+      // which a search by example can need.
+      await Promise.all(this.reads);
+      // Files no version names are deleted here, so no write may be in flight.
+      const alone = await this.alone();
+      if (alone === false) return false;
+      try {
+        const cutoffs = new Map<string, number>();
+        for (const name of await this.tablesHeld())
+          cutoffs.set(name, await this.cutoffOf(name, shown.get(name), cutoff));
+        if ([...cutoffs.values()].some((at) => at < Math.min(cutoff, rewritten))) continue;
+        for (const [name, at] of cutoffs) await pruneTable((await this.table(name, "read"))!, at);
+        return true;
+      } finally {
+        await alone?.release();
+      }
     }
-    return true;
+    return false;
+  }
+
+  /** `cutoff`, or an earlier time that keeps the version of this table that searches read. */
+  private async cutoffOf(name: string, shown: number | undefined, cutoff: number): Promise<number> {
+    const t = (await this.table(name, "read"))!;
+    // LanceDB always keeps the newest version.
+    if (shown === undefined || (await t.version()) === shown) return cutoff;
+    const at = (await t.listVersions()).find(({ version }) => version === shown)?.timestamp;
+    // A second less: the time that LanceDB compares with is taken a little later.
+    return Math.min(cutoff, (at?.getTime() ?? 0) - 1000);
   }
 
   async reset(o: { keepVectors: boolean; tree?: string }): Promise<void> {
@@ -2563,9 +2622,9 @@ export class LanceStore implements Store {
     const names = [this.layout.rowsName, ...(o.keepVectors ? [] : ["vectors"])];
     if (await this.table(this.layout.rowsName, "read"))
       await this.forgetUnused(undefined, o.keepVectors ? o.tree : undefined);
-    if (!o.keepVectors) (await this.ledger())?.clearVendorJobs();
     // What the dropped rows leave behind is recorded before they go, and nothing waits for them.
     await this.commit();
+    if (!o.keepVectors) (await this.ledger())?.clearVendorJobs();
     // The record of the embedders is the folder's, wherever it was written.
     for (const name of await this.documentTables())
       if (name !== this.layout.rowsName)
@@ -2671,8 +2730,8 @@ export class LanceStore implements Store {
   async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
     const scope = `tree = ${sqlString(tree)}`;
     return this.batch(async () => {
-      if (o.keepVectors && (await this.table(this.layout.rowsName, "read")))
-        await this.forgetUnused(tree, tree);
+      if (await this.table(this.layout.rowsName, "read"))
+        await this.forgetUnused(tree, o.keepVectors ? tree : undefined);
       const { rowsName } = this.layout;
       // A collection can hold more documents than one commit should name, so each page is one.
       const paged = {
@@ -2695,7 +2754,8 @@ export class LanceStore implements Store {
           }
           return keep;
         },
-        () => this.clearBuild(tree, o),
+        // What the cached vectors leave in their files is recorded before they go.
+        () => this.commit().then(() => this.clearBuild(tree, o)),
       );
     });
   }
@@ -2705,6 +2765,8 @@ export class LanceStore implements Store {
       await this.forgetUnused(tree, o.keepVectors ? tree : undefined);
       // This takes the collection's parts, documents and build record.
       await this.change((changes) => changes.remove({ tree }));
+      // What the cached vectors leave in their files is recorded before they go.
+      await this.commit();
       await this.clearBuild(tree, o);
     });
   }

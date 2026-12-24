@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import { startTraffic } from "../scripts/traffic.ts";
 import { GroveIndexClient } from "../src/client.ts";
 import { bearer, configFile } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
@@ -18,7 +18,7 @@ const ready = async (url: string) => (await fetch(`${url}/readyz`)).status === 2
 /** A client whose requests go to the server that has the traffic, as through the recipe's proxy. */
 async function updated(t: TestContext) {
   const dir = await tempDir("update");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const start = () => serveProcess(t, ["--index", dir], {});
   const first = await start();
   await until(() => ready(first.url));
@@ -84,10 +84,16 @@ test("a new version that never becomes ready changes nothing", { timeout }, asyn
   const lines: string[] = [];
   createInterface(child.stdout).on("line", (line) => lines.push(line));
   // Work waits when the new version opens the folder. It could only fail it.
-  while (!lines.length) await traffic.queueJob();
+  for (let jobs = 0; jobs < 3; jobs++) await traffic.queueJob();
+  await until(async () => lines.length > 0);
   const { url } = JSON.parse(lines[0]!) as { url: string };
   await until(async () => traffic.counts().saves > 10);
   assert.equal(await ready(url), false);
   t.diagnostic(await traffic.stop());
-  assert.equal(lines.length, 1, lines[1]);
+  // It did no step of a job: after its address it printed only why the probe found it not ready.
+  assert.deepEqual(
+    lines.slice(1).map((line) => JSON.parse(line).event),
+    ["unready"],
+    lines[1],
+  );
 });

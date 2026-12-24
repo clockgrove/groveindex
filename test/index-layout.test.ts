@@ -8,7 +8,7 @@ import { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import type { Fields } from "../src/store.ts";
-import { cleanup, snapshot, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, snapshot, tempDir } from "./helpers/fixture.ts";
 
 const fields: Fields = { title: "string" };
 const more: Fields = { ...fields, state: "string", tags: "strings", size: "number" };
@@ -16,7 +16,7 @@ const more: Fields = { ...fields, state: "string", tags: "strings", size: "numbe
 /** Opens one index again and again. */
 async function store(t: TestContext) {
   const dir = await tempDir("layout");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const embedder = new ScriptedEmbedder();
   const open = async (declared: Fields, collection?: string) => {
     const index = await openIndex({
@@ -116,7 +116,7 @@ test("collections of one store can declare different fields", async (t) => {
 
 test("an index of another format is refused, and never looks empty", async (t) => {
   const dir = await tempDir("layout-old");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await promisify(execFile)("tar", ["-xzf", "test/fixtures/index/0.5.0.tgz", "-C", dir]);
   const before = await snapshot(dir);
   const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields });
@@ -132,7 +132,7 @@ test("an index of another format is refused, and never looks empty", async (t) =
 
 test("a folder index that keeps a document in several tables is refused, and says why", async (t) => {
   const dir = await tempDir("layout-tables");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await promisify(execFile)("tar", ["-xzf", "test/fixtures/index/format-2.tgz", "-C", dir]);
   const before = await snapshot(dir);
   const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields });

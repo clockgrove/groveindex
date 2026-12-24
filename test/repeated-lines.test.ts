@@ -6,7 +6,7 @@ import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { syncSource } from "../src/index.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 /** A PDF with one text line per entry, from the top of each page down. */
 function pdf(pages: string[][]): Buffer {
@@ -39,7 +39,7 @@ function pdf(pages: string[][]): Buffer {
 for (const converter of ["liteparse", "pdf"])
   it(`finds each amount of a line that recurs on every page of a PDF read by ${converter}`, async (t) => {
     const dir = await tempDir("repeated-lines");
-    t.after(() => cleanup(dir));
+    cleanupLast(t, dir);
     const amounts = ["1240.17", "2351.28", "3462.39", "4573.41", "5684.52", "6795.63"];
     const pages = amounts.map((amount, i) => [
       `Invoice number ${7001 + i} for the harbour works`,

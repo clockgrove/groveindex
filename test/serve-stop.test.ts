@@ -5,7 +5,7 @@ import { GroveIndexClient, waitForJob } from "../src/client.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { startServer } from "../src/server.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
 
@@ -36,7 +36,7 @@ async function serve(t: TestContext, ms: number, stopTimeoutMs?: number) {
   const server = await startServer({ indexes: [index], keys, stopTimeoutMs });
   t.after(async () => {
     await server.close();
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   return server;
@@ -78,7 +78,7 @@ it("stops waiting for requests in progress after the stop timeout", async (t) =>
 
 it("ends a put and a job's document at the stop timeout, and the next server makes the job's", async (t) => {
   const dir = await tempDir("serve-cut");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const embedder = new SlowEmbedder(0);
   const start = async () => {
     const server = await startServer({ store: { dir }, embedder, keys, stopTimeoutMs: 500 });
@@ -95,14 +95,15 @@ it("ends a put and a job's document at the stop timeout, and the next server mak
   const first = await start();
   embedder.ms = 9000;
   const asked = embedder.texts;
-  const waiting = put(first.url, { documents: { id: "put", markdown: "a lantern" } }).then(
-    ({ status }) => status,
-    () => "cut off",
-  );
+  // The job first: a request to queue one waits for the put before it.
   const queued = await put(first.url, {
     documents: { id: "queued", markdown: "a harbour" },
     job: true,
   });
+  const waiting = put(first.url, { documents: { id: "put", markdown: "a lantern" } }).then(
+    ({ status }) => status,
+    () => "cut off",
+  );
   const { job } = (await queued.json()) as { job: string };
   await new Promise((resolve) => setTimeout(resolve, 1000));
   const started = Date.now();

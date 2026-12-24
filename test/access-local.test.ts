@@ -16,7 +16,7 @@ it("pages stored documents and resolves examples and outliers only among matchin
     fields: { groupName: "string" },
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   function image(id: string) {
@@ -67,7 +67,7 @@ it("returns typed sidecar fields with declared fields in get and list", async (t
     fields: { name: "string" },
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const id = "one";
@@ -96,7 +96,7 @@ it("never returns the text of a version the caller may not read, saved during it
     fields: { group: "string", since: "version" },
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const shown = { id: "memo", markdown: "public lantern", fields: { group: "a", since: "1" } };

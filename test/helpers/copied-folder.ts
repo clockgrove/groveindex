@@ -6,7 +6,7 @@ import * as lancedb from "@lancedb/lancedb";
 import { Field, FixedSizeList, Float32, Schema, Utf8 } from "apache-arrow";
 import { COPIED, Ledger } from "../../src/ledger.ts";
 import { sha256Hex } from "../../src/source.ts";
-import { cleanup, tempDir } from "./fixture.ts";
+import { cleanupLast, tempDir } from "./fixture.ts";
 
 const WIDTH = 16;
 const vector = (i: number) => Array.from({ length: WIDTH }, (_, j) => Math.sin(i * (j + 1)));
@@ -82,7 +82,14 @@ export async function answers(dir: string): Promise<unknown> {
 /** Every copied table of a folder's ledger, row by row, and the queue files its waiting work names. */
 export async function ledgerOf(dir: string): Promise<unknown> {
   const db = new DatabaseSync(join(dir, "ledger.db"), { readOnly: true });
-  const tables = Object.keys(COPIED).map((name) => db.prepare(`SELECT * FROM ${name}`).all());
+  // The rows, whatever order each ledger wrote them in.
+  const tables = Object.keys(COPIED).map((name) =>
+    db
+      .prepare(`SELECT * FROM ${name}`)
+      .all()
+      .map((row) => JSON.stringify(row))
+      .sort(),
+  );
   const files = db
     .prepare("SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL")
     .all()
@@ -111,10 +118,8 @@ export async function copiedFolder(t: TestContext) {
     if (open) ledger.close();
     open = false;
   };
-  t.after(async () => {
-    close();
-    await cleanup(dir);
-  });
+  t.after(close);
+  cleanupLast(t, dir);
   await mkdir(join(dir, "queue"));
   let round = 0;
   let before: { seqs: number[]; file: string } | undefined;
