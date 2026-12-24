@@ -122,7 +122,9 @@ The words' signals mix by their scores into one list:
 - A passage scores keyword weight × keyword part + (1 − keyword weight) × vector part. A document scores the same from the best of each part over its passages, and the hit is its best single passage.
 - The document each ranking puts first is always among the first ten hits.
 
-So a query for a name or a code follows full text, a paraphrase follows the vectors, and words that describe a picture bring pictures first only when the picture model finds a match.
+So a query for a name or a code follows full text, a paraphrase follows the vectors, and words that describe a picture bring pictures first only when the picture model finds a match. A query of one word follows full text whenever a passage holds the word: the documents that hold it come first.
+
+These scores are anchored in one index, so a search merged across several indexes fuses their lists by rank.
 
 An example's signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, the lists of its inputs fuse by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. An input with no matches still has an empty list and contributes nothing to any score. With one input, fusion ends there.
 
