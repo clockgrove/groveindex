@@ -37,7 +37,7 @@ import {
   toSource,
 } from "./documents-table.ts";
 import { halfMade } from "./half-made.ts";
-import type { FolderCopy } from "./folder-copy.ts";
+import type { CopySettings, FolderCopy } from "./folder-copy.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
 import { s3Root } from "./lease.ts";
@@ -532,6 +532,81 @@ export class LanceStore implements Store {
   /** The folder's copy in a bucket, when this program publishes it. */
   copy?: FolderCopy;
 
+  /** Has this program publish the folder's copy in a bucket. */
+  async publishTo(settings: CopySettings): Promise<void> {
+    const { FolderCopy } = await import("./folder-copy.ts");
+    this.copy = await FolderCopy.open(this.dir, await this.ledger(true), settings, (versions) =>
+      this.show(versions),
+    );
+  }
+
+  /**
+   * Where a save waits for the folder's copy: the version of each table that the copy holds. A
+   * search reads these, so it never shows what a lost disk would take away again.
+   */
+  private pins?: Map<string, number>;
+  /** The handles searches read through, each at the version it was last moved to. */
+  private readonly shown = new Map<
+    string,
+    { t: Lance.Table; version?: number; at?: number; moving: Promise<void> }
+  >();
+  private readonly showing = new AsyncLocalStorage<true>();
+
+  /** States the version of each table that the folder's copy holds. */
+  private show(versions: Map<string, number>) {
+    this.pins = versions;
+  }
+
+  /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
+  published<T>(work: () => Promise<T>): Promise<T> {
+    return this.pins ? this.showing.run(true, work) : work();
+  }
+
+  /** The table at the version the copy holds, or nothing when the copy does not hold it. */
+  private async shownTable(name: string): Promise<Lance.Table | undefined> {
+    if (!this.pins!.has(name)) return undefined;
+    let held = this.shown.get(name);
+    if (!held) {
+      const t = await (await this.connection()).openTable(name);
+      held = this.shown.get(name);
+      if (held) t.close();
+      else {
+        held = { t, moving: Promise.resolve() };
+        this.shown.set(name, held);
+      }
+    }
+    const own = held;
+    // One move at a time, each to the version that holds then.
+    own.moving = own.moving.then(async () => {
+      const version = this.pins?.get(name);
+      if (version === undefined || own.version === version) return;
+      await own.t.checkout(version);
+      own.version = version;
+      own.at = undefined;
+    });
+    const moved = own.moving;
+    own.moving = moved.catch(() => {});
+    await moved;
+    return own.t;
+  }
+
+  /**
+   * The upkeep deletes no version made at or after this time: the versions searches read, which
+   * stay until the copy holds a newer one.
+   */
+  private async keptFrom(cutoff: number): Promise<number> {
+    for (const name of this.pins?.keys() ?? []) {
+      const held = (await this.shownTable(name)) && this.shown.get(name)!;
+      if (!held) continue;
+      held.at ??= (await held.t.listVersions())
+        .find(({ version }) => version === held.version)
+        ?.timestamp.getTime();
+      // A second less: a version made in the same moment stays.
+      cutoff = Math.min(cutoff, (held.at ?? 0) - 1000);
+    }
+    return cutoff;
+  }
+
   private book?: Promise<Ledger>;
 
   /**
@@ -543,7 +618,8 @@ export class LanceStore implements Store {
   async ledger(write = false): Promise<Ledger | undefined> {
     if (!this.layout.documents) throw new Error("Only an index in a folder keeps a ledger.");
     if (!this.book && !write && !existsSync(join(this.dir, "ledger.db"))) return undefined;
-    this.book ??= (async () => {
+    // Whoever asks first, the ledger goes on from the newest rows.
+    this.book ??= this.showing.exit(async () => {
       const book = await this.bare();
       this.opening = true;
       try {
@@ -552,7 +628,7 @@ export class LanceStore implements Store {
       } finally {
         this.opening = false;
       }
-    })();
+    });
     this.book.catch(() => {
       this.book = undefined;
     });
@@ -602,6 +678,7 @@ export class LanceStore implements Store {
       for (const name of names) {
         this.tables.get(name)?.close();
         this.tables.delete(name);
+        this.unshow(name);
         await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
       }
       await syncFolders(this.dir, this.dir);
@@ -611,6 +688,13 @@ export class LanceStore implements Store {
         ledger.dropped(names);
       });
     });
+  }
+
+  /** A table that is dropped is shown by no search from then on. */
+  private unshow(name: string) {
+    this.pins?.delete(name);
+    this.shown.get(name)?.t.close();
+    this.shown.delete(name);
   }
 
   private async highestSeq(): Promise<number> {
@@ -1096,6 +1180,7 @@ export class LanceStore implements Store {
   private async table(name: string, mode: Mode): Promise<Lance.Table | undefined> {
     checkDeadline();
     if (this.remote) return this.remoteTable(name, mode);
+    if (mode === "read" && this.pins && this.showing.getStore()) return this.shownTable(name);
     await this.guard(mode);
     const folder = join(this.dir, `${name}.lance`);
     const files = (part: string) => readdir(join(folder, part)).catch(() => undefined);
@@ -2786,12 +2871,15 @@ export class LanceStore implements Store {
     if (!this.turn) return alone?.release();
     try {
       if (behind) {
+        const cutoff = await this.keptFrom(Date.now() - KEEP_VERSIONS_MS);
         for (const column of await this.vectorsDue(behind))
           await behind.createIndex(column, { config: this.vectorIndex(), replace: true });
-        await compact(behind);
+        await compact(behind, false, cutoff);
         const cache = await this.table("vectors", "read");
-        if (cache) await compact(cache, !now);
+        if (cache) await compact(cache, !now, cutoff);
         this.usage = undefined;
+        // The copy takes the merged files now, so that the files they replace can go.
+        if (this.copy?.savedInCopy) this.copy.soon();
       }
       if (erasing) await this.erase();
       this.lostUpkeep = false;
@@ -3378,8 +3466,9 @@ export class LanceStore implements Store {
       const alone = await this.alone();
       if (alone === false) return false;
       try {
+        const kept = await this.keptFrom(cutoff);
         for (const name of await this.tablesHeld())
-          await pruneTable((await this.table(name, "read"))!, cutoff);
+          await pruneTable((await this.table(name, "read"))!, kept);
       } finally {
         await alone?.release();
       }
@@ -3465,6 +3554,7 @@ export class LanceStore implements Store {
     for (const name of names) {
       this.tables.get(name)?.close();
       this.tables.delete(name);
+      this.unshow(name);
       const folder = join(this.dir, `${name}.lance`);
       if (
         await stat(folder).then(
@@ -3616,7 +3706,9 @@ export class LanceStore implements Store {
     this.book = undefined;
     this.warmed = false;
     this.remote?.close();
-    for (const opened of [...this.tables.values(), this.db]) {
+    const shown = [...this.shown.values()].map(({ t }) => t);
+    this.shown.clear();
+    for (const opened of [...this.tables.values(), ...shown, this.db]) {
       try {
         opened?.close();
       } catch (error) {

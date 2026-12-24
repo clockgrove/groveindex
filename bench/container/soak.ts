@@ -401,9 +401,13 @@ async function main() {
       ...process.env,
       GROVEINDEX_EMBEDDER: "scripted",
       GROVEINDEX_PORT: "0",
-      GROVEINDEX_STORE: remote ? `s3://${remote.bucket}/${prefix}` : join(dir, "store"),
-      ...(remote?.endpoint && { GROVEINDEX_STORE_ENDPOINT: remote.endpoint }),
-      ...(remote && { GROVEINDEX_STORE_REGION: remote.region ?? "auto" }),
+      GROVEINDEX_STORE: join(dir, "store"),
+      ...(remote && {
+        GROVEINDEX_COPY: `s3://${remote.bucket}/${prefix}`,
+        GROVEINDEX_COPY_ENDPOINT: remote.endpoint,
+        GROVEINDEX_COPY_REGION: remote.region ?? "auto",
+        GROVEINDEX_SAVED_IN_COPY: "true",
+      }),
       GROVEINDEX_CONFIG_JSON: JSON.stringify({
         keys: [writer.entry],
         metricsKeys: [metrics.entry],

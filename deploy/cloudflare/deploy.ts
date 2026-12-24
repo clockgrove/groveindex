@@ -34,7 +34,7 @@ if (!bucket) throw new Error("wrangler.jsonc has no bucket with the binding INDE
 
 /** The bucket's `location`: https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/get/ */
 async function located(): Promise<string | undefined> {
-  const endpoint = String(vars.GROVEINDEX_STORE_ENDPOINT ?? "");
+  const endpoint = String(vars.GROVEINDEX_COPY_ENDPOINT ?? "");
   const account = /^https:\/\/([0-9a-f]{32})\./.exec(endpoint)?.[1];
   if (!account) return;
   const { token } = JSON.parse(ask("auth", "token", "--json")) as { token?: string };
