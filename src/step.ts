@@ -251,8 +251,9 @@ export class FolderSaves {
   private readonly canaries: StagedWrites["vectors"] = new Map();
   /** The vectors of the jobs' documents that are made and not yet in the vector cache. */
   private uncached: { seq: number; resets: number; vectors: StagedWrites["vectors"] }[] = [];
-  /** How long the documents of `uncached` took to make together. */
+  /** How long the documents of `uncached` took to make together, by this clock. */
   private uncachedMs = 0;
+  private now = () => performance.now();
   /** What this program made of its callers' saves whose commit has to wait, by number. */
   private readonly kept = new Map<number, Made>();
   /** This program's name in the ledger's claims, and the lock that says it lives. */
@@ -1428,12 +1429,12 @@ export class FolderSaves {
       { ...loaded, bytes: Buffer.from(loaded.sha256 ?? sha256Hex(loaded.bytes)) },
       versions,
     );
-    let began = performance.now();
+    let began = this.now();
     /** Hands what was made since the last call to the vector cache's next write. */
     const done = async (vectors: StagedWrites["vectors"]) => {
-      const ms = performance.now() - began;
+      const ms = this.now() - began;
       if (job) await this.cache(row.seq, vectors, ms);
-      began = performance.now();
+      began = this.now();
     };
     if (spans.length > 1)
       for (const { views } of spans) {

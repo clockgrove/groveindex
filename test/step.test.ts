@@ -163,24 +163,39 @@ function cacheWrites(store: LanceStore) {
   return writes;
 }
 
-test("a job writes the vectors of short documents to the vector cache in groups", {
-  timeout,
-}, async (t) => {
-  const { index, store } = await program(t, await folder(t));
-  const writes = cacheWrites(store);
-  let commits = 0;
-  const stamped = store.stamped.bind(store);
-  store.stamped = async (seqs, work) => {
-    commits++;
-    return stamped(seqs, work);
-  };
-  const jobs = await index.jobs();
-  const documents = Array.from({ length: 200 }, (_, i) => note(`n${i}`));
-  const { job } = await jobs.submit({ documents });
-  assert.equal((await jobs.wait(job)).committed, 200);
-  // A write for every 8 documents and one for what is left of a step, beside each commit's own.
-  assert.ok(writes.length <= 200 / 8 + 2 * commits, `${writes.length} writes, ${commits} commits`);
-});
+for (const hosted of [false, true])
+  test(`a job writes the vectors of short documents to the vector cache ${hosted ? "one by one when a hosted model made them" : "in groups"}`, {
+    timeout,
+  }, async (t) => {
+    const { index, store } = await program(t, await folder(t));
+    const writes = cacheWrites(store);
+    let commits = 0;
+    const stamped = store.stamped.bind(store);
+    store.stamped = async (seqs, work) => {
+      commits++;
+      return stamped(seqs, work);
+    };
+    const jobs = await index.jobs();
+    const saves = jobs as unknown as {
+      now(): number;
+      host: { hosted: boolean };
+      priced(): Promise<void>;
+    };
+    // No document takes any time to make, however slow the machine is.
+    saves.now = () => 0;
+    if (hosted) {
+      saves.host.hosted = true;
+      saves.priced = async () => {};
+    }
+    const count = hosted ? 5 : 200;
+    const documents = Array.from({ length: count }, (_, i) => note(`n${i}`));
+    const { job } = await jobs.submit({ documents });
+    assert.equal((await jobs.wait(job)).committed, count);
+    // Beside each commit's own write: one for every document that a hosted model made, else one
+    // for every 8 documents and one for what is left of a step.
+    if (hosted) assert.equal(writes.length, count + commits);
+    else assert.ok(writes.length <= count / 8 + 2 * commits, `${writes.length}, ${commits}`);
+  });
 
 test("vectors of a job's document that is removed before they are written do not reach the vector cache", {
   timeout,
