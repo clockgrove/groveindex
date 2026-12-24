@@ -42,13 +42,13 @@ A body counts against the budget as its bytes arrive, until its response is read
 
 ## Stopping
 
-On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does this, as a process sent SIGTERM there is ended at once. A new request, on a connection already open too, gets 503 `unavailable` with `Connection: close`, health probes included, so `/readyz` fails. Requests in progress may finish for up to the stop timeout. Then the server closes the remaining connections, releases the store and exits with code 0. The same signal sent again ends the process at once.
+On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does this, as a process sent SIGTERM there is ended at once. A new request, on a connection already open too, gets 503 `unavailable` with `Connection: close`, health probes included, so `/readyz` fails. Requests in progress, and the document each collection's jobs are at, may finish for up to the stop timeout. What is not done then is ended: a job's document stays queued and the next server makes it again, from the vectors that were already made. The server then closes the remaining connections, gives the upkeep and the last publish to a [copy in a bucket](#a-copy-in-a-bucket) up to 5 seconds, releases the store and exits with code 0. The same signal sent again ends the process at once.
 
-| Setting               | Variable                  | Default | What it bounds                                                                        |
-| --------------------- | ------------------------- | ------- | ------------------------------------------------------------------------------------- |
-| `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long requests in progress may finish, from 0 to 600000. In code: `stopTimeoutMs`. |
+| Setting               | Variable                  | Default | What it bounds                                                                                           |
+| --------------------- | ------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long the work in progress may finish, from 0 to 600000. 0 ends it at once. In code: `stopTimeoutMs`. |
 
-`server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`, and its [update script](deploy.md#update-without-a-gap) stops a server only after another one has its traffic.
+`server.close()` from the library drains the same way. Give the container a stop grace period at least 8 seconds longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`, and its [update script](deploy.md#update-without-a-gap) stops a server only after another one has its traffic.
 
 ## Disk space
 
