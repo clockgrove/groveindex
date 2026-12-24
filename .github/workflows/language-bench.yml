@@ -1,0 +1,73 @@
+name: Language bench
+
+# Search quality in seven languages, on the pinned Belebele files, run by hand only. See docs/bench.md.
+# The cloudflare choice makes about 9,700 paid calls to Workers AI, for about $0.01. The others run a
+# local model on the runner.
+run-name: "Language bench: ${{ inputs.model }}"
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: The model that embeds the texts
+        type: choice
+        options: [cloudflare/qwen/qwen3-embedding-0.6b, all-MiniLM-L6-v2, multilingual-e5-small]
+        default: cloudflare/qwen/qwen3-embedding-0.6b
+
+concurrency:
+  group: language-bench
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+jobs:
+  language-bench:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Run the bench with the model on Cloudflare
+        if: startsWith(inputs.model, 'cloudflare/')
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
+        shell: bash
+        run: |
+          set -o pipefail
+          node bench/languages/run.ts --cloudflare live --cloudflare-recording "$RUNNER_TEMP/vectors.json" \
+            --json language-bench.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the bench with a local model
+        if: ${{ !startsWith(inputs.model, 'cloudflare/') }}
+        env:
+          GROVEINDEX_MODELS: ${{ runner.temp }}/models
+          MODEL: ${{ inputs.model }}
+        shell: bash
+        run: |
+          set -o pipefail
+          node bench/languages/run.ts --model "$MODEL" --json language-bench.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the scores
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: language-bench
+          path: language-bench.json
+          if-no-files-found: warn

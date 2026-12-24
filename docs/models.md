@@ -71,6 +71,33 @@ SigLIP 2 matches images to words and example images. CLAP matches sound to words
 
 In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Pass `await loadReranker(modelsDir)` as the `reranker` option. Hosted spaces remain optional.
 
+## Languages other than English
+
+MiniLM and the default reranker are for English. Choose the settings before you load documents, because changing the text model means a rebuild:
+
+| Texts in                                      | Settings                                                                                                                                                                                                                                            |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| English                                       | The defaults                                                                                                                                                                                                                                        |
+| Another language, or several, on this machine | A multilingual text model on a [local model server](hosted.md#local-model-servers), such as `--text-url http://127.0.0.1:11434/v1 --text-model qwen3-embedding:0.6b`, with `--reranker none`                                                        |
+| Another language, or several, on a server     | `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` with its [key and gateway](deploy.md#choose-an-embedder). A hosted embedder turns the default reranker off                                                                               |
+| Another language, with the default models     | `--reranker none`, or `GROVEINDEX_RERANKER=none` on a server, and `mode: "keyword"` in each search, in the [library](library.md#find), over HTTP or in MCP. `gidx find` has no such option. It finds nothing across languages but names and numbers |
+
+For questions in one language about documents in another, use a multilingual model and `mode: "vector"`.
+
+The [language bench](bench.md#language-bench) gives the reasons. Each score is the mean reciprocal rank of the right passage, 1 being always first, over the same 900 questions in each language:
+
+| Language | Default search | Keyword only, no reranker | Multilingual model, no reranker | Multilingual model, default reranker |
+| -------- | -------------: | ------------------------: | ------------------------------: | -----------------------------------: |
+| English  |           0.96 |                      0.91 |                            0.95 |                                 0.97 |
+| Spanish  |           0.73 |                      0.83 |                            0.91 |                                 0.80 |
+| German   |           0.74 |                      0.81 |                            0.89 |                                 0.76 |
+| Japanese |           0.23 |                      0.78 |                            0.90 |                                 0.39 |
+| Chinese  |           0.32 |                      0.88 |                            0.93 |                                 0.44 |
+| Arabic   |           0.16 |                      0.69 |                            0.83 |                                 0.29 |
+| Hindi    |           0.20 |                      0.67 |                            0.81 |                                 0.34 |
+
+The multilingual model there is `multilingual-e5-small`, which `gidx setup` does not install. The Qwen models have no scores yet. Arabic and Hindi stay the weakest, also with a multilingual model.
+
 ## The language of recordings
 
 Recordings are taken to be in English by default. The default speech model, Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, 0.7 GB), also covers [24 other European languages](https://github.com/clockgrove/groveconvert/blob/main/docs/media.md#speech-models). For any other language, such as Japanese or Arabic, choose Whisper (`whisper-large-v3-turbo`, 3.0 GB), which detects each recording's language:
