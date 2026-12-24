@@ -101,7 +101,14 @@ export class Ledger {
       this.db.exec(`PRAGMA ${name} = ${value}`);
       if (this.get(`PRAGMA ${name}`)?.[name] !== value) {
         this.db.close();
-        throw new GroveIndexError("internal", `The ledger did not take ${name} = ${value}.`);
+        // SQLite's write-ahead mode and its file locks are not safe on a network drive.
+        throw new GroveIndexError(
+          "store_settings_invalid",
+          `The ledger in ${dir} did not take ${name} = ${value}.`,
+          {
+            hint: "The index folder must be on a disk attached to the machine, not a network drive.",
+          },
+        );
       }
     }
     for (const [name, columns] of Object.entries({ ...COPIED, ...LOCAL }))
