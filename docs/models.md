@@ -24,6 +24,8 @@ The local one is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes), for English
 
 Use it for long documents in English, where it finds the place that answers. On [1,095 Wikipedia articles](bench.md#local-rerankers-on-a-larger-library) with the vectors of `all-MiniLM-L6-v2`, it put the right passage first for 37.9% of 311 questions, against 31.2% without it, and the right document first for 93.6% against 94.9%.
 
+On short files it gains nothing: for 159 questions about 35 files, with the default text model, it put the right document first for 78.6%, against 80.5% without it, and the right place for 71.1% against 71.7%.
+
 Leave it off when:
 
 - the documents or questions are not in English;
