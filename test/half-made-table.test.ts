@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdir, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
@@ -6,6 +8,7 @@ import { withServerHttp } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
 
 async function onBucket(t: TestContext) {
   const s3 = await startConditionalS3(t);
@@ -84,5 +87,33 @@ test("a bucket's table with rows and no version is damaged", async (t) => {
   const { open, drop } = await onBucket(t);
   await (await open()).put({ id: "a", markdown: "A lantern." });
   await drop(/\/rows_[^/]*\/_versions\//);
+  await assert.rejects(found(await open()), { code: "store_corrupt" });
+});
+
+test("a folder's table without its first version is none, and with rows it is damaged", async (t) => {
+  const dir = await tempDir("half-made");
+  t.after(() => cleanup(dir));
+  const open = async () => {
+    const options = { dir, collection: "notes", fields: {}, embedder: new ScriptedEmbedder() };
+    const index = await LocalIndex.open(options);
+    t.after(() => index.close());
+    return index;
+  };
+  await (await open()).put({ id: "a", markdown: "A lantern." });
+  // What a kill, or a read in that moment, finds of a table that is being made.
+  for (const table of ["ingest", "vectors"]) {
+    const folder = join(dir, `${table}.lance`);
+    await rm(folder, { recursive: true, force: true });
+    await mkdir(join(folder, "_versions"), { recursive: true });
+  }
+  const next = await open();
+  assert.deepEqual(await found(next), ["a"]);
+  const { job } = await next.submit({ documents: [{ id: "b", markdown: "Another lantern." }] });
+  await until(async () => (await next.job(job)).outcome === "committed");
+  assert.deepEqual(await found(next), ["a", "b"]);
+
+  const rows = (await readdir(dir)).find((name) => name.startsWith("documents_"))!;
+  for (const file of await readdir(join(dir, rows, "_versions")))
+    await rm(join(dir, rows, "_versions", file));
   await assert.rejects(found(await open()), { code: "store_corrupt" });
 });

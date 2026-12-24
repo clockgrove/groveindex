@@ -91,7 +91,7 @@ test("generated configuration authorizes by route and collection before parsing"
     "jobs",
     "jobs/status",
   ]) {
-    const path = "/v1/indexes/one/" + op;
+    const path = "/v1/collections/one/" + op;
     const row = ["find", "outliers", "get", "list", "media"].includes(op);
     const metadata = ["describe", "status", "warm", "example-vector"].includes(op);
     const valid = op.startsWith("jobs") ? 404 : 400;
@@ -100,7 +100,7 @@ test("generated configuration authorizes by route and collection before parsing"
     assert.equal(await request(write.secret, path, "{"), valid, op);
     assert.equal(await request(read.secret, path.replace("/one/", "/two/"), "{"), 403, op);
   }
-  assert.equal(await request(read.secret, "/v1/indexes/one/warm", "{}"), 200);
+  assert.equal(await request(read.secret, "/v1/collections/one/warm", "{}"), 200);
   for (const path of ["/v1/collections", "/v1/capabilities"]) {
     assert.equal(await request(read.secret, path), 200);
     assert.equal(await request(write.secret, path), 200);
@@ -133,7 +133,7 @@ test("10,000 bad credentials give the same refusal without opening or writing an
   ];
   let refusal: string | undefined;
   for (let i = 0; i < 10000; i++) {
-    const response = await fetch(server.url + "/v1/indexes/one/remove", {
+    const response = await fetch(server.url + "/v1/collections/one/remove", {
       method: "POST",
       headers: { authorization: `Bearer ${bad[i % 3]}` },
       body: '{"ids":["one"]}',
@@ -175,7 +175,7 @@ async function filteredMedia(t: TestContext) {
   });
   t.after(() => server.close());
   async function request(op: string, body: unknown, secret = key.secret) {
-    const r = await fetch(server.url + "/v1/indexes/one/" + op, {
+    const r = await fetch(server.url + "/v1/collections/one/" + op, {
       method: "POST",
       headers: { authorization: `Bearer ${secret}` },
       body: JSON.stringify(body),

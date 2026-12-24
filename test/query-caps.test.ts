@@ -124,7 +124,7 @@ it("limits overlapping reads across collections, isolates tenants and releases s
   const pending = remote.find({});
   await entered.promise;
   try {
-    const response = await fetch(url + "/v1/indexes/logs/status", {
+    const response = await fetch(url + "/v1/collections/logs/status", {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}` },
     });

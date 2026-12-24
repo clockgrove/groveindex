@@ -82,36 +82,51 @@ To move to a new version, see [Update](#update).
 
 ## On Cloudflare
 
-The template in [`deploy/cloudflare`](https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare) is a Worker in front of one Durable Object, which runs one Container. The index lives in R2. It needs a Workers Paid plan, Docker on the machine that deploys, and an R2 API token with read and write access to the bucket.
+The template in [`deploy/cloudflare`](https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare) is a Worker in front of one Durable Object, which runs one Container. The server is [always on](#always-on), and the index lives in R2. It needs a Workers Paid plan, Docker on the machine that deploys, and an R2 API token with read and write access to the bucket.
 
 Every setting above is a variable in `wrangler.jsonc`, and every secret is listed in `.dev.vars.example`. Set `GROVEINDEX_STORE_ENDPOINT` to `https://<account id>.r2.cloudflarestorage.com`, then:
 
 ```sh
 npm install
-npx wrangler r2 bucket create groveindex --location wnam   # see "Choose a region"
+npx wrangler login                 # or set CLOUDFLARE_API_TOKEN
 cp .dev.vars.example secrets.env   # then fill it in
-npx wrangler deploy --secrets-file secrets.env
+npm run deploy -- --secrets-file secrets.env
 ```
 
-The deploy creates the Durable Object and the Container. It needs no dashboard, and running it again updates them.
+The deploy creates the bucket, the Durable Object and the Container. It needs no dashboard, and running it again updates them. The server then starts by itself, which can take 15 minutes, or at once with the first request that carries a key: [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
 
-The Worker checks the key or token of every request before it passes it on, so only their holders can start the Container and keep it up. Without one the answer is 401.
+The Worker checks the key or token of every request before it passes it on. Without one the answer is 401.
+
+### Always on
+
+The server runs until you delete it. The Durable Object looks after it with an alarm every minute, a cron trigger sets that alarm again should it be lost, and:
+
+- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. In our runs of the full image on `standard-2`, nothing answered for 5 to 30 seconds, the longest when Cloudflare started it in another place. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. The first search after a start is slow too: it took 9 to 15 seconds.
+- **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes, or when you deploy a change. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
+- **It replaces the server after a deploy**, within a minute, when the image, the size or a setting changed. Requests under way at the moment of the deploy can fail with 503 `unavailable`. Later ones are finished by the old server before it stops, and then searches fail or wait while the new one starts.
+
+No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again, and in `region` and `location`, where it runs.
+
+The Container uses Cloudflare's [`durable_object` scheduling policy](https://developers.cloudflare.com/containers/configuration/scheduling-policy/), which is in public beta. The other policy, `default`, is deprecated. For you that means: Cloudflare may still change how it works, and then the server needs a newer version of the template. The index in the bucket does not depend on it.
 
 ### Choose a region
 
-Each search and each write makes many requests to the bucket, so run the Container in the bucket's region. The template names western North America. Run what calls the server there too, since each search also travels between the two. For another region, change both before the first deploy:
+Each search and each write makes many requests to the bucket, so the server should run in the same area. `npm run deploy` asks Cloudflare for that, and `status` shows the result. The deploy creates the bucket near `SERVER_LOCATION`, reads where Cloudflare put it, and names that area for the server. A bucket that exists already decides, whatever `SERVER_LOCATION` says. When the deploy cannot tell where the bucket is, it stops.
 
-| Region                | Bucket's `--location` | Container's `regions` |
-| --------------------- | --------------------- | --------------------- |
-| Western North America | `wnam`                | `["WNAM"]`            |
-| Eastern North America | `enam`                | `["ENAM"]`            |
-| Western Europe        | `weur`                | `["WEUR"]`            |
-| Eastern Europe        | `eeur`                | `["EEUR"]`            |
-| Asia-Pacific          | `apac`                | `["APAC"]`            |
+The template names western North America. Run what calls the server there too, since each search also travels between the two. For another region, set `SERVER_LOCATION` in `wrangler.jsonc` before the first deploy:
 
-`regions` is under `constraints` in `wrangler.jsonc`. A bucket keeps the region it was created in, and Cloudflare takes `--location` as a wish. To see where it is, run `npx wrangler r2 bucket info groveindex`.
+| Region                | `SERVER_LOCATION` |
+| --------------------- | ----------------- |
+| Western North America | `wnam`            |
+| Eastern North America | `enam`            |
+| Western Europe        | `weur`            |
+| Eastern Europe        | `eeur`            |
+| Asia-Pacific          | `apac`            |
+| Oceania               | `oc`              |
 
-Cloudflare chooses the place inside the region. In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size. A Container that slept may start in another city. To see where it runs, take its id from `npx wrangler containers list` and run `npx wrangler containers instances <id>`. The time of its reads is `groveindex_store_request_duration_seconds` in its [metrics](operations.md#metrics), and a search waits for two in a row or more.
+The area is a wish, not a guarantee, and it places the Durable Object, not the Container. Cloudflare [puts the Durable Object](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) near it, once, when it is first made. It [chooses a place for the Container](https://developers.cloudflare.com/containers/concepts/placement/) at each start, and that can be another region. `status` says where the server runs, and names the bucket's area as `wantedRegion` when the server is not in it. The server also logs that once, and stays where it is.
+
+In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
 
 ### With the button
 
@@ -130,27 +145,39 @@ The button needs no terminal, except to [make a key](#make-a-key).
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The token's two keys                                             |
    | `GROVEINDEX_CONFIG_JSON`                     | `{"keys": [<entry>]}`, with the key's `entry`                    |
 
-4. Deploy. The server answers at the `workers.dev` address the page ends with. After a first deploy, Cloudflare can take about 15 minutes to provide the Container. Until then every request with a key is 503 `unavailable`.
+4. Deploy. The server answers at the `workers.dev` address the page ends with. [Send it a request](#check-it) to start it at once.
 
-The button makes the bucket in the region nearest to you. Look where it is, set `regions` to match in the repository it made, and deploy again.
+The button runs the same `npm run deploy`, so the server is asked for in the area of the bucket, also when Cloudflare made the bucket nearest to you.
 
-### The Container
+### Size and cost
 
-Three settings are about the Container:
+`SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-2` by default, which holds the full image. The slim image also fits `basic`. Change it and deploy again, and the server is replaced.
 
-- `instance_type`: `standard-2` by default, which holds the full image. The slim image also fits `basic`.
-- `SLEEP_AFTER`: how long the Container stays up after its last request, `10m` by default. The next request starts it again and waits for it. An [ingest job](server.md#ingest-jobs) stops while the Container sleeps and continues when it wakes, so poll a job until it ends.
-- `max_instances`: 1. One server writes one index.
+The size sets the largest document the server takes, because reading a large text takes about ten times its size in memory. It also sets the price. A month is for a server that runs all of it:
 
-The size also sets the largest document the server takes, because reading a large text takes about ten times its size in memory:
+| `SERVER_SIZE` | Processors | Memory |  Disk | Largest document in a put | In a job | A month, without processor time |
+| ------------- | ---------: | -----: | ----: | ------------------------: | -------: | ------------------------------: |
+| `basic`       |        1/4 |   1 GB |  4 GB |                     16 MB |    16 MB |                              $7 |
+| `standard-1`  |        1/2 |   4 GB |  8 GB |                     64 MB |    64 MB |                             $28 |
+| `standard-2`  |          1 |   6 GB | 12 GB |                     96 MB |    64 MB |                             $42 |
+| `standard-3`  |          2 |   8 GB | 16 GB |                    128 MB |    64 MB |                             $56 |
+| `standard-4`  |          4 |  12 GB | 20 GB |                    192 MB |    64 MB |                             $83 |
 
-| `instance_type` | Memory | Largest document in a put | In a job |
-| --------------- | -----: | ------------------------: | -------: |
-| `basic`         |   1 GB |                     16 MB |    16 MB |
-| `standard-1`    |   4 GB |                     64 MB |    64 MB |
-| `standard-2`    |   6 GB |                     96 MB |    64 MB |
-| `standard-3`    |   8 GB |                    128 MB |    64 MB |
-| `standard-4`    |  12 GB |                    192 MB |    64 MB |
+Memory and disk are paid for all the time, and a processor only while it works: $0.072 an hour, at most $53 a month for each. These are [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/) for 730 hours. On top come:
+
+- the Workers Paid plan, requests, logs and the bucket.
+- the [Durable Object's own time](https://developers.cloudflare.com/durable-objects/platform/pricing/), as it is always active: about 336,000 GB-s a month. The plan includes 400,000 for all Durable Objects of the account, and each million above costs $12.50.
+- what the Container sends out, also to the bucket: $0.025 a GB in North America and Europe after 1 TB a month, and [more elsewhere](https://developers.cloudflare.com/containers/platform/pricing/#network-egress).
+
+Disk and memory can also be sized apart. Give each part a number of its own in place of a name:
+
+```jsonc
+"SERVER_SIZE": { "vcpu": 1, "memoryMib": 6144, "diskMb": 20000 }
+```
+
+Cloudflare allows [at most](https://developers.cloudflare.com/containers/platform/limits/) 8 processors, 24 GiB of memory and 40 GB of disk, and raises that on request. The image counts toward the disk.
+
+A new size starts a new Container with a new disk. What was on the old disk is gone, as after every restart, and nothing of the index is lost: it is in the bucket.
 
 The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedder, and the full image otherwise.
 
@@ -211,7 +238,7 @@ An image is named by its version and its digest. The version says which release 
 4. **[Verify it](#verify-an-image).**
 5. **Name it and start it.**
    - On a Docker host, set `GROVEINDEX_IMAGE` in `.env` to `ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>` and run `docker compose up --detach --wait`.
-   - On Cloudflare, set the version and digest of both images in the template's `Dockerfile` and run `npx wrangler deploy --secrets-file secrets.env`.
+   - On Cloudflare, set the version and digest of both images in the template's `Dockerfile` and run `npm run deploy -- --secrets-file secrets.env`.
 6. **[Check it](#check-it).**
 
 To go back, name the old version and digest again. If that version refuses the index, restore the backup.

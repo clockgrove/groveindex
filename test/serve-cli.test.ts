@@ -24,7 +24,7 @@ test("serve --store writes to that folder, binds all interfaces with --host and 
   t.after(() => cleanup(folder));
   assert.equal(new URL(url).hostname, "0.0.0.0");
   const post = (body: string) =>
-    fetch(`${url.replace("0.0.0.0", "127.0.0.1")}/v1/indexes/photos/put`, {
+    fetch(`${url.replace("0.0.0.0", "127.0.0.1")}/v1/collections/photos/put`, {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}` },
       body,

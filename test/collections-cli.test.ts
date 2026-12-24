@@ -89,7 +89,7 @@ describe("gidx collections", () => {
       "--json",
     ]);
     assert.equal(unset.code, 1);
-    assert.equal(errorCode(unset), "store_settings_invalid");
+    assert.equal(errorCode(unset), "credential_missing");
   });
 
   test("refuses flags that do not fit together", async () => {
