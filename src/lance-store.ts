@@ -990,9 +990,10 @@ export class LanceStore implements Store {
     // A record that leaves a column out would make the merge one of some columns, which is slower.
     const schema = await t.schema();
     const blank = Object.fromEntries(schema.fields.map((field) => [field.name, null]));
-    const data = this.m.lancedb.makeArrowTable(
+    const data = await arrowTable(
+      this.m.lancedb,
       records.map((record) => ({ ...blank, ...record })),
-      { schema },
+      schema,
     );
     await merge(
       t,
