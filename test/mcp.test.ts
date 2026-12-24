@@ -1,6 +1,7 @@
 import { bearer, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -212,7 +213,9 @@ describe("the MCP server over Streamable HTTP", () => {
     });
   });
   after(async () => {
-    server?.kill("SIGTERM");
+    const ended = once(server, "exit");
+    server.kill("SIGTERM");
+    await ended;
     await cleanup(folder);
   });
 

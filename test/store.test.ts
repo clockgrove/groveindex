@@ -10,7 +10,7 @@ import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { checkFields, type Fields, type FilterTerm, type Row, type Store } from "../src/store.ts";
 import { LanceStore } from "../src/lance-store.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 const emb = new ScriptedEmbedder();
 const audio = new ScriptedAudioEmbedder();
@@ -516,8 +516,9 @@ describe("LanceDB store tables", () => {
 
   it("splits words for the text index the same way whatever LanceDB's defaults are", async (t) => {
     const dir = await tempDir("text-index");
-    t.after(() => cleanup(dir));
+    cleanupLast(t, dir);
     const s = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    t.after(() => s.close());
     await s.upsert(await rowsFor());
     await s.optimize();
     const [table] = (await readdir(dir)).filter((name) => name.startsWith("documents_"));
@@ -548,8 +549,9 @@ describe("LanceDB store tables", () => {
 
   it("finds rows of a kind through an index, and reads a row's search words only to write it again", async (t) => {
     const dir = await tempDir("kinds");
-    t.after(() => cleanup(dir));
+    cleanupLast(t, dir);
     const s = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    t.after(() => s.close());
     const [first, ...rest] = await rowsFor();
     await s.upsert([{ ...first!, searchText: "a harbour at night" }, ...rest]);
     await s.optimize();

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { promisify } from "node:util";
 import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
@@ -8,7 +9,7 @@ import { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import type { Fields } from "../src/store.ts";
-import { cleanup, snapshot, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, snapshot, tempDir } from "./helpers/fixture.ts";
 
 const fields: Fields = { title: "string" };
 const more: Fields = { ...fields, state: "string", tags: "strings", size: "number" };
@@ -16,7 +17,7 @@ const more: Fields = { ...fields, state: "string", tags: "strings", size: "numbe
 /** Opens one index again and again. */
 async function store(t: TestContext) {
   const dir = await tempDir("layout");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const embedder = new ScriptedEmbedder();
   const open = async (declared: Fields, collection?: string) => {
     const index = await openIndex({
@@ -116,7 +117,7 @@ test("collections of one store can declare different fields", async (t) => {
 
 test("an index of another format is refused, and never looks empty", async (t) => {
   const dir = await tempDir("layout-old");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await promisify(execFile)("tar", ["-xzf", "test/fixtures/index/0.5.0.tgz", "-C", dir]);
   const before = await snapshot(dir);
   const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields });
@@ -132,7 +133,7 @@ test("an index of another format is refused, and never looks empty", async (t) =
 
 test("a folder index that keeps a document in several tables is refused, and says why", async (t) => {
   const dir = await tempDir("layout-tables");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await promisify(execFile)("tar", ["-xzf", "test/fixtures/index/format-2.tgz", "-C", dir]);
   const before = await snapshot(dir);
   const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields });
@@ -146,7 +147,7 @@ test("a folder index that keeps a document in several tables is refused, and say
       act,
       {
         code: "index_format_unsupported",
-        message: "The index is of format 2, and this version of GroveIndex reads format 4.",
+        message: "The index is of format 2, and this version of GroveIndex reads format 5.",
       },
       act.toString(),
     );
@@ -157,6 +158,40 @@ test("the tables' names change only with the format version", () => {
   // These names are how every release finds an index. If this fails, an index written by an earlier
   // release would look empty: raise FOLDER_FORMAT_VERSION so that it is refused instead, then
   // update both.
-  assert.equal(FOLDER_FORMAT_VERSION, 4);
+  assert.equal(FOLDER_FORMAT_VERSION, 5);
   assert.equal(documentsTableName([new ScriptedEmbedder()]), "documents_scripted_1_0e822c894310");
+});
+
+test("embedders whose names begin alike have tables of their own, with short names", () => {
+  const id = "bedrock/amazon.nova-2-multimodal-embeddings-v1:0";
+  const names = [
+    { id, revision: "d3072" },
+    { id, revision: "d1024" },
+    { id: `${id}-eu`, revision: "d3072" },
+  ].map((embedder) => documentsTableName([embedder]));
+  assert.equal(new Set(names).size, 3);
+  for (const name of names) assert.match(name, /^documents_bedrock_amazon_nova_2_mu_[0-9a-f]{12}$/);
+});
+
+test("the longest folder path that Windows allows works, and a longer one is refused", async (t) => {
+  const root = await tempDir("layout-long");
+  cleanupLast(t, root);
+  const embedder = Object.assign(new ScriptedEmbedder(), {
+    id: "bedrock/amazon.nova-2-multimodal-embeddings-v1:0",
+  });
+  const open = (length: number) =>
+    LocalIndex.open({
+      dir: join(root, "a".repeat(length - root.length - 1)),
+      embedder,
+      fields,
+      platform: { platform: "win32", arch: "x64" },
+    });
+  const index = await open(134);
+  await index.put({ id: "one", markdown: "The kiln was relit.", fields: { title: "One" } });
+  assert.deepEqual(await ids(index, undefined), ["one"]);
+  await index.close();
+  await assert.rejects(open(135), {
+    code: "store_settings_invalid",
+    details: { length: 135, limit: 134 },
+  });
 });

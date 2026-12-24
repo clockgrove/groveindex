@@ -317,6 +317,7 @@ describe("the write lock", () => {
     const repo = await fixtureRepo();
     const store = await tempDir("store");
     const holder = holdStep(store);
+    const ended = once(holder, "exit");
     try {
       await once(holder.stdout!, "data");
       const { index } = await openIndex(store, repo);
@@ -328,9 +329,10 @@ describe("the write lock", () => {
         [],
         "no table is created",
       );
-      index.close();
+      await index.close();
     } finally {
       holder.kill("SIGKILL");
+      await ended;
       await cleanup(repo, store);
     }
   });
@@ -425,7 +427,8 @@ describe("the write lock", () => {
 });
 
 describe("rebuild and platform", () => {
-  it("rebuilds a deleted store folder with identical results", async () => {
+  const skip = process.platform === "win32" && "Windows removes no folder with an open file";
+  it("rebuilds a deleted store folder with identical results", { skip }, async () => {
     const repo = await fixtureRepo();
     const store = await tempDir("store");
     const { index } = await openIndex(store, repo);

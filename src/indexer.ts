@@ -385,7 +385,8 @@ function wantedBy(space: Embedder, spaces: Embedder[], pieces: Piece[]): Map<str
       if (p.read && known.content === undefined) (known.reads ??= []).push(p.read);
       continue;
     }
-    const seconds = secondsOf(p.anchor) ?? p.seconds;
+    // What was measured of the bytes stands before what their anchor says.
+    const seconds = p.seconds ?? secondsOf(p.anchor);
     out.set(key, {
       sha256,
       view,

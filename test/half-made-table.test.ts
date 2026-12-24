@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
 const found = async (index: LocalIndex) =>
@@ -12,7 +12,7 @@ const found = async (index: LocalIndex) =>
 
 test("a folder's table without its first version is none, and with rows it is damaged", async (t) => {
   const dir = await tempDir("half-made");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const open = async () => {
     const options = { dir, collection: "notes", fields: {}, embedder: new ScriptedEmbedder() };
     const index = await LocalIndex.open(options);

@@ -54,7 +54,15 @@ import {
   sourceDocument,
   viewInput,
 } from "./portable.ts";
-import { COLLECTIONS_PATH, FIND_PATH, jobPath, type Operation, operationPath } from "./routes.ts";
+import {
+  COLLECTIONS_PATH,
+  FIND_PATH,
+  jobPath,
+  type Operation,
+  operationPath,
+  partPath,
+} from "./routes.ts";
+import { failureOf, isDocumentFailure, sendInParts, withBase64 } from "./client-parts.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 
 export type { CollectionInfo } from "./collections.ts";
@@ -306,7 +314,7 @@ export class GroveIndexClient implements Index {
   }
 
   private async request<T>(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PUT",
     path: string,
     body?: unknown,
     signal?: AbortSignal,
@@ -324,8 +332,10 @@ export class GroveIndexClient implements Index {
           authorization: `Bearer ${this.key}`,
           [VERSION_HEADER]: packageVersion,
           ...(method === "POST" && { "content-type": "application/json" }),
+          ...(method === "PUT" && { "content-type": "application/octet-stream" }),
         },
         ...(method === "POST" && { body: JSON.stringify(body) }),
+        ...(method === "PUT" && { body: body as never }),
       });
       text = await response.text();
     } catch (cause) {
@@ -521,6 +531,7 @@ export class GroveIndexClient implements Index {
     };
   }
 
+  /** @internal */
   findTogether(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined {
     const collections: string[] = [];
     for (const index of indexes) {
@@ -551,12 +562,65 @@ export class GroveIndexClient implements Index {
     return this.read("outliers", request);
   }
 
+  /** @internal `sync` takes a view's `read`: its bytes go to the server in parts, a part at a time. */
+  readonly readsViews = true;
+
   async sync(request: SyncRequest): Promise<SyncResult> {
-    const withContent = request.documents.filter((d) => d.content !== undefined);
-    if (withContent.length === 0 && this.spaces.length === 0) {
+    if (!request.documents.some((d) => d.content !== undefined) && this.spaces.length === 0)
       return this.call("sync", request);
+    const partLimit = this.spaces.length > 0 ? undefined : (await this.describeServer()).partLimit;
+    if (partLimit === undefined) {
+      // A caller that embeds sends vectors, and a server that takes no parts takes base64.
+      const { documents, unread } = await withBase64(request.documents);
+      const withContent = documents.filter((d) => d.content !== undefined);
+      const result = await this.call<SyncResult>(
+        "sync",
+        await this.prepared({ ...request, documents }, withContent),
+      );
+      return unread.length ? { ...result, unread: [...(result.unread ?? []), ...unread] } : result;
     }
-    return this.call("sync", await this.prepared(request, withContent));
+    const held = await this.held(request.documents);
+    const sent = await sendInParts(request.documents, {
+      limit: partLimit,
+      held: (kind, sha256) => held[kind].has(sha256),
+      has: (part) =>
+        this.retried(true, undefined, () =>
+          this.request("GET", partPath(this.collection, part)).then(
+            () => true,
+            (error) => {
+              if (error instanceof GroveIndexError && error.code === "not_found") return false;
+              throw error;
+            },
+          ),
+        ),
+      put: (part, bytes) =>
+        this.retried(true, undefined, () =>
+          this.request("PUT", partPath(this.collection, part), bytes),
+        ),
+    });
+    let documents = sent.documents;
+    const errors = [...sent.errors];
+    for (;;) {
+      try {
+        const result = await this.call<SyncResult>("sync", { ...request, documents });
+        return {
+          ...result,
+          ...(sent.unread.length && { unread: [...(result.unread ?? []), ...sent.unread] }),
+          ...(errors.length && { errors: [...(result.errors ?? []), ...errors] }),
+        };
+      } catch (error) {
+        // A refusal of one document leaves the others to go on: it is listed without its content.
+        const id = error instanceof GroveIndexError ? error.details.id : undefined;
+        const refused = documents.find((d) => d.id === id && d.content !== undefined);
+        if (!refused || !isDocumentFailure(error)) throw error;
+        errors.push(failureOf(refused.id, error));
+        documents = documents.map((d) => {
+          if (d !== refused) return d;
+          const { content: _content, ...listed } = d;
+          return listed;
+        });
+      }
+    }
   }
 
   private async held(
@@ -567,7 +631,9 @@ export class GroveIndexClient implements Index {
       const hashes = [
         ...new Set(
           documents.flatMap((d) =>
-            (d.content?.views ?? []).filter((v) => v[kind] !== undefined).map((v) => v.sha256),
+            (d.content?.views ?? [])
+              .filter((v) => v[kind] !== undefined || (v.read && modalityOf(v.kind) === kind))
+              .map((v) => v.sha256),
           ),
         ),
       ];

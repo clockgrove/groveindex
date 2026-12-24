@@ -21,7 +21,7 @@ import { until } from "./helpers/until.ts";
 const dirs: string[] = [];
 const locals: LocalIndex[] = [];
 after(async () => {
-  for (const l of locals) l.close();
+  for (const l of locals) await l.close();
   await cleanup(...dirs);
 });
 
