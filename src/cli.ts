@@ -449,6 +449,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   stopping.abort();
   // Takes no new request, finishes those in progress up to the stop timeout, then exits.
   await server.close();
+  stoppedServing = true;
 }
 
 /** One hit from a file or stdin: as `gidx find-public --json` prints it, or as find_public returns it (text under `shared`). */
@@ -1745,7 +1746,10 @@ export async function main(
   }
 }
 
+let stoppedServing = false;
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
   process.exitCode = await main(process.argv.slice(2));
+  // A model that was at work when the server stopped does not hold the process.
+  if (stoppedServing) setTimeout(() => process.exit(), 500).unref();
 }
