@@ -231,6 +231,7 @@ export const ANSWERS = {
       .object({
         writer: z.boolean().describe("Whether this server writes the copy."),
         lacking: count.describe("The saves made here that the copy does not have yet."),
+        publishing: z.boolean().describe("Whether the server is sending to the bucket now."),
         error: problem.optional().describe("Why publishing fails right now."),
       })
       .optional()
