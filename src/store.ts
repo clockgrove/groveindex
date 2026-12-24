@@ -238,12 +238,9 @@ export function numbered<T>(store: Store, work: () => Promise<T>): Promise<T> {
 }
 
 export interface EraseOptions {
-  /** Asked between two tables of a bucket's pruning. When true, the rest waits for the next call. */
-  pause?: () => boolean;
   removed?: boolean;
   now?: boolean;
   built?: boolean;
-  sweep?: (cutoff: number, removedAt: number) => Promise<boolean>;
 }
 
 export interface Store {

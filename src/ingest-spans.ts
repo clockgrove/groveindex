@@ -1,6 +1,5 @@
 import { WINDOW_S } from "./media.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { IngestInput } from "./ingest-ledger.ts";
 import { type LoadedDocument, type LoadedView, sha256Hex } from "./source.ts";
 
 const WIDTH = 6 * WINDOW_S;
@@ -9,7 +8,7 @@ const PAGES = 10;
 // Limit amplification even if a converter reports many overlapping, long-lived frames.
 const MAX_EXTRA_VIEWS = 65_536;
 
-type Versions = Pick<IngestInput, "format" | "embedder">;
+type Versions = { format: string; embedder: string };
 type Span =
   | { kind: "time"; startS: number; endS: number }
   | { kind: "pages"; first: number; last: number }

@@ -162,6 +162,33 @@ test("programs take turns on a folder, and the next one finishes what a killed o
   assert.deepEqual(await ids(index), ["after", "k0", "k1", "k2", "mine"]);
 });
 
+test("upkeep that fails blocks no later write", { timeout }, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  await index.put(note("first"));
+  const upkeep = store as unknown as {
+    lostUpkeep: boolean;
+    eraseDue(): Promise<boolean>;
+    erase(): Promise<void>;
+  };
+  let failed = 0;
+  upkeep.eraseDue = async () => true;
+  upkeep.erase = async () => {
+    failed++;
+    throw new Error("the upkeep failed");
+  };
+  // Beside the saves, and alone under the step lock: a failure leaves neither lock held.
+  for (const alone of [false, true]) {
+    upkeep.lostUpkeep = alone;
+    store.upkeepSoon();
+    await store.idle();
+    assert.equal(failed, alone ? 2 : 1);
+    for (const name of ["step", "upkeep"] as const) tryLock(dir, name)!.release();
+    await index.put(note(`after-${alone}`));
+  }
+  assert.equal((await index.list()).documents.length, 3);
+});
+
 test("saves go on beside the upkeep, in one program and across two", { timeout }, async (t) => {
   const dir = await folder(t);
   const { index, store, ledger } = await program(t, dir);

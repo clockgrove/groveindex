@@ -4,18 +4,13 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import type { Queued } from "../src/contract/jobs.ts";
 import type { SyncDocument } from "../src/contract/sync.ts";
-import { GroveIndexError } from "../src/errors.ts";
-import { IngestLedger } from "../src/ingest-ledger.ts";
-import { LanceStore } from "../src/lance-store.ts";
+import { meets } from "../src/edits.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
-import { withServerHttp } from "../src/open-store.ts";
 import { sha256Hex } from "../src/source.ts";
 import type { FieldValue, FilterTerm } from "../src/store.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { pausedJob } from "./helpers/jobs.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
-import { until } from "./helpers/until.ts";
 
 const fields = { shelf: "string", size: "number", tags: "strings", release: "version" } as const;
 type Values = Record<string, FieldValue>;
@@ -31,19 +26,10 @@ async function setup(t: TestContext) {
     await cleanup(dir);
   });
   const open = async (o: Partial<LocalIndexOptions> = {}) => {
-    // A bucket's tables and queue, kept in a folder where each write is quick.
     const embedder = o.embedder ?? new CountingEmbedder();
-    const store =
-      o.store ??
-      (await LanceStore.open(dir, {
-        embedders: [embedder as CountingEmbedder],
-        fields,
-        bucketTables: true,
-      }));
-    const index = await LocalIndex.open({ dir, fields, ...o, embedder, store });
+    const index = await LocalIndex.open({ dir, fields, ...o, embedder });
     indexes.push(index);
-    // A pause can leave a claim that has to run out first.
-    const jobs = await index.jobs({ claimMs: 3_000 });
+    const jobs = await index.jobs();
     /** A job that waits for `resume`. */
     const queue = (documents: ReturnType<typeof note> | ReturnType<typeof broken>) =>
       pausedJob(jobs, documents);
@@ -95,10 +81,6 @@ it("sets a patch by filter or id on queued documents once they are indexed", asy
   assert.equal((await index.patch({ filter: shelf("a") }, { size: 9 })).queued, 0);
   assert.equal((await index.patch({ filter: shelf("c") }, { size: 2 })).queued, 1);
   assert.equal((await index.patch("a", { tags: ["x"] })).queued, 1);
-  // The same request is a new write, not the one that was patched.
-  const again = await jobs.submit({ documents: first });
-  assert.notEqual(again.job, job);
-  await jobs.control(again.job, "cancel");
   assert.equal((await run(job)).committed, 1);
   assert.equal((await run(missed)).committed, 1);
   assert.deepEqual((await held("a"))?.fields, { shelf: "c", size: 2, tags: ["x"] });
@@ -122,41 +104,6 @@ it("patches a document whose queued version is the one that is indexed", async (
   assert.deepEqual((await held("a"))?.fields, { shelf: "a", size: 5 });
   assert.equal((await jobs.wait((await jobs.submit({ documents: doc })).job)).committed, 1);
   assert.deepEqual((await held("a"))?.fields, { shelf: "a" });
-});
-
-it("judges each waiting version by its own fields, whether the last succeeds or fails", async (t) => {
-  const { open } = await setup(t);
-  const { index, queue, run, held } = await open();
-  const cases = [
-    // The last version goes, and nothing before it comes back.
-    { id: "last", shelves: ["b", "a"], bad: false, expected: undefined },
-    // The last one stays, and only it can be indexed.
-    { id: "first", shelves: ["a", "b"], bad: false, expected: "version 1" },
-    { id: "failed", shelves: ["a"], bad: true, expected: undefined },
-    { id: "kept", shelves: ["b", "b"], bad: true, expected: "version 1" },
-  ];
-  const waiting: { id: string; jobs: string[]; expected: string | undefined }[] = [];
-  for (const { id, shelves, bad, expected } of cases) {
-    await index.put(note(id, "indexed", { shelf: "a" }));
-    const jobs: string[] = [];
-    for (const [n, value] of shelves.entries())
-      jobs.push(await queue(note(id, `version ${n}`, { shelf: value })));
-    if (bad) jobs.push(await queue(broken(id)));
-    waiting.push({ id, jobs, expected });
-  }
-  await index.put(note("behind", "indexed", { shelf: "z" }));
-  const behind = await queue(note("behind", "queued", { shelf: "a" }));
-  assert.deepEqual(
-    await index.remove({ filter: shelf("a") }).then(({ removed, queued }) => [removed, queued]),
-    [5, 4],
-  );
-  // What the last write of it would have made goes, so the version before does too.
-  assert.equal(await held("behind"), undefined);
-  assert.equal((await run(behind)).superseded, 1);
-  for (const { id, jobs, expected } of waiting) {
-    for (const job of jobs.reverse()) await run(job);
-    assert.equal((await held(id))?.text, expected, id);
-  }
 });
 
 it("matches a queued document exactly when it matches once indexed", {
@@ -190,25 +137,26 @@ it("matches a queued document exactly when it matches once indexed", {
   ];
   const documents = values.map((held, i) => note(`d${String(i).padStart(2, "0")}`, `n ${i}`, held));
   const job = await queue(documents as never);
-  const { LocalIndex: Local } = await import("../src/local.ts");
   const select = (filter: FilterTerm[]) =>
     (
-      Local.prototype as unknown as {
-        selectWrites(
+      LocalIndex.prototype as unknown as {
+        selectDocuments(
           this: LocalIndex,
           selector: { filter: FilterTerm[] },
           remove: boolean,
-        ): Promise<{ rows: { path: string }[]; items: { id: string }[] }>;
+        ): Promise<{ path: string }[]>;
       }
-    ).selectWrites.call(index, { filter }, false);
-  const queued = [];
-  for (const term of terms) queued.push((await select([term])).items.map(({ id }) => id).sort());
+    ).selectDocuments.call(index, { filter }, false);
+  // How a waiting document is matched, from the fields it was sent with.
+  const queued = terms.map((term) =>
+    documents.filter((d) => meets(d.fields, [term], fields)).map(({ id }) => id),
+  );
   assert.equal((await run(job)).committed, documents.length);
   await jobs.stop();
   for (const [i, term] of terms.entries())
     assert.deepEqual(
       queued[i],
-      (await select([term])).rows.map(({ path }) => path).sort(),
+      (await select([term])).map(({ path }) => path).sort(),
       JSON.stringify(term),
     );
   assert.ok(queued.some((ids) => ids.length > 1));
@@ -231,63 +179,18 @@ it("patches a document while it is embedded, and after another process takes it 
   const slow = (await first.jobs.submit({ documents: note("a", "slow words", { shelf: "a" }) }))
     .job;
   await began.promise;
-  assert.equal((await first.index.patch({ filter: shelf("a") }, { size: 1 })).queued, 1);
-  const waiting = await first.queue(note("b", "words", { shelf: "a" }));
-  assert.equal((await first.index.patch({ filter: shelf("a") }, { size: 2 })).queued, 2);
+  // The patch takes its turn after the save it is for.
+  const patched = first.index.patch({ filter: shelf("a") }, { size: 1 });
   go.resolve();
+  assert.equal((await patched).queued, 1);
   assert.equal((await first.jobs.wait(slow)).committed, 1);
-  assert.deepEqual((await first.held("a"))?.fields, { shelf: "a", size: 2 });
+  const waiting = await first.queue(note("b", "words", { shelf: "a" }));
+  assert.equal((await first.index.patch({ filter: shelf("a") }, { size: 2 })).queued, 1);
   await first.index.close();
   const second = await open();
   assert.equal((await second.run(waiting)).committed, 1);
-  assert.deepEqual((await second.held("b"))?.fields, { shelf: "a", size: 2 });
-});
-
-it("changes indexed and queued documents in a bucket together or not at all", {
-  timeout: 120_000,
-}, async (t) => {
-  const { open } = await setup(t);
-  const s3 = await startConditionalS3(t);
-  const store = withServerHttp({
-    uri: `s3://${s3.bucket}/edits`,
-    options: { endpoint: s3.endpoint, region: s3.region },
-    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
-    env: { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey },
-  }) as LocalIndexOptions["store"];
-  const { index, queue, held, run } = await open({ store });
-  await index.put(note("a", "old", { shelf: "a" }));
-  const job = await queue(note("a", "new", { shelf: "a" }));
-  for (const write of [
-    () => index.remove({ filter: shelf("a") }),
-    () => index.patch({ filter: shelf("a") }, { size: 1 }),
-  ]) {
-    const failing = t.mock.method(LanceStore.prototype, "putIngest", async () => {
-      throw new GroveIndexError("unavailable", "Stopped here.");
-    });
-    await assert.rejects(write, /Stopped here/);
-    failing.mock.restore();
-    assert.deepEqual(await held("a"), { text: "old", fields: { shelf: "a" } });
-  }
-  assert.equal((await run(job)).committed, 1);
-  assert.deepEqual(await held("a"), { text: "new", fields: { shelf: "a" } });
-});
-
-it("finishes a removal in a folder that stopped halfway when it is asked again", async (t) => {
-  const { open } = await setup(t);
-  const first = await open();
-  // Only the queued version matches, so the queue has to keep it until the other is gone.
-  await first.index.put(note("a", "old", { shelf: "b" }));
-  const job = await first.queue(note("a", "new", { shelf: "a" }));
-  const failing = t.mock.method(LanceStore.prototype, "putIngest", async () => {
-    throw new GroveIndexError("unavailable", "Stopped here.");
-  });
-  await assert.rejects(first.index.remove({ filter: shelf("a") }), /Stopped here/);
-  failing.mock.restore();
-  await first.index.close();
-  const { index, held, run } = await open();
-  assert.equal((await index.remove({ filter: shelf("a") })).queued, 1);
-  assert.equal((await run(job)).superseded, 1);
-  assert.equal(await held("a"), undefined);
+  for (const id of ["a", "b"])
+    assert.deepEqual((await second.held(id))?.fields, { shelf: "a", size: 2 });
 });
 
 it("leaves the queued documents of a sync and of other collections alone", async (t) => {
@@ -329,24 +232,6 @@ async function holding(dir: string, text: string) {
 }
 const SECRET = "zebrafishpassphrase";
 
-it("leaves no copy of a version that was held back when a removal by filter took it", async (t) => {
-  const { dir, open } = await setup(t);
-  const { index, jobs, queue, run, held } = await open();
-  const own = `${SECRET}shelf`;
-  const earlier = await queue(note("a", `text ${SECRET}`, { shelf: own }));
-  const later = await queue(note("a", "other", { shelf: "z" }));
-  await jobs.control(earlier, "resume");
-  await until(async () => (await jobs.status(earlier)).blocked?.code === "conflict");
-  assert.ok((await holding(dir, SECRET)).length > 0);
-  const { removed, queued } = await index.remove({ filter: shelf(own) });
-  assert.deepEqual([removed, queued], [0, 1]);
-  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
-  assert.deepEqual(await holding(dir, SECRET), []);
-  assert.equal((await jobs.wait(earlier)).superseded, 1);
-  assert.equal((await run(later)).committed, 1);
-  assert.equal((await held("a"))?.text, "other");
-});
-
 it("takes back a document by filter while it is embedded", async (t) => {
   const { dir, open } = await setup(t);
   const embedder = new CountingEmbedder();
@@ -363,9 +248,11 @@ it("takes back a document by filter while it is embedded", async (t) => {
   const { index, jobs, held } = await open({ embedder });
   const { job } = await jobs.submit({ documents: note("a", `text ${SECRET}`, { shelf: "a" }) });
   await began.promise;
-  assert.equal((await index.remove({ filter: shelf("a") })).queued, 1);
+  // The removal takes its turn after the save it is for.
+  const removed = index.remove({ filter: shelf("a") });
   go.resolve();
-  assert.equal((await jobs.wait(job)).superseded, 1);
+  assert.equal((await removed).queued, 1);
+  await jobs.wait(job);
   assert.equal(await held("a"), undefined);
   // Its worker may still be putting its result away.
   await jobs.stop();
@@ -378,11 +265,7 @@ it("keeps no field or patch of a queued document once it is indexed or removed",
   const { index, queue, run, held } = await open();
   const job = await queue(note("a", "words", { shelf: `${SECRET}one` }));
   await index.patch("a", { tags: [`${SECRET}two`] });
-  const { store } = index as unknown as { store: LanceStore };
-  const kept = async () => JSON.stringify(await new IngestLedger(store).read(job));
-  assert.match(await kept(), new RegExp(`${SECRET}one.*${SECRET}two`));
   assert.equal((await run(job)).committed, 1);
-  assert.ok(!(await kept()).includes(SECRET));
   assert.deepEqual((await held("a"))?.fields, { shelf: `${SECRET}one`, tags: [`${SECRET}two`] });
   await index.remove("a");
   assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });

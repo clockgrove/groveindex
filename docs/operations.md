@@ -36,7 +36,7 @@ One of them is read at a time for each 4 GiB the server may use, and at least on
 
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 
-A server loads the text and vector indexes into the index cache when it starts, and for a bucket again each time a write changes them. A search then does not wait for them. An index that does not fit is not loaded, and searches read it from the store. Compare `groveindex_index_bytes` with `groveindex_cache_limit_bytes{cache="index"}`. A text index takes several times its files' size in memory, so leave room.
+A server loads the text and vector indexes into the index cache when it starts. A search then does not wait for them. An index that does not fit is not loaded, and searches read it from the store. Compare `groveindex_index_bytes` with `groveindex_cache_limit_bytes{cache="index"}`. A text index takes several times its files' size in memory, so leave room.
 
 A body counts against the budget as its bytes arrive, until its response is ready. A request whose body stops arriving for 30 seconds is refused. A request past the budget gets 429 `quota_exceeded` with `details.retryAfterMs` (1000), `details.budget` and a `Retry-After` header in seconds. Every error with `details.retryAfterMs` carries that header, the [concurrent read cap](server.md#query-caps) included. A body larger than the whole budget is 413 `payload_too_large`: the limit of one request is the lower of `bodyLimit` and the budget.
 
@@ -151,11 +151,10 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `outcome`           | both    | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                                                                                 |
 | `failure`           | both    | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
 | `usage`             | both    | The units used, below.                                                                                                                                                                   |
-| `storeRequests`     | step    | Object-store requests by kind. Empty for a store in a folder.                                                                                                                            |
 
 Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search each of its stages. Stages can overlap.
 
-A field with no value is left out. `storeRequestsShared: true` marks a step that overlapped other work. The table library counts requests for the whole process, so the counts of such a step include the other work's.
+A field with no value is left out.
 
 `usage` leaves out units that are zero:
 
@@ -190,18 +189,12 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_embed_duration_seconds`           | histogram | `input`                | Time of each embedder call, retries included.                                                                                                                                                                          |
 | `groveindex_embed_retries_total`              | counter   |                        | Requests sent again after Cloudflare's embedding service refused or failed one.                                                                                                                                        |
 | `groveindex_find_stage_duration_seconds`      | histogram | `stage`                | Time of one stage of a find: `embed` the query, find by `words`, find by `vectors`, read the `rows` of the results, `rerank` them, and check `freshness`. Stages can overlap, and time waiting for a processor counts. |
-| `groveindex_store_request_duration_seconds`   | histogram | `client`, `operation`  | Object-store round trip. `client` is `tables` for the tables, or `control` for the lease, the commit record and the ingest queue.                                                                                      |
-| `groveindex_find_store_requests`              | histogram | `kind`                 | Object-store requests of one find. Only finds that ran with nothing else in the process are measured.                                                                                                                  |
 | `groveindex_write_queue_depth`                | gauge     |                        | Writes waiting for the writer.                                                                                                                                                                                         |
-| `groveindex_lease_epoch`                      | gauge     |                        | The writer lease's epoch, which rises each time a server takes it. Bucket stores that have been written only, as are the next two.                                                                                     |
-| `groveindex_lease_held`                       | gauge     |                        | 1 when this server holds the lease.                                                                                                                                                                                    |
-| `groveindex_lease_holder_info`                | info      | `holder`               | The random id of the lease's holder, while it is held.                                                                                                                                                                 |
-| `groveindex_ingest_items`                     | gauge     | `state`                | Documents in the ingest ledger: `queued`, `converting`, `embedded`, `committed`, `failed`, `superseded` or `cancelled`. In a folder every save goes through the ledger, so a direct `put` counts too.                  |
+| `groveindex_ingest_items`                     | gauge     | `state`                | Documents in the ingest ledger: `queued`, `converting`, `embedded`, `committed`, `failed`, `superseded` or `cancelled`. Every save goes through the ledger, so a direct `put` counts too.                              |
 | `groveindex_ingest_oldest_item_age_seconds`   | gauge     |                        | Age of the oldest document not yet settled.                                                                                                                                                                            |
 | `groveindex_ingest_staging_bytes`             | gauge     |                        | Size of the processed documents waiting to be committed.                                                                                                                                                               |
 | `groveindex_ingest_commit_lag_seconds`        | histogram |                        | Time each document waited between being processed and committed.                                                                                                                                                       |
 | `groveindex_ingest_steps_total`               | counter   | `outcome`              | Job steps run.                                                                                                                                                                                                         |
-| `groveindex_ingest_redelivered_claims_total`  | counter   |                        | Claims taken over from a worker that stopped.                                                                                                                                                                          |
 | `groveindex_ingest_backpressure_pauses_total` | counter   |                        | Times a job paused because the store could not be written or an embedder limited its rate.                                                                                                                             |
 | `process_cpu_seconds_total`                   | counter   |                        | Processor time the server's process has used, in seconds.                                                                                                                                                              |
 | `process_resident_memory_bytes`               | gauge     |                        | Memory the server's process holds. Processes it starts to convert files are not counted.                                                                                                                               |
@@ -209,14 +202,13 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_index_bytes`                      | gauge     | `index`                | Files of the `text` indexes and the `vectors` indexes of every collection, when the server last loaded them.                                                                                                           |
 | `groveindex_cache_limit_bytes`                | gauge     | `cache`                | What the `index` cache and the `metadata` cache may hold.                                                                                                                                                              |
 | `groveindex_cache_bytes`                      | gauge     |                        | What both caches hold now.                                                                                                                                                                                             |
-| `groveindex_store_up`                         | gauge     |                        | 0 when the store did not answer this scrape. The lease and ledger metrics are then missing.                                                                                                                            |
+| `groveindex_store_up`                         | gauge     |                        | 0 when the store did not answer this scrape. The ledger metrics are then missing.                                                                                                                                      |
 
 The ledger metrics cover every collection in the store and are read from it on each scrape.
 
 What to watch:
 
-- `groveindex_store_up` at 0: the store is unreachable or its credentials no longer work.
+- `groveindex_store_up` at 0: the store is unreachable.
 - `groveindex_ingest_oldest_item_age_seconds` rising while `groveindex_ingest_steps_total` stands still: jobs are stuck, or paused by a caller.
-- `groveindex_ingest_redelivered_claims_total` rising: workers stop partway, often for lack of memory.
 - `groveindex_index_bytes` near `groveindex_cache_limit_bytes{cache="index"}`: searches start to read indexes from the store. Raise `--cache-limit` or take a larger container.
 - `groveindex_write_queue_depth` staying above zero: writes arrive faster than the store commits them.

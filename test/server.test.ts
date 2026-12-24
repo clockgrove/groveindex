@@ -64,11 +64,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     await cleanup(...dirs);
   });
 
-  async function local(
-    collection: string,
-    embedder = new CountingEmbedder(),
-    lockTimeoutMs?: number,
-  ) {
+  async function local(collection: string, embedder = new CountingEmbedder()) {
     const dir = await tempDir("server-store");
     dirs.push(dir);
     const index = await LocalIndex.open({
@@ -76,7 +72,6 @@ describe("a GroveIndex server over loopback HTTP", () => {
       collection,
       embedder,
       fields: FIELDS,
-      ...(lockTimeoutMs !== undefined && { lockTimeoutMs }),
     });
     locals.push(index);
     return index;
@@ -475,7 +470,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
   });
 
   it("lets two callers sync at once: both succeed and no document is lost", async () => {
-    const inner = await local("project", new CountingEmbedder(), 0);
+    const inner = await local("project");
     const { url } = await serve(inner);
     const open = () => openClient({ url, keyVariable: KEY_VARIABLE, collection: "project" });
     const [a, b] = await Promise.all([open(), open()]);
@@ -496,7 +491,6 @@ describe("a GroveIndex server over loopback HTTP", () => {
         collection,
         embedder: new CountingEmbedder(),
         fields: FIELDS,
-        lockTimeoutMs: 0,
       });
       locals.push(index);
       return index;

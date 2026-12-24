@@ -14,11 +14,10 @@ First [configure keys](access.md). From the command line, over a folder:
 gidx serve --config server.json --folder ~/photos --port 7700
 ```
 
-To serve the store root directly, use `--store ~/photos/.gidx` or a `file://` URL. For S3 or R2, set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary credentials, `AWS_SESSION_TOKEN`. To name other variables use [`--store-credential`](cli.md#gidx-serve). The [blob source](#read-media-by-hash) is configured separately.
+To serve the store root directly, use `--store ~/photos/.gidx` or a `file://` URL. To keep a copy of the index in S3 or R2, add [`--copy`](operations.md#a-copy-in-a-bucket). The [blob source](#read-media-by-hash) is configured separately.
 
 ```sh
-gidx serve --config server.json --store s3://bucket/indexes/photos \
-  --store-endpoint https://s3.example.com --store-region auto \
+gidx serve --config server.json --store /data/indexes/photos \
   --collection photos --host --body-limit 8388608
 ```
 
@@ -191,15 +190,13 @@ An unknown collection, operation or route is 404 with `not_found`. A body that i
 
 Writes (`sync`, `put`, `patch`, `remove` and the commits of a job) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
 
-Servers sharing an S3 root coordinate through a [lease](recipes.md#one-writer-per-tenant) that expires 60 seconds after acquisition or renewal. A competing write returns HTTP 409 with the retryable code `store_locked`. Wait `error.details.retryAfterMs` milliseconds before trying again. A renewal can extend the wait.
-
-On SIGTERM, `gidx serve` stops accepting writes, rejects queued work and lets the active write settle. It releases the lease on its store before exiting. If the process dies first, another writer can take over after expiry.
+On SIGTERM, `gidx serve` stops accepting writes, rejects queued work and lets the active write settle.
 
 The first write creates the [format record](concepts.md#index-format) in the store root. The `status` response includes it as `format`, with `formatVersion` and the most recent writer's `groveIndexVersion` and `lanceVersion`. If an existing index lacks a valid record or its format is unsupported, reads and writes return HTTP 409 `index_format_unsupported`. The server leaves the index unchanged.
 
 ## Ingest jobs
 
-A server whose store is a folder or a bucket indexes in durable jobs. The request returns as soon as every document is recorded, and after a crash, a restart or a [power cut](concepts.md#what-saved-means) the job continues once the server is [ready](#warm-up-and-health). These requests make a job:
+A server whose store is a folder indexes in durable jobs. The request returns as soon as every document is recorded, and after a crash, a restart or a [power cut](concepts.md#what-saved-means) the job continues once the server is [ready](#warm-up-and-health). These requests make a job:
 
 - `sync`, whenever it carries content to index or documents to remove.
 - `put` with 64 documents or more, with a document given by `url`, with `job: true`, or with a `runId`.
@@ -226,7 +223,7 @@ Each action answers with the new status. A key limited to some collections uses 
 
 A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plus `needed` while content is still wanted); a written answer is 200. Sending the same `runId` and documents again returns the same job while its result stands; a new `runId` runs again, and fetches URLs again. `runId` is not an idempotency key. `requestId` is only the id in the request log and the `X-Request-Id` header. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
 
-The store holds the queue and the record, in a folder's [ledger](concepts.md#the-ingest-ledger) or a bucket's `ingest` table; no other database or queue service is involved. A job's status can be read for at least 30 days after it was sent. If a process dies while it works on a document of a folder, the next one goes on at once. With a bucket it waits up to 60 seconds for the claim to expire. Set `startServer`'s `jobClaimMs` to change that; it has no meaning for a folder.
+The store holds the queue and the record, in the folder's [ledger](concepts.md#the-ingest-ledger); no other database or queue service is involved. A job's status can be read for at least 30 days after it was sent. If a process dies while it works on a document, the next one goes on at once.
 
 ## Errors
 

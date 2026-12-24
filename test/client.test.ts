@@ -295,10 +295,12 @@ it("tries reads again, and a write only when the writer refused it", async () =>
   await reads.client.warm();
   assert.equal(reads.calls.length, 4);
 
-  const locked = stub([refusal(409, "store_locked", { retryAfterMs: 300 })]);
+  const locked = stub([refusal(409, "store_locked")]);
   await locked.client.remove("a");
   assert.equal(locked.calls.length, 2);
-  assert.ok(locked.calls[1]!.at - locked.calls[0]!.at >= 295);
+  const busy = stub([refusal(429, "quota_exceeded", { retryAfterMs: 300 })]);
+  await busy.client.warm();
+  assert.ok(busy.calls[1]!.at - busy.calls[0]!.at >= 295);
 
   for (const answer of [unreachable, gateway, refusal(503, "unavailable")]) {
     const write = stub([answer]);
@@ -326,7 +328,7 @@ it("ends a read at its deadline or signal, here or on the server, with one error
   await assert.rejects(late.client.find({ words: "a", deadlineMs: 5000 }), expired);
   assert.equal(late.calls.length, 1);
 
-  const waiting = stub([refusal(409, "store_locked", { retryAfterMs: 60000 })]);
+  const waiting = stub([refusal(429, "quota_exceeded", { retryAfterMs: 60000 })]);
   const timers = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
   const before = timers();
   await assert.rejects(waiting.client.warm({ deadlineMs: 50 }), expired);

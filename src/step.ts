@@ -263,8 +263,6 @@ export class FolderSaves {
     await this.running?.catch(() => {});
   }
 
-  stir() {}
-
   async backlog() {
     const ledger = await this.host.store.ledger();
     const { states = {}, oldest } = ledger?.backlog() ?? {};
@@ -1277,7 +1275,11 @@ export class FolderSaves {
     // The commit is on the disk. Now the ledger says so, and what each job counts.
     const dropped: string[] = [];
     const waited = live.filter(
-      (row) => row.kind === "remove" && !gone.includes(row.id) && !("over" in factsOf(row)),
+      (row) =>
+        row.kind === "remove" &&
+        !gone.includes(row.id) &&
+        // One that was only for the indexed document took no save away.
+        (factsOf(row) as Pick<Chosen, "part">).part !== "held",
     );
     ledger.write(() => {
       for (const amend of amended) ledger.amend(...amend);
