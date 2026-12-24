@@ -58,10 +58,10 @@ The index folder must be on a disk attached to the machine, not a network drive:
 
 ## Back up and restore
 
-An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
+An index is its folder, and nothing outside it. A [copy in a bucket](#a-copy-in-a-bucket) is everything under its prefix. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
 1. **Stop the server** and wait until it has exited. In the Docker recipe, finish an interrupted [update](deploy.md#update-without-a-gap) first, or a second server can still write. A copy made while it writes can hold files from different moments, and may not open.
-2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. For R2, [set the AWS CLI up](deploy.md#back-up) first. Include `_groveindex/`, `ingest/`, `queue/`, the `ledger.db` files and folders that start with a dot.
+2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. For R2, [set the AWS CLI up](deploy.md#back-up) first. Include every file and folder: the tables (`*.lance`), `ledger.db` and `queue/`.
 3. **Start the server.**
 
 To restore:
@@ -70,7 +70,7 @@ To restore:
 2. **Empty the folder or prefix**, then copy the backup into it. A file left from the newer index can keep it from opening.
 3. **Start the server**, of the same version or a later one that reads the [index format](concepts.md#index-format).
 
-Restore a folder's copy into a folder and a bucket's into a bucket. The two keep an index in different tables, so a copy put into the other is refused with `index_format_unsupported`.
+Restore a folder's backup into a folder and a bucket's into a bucket. To make a folder from a copy in a bucket, use [`gidx adopt`](cli.md#gidx-adopt), not a file sync.
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
 
