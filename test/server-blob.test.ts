@@ -284,15 +284,12 @@ describe("a GroveIndex server with a blob source", () => {
   });
 
   it("fails to start on bad blob settings", async () => {
-    for (const blobSource of [
-      { uri: "s3://bucket", env: {} },
-      { uri: "az://c" },
-      { uri: "gs://b" },
-    ]) {
-      await assert.rejects(
-        startServer({ indexes: [await local()], keys, blobSource }),
-        (e: unknown) => e instanceof GroveIndexError && e.code === "store_settings_invalid",
-      );
+    for (const [blobSource, code] of [
+      [{ uri: "s3://bucket", env: {} }, "credential_missing"],
+      [{ uri: "az://c" }, "store_settings_invalid"],
+      [{ uri: "gs://b" }, "store_settings_invalid"],
+    ] as const) {
+      await assert.rejects(startServer({ indexes: [await local()], keys, blobSource }), { code });
     }
   });
 });
