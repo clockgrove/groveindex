@@ -2,9 +2,8 @@ name: Search remote-store round trip
 
 # Writes the labelled library's index to the Cloudflare R2 bucket under a prefix unique to this run
 # attempt, rebuilds it, reads it back from a fresh read-only index and fails if any search differs
-# from the local index. Then publishes a folder index to the bucket, restores it and takes it over.
-# The script drops the tables it wrote; the last step then deletes every object left under the
-# prefix, whether the run passed or failed, and fails if any remains.
+# from the local index. The script drops the tables it wrote; the last step then deletes every object
+# left under the prefix, whether the run passed or failed, and fails if any remains.
 on:
   workflow_dispatch:
 
@@ -46,15 +45,6 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: node bench/remote.ts --models "$RUNNER_TEMP/models"
-
-      - name: Publish a folder index to the bucket, restore it and take it over
-        env:
-          GROVEINDEX_TEST_BUCKET: ${{ secrets.R2_BUCKET }}
-          GROVEINDEX_TEST_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          GROVEINDEX_TEST_PREFIX: ${{ env.BENCH_REMOTE_PREFIX }}/copy
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: node --test test/bucket-copy.test.ts
 
       - name: Delete everything under the run's prefix
         if: always()

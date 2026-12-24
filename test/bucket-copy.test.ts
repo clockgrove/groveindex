@@ -46,7 +46,11 @@ function bucketOf(
   const client = s3
     ? // The local bucket does not take the checksum the client appends to a body read from disk.
       new S3Client({ ...s3, forcePathStyle: true, requestChecksumCalculation: "WHEN_REQUIRED" })
-    : new S3Client({ endpoint: process.env.GROVEINDEX_TEST_ENDPOINT, region: "auto" });
+    : new S3Client({
+        endpoint: process.env.GROVEINDEX_TEST_ENDPOINT,
+        region: "auto",
+        forcePathStyle: true,
+      });
   t.after(() => client.destroy());
   const prefix = `${process.env.GROVEINDEX_TEST_PREFIX ?? "copy"}/${randomUUID()}`;
   const target = (key: string) => ({ Bucket: s3?.bucket ?? REAL!, Key: `${prefix}/${key}` });

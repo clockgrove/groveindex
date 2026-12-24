@@ -1,0 +1,329 @@
+/**
+ * Proves the copy of a folder index on a real R2 bucket made for the run, and times it.
+ *
+ * `node bench/bucket-copy.ts prepare` creates the bucket in western North America and writes its
+ * settings to `$GITHUB_ENV`. R2 takes an API token as S3 credentials: the token's id is the access
+ * key, and the SHA-256 of its value is the secret key. `run` checks what the local bucket of the
+ * tests cannot show, kills a publishing process, and prints the times. `remove` aborts every
+ * unfinished upload, deletes every object and deletes the bucket. Nothing prints a key or the
+ * account.
+ */
+import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { appendFile, mkdir, mkdtemp, truncate, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  DeleteObjectCommand,
+  ListMultipartUploadsCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+  UploadPartCommand,
+} from "@aws-sdk/client-s3";
+import { type Bucket, BucketCopy, restore } from "../src/bucket-copy.ts";
+import { Ledger } from "../src/ledger.ts";
+import { everyFeature, stateOf } from "../test/helpers/copied-folder.ts";
+
+const API = "https://api.cloudflare.com/client/v4";
+const format = 1;
+const [mode, ...rest] = process.argv.slice(2);
+const env = (name: string) => {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name}`);
+  return value;
+};
+
+async function cloudflare(path: string, method = "GET", body?: unknown) {
+  const response = await fetch(`${API}/accounts/${env("CLOUDFLARE_ACCOUNT_ID")}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${env("CLOUDFLARE_API_TOKEN")}`,
+      "content-type": "application/json",
+    },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  const answer = (await response.json().catch(() => ({}))) as {
+    result?: { id?: string; location?: string };
+  };
+  return { status: response.status, ...answer.result };
+}
+
+// The default client: a body read from disk gets the checksum the client appends.
+const client = () =>
+  new S3Client({ endpoint: env("GROVEINDEX_TEST_ENDPOINT"), region: "auto", forcePathStyle: true });
+const all = (prefix = "") => ({ Bucket: env("GROVEINDEX_TEST_BUCKET"), Prefix: prefix });
+
+async function keys(s3: S3Client, prefix = ""): Promise<string[]> {
+  const found: string[] = [];
+  for (let ContinuationToken: string | undefined, more = true; more; ) {
+    const page = await s3.send(new ListObjectsV2Command({ ...all(prefix), ContinuationToken }));
+    found.push(...(page.Contents ?? []).map(({ Key }) => Key!));
+    ContinuationToken = page.NextContinuationToken;
+    more = !!page.IsTruncated;
+  }
+  return found;
+}
+
+const unfinished = async (s3: S3Client, prefix = "") =>
+  (await s3.send(new ListMultipartUploadsCommand(all(prefix)))).Uploads ?? [];
+
+const bucketAt = (s3: S3Client, prefix: string): Bucket => ({
+  client: s3,
+  target: (key) => ({ Bucket: env("GROVEINDEX_TEST_BUCKET"), Key: `${prefix}/${key}` }),
+});
+
+const timed = async <T>(work: () => Promise<T>) => {
+  const began = performance.now();
+  const value = await work();
+  return { value, ms: Math.round(performance.now() - began) };
+};
+const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+const status = (error: unknown) =>
+  (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+const refused = async (work: Promise<unknown>) =>
+  work.then(
+    () => false,
+    (error) => status(error) === 412,
+  );
+
+if (mode === "prepare") {
+  const id =
+    (await cloudflare("/tokens/verify")).id ??
+    (
+      (await (
+        await fetch(`${API}/user/tokens/verify`, {
+          headers: { authorization: `Bearer ${env("CLOUDFLARE_API_TOKEN")}` },
+        })
+      ).json()) as { result?: { id?: string } }
+    ).result?.id;
+  if (!id) throw new Error("Cloudflare does not accept the token for this account");
+  const name = `groveindex-copy-${env("GITHUB_RUN_ID")}-${env("GITHUB_RUN_ATTEMPT")}`;
+  const made = await cloudflare("/r2/buckets", "POST", { name, locationHint: "wnam" });
+  if (made.status !== 200) throw new Error(`Creating the bucket failed with ${made.status}`);
+  const secret = createHash("sha256").update(env("CLOUDFLARE_API_TOKEN")).digest("hex");
+  for (const value of [id, secret]) console.log(`::add-mask::${value}`);
+  const settings = {
+    GROVEINDEX_TEST_BUCKET: name,
+    GROVEINDEX_TEST_ENDPOINT: `https://${env("CLOUDFLARE_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
+    GROVEINDEX_TEST_PREFIX: "tests",
+    AWS_ACCESS_KEY_ID: id,
+    AWS_SECRET_ACCESS_KEY: secret,
+  };
+  const lines = Object.entries(settings).map(([key, value]) => `${key}=${value}\n`);
+  await appendFile(env("GITHUB_ENV"), lines.join(""));
+  console.log(`The bucket for this run is in ${made.location ?? "an unknown place"}`);
+} else if (mode === "remove") {
+  const s3 = client();
+  const Bucket = env("GROVEINDEX_TEST_BUCKET");
+  let aborted = 0;
+  for (let uploads = await unfinished(s3); uploads.length; uploads = await unfinished(s3))
+    for (const { Key, UploadId } of uploads) {
+      await s3.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId }));
+      aborted++;
+    }
+  const found = await keys(s3);
+  for (const Key of found) await s3.send(new DeleteObjectCommand({ Bucket, Key }));
+  const left = [(await keys(s3)).length, (await unfinished(s3)).length];
+  const gone = await cloudflare(`/r2/buckets/${env("GROVEINDEX_TEST_BUCKET")}`, "DELETE");
+  console.log(
+    `aborted ${aborted} uploads, deleted ${found.length} objects, left ${left}; deleting the bucket answered ${gone.status}`,
+  );
+  if (left.some(Boolean) || gone.status !== 200) process.exit(1);
+} else if (mode === "publish") {
+  // The process that is killed: it publishes the folder it is given and never gets to the end.
+  const [dir, prefix] = rest as [string, string];
+  const copy = await BucketCopy.open({
+    dir,
+    ledger: new Ledger(dir),
+    bucket: bucketAt(client(), prefix),
+    format,
+  });
+  await copy.publish();
+  console.log("published");
+  process.exit(0);
+} else {
+  const s3 = client();
+  const rows: string[] = [];
+  const check = (what: string, holds: boolean, note = "") => {
+    rows.push(`| ${what} | ${holds ? "yes" : "**no**"} | ${note} |`);
+    if (!holds) process.exitCode = 1;
+  };
+  const Bucket = env("GROVEINDEX_TEST_BUCKET");
+
+  // `current`: create only if absent, replace only if unchanged, each with one winner of a race.
+  {
+    const Key = `raw/${randomUUID()}/current`;
+    const put = (Body: string, condition: object) =>
+      client().send(new PutObjectCommand({ Bucket, Key, Body, ...condition }));
+    const creates = await Promise.allSettled(
+      Array.from({ length: 10 }, (_, i) => put(`create ${i}`, { IfNoneMatch: "*" })),
+    );
+    const won = creates.filter((r) => r.status === "fulfilled");
+    check("Ten racing creates of `current` have one winner", won.length === 1);
+    const tag = (won[0] as PromiseFulfilledResult<{ ETag?: string }>).value.ETag;
+    const swaps = await Promise.allSettled(
+      Array.from({ length: 10 }, (_, i) => put(`swap ${i}`, { IfMatch: tag })),
+    );
+    check(
+      "Ten racing replacements under one tag have one winner",
+      swaps.filter((r) => r.status === "fulfilled").length === 1,
+    );
+    check(
+      "A replacement under the old tag is refused",
+      await refused(put("late", { IfMatch: tag })),
+    );
+  }
+
+  // A multipart upload completed only if the name is free.
+  {
+    const Key = `raw/${randomUUID()}/large`;
+    const part = Buffer.alloc(5 * 2 ** 20, 1);
+    const upload = async () => {
+      const { UploadId } = await s3.send(new CreateMultipartUploadCommand({ Bucket, Key }));
+      const Parts = [];
+      for (const PartNumber of [1, 2]) {
+        const sent = await s3.send(
+          new UploadPartCommand({ Bucket, Key, UploadId, PartNumber, Body: part }),
+        );
+        Parts.push({ ETag: sent.ETag, PartNumber });
+      }
+      return new CompleteMultipartUploadCommand({
+        Bucket,
+        Key,
+        UploadId,
+        MultipartUpload: { Parts },
+        IfNoneMatch: "*",
+      });
+    };
+    const [first, second] = [await upload(), await upload()];
+    await s3.send(first);
+    check(
+      "A multipart upload is not completed over a name that is taken",
+      await refused(s3.send(second)),
+    );
+    const open = (await unfinished(s3, Key)).length;
+    check("The refused upload is ended by the bucket", open === 0, `${open} left open`);
+  }
+
+  // A listing shows a write at once, and a delete at once.
+  {
+    const prefix = `raw/${randomUUID()}/`;
+    let seen = 0;
+    let gone = 0;
+    for (let i = 0; i < 20; i++) {
+      const Key = `${prefix}${i}`;
+      await s3.send(new PutObjectCommand({ Bucket, Key, Body: "x" }));
+      if ((await keys(s3, prefix)).includes(Key)) seen++;
+      await s3.send(new DeleteObjectCommand({ Bucket, Key }));
+      if (!(await keys(s3, prefix)).includes(Key)) gone++;
+    }
+    check("A listing right after a write shows it", seen === 20, `${seen} of 20`);
+    check("A listing right after a delete lacks it", gone === 20, `${gone} of 20`);
+  }
+
+  // A folder with a file large enough to go up in parts, read from disk by the default client.
+  const dir = await mkdtemp(join(tmpdir(), "copy-proof-"));
+  const table = await everyFeature(dir);
+  await mkdir(join(dir, "queue"));
+  await writeFile(join(dir, "queue/large"), "the documents of a large request");
+  await truncate(join(dir, "queue/large"), 200 * 2 ** 20);
+  let ledger = new Ledger(dir);
+  const save = async (n: number) => {
+    await table.add([{ id: `s${n}`, text: `saved ${n}`, vec: Array(16).fill(n / 100) }]);
+    const documents = [{ id: `s${n}`, kind: "put" as const }];
+    ledger.queue({
+      job: `save-${n}`,
+      collection: "notes",
+      documents,
+      ...(n === 0 && { file: "queue/large" }),
+    });
+  };
+  await save(0);
+  ledger.close();
+
+  // One real kill: a separate process publishes, and is killed while its files go up.
+  const prefix = `killed/${randomUUID()}`;
+  const child = spawn(process.execPath, [import.meta.filename, "publish", dir, prefix], {
+    stdio: "inherit",
+  });
+  const exited = once(child, "exit");
+  let alive = true;
+  void exited.then(() => (alive = false));
+  let seenBefore = 0;
+  while (alive) {
+    seenBefore = (await keys(s3, `${prefix}/`)).filter((key) => !key.includes("/probe/")).length;
+    if (seenBefore >= 3) break;
+  }
+  child.kill("SIGKILL");
+  const [, signal] = await exited;
+  const names = await keys(s3, `${prefix}/`);
+  check(
+    "A publishing process was killed with SIGKILL before its swap",
+    signal === "SIGKILL" && !names.includes(`${prefix}/current`),
+    `${seenBefore} files up, ${(await unfinished(s3, `${prefix}/`)).length} uploads unfinished`,
+  );
+  ledger = new Ledger(dir);
+  check("Its mark is the one being sent", Object.keys(ledger.marks()).join() === "sending");
+  const bucket = bucketAt(s3, prefix);
+  const copy = await BucketCopy.open({ dir, ledger, bucket, format });
+  // What the process holds while files go up, a large one among them, 16 at a time.
+  let peak = 0;
+  const sampler = setInterval(() => {
+    peak = Math.max(peak, process.memoryUsage().rss);
+  }, 20);
+  const before = process.memoryUsage().rss;
+  const first = await timed(() => copy.publish());
+  clearInterval(sampler);
+  await copy.tidy();
+  check(
+    "The next program completes the publish, and its tidy leaves no unfinished upload",
+    (await unfinished(s3, `${prefix}/`)).length === 0,
+  );
+  const whole = await mkdtemp(join(tmpdir(), "copy-restored-"));
+  const restored = await timed(() => restore(bucket, whole, { format }));
+  const files = (await keys(s3, `${prefix}/`)).length;
+  check(
+    "A restore gives the folder back",
+    JSON.stringify(await stateOf(whole)) === JSON.stringify(await stateOf(dir)),
+  );
+
+  // Times, as the runner sees them: it is not beside the bucket.
+  const saves: number[] = [];
+  for (let n = 1; n <= 10; n++) {
+    await save(n);
+    saves.push((await timed(() => copy.publish())).ms);
+  }
+  const again = await mkdtemp(join(tmpdir(), "copy-restored-"));
+  const small = await timed(() => restore(bucket, again, { format }));
+  check(
+    "A restore after ten saves gives the folder back",
+    JSON.stringify(await stateOf(again)) === JSON.stringify(await stateOf(dir)),
+  );
+  copy.close();
+  ledger.close();
+  table.close();
+
+  const lines = [
+    "## The copy of a folder index on R2",
+    "",
+    "| Check | Holds | |",
+    "| --- | --- | --- |",
+    ...rows,
+    "",
+    "| Time, from the GitHub runner | |",
+    "| --- | --- |",
+    `| A publish after one save, median of 10 | ${median([...saves])} ms (${Math.min(...saves)} to ${Math.max(...saves)}) |`,
+    `| The publish after the kill, ${files} files with one of 200 MiB | ${first.ms} ms |`,
+    `| Memory of the process before that publish, and its peak during it | ${Math.round(before / 2 ** 20)} MiB, ${Math.round(peak / 2 ** 20)} MiB |`,
+    `| A restore of those files | ${restored.ms} ms |`,
+    `| A restore after ten more saves | ${small.ms} ms |`,
+  ];
+  console.log(lines.join("\n"));
+  if (process.env.GITHUB_STEP_SUMMARY)
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);
+}
