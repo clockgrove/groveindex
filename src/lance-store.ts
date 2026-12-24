@@ -296,8 +296,9 @@ const VECTOR_INDEX_ROWS = 10_000;
 /**
  * How many times the limit a search through a vector index takes from it, to compare again by their
  * whole vectors. The index holds each vector in a few bits, which alone would misplace some and
- * give no true score. With 3, a search found the same first rows as comparing every vector in each
- * case of docs/bench.md (Vector index), near copies of one text included; 2 lost a few of those.
+ * give no true score. With 3, a search found at least 99.85% of the same first rows as comparing
+ * every vector in each case of docs/bench.md (Vector index), text questions against image vectors
+ * included; 2 lost a few among near copies of one text.
  */
 const REFINE_FACTOR = 3;
 
