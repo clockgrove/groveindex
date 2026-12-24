@@ -32,6 +32,8 @@ import {
   rankAcross,
   RRF_K,
   firstRead,
+  kindsRanked,
+  NOTHING_HELD,
   bestWithin,
   rowsWithin,
   rankingsFor,
@@ -87,8 +89,14 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     checkDeadline();
     const embedded = await staged("embed", () =>
       Promise.all(
-        free.map((e) =>
-          embedding("text", [{}], async () => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+        free.map(async (e) =>
+          (await index.store.mayHold?.(kindsRanked(e, index.spaces))) === false
+            ? [NOTHING_HELD]
+            : embedding(
+                "text",
+                [{}],
+                async () => e.embedQueries?.([words]) ?? e.embedTexts([words]),
+              ),
         ),
       ),
     );

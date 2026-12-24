@@ -418,3 +418,42 @@ for (const backend of ["local", "json", "server"] as const) {
     }
   });
 }
+
+it("a search does not embed its words for a space the index holds nothing for", async () => {
+  const dir = await tempDir("spaces-empty");
+  const audioSpace = Object.assign(new CountedEmbedder(new ScriptedAudioEmbedder(512)), {
+    inputs: ["audio"],
+  });
+  const index = await LocalIndex.open({
+    dir,
+    embedder: new ScriptedEmbedder(768),
+    spaces: [audioSpace],
+    fields: {},
+  });
+  try {
+    await index.put([
+      { id: "harbour", markdown: "The harbour ferry leaves at dusk." },
+      { id: "windmill", markdown: "A windmill beside the harbour." },
+    ]);
+    const words = { words: "harbour ferry" };
+    const { hits } = await index.find(words);
+    assert.equal(audioSpace.count.texts, 0);
+    // Embedded all the same, it gives the same answer.
+    const { store } = index as unknown as { store: Store };
+    const mayHold = store.mayHold!.bind(store);
+    store.mayHold = async () => true;
+    assert.deepEqual((await index.find(words)).hits, hits);
+    assert.equal(audioSpace.count.texts, 1);
+    store.mayHold = mayHold;
+    await index.put({
+      id: "talk",
+      bytes: toBase64(spokenWav("harbour ferry")),
+      mediaType: "audio/wav",
+    });
+    const found = (await index.find(words)).hits.find(({ id }) => id === "talk");
+    assert.ok(found?.signals.some(({ signal }) => signal === "words-audio"));
+  } finally {
+    index.close();
+    await cleanup(dir);
+  }
+});

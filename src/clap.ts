@@ -1,4 +1,4 @@
-import { modelSession } from "./device.ts";
+import { modelSession, SESSION_OPTIONS } from "./device.ts";
 import { resolve } from "node:path";
 import { viewSamples } from "./media.ts";
 import type { Embedder } from "./embedder.ts";
@@ -31,11 +31,13 @@ export async function loadClap(
     const textModel = await tjs.ClapTextModelWithProjection.from_pretrained(name, {
       ...opts,
       device,
+      session_options: SESSION_OPTIONS,
       dtype: "q8",
     });
     const audioModel = await tjs.ClapAudioModelWithProjection.from_pretrained(name, {
       ...opts,
       device,
+      session_options: SESSION_OPTIONS,
       dtype: options.audioDtype ?? "fp32",
     });
 

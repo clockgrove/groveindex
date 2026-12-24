@@ -1,4 +1,4 @@
-import { modelSession } from "./device.ts";
+import { modelSession, SESSION_OPTIONS } from "./device.ts";
 import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import type { Tensor } from "@huggingface/transformers";
@@ -12,7 +12,11 @@ import { assertModelFiles, requireDimension } from "./siglip2.ts";
 const options = {
   local_files_only: true,
   dtype: "q8" as const,
-  session_options: { intraOpNumThreads: Math.min(4, availableParallelism()), interOpNumThreads: 1 },
+  session_options: {
+    ...SESSION_OPTIONS,
+    intraOpNumThreads: Math.min(4, availableParallelism()),
+    interOpNumThreads: 1,
+  },
 };
 
 async function localModel(modelsDir: string, manifest: ModelManifest, piece: "text" | "reranker") {
