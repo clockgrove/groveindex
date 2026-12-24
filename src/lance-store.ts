@@ -46,6 +46,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
+import { arrowTable } from "./arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
 import { GroveIndexError, isDamage } from "./errors.ts";
 import { defaultCacheLimit } from "./memory.ts";
@@ -96,7 +97,7 @@ import type {
   StoreQuery,
 } from "./store.ts";
 
-export interface LanceModules {
+interface LanceModules {
   lancedb: typeof Lance;
   arrow: typeof Arrow;
 }
@@ -1270,7 +1271,7 @@ export class LanceStore implements Store {
           await this.addFields(t);
           for (const record of records)
             record._seq = numbers?.seqs?.get(record.path as string) ?? seq;
-          const data = this.m.lancedb.makeArrowTable(records, { schema: await t.schema() });
+          const data = await arrowTable(this.m.lancedb, records, await t.schema());
           await merge(t, "key", where).execute(data);
         }
         break;
@@ -1528,7 +1529,7 @@ export class LanceStore implements Store {
     const rows = name === this.layout.rowsName;
     if (rows) await this.addFields(t);
     const schema = rows ? await t.schema() : this.schemas(name);
-    const data = this.m.lancedb.makeArrowTable(records, { schema });
+    const data = await arrowTable(this.m.lancedb, records, schema);
     await merge(t, on, replaces).execute(data);
     if (name === "ingest") {
       await this.maintain(t, name, () => {});
@@ -1609,7 +1610,7 @@ export class LanceStore implements Store {
       for (const n of Object.keys(this.layout.fields)) o[n] = r.fields[n] ?? null;
       for (const s of this.layout.spaces) {
         const v = r.vectors[s.id];
-        o[s.column] = v ? Array.from(v) : null;
+        o[s.column] = v ? this.vector(v) : null;
       }
       return o;
     });
@@ -2230,10 +2231,15 @@ export class LanceStore implements Store {
     }));
   }
 
+  /** A vector as a record holds it: a journal writes plain numbers. */
+  private vector(v: Float32Array) {
+    return this.remote ? Array.from(v) : v;
+  }
+
   async cacheVectors(embedder: string, vectors: CachedVector[]): Promise<void> {
     await this.mergeInto(
       "vectors",
-      vectors.map((v) => ({ sha256: v.sha256, view: v.view, embedder, vec: Array.from(v.vec) })),
+      vectors.map((v) => ({ sha256: v.sha256, view: v.view, embedder, vec: this.vector(v.vec) })),
     );
   }
 
