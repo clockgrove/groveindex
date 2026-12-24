@@ -332,7 +332,33 @@ These are from GitHub's hosted runners, on CPU with Node 26.15.0.
 
 ### Qwen on Cloudflare
 
-`language-bench.yml`, started by hand, runs the same bench. Its `cloudflare/qwen/qwen3-embedding-0.6b` choice makes about 9,700 calls to Workers AI for some 800,000 tokens, about $0.01. It reads the secrets `BENCH_CLOUDFLARE_API_TOKEN`, `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID`. This bench has no scores for that model.
+`language-bench.yml`, started by hand, runs the same bench. Its `cloudflare/qwen/qwen3-embedding-0.6b` choice makes about 9,700 calls to Workers AI for some 800,000 tokens, about $0.01. It reads the secrets `BENCH_CLOUDFLARE_API_TOKEN`, `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID`. A text is sent once in a run, however many searches use it.
+
+The mean reciprocal rank, without a reranker, at commit `27bd021`:
+
+| Questions and documents |       Keyword |        Vector |          Both |
+| ----------------------- | ------------: | ------------: | ------------: |
+| English                 | 0.913 ± 0.018 | 0.933 ± 0.016 | 0.951 ± 0.013 |
+| Spanish                 | 0.835 ± 0.025 | 0.900 ± 0.019 | 0.910 ± 0.018 |
+| German                  | 0.817 ± 0.026 | 0.892 ± 0.019 | 0.894 ± 0.020 |
+| Japanese                | 0.791 ± 0.026 | 0.875 ± 0.021 | 0.896 ± 0.019 |
+| Chinese                 | 0.880 ± 0.022 | 0.906 ± 0.018 | 0.925 ± 0.017 |
+| Arabic                  | 0.720 ± 0.030 | 0.842 ± 0.023 | 0.826 ± 0.025 |
+| Hindi                   | 0.691 ± 0.031 | 0.796 ± 0.026 | 0.797 ± 0.027 |
+| Spanish → English       | 0.341 ± 0.037 | 0.890 ± 0.020 | 0.815 ± 0.023 |
+| German → English        | 0.367 ± 0.038 | 0.888 ± 0.020 | 0.846 ± 0.022 |
+| Japanese → English      | 0.064 ± 0.019 | 0.833 ± 0.024 | 0.824 ± 0.025 |
+| Chinese → English       | 0.065 ± 0.020 | 0.888 ± 0.020 | 0.887 ± 0.020 |
+| Arabic → English        | 0.040 ± 0.016 | 0.787 ± 0.026 | 0.788 ± 0.026 |
+| Hindi → English         | 0.031 ± 0.013 | 0.758 ± 0.028 | 0.760 ± 0.028 |
+| English → Spanish       | 0.357 ± 0.037 | 0.897 ± 0.019 | 0.766 ± 0.026 |
+| English → German        | 0.386 ± 0.037 | 0.906 ± 0.018 | 0.750 ± 0.026 |
+| English → Japanese      | 0.066 ± 0.020 | 0.891 ± 0.019 | 0.836 ± 0.021 |
+| English → Chinese       | 0.149 ± 0.028 | 0.891 ± 0.020 | 0.824 ± 0.023 |
+| English → Arabic        | 0.045 ± 0.017 | 0.851 ± 0.023 | 0.800 ± 0.024 |
+| English → Hindi         | 0.049 ± 0.017 | 0.864 ± 0.021 | 0.822 ± 0.022 |
+
+Within one language it scores about the same as `multilingual-e5-small`. Across languages it scores higher, and vector search alone is again as good as both together or better.
 
 ## Media bench
 
