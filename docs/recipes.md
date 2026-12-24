@@ -250,12 +250,12 @@ const index = await openIndex({
   fields: {},
 });
 
-const example = { image: (await readFile("my-lantern.png")).toString("base64") }; // never leaves the machine
+const like = { image: (await readFile("my-lantern.png")).toString("base64") }; // never leaves the machine
 const pub = await searchPublic(
-  { words: "red paper lantern", example, licences: ["cc0", "by"], limit: 10 },
+  { words: "red paper lantern", like, licences: ["cc0", "by"], limit: 10 },
   { embedder, providers: publicProviders() },
 );
-const own = await index.find({ words: "red paper lantern", like: example });
+const own = await index.find({ words: "red paper lantern", like });
 
 for (const item of fusePublic(own.hits, pub.hits, 10)) {
   if (item.source === "public")

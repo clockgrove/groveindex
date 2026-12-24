@@ -545,6 +545,8 @@ licence: unsplash
 indexed: 1 written, 0 removed
 ```
 
+With `--json`, it prints `{ id, path, fields, calls, indexed }`: the saved file, what its sidecar holds, the requests made, and the result of indexing the folder.
+
 A keyed provider whose key is not set is refused with `credential_missing`. `gidx save-public` writes into this machine's folder, so `--server` is refused.
 
 ### gidx get
@@ -573,25 +575,25 @@ gidx list --limit 50 --offset 50             # the next
 
 Prints a bearer key, `secret`, and the `entry` for the server's configuration, which holds only its hash. [Access](access.md) explains keys and tokens.
 
-| Option                  | Default   | What it does                                                      |
-| ----------------------- | --------- | ----------------------------------------------------------------- |
-| `--collections <names>` | every one | The collections it opens, separated by commas.                    |
-| `--base-filter <json>`  | none      | An array of filter terms that every document it reads must match. |
-| `--field-types <json>`  | inferred  | The types of the filter's fields, such as `{"team":"string"}`.    |
-| `--scope <scope>`       | `read`    | `read`, or `write` for a key that may also change the index.      |
-| `--label <text>`        | none      | A name for the entry.                                             |
+| Option                 | Default   | What it does                                                      |
+| ---------------------- | --------- | ----------------------------------------------------------------- |
+| `--collections <name>` | every one | A collection it opens. Repeatable.                                |
+| `--base-filter <json>` | none      | An array of filter terms that every document it reads must match. |
+| `--field-types <json>` | inferred  | The types of the filter's fields, such as `{"team":"string"}`.    |
+| `--scope <scope>`      | `read`    | `read`, or `write` for a key that may also change the index.      |
+| `--label <text>`       | none      | A name for the entry.                                             |
 
 ### gidx signing-keys new
 
 Prints an Ed25519 private key, `secret`, and the public `entry` for the server's configuration.
 
-| Option                                   | Default   | What it does                                                 |
-| ---------------------------------------- | --------- | ------------------------------------------------------------ |
-| `--max-token-lifetime-seconds <seconds>` | required  | The longest a token signed with it may last.                 |
-| `--expires-at <seconds>`                 | never     | When the key itself ends, in Unix seconds.                   |
-| `--collections <names>`                  | every one | The collections its tokens may open, separated by commas.    |
-| `--base-filter <json>`                   | none      | Filter terms that every document its tokens read must match. |
-| `--field-types <json>`                   | inferred  | The types of the filter's fields.                            |
+| Option                           | Default   | What it does                                                 |
+| -------------------------------- | --------- | ------------------------------------------------------------ |
+| `--max-token-lifetime <seconds>` | required  | The longest a token signed with it may last.                 |
+| `--expires-at <seconds>`         | never     | When the key itself ends, in Unix seconds.                   |
+| `--collections <name>`           | every one | A collection its tokens may open. Repeatable.                |
+| `--base-filter <json>`           | none      | Filter terms that every document its tokens read must match. |
+| `--field-types <json>`           | inferred  | The types of the filter's fields.                            |
 
 ### gidx metrics-keys new
 
@@ -601,15 +603,15 @@ Prints a credential for a server's [metrics](operations.md#metrics) and its `ent
 
 Mints a [signed read token](access.md#signed-tokens) offline.
 
-| Option                   | Default           | What it does                                   |
-| ------------------------ | ----------------- | ---------------------------------------------- |
-| `--private-key <file>`   | required          | The signing key's `secret`, as a PEM file.     |
-| `--key-id <id>`          | required          | The `keyId` of the signing key's entry.        |
-| `--expires-at <seconds>` | required          | When the token ends, in Unix seconds.          |
-| `--collections <names>`  | the signing key's | The collections it opens, separated by commas. |
-| `--filter <json>`        | none              | Filter terms to add to the signing key's own.  |
-| `--sub <id>`             | none              | An opaque user id, which the server logs.      |
-| `--jti <id>`             | none              | An id for the token, which the server logs.    |
+| Option                   | Default           | What it does                                  |
+| ------------------------ | ----------------- | --------------------------------------------- |
+| `--private-key <file>`   | required          | The signing key's `secret`, as a PEM file.    |
+| `--key-id <id>`          | required          | The `keyId` of the signing key's entry.       |
+| `--expires-at <seconds>` | required          | When the token ends, in Unix seconds.         |
+| `--collections <name>`   | the signing key's | A collection it opens. Repeatable.            |
+| `--filter <json>`        | none              | Filter terms to add to the signing key's own. |
+| `--sub <id>`             | none              | An opaque user id, which the server logs.     |
+| `--jti <id>`             | none              | An id for the token, which the server logs.   |
 
 ### gidx serve
 

@@ -4,7 +4,7 @@ Every HTTP request needs `Authorization: Bearer <credential>`. Use an API key or
 
 ## Configure keys
 
-`gidx keys new` generates a read key by default. Use `--scope write` to allow changes, `--label` for a configuration label and `--collections photos,notes` to restrict collections. Omit the list for all collections. Each invocation returns JSON with a `secret` (the entire bearer credential) and an `entry` for the server. Save the credential privately and put only the entry in the server's `keys` array.
+`gidx keys new` generates a read key by default. Use `--scope write` to allow changes, `--label` for a configuration label and `--collections <name>`, once for each, to restrict collections. Omit it for all collections. Each invocation returns JSON with a `secret` (the entire bearer credential) and an `entry` for the server. Save the credential privately and put only the entry in the server's `keys` array.
 
 ```sh
 credential=$(gidx keys new --scope read --label search)
@@ -42,7 +42,7 @@ For example, an app stores documents with two string fields of its own, `state` 
 
 ```sh
 umask 077
-pair=$(gidx signing-keys new --max-token-lifetime-seconds 300 --collections notes \
+pair=$(gidx signing-keys new --max-token-lifetime 300 --collections notes \
   --base-filter '[{"field":"state","op":"=","value":"published"}]')
 printf '%s' "$pair" | jq -r .secret > signing.pem
 printf '%s' "$pair" | jq '{keys: [], signingKeys: [.entry], tokenLifetimeCeilingS: 600,
@@ -93,7 +93,7 @@ The compact JWS has three base64url segments separated by dots. The protected he
 
 - `tid` must match the signer's tenant, `default`.
 - `iat` and `exp` are required integer Unix seconds. `mintToken` and the CLI set `iat` at mint time. The operator's `clockSkewS` (default 60) allows a future `iat` only within that tolerance. The lifetime `exp - iat` must be positive and within both limits. The token cannot expire after its signing key.
-- Optional `col` (`--collections`, comma-separated) is an array naming a subset of the signer's collections. Omit it to inherit the signer's collection access.
+- Optional `col` (`--collections`, repeatable) is an array naming a subset of the signer's collections. Omit it to inherit the signer's collection access.
 - Optional `flt` (`--filter`) is an array of structured `find` filter terms. A `where` string fails verification.
 - Optional `sub` (`--sub`) is an opaque user id and optional `jti` (`--jti`) identifies the token. The server [logs](operations.md#logs) both. They have no effect on access.
 
