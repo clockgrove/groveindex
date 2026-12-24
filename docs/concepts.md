@@ -261,7 +261,7 @@ From 1.0, what works keeps working until the next major version, for:
 
 A minor release may add fields, options and error codes, so accept the ones you do not know.
 
-The promise leaves out the [`Store`](library.md#writing-a-store-adapter) interface and its types, and the helper functions and constants: model manifests, vector maths, hashing, downloads and rank fusion.
+The promise leaves out the helper functions and constants: model manifests, vector maths, hashing, downloads and rank fusion.
 
 A client and a server of the same major version work together whatever their minor versions, from 1.0 on. Before 1.0 they need the same minor version. See [the v1 contract](server.md#the-v1-contract).
 
