@@ -479,6 +479,8 @@ export class Ledger {
           String(job),
         );
       this.all(`UPDATE documents SET id = '', details = NULL WHERE ${settled}`, collection, list);
+      // A change file already in the copy can hold the ids, so the next publish cuts a new base.
+      if (this.get("SELECT 1 FROM marks")) this.mark("base", crypto.randomUUID());
     });
   }
 
@@ -538,15 +540,19 @@ export class Ledger {
     });
   }
 
-  /** The swap marks. The folder has a copy from its first mark on, and fills the outbox from then. */
-  marks(): { landed?: string; sending?: string } {
+  /**
+   * The swap marks. The folder has a copy from its first mark on, and fills the outbox from then.
+   * `base` is set, to a new value each time, when the copy needs a new base; `queue` is the
+   * publisher's list of the queue files in the copy.
+   */
+  marks(): { landed?: string; sending?: string; base?: string; queue?: string } {
     return Object.fromEntries(
       this.all("SELECT * FROM marks").map(({ name, mark }) => [name, mark]),
     );
   }
 
   /** Sets a mark, or clears it. */
-  mark(name: "landed" | "sending", mark: string | undefined) {
+  mark(name: "landed" | "sending" | "base" | "queue", mark: string | undefined) {
     this.write(() => {
       this.all("DELETE FROM marks WHERE name = ?", name);
       if (mark !== undefined) this.all("INSERT INTO marks VALUES (?, ?)", name, mark);
@@ -559,6 +565,14 @@ export class Ledger {
       n: Number(n),
       changes: changes as Uint8Array,
     }));
+  }
+
+  /** The last change file not yet published, and the bytes of them all, without reading them. */
+  unpublished(): { through: number; bytes: number } {
+    const sql =
+      "SELECT ifnull(max(n), 0) AS n, ifnull(sum(length(changes)), 0) AS bytes FROM outbox";
+    const row = this.get(sql);
+    return { through: Number(row?.n), bytes: Number(row?.bytes) };
   }
 
   /** Drops the change files up to `through`, once a swap that carries them has landed. */
