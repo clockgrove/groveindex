@@ -3436,6 +3436,11 @@ interface Store {
    * not grow with the tree. Without it, `sources` is read.
    */
   hasOthers?(tree: string, origin: string, heardBy?: string): Promise<boolean>;
+  /**
+   * Whether the store may hold a row of one of these kinds. A search asks it before it embeds its
+   * words for them. Without it, every kind may be there.
+   */
+  mayHold?(kinds: readonly ViewKind[]): Promise<boolean>;
   /** The ledger records for just these paths, across origins. */
   sourcesByPaths?(tree: string, paths: string[]): Promise<SourceRow[]>;
   /** Pages of paths held by one origin, for reconciling a complete listing. */
