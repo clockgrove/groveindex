@@ -1,4 +1,4 @@
-import { modelSession } from "./device.ts";
+import { modelSession, SESSION_OPTIONS } from "./device.ts";
 import { join, resolve } from "node:path";
 import type { Embedder } from "./embedder.ts";
 import { normalize } from "./embedder.ts";
@@ -103,11 +103,13 @@ export async function loadSiglip2(
     const textModel = await tjs.SiglipTextModel.from_pretrained(name, {
       ...opts,
       device,
+      session_options: SESSION_OPTIONS,
       dtype: "int8",
     });
     const visionModel = await tjs.SiglipVisionModel.from_pretrained(name, {
       ...opts,
       device,
+      session_options: SESSION_OPTIONS,
       dtype: "fp32",
     });
 

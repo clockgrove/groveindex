@@ -15,6 +15,14 @@ export type Providers = Record<
   Provider | `${Exclude<Provider, "cpu">} (requested, unverified)` | null
 >;
 
+/**
+ * For every model session. By default the threads of a session keep a processor busy for a while
+ * after each call, waiting for the next, which other sessions and the search itself then lack.
+ */
+export const SESSION_OPTIONS = {
+  extra: { session: { intra_op: { allow_spinning: "0" }, inter_op: { allow_spinning: "0" } } },
+};
+
 const scope = new AsyncLocalStorage<Device>();
 
 export function withDevice<T>(device: Device, fn: () => T): T {

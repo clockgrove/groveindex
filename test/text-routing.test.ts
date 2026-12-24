@@ -34,6 +34,7 @@ it("sync budgets and caches contextual text and transcript vectors separately fr
       dimension: 2,
       inputs: ["image", "text"],
       embedTexts: record(images),
+      embedImages: async (pictures) => pictures.map(() => new Float32Array([0, 1])),
     },
     spaces: [text],
   });
@@ -80,6 +81,8 @@ it("sync budgets and caches contextual text and transcript vectors separately fr
   ]);
   assert.ok(documents.every((s) => s.length <= 40));
   assert.deepEqual(images, []);
+  // The image space is asked once there is a picture.
+  await index.put({ id: "photo", bytes: btoa("a red lantern"), mediaType: "image/png" });
   const { hits } = await index.find({ words: "Compass" });
   assert.deepEqual(queries, ["Compass"]);
   assert.deepEqual(images, ["Compass"]);

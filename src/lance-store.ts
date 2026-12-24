@@ -73,7 +73,7 @@ import {
   unsupportedFormat,
 } from "./index-format.ts";
 import { assertSupportedPlatform } from "./platform.ts";
-import { sha256Hex } from "./source.ts";
+import { sha256Hex, type ViewKind } from "./source.ts";
 import {
   checkFields,
   FIXED_COLUMNS,
@@ -388,9 +388,10 @@ const present = (v: unknown) => v !== null && v !== undefined;
 
 /**
  * The rows that may wait outside a folder's text index. A search compares them one by one, so
- * they are found all the same; past this many the upkeep takes them in.
+ * they are found all the same; past this many the upkeep takes them in. Each one costs a search of
+ * three words about 0.12 ms of a processor, and taking 500 in costs what 2 to 7 such searches do.
  */
-const UNINDEXED_ROWS = 10_000;
+const UNINDEXED_ROWS = 500;
 /** What SQLite's file beside the ledger grows to before it is folded in: 1,000 pages of 4 KiB. */
 const LEDGER_ROOM = 4 * 1024 * 1024;
 /** How often the deletion of replaced files is tried again when a save comes between. */
@@ -1570,6 +1571,7 @@ export class LanceStore implements Store {
   }
 
   async query(q: StoreQuery): Promise<Hit[]> {
+    if (q.kinds?.length === 0) return [];
     const t = await this.table(this.layout.rowsName, "read");
     checkDeadline();
     if (!t) return [];
@@ -1578,7 +1580,7 @@ export class LanceStore implements Store {
       ? [...NAME_COLUMNS, ...(q.fields ?? []).filter((name) => !missing.includes(name))]
       : this.columns(missing, q);
     const where = [
-      q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
+      q.kinds ? `viewKind IN (${sqlList(q.kinds)})` : undefined,
       compileFilter(q.filter ?? [], this.layout.fields, missing),
     ]
       .filter((w) => w !== undefined)
@@ -1789,6 +1791,30 @@ export class LanceStore implements Store {
     ].join(" AND ");
     checkDeadline();
     return (await t.query().where(where).select([from]).limit(1).toArray()).length > 0;
+  }
+
+  /** Kinds a row was found of. They may have gone since, which costs a search only time. */
+  private kindsFound = new Set<ViewKind>();
+  /** Kinds no row was found of in this version of the rows. */
+  private kindsMissing?: { table: Lance.Table; version: number; kinds: Set<ViewKind> };
+
+  async mayHold(kinds: readonly ViewKind[]): Promise<boolean> {
+    const t = await this.table(this.layout.rowsName, "read");
+    if (!t) return false;
+    const version = await t.version();
+    if (this.kindsMissing?.table !== t || this.kindsMissing.version !== version)
+      this.kindsMissing = { table: t, version, kinds: new Set() };
+    const missing = this.kindsMissing.kinds;
+    for (const kind of kinds) {
+      if (this.kindsFound.has(kind)) return true;
+      if (missing.has(kind)) continue;
+      checkDeadline();
+      const where = `viewKind = ${sqlString(kind)}`;
+      const [row] = await t.query().where(where).select(["viewKind"]).limit(1).toArray();
+      (row ? this.kindsFound : missing).add(kind);
+      if (row) return true;
+    }
+    return false;
   }
 
   async sourcesByPaths(tree: string, paths: string[]): Promise<SourceRow[]> {

@@ -260,7 +260,10 @@ export interface ExampleVector {
 }
 
 export interface QueryVectors {
-  /** The words embedded by each space that embeds queries, by space id. */
+  /**
+   * The words embedded by each space that embeds queries, by space id. `NOTHING_HELD` for a space
+   * the index holds nothing for: its rankings run and stay empty.
+   */
   words?: Record<string, Float32Array>;
   examples?: ExampleVector[];
 }
@@ -286,6 +289,15 @@ export interface Searched {
 /** Each ranking's first pool: four times the limit, at least 100. */
 export const poolFor = (limit: number): number => Math.max(4 * limit, 100);
 
+/** In place of a vector: the index holds nothing that this space would find. */
+export const NOTHING_HELD = new Float32Array(0);
+
+/** The kinds of rows a space's rankings of the words read. */
+export const kindsRanked = (space: Embedder, spaces: Embedder[]): ViewKind[] =>
+  indexedInputs(space, spaces).flatMap((input): ViewKind[] =>
+    input === "text" ? ["text", "transcript"] : [input],
+  );
+
 /**
  * The rankings a query runs, in fusion order: for each space with a words vector, its image views,
  * audio views, then text and transcript views as its inputs allow; then the full text when there
@@ -303,23 +315,24 @@ export function rankingsFor(
     if (!value) continue;
     const takes = indexedInputs(space, spaces);
     const vector = { space: space.id, value };
+    const held = (...kinds: ViewKind[]) => (value === NOTHING_HELD ? [] : kinds);
     if (takes.includes("image")) {
       rankings.push({
-        query: { vector, kinds: ["image"], limit },
+        query: { vector, kinds: held("image"), limit },
         signal: "words-image",
         space: space.id,
       });
     }
     if (takes.includes("audio")) {
       rankings.push({
-        query: { vector, kinds: ["audio"], limit },
+        query: { vector, kinds: held("audio"), limit },
         signal: "words-audio",
         space: space.id,
       });
     }
     if (takes.includes("text")) {
       rankings.push({
-        query: { vector, kinds: ["text", "transcript"], limit },
+        query: { vector, kinds: held("text", "transcript"), limit },
         signal: "words-text",
         space: space.id,
       });

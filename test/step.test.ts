@@ -346,7 +346,7 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
   const [hit] = await store.query({ vectors: true, limit: 1 });
   const row = hit!.row;
   await store.upsert(
-    Array.from({ length: 10_001 }, (_, i) => ({
+    Array.from({ length: 501 }, (_, i) => ({
       ...(row as Row),
       key: `bulk-${i}`,
       id: `bulk-${i}`,
@@ -359,7 +359,7 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
   upkeep.lostUpkeep = true;
   store.upkeepSoon();
   await until(async () => upkeep.yielding !== undefined);
-  assert.ok((await outsideTextIndex(dir)) > 10_000);
+  assert.ok((await outsideTextIndex(dir)) > 500);
   const behind = index.put(note("behind"));
   await until(async () => ledger.waiting().length === 1);
   held.release();
