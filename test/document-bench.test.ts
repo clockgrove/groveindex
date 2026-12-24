@@ -162,4 +162,9 @@ test("a document in a language the reranker does not read keeps its place", asyn
     first,
   ]);
   assert.equal(await rerank("films", [[german]], later), undefined);
+  // A table has no language of its own, and goes with what is beside it.
+  const table = { text: "| Q1 | 1200 |\n| Q2 | 1350 |" };
+  assert.deepEqual(await rerank("films", [[table], [last]], later), [last, table]);
+  assert.deepEqual(await rerank("what was the total of Q2", [[table]], later), [table]);
+  assert.equal(await rerank("Q2", [[german], [table]], later), undefined);
 });

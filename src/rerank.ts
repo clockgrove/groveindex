@@ -13,7 +13,7 @@ export interface Reranker {
   readonly headings?: boolean;
   /**
    * The one language it reads; any when absent. A document in another keeps its place, and a search
-   * in another, or that finds no document in this one, keeps its order.
+   * in another, or that finds nothing it reads, keeps its order.
    */
   readonly language?: "en";
   /** What a result calls it. */
@@ -30,11 +30,17 @@ export async function scoresOf(classify: Reranker, query: string, texts: string[
   return scores;
 }
 
-/** Whether a reranker reads the language of each document, given its passages. */
+/**
+ * Whether a reranker reads the language of each document, given its passages. A table, code or a list
+ * of names has none: it is read when the query, or another document found, is in the reranker's.
+ */
 function readable(query: string, groups: { text?: string }[][], { language }: Reranker): boolean[] {
   if (language === undefined) return groups.map(() => true);
   if (isForeign(query)) return groups.map(() => false);
-  return groups.map((group) => isEnglish(group.map(({ text }) => text ?? "").join("\n")));
+  const texts = groups.map((group) => group.map(({ text }) => text ?? "").join("\n"));
+  const english = texts.map(isEnglish);
+  const among = english.includes(true) || isEnglish(query);
+  return texts.map((text, i) => english[i] || (among && !isForeign(text)));
 }
 
 /**
