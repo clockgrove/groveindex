@@ -175,7 +175,7 @@ The Worker checks the key or token of every request before it passes it on. With
 
 The server runs until you delete it. The Durable Object looks after it with an alarm every minute, a cron trigger sets that alarm again should it be lost, and:
 
-- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server takes the index over in the bucket and downloads it; nothing that was answered is lost with the old disk. In our runs of the full image on `standard-2`, nothing answered for 4 to 30 seconds, the longest when Cloudflare started it in another place. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. The first search after a start is slow too: it took 5 to 15 seconds.
+- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server takes the index over in the bucket and downloads it; nothing that was answered is lost with the old disk. In our runs of the full image on `standard-2`, nothing answered for 4 to 55 seconds: up to 11 when it came back in the same place, and 30 or more when Cloudflare started it in another. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. The first search after a start is slow too: it took 5 to 15 seconds.
 - **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes, or when you deploy a change. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
 
 No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again since the last update, and in `region` and `location`, where it runs.
@@ -198,7 +198,7 @@ The Durable Object keeps the image, the size and the `vars` its server was start
 
 **API keys** are checked twice. The Worker uses the deployed ones at once, so a key you took out stops working with the deploy. The server learns new keys when it is replaced: until the switch, a new key can get 401.
 
-**To change the embedder,** change `GROVEINDEX_STORE` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index only works with the embedders it was built with: on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
+**To change the embedder,** change `GROVEINDEX_COPY` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index [only works with the embedders it was built with](#change-the-embedder): on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
 
 An update costs a second Container, from its start until the old one has stopped: a few minutes, or 10 for one that fails. For `standard-2` that is 1 to 2 cents. The rest of the time there is only one.
 
