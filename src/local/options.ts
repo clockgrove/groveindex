@@ -28,8 +28,8 @@ export interface LocalIndexOptions {
   /** Converter ids the collection's settings name, the only way besides the call a hosted converter runs. */
   convertWith?: string[];
   fields: Fields;
-  /** Where the rows live: a StoreSpec for openStore (default { dir }), or an open Store. */
-  store?: StoreSpec | Store;
+  /** Where the rows live; `{ dir }` when absent. */
+  store?: StoreSpec;
   /** When given, find refreshes the collection from it first, never waiting for another writer. */
   source?: Source;
   /**
@@ -47,3 +47,6 @@ export interface LocalIndexOptions {
   /** @internal */
   importLance?: SearchIndexOptions["importLance"];
 }
+
+/** What a local index opens with inside the package, where the store may be open already. */
+export type LocalOptions = Omit<LocalIndexOptions, "store"> & { store?: StoreSpec | Store };
