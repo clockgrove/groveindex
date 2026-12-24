@@ -197,8 +197,8 @@ it("replaces a document from inside workerd in a gidx serve process", async (t) 
   });
   const text = await response.text();
   assert.equal(response.status, 200, text);
-  const first = [["a", "A red lantern.", "draft", { v: 1, old: true }]];
-  const second = [["a", "A stone bridge.", "final", { v: 2 }]];
+  const first = [["a", "A red lantern.\n", "draft", { v: 1, old: true }]];
+  const second = [["a", "A stone bridge.\n", "final", { v: 2 }]];
   assert.deepEqual(JSON.parse(text), [
     { lantern: first, bridge: [], draft: first, documents: 1 },
     { lantern: [], bridge: second, draft: [], documents: 1 },
