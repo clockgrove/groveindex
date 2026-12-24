@@ -415,7 +415,6 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   const done = until(async () => (last = await found().catch((error) => error)) === 2, 20_000);
   const outcome = await Promise.race([done.then(() => "follows"), ended.promise]).catch(() => ({
     found: last,
-    follower: String(follower.failure),
     did,
   }));
   assert.equal(outcome, "follows");
