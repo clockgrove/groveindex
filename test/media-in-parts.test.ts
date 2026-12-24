@@ -6,7 +6,10 @@ import { type TestContext, test } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import type { SyncView } from "../src/contract/sync.ts";
 import { createKey, startServer } from "../src/index.ts";
-import { queuedDocument } from "../src/parts.ts";
+import { PART_KEPT_MS, Parts, queuedDocument, sweepParts } from "../src/parts.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
 import { syncSource } from "../src/sync-source.ts";
 import { partPath } from "../src/wire.ts";
@@ -171,4 +174,61 @@ test("a queued view is measured from its bytes, whatever was said of it", async 
     content: { sha256: "c", views: [{ ...view, pixels: 1 }] },
   });
   assert.equal(doc.content?.views[0]?.pixels, 6);
+});
+
+test("an index in the same process takes a document larger than one queued document may be", async (t) => {
+  t.mock.method(process, "constrainedMemory", () => 128 * MiB);
+  const dir = await tempDir("media-in-parts-local");
+  const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields: {} });
+  t.after(async () => {
+    index.close();
+    await cleanup(dir);
+  });
+  const source = pictures({
+    lantern: [0, 1, 2, 3, 4].map((i) => picture(`red lantern ${i}`, 600 * 1024)),
+  });
+  const result = await syncSource(index, source);
+  assert.equal(result.written, 1);
+  assert.deepEqual(
+    (await index.find({ words: "red lantern 4", limit: 1 })).hits.map((h) => h.id),
+    ["lantern"],
+  );
+});
+
+test("a part that nothing names goes after a day, or when its room is needed", async (t) => {
+  const dir = await tempDir("parts-kept");
+  t.after(() => cleanup(dir));
+  let room = async () => {};
+  const parts = new Parts(
+    dir,
+    "c",
+    () => room(),
+    async () => "home",
+  );
+  const first = picture("a part");
+  const give = (bytes: Uint8Array) =>
+    (async function* () {
+      yield bytes;
+    })();
+  // Two senders of one part leave one part.
+  const [one, other] = await Promise.all([
+    parts.take(give(first), MiB, sha256Hex(first)),
+    parts.take(give(first), MiB, sha256Hex(first)),
+  ]);
+  assert.deepEqual(one, other);
+  assert.equal(await parts.held(one.part), first.length);
+  await sweepParts(dir, Date.now() + PART_KEPT_MS - 60_000);
+  assert.equal(await parts.held(one.part), first.length);
+  await sweepParts(dir, Date.now() + PART_KEPT_MS + 60_000);
+  assert.equal(await parts.held(one.part), undefined);
+  // With the disk full, the older part makes way for the one that comes.
+  await parts.take(give(first), MiB);
+  room = async () => {
+    if ((await parts.held(one.part)) !== undefined)
+      throw new GroveIndexError("disk_full", "The disk is full.");
+  };
+  const next = picture("another part");
+  const taken = await parts.take(give(next), MiB);
+  assert.equal(await parts.held(one.part), undefined);
+  assert.equal(await parts.held(taken.part), next.length);
 });

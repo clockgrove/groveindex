@@ -285,7 +285,7 @@ async function resolveViews(
 }
 
 /** What a request asks for, as logged: a path outside the API is never repeated. */
-function asked(path: string) {
+function asked(path: string, method = "POST") {
   if (path === CAPABILITIES_PATH) return { operation: "capabilities" };
   if (path === COLLECTIONS_PATH) return { operation: "collections" };
   if (path === "/mcp") return { operation: "mcp" };
@@ -301,6 +301,8 @@ function asked(path: string) {
         : "job",
       collection,
     };
+  if (name !== undefined && op === "parts")
+    return { operation: method === "PUT" ? "put-part" : "part", collection };
   return { operation: name !== undefined && isOperation(op) ? op : "unknown", collection };
 }
 
@@ -441,7 +443,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     const op = new Usage();
     const requestId = randomUUID();
     await operate(op, next);
-    const { operation: name, collection } = asked(c.req.path);
+    const { operation: name, collection } = asked(c.req.path, c.req.method);
     const key = c.var.key as Access | undefined;
     metrics.request(name, op);
     c.res.headers.set("X-Request-Id", requestId);
