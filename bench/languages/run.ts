@@ -3,12 +3,14 @@
  * difference between two languages is the search's and not the set's.
  *
  * `node bench/languages/run.ts [--model <candidate>] [--cloudflare live|replay --cloudflare-recording p]
- * [--json p]`, or `--fixture` offline. See docs/bench.md.
+ * [--language <code>]... [--questions <n>] [--reranker none|<module>] [--json p]`, or `--fixture`
+ * offline. See docs/bench.md.
  */
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { Embedder } from "../../src/embedder.ts";
 import { defaultModelsDir } from "../../src/paths.ts";
@@ -50,9 +52,13 @@ export function languageSet(rows: Row[]): LanguageSet {
   return { passages, questions };
 }
 
-async function download(): Promise<Map<string, LanguageSet>> {
+/** The sets of these languages, or of all; `limit` takes that many questions, the same in every language. */
+async function download(languages?: string[], limit?: number): Promise<Map<string, LanguageSet>> {
+  const unknown = languages?.find((code) => !set.files.some(({ language }) => language === code));
+  if (unknown !== undefined) throw new Error(`The set has no language ${unknown}`);
   const sets = new Map<string, LanguageSet>();
   for (const file of set.files) {
+    if (languages && !languages.includes(file.language)) continue;
     const response = await fetch(`${set.source}/resolve/${set.revision}/${file.path}`, {
       signal: AbortSignal.timeout(120_000),
     });
@@ -61,7 +67,8 @@ async function download(): Promise<Map<string, LanguageSet>> {
     if (createHash("sha256").update(data).digest("hex") !== file.sha256)
       throw new Error(`${file.path}: sha256 mismatch`);
     const lines = data.toString("utf8").trim().split("\n");
-    sets.set(file.language, languageSet(lines.map((line) => JSON.parse(line) as Row)));
+    const { passages, questions } = languageSet(lines.map((line) => JSON.parse(line) as Row));
+    sets.set(file.language, { passages, questions: questions.slice(0, limit) });
   }
   return sets;
 }
@@ -130,7 +137,12 @@ interface Score {
 
 export async function measure(
   sets: Map<string, LanguageSet>,
-  o: { embedder: Embedder; reranker?: Reranker },
+  o: {
+    embedder: Embedder;
+    reranker?: Reranker;
+    /** False: each language's questions search its own documents only. */
+    across?: boolean;
+  },
 ): Promise<Score[]> {
   const root = await mkdtemp(join(tmpdir(), "groveindex-languages-"));
   const ranks = new Map<string, number[]>();
@@ -155,7 +167,11 @@ export async function measure(
         for (let at = 0; at < all.length; at += 100) await index.put(all.slice(at, at + 100));
         for (const [language, { questions }] of sets) {
           // Every language with itself, and with English both ways.
-          if (language !== documents && language !== "en" && documents !== "en") continue;
+          if (
+            language !== documents &&
+            (o.across === false || (language !== "en" && documents !== "en"))
+          )
+            continue;
           const searches: [string, Mode, boolean][] = [
             ["keyword", "keyword", false],
             ["vector", "vector", false],
@@ -253,6 +269,9 @@ if (import.meta.main) {
       ...cloudflareOptions,
       fixture: { type: "boolean", default: false },
       model: { type: "string", default: "all-MiniLM-L6-v2" },
+      language: { type: "string", multiple: true },
+      questions: { type: "string" },
+      reranker: { type: "string" },
       json: { type: "string" },
     },
   });
@@ -266,14 +285,20 @@ if (import.meta.main) {
     const manifest = candidates.encoders.find(({ id }) => id === values.model);
     if (!manifest) throw new Error(`--model is one of the encoders in candidates.json`);
     await setupModel({ modelsDir, manifest });
-    await setupModel({ modelsDir, manifest: candidates.reranker });
     embedder = remembering(await loadTextModel(modelsDir, manifest));
-    reranker = await loadReranker(modelsDir, candidates.reranker);
+    if (values.reranker === undefined) {
+      await setupModel({ modelsDir, manifest: candidates.reranker });
+      reranker = await loadReranker(modelsDir, candidates.reranker);
+    } else if (values.reranker !== "none") {
+      const module = await import(pathToFileURL(resolve(values.reranker)).href);
+      reranker = await (module.default as (modelsDir: string) => Promise<Reranker>)(modelsDir);
+    }
   }
-  const scores = await measure(values.fixture ? fixtureSets() : await download(), {
-    embedder,
-    reranker,
-  });
+  const limit = values.questions === undefined ? undefined : Number(values.questions);
+  if (limit !== undefined && !(Number.isInteger(limit) && limit > 0))
+    throw new Error("--questions takes a whole number above 0");
+  const sets = values.fixture ? fixtureSets() : await download(values.language, limit);
+  const scores = await measure(sets, { embedder, reranker, across: values.language === undefined });
   await cloudflare?.save();
   const report = {
     model: cloudflare?.label ?? embedder.id,

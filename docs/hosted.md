@@ -101,7 +101,7 @@ With `cloudflare/baai/bge-base-en-v1.5`, Cloudflare embeds the documents and the
 
 The server images hold the copy, 111 MB, and load it only for this embedder. Without the image, the words go to Cloudflare like the documents.
 
-**This model is for English only.** It reads at most 512 tokens of a passage. For other languages, choose `cloudflare/qwen/qwen3-embedding-0.6b` before you load documents: changing the embedder means a rebuild. It embeds the words of each search at Cloudflare, which adds a call to the search. [Full text](concepts.md) is set up for English too, and does not divide Chinese, Japanese or Thai into words, so there a search relies on the embedder. For recordings, also set [the speech model](models.md#the-language-of-recordings).
+**This model is for English only.** It reads at most 512 tokens of a passage. For other languages, choose `cloudflare/qwen/qwen3-embedding-0.6b` before you load documents: changing the embedder means a rebuild. It embeds the words of each search at Cloudflare, which adds a call to the search. [Languages other than English](models.md#languages-other-than-english) compares the settings. For recordings, also set [the speech model](models.md#the-language-of-recordings).
 
 ## Bedrock
 
