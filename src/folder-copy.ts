@@ -367,6 +367,8 @@ export class Follower {
   private readonly stale = new Map<string, number>();
   /** The record the folder holds. */
   applied!: Applied;
+  /** Why the last look at the copy failed, while it is tried again. */
+  failure?: unknown;
 
   private constructor(bucket: ReturnType<typeof copyBucket>) {
     this.bucket = bucket;
@@ -405,6 +407,7 @@ export class Follower {
         const format = FOLDER_FORMAT_VERSION;
         const next = await follow(this.bucket, dir, { format, from: this.applied, closed: signal });
         const now = performance.now();
+        this.failure = undefined;
         if (next) {
           this.applied = { record: next.record, etag: next.etag };
           if (next.reset) reset();
@@ -419,6 +422,7 @@ export class Follower {
         }
       } catch (error) {
         if (signal.aborted) return;
+        this.failure = error;
         // A bucket that cannot be reached is asked again.
         if (error instanceof GroveIndexError && error.code !== "unavailable") return ended(error);
       }

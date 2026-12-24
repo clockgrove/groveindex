@@ -407,11 +407,13 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   await index.put(ordinary.slice(0, 2));
   assert.ok(await published());
   // A search can fail while the tables change; the last failure is shown if it never ends.
-  let failure: unknown;
-  const done = until(async () => (await found().catch((error) => void (failure = error))) === 2);
-  const outcome = await Promise.race([done.then(() => "follows"), ended.promise]).catch(
-    (error) => failure ?? error,
-  );
+  let last: unknown;
+  const done = until(async () => (last = await found().catch((error) => error)) === 2, 20_000);
+  const outcome = await Promise.race([done.then(() => "follows"), ended.promise]).catch(() => ({
+    found: last,
+    follower: follower.failure,
+    holds: follower.applied.record.tables,
+  }));
   assert.equal(outcome, "follows");
   await index.put(ordinary.slice(2, 3));
   assert.ok(await published());
