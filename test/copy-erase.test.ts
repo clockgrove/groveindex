@@ -563,6 +563,129 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
   );
 });
 
+test("a takeover writes nothing again when no removal is open, and erases a removal that reached the tables after the ledger was cut", {
+  timeout,
+}, async (t) => {
+  const { s3, bucket, copy, open, reader, objects, current } = await place(t);
+  const tables = async () =>
+    (await objects())
+      .map(({ name }) => name)
+      .filter((name) => /\.lance\/(data|_indices)\//.test(name));
+  const holding = async () =>
+    (await objects()).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
+  const adopted = async () => {
+    const dir = await tempDir("copy-erase");
+    t.after(() => cleanup(dir));
+    await adoptCopy(dir, copy);
+    return dir;
+  };
+  const found = async (index: LocalIndex) =>
+    (await index.find({ words: "bridges" })).hits.map(({ id }) => id).sort();
+  const first = await open();
+  await first.index.put([
+    ...ordinary.slice(0, 3),
+    { id: "gone", markdown: `${WORD} gone, about bridges` },
+  ]);
+  await first.index.close();
+  assert.equal((await current()).ahead, false);
+  // What the writer before left: an object that `current` does not name, as after a kill between
+  // an upload and its swap, and in a folder a queue file that its ledger does not name.
+  const stray = { ...bucket.target(""), Key: "copy/queue/stray" };
+  await bucket.client.send(new PutObjectCommand({ ...stray, Body: WORD }));
+  const again = await tempDir("copy-restored");
+  t.after(() => cleanup(again));
+  await mkdir(join(again, "queue"), { recursive: true });
+  await writeFile(join(again, "queue", "stray"), WORD);
+  await restore(bucket, again, { format });
+  assert.deepEqual(await readdir(join(again, "queue")), []);
+
+  // Nothing is left to erase: the folder that takes over writes no table file again.
+  const before = await tables();
+  const quiet = await open(await adopted());
+  // Its first publish has nothing to send, and deletes what the record does not name.
+  assert.ok(await quiet.store.copy!.reach());
+  assert.equal(
+    (await objects()).some(({ name }) => name === stray.Key),
+    false,
+  );
+  assert.equal((await quiet.index.finishRemoval()).complete, true);
+  await quiet.published();
+  assert.deepEqual(await tables(), before);
+
+  // A removal's rows go after a publish has cut the ledger and before it reads the tables, and
+  // the disk is lost before the next publish: the copy holds the rows' files and no record.
+  const publisher = (
+    quiet.store.copy as unknown as { copy: { options: { afterCut?: () => Promise<void> } } }
+  ).copy;
+  // A search of the index shows what the copy holds; this one shows the folder.
+  const folder = await reader(quiet.store.dir);
+  t.after(() => folder.close());
+  let removing: Promise<unknown> | undefined;
+  publisher.options.afterCut = async () => {
+    publisher.options.afterCut = undefined;
+    removing = quiet.index.remove(["gone"]).catch(() => {});
+    await until(async () => !(await found(folder)).includes("gone"));
+  };
+  const held = Promise.withResolvers<void>();
+  let swapped = false;
+  s3.onPut(async (path) => {
+    if (path.endsWith("/current")) swapped = true;
+    else if (swapped) await held.promise;
+  });
+  const saving = quiet.store.copy!.reach().catch(() => {});
+  await until(async () => (await current()).ahead === true);
+  assert.ok((await holding()).length > 0);
+  const dir = await adopted();
+  s3.onPut(undefined);
+  held.resolve();
+  await Promise.all([saving, removing]);
+  await Promise.resolve(quiet.index.close()).catch(() => {});
+  const next = await open(dir);
+  t.after(() => next.index.close());
+
+  assert.deepEqual(await found(next.index), ["note-0", "note-1", "note-2"]);
+  for (let looks = 0; !(await next.index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes");
+  assert.deepEqual(await holding(), []);
+  assert.deepEqual(
+    (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name),
+    [],
+  );
+  assert.equal((await current()).ahead, false);
+});
+
+test("a value that a patch took out is erased by the folder that takes the copy over", {
+  timeout,
+}, async (t) => {
+  const { copy, open, objects, current } = await place(t);
+  const first = await open();
+  await first.index.put([
+    ...ordinary,
+    { id: "kept", markdown: "about bridges", fields: { owner: WORD } },
+  ]);
+  await first.index.patch("kept", { owner: "someone" });
+  await first.index.close();
+  // The copy's ledger records it, so the folder that takes over erases this and nothing else.
+  assert.equal((await current()).ahead, false);
+  const dir = await tempDir("copy-erase");
+  t.after(() => cleanup(dir));
+  await adoptCopy(dir, copy);
+  const { index, published } = await open(dir);
+  t.after(() => index.close());
+  const holding = async () => {
+    assert.ok(await published());
+    const all = [...(await filesOf(dir)), ...(await objects())];
+    return all.filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
+  };
+  assert.ok((await holding()).length > 0, "it waits");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 24 * 60 * 60_000 });
+  for (let i = 0; i < 3; i++) {
+    await index.finishRemoval();
+    t.mock.timers.tick(121_000);
+  }
+  assert.deepEqual(await holding(), []);
+});
+
 test("a follower goes on after the writer's reset, and answers from the new index", {
   timeout,
 }, async (t) => {

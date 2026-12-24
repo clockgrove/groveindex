@@ -2575,9 +2575,9 @@ export class LanceStore implements Store {
     const names = [this.layout.rowsName, ...(o.keepVectors ? [] : ["vectors"])];
     if (await this.table(this.layout.rowsName, "read"))
       await this.forgetUnused(undefined, o.keepVectors ? o.tree : undefined);
-    if (!o.keepVectors) (await this.ledger())?.clearVendorJobs();
     // What the dropped rows leave behind is recorded before they go, and nothing waits for them.
     await this.commit();
+    if (!o.keepVectors) (await this.ledger())?.clearVendorJobs();
     // The record of the embedders is the folder's, wherever it was written.
     for (const name of await this.documentTables())
       if (name !== this.layout.rowsName)
@@ -2683,8 +2683,8 @@ export class LanceStore implements Store {
   async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
     const scope = `tree = ${sqlString(tree)}`;
     return this.batch(async () => {
-      if (o.keepVectors && (await this.table(this.layout.rowsName, "read")))
-        await this.forgetUnused(tree, tree);
+      if (await this.table(this.layout.rowsName, "read"))
+        await this.forgetUnused(tree, o.keepVectors ? tree : undefined);
       const { rowsName } = this.layout;
       // A collection can hold more documents than one commit should name, so each page is one.
       const paged = {
@@ -2707,7 +2707,8 @@ export class LanceStore implements Store {
           }
           return keep;
         },
-        () => this.clearBuild(tree, o),
+        // What the cached vectors leave in their files is recorded before they go.
+        () => this.commit().then(() => this.clearBuild(tree, o)),
       );
     });
   }
@@ -2717,6 +2718,8 @@ export class LanceStore implements Store {
       await this.forgetUnused(tree, o.keepVectors ? tree : undefined);
       // This takes the collection's parts, documents and build record.
       await this.change((changes) => changes.remove({ tree }));
+      // What the cached vectors leave in their files is recorded before they go.
+      await this.commit();
       await this.clearBuild(tree, o);
     });
   }
