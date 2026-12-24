@@ -6,7 +6,7 @@ name: Language bench
 run-name: "Language bench: ${{ inputs.model }}"
 on:
   # For this branch only, until the workflow can be started by hand: the local models, no secrets,
-  # with the final word lists.
+  # with the word rule of three.
   push:
     branches: [language-quality]
     paths: [.github/workflows/language-bench.yml]
@@ -19,7 +19,7 @@ on:
         default: cloudflare/qwen/qwen3-embedding-0.6b
 
 concurrency:
-  group: language-bench
+  group: language-bench-${{ github.sha }}
   cancel-in-progress: false
 
 permissions:
