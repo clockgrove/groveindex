@@ -1,0 +1,70 @@
+import { open } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import type * as Lance from "@lancedb/lancedb";
+
+const sync = { local_fsync: "true" };
+
+/**
+ * Connects to the LanceDB tables of a folder: a commit is on the disk when it returns, and a read
+ * sees the newest version, whichever program wrote it.
+ *
+ * Each table is given `local_fsync` as it is made or opened. LanceDB ignores it on a connection to
+ * a path. On one to a `file://` URL it also makes a folder by the encoded path's name, such as
+ * `my%20photos` beside `my photos`, and fails where it may not make one.
+ */
+export async function connectFolder(
+  lancedb: Pick<typeof Lance, "connect">,
+  dir: string,
+  session?: Lance.Session,
+): Promise<Lance.Connection> {
+  const db = await lancedb.connect(dir, {
+    readConsistencyInterval: 0,
+    ...(session && { session }),
+  });
+  const { createTable, createEmptyTable, openTable } = db;
+  return Object.assign(db, {
+    createTable: (name: string, data: Lance.Data, options?: Partial<Lance.CreateTableOptions>) =>
+      createTable.call(db, name, data, undefined, { ...options, storageOptions: sync }),
+    createEmptyTable: (
+      name: string,
+      schema: Lance.SchemaLike,
+      options?: Partial<Lance.CreateTableOptions>,
+    ) => createEmptyTable.call(db, name, schema, undefined, { ...options, storageOptions: sync }),
+    openTable: (name: string) => openTable.call(db, name, undefined, { storageOptions: sync }),
+  });
+}
+
+/** Connects to the LanceDB tables of a bucket, where a commit returns once the bucket has it. */
+export function connectBucket(
+  lancedb: Pick<typeof Lance, "connect">,
+  uri: string,
+  storageOptions: Record<string, string>,
+  session?: Lance.Session,
+): Promise<Lance.Connection> {
+  return lancedb.connect(uri, { storageOptions, ...(session && { session }) });
+}
+
+/**
+ * Forces the names in a folder to the disk, and those in each folder above it as far as `top`, so
+ * that new files and folders are found after a power cut.
+ */
+export async function syncFolders(folder: string, top?: string): Promise<void> {
+  // Windows cannot open a folder to sync it.
+  if (process.platform === "win32") return;
+  const last = top && resolve(top);
+  for (let path = resolve(folder); ; path = dirname(path)) {
+    try {
+      const handle = await open(path, "r");
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      // A folder above that this process may not open is not one it made.
+      if (path === resolve(folder) || (error as NodeJS.ErrnoException).code === "EIO") throw error;
+      return;
+    }
+    if (path === last || path === dirname(path)) return;
+  }
+}

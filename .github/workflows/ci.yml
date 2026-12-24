@@ -51,11 +51,19 @@ jobs:
       - name: Lint and type-check
         run: corepack pnpm check
 
+      # The runners need not have strace, which counts the sync calls of a save.
+      - name: Test that a save reaches the disk
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends strace
+          node --test test/durable.test.ts
+        env:
+          GROVEINDEX_TEST_STRACE: "1"
+
       # Ubuntu's runners forbid the user namespaces the parser sandbox needs. The test jobs keep that,
       # as a server must also work there, so the sandbox's own tests run here.
       - name: Let the parser sandbox start
         run: |
-          sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
