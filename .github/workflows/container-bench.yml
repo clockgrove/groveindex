@@ -42,10 +42,6 @@ on:
         description: Only prove and time the copy of a folder index, in a bucket made for the run
         type: boolean
         default: false
-      old_image:
-        description: Only try whether an image of an earlier deploy still starts
-        type: boolean
-        default: false
       region:
         description: Make the bucket of the always-on check near this region
         type: choice
@@ -54,7 +50,7 @@ on:
 
 concurrency:
   # The storage check deploys nothing, and the others deploy under names of their own.
-  group: ${{ inputs.old_image && 'old-image' || inputs.copy && format('folder-copy-{0}', github.run_id) || inputs.storage_only && 'storage-check' || inputs.awake_minutes != '0' && 'container-awake' || inputs.soak_minutes != '0' && 'container-soak' || inputs.proof && 'container-proof' || 'container-bench' }}
+  group: ${{ inputs.copy && format('folder-copy-{0}', github.run_id) || inputs.storage_only && 'storage-check' || inputs.awake_minutes != '0' && 'container-awake' || inputs.soak_minutes != '0' && 'container-soak' || inputs.proof && 'container-proof' || 'container-bench' }}
   cancel-in-progress: false
 
 permissions:
@@ -104,29 +100,8 @@ jobs:
         if: ${{ always() && env.GROVEINDEX_TEST_BUCKET != '' }}
         run: node bench/container/bucket-copy.ts remove
 
-  old-image:
-    if: ${{ inputs.old_image }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
-      WRANGLER_SEND_METRICS: "false"
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26.15.0
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --prefix deploy/cloudflare
-      - run: node bench/container/old-image.ts
-
   bench:
-    if: ${{ !inputs.copy && !inputs.old_image }}
+    if: ${{ !inputs.copy }}
     runs-on: ubuntu-26.04
     timeout-minutes: 350
     env:
