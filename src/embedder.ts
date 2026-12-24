@@ -1,3 +1,4 @@
+import type { MatchScale } from "./mix.ts";
 import { inputsOf } from "./portable.ts";
 import type { PassageModel } from "./passages.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST } from "./model-manifest.ts";
@@ -53,6 +54,8 @@ export interface Embedder {
   /** The pinned revision of the weights (a commit), or a version for scripted embedders. */
   readonly revision: string;
   readonly dimension: number;
+  /** For a picture model: how its cosine similarity becomes the probability that words match a picture. Without it, pictures have no share of a words search beside text. */
+  readonly match?: MatchScale;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
   /** True when a hosted space embeds a search's words with a local copy of its model: they go nowhere and cost nothing. */

@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import {
+  firstRead,
   mergeByScore,
   mixWords,
   rankAcross,
   rankingsFor,
   type SearchIndex,
-  wordTops,
 } from "../src/find.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { openStore } from "../src/open-store.ts";
@@ -89,7 +89,7 @@ describe("rankings merged across stores by their own score", () => {
       {},
       [embedder],
     );
-    const tops = await wordTops([{ store: remote, filter }], "mossy rock", {});
+    const { tops } = await firstRead([{ store: remote, filter }], rankings, "mossy rock", {}, 100);
     assert.deepEqual(got, mixWords(lists, rankings, { tops }));
   });
 });

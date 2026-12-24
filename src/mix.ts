@@ -5,12 +5,16 @@
  * any one passage reaches for that word alone; a word no passage holds counts as much as the
  * largest of the others. A passage's keyword part `k` is its keyword score over `ideal`, at most 1,
  * and the keyword ranking's first passage sets the keyword `weight`. A vector ranking's part `v`
- * runs from 1 at its first passage to 0 at its anchor, the `ANCHOR`th passage, and stays 0 below.
+ * runs from 1 at its first passage to 0 at its anchor, the `ANCHOR`th passage, and stays 0 below;
+ * several rankings of one kind, a space each, count as their mean.
  * The vector rankings share the rest: pictures take the picture model's match probability for
- * their first passage, with its odds multiplied by `pictureOdds`, and text the remainder; sound
- * and a picture model without a match probability count the same as the others. A passage scores
+ * their first passage, with its odds multiplied by `pictureOdds`, and text the remainder. Sound,
+ * and a picture model without a match probability, has no share while a text ranking has
+ * passages; without text it ranks as the vectors. A passage scores
  * `weight * k + (1 - weight) * v`. A document scores the same from the best of each part over its
- * passages, and answers at its best single passage.
+ * passages. It answers at its best single passage: a place in the document before the row that
+ * stands for its whole text, and a text passage before a view without text where full text found
+ * the words in the document's text.
  *
  * The documents within each ranking's first `ANCHOR` passages come first, scored by those
  * passages alone, so their order is the same however deep the rankings were read. The document
@@ -35,6 +39,10 @@ export interface MixPassage {
   key: string;
   document: string;
   score: number;
+  /** True for a row that stands for the whole document and no place in it: a place answers before it. */
+  whole?: boolean;
+  /** True for a text or transcript passage. */
+  text?: boolean;
 }
 
 export interface MixList {
@@ -65,13 +73,14 @@ export function matchProbability(cosine: number, match: MatchScale): number {
 
 interface Parts {
   k: number;
-  text: number;
-  pictures: number;
-  sound: number;
   keyword: number;
+  /** The part in each vector ranking, by the ranking's position. */
+  each: number[];
+  /** The best vector part before its floor at 0: it orders documents below every anchor. */
+  raw: number;
 }
 
-const PARTS = ["k", "text", "pictures", "sound", "keyword"] as const;
+const PARTS = ["k", "keyword", "raw"] as const;
 
 function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string>): Mixed[] {
   const cut = lists.map((l) => ({ ...l, passages: l.passages.slice(0, depth) }));
@@ -81,20 +90,30 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
   const part = (score: number) => (ideal > 0 ? Math.min(1, score / ideal) : 0);
   const weight = part(keywords?.passages[0]?.score ?? 0);
   const has = { text: !!first("text"), pictures: !!first("pictures"), sound: !!first("sound") };
-  const pictures = first("pictures");
+  // A ranking without a match probability (sound, or a picture model without a scale) has no
+  // share while a text ranking has passages: nothing says how its scores compare with text.
+  const pictures =
+    cut.find((l) => l.kind === "pictures" && l.passages.length > 0 && l.match) ?? first("pictures");
   const picture = !has.pictures
     ? 0
     : !has.text
       ? 1
       : pictures?.match
         ? matchProbability((pictures.passages[0] as MixPassage).score, pictures.match)
-        : 0.5;
-  const sound = !has.sound ? 0 : has.text || has.pictures ? 0.5 : 1;
-  const passages = new Map<string, Parts & { document: string }>();
+        : 0;
+  const sound = !has.sound || has.text ? 0 : has.pictures ? 0.5 : 1;
+  const passages = new Map<string, Parts & { document: string; tier: number }>();
   const at = (p: MixPassage) => {
     let parts = passages.get(p.key);
     if (!parts) {
-      parts = { document: p.document, k: 0, text: 0, pictures: 0, sound: 0, keyword: 0 };
+      parts = {
+        document: p.document,
+        tier: p.whole ? 0 : p.text ? 2 : 1,
+        k: 0,
+        keyword: 0,
+        raw: Number.NEGATIVE_INFINITY,
+        each: lists.map(() => 0),
+      };
       passages.set(p.key, parts);
     }
     return parts;
@@ -110,24 +129,41 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
     for (const p of list.passages) {
       const v = high > floor ? Math.max(0, (p.score - floor) / (high - floor)) : 1;
       const parts = at(p);
-      parts[list.kind] = Math.max(parts[list.kind], v);
+      if (high > floor) parts.raw = Math.max(parts.raw, (p.score - floor) / (high - floor));
+      parts.each[cut.indexOf(list)] = v;
     }
   }
+  // Several rankings of one kind (a space each) count the same: the kind's part is their mean.
+  const mean = (x: Parts, kind: MixList["kind"]) => {
+    const at = cut.flatMap((l, i) => (l.kind === kind && l.passages.length > 0 ? [i] : []));
+    return at.length ? at.reduce((sum, i) => sum + (x.each[i] as number), 0) / at.length : 0;
+  };
   const vector = (x: Parts) =>
-    (1 - sound) * (picture * x.pictures + (1 - picture) * x.text) + sound * x.sound;
+    (1 - sound) * (picture * mean(x, "pictures") + (1 - picture) * mean(x, "text")) +
+    sound * mean(x, "sound");
   // A document's parts are each the best of its passages; it is shown at its best single passage.
   const whole = new Map<string, Parts>();
-  const shown = new Map<string, { key: string; score: number }>();
+  const shown = new Map<string, { key: string; score: number; tier: number }>();
+  const found = new Set<string>();
+  for (const x of passages.values()) if (x.tier === 2 && x.keyword > 0) found.add(x.document);
   for (const [key, x] of passages) {
     if (skip?.has(x.document)) continue;
     const d = whole.get(x.document);
-    if (!d) whole.set(x.document, { ...x });
-    else for (const part of PARTS) d[part] = Math.max(d[part], x[part]);
+    if (!d) whole.set(x.document, { ...x, each: [...x.each] });
+    else {
+      for (const part of PARTS) d[part] = Math.max(d[part], x[part]);
+      x.each.forEach((v, i) => {
+        d.each[i] = Math.max(d.each[i] as number, v);
+      });
+    }
     const score = weight * x.k + (1 - weight) * vector(x);
     const had = shown.get(x.document);
-    if (!had || score > had.score) shown.set(x.document, { key, score });
+    // A place answers before the whole-text row; where full text found a text passage, text answers before a view without it.
+    const tier = x.tier === 2 && !found.has(x.document) ? 1 : x.tier;
+    if (!had || tier > had.tier || (tier === had.tier && score > had.score))
+      shown.set(x.document, { key, score, tier });
   }
-  const best = new Map<string, Mixed & { keyword: number; vector: number }>();
+  const best = new Map<string, Mixed & { keyword: number; vector: number; raw: number }>();
   for (const [document, x] of whole) {
     const v = vector(x);
     const key = (shown.get(document) as { key: string }).key;
@@ -137,6 +173,7 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
       score: weight * x.k + (1 - weight) * v,
       keyword: x.keyword,
       vector: v,
+      raw: x.raw,
     });
   }
   return [...best.values()]
@@ -145,6 +182,7 @@ function order(lists: MixList[], ideal: number, depth: number, skip?: Set<string
         b.score - a.score ||
         b.keyword - a.keyword ||
         b.vector - a.vector ||
+        b.raw - a.raw ||
         (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
     )
     .map(({ document, key, score }) => ({ document, key, score }));

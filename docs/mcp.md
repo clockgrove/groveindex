@@ -172,7 +172,7 @@ A `find` hit looks like this:
 ```json
 {
   "rank": 1,
-  "score": 0.0656,
+  "score": 0.7312,
   "view": "",
   "media": "image",
   "signals": [{ "signal": "words-image", "rank": 1, "score": 0.5774, "space": "siglip2-base" }],
