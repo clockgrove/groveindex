@@ -65,7 +65,7 @@ console.log(server.url); // http://127.0.0.1:7700
 | `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                         |
 | `cacheLimit`            | a quarter of memory        | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory).          |
 | `bodyBudget`            | an eighth of memory        | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory).         |
-| `stopTimeoutMs`         | 20000                      | Milliseconds requests in progress may finish once `close()` or a signal stops the server (0 to 600000).      |
+| `stopTimeoutMs`         | 20000                      | Milliseconds the work in progress may finish once `close()` or a signal stops the server (0 to 600000).     |
 | `documentTimeoutMs`     | 600000                     | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages. |
 | `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                    |
 | `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                         |

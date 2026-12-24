@@ -326,6 +326,10 @@ export class FolderCopy {
     const doubt = Promise.withResolvers<boolean>();
     const told = () => doubt.resolve(false);
     this.doubts.add(told);
+    // A call that is ended does not wait for the bucket.
+    const ended = endSignal();
+    if (ended?.aborted) told();
+    ended?.addEventListener("abort", told, { once: true });
     this.reaching++;
     const landed = this.publish(thorough).then(
       () => {
@@ -343,6 +347,7 @@ export class FolderCopy {
     try {
       return await Promise.race([landed, doubt.promise]);
     } finally {
+      ended?.removeEventListener("abort", told);
       this.doubts.delete(told);
     }
   }

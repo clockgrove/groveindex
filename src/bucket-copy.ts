@@ -426,7 +426,7 @@ async function create(
       // An upload that is not completed keeps its parts in the bucket until it is ended.
       await client
         .send(new AbortMultipartUploadCommand({ ...to, UploadId }), {
-          abortSignal: AbortSignal.timeout(REQUEST_MS),
+          abortSignal: AbortSignal.timeout(closed?.aborted ? 1_000 : REQUEST_MS),
         })
         .catch(() => {});
       throw error;
@@ -1169,7 +1169,7 @@ export class BucketCopy {
       const marks = ledger.marks();
       if (!marks.landed || marks.sending) return false;
       const listed: string[] = [];
-      for await (const { key, at } of listS3Objects(bucket, ""))
+      for await (const { key, at } of listS3Objects(bucket, "", signal))
         if (!key.startsWith("probe/") || at < Date.now() - PROBE_MS) listed.push(key);
       const { Bucket, Key: Prefix } = bucket.target("");
       const uploads: { Key: string; UploadId: string }[] = [];
