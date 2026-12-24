@@ -88,17 +88,17 @@ For questions in one language about documents in another, use a multilingual mod
 
 The [language bench](bench.md#language-bench) gives the reasons. Each score is the mean reciprocal rank of the right passage, 1 being always first, over the same 900 questions in each language:
 
-| Language | Default search | Keyword only, no reranker | Multilingual model, no reranker | Multilingual model, default reranker |
-| -------- | -------------: | ------------------------: | ------------------------------: | -----------------------------------: |
-| English  |           0.96 |                      0.91 |                            0.95 |                                 0.97 |
-| Spanish  |           0.73 |                      0.83 |                            0.91 |                                 0.80 |
-| German   |           0.74 |                      0.81 |                            0.89 |                                 0.76 |
-| Japanese |           0.23 |                      0.78 |                            0.90 |                                 0.39 |
-| Chinese  |           0.32 |                      0.88 |                            0.93 |                                 0.44 |
-| Arabic   |           0.16 |                      0.69 |                            0.83 |                                 0.29 |
-| Hindi    |           0.20 |                      0.67 |                            0.81 |                                 0.34 |
+| Language | Default search | Keyword only, no reranker | Multilingual model, no reranker | Multilingual model, default reranker | Qwen on Cloudflare, no reranker |
+| -------- | -------------: | ------------------------: | ------------------------------: | -----------------------------------: | ------------------------------: |
+| English  |           0.96 |                      0.91 |                            0.95 |                                 0.97 |                            0.95 |
+| Spanish  |           0.73 |                      0.83 |                            0.91 |                                 0.80 |                            0.91 |
+| German   |           0.74 |                      0.81 |                            0.89 |                                 0.76 |                            0.89 |
+| Japanese |           0.23 |                      0.78 |                            0.90 |                                 0.39 |                            0.90 |
+| Chinese  |           0.32 |                      0.88 |                            0.93 |                                 0.44 |                            0.92 |
+| Arabic   |           0.16 |                      0.69 |                            0.83 |                                 0.29 |                            0.83 |
+| Hindi    |           0.20 |                      0.67 |                            0.81 |                                 0.34 |                            0.80 |
 
-The multilingual model there is `multilingual-e5-small`, which `gidx setup` does not install. The Qwen models have no scores yet. Arabic and Hindi stay the weakest, also with a multilingual model.
+The multilingual model there is `multilingual-e5-small`, which `gidx setup` does not install. Qwen is `cloudflare/qwen/qwen3-embedding-0.6b`; the same model on a local server is not scored. Arabic and Hindi stay the weakest, also with a multilingual model.
 
 ## The language of recordings
 
