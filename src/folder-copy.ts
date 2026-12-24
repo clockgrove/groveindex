@@ -481,7 +481,8 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<voi
  */
 export class Follower {
   private readonly bucket: ReturnType<typeof copyBucket>;
-  private readonly closed = new AbortController();
+  private closed = new AbortController();
+  private ended!: (error: unknown) => void;
   /** When each file that the copy no longer names was first seen so. */
   private readonly stale = new Map<string, number>();
   /** The record the folder holds. */
@@ -513,6 +514,7 @@ export class Follower {
       throw error;
     }
     follower.dir = dir;
+    follower.ended = ended;
     follower.running = follower.run(dir, ended);
     return follower;
   }
@@ -561,7 +563,9 @@ export class Follower {
         if (next) this.applied = { record: next.record, etag: next.etag };
       }
     } catch (error) {
-      // The next call goes on from here: the following has ended either way.
+      // It follows again, and the next call goes on from here.
+      this.closed = new AbortController();
+      this.running = this.run(this.dir, this.ended);
       throw error instanceof GroveIndexError
         ? error
         : new GroveIndexError("unavailable", "The copy could not be taken over.", { cause: error });

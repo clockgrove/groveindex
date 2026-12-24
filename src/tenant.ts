@@ -162,6 +162,14 @@ export class Tenant {
     return this.follower !== undefined;
   }
 
+  /** Whether the server takes saves: it neither follows a copy nor lost its own to another server. */
+  get writes(): boolean {
+    if (this.follows) return false;
+    for (const index of this.indexes.values())
+      if (index instanceof LocalIndex && index.replaced) return false;
+    return true;
+  }
+
   private promote?: () => Promise<void>;
   private promoting?: Promise<void>;
 

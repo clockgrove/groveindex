@@ -590,6 +590,8 @@ type Last = Applied & { names: Set<string>; queue: string[] };
 export class BucketCopy {
   private last?: Last;
   private waiting?: PromiseWithResolvers<void>;
+  /** Ends the pause between two tries. */
+  private pause?: AbortController;
   private running = false;
   private sweeping = false;
   /** Resolved, and replaced, each time a round of deletes ends. */
@@ -705,6 +707,8 @@ export class BucketCopy {
   publish(): Promise<void> {
     this.waiting ??= Promise.withResolvers();
     const { promise } = this.waiting;
+    // A new call tries now: the pause after a failure is for a publish nobody waits for.
+    this.pause?.abort();
     if (!this.running) void this.run();
     return promise;
   }
@@ -744,7 +748,10 @@ export class BucketCopy {
         const later = this.waiting as PromiseWithResolvers<void> | undefined;
         later?.promise.then(callers.resolve, callers.reject);
         this.waiting = later ?? callers;
-        await sleep(pause, undefined, { signal: this.closed.signal }).catch(() => {});
+        this.pause = new AbortController();
+        const signal = AbortSignal.any([this.closed.signal, this.pause.signal]);
+        await sleep(pause, undefined, { signal }).catch(() => {});
+        this.pause = undefined;
         pause = Math.min(pause * 2, RETRY_MAX_MS);
       }
     }

@@ -45,9 +45,15 @@ async function place(t: TestContext) {
     };
     return { ...server, dir, client, lose, stop };
   };
-  const current = async () => {
+  const current = async (): Promise<Current | undefined> => {
     const reply = await fetch(`${s3.endpoint}/${s3.bucket}/copy/current`);
-    return reply.ok ? ((await reply.json()) as Current) : undefined;
+    if (!reply.ok) return undefined;
+    try {
+      return (await reply.json()) as Current;
+    } catch {
+      // The test server was read while it wrote the record.
+      return current();
+    }
   };
   const swaps = () =>
     s3.puts.filter(({ key, status }) => key === "copy/current" && status === 200).length;
@@ -204,6 +210,7 @@ test("a server whose copy another took over confirms nothing more", { timeout },
   assert.equal((await refused(old.client.put(note("later")))).code, "store_locked");
   assert.equal((await refused(old.client.remove(["a"]))).code, "store_locked");
   assert.equal((await old.client.status()).copy?.writer, false);
+  assert.equal((await fetch(`${old.url}/writez`)).status, 503);
   await old.stop();
 
   // Nothing of the new one was deleted by the old.
@@ -217,7 +224,7 @@ test("a server whose copy another took over confirms nothing more", { timeout },
 test("a follower takes the copy over when told: no search fails, and no answered save is lost", {
   timeout,
 }, async (t) => {
-  const { serve } = await place(t);
+  const { s3, serve } = await place(t);
   const old = await serve();
   await old.client.put(["a", "b"].map(note));
 
@@ -252,6 +259,20 @@ test("a follower takes the copy over when told: no search fails, and no answered
   })();
 
   await sleep(500);
+  // A takeover that fails for want of the bucket leaves it following.
+  const failedOnce = new Promise<void>((resolve) => {
+    next.child.stderr?.on("data", (chunk) => {
+      if (String(chunk).includes("not taken over")) resolve();
+    });
+  });
+  s3.down(true);
+  next.child.kill("SIGUSR2");
+  await failedOnce;
+  s3.down(false);
+  assert.equal(await writes(), false);
+  const followed = (await ids(next.client)).length;
+  await until(async () => (await ids(next.client)).length > followed);
+
   next.child.kill("SIGUSR2");
   // Its status says that it sends while it takes the copy over.
   const sending: unknown[] = [];
