@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { basename, dirname, join } from "node:path";
 
 export type Device = "auto" | "cpu";
 export type Provider = "cuda" | "coreml" | "dml" | "cpu";
@@ -33,6 +35,50 @@ function provider(device: Device, platform: NodeJS.Platform, arch: string): Prov
   if (platform === "win32" && arch === "x64") return "dml";
   return "cpu";
 }
+
+/** Where an NVIDIA driver shows itself: on Linux, and under WSL. */
+const NVIDIA = ["/proc/driver/nvidia", "/dev/nvidiactl", "/usr/lib/wsl/lib/libnvidia-ml.so.1"];
+
+let cuda: { lacks?: string } | undefined;
+
+let asked = false;
+
+/** Notes that `auto` was set by hand, so a machine that then runs on the CPU is told, driver or not. */
+export function askedForAccelerator(): void {
+  asked = true;
+}
+
+/**
+ * The library CUDA lacks on this machine, found once by loading what ONNX Runtime would load, so
+ * that no session is made only to fail. A machine with an NVIDIA driver, or one where `auto` was set by hand, is told, once.
+ */
+function cudaLacks(): string | undefined {
+  if (cuda) return cuda.lacks;
+  cuda = {};
+  try {
+    // The runtime is a dependency of the library that runs the models, so it is found from there.
+    const from = createRequire(import.meta.url);
+    const runtime = createRequire(from.resolve("@huggingface/transformers")).resolve(
+      "onnxruntime-node",
+    );
+    const library = join(
+      dirname(dirname(runtime)),
+      "bin/napi-v6/linux/x64/libonnxruntime_providers_cuda.so",
+    );
+    process.dlopen({ exports: {} }, library);
+  } catch (error) {
+    // Any other failure says nothing of CUDA: the library is no Node module, and loads as one never.
+    const lacks = /^(\S+): cannot open shared object file/.exec((error as Error).message)?.[1];
+    if (lacks === undefined) return undefined;
+    cuda.lacks = basename(lacks);
+    const told =
+      asked || process.env.GROVEINDEX_DEVICE === "auto" || NVIDIA.some((path) => existsSync(path));
+    if (told) console.warn(`no CUDA libraries (${cuda.lacks} not found), using the CPU`);
+  }
+  return cuda.lacks;
+}
+
+const here = { platform: process.platform, arch: process.arch, cudaLacks };
 
 function recordPath(dir: string, key: ModelKey) {
   return join(dir, `.provider-${key}`);
@@ -80,9 +126,10 @@ export function modelSession<T>(
   modelsDir: string,
   key: ModelKey,
   load: (provider: Provider) => Promise<T>,
-  host: { platform: NodeJS.Platform; arch: string } = process,
+  host: { platform: NodeJS.Platform; arch: string; cudaLacks?: () => string | undefined } = here,
 ) {
   let selected = provider(currentDevice(), host.platform, host.arch);
+  if (selected === "cuda" && host.cudaLacks?.() !== undefined) selected = "cpu";
   let pending: Promise<T> | undefined;
 
   let recorded: Promise<void> | undefined;

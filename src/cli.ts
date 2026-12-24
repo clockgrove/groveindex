@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
-import { currentDevice, type Device, withDevice } from "./device.ts";
+import { askedForAccelerator, currentDevice, type Device, withDevice } from "./device.ts";
 import type { BaselinePiece } from "./contract/baseline.ts";
 import type { CaptureForecast } from "./contract/conversion.ts";
 import type { PutDocument } from "./contract/documents.ts";
@@ -482,6 +482,7 @@ class DeviceCommand extends Command {
   override action(fn: Parameters<Command["action"]>[0]): this {
     return super.action((...args) => {
       const { device } = this.optsWithGlobals<{ device?: Device }>();
+      if (device === "auto") askedForAccelerator();
       return withDevice(device ?? currentDevice(), () => fn.apply(this, args));
     });
   }
@@ -1735,9 +1736,13 @@ export async function main(
 }
 
 let stoppedServing = false;
-const entry = process.argv[1];
-if (entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
+
+/** Runs the command this process was started with, and sets what it exits with. */
+export async function run(): Promise<void> {
   process.exitCode = await main(process.argv.slice(2));
   // A model that was at work when the server stopped does not hold the process.
   if (stoppedServing) setTimeout(() => process.exit(), 500).unref();
 }
+
+const entry = process.argv[1];
+if (entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href) await run();

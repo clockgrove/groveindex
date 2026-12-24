@@ -20,7 +20,7 @@ export async function serveProcess(t: TestContext, flags: string[], env: NodeJS.
 export const serveEnv = (t: TestContext, env: NodeJS.ProcessEnv) => start(t, ["--json"], env);
 
 async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv) {
-  const child = spawn(process.execPath, ["src/cli.ts", "serve", ...flags], {
+  const child = spawn(process.execPath, ["src/gidx.ts", "serve", ...flags], {
     env: { ...process.env, ...env },
   });
   const closed = once(child, "close");
