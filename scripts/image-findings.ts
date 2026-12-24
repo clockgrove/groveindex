@@ -29,16 +29,16 @@ const accepted: { id: string; package: string; reason: string }[] = read(
 
 /** What to change so that a build takes a fixed version of the package. */
 function change({ name, type, locations }: Match["artifact"]): string {
-  if (type === "deb") return "Ubuntu has no package with the fix yet, so wait for it.";
-  if (name === "ffmpeg") return "Raise `FFMPEG_VERSION` in `deploy/image/Dockerfile`.";
-  if (name === "node" && type !== "npm")
-    return "Raise `NODE_VERSION` in `deploy/image/Dockerfile`.";
-  const [, from = name] =
-    /\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(locations?.[0]?.path ?? "") ?? [];
-  const { dependencies, devDependencies } = read("package.json");
-  return from in { ...dependencies, ...devDependencies }
-    ? `Raise \`${from}\` in \`package.json\`.`
-    : `Raise the package in \`package.json\` that brings \`${from}\`.`;
+  const npm = /\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(locations?.[0]?.path ?? "")?.[1];
+  if (npm) {
+    const { dependencies, devDependencies } = read("package.json");
+    return npm in { ...dependencies, ...devDependencies }
+      ? `Raise \`${npm}\` in \`package.json\`.`
+      : `Raise the package in \`package.json\` that brings \`${npm}\`.`;
+  }
+  if (type !== "deb" && (name === "ffmpeg" || name === "node"))
+    return `Raise \`${name.toUpperCase()}_VERSION\` in \`deploy/image/Dockerfile\`.`;
+  return "Ubuntu has no package with the fix yet, so wait for it.";
 }
 
 const { values, positionals } = parseArgs({

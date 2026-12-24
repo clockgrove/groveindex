@@ -67,7 +67,7 @@ test("an image fails on a high or critical vulnerability that is fixed or not ac
     [
       match("ffmpeg", "High", ["2"]),
       match("node", "High", ["2"]),
-      match("libc6", "High", ["2"], "new", "deb"),
+      match("stdlib", "High", ["2"], "new", "go-module"),
       npm("hono"),
       npm("brought-along"),
       match("unfixed", "High", []),
@@ -79,7 +79,7 @@ test("an image fails on a high or critical vulnerability that is fixed or not ac
   for (const line of [
     /`ffmpeg` .*fixed in 2\. Raise `FFMPEG_VERSION`/,
     /`node` .*fixed in 2\. Raise `NODE_VERSION`/,
-    /`libc6` .*fixed in 2\. Ubuntu has no package/,
+    /`stdlib` .*fixed in 2\. Ubuntu has no package/,
     /`hono` .*fixed in 2\. Raise `hono` in `package.json`/,
     /`brought-along` .*Raise the package in `package.json` that brings `brought-along`/,
     /`unfixed` .*no fixed version\. Wait for one/,
