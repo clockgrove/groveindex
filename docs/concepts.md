@@ -123,7 +123,7 @@ Each ranking first reads its best passages: four times the limit, at least 100. 
 
 In full text, words in quotes are a phrase: a match holds them next to each other, in that order, ignoring case. The query's other words then raise its score. Quotes narrow the full-text signal alone, so in the default mode another signal can still bring in a document without the phrase. Use `mode: "keyword"` for documents that hold it. Other punctuation is ignored.
 
-Full text finds words that have spaces or punctuation between them, and is set up for English: it matches forms of a word, such as "lanterns" and "lantern", ignores accents, and leaves out common words such as "the". It does not split Chinese, Japanese or Thai into words. Vector search works in the languages its [model](models.md) knows.
+Full text splits words by language and at punctuation, so it finds words in Chinese, Japanese and Thai, which are written without spaces, and "song" finds `song.mp3`. A Korean word is found as it stands between spaces, with its particle. Full text matches forms of English words, such as "lanterns" and "lantern", and ignores accents on Latin letters. Common words of the search's own language, such as "the" or "der", count only in a search made of nothing else, or in quotes. GroveIndex knows them in English, Danish, Dutch, Finnish, French, German, Hungarian, Italian, Norwegian, Portuguese, Russian, Spanish, Swedish, Arabic and Hindi, and takes a search to be in English unless at least three of its words, and more than its common English ones, are common only in another of these. Vector search works in the languages its [model](models.md) knows.
 
 The original signal ranks determine which view a hit reports. If full text locates the words in a text or transcript view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
 
@@ -204,6 +204,16 @@ In a filesystem store, a space's vectors are compared one by one until it holds 
 - The rows of a search filtered to named ids or hashes.
 
 LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 2 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. In object storage, the files of a table are merged after 8 writes, after more as it grows, and after 32 from about 130,000 rows. Each merge writes the table's text and scalar indexes again, so beyond that size the work per write grows with the table. Replaced versions are deleted after every 25 writes. A server answers a write to a bucket as soon as the document can be found, and does this upkeep after it; a write that comes meanwhile waits for one table at most when versions are deleted. Until the upkeep has run, a search reads the new rows without the help of the indexes, and finds the same. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
+
+### What saved means
+
+A `put`, `patch`, `remove` or `sync` is answered once its change is kept. A job is answered once its record and the documents sent with it are, and is `committed` once their rows are.
+
+- **In a folder**, kept means forced to the disk, so a power cut right after the answer loses nothing. This was checked on Linux, by tracing the sync calls. It relies on the disk: one that reports data as written before it is can still lose it. The folder is the only copy, so [back it up](operations.md#back-up-and-restore).
+- **In a bucket**, kept means that the object storage has confirmed the objects.
+- **In memory**, nothing outlives the process.
+
+A write that got no answer may be kept or not. Send it again: the same content is written once. In a folder, every program that has the index open finds a saved document at its next search, without opening the index again. [Commits to a folder](bench.md#commits-to-a-folder) says what forcing data to the disk costs.
 
 ### The ingest ledger
 

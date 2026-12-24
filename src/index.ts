@@ -43,6 +43,7 @@ export {
   HOSTED_RERANKERS,
   type HostedRerankerName,
   type HostedRerankerOptions,
+  type HostedRerankerUsage,
   hostedReranker,
 } from "./hosted/reranker.ts";
 export type { IndexFormat } from "./index-format.ts";

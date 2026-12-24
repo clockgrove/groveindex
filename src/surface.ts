@@ -70,6 +70,8 @@ import {
   setupBaseline,
 } from "./baseline.ts";
 import { WEB_FIELDS, webSource } from "./web/source.ts";
+import { recordedServices } from "./web/service.ts";
+import type { PageCapture } from "@clockgrove/groveconvert/capture";
 
 export interface SurfaceOptions {
   folder: string;
@@ -523,10 +525,63 @@ export interface WebIndexOptions {
   models?: string;
   /** Renders changed pages; the recorded browser choice when absent. */
   capture?: () => Capture | Promise<Capture>;
+  /** The service that captures changed pages, in place of any browser. */
+  captureWith?: PageCapture;
+  /** "provider-terms" accepts a service that is sent addresses under its own retention terms. */
+  retention?: Retention;
+}
+
+type Skipped = { skipped: { url: string; reason: string }[] };
+
+function webSourceFor(index: Index, o: WebIndexOptions, skipped: Skipped["skipped"]) {
+  const stateDir = o.state ?? defaultStateDir();
+  return webSource({
+    ...(o.urls !== undefined && { urls: o.urls }),
+    ...(o.urlFile !== undefined && { urlFile: o.urlFile }),
+    ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
+    stateDir,
+    robots: o.ignoreRobots !== true,
+    force: o.rebuild === true,
+    onSkip: (url, reason) => skipped.push({ url, reason }),
+    ...(o.captureWith !== undefined
+      ? {
+          captureWith: o.captureWith,
+          isIndexed: async (id) => (await index.get({ id })) !== null,
+          ...(o.retention !== undefined && { retention: o.retention }),
+        }
+      : {
+          capture:
+            o.capture ??
+            (async () => {
+              const choice = await readBrowserChoice(stateDir);
+              const own = Object.keys(choice).length === 0;
+              const executablePath = own
+                ? browserExecutable(o.models ?? defaultModelsDir())
+                : undefined;
+              return playwrightCapture({
+                ...choice,
+                ...(executablePath !== undefined && { executablePath }),
+              });
+            }),
+        }),
+  });
+}
+
+/** What `indexWeb` would capture and embed. With `captureWith` it sends the service nothing: the pages to capture and their price are in `capture`. */
+export async function pendingWeb(
+  index: Index,
+  o: WebIndexOptions & ReadOptions,
+): Promise<PendingResult & Skipped> {
+  const skipped: Skipped["skipped"] = [];
+  const result = await pendingSource(index, webSourceFor(index, o, skipped), {
+    ...(o.deadlineMs !== undefined && { deadlineMs: o.deadlineMs }),
+    ...(o.signal !== undefined && { signal: o.signal }),
+    ...(o.rebuild !== undefined && { rebuild: o.rebuild }),
+  });
+  return { ...result, skipped };
 }
 
 /** Indexes the pages a URL list, a URL file or a sitemap names, here, into any index; no link is followed. */
-type Skipped = { skipped: { url: string; reason: string }[] };
 export async function indexWeb(
   index: Index,
   o: WebIndexOptions & { wait?: true },
@@ -539,29 +594,8 @@ export async function indexWeb(
   index: Index,
   o: WebIndexOptions,
 ): Promise<SourceSyncResult & Skipped> {
-  const stateDir = o.state ?? defaultStateDir();
-  const skipped: { url: string; reason: string }[] = [];
-  const source = webSource({
-    ...(o.urls !== undefined && { urls: o.urls }),
-    ...(o.urlFile !== undefined && { urlFile: o.urlFile }),
-    ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
-    stateDir,
-    robots: o.ignoreRobots !== true,
-    force: o.rebuild === true,
-    onSkip: (url, reason) => skipped.push({ url, reason }),
-    capture:
-      o.capture ??
-      (async () => {
-        const choice = await readBrowserChoice(stateDir);
-        const own = Object.keys(choice).length === 0;
-        const executablePath = own ? browserExecutable(o.models ?? defaultModelsDir()) : undefined;
-        return playwrightCapture({
-          ...choice,
-          ...(executablePath !== undefined && { executablePath }),
-        });
-      }),
-  });
-  const result = await syncSource(index, source, syncChoices(o));
+  const skipped: Skipped["skipped"] = [];
+  const result = await syncSource(index, webSourceFor(index, o, skipped), syncChoices(o));
   return { ...result, skipped };
 }
 
@@ -596,6 +630,8 @@ export async function folderStatus(
     checkDeadline();
     const hidden = await source.hidden?.();
     checkDeadline();
+    const captureServices = await recordedServices(o.state ?? defaultStateDir());
+    checkDeadline();
     const retention = [
       ...(theirRetention ?? []).filter((r) => r.kind === "embedder"),
       ...(conversion?.retention ?? []).map((r) => ({
@@ -610,6 +646,7 @@ export async function folderStatus(
       ...(hidden && hidden.files + hidden.folders > 0 && { hidden }),
       ...(conversion !== undefined && { conversion }),
       ...(retention.length > 0 && { retention }),
+      ...(captureServices.length > 0 && { captureServices }),
       providers: await readProviders(o.models ?? defaultModelsDir()),
       baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
         ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),

@@ -12,6 +12,7 @@ import {
   type Example,
   type FindQuery,
   type Index,
+  type CaptureForecast,
   type IndexStatus,
   type IngestJobStatus,
   type PutDocument,
@@ -29,7 +30,7 @@ import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { localTextEmbedder } from "./local-endpoint.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
-import { HOSTED_RERANKERS, type HostedRerankerName, hostedReranker } from "./hosted/reranker.ts";
+import { type HostedRerankerName, hostedReranker, RERANKER_NAMES } from "./hosted/reranker.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
@@ -42,6 +43,7 @@ import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
 import { parseWhere } from "./where.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
+import { namedService } from "./web/service.ts";
 import {
   closeIndex,
   exampleFromFile,
@@ -49,6 +51,7 @@ import {
   indexFeeds,
   indexFolder,
   indexWeb,
+  pendingWeb,
   momentOf,
   openSurfaceIndex,
   parsePutBody,
@@ -479,14 +482,14 @@ export function build(io: Io): Command {
     .addOption(
       new Option(
         "--reranker <name>",
-        "what reorders the best hits of a words search; jev and voyage send the query and passages to Vercel AI Gateway",
+        "what reorders the best hits of a words search; a hosted one sends the query and passages to its route, and jev and voyage run on Vercel AI Gateway",
       )
-        .choices(["bundled", "none", ...Object.keys(HOSTED_RERANKERS)])
+        .choices(["bundled", "none", ...RERANKER_NAMES])
         .default("bundled"),
     )
     .option(
       "--reranker-key-env <name>",
-      "environment variable holding the Vercel AI Gateway key (default AI_GATEWAY_API_KEY)",
+      "environment variable holding the hosted reranker's key (default AI_GATEWAY_API_KEY or OPENROUTER_API_KEY, by route)",
     )
     .option("--text-url <url>", "OpenAI-compatible local embeddings base URL, including /v1")
     .option("--text-model <name>", "model served at --text-url instead of MiniLM")
@@ -511,7 +514,7 @@ export function build(io: Io): Command {
     )
     .option(
       "--allow-retention",
-      "let hosted embedders and converters send data under their service's own retention terms (retention: provider-terms)",
+      "let hosted embedders, converters and capture services be sent data under their service's own retention terms (retention: provider-terms)",
     )
     .option(
       "--no-embed-words",
@@ -567,7 +570,7 @@ export function build(io: Io): Command {
     } catch (e) {
       if (e instanceof GroveIndexError && e.details.option === "retention") {
         throw invalid(
-          `The hosted embedder ${name} sends data under ${route}'s own retention terms; pass --allow-retention.`,
+          e.message,
           "--allow-retention accepts the service's retention terms in place of zero data retention.",
         );
       }
@@ -612,7 +615,7 @@ export function build(io: Io): Command {
       };
     }
     const reranker = g.reranker as string | undefined;
-    if (reranker !== undefined && Object.hasOwn(HOSTED_RERANKERS, reranker)) {
+    if (reranker !== undefined && (RERANKER_NAMES as string[]).includes(reranker)) {
       if (g.server !== undefined) throw invalid(`--reranker ${reranker} applies to a local index.`);
       try {
         g.rerankWith = hostedReranker(reranker as HostedRerankerName, {
@@ -798,6 +801,11 @@ export function build(io: Io): Command {
     .option("--sitemap <url>", "index the pages this sitemap lists")
     .option("--ignore-robots", "index pages robots.txt disallows")
     .option(
+      "--capture-with <id>",
+      "the service that captures the pages, which is sent their addresses; the only way one runs",
+    )
+    .option("--dry-run", "with --capture-with: count the pages to capture and their price only")
+    .option(
       "--convert-with <id>",
       "a converter to convert documents with; the only way one that leaves this machine runs (repeatable)",
       collect,
@@ -814,6 +822,8 @@ export function build(io: Io): Command {
           urls?: string;
           sitemap?: string;
           ignoreRobots?: boolean;
+          captureWith?: string;
+          dryRun?: boolean;
           convertWith?: string[];
         },
         cmd: Command,
@@ -830,6 +840,13 @@ export function build(io: Io): Command {
         if (!web && o.ignoreRobots) {
           throw invalid("--ignore-robots needs --urls or --sitemap.");
         }
+        if (!web && o.captureWith !== undefined) {
+          throw invalid("--capture-with needs --urls or --sitemap.");
+        }
+        if (o.dryRun && o.captureWith === undefined) {
+          throw invalid("--dry-run needs --capture-with.");
+        }
+        const service = o.captureWith === undefined ? undefined : namedService(o.captureWith);
         if (o.convertWith !== undefined && (web || feeds)) {
           throw invalid(
             "--convert-with converts a folder's documents.",
@@ -840,16 +857,44 @@ export function build(io: Io): Command {
         try {
           if (web) {
             const capture = surfaceCapture(g);
-            const r = await indexWeb(index, {
+            const options = {
               ...(o.urls !== undefined && { urlFile: o.urls }),
               ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
               ...(o.rebuild && { rebuild: true }),
-              ...(!o.wait && { wait: false }),
               ...(o.ignoreRobots && { ignoreRobots: true }),
               ...(g.state !== undefined && { state: g.state }),
               ...(g.models !== undefined && { models: g.models }),
-              ...(capture !== undefined && { capture }),
-            });
+              ...(service !== undefined
+                ? { captureWith: service }
+                : capture !== undefined && { capture }),
+              ...(g.allowRetention === true && { retention: "provider-terms" as const }),
+            };
+            const skippedLines = (skipped: { url: string; reason: string }[]) =>
+              skipped.map((s) => `skipped: ${s.url} (${s.reason})`);
+            if (o.dryRun) {
+              const r = await pendingWeb(index, options);
+              const { service: id, pages, price } = r.capture as CaptureForecast;
+              const cost = price === "unknown" ? "at an unknown price" : `for $${price.usd}`;
+              print(
+                g,
+                r,
+                [`to capture: ${pages} pages with ${id} ${cost}`, ...skippedLines(r.skipped)].join(
+                  "\n",
+                ),
+              );
+              return;
+            }
+            const r = await indexWeb(index, { ...options, ...(!o.wait && { wait: false }) }).catch(
+              (e: unknown) => {
+                if (e instanceof GroveIndexError && e.details.option === "retention") {
+                  throw invalid(
+                    `The capture service ${String(e.details.service)} is sent page addresses under its own retention terms; pass --allow-retention.`,
+                    "--allow-retention accepts the service's retention terms in place of zero data retention.",
+                  );
+                }
+                throw e;
+              },
+            );
             print(
               g,
               r,
@@ -859,7 +904,7 @@ export function build(io: Io): Command {
                   : [
                       `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images and ${r.embeddedTexts} texts embedded`,
                     ]),
-                ...r.skipped.map((s) => `skipped: ${s.url} (${s.reason})`),
+                ...skippedLines(r.skipped),
                 ...queuedLines(r),
               ].join("\n"),
             );
@@ -1375,6 +1420,10 @@ export function build(io: Io): Command {
             ...(s.heardOtherwise ? heardLines(s.heardOtherwise) : []),
             `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
             ...(s.retention ?? []).map((r) => `retention ${r.kind} ${r.id}: ${r.retention}`),
+            ...(s.captureServices ?? []).map(
+              (c) =>
+                `capture service ${c.id}: ${c.leavesMachine ? "page addresses leave this machine" : "local"}${c.retention ? `, retention ${c.retention}` : ""}`,
+            ),
             ...(s.drift ?? []).map((d) =>
               d.cosine === null
                 ? `drift ${d.space}: no canary stored yet`
