@@ -80,6 +80,7 @@ test("a job is counted, paused and cancelled", (t) => {
   ledger.control("j", "resume");
   assert.deepEqual(seqs(ledger), [3, 4, 5]);
 
+  assert.deepEqual(ledger.files(), ["f"]);
   // The queue file is free once no waiting document names it.
   assert.deepEqual(ledger.control("j", "cancel"), { seqs: [3, 4], files: ["f"] });
   assert.partialDeepStrictEqual(ledger.job("j"), {

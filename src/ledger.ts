@@ -289,6 +289,13 @@ export class Ledger {
     return !!this.get("SELECT 1 FROM documents WHERE state = 'waiting' AND file = ?", file);
   }
 
+  /** The queue files that waiting work names. */
+  files(): string[] {
+    return this.all(
+      "SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL ORDER BY file",
+    ).map(({ file }) => String(file));
+  }
+
   /** A job and its counts, or nothing when there is no such job. */
   job(job: string): JobCounts | undefined {
     const row = this.get("SELECT * FROM jobs WHERE job = ?", job);
