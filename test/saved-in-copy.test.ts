@@ -6,6 +6,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Current } from "../src/bucket-copy.ts";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
 import { GroveIndexError } from "../src/errors.ts";
+import { Follower } from "../src/folder-copy.ts";
+import type { LanceStore } from "../src/lance-store.ts";
+import type { LocalIndex } from "../src/local.ts";
+import { openIndex } from "../src/open-index.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -322,6 +327,82 @@ test("a server starts again on its folder, also one that a killed start left hal
   await third.client.put(note("d"));
   assert.deepEqual(await ids(third.client), ["a", "b", "c", "d"]);
   await third.stop();
+});
+
+test("a reset is in the copy with the save after it, also on a follower that took the copy over", {
+  timeout,
+}, async (t) => {
+  const s3 = await startConditionalS3(t);
+  const copy = {
+    uri: `s3://${s3.bucket}/copy`,
+    options: { endpoint: s3.endpoint },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey },
+    savedInCopy: true,
+  };
+  const embedder = new ScriptedEmbedder();
+  const open = async (store: (dir: string) => object, readOnly = false) => {
+    const dir = await tempDir("saved-in-copy");
+    t.after(() => cleanup(dir));
+    const index = (await openIndex({
+      backend: "local",
+      dir,
+      store: store(dir),
+      embedder,
+      fields: {},
+      readOnly,
+    } as Parameters<typeof openIndex>[0])) as LocalIndex;
+    return { dir, index, store: (index as unknown as { store: LanceStore }).store };
+  };
+  const found = async (index: LocalIndex) =>
+    (await index.find({ words: "lantern", limit: 50 })).hits.map(({ id }) => id).sort();
+
+  // The save after a reset is answered once the copy has the new tables, and a search shows it.
+  const first = await open((dir) => ({ dir, copy }));
+  await first.index.put(["a", "b"].map(note));
+  await first.store.reset({ keepVectors: false });
+  await first.index.put(note("c"));
+  assert.deepEqual(await found(first.index), ["c"]);
+
+  // A follower of it goes on after another reset, takes the copy over, and resets itself.
+  const dir = await tempDir("saved-in-copy");
+  t.after(() => cleanup(dir));
+  let following: LocalIndex | undefined;
+  const follower = await Follower.start(
+    dir,
+    copy,
+    () => {},
+    () => void following?.reopen(),
+  );
+  t.after(() => follower.close());
+  following = (await openIndex({
+    backend: "local",
+    dir,
+    store: { dir },
+    embedder,
+    fields: {},
+    readOnly: true,
+  })) as LocalIndex;
+  const next = following;
+  t.after(() => next.close());
+  await first.store.reset({ keepVectors: false });
+  await first.index.put(note("d"));
+  await until(async () => (await found(next).catch(() => [])).join() === "d");
+  await first.index.close();
+
+  await follower.takeOver();
+  await next.becomeWriter(copy);
+  await next.put(note("e"));
+  assert.deepEqual(await found(next), ["d", "e"]);
+  await (next as unknown as { store: LanceStore }).store.reset({ keepVectors: false });
+  await next.put(note("f"));
+  assert.deepEqual(await found(next), ["f"]);
+  await next.close();
+
+  // A new server on an empty disk holds what the last answer confirmed.
+  const last = await open((at) => ({ dir: at, copy }));
+  t.after(() => last.index.close());
+  assert.deepEqual(await found(last.index), ["f"]);
 });
 
 test("a bucket that holds an index of an older version is refused", { timeout }, async (t) => {

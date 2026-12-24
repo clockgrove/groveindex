@@ -93,7 +93,7 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 
 **A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy does not have. It still answers searches. Stop it, and send the writes to the new server. Files it was uploading at that moment can stay in the bucket until the new server next completes a removal.
 
-**A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. Each start needs an empty folder. A follower ends, with exit code 1, when the copy it follows was replaced by an older one.
+**A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. Each start needs an empty folder. After the writer resets its index, a follower answers from the new index as soon as the copy holds it.
 
 ### A disk that does not outlive the server
 
