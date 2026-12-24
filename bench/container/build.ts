@@ -35,9 +35,12 @@ export const HOSTED = {
   model: "bge-base-en-v1.5",
 } as const;
 
+/** What the server must declare besides its own fields. */
+export const BENCH_FIELDS = { topic: "string", part: "string" } as const;
+
 /** The prefix the collection for an image lives under, kept from one run to the next of an index format. */
 export const prefixOf = (image: Image, documents: number) =>
-  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-format-${FORMAT_VERSION}`;
+  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-topics-format-${FORMAT_VERSION}`;
 
 /** The spaces the image's server loads. */
 export async function spacesOf(image: Image, models: string): Promise<Embedder[]> {
@@ -51,12 +54,13 @@ export async function build(o: { store: StoreSpec; spaces: Embedder[]; documents
   if (found.some((c) => c.name === "default" && c.documents === o.documents)) return false;
   const [embedder, ...spaces] = o.spaces.map(blended);
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
+  const fields = { ...SURFACE_FIELDS, ...BENCH_FIELDS };
   // A folder here is on its way into a bucket, so it keeps a bucket's tables.
   const store =
     "dir" in o.store
       ? await LanceStore.open(o.store.dir, {
           embedders: [embedder!, ...spaces],
-          fields: SURFACE_FIELDS,
+          fields,
           bucketTables: true,
         })
       : o.store;
@@ -66,7 +70,7 @@ export async function build(o: { store: StoreSpec; spaces: Embedder[]; documents
     store,
     embedder: embedder!,
     spaces,
-    fields: SURFACE_FIELDS,
+    fields,
   });
   try {
     await syncSource(index, collection(o.documents, await sentences()), { batch: 5_000 });

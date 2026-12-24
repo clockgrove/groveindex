@@ -190,13 +190,10 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
     })),
   );
   const held = await lock(dir, "step");
-  (store as unknown as { lostUpkeep: boolean }).lostUpkeep = true;
+  const upkeep = store as unknown as { lostUpkeep: boolean; yielding?: AbortController };
+  upkeep.lostUpkeep = true;
   store.upkeepSoon();
-  await until(async () => {
-    const free = tryLock(dir, "upkeep");
-    free?.release();
-    return !free;
-  });
+  await until(async () => upkeep.yielding !== undefined);
   assert.ok((await outsideTextIndex(dir)) > 10_000);
   const behind = index.put(note("behind"));
   await until(async () => ledger.waiting().length === 1);

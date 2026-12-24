@@ -215,8 +215,8 @@ describe("baseline", () => {
     assert.equal(r.ready, false);
     assert.equal(r.pieces.reranker.bytes, 23856961);
     assert.equal(r.pieces.reranker.version, "a09144355adeed5f58c8ed011d209bf8ee5a1fec");
-    assert.equal(r.pieces.text.bytes, 23685047);
-    assert.equal(r.pieces.text.version, "751bff37182d3f1213fa05d7196b954e230abad9");
+    assert.equal(r.pieces.text.bytes, 233712076);
+    assert.equal(r.pieces.text.version, "44f0b8af0f487acd0ccf1a7cb7ae7a29a6dfc09c");
     assert.deepEqual(
       Object.values(r.pieces).map((x) => x.installed),
       Array(7).fill(false),

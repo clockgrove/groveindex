@@ -47,10 +47,10 @@ export const JOB_ACTIONS = ["pause", "resume", "cancel"] as const;
 
 /** GET for a job's status; POST with an action after it to control the job. */
 export const jobPath = (collection: string, id: string, action?: IngestJobAction): string =>
-  `/v1/indexes/${encodeURIComponent(collection)}/jobs/${encodeURIComponent(id)}${action ? `/${action}` : ""}`;
+  `/v1/collections/${encodeURIComponent(collection)}/jobs/${encodeURIComponent(id)}${action ? `/${action}` : ""}`;
 
 export const operationPath = (collection: string, op: Operation): string =>
-  `/v1/indexes/${encodeURIComponent(collection)}/${op}`;
+  `/v1/collections/${encodeURIComponent(collection)}/${op}`;
 
 export interface ErrorBody {
   error: {

@@ -13,6 +13,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { Embedder } from "../../src/embedder.ts";
+import { TEXT_MANIFEST } from "../../src/model-manifest.ts";
 import { defaultModelsDir } from "../../src/paths.ts";
 import type { Reranker } from "../../src/rerank.ts";
 import { ScriptedEmbedder } from "../../src/scripted.ts";
@@ -272,7 +273,7 @@ if (import.meta.main) {
     options: {
       ...cloudflareOptions,
       fixture: { type: "boolean", default: false },
-      model: { type: "string", default: "all-MiniLM-L6-v2" },
+      model: { type: "string", default: TEXT_MANIFEST.id },
       language: { type: "string", multiple: true },
       questions: { type: "string" },
       reranker: { type: "string" },
@@ -286,8 +287,9 @@ if (import.meta.main) {
   else if (values.fixture) embedder = new ScriptedEmbedder();
   else {
     const modelsDir = defaultModelsDir();
-    const manifest = candidates.encoders.find(({ id }) => id === values.model);
-    if (!manifest) throw new Error(`--model is one of the encoders in candidates.json`);
+    const manifest = [TEXT_MANIFEST, ...candidates.encoders].find(({ id }) => id === values.model);
+    if (!manifest)
+      throw new Error(`--model is ${TEXT_MANIFEST.id} or one of the encoders in candidates.json`);
     await setupModel({ modelsDir, manifest });
     embedder = remembering(await loadTextModel(modelsDir, manifest));
     if (values.reranker === undefined) {

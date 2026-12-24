@@ -172,10 +172,10 @@ describe("a shared remote store (a local folder URI)", () => {
       ),
       (e) =>
         e instanceof GroveIndexError &&
-        e.code === "store_settings_invalid" &&
-        e.message.includes("STORE_KEY") &&
+        e.code === "credential_missing" &&
+        e.details.keyEnv === "STORE_KEY" &&
         !e.message.includes("super-secret-value") &&
-        e.hint === "Set the variables credentialsEnv names.",
+        e.hint === "Set STORE_KEY in the environment.",
     );
   });
 

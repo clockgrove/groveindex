@@ -48,7 +48,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 
 async function exercise(client: Client, folder: string, withSetup: boolean) {
   const names = (await client.listTools()).tools.map((t) => t.name);
-  for (const n of ["index", "find", "outliers", "status", "list_collections"])
+  for (const n of ["index", "find", "outliers", "status", "collections"])
     assert.ok(names.includes(n), n);
   assert.equal(names.includes("setup"), withSetup);
 

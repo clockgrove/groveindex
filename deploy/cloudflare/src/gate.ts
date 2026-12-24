@@ -1,6 +1,6 @@
 /**
  * Whether a request carries a key or token this server knows, from the same configuration the server
- * reads. The Worker asks it first, so that nobody without one can start the Container or keep it up.
+ * reads. The Worker asks it first, so that no request without one reaches the Durable Object or the Container.
  * The server still decides what the key may do. "expired" is a token of the server that has ended.
  */
 interface Configuration {

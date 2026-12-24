@@ -47,7 +47,7 @@ const SECTIONS: [title: string, places: string[]][] = [
   ],
   ["Web pages", ["web/"]],
   ["Public search", ["public/"]],
-  ["Server and access (preview)", ["server", "tenant", "query-caps", "keys", "token"]],
+  ["Server and access", ["server", "tenant", "query-caps", "keys", "token"]],
 ];
 
 const START =

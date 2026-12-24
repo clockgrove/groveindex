@@ -12,7 +12,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { HOSTED } from "./build.ts";
 
 const API = "https://api.cloudflare.com/client/v4";
-export const BUCKET = "groveindex-bench";
+export const BUCKET = "groveindex-bench-west";
+/** Where the callers run, so that no search crosses a continent. */
+const LOCATION = "wnam";
 const EMBED_TRIES = 5;
 const NEEDED = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID"] as const;
 
@@ -55,7 +57,10 @@ export async function prepare(
 
   const found = await call(`${account}/r2/buckets/${BUCKET}`);
   if (found.status === 404) {
-    const made = await call(`${account}/r2/buckets`, { name: BUCKET });
+    const made = await call(`${account}/r2/buckets`, {
+      name: BUCKET,
+      locationHint: LOCATION,
+    });
     if (made.status !== 200) throw new Error(`Creating the bucket failed with ${made.failure}`);
   } else if (found.status !== 200) {
     throw new Error(`Reading the bucket failed with ${found.failure}: the token needs R2 edit`);

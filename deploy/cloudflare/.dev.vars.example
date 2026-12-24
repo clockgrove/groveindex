@@ -1,6 +1,6 @@
 # The Worker's secrets. Set each with `wrangler secret put <NAME>`, or all of them from a copy of
-# this file with `wrangler deploy --secrets-file <file>`. An empty one counts as unset. The Deploy to
-# Cloudflare button asks for each line that is not a comment.
+# this file with `npm run deploy -- --secrets-file <file>`. An empty one counts as unset. The Deploy
+# to Cloudflare button asks for each line that is not a comment.
 
 # {"keys": [...], "signingKeys": [...]}: the `entry` printed by `gidx keys new`, never the `secret`.
 GROVEINDEX_CONFIG_JSON=

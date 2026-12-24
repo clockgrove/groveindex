@@ -96,6 +96,8 @@ import {
   poolFor,
   type QueryVectors,
   rankAcross,
+  RRF_K,
+  firstRead,
   bestWithin,
   rowsWithin,
   rankingsFor,
@@ -177,6 +179,8 @@ export interface LocalIndexOptions {
   embedWords?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
+  /** The factor on the picture model's match odds in a words query's mix; the model's own when absent. A library of mostly pictures may raise it. */
+  pictureOdds?: number;
   /** Rescore the leading fused documents for local words-only queries. */
   reranker?: Reranker;
   /** Transcribes the audio of changed documents into transcript views. */
@@ -1277,15 +1281,19 @@ export class LocalIndex implements Index {
       const needed = Math.max(page.offset + candidateLimit + 1, classify ? reads : 0);
       const canonical: Hit[] = [];
       const seen = new Set<string>();
-      let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 });
-      for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings))) {
+      const read = await firstRead(asked, rankings, mode === "vector" ? "" : words, fields, pool);
+      const whole = { tops: read.tops, spaces: this.spaces, pictureOdds: this.o.pictureOdds };
+      // Documents that only a ranking without a share found follow all that the others find.
+      const mix = { ...whole, shared: true };
+      let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 }, read.from);
+      for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, mix))) {
         seen.add(documentOf(hit));
         canonical.push(hit);
       }
       for (let target = step; canonical.length < needed && !deep.done; target *= 2) {
         deep = await deepRankedLists(asked, rankings, fields, { pool, documents: target }, deep);
         const finished = (): boolean => canonical.length >= needed || deep.done;
-        for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings))) {
+        for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, mix))) {
           const doc = documentOf(hit);
           if (seen.has(doc)) continue;
           if (canonical.length >= target && !finished()) break;
@@ -1293,6 +1301,9 @@ export class LocalIndex implements Index {
           canonical.push(hit);
         }
       }
+      if (canonical.length < needed)
+        for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, whole)))
+          if (!seen.has(documentOf(hit))) canonical.push(hit);
       lists = deep.lists;
       // The deeper rows only give a reranker passages: the ranking is the same with or without one.
       const leading = deep.leading;

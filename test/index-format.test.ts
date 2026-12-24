@@ -27,7 +27,7 @@ async function fixture(t: TestContext, adapt?: (store: LanceStore) => LanceStore
     await cleanup(dir);
   });
   const post = (op: string, body: object = {}) =>
-    fetch(`${server.url}/v1/indexes/default/${op}`, {
+    fetch(`${server.url}/v1/collections/default/${op}`, {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}` },
       body: JSON.stringify(body),

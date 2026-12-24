@@ -36,6 +36,8 @@ const utf8 = (bytes: Uint8Array) => Buffer.from(bytes).toString("utf8");
 export class ScriptedEmbedder implements Embedder {
   readonly id = "scripted";
   readonly revision = "1";
+  /** Words and a picture of the same words score near 1, unrelated ones near 0. */
+  readonly match = { logitScale: Math.log(20), logitBias: -6, odds: 10 };
   readonly inputs: readonly EmbedderInput[];
   readonly dimension: number;
   readonly paid?: boolean;
