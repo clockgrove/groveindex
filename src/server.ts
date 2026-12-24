@@ -18,10 +18,10 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { setCacheLimit } from "./lance-store.ts";
-import { defaultBodyBudget } from "./memory.ts";
+import { defaultBodyBudget, defaultDocumentLimit } from "./memory.ts";
 import { LocalIndex } from "./local.ts";
 import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
-import { type BlobSource, readBlob } from "./blob-source.ts";
+import { type BlobSource, checkSize, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
 import type { PutDocument } from "./contract/documents.ts";
 import type { Index } from "./contract/index-interface.ts";
@@ -187,19 +187,27 @@ const byteless = (v: SyncView): boolean =>
 const blobKindOf = (kind: ViewKind | undefined): "image" | "audio" =>
   modalityOf(kind) === "audio" ? "audio" : "image";
 
+/** The most bytes of one document an index takes. */
+const documentLimit = (index: Index): number =>
+  index instanceof LocalIndex ? index.documentLimit : defaultDocumentLimit();
+
+/** Reads at most `maxBytes` of a blob: a larger one is refused as it arrives. */
 async function readView(
   source: BlobSource,
   p: { id: string; view: string; sha256: string },
-): Promise<string> {
+  maxBytes: number,
+): Promise<Uint8Array> {
   checkDeadline();
-  const bytes = await readBlob(source, p);
+  const signal = readOptions().signal ?? AbortSignal.any([]);
+  const bytes = await readBlob(source, p, { maxBytes, signal });
   checkDeadline();
-  return toBase64(bytes);
+  return bytes;
 }
 
 async function resolvePut(
   documents: (PutDocument | SourceReference)[],
   source: BlobSource | undefined,
+  limit: number,
 ): Promise<PutDocument[]> {
   const resolved: PutDocument[] = [];
   for (const doc of documents) {
@@ -211,7 +219,8 @@ async function resolvePut(
       throw new GroveIndexError("invalid_input", "Putting media by hash requires a blob source.");
     }
     const { sha256, ...rest } = doc;
-    resolved.push({ ...rest, bytes: await readView(source, { id: doc.id, view: "", sha256 }) });
+    const bytes = await readView(source, { id: doc.id, view: "", sha256 }, limit);
+    resolved.push({ ...rest, bytes: toBase64(bytes) });
   }
   return resolved;
 }
@@ -221,6 +230,7 @@ async function resolveViews(
   request: SyncRequest,
   index: Index,
   source: BlobSource,
+  limit: number,
 ): Promise<SyncRequest> {
   const pending = request.documents.flatMap((d) =>
     (d.content?.views ?? [])
@@ -238,10 +248,21 @@ async function resolveViews(
       held.add(`${kind}\0${h}`);
   }
   const blobs = new Map<string, string>();
+  // A document's views together take no more than a document may.
+  const left = new Map<string, number>();
+  const sizes = new Map<string, number>();
   for (const p of pending) {
     const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
-    if (held.has(mine) || blobs.has(p.sha256)) continue;
-    blobs.set(p.sha256, await readView(source, p));
+    if (held.has(mine)) continue;
+    const room = left.get(p.id) ?? limit;
+    if (!blobs.has(p.sha256)) {
+      const bytes = await readView(source, p, room);
+      sizes.set(p.sha256, bytes.length);
+      blobs.set(p.sha256, toBase64(bytes));
+    }
+    const size = sizes.get(p.sha256)!;
+    checkSize(size, room);
+    left.set(p.id, room - size);
   }
   return {
     ...request,
@@ -804,7 +825,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "sync": {
         const { blobs } = tenant;
         const sync = body as RequestBodies["sync"];
-        const request = blobs === undefined ? sync : await resolveViews(sync, index, blobs);
+        const request =
+          blobs === undefined ? sync : await resolveViews(sync, index, blobs, documentLimit(raw));
         const result = await index.sync(request);
         return c.json(result, "job" in result ? 202 : 200);
       }
@@ -828,7 +850,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           });
           return c.json(queuedPut(job), 202);
         }
-        const resolved = await resolvePut(given, tenant.blobs);
+        const resolved = await resolvePut(given, tenant.blobs, documentLimit(raw));
         const result = await index.put(resolved, options);
         return c.json(result, "job" in result ? 202 : 200);
       }

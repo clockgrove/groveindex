@@ -342,6 +342,11 @@ export class LocalIndex implements Index {
     this.engine.becomeWriter();
   }
 
+  /** The most bytes of one document it takes. */
+  get documentLimit(): number {
+    return this.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
+  }
+
   /** Whether the index has ingest jobs: it is writable and kept in a folder or a bucket. */
   get durable(): boolean {
     return this.o.readOnly !== true && this.store instanceof LanceStore;

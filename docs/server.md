@@ -342,4 +342,5 @@ The server only reads objects by hash from the blob source. It never writes, lis
 
 - During `sync`, the server skips the read when the index already holds a vector for that hash.
 - Bytes that do not match the hash are `hash_mismatch`, and nothing is indexed.
+- Media read by reference follows the document size limit: more is `payload_too_large` (HTTP 413).
 - A byte-less view's hash the source lacks or refuses is `hash_unresolvable` (HTTP 422), with `details.reason` `"missing"` or `"refused"`. `media` with a hash the index does not hold is `not_found` (404).
