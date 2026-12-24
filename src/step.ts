@@ -27,6 +27,7 @@ import {
 } from "./indexer.ts";
 import type { JobHost } from "./ingest-jobs.ts";
 import { resolveIngestSource } from "./ingest-source.ts";
+import { Parts, queuedDocument } from "./parts.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
@@ -41,7 +42,6 @@ import {
   sha256Hex,
   type SourceDocument,
   type UnreadDocument,
-  withoutReads,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, FieldValue, Row, SourceRow, Store } from "./store.ts";
@@ -198,9 +198,13 @@ export class FolderSaves {
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
 
+  /** The media of this collection's documents on their way in. */
+  readonly parts: Parts;
+
   constructor(host: JobHost, o: StepOptions = {}) {
     this.host = host;
     this.o = o;
+    this.parts = new Parts(host.store.dir, host.collection, (bytes) => host.store.room(bytes));
   }
 
   private ledger(): Promise<Ledger> {
@@ -398,7 +402,20 @@ export class FolderSaves {
   private async syncNow(given: SyncRequest): Promise<SyncResult> {
     const { host } = this;
     this.admit();
-    const { request, unread } = await withoutReads(given);
+    // A document that names a part this collection does not hold is listed without its content.
+    const lacking = await this.parts.lacking(given.documents);
+    const request: SyncRequest = {
+      ...given,
+      documents: this.parts.reading(
+        given.documents.map((doc) => {
+          if (!lacking.has(doc.id)) return doc;
+          const { content: _content, ...listed } = doc;
+          return listed;
+        }),
+      ),
+    };
+    const missing = [...new Set([...lacking.values()].flat())];
+    const unread: UnreadDocument[] = [];
     host.checkSync(request);
     const origin = host.originOf(request);
     const { changes, needed, gone } = await host.writing(async () => {
@@ -422,11 +439,16 @@ export class FolderSaves {
       documents: {},
     };
     const works: Work[] = gone.map((id) => ({ id, kind: "remove", details: { origin } }));
+    const parts: string[] = [];
     for (const doc of changes.stale) {
       const whole = sent.get(doc.id)!;
       if (whole.content === undefined) continue;
-      this.checkSize(doc.id, whole);
-      file.documents[doc.id] = whole;
+      // Its media goes to files of its own, so the queue file holds no more than its words.
+      const kept = await this.parts.keep(whole);
+      if (kept.problem) unread.push({ id: doc.id, ...kept.problem });
+      this.checkSize(doc.id, kept.doc);
+      file.documents[doc.id] = kept.doc;
+      parts.push(...kept.files);
       works.push({
         id: doc.id,
         kind: "put",
@@ -434,15 +456,22 @@ export class FolderSaves {
         details: {
           kind: "sync",
           origin,
-          version: doc.version,
+          version: kept.doc.version,
           meta: documentMeta(doc, host.fields),
         } satisfies Facts,
       });
     }
     const finish = needed.length ? undefined : { origin, head: request.head ?? "" };
     if (works.length) {
-      const job = await this.enqueue(works, file, { ...(finish && { finish }) });
-      return { job, ...(needed.length && { needed }), ...(unread.length && { unread }) };
+      const job = await this.enqueue(works, file, { ...(finish && { finish }) }, undefined, [
+        ...new Set(parts),
+      ]);
+      return {
+        job,
+        ...(needed.length && { needed }),
+        ...(missing.length && { missing }),
+        ...(unread.length && { unread }),
+      };
     }
     // Nothing is left to do, so the listing is what the collection was built from.
     if (finish)
@@ -461,6 +490,7 @@ export class FolderSaves {
       embeddedAudio: 0,
       embeddedVideo: 0,
       transcribedS: 0,
+      ...(missing.length && { missing }),
       ...(unread.length && { unread }),
     };
   }
@@ -487,6 +517,7 @@ export class FolderSaves {
     file: QueueFile,
     details: Details,
     runId?: string,
+    parts: string[] = [],
   ): Promise<string> {
     const ledger = await this.ledger();
     const { collection } = this;
@@ -513,11 +544,12 @@ export class FolderSaves {
       // A save is refused before it is confirmed. A removal always goes through.
       if (named) await this.host.store.room(2 * bytes.byteLength);
       const name = named ? await this.keep(bytes) : undefined;
+      await this.parts.name(parts);
       const queued = ledger.queue({
         job,
         collection,
         documents: works,
-        ...(name && { file: name }),
+        ...(name && { file: name, parts }),
         details,
       });
       // Another program queued the same request in between.
@@ -961,7 +993,7 @@ export class FolderSaves {
     }
     if ("kind" in facts && facts.kind === "sync") {
       const seed: SyncRequest = {
-        documents: [sent as SyncDocument],
+        documents: [await queuedDocument(host.store.dir, sent as SyncDocument)],
         origin: facts.origin,
         ...(file.options?.vectorsBy && { vectorsBy: file.options.vectorsBy }),
       };

@@ -22,6 +22,8 @@ export const COPIED = {
    * its erasure has come, and the row goes only once it is done everywhere.
    */
   erasures: "id TEXT PRIMARY KEY, record TEXT NOT NULL",
+  /** The media a queue file's documents are read from: files of their own beside it. */
+  parts: "file TEXT NOT NULL, part TEXT NOT NULL, PRIMARY KEY (file, part)",
 } as const;
 
 /** This folder's own book-keeping, which no copy carries. */
@@ -42,6 +44,11 @@ const INDEXES = [
   "documents_file ON documents(file) WHERE state = 'waiting'",
   "documents_job ON documents(job, state)",
 ];
+
+/** The queue files that waiting work names, and the parts of those. */
+export const WAITING_FILES = `SELECT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL
+  UNION SELECT part FROM parts WHERE file IN
+    (SELECT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL)`;
 
 /** How long a transaction waits for another program's. Each is a few statements, with no `await`. */
 const BUSY_MS = 10_000;
@@ -329,6 +336,8 @@ export class Ledger {
     documents: Work[];
     /** The request's queue file. */
     file?: string;
+    /** The files that hold the media of the queue file's documents. */
+    parts?: string[];
     details?: unknown;
   }): Queued {
     const { job, collection, documents, file } = request;
@@ -380,6 +389,9 @@ export class Ledger {
           json(details),
         );
       }
+      if (file !== undefined)
+        for (const part of new Set(request.parts))
+          this.all("INSERT OR IGNORE INTO parts VALUES (?, ?)", file, part);
       const { files } = this.settle("replaced", replaced);
       return { seqs: documents.map((_, i) => first + i), files, known: false };
     });
@@ -478,23 +490,29 @@ export class Ledger {
       json(error?.details),
       list,
     );
-    const files = new Set(rows.flatMap(({ file }) => (file == null ? [] : [String(file)])));
+    const files = [
+      ...new Set(rows.flatMap(({ file }) => (file == null ? [] : [String(file)]))),
+    ].filter((file) => !this.named(file));
+    // A queue file's parts go with it, unless another waiting queue file names them too.
+    const parts = new Set<string>();
+    for (const file of files) {
+      for (const { part } of this.all("DELETE FROM parts WHERE file = ? RETURNING part", file))
+        parts.add(String(part));
+    }
     return {
       seqs: rows.map((row) => Number(row.seq)),
-      files: [...files].filter((file) => !this.named(file)),
+      files: [...files, ...[...parts].filter((part) => !this.named(part))],
     };
   }
 
-  /** Whether waiting work names this queue file. */
+  /** Whether waiting work names this queue file, or names it as a part of its own. */
   named(file: string): boolean {
-    return !!this.get("SELECT 1 FROM documents WHERE state = 'waiting' AND file = ?", file);
+    return !!this.get(`SELECT 1 FROM (${WAITING_FILES}) WHERE file = ?`, file);
   }
 
-  /** The queue files that waiting work names. */
+  /** The queue files that waiting work names, and their parts. */
   files(): string[] {
-    return this.all(
-      "SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL ORDER BY file",
-    ).map(({ file }) => String(file));
+    return this.all(`${WAITING_FILES} ORDER BY file`).map(({ file }) => String(file));
   }
 
   /** How many documents are in each state, over every job, and when the oldest waiting job was queued. */

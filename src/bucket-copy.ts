@@ -41,7 +41,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { GroveIndexError } from "./errors.ts";
 import { manifestFiles } from "./lance-files.ts";
-import { COPIED, Ledger, LOCAL } from "./ledger.ts";
+import { COPIED, Ledger, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
 import { slots } from "./several.ts";
@@ -117,8 +117,6 @@ const STALL_MS = 60_000;
 /** The first pause before a failed publish or delete is tried again, and the longest. Each pause doubles. */
 const RETRY_MS = 1_000;
 const RETRY_MAX_MS = 300_000;
-const WAITING_FILES =
-  "SELECT DISTINCT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL";
 
 const status = (error: unknown) =>
   error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;

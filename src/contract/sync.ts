@@ -31,6 +31,13 @@ export interface SyncView {
   read?: () => Promise<Uint8Array>;
   /** How many bytes `read` gives. */
   size?: number;
+  /**
+   * Where a server finds the view's image, audio or video: in the part of this name, sent before
+   * with `PUT …/parts/{sha256}`, from byte `at` on, `bytes` bytes long.
+   */
+  part?: string;
+  at?: number;
+  bytes?: number;
   text?: string;
   /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
   plain?: string;
@@ -88,6 +95,8 @@ export interface HeldViewsResult {
 
 /** What a sync wrote. `needed` lists the ids whose content the backend still wants. */
 export interface SyncWritten {
+  /** Parts that documents in `needed` name and the server does not hold: send them again. */
+  missing?: string[];
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   needed: string[];
@@ -110,6 +119,8 @@ export interface SyncWritten {
 export interface SyncQueued {
   job: string;
   needed?: string[];
+  /** Parts that documents in `needed` name and the server does not hold: send them again. */
+  missing?: string[];
   /** Documents with a view that could not be read, which the job indexes without it. */
   unread?: UnreadDocument[];
 }

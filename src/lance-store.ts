@@ -3369,6 +3369,8 @@ export class LanceStore implements Store {
     // A file is written before the ledger names it, so a new one is never a stray, whatever the
     // caller's hurry. What a removed document was sent in went when its work was settled.
     const before = Math.min(cutoff, Date.now() - KEEP_VERSIONS_MS);
+    // Media that was sent and that no job came to name.
+    await (await import("./parts.ts")).sweepParts(this.dir);
     const named = new Set((await this.ledger())?.files() ?? []);
     const folder = join(this.dir, QUEUE_FOLDER);
     let left = false;
