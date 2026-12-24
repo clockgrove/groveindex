@@ -124,7 +124,7 @@ The table covers authorization. The [HTTP server](server.md) lists the operation
 
 Access fields are ordinary declared fields. An unfiltered write key can set them with `put` or change them on pushed or synced documents with [`patch`](server.md#patch-and-remove) without sending media again. The same key can use `remove` to delete pushed documents. Select documents by id or by a nonempty filter, within the key's allowed collections. A filter naming an undeclared field fails with `invalid_input`.
 
-Both operations commit before they return. For example, if a token only sees `state=published` and `patch` sets `state` to `private`, the document disappears from that token's results immediately on the lease holder and on the next read from another server sharing the store.
+Both operations commit before they return. For example, if a token only sees `state=published` and `patch` sets `state` to `private`, the document disappears from that token's results immediately, and from a follower's at its next read of the copy.
 
 ## Base filters
 
