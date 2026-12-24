@@ -10,7 +10,8 @@ import type {
 } from "./contract/conversion.ts";
 import type { DecoderStatus } from "./contract/status.ts";
 import { GroveIndexError } from "./errors.ts";
-import { documentInput, documentText, viewInput } from "./portable.ts";
+import type { SyncDocument, SyncRequest, SyncView } from "./contract/sync.ts";
+import { documentInput, documentText, modalityOf, toBase64, viewInput } from "./portable.ts";
 import type { PassageModel } from "./passages.ts";
 import {
   checkFields,
@@ -77,12 +78,20 @@ export interface LoadedView {
   seconds?: number;
   /** The hash of the view's image, audio or text when the caller already took it; otherwise taken of that. */
   sha256?: string;
+  /**
+   * Reads the view's image, audio or video again, for a view that holds none and names its `sha256`.
+   */
+  read?: () => Promise<Uint8Array>;
+  /** How many bytes `read` gives. */
+  size?: number;
 }
 
 /** Why a document's content, or part of it, could not be read. */
 export interface ReadProblem {
   code: string;
   message: string;
+  /** Set when the file changed or could not be opened: the next sync reads it again, whatever its version. */
+  again?: true;
 }
 
 /** A document whose content, or part of it, could not be read. Its name, its fields and what was read are indexed. */
@@ -92,6 +101,7 @@ export interface UnreadDocument extends ReadProblem {
 
 /** A document loaded on demand: the media's bytes and each view to embed. */
 export interface LoadedDocument {
+  /** Empty when the caller took `sha256` and does not hold the file, as for a recording. */
   bytes: Uint8Array;
   /** The content hash when the caller already took it; otherwise taken of `bytes`. */
   sha256?: string;
@@ -167,6 +177,46 @@ export const viewKind = (v: LoadedView): ViewKind => v.kind ?? "image";
 export const viewSha256 = (v: LoadedView): string =>
   v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.video ?? v.plain ?? v.text ?? new Uint8Array());
 
+/** The bytes a view holds: its image, audio or video. */
+export const heldBytes = (v: LoadedView): Uint8Array | undefined => v.image ?? v.audio ?? v.video;
+
+/** The refusal of a view that is not what it was when its hash was taken. */
+export const changed = (view?: string): GroveIndexError =>
+  new GroveIndexError("decode_failed", "The file changed while it was read.", {
+    details: { reason: "changed", ...(view !== undefined && { view }) },
+    hint: "Index it again.",
+  });
+
+/** Whether an error says that a document can't be read, not that its reader can't run. */
+export const unreadable = (error: unknown): error is GroveIndexError =>
+  error instanceof GroveIndexError &&
+  error.code === "decode_failed" &&
+  error.details.started !== false;
+
+/** What is reported of a document that could not be read. */
+export const problemOf = (error: GroveIndexError): ReadProblem => ({
+  code: error.code,
+  message: error.message,
+  ...(["changed", "not_opened"].includes(String(error.details.reason)) && { again: true as const }),
+});
+
+/** The version a document is kept under: one that no listing has where it is to be read again. */
+export const keptVersion = (version: string, problem?: ReadProblem): string =>
+  problem?.again ? `${version}:unread` : version;
+
+/** A document's hash, or another one where a view is missing, so that the whole is not taken for known. */
+export const contentHash = (sha256: string, missing: unknown): string =>
+  missing ? sha256Hex(`unread:${sha256}`) : sha256;
+
+/** A view's image, audio or video, read again when it holds none; then it must be what was hashed. */
+export async function viewBytes(v: LoadedView): Promise<Uint8Array | undefined> {
+  const held = heldBytes(v);
+  if (held !== undefined || !v.read) return held;
+  const bytes = await v.read();
+  if (sha256Hex(bytes) !== v.sha256) throw changed(v.view);
+  return bytes;
+}
+
 /** The sha256 of a document's id, uri, text and field values: what decides whether its rows need rewriting. */
 export function documentMeta(doc: SourceDocument, fields: Fields): string {
   const values = Object.keys(fields)
@@ -225,4 +275,41 @@ export function checkDocument(doc: SourceDocument, fields: Fields): void {
       );
     }
   }
+}
+
+/**
+ * The request as JSON can hold it: what its views would `read`, in base64. A document with a view
+ * that can't be read goes without that view, and is reported.
+ */
+export async function withoutReads(
+  request: SyncRequest,
+): Promise<{ request: SyncRequest; unread: UnreadDocument[] }> {
+  const documents: SyncDocument[] = [];
+  const unread: UnreadDocument[] = [];
+  for (const doc of request.documents) {
+    const views: SyncView[] = [];
+    let failed: GroveIndexError | undefined;
+    for (const { read, size: _size, ...view } of doc.content?.views ?? []) {
+      const kind = modalityOf(view.kind);
+      try {
+        if (read && kind !== "text") view[kind] = toBase64(await read());
+        views.push(view);
+      } catch (error) {
+        if (!unreadable(error)) throw error;
+        failed = error;
+      }
+    }
+    const problem = failed && problemOf(failed);
+    if (problem) unread.push({ id: doc.id, ...problem });
+    documents.push(
+      doc.content
+        ? {
+            ...doc,
+            version: keptVersion(doc.version, problem),
+            content: { ...doc.content, sha256: contentHash(doc.content.sha256, failed), views },
+          }
+        : doc,
+    );
+  }
+  return { request: { ...request, documents }, unread };
 }

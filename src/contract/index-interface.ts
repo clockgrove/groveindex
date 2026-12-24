@@ -1,4 +1,4 @@
-// The index contract uses plain JSON data except for library-only cancellation signals.
+// The index contract uses plain JSON data except for library-only cancellation signals and view reads.
 import type { CollectionInfo } from "../collections.ts";
 import type { ReadOptions } from "../deadline.ts";
 import type { IndexFormat } from "../index-format.ts";
@@ -33,6 +33,8 @@ export interface Index {
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
   /** Local source preparation only. Never sent to a server. */
   readonly passageModel?: PassageModel | undefined;
+  /** Whether `sync` takes a view's `read` in place of its base64, as an index in the same process can. */
+  readonly readsViews?: boolean;
   /** Open existing tables and load the collection's query models. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   /** Probe live store and model state without starting a load. */

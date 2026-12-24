@@ -46,6 +46,7 @@ import {
   sha256Hex,
   type SourceDocument,
   type UnreadDocument,
+  withoutReads,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import { several } from "./several.ts";
@@ -404,8 +405,9 @@ export class IngestJobs {
   }
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
-  async sync(request: SyncRequest): Promise<SyncResult> {
+  async sync(given: SyncRequest): Promise<SyncResult> {
     const { host } = this;
+    const { request, unread } = await withoutReads(given);
     host.checkSync(request);
     const origin = host.originOf(request);
     const { changes, needed, gone } = await this.exclusive(async () => {
@@ -447,7 +449,8 @@ export class IngestJobs {
     const job = works.length ? await this.enqueue(works, payloads, finish) : undefined;
     // Nothing is left to do, so the listing is what the collection was built from.
     if (!job) await this.exclusive(() => this.recordBuilt(finish, Number.POSITIVE_INFINITY));
-    if (job !== undefined) return { job, ...(needed.length && { needed }) };
+    if (job !== undefined)
+      return { job, ...(needed.length && { needed }), ...(unread.length && { unread }) };
     return {
       needed,
       written: 0,
@@ -457,6 +460,7 @@ export class IngestJobs {
       embeddedAudio: 0,
       embeddedVideo: 0,
       transcribedS: 0,
+      ...(unread.length && { unread }),
     };
   }
 
