@@ -739,12 +739,14 @@ export class FolderSaves {
    * that fails with no reset in between fails.
    */
   async steady<T>(read: () => Promise<T>): Promise<T> {
-    const ledger = await this.ledger();
     for (let resets: number | undefined; ; ) {
       try {
         return await read();
       } catch (error) {
-        if (error instanceof GroveIndexError || resets === ledger.resets()) throw error;
+        // A folder that is refused is left as it is: no ledger is made in it.
+        if (error instanceof GroveIndexError) throw error;
+        const ledger = await this.ledger();
+        if (resets === ledger.resets()) throw error;
         await (await this.host.store.hold()).release();
         resets = ledger.resets();
       }
