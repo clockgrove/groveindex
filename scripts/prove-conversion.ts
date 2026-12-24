@@ -38,18 +38,18 @@ test("server detection and conversion fail closed when private scratch cannot be
   await serverScope(async () => {
     assert.equal((await planned.plan(name, name, file, bytes)).mediaType, "text/plain");
     await withoutScratch(async () => {
-      for (const conversions of [folderConversions("."), planned]) {
-        const result = await conversions.load(name, name, file, bytes);
-        assert.equal(result.document, undefined);
-        assert.equal(result.plan.error?.code, "decode_failed");
-        assert.equal(
-          (await conversions.plan(name, name, file, bytes)).error?.code,
-          "decode_failed",
-        );
-      }
+      const conversions = folderConversions(".");
+      const result = await conversions.load(name, name, file, bytes);
+      assert.equal(result.document, undefined);
+      assert.equal(result.plan.error?.code, "decode_failed");
+      assert.equal((await conversions.plan(name, name, file, bytes)).error?.code, "decode_failed");
+      // Its type is known, so the conversion cannot start, which stops the run.
+      await assert.rejects(planned.load(name, name, file, bytes), notStarted);
     });
   });
 });
+
+const notStarted = { code: "decode_failed", message: "Parser sandbox: could not start" };
 
 async function withoutScratch(run: () => Promise<void>) {
   const tmp = process.env.TMPDIR;
@@ -114,9 +114,7 @@ for (const mode of ["built-in", "duplicate ID", "injected"] as const) {
           name: "GroveIndexError",
           code: "decode_failed",
         });
-        const failed = await conversions.load(name, abs, file, bytes);
-        assert.equal(failed.plan.error?.code, "decode_failed");
-        assert.equal(failed.document, undefined);
+        await assert.rejects(conversions.load(name, abs, file, bytes), notStarted);
         assert.deepEqual(calls, []);
       });
       if (mode === "injected") {

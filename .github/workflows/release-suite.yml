@@ -61,6 +61,36 @@ jobs:
         if: matrix.part == '1/3'
         run: node scripts/prove-pinned-ffmpeg.ts
 
+  sandbox:
+    name: parser sandbox
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true # test fixtures
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      # Ubuntu's runners forbid the user namespaces the parser sandbox needs.
+      - name: Let the parser sandbox start
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends bubblewrap ffmpeg
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Read, convert and cut in the sandbox
+        run: node --test scripts/prove-{conversion,cut,ffmpeg,parser,sandbox}.ts
+
   newest-sdks:
     name: newest hosted SDKs
     if: github.workflow == 'Release suite' # skipped when the release workflow calls this one
