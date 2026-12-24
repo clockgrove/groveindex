@@ -245,6 +245,7 @@ export const ANSWERS = {
       ),
     format: metadata.optional(),
     localEndpoint: metadata.optional(),
+    restarts: count.optional(),
     decoders: z.array(metadata).optional(),
     conversion: metadata.optional(),
     retention: z

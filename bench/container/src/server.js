@@ -1,0 +1,29 @@
+/** The template's Worker as it is, with a server the bench can also kill and ask about. */
+import worker, { GroveIndexServer as Template } from "./index.ts";
+
+export default worker;
+
+export class GroveIndexServer extends Template {
+  /** Ends the server's process at once, as when it crashes. */
+  kill() {
+    this.ctx.container.signal(9);
+  }
+
+  state() {
+    return { running: this.ctx.container.running, ...this.ctx.storage.kv.get("start") };
+  }
+
+  /** Where the Container runs, what it has of processors, memory and disk, and its server's age. */
+  async machine() {
+    const script = `cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -E '^CLOUDFLARE_(REGION|LOCATION)=' | sort -u
+      echo "processors $(nproc)"
+      awk '/MemTotal/ { print "memory " int($2 / 1024) " MiB" }' /proc/meminfo
+      df -Pm /data | awk 'NR == 2 { print "disk " $2 " MiB, free " $4 " MiB" }'
+      for p in $(grep -la 'gid[x]' /proc/[0-9]*/cmdline); do
+        awk -v up="$(cut -d. -f1 /proc/uptime)" '{ print "server up " up - int($22 / 100) " s" }' "\${p%cmdline}stat"
+      done 2>/dev/null | sort -k3 -n | tail -1`;
+    const process = await this.ctx.container.exec(["sh", "-c", script], { stderr: "ignore" });
+    const { stdout } = await process.output();
+    return new TextDecoder().decode(stdout).trim().replaceAll("\n", ", ");
+  }
+}

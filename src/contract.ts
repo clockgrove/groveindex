@@ -667,6 +667,8 @@ export interface IndexStatus {
    * the source's again. `pushed` of them were pushed, so put those again: `pushedIds` holds the first 100.
    */
   heardOtherwise?: { documents: number; pushed: number; pushedIds: string[] };
+  /** How many times a server that stopped by itself was started again, where what runs it counts that. */
+  restarts?: number;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
   /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */

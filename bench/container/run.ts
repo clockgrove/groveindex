@@ -1,10 +1,11 @@
 /**
  * Measures the Cloudflare template at each container size and prints the rows of docs/bench.md:
- * `node bench/container/run.ts [--documents 100000] [--queries 200] [--wakes 5] [--out file]`.
+ * `node bench/container/run.ts [--documents 100000] [--queries 200] [--out file]`.
  * It deploys two Workers, the template's and the caller beside it, and removes both and the server's
  * container at the end. `--remove` only removes what an earlier run left. `--proof` checks removal,
  * filters and kills on one size (`--size standard-1`) in place of the times, and `--soak <minutes>`
- * works that long. `--region ENAM` keeps the container in one of Cloudflare's regions.
+ * works that long. `--awake <minutes>` checks that the full image is always on, and leaves it without
+ * requests that long. `--region ENAM` asks Cloudflare for a place near one of its regions.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
@@ -15,6 +16,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { GroveIndexClient } from "../../src/client.ts";
 import { packageVersion } from "../../src/version.ts";
+import { awake, type State } from "./awake.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { tableVector } from "./table-vector.ts";
 import { DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
@@ -27,6 +29,10 @@ const root = join(import.meta.dirname, "../..");
 export const SIZES: Record<Image, string[]> = {
   full: ["standard-2", "standard-3", "standard-4"],
   slim: ["basic", "standard-1", "standard-2"],
+};
+/** Cloudflare's sizes, as a deploy can also give them: each part on its own. */
+const SIZE_IN_NUMBERS: Record<string, object | undefined> = {
+  "standard-2": { vcpu: 1, memoryMib: 6144, diskMb: 12_000 },
 };
 /** Warm searches: the slowest 95 of 100 end to end, at `CONCURRENCY` at a time. */
 export const CEILING_MS = 500;
@@ -111,8 +117,9 @@ export function serverConfig(
 ) {
   const config = JSON.parse(template.replace(/^\s*\/\/.*$/gm, ""));
   config.name = SERVER;
-  config.containers[0].instance_type = o.size;
-  config.containers[0].constraints = o.region ? { regions: [o.region] } : undefined;
+  config.main = "src/bench.js";
+  config.vars.SERVER_SIZE = o.size;
+  config.vars.SERVER_LOCATION = o.region?.toLowerCase() ?? "";
   config.r2_buckets[0].bucket_name = o.bucket;
   Object.assign(config.vars, o.vars);
   return config;
@@ -120,7 +127,11 @@ export function serverConfig(
 
 function run(cwd: string, command: string, args: string[], input?: string): string {
   const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: "utf8", input });
-  if (status !== 0) throw new Error(`${command} ${args[0]} failed:\n${stdout}\n${stderr}`);
+  if (status !== 0) {
+    // An address of the account's names it.
+    const said = `${stdout}\n${stderr}`.replaceAll(/[\w.-]+\.workers\.dev/g, "a Worker");
+    throw new Error(`${command} ${args[0]} failed:\n${said}`);
+  }
   return stdout;
 }
 
@@ -175,19 +186,17 @@ async function main() {
     options: {
       documents: { type: "string", default: String(DOCUMENTS) },
       queries: { type: "string", default: "200" },
-      wakes: { type: "string", default: "5" },
       images: { type: "string", default: "full slim" },
       out: { type: "string" },
       remove: { type: "boolean", default: false },
       proof: { type: "boolean", default: false },
       soak: { type: "string", default: "0" },
+      awake: { type: "string", default: "0" },
       size: { type: "string", default: "standard-1" },
       region: { type: "string" },
     },
   });
-  const [documents, count, wakes] = [values.documents, values.queries, values.wakes].map(
-    Number,
-  ) as [number, number, number];
+  const [documents, count] = [values.documents, values.queries].map(Number) as [number, number];
   const images = values.images.split(" ") as Image[];
   const account = required("CLOUDFLARE_ACCOUNT_ID");
   const token = required("CLOUDFLARE_API_TOKEN");
@@ -195,9 +204,10 @@ async function main() {
   const wrangler = (args: string[]) =>
     run(dir, process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args]);
   await cp(join(root, "deploy/cloudflare"), dir, { recursive: true });
+  await cp(join(import.meta.dirname, "src/server.js"), join(dir, "src/bench.js"));
   run(dir, "npm", ["ci", "--ignore-scripts"]);
   let tail: ChildProcess | undefined;
-  /** Prints what the container answered in the server's place: its Worker only logs that. */
+  /** Prints what the template's Worker logs of its server's starts, stops and failures. */
   const follow = () => {
     const args = ["node_modules/wrangler/bin/wrangler.js", "tail", SERVER, "--format", "json"];
     tail = spawn(process.execPath, args, { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
@@ -206,7 +216,10 @@ async function main() {
       if (code) console.error(`The Worker's log is no longer followed (${code}).`);
     });
     tail.stdout?.setEncoding("utf8").on("data", (text: string) => {
-      for (const [line] of text.matchAll(/The container answered \d+: [^"]*/g)) console.log(line);
+      for (const [line] of text.matchAll(
+        /(Started|Stopping) the server[^"]*|The server (stopped|did not|could not)[^"]*/g,
+      ))
+        console.log(line);
     });
   };
   const removeAll = async () => {
@@ -274,7 +287,6 @@ async function main() {
       bucket,
       region: values.region,
       vars: {
-        SLEEP_AFTER: "1m",
         GROVEINDEX_STORE: `s3://${bucket}/${prefix}`,
         GROVEINDEX_STORE_ENDPOINT: required("BENCH_REMOTE_ENDPOINT"),
         ...(image === "slim" && {
@@ -328,6 +340,14 @@ async function main() {
     follow();
   }
 
+  /** Deploys the server as it is with these variables over the ones before. */
+  async function update(vars: Record<string, unknown>) {
+    const config = JSON.parse(await readFile(join(dir, "wrangler.jsonc"), "utf8"));
+    Object.assign(config.vars, vars);
+    await writeFile(join(dir, "wrangler.jsonc"), JSON.stringify(config));
+    wrangler(["deploy", "--secrets-file", "secrets.json"]);
+  }
+
   /** The caller answers a little after its first deploy, and a new size replaces the old container. */
   async function ready() {
     for (let attempt = 1; ; attempt++) {
@@ -339,15 +359,6 @@ async function main() {
         await sleep(15_000);
       }
     }
-  }
-
-  async function asleep() {
-    for (let waited = 0; waited < 600; waited += 10) {
-      const { status } = await call<{ status: string }>("/state");
-      if (status.startsWith("stopped")) return;
-      await sleep(10_000);
-    }
-    throw new Error("The container did not sleep in 10 minutes.");
   }
 
   /** The searches one call makes: a slow server must answer them within the call's five minutes. */
@@ -484,15 +495,16 @@ async function main() {
   }
 
   /** Checks and a long run against the deployed server, on an index of their own that is removed after. */
-  async function prove(size: string) {
+  async function prove(size: string, image: Image) {
     const prefix = `groveindex-bench/proof-${randomBytes(6).toString("hex")}`;
     const objects = bucketAt(prefix);
-    await deploy("slim", size, prefix);
+    await deploy(image, size, prefix);
     try {
       await ready();
       const client = new GroveIndexClient({
         url: driver,
         key: writer.secret,
+        ...(Number(values.awake) && { retries: 0 }),
         fetch: watched((input, init) => {
           const url = new URL(String(input));
           const headers = new Headers(init?.headers);
@@ -501,6 +513,23 @@ async function main() {
           return fetch(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
         }),
       });
+      if (Number(values.awake)) {
+        const numbers = SIZE_IN_NUMBERS[size];
+        if (!numbers) throw new Error(`Its numbers are not here: ${size}`);
+        await awake(
+          {
+            client,
+            kill: () => call("/kill"),
+            state: () => call<State>("/state"),
+            machine: () => call<string>("/machine"),
+            update,
+            log: say,
+          },
+          Number(values.awake),
+          numbers,
+        );
+        return;
+      }
       if (values.proof) {
         const deployed = {
           client,
@@ -510,7 +539,6 @@ async function main() {
           names: async () => (await objects.list()).map(({ path }) => path),
           read: objects.read,
           metrics: () => call<string>("/metrics"),
-          state: async () => (await call<{ status: string }>("/state")).status,
           knock: async (path: string, key?: string) => {
             const answer = await fetch(`${driver}${THROUGH}${path}`, {
               headers: {
@@ -569,7 +597,8 @@ async function main() {
       join(dir, "Dockerfile"),
       `FROM ${image} AS full\nFROM ${image}-slim AS slim\nFROM full\n`,
     );
-    if (values.proof || Number(values.soak)) return await prove(values.size);
+    if (Number(values.awake)) return await prove(values.size, "full");
+    if (values.proof || Number(values.soak)) return await prove(values.size, "slim");
     say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
     say("| --- | --- | --- | --- | --- | --- | --- |");
     for (const kind of images) {
@@ -604,35 +633,6 @@ async function main() {
     }
     say("");
     for (const line of [...puts, ...placed, ...details, ...adds]) say(line);
-
-    say("");
-    say("| Image | Size | From sleep p50 | Worst | After `warm` p50 | Worst |");
-    say("| --- | --- | --- | --- | --- | --- |");
-    for (const kind of images) {
-      const named = smallest(rows, kind);
-      if (!named)
-        say(`No size meets ${CEILING_MS} ms for the ${kind} image; measured on the first.`);
-      const size = named ?? SIZES[kind][0]!;
-      await deploy(kind, size);
-      await ready();
-      const cold: number[] = [];
-      const warmed: number[] = [];
-      const wakeUps = queries("words", 1000, lines).slice(-2 * wakes);
-      for (const [i, query] of wakeUps.entries()) {
-        await asleep();
-        const after = i % 2 === 1;
-        if (after) await call("/warm");
-        const { ms, errors } = await call<Timings>("/find", {
-          queries: [query],
-          concurrency: 1,
-          retries: 20,
-        });
-        if (ms[0] === undefined) throw new Error(errors[0]);
-        (after ? warmed : cold).push(ms[0]);
-      }
-      const cells = [cold, warmed].flatMap((ms) => [percentile(ms, 50), Math.max(...ms)]);
-      say(`| ${kind} | \`${size}\` | ${cells.map((ms) => `${ms} ms`).join(" | ")} |`);
-    }
   } finally {
     if (values.out) await writeFile(values.out, `${report.join("\n")}\n`);
     await removeAll();

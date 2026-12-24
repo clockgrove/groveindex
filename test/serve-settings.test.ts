@@ -57,12 +57,14 @@ test("serve takes every setting from the environment, and loads its models at on
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_BLOB_SOURCE: blobs,
     GROVEINDEX_BODY_LIMIT: "2000",
+    GROVEINDEX_RESTARTS: "2",
     GROVEINDEX_PORT: "0",
     GROVEINDEX_REGION: "",
   });
   const client = new GroveIndexClient({ url, key: bearer, collection: "photos" });
   await client.put({ id: "bridge", sha256, mediaType: "image/png" });
   assert.equal((await client.find({ words: "bridge" })).hits[0]?.id, "bridge");
+  assert.equal((await client.status()).restarts, 2);
   await assert.rejects(client.put({ id: "big", markdown: "a".repeat(3000) }), {
     code: "payload_too_large",
   });

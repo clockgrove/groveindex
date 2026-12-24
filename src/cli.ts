@@ -284,6 +284,7 @@ interface ServeFlags extends BlobFlags, StoreFlags {
   cacheLimit?: string;
   bodyBudget?: string;
   stopTimeout?: string;
+  restarts?: string;
 }
 
 /** The entries of the server's configuration. */
@@ -360,6 +361,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     bodyBudget: o.bodyBudget === undefined ? undefined : parseCount("--body-budget", o.bodyBudget),
     stopTimeoutMs:
       o.stopTimeout === undefined ? undefined : parseCount("--stop-timeout", o.stopTimeout),
+    restarts: o.restarts === undefined ? undefined : parseCount("--restarts", o.restarts),
     blobSource,
     mcpForIndex: (index, state) =>
       mcpHttpHandler(() => ({
@@ -1402,6 +1404,7 @@ export function build(io: Io): Command {
               : []),
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
+            ...(s.restarts === undefined ? [] : [`restarts: ${s.restarts}`]),
             ...(s.removal?.since
               ? [`copies left of what was removed since ${s.removal.since}`]
               : []),
@@ -1528,6 +1531,7 @@ export function build(io: Io): Command {
       "most bytes of request bodies held at once (default an eighth of the memory the process may use)",
     )
     .option("--stop-timeout <ms>", "how long a stop waits for requests in progress (default 20000)")
+    .option("--restarts <n>", "how often this server was started again, for status to answer")
     .option("--port <n>", "the port; 0 picks any free one", "7700")
     .option(
       "--blob-source <uri>",

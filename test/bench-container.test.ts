@@ -84,13 +84,13 @@ it("deploys the template with its own name, size, bucket and settings", async ()
   const config = serverConfig(template, {
     size: "basic",
     bucket: "b",
-    vars: { SLEEP_AFTER: "1m" },
+    vars: { GROVEINDEX_SPEECH: "none" },
     region: "ENAM",
   });
-  assert.deepEqual(config.containers[0].constraints, { regions: ["ENAM"] });
-  assert.equal(config.containers[0].instance_type, "basic");
+  assert.equal(config.vars.SERVER_LOCATION, "enam");
+  assert.equal(config.vars.SERVER_SIZE, "basic");
   assert.equal(config.r2_buckets[0].bucket_name, "b");
-  assert.equal(config.vars.SLEEP_AFTER, "1m");
+  assert.equal(config.vars.GROVEINDEX_SPEECH, "none");
   assert.equal(config.vars.GROVEINDEX_STORE_REGION, "auto");
 });
 
@@ -145,7 +145,11 @@ it("times searches of a server through the caller's Worker", async (t) => {
         fetch(String(input).replace("https://groveindex.internal", url), init),
     },
     SERVER: {
-      getByName: () => ({ getState: async () => ({ status: "stopped" }), destroy: async () => {} }),
+      getByName: () => ({
+        state: async () => ({ running: false }),
+        machine: async () => "",
+        kill: async () => {},
+      }),
     },
     BENCH_KEY: "bench",
     SIGNING_KEY_ID: signing.entry.keyId,
@@ -164,12 +168,12 @@ it("times searches of a server through the caller's Worker", async (t) => {
       env,
     );
   assert.equal((await call("/state", {}, "other")).status, 401);
-  assert.deepEqual(await (await call("/state")).json(), { status: "stopped" });
+  assert.deepEqual(await (await call("/state")).json(), { running: false });
   assert.ok(((await (await call("/warm")).json()) as { ms: number }).ms >= 0);
   env.API_KEY = "wrong";
   assert.match(
     await (await call("/warm")).text(),
-    /^The driver failed: \w+: .* state: {"status":"stopped"}. Its answer: 200 /,
+    /^The driver failed: \w+: .* state: {"running":false}. Its answer: 200 /,
   );
   const before = await (await call("/metrics")).text();
   const found = (await (

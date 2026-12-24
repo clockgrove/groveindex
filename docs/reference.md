@@ -785,6 +785,8 @@ interface IndexStatus {
     pushed: number;
     pushedIds: string[];
   };
+  /** How many times a server that stopped by itself was started again, where what runs it counts that. */
+  restarts?: number;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
   /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */
@@ -4324,6 +4326,8 @@ interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   bodyBudget?: number;
   /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
+  /** How many times this server was started again after it stopped by itself; `status` answers it. */
+  restarts?: number;
 }
 ```
 

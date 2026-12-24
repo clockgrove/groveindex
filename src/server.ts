@@ -113,6 +113,8 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   bodyBudget?: number;
   /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
+  /** How many times this server was started again after it stopped by itself; `status` answers it. */
+  restarts?: number;
 }
 
 export interface GroveIndexServer {
@@ -635,7 +637,10 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         case "describe":
           return c.json(await index.describe(options));
         case "status":
-          return c.json(await index.status(request));
+          return c.json({
+            ...(await index.status(request)),
+            ...(o.restarts !== undefined && { restarts: o.restarts }),
+          });
         case "pending":
           return c.json(await index.pending(request));
         case "held-views":
