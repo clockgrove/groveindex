@@ -271,7 +271,7 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     const until = Date.now() + randomInt(0, 1_500);
     while (!over() && Date.now() < until) await sleep(20);
   };
-  // The first write builds the indexes. Later ones do it only once more than 1,000 rows wait.
+  // The first write builds the indexes. Later ones do it only once more than 10,000 rows wait.
   await until(async (attempt) => {
     const cut = await upkeepCut();
     const seen = await appears("/_indices/");
@@ -286,10 +286,11 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     return once("an index build", seen, write, cut);
   }, "an index build");
   // A write adds one file to the rows and is then answered. A second new one comes from a merge, which
-  // goes on to write the indexes. The server is killed once at each of the two steps.
-  for (const [what, part, times] of [
-    ["a merge of files", "/data/", 2],
-    ["a merge's indexes", "/_indices/", 1],
+  // goes on to write the indexes once enough rows wait. The server is killed once at each of the two
+  // steps.
+  for (const [what, part, times, notes, parts] of [
+    ["a merge of files", "/data/", 2, 1, 3],
+    ["a merge's indexes", "/_indices/", 1, 60, 170],
   ] as const)
     await until(
       async () => {
@@ -301,8 +302,10 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
           seen,
           async () => {
             // A note of its own each time: a file whose rows are all replaced goes without a merge.
-            const own = [`note-${next + 100}`];
-            await expected.write(own, next, () => put(own, next));
+            const own = Array.from({ length: notes }, (_, i) => `note-${next + 100 + i}`);
+            await expected.write(own, next, () =>
+              client.put(own.map((id) => note(id, next, parts))),
+            );
             await sleep(5_000);
           },
           cut,
