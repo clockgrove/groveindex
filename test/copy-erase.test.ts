@@ -386,7 +386,7 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
 test("a follower goes on after the writer's reset, and answers from the new index", {
   timeout,
 }, async (t) => {
-  const { copy, open, reader } = await place(t);
+  const { copy, open, reader, current } = await place(t);
   const { index, store, published } = await open();
   t.after(() => index.close());
   await index.put(ordinary.slice(0, 5));
@@ -396,7 +396,11 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   t.after(() => cleanup(dir));
   const ended = Promise.withResolvers<unknown>();
   let following: LocalIndex | undefined;
-  const follower = await Follower.start(dir, copy, ended.resolve, () => following?.reopen());
+  const did: string[] = [];
+  const follower = await Follower.start(dir, copy, ended.resolve, () => {
+    did.push(`reopen at ${follower.applied.etag}`);
+    following?.reopen();
+  });
   t.after(() => follower.close());
   following = await reader(dir);
   t.after(() => following.close());
@@ -411,8 +415,11 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   const done = until(async () => (last = await found().catch((error) => error)) === 2, 20_000);
   const outcome = await Promise.race([done.then(() => "follows"), ended.promise]).catch(() => ({
     found: last,
-    follower: follower.failure,
+    follower: String(follower.failure),
     holds: follower.applied.record.tables,
+    writer: await current(),
+    did,
+    files: (await readdir(dir, { recursive: true })).filter((name) => name.includes("documents_")),
   }));
   assert.equal(outcome, "follows");
   await index.put(ordinary.slice(2, 3));
