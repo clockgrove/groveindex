@@ -24,6 +24,8 @@ type Env = GroveIndexBindings;
 type Calls = Omit<Env, "GROVEINDEX_DEPLOY">;
 
 const PORT = 7700;
+/** Tells a server that follows the index to take it over. */
+const SIGUSR2 = 12;
 /** How long a request waits for a server that is starting. */
 const WAIT_MS = 30_000;
 /** Names the slot that serves, on an answer that came through the other one. */
@@ -84,6 +86,7 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
             instance: plan.size as ContainerStartupOptions["instance"],
             env: {
               ...plannedValues(plan, env),
+              ...(ctx.storage.kv.get("follows") ? { GROVEINDEX_FOLLOW: "true" } : {}),
               GROVEINDEX_RESTARTS: String(restarts),
               GROVEINDEX_WANTED_REGION: location(env) ?? "",
             },
@@ -105,11 +108,14 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
     return this.#keeper.alarm();
   }
 
-  async run(): Promise<string> {
+  async run(beside = false): Promise<string> {
     const plan = await deployed(this.env, this.#container.images.server!);
     if (this.#plan?.version === plan.version) await this.#keeper.wake();
     else {
       this.ctx.storage.kv.delete("serves");
+      // Beside the server that serves, the new one follows the index until `write`.
+      if (beside) this.ctx.storage.kv.put("follows", true);
+      else this.ctx.storage.kv.delete("follows");
       this.ctx.storage.kv.put("plan", plan);
       await this.ctx.storage.setAlarm(Date.now());
     }
@@ -130,8 +136,21 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
     return this.#ok("/readyz");
   }
 
+  async write(): Promise<boolean> {
+    const { kv } = this.ctx.storage;
+    if (!kv.get("follows")) return true;
+    // A server that is still starting is told at the next look.
+    if (!this.#container.running || !(await this.#ok("/healthz"))) return false;
+    if (await this.#ok("/writez")) {
+      kv.delete("follows");
+      return true;
+    }
+    this.#container.signal(SIGUSR2);
+    return false;
+  }
+
   async retire(): Promise<boolean> {
-    for (const kept of ["plan", "serves", "failed"]) this.ctx.storage.kv.delete(kept);
+    for (const kept of ["plan", "serves", "failed", "follows"]) this.ctx.storage.kv.delete(kept);
     return this.#keeper.retire();
   }
 

@@ -24,10 +24,12 @@ import { packageVersion } from "../../src/version.ts";
 import { prepare } from "./account.ts";
 import { awake, type Route, type State, started } from "./awake.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
-import { tableVector } from "./table-vector.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { queries, sentences } from "./collection.ts";
 import { filtered, guarded, killed, loaded, removal } from "./proof.ts";
+import { restore } from "../../src/bucket-copy.ts";
+import { copyBucket } from "../../src/folder-copy.ts";
+import { FOLDER_FORMAT_VERSION } from "../../src/index-format.ts";
 import { quality, vectorsOf } from "./quality.ts";
 import { THROUGH, type Timings } from "./src/index.ts";
 
@@ -387,8 +389,8 @@ async function main() {
       bucket,
       region: values.region,
       vars: {
-        GROVEINDEX_STORE: `s3://${bucket}/${prefix}`,
-        GROVEINDEX_STORE_ENDPOINT: required("BENCH_REMOTE_ENDPOINT"),
+        GROVEINDEX_COPY: `s3://${bucket}/${prefix}`,
+        GROVEINDEX_COPY_ENDPOINT: required("BENCH_REMOTE_ENDPOINT"),
         ...(image === "slim" && {
           GROVEINDEX_EMBEDDER: `${HOSTED.route}/${HOSTED.vendor}/${HOSTED.model}`,
           CLOUDFLARE_ACCOUNT_ID: account,
@@ -588,12 +590,6 @@ async function main() {
     if (values.out) appendFileSync(values.out, `${line}\n`);
     console.log(line);
   };
-  const bucketOptions = () => ({
-    endpoint: required("BENCH_REMOTE_ENDPOINT"),
-    region: "auto",
-    aws_access_key_id: required("AWS_ACCESS_KEY_ID"),
-    aws_secret_access_key: required("AWS_SECRET_ACCESS_KEY"),
-  });
   /** The region the bucket is in. It must be the one the container is asked for in. */
   async function bucketPlace(): Promise<string> {
     const answer = await fetch(
@@ -630,7 +626,27 @@ async function main() {
     return fetch(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
   };
 
-  /** Compares searches of the slim image with every vector in its bucket. */
+  /** Every vector of the slim image's index, read from a download of its copy. */
+  async function copied() {
+    const folder = join(dir, "copied");
+    const from = copyBucket({
+      uri: `s3://${bucket}/${prefixOf("slim", documents)}`,
+      options: { endpoint: required("BENCH_REMOTE_ENDPOINT"), region: "auto" },
+      credentialsEnv: {
+        accessKeyId: "AWS_ACCESS_KEY_ID",
+        secretAccessKey: "AWS_SECRET_ACCESS_KEY",
+      },
+    });
+    try {
+      await restore(from, folder, { format: FOLDER_FORMAT_VERSION });
+      return await vectorsOf(folder);
+    } finally {
+      from.close();
+      await rm(folder, { recursive: true, force: true });
+    }
+  }
+
+  /** Compares searches of the slim image with every vector in its copy. */
   async function compare() {
     const models = join(dir, "models");
     await setupModel({ modelsDir: models, manifest: BGE_MANIFEST });
@@ -646,7 +662,7 @@ async function main() {
         return (await new GroveIndexClient({ url: driver, key, fetch: through }).find(query)).hits;
       },
       embed: async (text) => (await (model.embedQueries ?? model.embedTexts)([text]))[0]!,
-      vectors: await vectorsOf(`s3://${bucket}/${prefixOf("slim", documents)}`, bucketOptions()),
+      vectors: await copied(),
       lines,
       log: say,
     });
@@ -709,7 +725,6 @@ async function main() {
             const { error } = (await answer.json()) as { error?: { code: string } };
             return { status: answer.status, ...(error && { code: error.code }) };
           },
-          vector: (id: string) => tableVector(`s3://${bucket}/${PREFIX}`, bucketOptions(), id),
           log: say,
         };
         // The kills come first: only a new index is built by a small write.

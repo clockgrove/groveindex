@@ -125,6 +125,8 @@ export interface GroveIndexServer {
    * jobs go on. Fails with what keeps the server from being ready; call it again to retry.
    */
   warm(): Promise<void>;
+  /** Makes a follower whose saves wait for the copy the writer of that copy. `/writez` then answers 200. */
+  takeOver(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -422,6 +424,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     const text = await operate(new Usage(), () => metrics.text(tenant));
     return c.body(text, 200, { "Content-Type": OPENMETRICS });
   });
+  // Whether this server takes saves: one that follows a copy, or lost its copy to another, does not.
+  app.get("/writez", (c) => c.body(null, tenant.writes ? 200 : 503));
   app.get("/readyz", async (c) => {
     if (tenant.indexes.size === 0) return c.body(null, 503);
     try {
@@ -919,6 +923,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       url: "http://localhost",
       fetch: answer,
       warm,
+      takeOver: () => tenant.takeOver(),
       close: () => (closing ??= drain().then(() => tenant.close())),
     };
   const host = o.host ?? "127.0.0.1";
@@ -945,6 +950,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     url: `http://${shown}:${port}`,
     fetch: answer,
     warm,
+    takeOver: () => tenant.takeOver(),
     close: () =>
       (closing ??= (async () => {
         const closed = new Promise<void>((resolve, reject) => {

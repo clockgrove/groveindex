@@ -176,8 +176,8 @@ async function main() {
     await configure({
       SERVER_SIZE: "standard-2",
       GROVEINDEX_EMBEDDER: "scripted",
-      GROVEINDEX_STORE: `s3://${bucket}/${PREFIX}/${path}`,
-      GROVEINDEX_STORE_ENDPOINT: endpoint,
+      GROVEINDEX_COPY: `s3://${bucket}/${PREFIX}/${path}`,
+      GROVEINDEX_COPY_ENDPOINT: endpoint,
     });
     // Without blocking, as searches go on meanwhile.
     const args = ["node_modules/wrangler/bin/wrangler.js", "deploy", "--secrets-file"];
@@ -326,6 +326,10 @@ async function main() {
     );
     assert.deepEqual(seen.failed, []);
     assert.notEqual((await bench("state")).route!.serving, before.serving);
+
+    await client.put({ id: "later", markdown: "# Pier\n\nThe marrow lantern is lit." });
+    assert.equal((await client.find({ words: "marrow" })).hits[0]?.id, "later");
+    await say("The new server took the backup over: it answered a save, and found it.");
 
     const pushed = images(wrangler, SERVER);
     assert.equal(pushed.length, 2, "not one image for each of the two");

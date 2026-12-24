@@ -756,6 +756,13 @@ export class Ledger {
     ).map(({ seq, n }) => ({ seq: Number(seq), n: Number(n) }));
   }
 
+  /** Whether the copy lacks work of this job that is done here. */
+  unpublishedOf(job: string): boolean {
+    const sql =
+      "SELECT 1 FROM unpublished WHERE seq IN (SELECT seq FROM documents WHERE job = ?) LIMIT 1";
+    return this.get(sql, job) !== undefined;
+  }
+
   /** How many saves, patches and removals are done here that the copy does not have yet. */
   lacking(): number {
     return Number(this.get("SELECT count(*) AS n FROM unpublished")?.n);

@@ -3544,10 +3544,14 @@ type StoreSpec =
       dir: string;
       /**
        * Where the folder keeps a copy of itself: an `s3://bucket/prefix` address. The program
-       * publishes what is saved there after each answer; a removal waits for it.
+       * publishes what is saved there after each answer; a removal waits for it. With
+       * `savedInCopy`, for a disk that does not outlive its server, every save waits for it, a
+       * search shows only what the copy holds, and the program starts by taking the copy over
+       * and making the folder what the copy holds.
        */
       copy?: ObjectStoreSettings & {
         env?: Record<string, string | undefined>;
+        savedInCopy?: boolean;
       };
     }
   | (ObjectStoreSettings & {
@@ -4324,6 +4328,8 @@ interface GroveIndexServer {
    * jobs go on. Fails with what keeps the server from being ready; call it again to retry.
    */
   warm(): Promise<void>;
+  /** Makes a follower whose saves wait for the copy the writer of that copy. `/writez` then answers 200. */
+  takeOver(): Promise<void>;
   close(): Promise<void>;
 }
 ```

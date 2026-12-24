@@ -92,7 +92,7 @@ it("deploys the template with its own name, size, bucket and settings", async ()
   assert.equal(config.vars.SERVER_SIZE, "basic");
   assert.equal(config.r2_buckets[0].bucket_name, "b");
   assert.equal(config.vars.GROVEINDEX_SPEECH, "none");
-  assert.equal(config.vars.GROVEINDEX_STORE_REGION, "auto");
+  assert.equal(config.vars.GROVEINDEX_COPY_REGION, "auto");
 });
 
 it("removes the server's container and both Workers, and says what it could not", async () => {

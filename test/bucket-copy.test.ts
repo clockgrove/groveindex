@@ -856,6 +856,22 @@ test("a table set back names files again: they leave the delete list and stay in
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
 });
 
+test("a new call ends the pause after a failure and publishes at once", async (t) => {
+  const { bucket, dir, ledger, restored } = await folderWithCopy(t);
+  let down = false;
+  const outage = failing(bucket, () => down);
+  // Without a new call the next try would come after an hour.
+  const copy = await BucketCopy.open({ dir, ledger, bucket: outage, format, retryMs: 3_600_000 });
+  t.after(() => copy.close());
+  down = true;
+  const first = copy.publish();
+  await until(() => copy.failure !== undefined);
+  down = false;
+  await copy.publish();
+  await first;
+  assert.equal((await restored()).applied.record.mark, ledger.marks().landed);
+});
+
 test("a swap that is refused for good is shown, a failed upload in parts is ended, and a close ends a transfer", async (t) => {
   const { bucket, dir, ledger } = await folderWithCopy(t);
   await truncate(join(dir, "queue/request-1"), 70 * 2 ** 20);

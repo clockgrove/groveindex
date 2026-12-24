@@ -13,7 +13,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { adopt, type Current, restore } from "../src/bucket-copy.ts";
 import { normalize } from "../src/embedder.ts";
-import { adoptCopy, copyBucket } from "../src/folder-copy.ts";
+import { adoptCopy, copyBucket, Follower } from "../src/folder-copy.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
 import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
@@ -22,6 +22,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
 
 const WORD = "zebrafishpassphrase";
 const timeout = 300_000;
@@ -80,7 +81,7 @@ async function place(t: TestContext) {
     const { store } = index as unknown as { store: LanceStore };
     return { index, store, published: () => store.copy!.reach(true) };
   };
-  /** The folder `at` opened to read only, with no copy. */
+  /** The folder `at` opened to read, as a follower's is. */
   const reader = async (at: string) =>
     (await openIndex({
       backend: "local",
@@ -380,4 +381,44 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
     (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name),
     [],
   );
+});
+
+test("a follower goes on after the writer's reset, and answers from the new index", {
+  timeout,
+}, async (t) => {
+  const { copy, open, reader } = await place(t);
+  const { index, store, published } = await open();
+  t.after(() => index.close());
+  await index.put(ordinary.slice(0, 5));
+  assert.ok(await published());
+
+  const dir = await tempDir("copy-follower");
+  t.after(() => cleanup(dir));
+  const ended = Promise.withResolvers<unknown>();
+  let following: LocalIndex | undefined;
+  const did: string[] = [];
+  const follower = await Follower.start(dir, copy, ended.resolve, () => {
+    did.push(`reopen at ${follower.applied.etag}`);
+    following?.reopen();
+  });
+  t.after(() => follower.close());
+  following = await reader(dir);
+  t.after(() => following.close());
+  const found = async () => (await following.find({ words: "bridges", limit: 50 })).hits.length;
+  assert.equal(await found(), 5);
+
+  await store.reset({ keepVectors: false });
+  await index.put(ordinary.slice(0, 2));
+  assert.ok(await published());
+  // A search can fail while the tables change; the last failure is shown if it never ends.
+  let last: unknown;
+  const done = until(async () => (last = await found().catch((error) => error)) === 2, 20_000);
+  const outcome = await Promise.race([done.then(() => "follows"), ended.promise]).catch(() => ({
+    found: last,
+    did,
+  }));
+  assert.equal(outcome, "follows");
+  await index.put(ordinary.slice(2, 3));
+  assert.ok(await published());
+  await until(async () => (await found()) === 3);
 });

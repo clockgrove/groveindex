@@ -277,7 +277,11 @@ async function download(
   await rename(`${path}.part`, path);
 }
 
-async function readCurrent(bucket: Bucket, closed?: AbortSignal): Promise<Applied | undefined> {
+/** `current` as the bucket holds it now, or nothing when it holds no copy. */
+export async function readCurrent(
+  bucket: Bucket,
+  closed?: AbortSignal,
+): Promise<Applied | undefined> {
   try {
     const { bytes, ETag } = await readS3Object(bucket, CURRENT, Number.MAX_SAFE_INTEGER, closed);
     return { record: JSON.parse(bytes.toString()), etag: ETag };
@@ -514,6 +518,22 @@ const versionOf = (name: string) => {
   return name.length === 29 ? 2n ** 64n - 1n - n : n;
 };
 
+/** The version of each table that a record names. */
+export function versionsOf({ tables }: Current): Map<string, number> {
+  const number = (key: string) =>
+    versionOf(key.slice(key.lastIndexOf("/") + 1, key.lastIndexOf(".")));
+  return new Map(Object.entries(tables).map(([table, key]) => [table, Number(number(key))]));
+}
+
+/**
+ * Whether the bucket holds an index that LanceDB wrote there itself, as versions before this one
+ * did: such an index has its own records and no `current`.
+ */
+export async function holdsOlderIndex(bucket: Bucket): Promise<boolean> {
+  for await (const _ of listS3Objects(bucket, "_groveindex/")) return true;
+  return false;
+}
+
 /**
  * The newest manifest file of a table folder. A folder without its first version is no table: it
  * is being made, or was left by a program that was killed while it made one.
@@ -570,6 +590,8 @@ type Last = Applied & { names: Set<string>; queue: string[] };
 export class BucketCopy {
   private last?: Last;
   private waiting?: PromiseWithResolvers<void>;
+  /** Ends the pause between two tries. */
+  private pause?: AbortController;
   private running = false;
   private sweeping = false;
   /** Resolved, and replaced, each time a round of deletes ends. */
@@ -657,6 +679,11 @@ export class BucketCopy {
     return new BucketCopy(options);
   }
 
+  /** The record this folder last landed, as far as this program knows it. */
+  get record(): Current | undefined {
+    return this.last?.record;
+  }
+
   /** Why the last publish or delete failed, while it is being tried again. */
   get failure(): unknown {
     return this.publishFailure ?? this.deleteFailure;
@@ -680,6 +707,8 @@ export class BucketCopy {
   publish(): Promise<void> {
     this.waiting ??= Promise.withResolvers();
     const { promise } = this.waiting;
+    // A new call tries now: the pause after a failure is for a publish nobody waits for.
+    this.pause?.abort();
     if (!this.running) void this.run();
     return promise;
   }
@@ -719,7 +748,10 @@ export class BucketCopy {
         const later = this.waiting as PromiseWithResolvers<void> | undefined;
         later?.promise.then(callers.resolve, callers.reject);
         this.waiting = later ?? callers;
-        await sleep(pause, undefined, { signal: this.closed.signal }).catch(() => {});
+        this.pause = new AbortController();
+        const signal = AbortSignal.any([this.closed.signal, this.pause.signal]);
+        await sleep(pause, undefined, { signal }).catch(() => {});
+        this.pause = undefined;
         pause = Math.min(pause * 2, RETRY_MAX_MS);
       }
     }
@@ -927,7 +959,9 @@ export class BucketCopy {
       for (let missed: string | undefined; ; ) {
         const manifest = await newest(join(dir, folder));
         if (!manifest) break;
-        const published = last?.record.tables[table];
+        // A table made again after a reset can have a version of the old one's number: it is
+        // another table, and never taken for the published one.
+        const published = dropped.includes(table) ? undefined : last?.record.tables[table];
         if (published?.startsWith(`${folder}/_versions/${manifest}.`)) {
           tables[table] = published;
           for (const name of last!.names) if (name.startsWith(`${folder}/`)) names.add(name);
@@ -1189,7 +1223,8 @@ function readable(now: Applied | undefined, format: number): Applied {
 /**
  * Makes the folder `dir` what `current` names, whatever it held: downloads what is missing, puts
  * each manifest back under its LanceDB name, deletes table files that are not named, and builds the
- * ledger from its base and change files. `ledger.db` is moved into place last: a folder without it
+ * ledger from its base and change files. With `keep`, table files that are not named stay, for the
+ * searches of a follower that still read them. `ledger.db` is moved into place last: a folder without it
  * is not complete, and is restored again. With `mark`, the folder becomes the writer whose swap
  * carried that mark, and the restore fails when `current` no longer carries it. Answers the record
  * it applied.
@@ -1201,7 +1236,7 @@ function readable(now: Applied | undefined, format: number): Applied {
 export async function restore(
   bucket: Bucket,
   dir: string,
-  { format, mark }: { format: number; mark?: string },
+  { format, mark, keep }: { format: number; mark?: string; keep?: boolean },
 ): Promise<Applied> {
   await mkdir(dir, { recursive: true });
   unopened(dir);
@@ -1213,7 +1248,7 @@ export async function restore(
     for (const suffix of ["", "-wal", "-shm"])
       await rm(join(dir, `ledger.db${suffix}`), { force: true });
     try {
-      await fill(bucket, dir, now.record, mark);
+      await fill(bucket, dir, now.record, mark, keep);
       return now;
     } catch (error) {
       // A file is gone: the writer published again and tidied. Go on from the new record, keeping
@@ -1303,7 +1338,13 @@ async function unnamed(
   return found;
 }
 
-async function fill(bucket: Bucket, dir: string, record: Current, mark: string | undefined) {
+async function fill(
+  bucket: Bucket,
+  dir: string,
+  record: Current,
+  mark: string | undefined,
+  keep?: boolean,
+) {
   const slot = slots(PARALLEL);
   const tables = await tablesOf(bucket, record, slot);
   const { wanted } = tables;
@@ -1351,15 +1392,19 @@ async function fill(bucket: Bucket, dir: string, record: Current, mark: string |
   }
 
   await place(bucket, dir, tables, slot);
-  const left = await unnamed(dir, record, tables);
-  for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
-  for (const path of left.files) await rm(join(dir, path));
+  if (!keep) {
+    const left = await unnamed(dir, record, tables);
+    for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
+    for (const path of left.files) await rm(join(dir, path));
+  }
   await rename(part, join(dir, "ledger.db"));
 }
 
 /** What `follow` answers: the record it applied, and the table files that record does not name. */
 export interface Followed extends Applied {
   unnamed: string[];
+  /** Whether a table was replaced by a new one of its name, or is gone: the writer's reset. */
+  reset: boolean;
 }
 
 /**
@@ -1391,22 +1436,33 @@ export async function follow(
     if (now.etag === from?.etag) return undefined;
     try {
       const tables = await tablesOf(bucket, now.record, slot, closed);
+      // A table that is gone, or shares no file with the one the folder holds, was dropped by the
+      // writer's reset. A table written again in full looks the same, and is opened again too.
+      const dropped: string[] = [];
       for (const [table, key] of Object.entries(from?.record.tables ?? {})) {
-        const next = now.record.tables[table];
-        const number = (name: string) =>
-          versionOf(name.slice(name.lastIndexOf("/") + 1, name.lastIndexOf(".")));
-        if (!next || number(next) < number(key))
-          throw new GroveIndexError("conflict", "The index's copy in the bucket was set back.", {
-            hint: "Start the follower again: it then restores the copy as it is.",
-          });
+        const held = await readFile(join(dir, key.slice(0, key.lastIndexOf(".")))).catch(
+          () => undefined,
+        );
+        const had = held
+          ? manifestFiles(held).files.map(({ path }) => `${table}.lance/${path}`)
+          : [];
+        if (!now.record.tables[table] || !had.some((path) => tables.wanted.has(path)))
+          dropped.push(table);
       }
       await place(bucket, dir, tables, slot, closed);
       const { folders, files } = await unnamed(dir, now.record, tables);
+      // The old table's versions go at once, or LanceDB would open the newest of them.
+      for (const table of dropped) {
+        const folder = `${table}.lance`;
+        if (folders.includes(folder)) await rm(join(dir, folder), { recursive: true });
+        for (const path of files)
+          if (path.startsWith(`${folder}/_versions/`)) await rm(join(dir, path));
+      }
       if (!from) {
         for (const folder of folders) await rm(join(dir, folder), { recursive: true });
         for (const path of files) await rm(join(dir, path));
       }
-      return { ...now, unnamed: from ? files : [] };
+      return { ...now, unnamed: from ? files : [], reset: dropped.length > 0 };
     } catch (error) {
       // As in a restore: the writer published again and tidied.
       if (!(error instanceof Gone)) throw error;
@@ -1424,7 +1480,8 @@ export async function follow(
  * Makes the folder `dir` the writer of the copy. The swap comes first and changes nothing but the
  * mark: it fences the writer before, whose swaps are refused from then on. Without `applied` this
  * is the unplanned start: `current` is read, swapped, and the folder restored from it. With
- * `applied`, what a restore of this folder answered, it is the planned handover: the swap goes out
+ * `applied`, what a restore of this folder answered or the record a follower's folder holds, it is
+ * the planned handover: the swap goes out
  * under that record's tag, never a fresh read, so it is refused when the writer published since.
  * Answers nothing when another server's swap won; a handover then restores again and asks again.
  */
@@ -1444,6 +1501,9 @@ export async function adopt(
   );
   if (!landed) return undefined;
   if (!applied) return restore(bucket, dir, { format, mark });
+  // A follower's folder holds the tables of that record and no ledger: it gets the ledger now.
+  if (!existsSync(join(dir, "ledger.db")))
+    return restore(bucket, dir, { format, mark, keep: true });
   const ledger = new Ledger(dir);
   try {
     ledger.write(() => {

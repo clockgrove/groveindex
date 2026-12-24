@@ -266,6 +266,7 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
 }
 
 export interface CopyFlags {
+  savedInCopy?: boolean;
   copy?: string;
   copyEndpoint?: string;
   copyRegion?: string;
@@ -385,13 +386,28 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     throw invalid("--copy keeps a copy of an index folder.", "Give the folder with --index.");
   if (o.follow && !copy)
     throw invalid("--follow needs the copy to follow.", "Add --copy <s3 url>.");
+  if (o.savedInCopy && !copy)
+    throw invalid("--saved-in-copy needs the copy.", "Add --copy <s3 url>.");
   // A follower that can no longer follow its copy ends, and its next start restores the copy.
   const ended = Promise.withResolvers<void>();
   // The address is the first line printed, before a resumed job's.
   let early: string[] | undefined = [];
+  // A follower whose saves wait for the copy takes it over when told, and goes on searching. It
+  // listens from the start: the signal would end a program that does not.
+  const started = Promise.withResolvers<{ takeOver(): Promise<void> }>();
+  started.promise.catch(() => {});
+  const told = () =>
+    void started.promise
+      .then((server) => server.takeOver())
+      .then(() => io.stdout("This server now writes the index's copy.\n"))
+      .catch((error: Error) => io.stderr(`The copy was not taken over: ${error.message}\n`));
+  if (o.follow && o.savedInCopy && process.platform !== "win32") process.on("SIGUSR2", told);
   const server = await startServer({
     log: (line) => (early ? early.push(line) : io.stdout(`${line}\n`)),
-    store: copy && "dir" in store ? { ...store, copy } : store,
+    store:
+      copy && "dir" in store
+        ? { ...store, copy: { ...copy, ...(o.savedInCopy && { savedInCopy: true }) } }
+        : store,
     ...(o.follow && {
       follow: true,
       onFollowEnd: (error) => {
@@ -444,6 +460,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   );
   for (const line of early) io.stdout(`${line}\n`);
   early = undefined;
+  started.resolve(server);
   // Until then /readyz answers 503.
   const stopping = new AbortController();
   void keepWarming(
@@ -452,6 +469,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     stopping.signal,
   );
   await Promise.race([stopped, ended.promise]);
+  process.off("SIGUSR2", told);
   stopping.abort();
   // Takes no new request, finishes those in progress up to the stop timeout, then exits.
   await server.close();
@@ -1664,6 +1682,10 @@ export function build(io: Io): Command {
       [] as string[],
     );
   withCopy(serve)
+    .option(
+      "--saved-in-copy",
+      "for a disk that does not outlive the server: answer a save once the copy has it, show it in searches only then, and start by taking the copy over and making the folder what it holds",
+    )
     .option(
       "--follow",
       "follow the copy and only read: download it into the empty folder --index names, and answer searches from it",

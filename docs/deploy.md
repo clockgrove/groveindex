@@ -154,9 +154,9 @@ docker volume rm docker_index
 
 ## On Cloudflare
 
-The template in [`deploy/cloudflare`](https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare) is a Worker in front of a Container that a Durable Object runs. The server is [always on](#always-on), and the index lives in R2. It needs a Workers Paid plan, Docker on the machine that deploys, and an R2 API token with read and write access to the bucket.
+The template in [`deploy/cloudflare`](https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare) is a Worker in front of a Container that a Durable Object runs. The server is [always on](#always-on). The index is a folder on the Container's disk, and its [copy in R2](operations.md#a-disk-that-does-not-outlive-the-server) is what stays: a save is answered once R2 has it. It needs a Workers Paid plan, Docker on the machine that deploys, and an R2 API token with read and write access to the bucket.
 
-Every setting above is a variable in `wrangler.jsonc`, and every secret is listed in `.dev.vars.example`. Set `GROVEINDEX_STORE_ENDPOINT` to `https://<account id>.r2.cloudflarestorage.com`, then:
+Every setting above is a variable in `wrangler.jsonc`, and every secret is listed in `.dev.vars.example`. Set `GROVEINDEX_COPY_ENDPOINT` to `https://<account id>.r2.cloudflarestorage.com`, then:
 
 ```sh
 npm install
@@ -167,13 +167,15 @@ npm run deploy -- --secrets-file secrets.env
 
 The deploy creates the bucket, the Durable Objects and the Container. It needs no dashboard, and running it again [updates them](#updates). The server then starts by itself, which can take 15 minutes, or at once with the first request that carries a key: [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
 
+An index that an earlier version of the template kept in the bucket, written there by LanceDB itself, is refused when the server starts, with `index_format_unsupported`: use an empty bucket or another prefix in `GROVEINDEX_COPY`, and send the documents again.
+
 The Worker checks the key or token of every request before it passes it on. Without one the answer is 401.
 
 ### Always on
 
 The server runs until you delete it. The Durable Object looks after it with an alarm every minute, a cron trigger sets that alarm again should it be lost, and:
 
-- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. In our runs of the full image on `standard-2`, nothing answered for 4 to 55 seconds: up to 11 when it came back in the same place, and 30 or more when Cloudflare started it in another. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. The first search after a start is slow too: it took 5 to 15 seconds.
+- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server takes the index over in the bucket and downloads it; nothing that was answered is lost with the old disk. In our runs of the full image on `standard-2`, nothing answered for 4 to 55 seconds: up to 11 when it came back in the same place, and 30 or more when Cloudflare started it in another. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. The first search after a start is slow too: it took 5 to 15 seconds.
 - **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes, or when you deploy a change. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
 
 No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again since the last update, and in `region` and `location`, where it runs.
@@ -184,9 +186,9 @@ The Container uses Cloudflare's [`durable_object` scheduling policy](https://dev
 
 When a deploy changes the image, the size, a setting or a secret, a second server starts beside the one that serves, within a minute of the deploy. Then:
 
-1. **The old server goes on** until the new one has loaded its models and indexes (`/readyz`).
-2. **The new one takes all requests.** The old one finishes those it has, for up to `GROVEINDEX_STOP_TIMEOUT`, and stops.
-3. **The new one can save** once the old one has stopped. Until then a save gets 409 `store_locked`, with the time to wait in `details.retryAfterMs`.
+1. **The old server goes on** while the new one downloads the index from the bucket, follows it, and loads its models (`/readyz`).
+2. **The new one takes all requests.** Searches have no gap. The old one finishes the requests it has, for up to `GROVEINDEX_STOP_TIMEOUT`, and stops.
+3. **The new one takes the index over** once the old one has stopped, from the record it holds, so it has every save that was answered. Until then a save gets 409 `store_locked`: send it again.
 
 A deploy also cuts off the requests that are under way at that moment, even one that changes nothing. The Worker sends a search or another read once more by itself. A write gets 503 `unavailable`: it may have been done, so repeat it.
 
@@ -198,7 +200,7 @@ The Durable Object keeps the image, the size and the `vars` its server was start
 
 **A new major version** (before 1.0, a new minor version) only works with a client of the same one: the others get `version_unsupported`. Your [own Worker](#in-your-own-worker) takes both in one deploy, so its client is the new one at once, while the old server still answers. Its searches fail until the new server takes over. If that update fails, they go on failing until you deploy the app's previous version. An update to any other version has no such gap.
 
-**To change the embedder,** change `GROVEINDEX_STORE` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index [only works with the embedders it was built with](#change-the-embedder): on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
+**To change the embedder,** change `GROVEINDEX_COPY` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index [only works with the embedders it was built with](#change-the-embedder): on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
 
 An update costs a second Container, from its start until the old one has stopped: a few minutes, or 10 for one that fails. For `standard-2` that is 1 to 2 cents. The rest of the time there is only one.
 
@@ -230,11 +232,11 @@ The button needs no terminal, except to [make a key](#make-a-key).
 
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
 
-3. Fill in these four, and leave the rest as they are. If you do rename the bucket, name it in `GROVEINDEX_STORE` too: `s3://<bucket>/index`.
+3. Fill in these four, and leave the rest as they are. If you do rename the bucket, name it in `GROVEINDEX_COPY` too: `s3://<bucket>/index`.
 
    | Field                                        | Value                                                            |
    | -------------------------------------------- | ---------------------------------------------------------------- |
-   | `GROVEINDEX_STORE_ENDPOINT`                  | The S3 endpoint, `https://<account id>.r2.cloudflarestorage.com` |
+   | `GROVEINDEX_COPY_ENDPOINT`                   | The S3 endpoint, `https://<account id>.r2.cloudflarestorage.com` |
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The token's two keys                                             |
    | `GROVEINDEX_CONFIG_JSON`                     | `{"keys": [<entry>]}`, with the key's `entry`                    |
 
@@ -320,15 +322,16 @@ An app that is a Worker already can run the server itself, and call it without a
        "GROVEINDEX_SETTINGS": {
          "SERVER_SIZE": "standard-2",
          "SERVER_LOCATION": "wnam",
-         "GROVEINDEX_STORE": "s3://my-index/index",
-         "GROVEINDEX_STORE_ENDPOINT": "https://<account id>.r2.cloudflarestorage.com",
-         "GROVEINDEX_STORE_REGION": "auto"
+         "GROVEINDEX_COPY": "s3://my-index/index",
+         "GROVEINDEX_COPY_ENDPOINT": "https://<account id>.r2.cloudflarestorage.com",
+         "GROVEINDEX_COPY_REGION": "auto",
+         "GROVEINDEX_SAVED_IN_COPY": "true"
        }
      }
    }
    ```
 
-   `SERVER_LOCATION` is the area the bucket is in. Every other [setting](#settings) that is not a secret goes beside it. Your `compatibility_date` must be 2024-09-23 or later.
+   `GROVEINDEX_COPY` names the bucket that keeps the index. The server's own disk goes with its Container, so leave `GROVEINDEX_SAVED_IN_COPY` on: a save is then answered once the bucket has it. `SERVER_LOCATION` is the area the bucket is in. Every other [setting](#settings) that is not a secret goes beside it. Your `compatibility_date` must be 2024-09-23 or later.
 
 4. Export the two classes from your main file, look after the server each minute, and call it where you need it:
 
@@ -425,7 +428,7 @@ The image's FFmpeg is built from the [FFmpeg release](https://ffmpeg.org/release
 
 ## Back up
 
-The index is all there is to back up: the `index` volume on a Docker host, or everything under `GROVEINDEX_STORE` in a bucket. [Back up and restore](operations.md#back-up-and-restore) has the steps for a server you can stop.
+The index is all there is to back up: the `index` volume on a Docker host, or everything under `GROVEINDEX_STORE` in a bucket. On Cloudflare it is the copy under `GROVEINDEX_COPY`. [Back up and restore](operations.md#back-up-and-restore) has the steps for a server you can stop.
 
 The server on Cloudflare always runs, so copy the bucket while nothing is written:
 
@@ -440,7 +443,7 @@ The server on Cloudflare always runs, so copy the bucket while nothing is writte
 
 3. **Run the same command again.** If it prints nothing, the backup is whole. If it copies or deletes something, the server was still writing: repeat it.
 
-To restore, name the backup's path in `GROVEINDEX_STORE` and deploy. The server moves to it [without a gap](#updates), and from then on writes there, so copy it first if you want to keep the backup as it is.
+To restore, name the backup's path in `GROVEINDEX_COPY` and deploy. The server moves to it [without a gap](#updates), and from then on writes there, so copy it first if you want to keep the backup as it is.
 
 ## Update
 
