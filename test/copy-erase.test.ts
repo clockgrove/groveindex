@@ -11,7 +11,7 @@ import {
   ListObjectsV2Command,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
-import { adopt, type Current, restore } from "../src/bucket-copy.ts";
+import { adopt, type Current, follow, restore } from "../src/bucket-copy.ts";
 import { normalize } from "../src/embedder.ts";
 import { adoptCopy, copyBucket, Follower } from "../src/folder-copy.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
@@ -421,4 +421,47 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   await index.put(ordinary.slice(2, 3));
   assert.ok(await published());
   await until(async () => (await found()) === 3);
+});
+
+test("a follower's folder answers as an empty index between the writer's reset and its next save", {
+  timeout,
+}, async (t) => {
+  const { copy, open, reader } = await place(t);
+  const { index, store, published } = await open();
+  t.after(() => index.close());
+  await index.put(ordinary.slice(0, 5));
+  assert.ok(await published());
+
+  const dir = await tempDir("copy-follower");
+  t.after(() => cleanup(dir));
+  const bucket = copyBucket(copy);
+  t.after(() => bucket.close());
+  const format = FOLDER_FORMAT_VERSION;
+  const first = (await follow(bucket, dir, { format }))!;
+  const following = await reader(dir);
+  t.after(() => following.close());
+  const found = async () => (await following.find({ words: "bridges", limit: 50 })).hits.length;
+  assert.equal(await found(), 5);
+  const rows = (await readdir(dir, { recursive: true })).filter((name) =>
+    /\.lance.data./.test(name),
+  );
+
+  // The tables are gone from the copy. A search finds none from then on, before the index opens
+  // its tables again, and the rows stay for the searches that are reading them.
+  await store.reset({ keepVectors: false });
+  assert.ok(await published());
+  const between = (await follow(bucket, dir, { format, from: first }))!;
+  assert.equal(between.reset, true);
+  assert.equal(await found(), 0);
+  assert.deepEqual(
+    rows.filter((name) => !existsSync(join(dir, name))),
+    [],
+  );
+  following.reopen();
+  assert.equal(await found(), 0);
+
+  await index.put(ordinary.slice(0, 2));
+  assert.ok(await published());
+  await follow(bucket, dir, { format, from: between });
+  assert.equal(await found(), 2);
 });
