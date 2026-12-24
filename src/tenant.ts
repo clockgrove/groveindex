@@ -196,7 +196,12 @@ export class Tenant {
               hint: "Give --index and --copy.",
             });
           const { Follower } = await import("./folder-copy.ts");
-          tenant.follower = await Follower.start(dir, store.copy, o.onFollowEnd ?? (() => {}));
+          tenant.follower = await Follower.start(
+            dir,
+            store.copy,
+            o.onFollowEnd ?? (() => {}),
+            () => tenant.owned instanceof LocalIndex && tenant.owned.reopen(),
+          );
         }
         tenant.owned = await openSurfaceIndex(
           {

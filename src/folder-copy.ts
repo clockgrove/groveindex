@@ -376,13 +376,16 @@ export class Follower {
   }
 
   /**
-   * Makes the folder what the copy is now, then follows it. `ended` is told when the copy can no
-   * longer be followed in place, as after a reset: a new start then restores it.
+   * Makes the folder what the copy is now, then follows it. `reset` is told when a table of the
+   * folder was replaced by a new one of its name, or is gone, as after the writer's reset: a
+   * program that has the table open opens it again. `ended` is told when the copy can no longer
+   * be followed.
    */
   static async start(
     dir: string,
     settings: CopySettings,
     ended: (error: unknown) => void,
+    reset: () => void = () => {},
   ): Promise<Follower> {
     if (existsSync(join(dir, "ledger.db"))) throw noFolder(dir, "follow a copy");
     const follower = new Follower(copyBucket(settings));
@@ -393,11 +396,11 @@ export class Follower {
       follower.close();
       throw error;
     }
-    void follower.run(dir, ended);
+    void follower.run(dir, ended, reset);
     return follower;
   }
 
-  private async run(dir: string, ended: (error: unknown) => void) {
+  private async run(dir: string, ended: (error: unknown) => void, reset: () => void) {
     const { signal } = this.closed;
     const pause = () => sleep(LOOK_MS, undefined, { signal, ref: false }).catch(() => {});
     for (await pause(); !signal.aborted; await pause()) {
@@ -407,6 +410,7 @@ export class Follower {
         const now = performance.now();
         if (next) {
           this.applied = { record: next.record, etag: next.etag };
+          if (next.reset) reset();
           const unnamed = new Set(next.unnamed);
           for (const path of this.stale.keys()) if (!unnamed.has(path)) this.stale.delete(path);
           for (const path of unnamed) if (!this.stale.has(path)) this.stale.set(path, now);
@@ -418,7 +422,7 @@ export class Follower {
         }
       } catch (error) {
         if (signal.aborted) return;
-        // A bucket that cannot be reached is asked again. A copy that was set back ends it.
+        // A bucket that cannot be reached is asked again.
         if (error instanceof GroveIndexError && error.code !== "unavailable") return ended(error);
       }
     }
