@@ -397,7 +397,9 @@ export class FolderCopy {
         new GroveIndexError(
           "unavailable",
           "The index's copy in the bucket did not confirm the save in time. It may still be kept.",
-          { hint: "Send it again: that is safe, and it is answered once the copy has it." },
+          {
+            hint: "Send it again, or run the command again: that is safe, and it is answered once the copy has it.",
+          },
         ),
       );
     limit.addEventListener("abort", stop, { once: true });
