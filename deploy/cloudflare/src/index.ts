@@ -91,7 +91,11 @@ export class GroveIndexServer extends DurableObject<Env> {
       options: (restarts) => ({
         image,
         instance,
-        env: { ...Object.fromEntries(settings), GROVEINDEX_RESTARTS: String(restarts) },
+        env: {
+          ...Object.fromEntries(settings),
+          GROVEINDEX_RESTARTS: String(restarts),
+          GROVEINDEX_WANTED_REGION: env.SERVER_LOCATION ?? "",
+        },
         // To R2 and hosted embedders.
         enableInternet: true,
       }),

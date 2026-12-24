@@ -122,6 +122,8 @@ export class Keeper<Options> {
     };
     storage.kv.put("start", start);
     container.start({ ...options(start.restarts), labels: { version } });
+    // Also when it has already failed.
+    this.#watch();
     console.log(`Started the server. Restarts so far: ${start.restarts}.`);
   }
 

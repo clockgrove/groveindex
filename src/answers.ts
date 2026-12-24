@@ -245,7 +245,17 @@ export const ANSWERS = {
       ),
     format: metadata.optional(),
     localEndpoint: metadata.optional(),
-    restarts: count.optional(),
+    server: z
+      .object({
+        restarts: count.optional(),
+        region: z.string().optional(),
+        location: z.string().optional(),
+        wantedRegion: z
+          .string()
+          .optional()
+          .describe("The region it was asked to run in, only when it runs in another."),
+      })
+      .optional(),
     decoders: z.array(metadata).optional(),
     conversion: metadata.optional(),
     retention: z

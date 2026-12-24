@@ -476,6 +476,15 @@ async function main() {
     report.push(line);
     console.log(line);
   };
+  async function bucketPlace(): Promise<string> {
+    const answer = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}`,
+      { headers: { authorization: `Bearer ${token}` } },
+    );
+    const { result } = (await answer.json()) as { result?: { location?: string } };
+    return result?.location ?? "unknown";
+  }
+
   /** Where Cloudflare runs the container and keeps the bucket: a long way between them costs time. */
   async function place(size: string) {
     const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
@@ -483,13 +492,8 @@ async function main() {
     const id = all.find((c) => c.name.startsWith(SERVER))?.id;
     const instances = id ? wrangler(["containers", "instances", id, "--json"]) : "";
     const at = [...instances.matchAll(/"location":\s*"([^"]+)"/g)].map((m) => m[1]);
-    const answer = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}`,
-      { headers: { authorization: `Bearer ${token}` } },
-    );
-    const { result } = (await answer.json()) as { result?: { location?: string } };
     const read = bucketRead(await call<string>("/metrics"));
-    const line = `| \`${size}\` | ${at.join(", ") || "unknown"} | ${result?.location ?? "unknown"} | ${read === undefined ? "" : `${read} ms`} |`;
+    const line = `| \`${size}\` | ${at.join(", ") || "unknown"} | ${await bucketPlace()} | ${read === undefined ? "" : `${read} ms`} |`;
     placed.push(line);
     console.log(line);
   }
@@ -523,6 +527,7 @@ async function main() {
             state: () => call<State>("/state"),
             machine: () => call<string>("/machine"),
             update,
+            bucket: await bucketPlace(),
             log: say,
           },
           Number(values.awake),

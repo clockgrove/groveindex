@@ -26,6 +26,7 @@ import {
   type Index,
   type IngestJobAction,
   type PutDocument,
+  type ServerRun,
   type SourceReference,
   type SyncRequest,
   type SyncView,
@@ -113,8 +114,8 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   bodyBudget?: number;
   /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
-  /** How many times this server was started again after it stopped by itself; `status` answers it. */
-  restarts?: number;
+  /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
+  run?: ServerRun;
 }
 
 export interface GroveIndexServer {
@@ -332,6 +333,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   const print = o.log ?? ((line: string) => void process.stdout.write(`${line}\n`));
   const log = (entry: Record<string, unknown>) =>
     print(JSON.stringify({ time: new Date().toISOString(), ...entry }));
+  if (o.run?.wantedRegion) log({ event: "elsewhere", ...o.run });
   setCacheLimit(o.cacheLimit);
   const tenant = await Tenant.open({
     ...o,
@@ -639,7 +641,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         case "status":
           return c.json({
             ...(await index.status(request)),
-            ...(o.restarts !== undefined && { restarts: o.restarts }),
+            ...(o.run && { server: o.run }),
           });
         case "pending":
           return c.json(await index.pending(request));

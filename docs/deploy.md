@@ -99,11 +99,11 @@ The Worker checks the key or token of every request before it passes it on. With
 
 From the first request on, the server runs until you delete it. The Durable Object looks after it with an alarm every minute, and:
 
-- **It starts the server again when it stops**, within seconds: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. Requests wait up to 30 seconds for it, and then get 503 `unavailable`.
-- **It waits longer after each start that fails**, from 2 seconds up to a minute, so a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
+- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. Requests wait up to 30 seconds for it, and then get 503 `unavailable`.
+- **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
 - **It replaces the server after a deploy**, within a minute, when the image, the size or a setting changed. The old server finishes its requests first. Searches fail or wait while the new one starts.
 
-No request can stop the server. `status` answers `restarts`: how many times it stopped by itself and was started again.
+No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again, and in `region` and `location`, where it runs.
 
 ### Choose a region
 
@@ -119,7 +119,9 @@ Each search and each write makes many requests to the bucket, so the Container s
 | Eastern Europe        | `eeur`                                      |
 | Asia-Pacific          | `apac`                                      |
 
-`SERVER_LOCATION` is a variable in `wrangler.jsonc`. Both are wishes, not guarantees. It places the Durable Object, once, when the first request makes it; Cloudflare starts the Container where it has room, usually near it, and can choose another place at each start. A bucket keeps the region it was created in. To see where they are, run `npx wrangler r2 bucket info groveindex`, and `npx wrangler containers list`, then `npx wrangler containers instances <id>`.
+`SERVER_LOCATION` is a variable in `wrangler.jsonc`. It is a wish, not a guarantee. Cloudflare [places the Durable Object](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) near it, once, when the first request makes it. It then [chooses a place for the Container](https://developers.cloudflare.com/containers/concepts/placement/) at each start, and that can be another region. `status` says where the server runs, and names `wantedRegion` when that is not the region you asked for. The server also logs it once, and stays where it is.
+
+Cloudflare takes the bucket's `--location` as a wish too, and a bucket keeps the region it was created in. To see where it is, run `npx wrangler r2 bucket info groveindex`.
 
 In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
 
@@ -166,7 +168,9 @@ Disk and memory can also be sized apart. Give each part a number of its own in p
 "SERVER_SIZE": { "vcpu": 1, "memoryMib": 6144, "diskMb": 20000 }
 ```
 
-Cloudflare allows [at most](https://developers.cloudflare.com/containers/platform/limits/) 8 processors, 24 GiB of memory and 40 GB of disk, and raises that on request. The image counts toward the disk. The disk is empty after each start.
+Cloudflare allows [at most](https://developers.cloudflare.com/containers/platform/limits/) 8 processors, 24 GiB of memory and 40 GB of disk, and raises that on request. The image counts toward the disk.
+
+A new size starts a new Container with a new disk. What was on the old disk is gone, as after every restart, and nothing of the index is lost: it is in the bucket.
 
 The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedder, and the full image otherwise. To update, pull the template's new image digests and deploy again.
 

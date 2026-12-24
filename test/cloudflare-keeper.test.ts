@@ -41,7 +41,8 @@ function machine(t: TestContext) {
       await m.keeper.hold();
     },
   };
-  let running: { version: string; ended: Promise<void> } | undefined;
+  let last = Promise.resolve();
+  let running: { version: string } | undefined;
   const kept = new Map<string, unknown>();
   const container = {
     get running() {
@@ -58,10 +59,11 @@ function machine(t: TestContext) {
         else resolve();
       };
       promise.catch(() => {});
-      running = { version: options.labels.version!, ended: promise };
+      last = promise;
+      running = { version: options.labels.version! };
       if (m.broken) m.end(new Error("exit code 1"));
     },
-    monitor: () => running?.ended ?? Promise.reject(new Error("exit code 1")),
+    monitor: () => last,
     signal() {
       m.signals++;
       if (!m.hung) m.end();
@@ -143,6 +145,15 @@ test("a server that fails at once is not started in a fast loop, whatever is ask
   const { length } = m.starts;
   await m.pass(20 * MINUTE);
   assert.equal(m.starts.length, length, "it stays up once it can");
+  // It has been up for long, so its next end is a first one again.
+  m.broken = true;
+  m.end(new Error("exit code 137"));
+  await m.pass(30_000);
+  const again = m.starts.slice(length).map(({ at }) => at / 1000);
+  assert.deepEqual(
+    again.slice(1).map((at, i) => at - again[i]!),
+    [2, 4, 8],
+  );
 });
 
 test("a deploy replaces the server, also one that does not stop, and is no restart", async (t) => {

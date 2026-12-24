@@ -53,7 +53,7 @@ The index is then as it was when it was copied. Documents written since are miss
 
 ## Logs
 
-The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
+The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region). Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
 
 A line never holds query text, a document's id or content, a file name, or a credential. A collection the server does not have is left out, because its name is the caller's text.
 
@@ -76,7 +76,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 
 | Field               | On      | What it is                                                                                                                                                                               |
 | ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `event`             | both    | `request` or `step`.                                                                                                                                                                     |
+| `event`             | both    | `request`, `step` or `elsewhere`.                                                                                                                                                        |
 | `requestId`         | request | A new id, also returned in the `X-Request-Id` response header.                                                                                                                           |
 | `tenant`            | both    | Always `default`.                                                                                                                                                                        |
 | `keyId`             | request | The API key's id.                                                                                                                                                                        |

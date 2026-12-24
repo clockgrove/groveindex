@@ -23,6 +23,8 @@ export interface Awake {
   machine: () => Promise<string>;
   /** Deploys again with these variables over the ones before. */
   update: (vars: Record<string, unknown>) => Promise<void>;
+  /** Where the bucket is. */
+  bucket: string;
   log: (line: string) => void;
 }
 
@@ -65,7 +67,13 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   };
   await finds("windmill", "table");
   log("A note and a file were put and found.");
-  log(`The Container: ${await o.machine()}.`);
+  /** Where the server says it runs, which Cloudflare chooses at each start. */
+  const place = async () => {
+    const { server } = await client.status();
+    const wanted = server?.wantedRegion ? `, not in ${server.wantedRegion} as asked` : "";
+    return `Placed in ${server?.region ?? "unknown"}, ${server?.location ?? "unknown"}${wanted}`;
+  };
+  log(`The bucket: ${o.bucket}. The Container: ${await o.machine()}. ${await place()}.`);
 
   const before = await o.state();
   await sleep(quietMinutes * 60_000);
@@ -82,9 +90,13 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   let now = await o.state();
   assert.ok(now.running && now.restarts === before.restarts + 1, JSON.stringify(now));
   await finds("quillon", "note");
-  assert.equal((await client.status()).restarts, now.restarts, "its status does not count it");
+  assert.equal(
+    (await client.status()).server?.restarts,
+    now.restarts,
+    "its status does not count it",
+  );
   log(
-    `Killed, and left alone for 90 s: it was started again after ${seconds(now.at - killed)}. The first search then worked, and its status says ${now.restarts} restart.`,
+    `Killed, and left alone for 90 s: it was started again after ${seconds(now.at - killed)}. The first search then worked, and its status says ${now.restarts} restart. ${await place()}.`,
   );
 
   killed = Date.now();
@@ -93,7 +105,7 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   const back = await asked(o, async () => (await o.state()).restarts > restarts);
   now = await o.state();
   log(
-    `Killed under requests: started again after ${seconds(now.at - killed)}, no answer for ${seconds(back.gap)}. Errors: ${listed(back.errors)}.`,
+    `Killed under requests: started again after ${seconds(now.at - killed)}, no answer for ${seconds(back.gap)}. Errors: ${listed(back.errors)}. ${await place()}.`,
   );
 
   let { at } = now;
@@ -105,7 +117,7 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   log(
     `Deployed again with the size in numbers: replaced ${seconds(now.at - deployed)} after the deploy ended, no answer for ${seconds(replaced.gap)}. Errors: ${listed(replaced.errors)}.`,
   );
-  log(`The Container: ${await o.machine()}.`);
+  log(`The Container: ${await o.machine()}. ${await place()}.`);
 
   await o.update({ GROVEINDEX_BODY_LIMIT: "wrong" });
   const broken: number[] = [];
@@ -122,5 +134,7 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   const repaired = Date.now();
   await asked(o, async () => true);
   await finds("quillon", "note");
-  log(`Repaired: it answered ${seconds(Date.now() - repaired)} after the deploy ended.`);
+  log(
+    `Repaired: it answered ${seconds(Date.now() - repaired)} after the deploy ended. ${await place()}.`,
+  );
 }
