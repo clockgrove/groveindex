@@ -38,6 +38,7 @@ jobs:
           - { name: docs-100000, documents: "100000", short_documents: "1400" }
           - { name: full-image, documents: "10000", short_documents: "1200", images: full }
           - { name: storage, storage_only: true }
+          - { name: host-app, host: true }
     uses: ./.github/workflows/container-bench.yml
     secrets:
       BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
@@ -49,5 +50,6 @@ jobs:
       images: ${{ matrix.images || 'slim' }}
       proof: ${{ matrix.proof || false }}
       storage_only: ${{ matrix.storage_only || false }}
+      host: ${{ matrix.host || false }}
       soak_minutes: ${{ ((inputs.short || github.ref_name == 'candidate-short') && matrix.short_soak || matrix.soak) || '0' }}
       short: ${{ inputs.short || github.ref_name == 'candidate-short' }}

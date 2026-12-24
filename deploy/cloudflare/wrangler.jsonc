@@ -23,16 +23,16 @@
   "durable_objects": {
     "bindings": [
       // Two objects, each with a Container of its own: the one that serves, and during an update the next.
-      { "name": "SERVER", "class_name": "GroveIndexServer" },
+      { "name": "GROVEINDEX_SERVER", "class_name": "GroveIndexServer" },
       // Decides which of the two serves.
-      { "name": "ROUTER", "class_name": "Router" }
+      { "name": "GROVEINDEX_ROUTER", "class_name": "GroveIndexRouter" }
     ],
     // The object that serves never rests, so by default it would run the old code for 5 minutes more.
     "code_update_strategy": { "mode": "immediate" }
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GroveIndexServer", "Router"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GroveIndexServer", "GroveIndexRouter"] }],
   // Tells one deploy from the next, so that an update that failed can be tried again.
-  "version_metadata": { "binding": "DEPLOY" },
+  "version_metadata": { "binding": "GROVEINDEX_DEPLOY" },
   // `npm run deploy` makes it near SERVER_LOCATION if it is missing, and asks for the server in the
   // area it is in. The Container reaches it by its S3 address, below.
   "r2_buckets": [{ "binding": "INDEX", "bucket_name": "groveindex" }],
@@ -42,8 +42,9 @@
     "SERVER_SIZE": "standard-2",
     // Where the bucket is made, and with it the server. A bucket that is there already decides.
     "SERVER_LOCATION": "wnam",
-    // Every GROVEINDEX_*, AWS_* and CLOUDFLARE_* value that is not empty reaches the server. The ones
-    // that most deploys leave out are comments: the Deploy to Cloudflare button asks for each empty one.
+    // Every GROVEINDEX_* value that is not empty reaches the server, and so do the bucket's credentials
+    // and the two CLOUDFLARE_* values here. The ones that most deploys leave out are comments: the Deploy to Cloudflare button asks
+    // for each empty one.
     // Media read by hash, from sha256/<hash> under this root. It may be another bucket. For one in R2,
     // set the endpoint as above and the region to auto. The server refuses them without a source.
     // "GROVEINDEX_BLOB_SOURCE": "",

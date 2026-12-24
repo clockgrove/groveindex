@@ -2,32 +2,56 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import { test, type TestContext } from "node:test";
+import { documented } from "../bench/container/host.ts";
 import { createKey } from "../src/keys.ts";
 
+const TEMPLATE = new URL("../deploy/cloudflare/src/index.ts", import.meta.url).href;
+/** The app that docs/deploy.md puts the server into, and one that gives the server other values. */
+const APP = new URL("./app.ts", import.meta.url).href;
+const APP_WITH_ITS_OWN = new URL("./app-with-its-own.ts", import.meta.url).href;
+const { code, extended, fragment } = await documented();
+const apps = new Map([
+  [APP, code],
+  [APP_WITH_ITS_OWN, extended],
+]);
+
 registerHooks({
-  resolve: (specifier, context, next) =>
-    specifier === "cloudflare:workers"
-      ? {
-          url: "data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }",
-          shortCircuit: true,
-        }
-      : next(specifier, context),
+  resolve(specifier, context, next) {
+    if (specifier === "cloudflare:workers")
+      return {
+        url: "data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }",
+        shortCircuit: true,
+      };
+    if (apps.has(specifier.split("?")[0]!)) return { url: specifier, shortCircuit: true };
+    const found = next(specifier, context);
+    // A Worker that begins anew has every module anew.
+    const anew = /\?.*$/.exec(context.parentURL ?? "")?.[0];
+    return anew && found.url.includes("/deploy/cloudflare/")
+      ? { ...found, url: found.url + anew }
+      : found;
+  },
+  load(url, context, next) {
+    const source = apps.get(url.split("?")[0]!);
+    return source
+      ? { format: "module-typescript", source, shortCircuit: true }
+      : next(url, context);
+  },
 });
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const key = createKey({ scope: "read", label: "" });
 
-/** The template's Worker and Durable Objects as they are, on a Cloudflare of its own with its own clock. */
-async function cloudflare(t: TestContext) {
+/** A Worker and its Durable Objects as they are, on a Cloudflare of its own with its own clock. */
+async function cloudflare(t: TestContext, main = TEMPLATE) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000_000 });
   for (const method of ["log", "error"] as const) t.mock.method(console, method, () => {});
   t.mock.method(crypto.subtle, "digest", async (_: string, bytes: Uint8Array) => {
     const { buffer, byteOffset, length } = createHash("sha256").update(bytes).digest();
     return buffer.slice(byteOffset, byteOffset + length);
   });
-  const begin = () => import(`../deploy/cloudflare/src/index.ts?${Math.random()}`);
-  const { default: worker, GroveIndexServer, Router } = await begin();
+  const begin = () => import(`${main}?${Math.random()}`);
+  const { default: worker, GroveIndexServer, GroveIndexRouter } = await begin();
   const objects = new Map<string, ReturnType<typeof object>>();
   const cf = {
     env: {
@@ -36,9 +60,9 @@ async function cloudflare(t: TestContext) {
       SERVER_SIZE: "standard-2",
       SERVER_LOCATION: "wnam",
       // A secret of the same name has replaced the empty one.
-      OPEN_SETTINGS: JSON.stringify({ GROVEINDEX_A: "1", GROVEINDEX_SECRET: "" }),
+      GROVEINDEX_SETTINGS: JSON.stringify({ GROVEINDEX_A: "1", GROVEINDEX_SECRET: "" }),
       GROVEINDEX_SECRET: "old",
-      DEPLOY: { id: "1" },
+      GROVEINDEX_DEPLOY: { id: "1" },
     } as Record<string, unknown>,
     image: "one",
     /** Images whose server never gets ready. */
@@ -54,7 +78,9 @@ async function cloudflare(t: TestContext) {
     /** A deploy begins every object anew. */
     deploy(change: { image?: string; env?: Record<string, unknown> }) {
       cf.image = change.image ?? cf.image;
-      cf.env = { ...cf.env, ...change.env, DEPLOY: { id: String(Math.random()) } };
+      cf.env = { ...cf.env, ...change.env, GROVEINDEX_DEPLOY: { id: String(Math.random()) } };
+      for (const [name, value] of Object.entries(cf.env))
+        if (value === undefined) delete cf.env[name];
       for (const o of objects.values()) o.lose();
     },
     /** Asks through the same Worker each time, or through one that has just begun. */
@@ -70,11 +96,15 @@ async function cloudflare(t: TestContext) {
       const response = await fetch(request, bindings());
       return { status: response.status, ...((await response.json()) as object) };
     },
+    /** Any request to the Worker. */
+    request: (path: string) =>
+      worker.fetch(new Request(`https://app.example${path}`), bindings()) as Promise<Response>,
     async pass(ms: number, each?: () => Promise<void>) {
       for (const until = Date.now() + ms; Date.now() < until; ) {
         t.mock.timers.tick(SECOND);
         for (const o of [...objects.values()]) o.due();
-        if (Date.now() % MINUTE === 0) void worker.scheduled({}, bindings()).catch(() => {});
+        if (Date.now() % MINUTE === 0)
+          void worker.scheduled({ cron: "* * * * *" }, bindings()).catch(() => {});
         for (let i = 0; i < 20; i++) await new Promise(setImmediate);
         await each?.();
       }
@@ -82,8 +112,8 @@ async function cloudflare(t: TestContext) {
   };
   const bindings = () => ({
     ...cf.env,
-    SERVER: namespace(GroveIndexServer),
-    ROUTER: namespace(Router),
+    GROVEINDEX_SERVER: namespace(GroveIndexServer),
+    GROVEINDEX_ROUTER: namespace(GroveIndexRouter),
   });
   const namespace = (Class: new (ctx: unknown, env: unknown) => object) => ({
     idFromName: (name: string) => ({ equals: (id: { name: string }) => id.name === name }),
@@ -155,7 +185,7 @@ async function cloudflare(t: TestContext) {
               },
             },
           },
-          { ...bindings(), SERVER: seen(act) },
+          { ...bindings(), GROVEINDEX_SERVER: seen(act) },
         ) as unknown as typeof made;
         return made![method]!(...args);
       },
@@ -188,6 +218,7 @@ async function cloudflare(t: TestContext) {
 
 interface On {
   image: string;
+  size: unknown;
   env: Record<string, string>;
   since: number;
   version: string;
@@ -210,9 +241,19 @@ function fake(cf: { image: string; bad: Set<string>; dead: string }) {
     get images() {
       return { server: cf.image };
     },
-    start(options: { image: string; env: Record<string, string>; labels: { version: string } }) {
+    start(options: {
+      image: string;
+      instance: unknown;
+      env: Record<string, string>;
+      labels: { version: string };
+    }) {
       assert.equal(container.on, undefined, "two servers in one Container");
-      container.on = { ...options, version: options.labels.version, since: Date.now() };
+      container.on = {
+        ...options,
+        size: options.instance,
+        version: options.labels.version,
+        since: Date.now(),
+      };
       const { promise, reject } = Promise.withResolvers<void>();
       promise.catch(() => {});
       [end, ended] = [reject, promise];
@@ -241,7 +282,7 @@ function fake(cf: { image: string; bad: Set<string>; dead: string }) {
           return new Response(null, {
             status: age < 20 * SECOND || cf.bad.has(on.image) ? 503 : 200,
           });
-        return Response.json({ image: on.image });
+        return Response.json({ image: on.image, indexes: [] });
       },
     }),
   };
@@ -263,7 +304,7 @@ test("an update to another place for the index starts a server of its own, which
   await cf.pass(3 * MINUTE);
   const at = (copy: string) => ({
     GROVEINDEX_COPY: copy,
-    OPEN_SETTINGS: JSON.stringify({
+    GROVEINDEX_SETTINGS: JSON.stringify({
       GROVEINDEX_A: "1",
       GROVEINDEX_SECRET: "",
       GROVEINDEX_COPY: copy,
@@ -365,7 +406,7 @@ test("a version that never gets ready changes nothing, and the status says so", 
     env: {
       GROVEINDEX_A: "2",
       GROVEINDEX_SECRET: "new",
-      OPEN_SETTINGS: JSON.stringify({ GROVEINDEX_A: "2", GROVEINDEX_SECRET: "" }),
+      GROVEINDEX_SETTINGS: JSON.stringify({ GROVEINDEX_A: "2", GROVEINDEX_SECRET: "" }),
     },
   });
   await cf.pass(5 * MINUTE);
@@ -446,4 +487,71 @@ test("a new server that can no longer be reached is given up too", async (t) => 
     cf.running().map(({ image }) => image),
     ["one"],
   );
+});
+
+/** Settings and secrets as an app has them: the first in one value, and secrets of its own beside. */
+const appEnv = {
+  GROVEINDEX_A: undefined,
+  GROVEINDEX_SECRET: undefined,
+  SERVER_SIZE: undefined,
+  SERVER_LOCATION: undefined,
+  GROVEINDEX_SETTINGS: (fragment.vars as { GROVEINDEX_SETTINGS: object }).GROVEINDEX_SETTINGS,
+  GROVEINDEX_API_KEY: key.secret,
+  AWS_SECRET_ACCESS_KEY: "aws",
+  AWS_REGION: "the app's own",
+  CLOUDFLARE_API_TOKEN: "the app's own",
+};
+
+test("the app of docs/deploy.md runs the server in its own Worker and updates it without a gap", async (t) => {
+  const cf = await cloudflare(t, APP);
+  cf.deploy({ env: appEnv });
+  await cf.pass(3 * MINUTE);
+  const [{ env, size }] = cf.running() as [On];
+  assert.equal(size, "standard-2");
+  assert.equal(env.GROVEINDEX_COPY, "s3://my-index/index");
+  assert.equal(env.GROVEINDEX_SAVED_IN_COPY, "true");
+  assert.equal(env.GROVEINDEX_WANTED_REGION, "wnam");
+  assert.equal(env.AWS_SECRET_ACCESS_KEY, "aws");
+  for (const own of [
+    "GROVEINDEX_API_KEY",
+    "GROVEINDEX_SETTINGS",
+    "AWS_REGION",
+    "CLOUDFLARE_API_TOKEN",
+  ])
+    assert.equal(own in env, false, own);
+  const kept = JSON.stringify([...cf.object("a").kept]);
+  assert.ok(kept.includes("my-index") && !kept.includes("aws"), kept);
+
+  // The app's other routes are its own, and without a key the server's are closed.
+  assert.equal((await cf.request("/")).status, 404);
+  assert.equal((await cf.request("/v1/capabilities")).status, 401);
+
+  // A deploy of the app that changes nothing of the server leaves it alone.
+  const { since } = cf.running()[0]!;
+  cf.deploy({ env: { APP: "new" } });
+  await cf.pass(2 * MINUTE);
+  assert.equal(cf.running()[0]!.since, since);
+
+  const images = new Set<string>();
+  cf.deploy({ image: "two" });
+  await cf.pass(3 * MINUTE, async () => {
+    const answer = await cf.request("/search?words=red");
+    assert.equal(answer.status, 200);
+    images.add(((await answer.json()) as { image: string }).image);
+  });
+  assert.deepEqual([...images], ["one", "two"]);
+  assert.equal(cf.running().length, 1);
+  cf.object("b").container.stop();
+  await cf.pass(10 * SECOND);
+  assert.equal(cf.running()[0]?.image, "two", "it is started again");
+});
+
+test("an app gives the server values under other names than its own", async (t) => {
+  const cf = await cloudflare(t, APP_WITH_ITS_OWN);
+  const index = { INDEX_ACCESS_KEY_ID: "id", INDEX_SECRET_ACCESS_KEY: "index" };
+  cf.deploy({ env: { ...appEnv, ...index, AWS_SESSION_TOKEN: "app", VERSION: { id: "1" } } });
+  await cf.pass(3 * MINUTE);
+  const [{ env }] = cf.running() as [On];
+  assert.deepEqual([env.AWS_ACCESS_KEY_ID, env.AWS_SECRET_ACCESS_KEY], ["id", "index"]);
+  assert.equal("AWS_SESSION_TOKEN" in env, false);
 });

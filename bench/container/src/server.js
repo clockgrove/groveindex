@@ -1,9 +1,9 @@
-/** The template's Worker as it is, with a server the bench can also kill and ask about. */
-import worker, { GroveIndexServer as Template, Router as TemplateRouter } from "./index.ts";
+/** A Worker that runs the server as it is, with a server the bench can also kill and ask about. */
+import worker, { GroveIndexRouter as Router, GroveIndexServer as Server } from "./index.ts";
 
 export default worker;
 
-export class Router extends TemplateRouter {
+export class GroveIndexRouter extends Router {
   route() {
     return this.ctx.storage.kv.get("route");
   }
@@ -14,7 +14,7 @@ export class Router extends TemplateRouter {
   }
 }
 
-export class GroveIndexServer extends Template {
+export class GroveIndexServer extends Server {
   /** When this object's memory began: a deploy begins it anew. */
   born = Date.now();
 
