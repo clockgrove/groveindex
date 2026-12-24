@@ -30,7 +30,7 @@ it("does not start reranking after cancellation during candidate lookup", async 
     },
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const controller = new AbortController();

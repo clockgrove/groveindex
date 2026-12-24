@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
 import { until } from "./helpers/until.ts";
 
@@ -110,7 +110,7 @@ it("a close while callers share a commit answers each of them: written, or not m
   timeout: 120_000,
 }, async (t) => {
   const dir = await tempDir("shared-commit");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const open = () => LocalIndex.open({ dir, fields: {}, embedder: new CountingEmbedder() });
   const index = await open();
   const { store } = index as unknown as { store: LanceStore };

@@ -23,7 +23,7 @@ async function fixture(t: TestContext, adapt?: (store: LanceStore) => LanceStore
   const server = await startServer({ indexes: [index], keys, host: "127.0.0.1", port: 0 });
   t.after(async () => {
     await server.close();
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const post = (op: string, body: object = {}) =>

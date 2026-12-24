@@ -320,7 +320,7 @@ suite("gidx put and remove against a remote index", async (dir) => {
     args: ["--server", server.url, "--server-key-env", KEY_VAR],
     stop: async () => {
       await server.close();
-      local.close();
+      await local.close();
     },
   };
 });

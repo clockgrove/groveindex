@@ -152,7 +152,7 @@ describe("indexing podcast feeds from the command line and the MCP server", () =
         assert.equal(found.hits[0]?.id, `${base}/a.xml#ga`);
       } finally {
         await client.close();
-        local.close();
+        await local.close();
       }
     });
 
@@ -168,7 +168,7 @@ describe("indexing podcast feeds from the command line and the MCP server", () =
         assert.equal(refused.isError, true);
       } finally {
         await client.close();
-        local.close();
+        await local.close();
       }
     });
   });
@@ -213,7 +213,7 @@ describe("indexing podcast feeds from the command line and the MCP server", () =
         assert.deepEqual(requests, []);
       } finally {
         await client.close();
-        local.close();
+        await local.close();
       }
     });
   });

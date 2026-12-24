@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import type { Embedder } from "../../src/embedder.ts";
-import { SearchIndex } from "../../src/find.ts";
+import { SearchIndex, type SearchIndexOptions } from "../../src/find.ts";
+import type { LanceStore } from "../../src/lance-store.ts";
 import { sha256Hex } from "../../src/source.ts";
 import type { Store } from "../../src/store.ts";
 import {
@@ -149,7 +150,7 @@ export async function openIndex(
   worktree: string,
   embedder = new CountingEmbedder(),
 ) {
-  const index = await SearchIndex.open({
+  const index = await openEngine({
     dir: storeDir,
     embedder,
     source: folderSource(worktree),
@@ -214,6 +215,20 @@ export async function projectRoot(files = PROJECT): Promise<string> {
   return root;
 }
 
+/**
+ * The search engine inside a `LocalIndex`, on its own. Its `close` here also waits for the upkeep in
+ * progress, as a `LocalIndex`'s does.
+ */
+export async function openEngine(o: SearchIndexOptions): Promise<SearchIndex> {
+  const index = await SearchIndex.open(o);
+  const close = index.close.bind(index);
+  index.close = async () => {
+    await (index.store as Partial<LanceStore>).rest?.();
+    close();
+  };
+  return index;
+}
+
 /** An index over a project folder, its documents' `source` field the first path segment. */
 export function openProject(o: {
   root: string;
@@ -225,7 +240,7 @@ export function openProject(o: {
   store?: Store;
   readOnly?: boolean;
 }): Promise<SearchIndex> {
-  return SearchIndex.open({
+  return openEngine({
     dir: o.dir,
     embedder: o.embedder ?? new CountingEmbedder(),
     source: projectSource(o.root, o.state ?? { head: "head-1", clean: true }, o.include),

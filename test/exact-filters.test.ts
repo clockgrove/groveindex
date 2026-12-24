@@ -29,7 +29,7 @@ describe("an in term over several source values", () => {
     p = await project(files);
   });
   after(async () => {
-    p.index.close();
+    await p.index.close();
     await cleanup(p.root, p.dir);
   });
 
@@ -67,7 +67,7 @@ describe("< and > on version values", () => {
     p = await project(files);
   });
   after(async () => {
-    p.index.close();
+    await p.index.close();
     await cleanup(p.root, p.dir);
   });
 

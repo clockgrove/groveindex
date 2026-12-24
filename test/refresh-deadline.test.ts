@@ -26,7 +26,7 @@ it("finishes replacing rows and sources when find is aborted during publication"
     },
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.find({ words: version });
@@ -75,7 +75,7 @@ it("finishes replacing rows and sources when find is aborted during publication"
     assert.equal(result.fresh, false);
     assert.equal(result.indexes[0]?.builtFrom?.head, version);
   } finally {
-    previous.close();
+    await previous.close();
   }
 });
 
@@ -97,7 +97,7 @@ it("protects the previous head on stores without build invalidation", async (t) 
     },
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.find({ words: version, signal: new AbortController().signal });

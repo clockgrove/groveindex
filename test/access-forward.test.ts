@@ -27,7 +27,7 @@ test("a forwarding server preserves access terms for examples and missing values
   process.env[keyVariable] = upstream.secret;
   t.after(async () => {
     delete process.env[keyVariable];
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.sync({
@@ -97,7 +97,7 @@ test("a forwarding server hides a document missing a number field from a != base
   t.after(async () => {
     delete process.env[keyVariable];
     delete process.env[clientVariable];
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.sync({
@@ -183,7 +183,7 @@ async function forwarded(t: import("node:test").TestContext, name: string, fetch
   t.after(async () => {
     await proxy.close();
     await origin.close();
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   return { embedder, remote, client };

@@ -266,10 +266,13 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     }
     return async () => (await recorded()) !== last;
   };
-  /** Resolves at a chance moment of a write, which uploads its files and then changes the record. */
-  const committing = async (over: () => boolean) => {
-    const until = Date.now() + randomInt(0, 1_500);
-    while (!over() && Date.now() < until) await sleep(20);
+  /**
+   * Resolves at a chance moment of a write, which uploads its files and then changes the record.
+   * Each attempt looks in half the time of the one before, until the time is about the write's.
+   */
+  const committing = (attempt: number) => async (over: () => boolean) => {
+    const until = Date.now() + randomInt(0, Math.ceil(1_500 / 2 ** attempt) + 1);
+    while (!over() && Date.now() < until) await sleep(5);
   };
   // The first write builds the indexes. Later ones do it only once more than 500 rows wait.
   await until(async (attempt) => {
@@ -316,18 +319,20 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     );
   for (let kill = 0; kill < kills; kill++)
     await until(
-      () => {
+      (attempt) => {
         const next = ++version;
-        return once("a write", committing, () => expected.write(ids, next, () => put(ids, next)));
+        return once("a write", committing(attempt), () =>
+          expected.write(ids, next, () => put(ids, next)),
+        );
       },
       "a write",
       20,
     );
   await until(
-    async () => {
+    async (attempt) => {
       const next = ++version;
       await send(ids, next, () => put(ids, next));
-      return once("a patch", committing, () =>
+      return once("a patch", committing(attempt), () =>
         expected.patch(ids, next, (fields) => client.patch(ids, fields)),
       );
     },

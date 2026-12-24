@@ -37,7 +37,7 @@ it("hosted text keeps one character-sized passage in pending and sync with defau
   );
   assert.ok(index instanceof LocalIndex);
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const text = "cat ".repeat(300).trim();

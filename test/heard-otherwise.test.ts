@@ -79,7 +79,7 @@ it("another speech model hears the recordings again, and nothing else is read ag
   assert.equal((await syncSource(first, source())).written, 2);
   assert.equal((await syncSource(first, source())).written, 0);
   assert.equal((await first.status()).heardOtherwise, undefined);
-  first.close();
+  await first.close();
 
   const model = new Model("second");
   const second = await open(model);
@@ -91,14 +91,14 @@ it("another speech model hears the recordings again, and nothing else is read ag
   assert.deepEqual(await words(second, "talk.wav"), ["copper lantern second"]);
   assert.equal((await second.status()).fresh, true);
   assert.equal((await syncSource(second, source())).written, 0);
-  second.close();
+  await second.close();
 });
 
 it("a language counts as another hearing, and so does a first speech model", async () => {
   const { open, words, source } = await setUp();
   const deaf = await open();
   await syncSource(deaf, source());
-  deaf.close();
+  await deaf.close();
   for (const [language, written] of [
     [undefined, 1],
     ["fr", 1],
@@ -107,7 +107,7 @@ it("a language counts as another hearing, and so does a first speech model", asy
     const index = await open(new Model("one"), language);
     assert.equal((await syncSource(index, source())).written, written, language);
     assert.deepEqual(await words(index, "talk.wav"), ["copper lantern one"]);
-    index.close();
+    await index.close();
   }
 });
 
@@ -115,12 +115,12 @@ it("without a speech model the words already heard are kept", async () => {
   const { open, words, source } = await setUp();
   const first = await open(new Model("first"));
   await syncSource(first, source());
-  first.close();
+  await first.close();
   const deaf = await open();
   assert.equal((await deaf.status()).fresh, true);
   assert.equal((await syncSource(deaf, source())).written, 0);
   assert.deepEqual(await words(deaf, "talk.wav"), ["copper lantern first"]);
-  deaf.close();
+  await deaf.close();
 });
 
 it("names the pushed recordings another model heard, and putting one again replaces its words", async () => {
@@ -134,7 +134,7 @@ it("names the pushed recordings another model heard, and putting one again repla
   const first = await open(new Model("first"));
   await first.put([talk, note]);
   await first.patch("pushed", { folder: "talks" });
-  first.close();
+  await first.close();
 
   const second = await open(new Model("second"));
   assert.deepEqual((await second.status()).heardOtherwise, {
@@ -147,13 +147,13 @@ it("names the pushed recordings another model heard, and putting one again repla
   assert.deepEqual(await words(second, "pushed"), ["copper lantern second"]);
   assert.equal((await second.status()).heardOtherwise, undefined);
 
-  second.close();
+  await second.close();
   const third = await open(new Model("third"));
   const { job } = await third.submit({ documents: [talk, note] });
   const done = await (await third.jobs()).wait(job);
   assert.equal(done.outcome, "committed");
   assert.deepEqual(await words(third, "pushed"), ["copper lantern third"]);
-  third.close();
+  await third.close();
 });
 
 it("a search says whether it is fresh without reading every record, and sees each write", async (t) => {
@@ -177,11 +177,11 @@ it("a search says whether it is fresh without reading every record, and sees eac
     assert.deepEqual(await search(same), [true, undefined]);
     assert.deepEqual(await search(other), [false, undefined]);
   }
-  writer.close();
+  await writer.close();
   await syncSource(other, source());
   assert.deepEqual(await search(same), [false, undefined]);
   assert.deepEqual(await search(other), [true, undefined]);
-  for (const index of [same, other]) index.close();
+  for (const index of [same, other]) await index.close();
 });
 
 it("a search of a build that never finished names its source without reading every record", async (t) => {
@@ -193,5 +193,5 @@ it("a search of a build that never finished names its source without reading eve
   const all = t.mock.method(LanceStore.prototype, "sources");
   const { fresh, indexes } = await index.find({ words: "lantern" });
   assert.deepEqual([fresh, indexes[0]!.fromSource, all.mock.callCount()], [false, true, 0]);
-  index.close();
+  await index.close();
 });

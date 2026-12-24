@@ -219,7 +219,7 @@ test("an index in the same process takes a document larger than one queued docum
   const dir = await tempDir("media-in-parts-local");
   const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields: {} });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const source = pictures({

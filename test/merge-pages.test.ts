@@ -25,8 +25,8 @@ async function open(t: TestContext, maxLimit = 20) {
   const server = await startServer({ indexes, keys, queryCaps: { maxLimit } });
   t.after(async () => {
     await server.close();
-    notes.close();
-    logs.close();
+    await notes.close();
+    await logs.close();
     await cleanup(dir);
   });
   const remote = (collection: string) => openClient({ url: server.url, keyVariable, collection });

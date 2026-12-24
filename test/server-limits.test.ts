@@ -22,7 +22,7 @@ async function serve(t: TestContext, options: Partial<ServerOptions>) {
   const server = await startServer({ indexes: [index], keys, ...options });
   t.after(async () => {
     await server.close();
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   return server.url;

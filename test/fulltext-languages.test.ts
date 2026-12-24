@@ -57,7 +57,7 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids("می‌خواهم"), ["fa"]);
         assert.deepEqual(await ids("می"), []);
       } finally {
-        index.close();
+        await index.close();
       }
     });
 
@@ -69,7 +69,7 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids("the who"), ["who"]);
         assert.deepEqual(await ids("isn't the wifi"), ["wifi", "wifi2"]);
       } finally {
-        index.close();
+        await index.close();
       }
     });
 
@@ -84,7 +84,7 @@ for (const kind of ["a folder", "memory"] as const) {
           "wifi2",
         ]);
       } finally {
-        index.close();
+        await index.close();
       }
     });
 
@@ -95,7 +95,7 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids("mp3"), ["file"]);
         assert.deepEqual(await ids("harbour"), ["file"]);
       } finally {
-        index.close();
+        await index.close();
       }
     });
 
@@ -105,7 +105,7 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids("résumé"), ["resume"]);
         assert.deepEqual(await ids("resume nestle"), ["resume"]);
       } finally {
-        index.close();
+        await index.close();
       }
     });
 
@@ -116,7 +116,7 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids('"guest wifi"'), ["wifi"]);
         assert.deepEqual(await ids('"天気は雨"'), ["ja"]);
       } finally {
-        index.close();
+        await index.close();
       }
     });
   });
@@ -156,7 +156,7 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual((await found(query)).sort(), [...new Set(each.flat())].sort(), query);
       }
     } finally {
-      index.close();
+      await index.close();
     }
   });
 }
@@ -167,7 +167,7 @@ describe("the full-text index of a folder", () => {
     try {
       assert.deepEqual(await ids("run"), ["run"]);
     } finally {
-      index.close();
+      await index.close();
     }
   });
 
@@ -181,7 +181,7 @@ describe("the full-text index of a folder", () => {
       assert.deepEqual(await ids("天気"), ["ja", "tokyo"]);
       assert.deepEqual(await ids("the who"), ["who"]);
     } finally {
-      index.close();
+      await index.close();
     }
   });
 
@@ -194,7 +194,7 @@ describe("the full-text index of a folder", () => {
       ]);
       assert.deepEqual(await ids("end-to-end tests"), ["tests"]);
     } finally {
-      index.close();
+      await index.close();
     }
   });
 });

@@ -99,8 +99,8 @@ describe("listCollections", () => {
       // A listing from the spec takes the layout written last.
       assert.deepEqual(counts(await listCollections({ dir: two })), [["notes", 1]]);
     } finally {
-      folder.close();
-      plain.close();
+      await folder.close();
+      await plain.close();
     }
   });
 

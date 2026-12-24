@@ -263,7 +263,7 @@ test("patch hides a document from a filtered token on the server that wrote it a
     });
     close.push(async () => {
       await server.close();
-      index.close();
+      await index.close();
       await cleanup(dir);
     });
     return async (key: string, op: string, body: unknown) => {

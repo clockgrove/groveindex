@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Query } from "@lancedb/lancedb";
-import { rankedLists, SearchIndex } from "../src/find.ts";
+import { rankedLists } from "../src/find.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import type { Row, Store } from "../src/store.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, openEngine, tempDir } from "./helpers/fixture.ts";
 import { folderSource } from "./helpers/source.ts";
 
 const fields = { release: "version" } as const;
@@ -36,7 +36,7 @@ for (const name of ["LanceDB", "memory"]) {
       name === "memory"
         ? new MemoryStore()
         : await LanceStore.open(dir, { embedders: [embedder], fields });
-    const index = await SearchIndex.open({
+    const index = await openEngine({
       dir,
       store,
       fields,
@@ -146,7 +146,7 @@ for (const name of ["LanceDB", "memory"]) {
     } finally {
       Query.prototype[Symbol.asyncIterator] = iterate;
       Query.prototype.toArray = collect;
-      index.close();
+      await index.close();
       await cleanup(dir);
     }
   });
@@ -155,7 +155,7 @@ for (const name of ["LanceDB", "memory"]) {
 test("limited LanceDB find preserves JavaScript key order for supplementary characters", async () => {
   const dir = await tempDir("store");
   const store = await LanceStore.open(dir, { embedders: [embedder], fields });
-  const index = await SearchIndex.open({
+  const index = await openEngine({
     dir,
     store,
     fields,
@@ -172,7 +172,7 @@ test("limited LanceDB find preserves JavaScript key order for supplementary char
     assert.equal((await index.find({ limit: 1 })).hits[0]?.id, first);
     assert.equal((await store.query({ limit: 1 }))[0]?.row.id, first);
   } finally {
-    index.close();
+    await index.close();
     await cleanup(dir);
   }
 });

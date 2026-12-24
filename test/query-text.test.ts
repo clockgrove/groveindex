@@ -54,7 +54,7 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids('"Guest WiFi" slow'), ["a"]);
         assert.deepEqual(await ids('"wifi guest"'), []);
       } finally {
-        index.close();
+        await index.close();
       }
     });
 
@@ -73,7 +73,7 @@ for (const kind of ["a folder", "memory"] as const) {
         ])
           for (const mode of ["keyword", "hybrid"] as const) await index.find({ words, mode });
       } finally {
-        index.close();
+        await index.close();
       }
     });
   });
@@ -88,18 +88,18 @@ describe("find with an embedder the index was not built with", () => {
       LocalIndex.open({ dir: at, embedder: embedderOf(revision), fields, collection });
     const first = await open("1");
     await first.put({ id: "a", markdown: "A copper lantern." });
-    first.close();
+    await first.close();
 
     const changed = await open("2");
     await assert.rejects(changed.find({ words: "lantern" }), {
       code: "embedder_changed",
       hint: "Rebuild the index: `gidx index --rebuild`, or index({ rebuild: true }).",
     });
-    changed.close();
+    await changed.close();
 
     const empty = await open("2", "other");
     assert.deepEqual((await empty.find({ words: "lantern" })).hits, []);
-    empty.close();
+    await empty.close();
   });
 
   it("answers empty when its own documents simply do not match", async () => {
@@ -107,6 +107,6 @@ describe("find with an embedder the index was not built with", () => {
     const index = await LocalIndex.open({ dir: at, embedder: embedderOf("1"), fields });
     await index.put({ id: "a", markdown: "A copper lantern." });
     assert.deepEqual((await index.find({ words: "zebra", mode: "keyword" })).hits, []);
-    index.close();
+    await index.close();
   });
 });

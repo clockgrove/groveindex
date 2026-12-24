@@ -37,7 +37,7 @@ it("aborting pendingSource disconnects a feed and stops listing before the next 
   t.after(async () => {
     server.closeAllConnections();
     server.close();
-    index.close();
+    await index.close();
     await cleanup(cacheDir);
   });
   server.listen(0, "127.0.0.1");
@@ -53,7 +53,7 @@ it("aborting pendingSource at a bad sidecar stops folder traversal", async (t) =
   const index = await open();
   const dir = await tempDir("sidecars");
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   for (const name of ["a.png", "b.png"]) {

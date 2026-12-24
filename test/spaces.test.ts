@@ -453,7 +453,7 @@ it("a search does not embed its words for a space the index holds nothing for", 
     const found = (await index.find(words)).hits.find(({ id }) => id === "talk");
     assert.ok(found?.signals.some(({ signal }) => signal === "words-audio"));
   } finally {
-    index.close();
+    await index.close();
     await cleanup(dir);
   }
 });

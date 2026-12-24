@@ -61,8 +61,8 @@ test("sync through a server keeps passageTitle and textInViews", async (t) => {
   t.after(async () => {
     delete process.env[variable];
     await server.close();
-    local.close();
-    behind.close();
+    await local.close();
+    await behind.close();
     await cleanup(direct, remote);
   });
   const client = await openClient({ url: server.url, keyVariable: variable, collection: "one" });
@@ -102,8 +102,8 @@ test("sync through a server keeps the whole provenance", async (t) => {
   t.after(async () => {
     delete process.env[variable];
     await server.close();
-    local.close();
-    behind.close();
+    await local.close();
+    await behind.close();
     await cleanup(direct, remote);
   });
   const client = await openClient({ url: server.url, keyVariable: variable, collection: "one" });

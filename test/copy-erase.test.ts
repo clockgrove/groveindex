@@ -495,7 +495,7 @@ test("an erasure takes a removed document's media out of a waiting job, and the 
   assert.deepEqual(await holding(), []);
   assert.deepEqual(await holding(await restored()), []);
   // The job goes on in a program started since, and the other document has its media.
-  first.index.close();
+  await first.index.close();
   const { index } = await open();
   await index.controlJob(job, "resume");
   const done = await (await index.jobs()).wait(job);
@@ -592,6 +592,8 @@ test("the earlier version of a document saved again waits for a removal's rewrit
 
   // Saved again: the old text starts no rewrite, and no removal waits.
   await index.put({ id: "kept", markdown: "a new text about bridges" });
+  // Not complete for the moment in which the copy deletes what its last publish replaced.
+  assert.ok(await published());
   assert.deepEqual((await index.status()).removal, { complete: true });
   await looks();
   assert.ok((await holding(`${WORD}old`)).length > 0, "it waits");
