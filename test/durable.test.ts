@@ -78,10 +78,10 @@ test("a write is on the disk before it is answered", { skip }, async (t) => {
       ),
       `${step}: ${path} is not among ${steps[step]?.join(" ")}`,
     );
+  // The tables that hold documents are named by their embedder.
   for (const step of ["create", "commit"])
-    for (const table of ["rows_\\w+", "sources_\\w+"])
-      for (const file of ["data/\\S+", "data", "_versions/\\S+manifest\\S*", "_versions"])
-        some(step, `/${table}\\.lance/${file}`);
+    for (const file of ["data/\\S+", "data", "_versions/\\S+manifest\\S*", "_versions"])
+      some(step, `/\\w+_scripted_\\w+\\.lance/${file}`);
   // The store's folder names its tables, and the folders made for it name each other.
   for (const folder of [dir, join(root, "new"), root])
     assert.ok(steps.create?.includes(folder), `${folder} is not synced`);
