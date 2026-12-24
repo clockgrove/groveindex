@@ -91,14 +91,15 @@ it("ends a put and a job's document at the stop timeout, and the next server mak
   const first = await start();
   embedder.ms = 9000;
   const asked = embedder.texts;
-  const waiting = put(first.url, { documents: { id: "put", markdown: "a lantern" } }).then(
-    ({ status }) => status,
-    () => "cut off",
-  );
+  // The job first: a request to queue one waits for the put before it.
   const queued = await put(first.url, {
     documents: { id: "queued", markdown: "a harbour" },
     job: true,
   });
+  const waiting = put(first.url, { documents: { id: "put", markdown: "a lantern" } }).then(
+    ({ status }) => status,
+    () => "cut off",
+  );
   const { job } = (await queued.json()) as { job: string };
   await new Promise((resolve) => setTimeout(resolve, 1000));
   const started = Date.now();
