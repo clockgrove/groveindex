@@ -26,10 +26,13 @@ export interface Deployed {
 /** What this uses of a slot. */
 export interface Server {
   /**
-   * Runs what is deployed now in place of what it ran, and says which version that is. With
-   * `beside`, its server follows the index of the one that serves until it is told to write.
+   * Runs what is deployed now in place of what it ran, and says which version that is. `beside`
+   * is where the server that serves keeps its index: one that keeps its own in the same place
+   * follows that index until it is told to write. One with another place is a server of its own.
    */
-  run(beside?: boolean): Promise<string>;
+  run(beside?: string): Promise<string>;
+  /** Where its server keeps its index, or nothing when it runs none. */
+  place(): Promise<string | undefined>;
   /** Has its server write the index from now on, and says whether it does. */
   write(): Promise<boolean>;
   /** Whether the server of this version answers searches with its models and indexes loaded. */
@@ -153,8 +156,9 @@ export class Switch {
   async #begun(slot: Slot, version: string): Promise<boolean> {
     try {
       const next = this.#server(slot);
-      // Beside the one that serves: it follows the index until it takes it over.
-      return (await next.run(true)) === version && (await next.ready(version));
+      // Beside the one that serves: on the same index it follows until it takes it over.
+      const beside = (await this.#server(other(slot)).place()) ?? "";
+      return (await next.run(beside)) === version && (await next.ready(version));
     } catch (error) {
       console.error(`The new server could not be reached: ${error}`);
       return false;
