@@ -107,7 +107,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
       db.close();
     }
     const { url } = await serve(index);
-    const response = await fetch(url + "/v1/indexes/default/describe", {
+    const response = await fetch(url + "/v1/collections/default/describe", {
       method: "POST",
       headers: { authorization: `Bearer ${TEST_KEY}` },
     });
@@ -134,7 +134,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
       return describe();
     });
     const post = (op: string) =>
-      fetch(`${server.url}/v1/indexes/project/${op}`, {
+      fetch(`${server.url}/v1/collections/project/${op}`, {
         method: "POST",
         headers: { authorization: `Bearer ${TEST_KEY}` },
       });
@@ -179,7 +179,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
         { authorization: "Bearer not-the-key" },
         { authorization: TEST_KEY },
       ]) {
-        const response = await fetch(`${url}/v1/indexes/project/${op}`, {
+        const response = await fetch(`${url}/v1/collections/project/${op}`, {
           method: "POST",
           headers,
           body: op === "sync" ? "{not json" : "{}",
@@ -191,7 +191,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     }
     assert.deepEqual(calls, []);
 
-    const accepted = await fetch(`${url}/v1/indexes/project/describe`, {
+    const accepted = await fetch(`${url}/v1/collections/project/describe`, {
       method: "POST",
       headers: { authorization: `Bearer ${TEST_KEY}` },
       body: "{}",

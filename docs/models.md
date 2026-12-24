@@ -12,9 +12,9 @@ If the accelerated provider fails to load or run, GroveIndex warns, retries on C
 
 ## Documents and transcripts
 
-The default text encoder is `Xenova/all-MiniLM-L6-v2` (Apache 2.0). Its [manifest](../src/text-manifest.json) pins the tokenizer, configuration and quantized ONNX weights, 23,685,047 bytes in total. Inference runs locally in Node on Linux x64, macOS arm64 and Windows x64. Only installation needs the [model download hosts](privacy.md).
+The default text encoder is [`hotchpotch/bekko-embedding-v1-a25m`](https://huggingface.co/hotchpotch/bekko-embedding-v1-a25m) by Yuichi Tateno (MIT), made from `jhu-clsp/mmBERT-small` (MIT). It reads more than 100 languages and needs no prefix. Its [manifest](../src/text-manifest.json) pins the tokenizer, the configuration and the author's own ONNX file, 233,712,076 bytes in total. That file keeps the word table in 8 bits and the rest in 32. Inference runs locally in Node on Linux x64, macOS arm64 and Windows x64. Only installation needs the [model download hosts](privacy.md).
 
-MiniLM converts words and passages to 384-dimensional unit vectors. Each [passage](documents.md#views) fits in 256 tokens including the title, heading path and special tokens. A search combines the vector ranking with full-text results. The hit carries the original text and anchor, such as the page or time span.
+Bekko converts words and passages to 384-dimensional unit vectors. Each [passage](documents.md#views) fits in 256 tokens including the title, heading path and special tokens. A search combines the vector ranking with full-text results. The hit carries the original text and anchor, such as the page or time span.
 
 ## Reranking
 
@@ -69,36 +69,21 @@ A result names the service in `reranked.by`. When it fails or takes more than fi
 
 ## Images, sound and speech
 
-SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for MiniLM. A words query can search all these spaces in one request.
+SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for Bekko. A words query can search all these spaces in one request.
 
 In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Pass `await loadReranker(modelsDir)` as the `reranker` option. Hosted spaces remain optional.
 
 ## Languages other than English
 
-MiniLM and the default reranker are for English. Choose the settings before you load documents, because changing the text model means a rebuild:
+The default text model finds texts in more than 100 languages, and questions in one language about documents in another. The default reranker reads English only and lowers the scores of every other language:
 
-| Texts in                                      | Settings                                                                                                                                                                                                                                            |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| English                                       | The defaults                                                                                                                                                                                                                                        |
-| Another language, or several, on this machine | A multilingual text model on a [local model server](hosted.md#local-model-servers), such as `--text-url http://127.0.0.1:11434/v1 --text-model qwen3-embedding:0.6b`, with `--reranker none`                                                        |
-| Another language, or several, on a server     | `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` with its [key and gateway](deploy.md#choose-an-embedder). A hosted embedder turns the default reranker off                                                                               |
-| Another language, with the default models     | `--reranker none`, or `GROVEINDEX_RERANKER=none` on a server, and `mode: "keyword"` in each search, in the [library](library.md#find), over HTTP or in MCP. `gidx find` has no such option. It finds nothing across languages but names and numbers |
+| Texts in                        | Settings                                                                                                                                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| English                         | The defaults                                                                                                                                                          |
+| Another language, or several    | The defaults with `--reranker none`, or `GROVEINDEX_RERANKER=none` on a server                                                                                        |
+| Any language, hosted text model | `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` with its [key and gateway](deploy.md#choose-an-embedder). A hosted embedder turns the default reranker off |
 
-For questions in one language about documents in another, use a multilingual model and `mode: "vector"`.
-
-The [language bench](bench.md#language-bench) gives the reasons. Each score is the mean reciprocal rank of the right passage, 1 being always first, over the same 900 questions in each language:
-
-| Language | Default search | Keyword only, no reranker | Multilingual model, no reranker | Multilingual model, default reranker | Qwen on Cloudflare, no reranker |
-| -------- | -------------: | ------------------------: | ------------------------------: | -----------------------------------: | ------------------------------: |
-| English  |           0.96 |                      0.91 |                            0.95 |                                 0.97 |                            0.95 |
-| Spanish  |           0.73 |                      0.83 |                            0.91 |                                 0.80 |                            0.91 |
-| German   |           0.74 |                      0.81 |                            0.89 |                                 0.76 |                            0.89 |
-| Japanese |           0.23 |                      0.78 |                            0.90 |                                 0.39 |                            0.90 |
-| Chinese  |           0.32 |                      0.88 |                            0.93 |                                 0.44 |                            0.92 |
-| Arabic   |           0.16 |                      0.69 |                            0.83 |                                 0.29 |                            0.83 |
-| Hindi    |           0.20 |                      0.67 |                            0.81 |                                 0.34 |                            0.80 |
-
-The multilingual model there is `multilingual-e5-small`, which `gidx setup` does not install. Qwen is `cloudflare/qwen/qwen3-embedding-0.6b`; the same model on a local server is not scored. Arabic and Hindi stay the weakest, also with a multilingual model.
+Changing the text model means a rebuild. The [language bench](bench.md#language-bench) has the scores.
 
 ## The language of recordings
 

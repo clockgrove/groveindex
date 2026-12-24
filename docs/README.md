@@ -12,7 +12,7 @@ Start with the [README](../README.md) to install GroveIndex and run a first sear
 | [Recipes](recipes.md)                 | Index your own catalog, push agent content, serve, store remotely, search public images |
 | [Access](access.md)                   | Create keys and restrict operations, collections and documents                          |
 | [Run your own server](deploy.md)      | Run the container image on Docker or Cloudflare                                         |
-| [HTTP server](server.md) (preview)    | Call the server, choose a sync mode, read media by hash                                 |
+| [HTTP server](server.md)              | Call the server, choose a sync mode, read media by hash                                 |
 | [Operations](operations.md)           | Check a server's health, read its log and collect its metrics                           |
 | [MCP server](mcp.md)                  | Connect an agent and learn each tool's input and result                                 |
 | [Errors](errors.md)                   | Find what an error code means and how to fix it                                         |

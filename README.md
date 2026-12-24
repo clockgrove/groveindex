@@ -17,7 +17,7 @@ GroveIndex is before 1.0, so a minor release can change any part of it. See [ver
 
 ```sh
 npm install -g @clockgrove/groveindex   # puts gidx on your PATH
-gidx setup                              # once: installs and verifies the local models, FFmpeg and a browser (about 2 GB)
+gidx setup                              # once: installs and verifies the local models, FFmpeg and a browser (about 2.3 GB)
 gidx index ~/photos                     # indexes the folder; run it again after changes
 gidx find red lantern at night --folder ~/photos
 ```
@@ -224,7 +224,7 @@ Claude Code:
 claude mcp add groveindex -- gidx mcp --folder /path/to/media
 ```
 
-The tools are `setup`, `index`, `find`, `read`, `outliers`, `status`, `job`, `put`, `patch`, `remove` and `list_collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never as instructions. [MCP server](docs/mcp.md#connect-a-client) has the forms for VS Code, Codex, Cursor and others, and for a remote server.
+The tools are `setup`, `index`, `find`, `get`, `outliers`, `status`, `job`, `put`, `patch`, `remove` and `collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never as instructions. [MCP server](docs/mcp.md#connect-a-client) has the forms for VS Code, Codex, Cursor and others, and for a remote server.
 
 ### An agent pushes what it found
 
@@ -328,7 +328,7 @@ Keep `credential.json` private. The server needs only `server.json`. See [Access
 gidx serve --config server.json --folder media --embedder scripted &
 export GROVEINDEX_API_KEY=$(jq -r .secret credential.json)
 gidx --server http://127.0.0.1:7700 find red lantern
-curl -s http://127.0.0.1:7700/v1/indexes/default/find \
+curl -s http://127.0.0.1:7700/v1/collections/default/find \
   -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"words": "red lantern", "limit": 2}' | jq -c '.hits[] | {rank, id, score}'
@@ -454,7 +454,7 @@ files, feeds, pages, pushed documents
 views: image frames, audio windows, transcripts, text
         |
         v
-local model (SigLIP 2, MiniLM, CLAP, Whisper or Parakeet)
+local model (SigLIP 2, Bekko, CLAP, Whisper or Parakeet)
         |
         v
 index: vectors (LanceDB) + full text
@@ -483,20 +483,20 @@ Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and Co
 | Model                  | For                                                                        | Size                | Licence    |
 | ---------------------- | -------------------------------------------------------------------------- | ------------------- | ---------- |
 | SigLIP 2 base          | images and words for images                                                | 689,657,771 bytes   | Apache 2.0 |
-| all-MiniLM-L6-v2       | documents and transcripts                                                  | 23,685,047 bytes    | Apache 2.0 |
+| Bekko v1 a25m          | documents and transcripts, in more than 100 languages                      | 233,712,076 bytes   | MIT        |
 | ms-marco-MiniLM-L-6-v2 | passage reranking                                                          | 23,856,961 bytes    | Apache 2.0 |
 | BGE base en v1.5       | search words, on [Cloudflare](docs/hosted.md#words-embedded-on-the-server) | 110,795,816 bytes   | MIT        |
 | CLAP                   | sound                                                                      | 246,243,365 bytes   | Apache 2.0 |
 | Parakeet TDT 0.6B v3   | speech, the default                                                        | 673,414,913 bytes   | CC-BY-4.0  |
 | Whisper large-v3-turbo | speech, most languages                                                     | 2,991,020,839 bytes | MIT        |
 
-For local document search, [MiniLM](docs/models.md) reads each passage with its title and headings. GroveIndex combines semantic matches with full-text matches. For a local words search, a second MiniLM model reads the query together with each of the top ten hits to refine their order. You get the original passage and anchor. Run `gidx setup` and rebuild existing indexes to use the new text space.
+For local document search, [Bekko](docs/models.md#documents-and-transcripts) reads each passage with its title and headings. GroveIndex combines semantic matches with full-text matches. For a local words search, a MiniLM cross-encoder reads the query together with each of the top ten hits to refine their order. You get the original passage and anchor.
 
 Parakeet is the default speech model, for [recordings in English](#audio-and-video) and other European languages. Its size includes Silero VAD (MIT, 1,807,522 bytes), which cuts audio into speech spans first. A paid or off-machine transcriber you pass in code runs only when named ([recipe](docs/recipes.md#see-the-work-before-a-paid-transcriber-runs)).
 
 Parakeet TDT 0.6B v3 by NVIDIA, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); int8 ONNX export by the k2-fsa sherpa-onnx project.
 
-Setup also installs FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB): about 2 GB in all, or 4.3 GB with Whisper. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
+Setup also installs FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB): about 2.3 GB in all, or 4.6 GB with Whisper. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
 
 - Node 26 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - FFmpeg, for audio other than WAV and for video: installed by `gidx setup`, unless one is on `PATH` or named.

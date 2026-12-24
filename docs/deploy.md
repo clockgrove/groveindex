@@ -4,7 +4,7 @@ Each release publishes the [GroveIndex server](server.md) as a container image. 
 
 | Image                                          | Local models                                                                  | Without a configured embedder         |
 | ---------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------- |
-| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet                    | Uses the local models                 |
+| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, Bekko, the MiniLM reranker, CLAP, Whisper, Parakeet                 | Uses the local models                 |
 | `ghcr.io/clockgrove/groveindex:<version>-slim` | BGE base, for [the words of a search](hosted.md#words-embedded-on-the-server) | Refuses to start, naming the settings |
 
 Each image is signed: [verify it](#verify-an-image) before you run it. A release does not publish an image with a known high or critical vulnerability, except those without a fixed version that [`accepted-findings.json`](https://github.com/clockgrove/groveindex/blob/main/deploy/image/accepted-findings.json) lists with a reason.
@@ -50,7 +50,7 @@ That model is for English only. For other languages, set these before you load d
 - `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
 - `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
 
-The local models of the full image are for texts in English too. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
+The local text model of the full image reads other languages; its reranker reads English only. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
 
 ## The language of recordings
 

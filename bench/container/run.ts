@@ -711,7 +711,8 @@ async function main() {
   }
 
   try {
-    await bucketPlace();
+    // The always-on check's bucket is made by its deploy.
+    if (!Number(values.awake)) await bucketPlace();
     const image = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
     await writeFile(
       join(dir, "Dockerfile"),
