@@ -21,7 +21,7 @@ export interface Declaration {
 
 /** Where a page section's exports are declared: a file, or a folder of them. */
 const SECTIONS: [title: string, places: string[]][] = [
-  ["Open an index", ["open-index", "local", "client", "rerank"]],
+  ["Open an index", ["open-index", "local", "local/", "client", "rerank"]],
   [
     "Search, read and write",
     ["contract/", "find", "find-across", "sync-source", "deadline", "portable", "errors"],

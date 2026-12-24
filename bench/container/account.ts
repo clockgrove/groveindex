@@ -82,7 +82,7 @@ export async function prepare(
     }
     if (embedded.status !== 200) {
       throw new Error(
-        `Embedding through the AI Gateway failed with ${embedded.failure}: the token needs AI Gateway run, and the gateway must exist`,
+        `The check ${env.BENCH_NAME ?? "of the slim image"} did not run. Embedding through the AI Gateway failed with ${embedded.failure}: the token needs AI Gateway run, and the gateway must exist and have credits`,
       );
     }
   }

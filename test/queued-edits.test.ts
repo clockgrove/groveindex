@@ -6,6 +6,8 @@ import type { Queued } from "../src/contract/jobs.ts";
 import type { SyncDocument } from "../src/contract/sync.ts";
 import { meets } from "../src/edits.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
+import { selectDocuments } from "../src/local/select.ts";
+import type { IndexState } from "../src/local/state.ts";
 import { sha256Hex } from "../src/source.ts";
 import type { FieldValue, FilterTerm } from "../src/store.ts";
 import { pausedJob } from "./helpers/jobs.ts";
@@ -137,16 +139,8 @@ it("matches a queued document exactly when it matches once indexed", {
   ];
   const documents = values.map((held, i) => note(`d${String(i).padStart(2, "0")}`, `n ${i}`, held));
   const job = await queue(documents as never);
-  const select = (filter: FilterTerm[]) =>
-    (
-      LocalIndex.prototype as unknown as {
-        selectDocuments(
-          this: LocalIndex,
-          selector: { filter: FilterTerm[] },
-          remove: boolean,
-        ): Promise<{ path: string }[]>;
-      }
-    ).selectDocuments.call(index, { filter }, false);
+  const { state } = index as unknown as { state: IndexState };
+  const select = (filter: FilterTerm[]) => selectDocuments(state, { filter }, false);
   // How a waiting document is matched, from the fields it was sent with.
   const queued = terms.map((term) =>
     documents.filter((d) => meets(d.fields, [term], fields)).map(({ id }) => id),
