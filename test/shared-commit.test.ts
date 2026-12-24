@@ -105,3 +105,54 @@ it("saves made at once share a commit, each caller gets its own answer, and a co
   assert.deepEqual([saves.kept.size, saves.took.size, saves.waited.size], [0, 0, 0]);
   assert.deepEqual(await found(), [..."abcdefghijk"].concat("first").sort());
 });
+
+it("a close while callers share a commit answers each of them: written, or not made and not there later", {
+  timeout: 120_000,
+}, async (t) => {
+  const dir = await tempDir("shared-commit");
+  t.after(() => cleanup(dir));
+  const open = () => LocalIndex.open({ dir, fields: {}, embedder: new CountingEmbedder() });
+  const index = await open();
+  const { store } = index as unknown as { store: LanceStore };
+  const saves = (await index.jobs()) as unknown as Saves;
+  await index.put(note("first"));
+
+  // Two saves are made, and the commit that carries both is held in its write.
+  const lock = await store.hold();
+  const made = ["a", "b"].map((id) => index.put(note(id)));
+  await until(async () => saves.waited.size === 2);
+  const hold = store.hold;
+  store.hold = async (...args) => {
+    await until(async () => saves.kept.size === 2);
+    store.hold = hold;
+    return hold.apply(store, args);
+  };
+  const writing = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  const stamped = store.stamped;
+  store.stamped = async <T>(seqs: Map<string, number>, work: () => Promise<T>) => {
+    store.stamped = stamped;
+    writing.resolve();
+    await go.promise;
+    return stamped.call(store, seqs, work) as Promise<T>;
+  };
+  await lock.release();
+  await writing.promise;
+  // A third one comes while that commit runs, and then the index is closed.
+  const late = index.put(note("late"));
+  await until(async () => saves.waited.size === 3);
+  const closed = index.close();
+  go.resolve();
+  assert.deepEqual(
+    (await Promise.all(made)).map(({ writtenIds }) => writtenIds),
+    [["a"], ["b"]],
+  );
+  await assert.rejects(late, { code: "unavailable" });
+  await closed;
+
+  const again = await open();
+  t.after(() => again.close());
+  await again.put(note("after"));
+  const held = (await again.list({ limit: 50 })).documents.map(({ id }) => id).sort();
+  assert.deepEqual(held, ["a", "after", "b", "first"]);
+});
