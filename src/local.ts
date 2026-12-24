@@ -36,7 +36,7 @@ import type {
   SyncWritten,
 } from "./contract/sync.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
-import { damaged } from "./errors.ts";
+import { damaged, GroveIndexError } from "./errors.ts";
 import { outliers, SearchIndex } from "./find.ts";
 import type { CopySettings } from "./folder-copy.ts";
 import { LanceStore } from "./lance-store.ts";
@@ -63,7 +63,10 @@ import { jobs, submit, job, controlJob, queue, stopJobs } from "./local/jobs.ts"
 
 export type { LocalIndexOptions } from "./local/options.ts";
 
-/** Makes the index's methods report a damaged file as `store_corrupt`. */
+/**
+ * Makes the index's methods report a damaged file as `store_corrupt`, and counts the calls in
+ * progress, which `close` waits for.
+ */
 function reportsDamage(index: LocalIndex): LocalIndex {
   const methods = [
     "describe",
@@ -91,10 +94,15 @@ function reportsDamage(index: LocalIndex): LocalIndex {
   for (const name of methods) {
     const method = index[name] as (...args: unknown[]) => Promise<unknown>;
     const reporting = async (...args: unknown[]) => {
+      if (index.closing) throw new GroveIndexError("unavailable", "The index was closed.");
+      const call = method.apply(index, args);
+      index.calls.add(call);
       try {
-        return await method.apply(index, args);
+        return await call;
       } catch (error) {
         throw damaged(error);
+      } finally {
+        index.calls.delete(call);
       }
     };
     Object.defineProperty(index, name, { value: reporting, configurable: true, writable: true });
@@ -372,16 +380,29 @@ export class LocalIndex implements Index {
     return stopJobs(this.state);
   }
 
-  /** Ends the jobs' step and a folder's upkeep in progress, then closes the store. */
+  /** The calls in progress. */
+  readonly calls = new Set<Promise<unknown>>();
+  closing = false;
+
+  /**
+   * Ends the jobs' step, the calls and a folder's upkeep in progress, then closes the store. No
+   * file of the folder is open here after it, and a later call is refused.
+   */
   close(): void | Promise<void> {
     const { folderStore } = this.state;
-    if (!this.state.opened && !folderStore?.tending && !folderStore?.copy)
+    this.closing = true;
+    if (!this.calls.size && !this.state.opened && !folderStore?.tending && !folderStore?.copy)
       return this.state.engine.close();
     return (
       this.stopJobs()
+        // A call can open the ledger or take a lock until it has ended.
+        .then(() => Promise.allSettled(this.calls))
+        // One that began before the close can have opened the jobs since.
+        .then(() => this.stopJobs())
         .then(() => folderStore?.idle())
         // What this program saved goes to the folder's copy before it ends, if the bucket answers.
         .then(async () => void (await folderStore?.copy?.reach()))
+        .finally(() => folderStore?.copy?.close())
         .finally(() => this.state.engine.close())
     );
   }

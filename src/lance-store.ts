@@ -540,13 +540,16 @@ export class LanceStore implements Store {
   }
 
   private opened?: Promise<Ledger>;
+  /** The same, once it is open. */
+  private open?: Ledger;
 
   /** The ledger before the documents are read, for what must work in a folder with damage. */
   private bare(): Promise<Ledger> {
     this.opened ??= (async () => {
       await mkdir(this.dir, { recursive: true });
       await refuseNetworkDrive(this.dir);
-      return new Ledger(this.dir);
+      if (this.closed) throw new GroveIndexError("unavailable", "The index was closed.");
+      return (this.open = new Ledger(this.dir));
     })();
     this.opened.catch(() => {
       this.opened = undefined;
@@ -2610,9 +2613,10 @@ export class LanceStore implements Store {
   /** Closes the open tables and the connection. */
   close(): void {
     this.closed = true;
-    this.copy?.close();
+    void this.copy?.close();
     clearTimeout(this.tendTimer);
-    this.opened?.then((book) => book.close()).catch(() => {});
+    this.open?.close();
+    this.open = undefined;
     this.opened = undefined;
     this.book = undefined;
     const shown = [...this.shown.values()].map(({ t }) => t);

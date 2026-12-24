@@ -773,9 +773,15 @@ export class FolderSaves {
     } catch (error) {
       const taken = ledger.cancel(waiting());
       await this.drop(taken.files);
+      const stopped = this.stopping.signal.aborted && !(error instanceof GroveIndexError);
+      const waited = error instanceof GroveIndexError && error.code === "store_locked";
       // Done meanwhile, by this program or another: the save stands.
-      if (taken.seqs.length || !(error instanceof GroveIndexError && error.code === "store_locked"))
-        throw error;
+      if (taken.seqs.length || !(stopped || waited))
+        throw stopped
+          ? new GroveIndexError("unavailable", "The index was closed before the write was made.", {
+              hint: "Send it again: what is there already is not written twice.",
+            })
+          : error;
     }
     // What a killed program left waiting is finished by the next one that saves.
     this.drive();
