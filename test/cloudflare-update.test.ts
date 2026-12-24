@@ -35,7 +35,9 @@ async function cloudflare(t: TestContext) {
       GROVEINDEX_A: "1",
       SERVER_SIZE: "standard-2",
       SERVER_LOCATION: "wnam",
-      OPEN_SETTINGS: "SERVER_SIZE,SERVER_LOCATION,GROVEINDEX_A",
+      // A secret of the same name has replaced the empty one.
+      OPEN_SETTINGS: JSON.stringify({ GROVEINDEX_A: "1", GROVEINDEX_SECRET: "" }),
+      GROVEINDEX_SECRET: "old",
       DEPLOY: { id: "1" },
     } as Record<string, unknown>,
     image: "one",
@@ -300,7 +302,14 @@ test("a version that never gets ready changes nothing, and the status says so", 
   const cf = await cloudflare(t);
   await cf.pass(3 * MINUTE);
   cf.bad.add("two");
-  cf.deploy({ image: "two", env: { GROVEINDEX_A: "2", GROVEINDEX_SECRET: "new" } });
+  cf.deploy({
+    image: "two",
+    env: {
+      GROVEINDEX_A: "2",
+      GROVEINDEX_SECRET: "new",
+      OPEN_SETTINGS: JSON.stringify({ GROVEINDEX_A: "2", GROVEINDEX_SECRET: "" }),
+    },
+  });
   await cf.pass(5 * MINUTE);
   assert.equal(cf.running().length, 2);
   // The old server also comes back as it was. Only its secrets are the ones in force.
@@ -308,7 +317,7 @@ test("a version that never gets ready changes nothing, and the status says so", 
   await cf.pass(10 * SECOND);
   const { image, env } = cf.object("a").container.on!;
   assert.deepEqual([image, env.GROVEINDEX_A, env.GROVEINDEX_SECRET], ["one", "1", "new"]);
-  assert.ok(!JSON.stringify([...cf.object("a").kept, ...cf.object("b").kept]).includes("new"));
+  assert.ok(!JSON.stringify([...cf.object("a").kept, ...cf.object("b").kept]).match(/new|old/));
 
   await cf.pass(8 * MINUTE);
   assert.deepEqual(

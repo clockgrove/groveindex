@@ -270,6 +270,11 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     return async () => (await recorded()) === written;
   };
   const writeCut = async () => (await recorded()) === "pending";
+  /** Resolves at a chance moment of a write's commit, which takes a second or two in a bucket. */
+  const committing = async (over: () => boolean) => {
+    while (!over() && (await recorded()) !== "pending") await sleep(20);
+    await sleep(randomInt(0, 1_000));
+  };
   // The first write builds the indexes. Later ones do it only once more than 1,000 rows wait.
   await until(async (attempt) => {
     const cut = await upkeepCut();
@@ -312,11 +317,11 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     );
   for (let kill = 0; kill < kills; kill++)
     await until(
-      (attempt) => {
+      () => {
         const next = ++version;
         return once(
           "a write",
-          () => sleep(randomInt(20, 3_000 / (attempt + 1))),
+          committing,
           () => expected.write(ids, next, () => put(ids, next)),
           writeCut,
         );
@@ -325,12 +330,12 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
       20,
     );
   await until(
-    async (attempt) => {
+    async () => {
       const next = ++version;
       await send(ids, next, () => put(ids, next));
       return once(
         "a patch",
-        () => sleep(randomInt(20, 3_000 / (attempt + 1))),
+        committing,
         () => expected.patch(ids, next, (fields) => client.patch(ids, fields)),
         writeCut,
       );
