@@ -735,15 +735,19 @@ export class FolderSaves {
   /**
    * A read of the index that a save, a patch or a removal makes before it is queued, without the
    * step lock. A reset or a rebuild drops tables under that lock, and a read can fail on them: it
-   * is made once more when the lock is free.
+   * is made once more when the lock is free, and again for each reset that began since. A read
+   * that fails with no reset in between fails.
    */
   async steady<T>(read: () => Promise<T>): Promise<T> {
-    try {
-      return await read();
-    } catch (error) {
-      if (error instanceof GroveIndexError) throw error;
-      await (await this.host.store.hold()).release();
-      return read();
+    const ledger = await this.ledger();
+    for (let resets: number | undefined; ; ) {
+      try {
+        return await read();
+      } catch (error) {
+        if (error instanceof GroveIndexError || resets === ledger.resets()) throw error;
+        await (await this.host.store.hold()).release();
+        resets = ledger.resets();
+      }
     }
   }
 
