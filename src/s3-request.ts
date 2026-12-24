@@ -107,15 +107,18 @@ type Root = { client: S3Client; target: (key: string) => Target };
 export async function* listS3Objects(
   { client, target }: Root,
   prefix: string,
+  closed?: AbortSignal,
 ): AsyncIterable<{ key: string; at: number }> {
   const { Bucket, Key } = target(prefix);
   const above = Key.length - prefix.length;
   let ContinuationToken: string | undefined;
   do {
-    const page = await repeatable((abortSignal) =>
-      client.send(new ListObjectsV2Command({ Bucket, Prefix: Key, ContinuationToken }), {
-        abortSignal,
-      }),
+    const page = await repeatable(
+      (abortSignal) =>
+        client.send(new ListObjectsV2Command({ Bucket, Prefix: Key, ContinuationToken }), {
+          abortSignal,
+        }),
+      closed,
     );
     for (const { Key: key, LastModified } of page.Contents ?? [])
       if (key && LastModified) yield { key: key.slice(above), at: LastModified.getTime() };
@@ -123,7 +126,11 @@ export async function* listS3Objects(
   } while (ContinuationToken);
 }
 
-export async function dropS3Object({ client, target }: Root, key: string): Promise<void> {
+export async function dropS3Object(
+  { client, target }: Root,
+  key: string,
+  closed?: AbortSignal,
+): Promise<void> {
   const command = new DeleteObjectCommand(target(key));
-  await repeatable((abortSignal) => client.send(command, { abortSignal }));
+  await repeatable((abortSignal) => client.send(command, { abortSignal }), closed);
 }

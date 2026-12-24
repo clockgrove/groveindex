@@ -1,5 +1,5 @@
 /** A GroveIndex server: indexes of the contract behind HTTP, with public health probes. */
-import { checkDeadline, type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
+import { checkDeadline, endedBy, type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
 import {
   credentials,
   checkAccessFields,
@@ -110,7 +110,7 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   cacheLimit?: number;
   /** The most bytes of request bodies held at once; an eighth of the memory the process may use when absent. */
   bodyBudget?: number;
-  /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
+  /** How long `close()` waits for the requests and the jobs' documents in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;
@@ -490,7 +490,9 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     }
     c.set("key", key);
     c.set("tenant", tenant);
-    await serverScope(next, { timeoutMs: o.documentTimeoutMs });
+    await endedBy(tenant.ending.signal, () =>
+      serverScope(next, { timeoutMs: o.documentTimeoutMs }),
+    );
   });
   app.use("/v1/collections/:collection/:op", async (c, next) => {
     if (!permits(c.var.key, c.req.param("op"), c.req.param("collection"))) return forbidden();
@@ -886,7 +888,16 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   });
   app.all("/mcp", (c) => c.var.tenant.mcp?.(c.req.raw) ?? c.notFound());
   app.notFound(() => fail("not_found", "No such route.", 404));
-  app.onError((e, c) => {
+  app.onError((thrown, c) => {
+    const cut =
+      tenant.ending.signal.aborted &&
+      !(thrown instanceof GroveIndexError && thrown.code !== "deadline_exceeded");
+    const e = cut
+      ? new GroveIndexError("unavailable", "The server stopped before the request was done.", {
+          hint: "Send it again.",
+          cause: thrown,
+        })
+      : thrown;
     if (e instanceof GroveIndexError) {
       const wait = (e.details as { retryAfterMs?: unknown } | undefined)?.retryAfterMs;
       return c.json(
@@ -917,12 +928,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   let sending = 0;
   const drain = async () => {
     stopping = true;
-    if (inProgress === 0 && sending === 0) return;
+    const answered = new Promise<void>((resolve) => {
+      idle = resolve;
+      if (inProgress === 0 && sending === 0) resolve();
+    });
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
-      new Promise<void>((resolve) => {
-        idle = resolve;
-      }),
+      Promise.all([answered, tenant.rest()]),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, stopTimeoutMs);
       }),

@@ -4425,7 +4425,7 @@ interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   cacheLimit?: number;
   /** The most bytes of request bodies held at once; an eighth of the memory the process may use when absent. */
   bodyBudget?: number;
-  /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
+  /** How long `close()` waits for the requests and the jobs' documents in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;

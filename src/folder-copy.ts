@@ -26,6 +26,7 @@ import {
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
+import { endSignal } from "./deadline.ts";
 import { documentTimeout } from "./sandbox.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
@@ -325,6 +326,10 @@ export class FolderCopy {
     const doubt = Promise.withResolvers<boolean>();
     const told = () => doubt.resolve(false);
     this.doubts.add(told);
+    // A call that is ended does not wait for the bucket.
+    const ended = endSignal();
+    if (ended?.aborted) told();
+    ended?.addEventListener("abort", told, { once: true });
     this.reaching++;
     const landed = this.publish(thorough).then(
       () => {
@@ -342,6 +347,7 @@ export class FolderCopy {
     try {
       return await Promise.race([landed, doubt.promise]);
     } finally {
+      ended?.removeEventListener("abort", told);
       this.doubts.delete(told);
     }
   }
@@ -394,12 +400,16 @@ export class FolderCopy {
         ),
       );
     limit.addEventListener("abort", stop, { once: true });
+    const ended = endSignal();
+    if (ended?.aborted) stop();
+    ended?.addEventListener("abort", stop, { once: true });
     sent.catch(() => {});
     late.promise.catch(() => {});
     try {
       await Promise.race([sent, late.promise]);
     } finally {
       limit.removeEventListener("abort", stop);
+      ended?.removeEventListener("abort", stop);
     }
   }
 
@@ -426,12 +436,16 @@ export class FolderCopy {
     void this.reach();
   }
 
-  /** Stops publishing, and ends the transfers that are running. */
-  close() {
+  /**
+   * Stops publishing, and ends the transfers that are running. Answers once no publish holds a
+   * file of the folder.
+   */
+  async close(): Promise<void> {
     clearInterval(this.timer);
-    this.copy?.close();
     this.opened?.then((copy) => copy.close()).catch(() => {});
+    const ended = this.copy?.close();
     this.bucket.close();
+    await ended;
   }
 }
 
@@ -574,7 +588,7 @@ export class Follower {
       const format = FOLDER_FORMAT_VERSION;
       follower.applied = (await follow(follower.bucket, dir, { format }))!;
     } catch (error) {
-      follower.close();
+      await follower.close();
       throw error;
     }
     follower.dir = dir;
@@ -642,8 +656,10 @@ export class Follower {
     this.bucket.close();
   }
 
-  close() {
+  /** Stops following. Answers once nothing is written to the folder any more. */
+  async close(): Promise<void> {
     this.closed.abort(new GroveIndexError("unavailable", "The follower was closed."));
     this.bucket.close();
+    await this.running;
   }
 }

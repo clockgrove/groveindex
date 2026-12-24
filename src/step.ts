@@ -9,6 +9,7 @@
  * One program at a time prepares the documents of jobs, under the folder's prepare lock. A save
  * that a caller waits for is prepared by the caller's program, which claims it in the ledger.
  */
+import { endedBy, endSignal, finishChanges, outside } from "./deadline.ts";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -283,6 +284,27 @@ export class FolderSaves {
   start() {
     this.drive();
   }
+
+  /** Starts no more of the jobs' work, and answers once the document in progress is done. */
+  async rest(): Promise<void> {
+    this.resting = true;
+    this.wakeup.resolve();
+    await this.running?.catch(() => {});
+  }
+
+  private resting = false;
+
+  /**
+   * Ends the document in progress too. It stays queued, and what was embedded of it in the vector
+   * cache.
+   */
+  async cut(): Promise<void> {
+    this.stopping.abort();
+    this.cutting.abort();
+    await this.stop();
+  }
+
+  private readonly cutting = new AbortController();
 
   /** Ends after the step in progress. What still waits stays in the ledger. */
   async stop(): Promise<void> {
@@ -918,9 +940,18 @@ export class FolderSaves {
     } catch (error) {
       const taken = ledger.cancel(waiting());
       await this.drop(taken.files);
+      const stopped =
+        this.stopping.signal.aborted &&
+        !(error instanceof GroveIndexError && error.code !== "deadline_exceeded");
+      const waited = error instanceof GroveIndexError && error.code === "store_locked";
       // Done meanwhile, by this program or another: the save stands.
-      if (taken.seqs.length || !(error instanceof GroveIndexError && error.code === "store_locked"))
-        throw error;
+      if (taken.seqs.length || !(stopped || waited))
+        throw stopped
+          ? new GroveIndexError("unavailable", "The index was closed before the write was made.", {
+              hint: "Send it again: what is there already is not written twice.",
+              cause: error,
+            })
+          : error;
     }
     // What a killed program left waiting is finished by the next one that saves.
     this.drive();
@@ -952,17 +983,20 @@ export class FolderSaves {
   private woken = false;
 
   private drive() {
-    if (this.stopping.signal.aborted) return;
-    this.running ??= this.run().finally(() => {
-      this.running = undefined;
-      if (this.woken) this.drive();
-    });
+    if (this.stopping.signal.aborted || this.resting) return;
+    // The loop outlives the call that started it.
+    this.running ??= finishChanges(() => endedBy(this.cutting.signal, () => this.run())).finally(
+      () => {
+        this.running = undefined;
+        if (this.woken) this.drive();
+      },
+    );
   }
 
   /** One step at a time while documents wait. A step that fails is tried again later. */
   private async run() {
     let failures = 0;
-    while (!this.stopping.signal.aborted) {
+    while (!this.stopping.signal.aborted && !this.resting) {
       this.wakeup = Promise.withResolvers<void>();
       this.woken = false;
       let wait: number | undefined;
@@ -1043,12 +1077,14 @@ export class FolderSaves {
             const began = performance.now();
             const files = new Map<string, QueueFile>();
             for (const row of rows) {
-              if (this.stopping.signal.aborted) break;
+              if (this.stopping.signal.aborted || (this.resting && !o.only)) break;
               // Paused, cancelled or replaced since it was taken: nothing is spent on it.
               if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
               try {
-                made.set(row.seq, await this.make(row, files, taken.known, !o.only));
+                made.set(row.seq, await outside(() => this.make(row, files, taken.known, !o.only)));
               } catch (error) {
+                // Ended with the index or by its caller, which is no fault of the document.
+                if (this.stopping.signal.aborted || endSignal()?.aborted) break;
                 // A reset dropped the tables it read: it is made again, and no try is counted.
                 if (ledger.resets() !== taken.resets) continue;
                 await this.failed(ledger, row, error);
@@ -1063,7 +1099,7 @@ export class FolderSaves {
         } else for (const row of rows) made.set(row.seq, { counts: {}, unread: [] });
         const ready = await this.ready(ledger, taken, made);
         try {
-          await this.commit(ledger, ready, made);
+          await finishChanges(() => this.commit(ledger, ready, made));
         } catch (error) {
           if (!(error instanceof GroveIndexError && error.code === "disk_full")) throw error;
           // A removal goes through on a full disk: it writes nothing new.
@@ -1192,10 +1228,13 @@ export class FolderSaves {
       for (const row of ledger.waiting(this.collection)) {
         if (row.job !== job || row.kind !== "put" || price === "unknown") continue;
         try {
-          const { doc, loaded } = await this.read(row, files);
-          const one = await this.host.price(doc, loaded);
+          const one = await outside(async () => {
+            const { doc, loaded } = await this.read(row, files);
+            return this.host.price(doc, loaded);
+          });
           price = one === "unknown" ? one : { usd: price.usd + one.usd };
-        } catch {
+        } catch (error) {
+          if (endSignal()?.aborted) throw error;
           // The document itself fails with this error, or succeeds at a price not known now.
           price = "unknown";
         }
@@ -1407,6 +1446,8 @@ export class FolderSaves {
     const applied = new Set<number>();
     const paths: string[] = [];
     const gone: string[] = [];
+    /** A source's document is saved or removed, so the collection is no longer what it was built from. */
+    let sourced = false;
     const outputs: NonNullable<Made["output"]>[] = [];
     const patched: [SourceRow, Record<string, FieldValue>][] = [];
     /** The waiting saves that patches of this commit are added to. */
@@ -1430,6 +1471,8 @@ export class FolderSaves {
         continue;
       }
       const result = made.get(row.seq);
+      const facts = factsOf(row);
+      const others = facts.origin !== PUSH_ORIGIN || "whoever" in facts;
       if (row.kind === "put") applied.add(row.seq);
       else {
         // The save that waited when the document was chosen: it still waits, it has landed, or
@@ -1441,8 +1484,10 @@ export class FolderSaves {
         const indexed = part === "waiting" ? landed : !(part === "held" && landed);
         if (indexed && held.has(row.id)) {
           applied.add(row.seq);
-          if (row.kind === "remove") gone.push(row.id);
-          else if (row.fields) patched.push([held.get(row.id)!, row.fields]);
+          if (row.kind === "remove") {
+            gone.push(row.id);
+            sourced ||= others;
+          } else if (row.fields) patched.push([held.get(row.id)!, row.fields]);
         }
         if (row.kind === "patch" && row.fields && save === "waiting" && part !== "held")
           amended.push([over!, row.fields, row.seq]);
@@ -1463,6 +1508,7 @@ export class FolderSaves {
             : result.output,
         );
         paths.push(row.id);
+        sourced ||= others;
       }
     }
     const finishing = this.finishing(ledger, rows, failures);
@@ -1481,7 +1527,8 @@ export class FolderSaves {
             for (const [source, fields] of patched)
               await patchIndexed(store, tree, [source], fields, this.host.fields);
             if (paths.length || gone.length) {
-              await store.clearBuiltFrom(tree);
+              // A document that was put or taken back says nothing of the source.
+              if (sourced) await store.clearBuiltFrom(tree);
               // Documents that hold the same picture or passage share its vector.
               const vectors = new Map<string, Map<string, CachedVector>>();
               for (const output of outputs)

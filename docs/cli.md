@@ -198,7 +198,7 @@ Every other file is a document. GroveConvert converts it: PDF, Word, PowerPoint,
 Output:
 
 ```text
-indexed: 3 written, 0 removed, 3 images, 0 audio windows and 6 texts embedded, 0 s transcribed
+indexed: 3 written, 0 removed, 3 images, 0 audio windows and 3 texts embedded, 0 s transcribed
 ```
 
 `gidx find` does not re-index. Run `gidx index` after the folder changes.
@@ -313,8 +313,9 @@ A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`,
 Output, one line per hit: rank, id and [score](concepts.md#how-a-search-ranks).
 
 ```text
-1. lamps/lantern.png  0.0656
-2. bridge.png  0.0484
+1. lamps/lantern.png  0.7778
+2. sea.png  0.0324
+3. bridge.png  0.0000
 ```
 
 With `--passages`, each hit is followed by one indented line per passage: its kind, where it lies, and its text. With `--context`, the text around the matches follows, indented.
@@ -323,7 +324,7 @@ A hit whose best view is anchored also shows that view's kind and moment, such a
 
 `note: there are more hits; raise --limit.` follows the hits when the limit left some out.
 
-`note: the index is stale; run gidx index.` follows the hits when an index was built from a folder and that folder changed since the last run, or when a folder build never finished. An index filled only by `put`, and the answer to a filtered key or token, get no note. See [what is compared](concepts.md#sync-and-freshness).
+``note: the index is stale; run `gidx index`.`` follows the hits when an index was built from a folder and that folder changed since the last run, or when a folder build never finished. An index filled only by `put`, and the answer to a filtered key or token, get no note. See [what is compared](concepts.md#sync-and-freshness).
 
 ### gidx outliers
 
@@ -548,7 +549,7 @@ A keyed provider whose key is not set is refused with `credential_missing`. `gid
 
 ```sh
 gidx get <id>                                # one stored document, or null
-gidx get <id> --where kind=photo             # null too when it does not match
+gidx get <id> --where media=image            # null too when it does not match
 gidx get <id> --text                         # with its text, up to 200,000 characters
 gidx get <id> --offset 200000                # the text from there, as `nextOffset` says
 ```
@@ -556,7 +557,7 @@ gidx get <id> --offset 200000                # the text from there, as `nextOffs
 ### gidx list
 
 ```sh
-gidx list --where kind=photo --limit 50      # the first page
+gidx list --where media=image --limit 50     # the first page
 gidx list --limit 50 --offset 50             # the next
 ```
 
@@ -704,7 +705,7 @@ With `--json`, the error goes to stderr as JSON:
   "error": {
     "code": "invalid_input",
     "message": "Unknown filter field \"bogus\".",
-    "hint": "Allowed fields: folder, name, ext, size, media, provider, licence, licenceVersion, licenceUrl, attribution, landing, creator, id, uri, path, view.",
+    "hint": "Allowed fields: title, description, language, statusCode, etag, contentType, sensitivityLabel, folder, name, ext, size, media, provider, licence, licenceVersion, licenceUrl, attribution, landing, creator, mediaUrl, feed, published, duration, enclosureType, host, finalUrl, capturedAt, id, uri, path, view.",
     "details": { "filter": "bogus=1" }
   }
 }

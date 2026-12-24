@@ -4,7 +4,7 @@
  * documents that are gone. The caller holds the write lock.
  */
 import { setImmediate } from "node:timers/promises";
-import { checkDeadline, publishChanges, readOptions } from "./deadline.ts";
+import { checkDeadline, outside, publishChanges, readOptions } from "./deadline.ts";
 import { reading, viewSamples } from "./media.ts";
 import { unknownLanguage } from "./speech.ts";
 import { plainDocument, wrapMarkdown } from "./canonical.ts";
@@ -1050,14 +1050,16 @@ async function refreshBatch(
         const { signal } = readOptions();
         let broken: GroveIndexError | undefined;
         const heard = await reading(() =>
-          (o.transcriber as Transcriber).transcribe(
-            samplesOf(recording, (error) => {
-              broken = error;
-            }),
-            {
-              ...(o.language !== undefined && { language: o.language }),
-              ...(signal && { signal }),
-            },
+          outside(() =>
+            (o.transcriber as Transcriber).transcribe(
+              samplesOf(recording, (error) => {
+                broken = error;
+              }),
+              {
+                ...(o.language !== undefined && { language: o.language }),
+                ...(signal && { signal }),
+              },
+            ),
           ),
         ).catch((error) => {
           if (!broken || !o.unread) throw error;
