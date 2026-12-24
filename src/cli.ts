@@ -568,7 +568,7 @@ export function build(io: Io): Command {
     } catch (e) {
       if (e instanceof GroveIndexError && e.details.option === "retention") {
         throw invalid(
-          `The hosted embedder ${name} sends data under ${route}'s own retention terms; pass --allow-retention.`,
+          e.message,
           "--allow-retention accepts the service's retention terms in place of zero data retention.",
         );
       }
