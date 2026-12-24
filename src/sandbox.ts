@@ -221,6 +221,11 @@ async function launch<T>(
         ? []
         : [`--fsize=${options.maxOutputBytes + 1}:${options.maxOutputBytes + 1}`]),
       "--",
+      // When the server's container is out of memory, the kernel ends a parser, not the server.
+      "/usr/bin/choom",
+      "--adjust",
+      "1000",
+      "--",
       "/usr/bin/unshare",
       "--user",
       "--map-current-user",
@@ -294,8 +299,17 @@ async function launch<T>(
   }
 }
 
+/** How a sandbox ended that was ended by a signal. Bubblewrap reports signal n as 128 + n. */
+function ended(code: number | null, signal: NodeJS.Signals | null): string {
+  const how = `terminated (${signal ?? code})`;
+  if (code === 128 + constants.signals.SIGKILL) return `${how}: the server is out of memory`;
+  // A library that gets no memory aborts, and most do so without a word.
+  if (code === 128 + constants.signals.SIGABRT) return `${how}: it may need too much memory`;
+  return how;
+}
+
 const notStarted = (code: number | null, stderr: string) =>
-  !!code && /^(prlimit|unshare|bwrap|\/env):/.test(stderr);
+  !!code && /^(prlimit|choom|unshare|bwrap|\/env):/.test(stderr);
 
 /** The most of its diagnostics a sandbox that stays open keeps. */
 const KEPT_DIAGNOSTICS = 64 * 1024;
@@ -371,7 +385,7 @@ export class OpenSandbox {
       this.fail(
         broken || notStarted(code, stderr)
           ? failure("could not start", broken ?? stderr, false)
-          : failure(`terminated (${signal ?? code})`, { stderr }),
+          : failure(ended(code, signal), { stderr }),
       ),
     );
     child.unref();
@@ -499,7 +513,7 @@ function execute(argv: string[], options: Options, filterFd: number) {
       // Bubblewrap reports a parser killed by signal n as 128 + n. FFmpeg's own errors reach higher codes.
       if (code === null || (code > 128 && code < 160)) {
         const stdoutBytes = output.reduce((size, chunk) => size + chunk.length, 0);
-        return reject(failure(`terminated (${signal ?? code})`, { stderr, stdoutBytes }));
+        return reject(failure(ended(code, signal), { stderr, stdoutBytes }));
       }
       if (notStarted(code, stderr)) {
         return reject(failure("could not start", stderr, false));
