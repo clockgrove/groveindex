@@ -491,6 +491,70 @@ test("a reset is in the copy with the save after it, also on a follower that too
   assert.deepEqual(await found(last.index), ["g"]);
 });
 
+test("an index opens its tables again while searches read them", { timeout }, async (t) => {
+  const dir = await tempDir("saved-in-copy");
+  t.after(() => cleanup(dir));
+  const index = (await openIndex({
+    backend: "local",
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: {},
+  })) as LocalIndex;
+  t.after(() => index.close());
+  await index.put(note("a"));
+  let reading = true;
+  const searches = [1, 2, 3, 4].map(async () => {
+    while (reading) {
+      const { hits } = await index.find({ words: "lantern", limit: 50 });
+      assert.deepEqual(
+        hits.map(({ id }) => id),
+        ["a"],
+      );
+    }
+  });
+  try {
+    for (let n = 0; n < 50; n++) {
+      index.reopen();
+      await sleep(2);
+    }
+  } finally {
+    reading = false;
+  }
+  await Promise.all(searches);
+});
+
+test("an index is reset while searches read its tables", { timeout }, async (t) => {
+  const dir = await tempDir("saved-in-copy");
+  t.after(() => cleanup(dir));
+  const index = (await openIndex({
+    backend: "local",
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: {},
+  })) as LocalIndex;
+  t.after(() => index.close());
+  const { store } = index as unknown as { store: LanceStore };
+  let reading = true;
+  // A search that reads a table while it is dropped can fail; the reset itself never does.
+  const searches = Array.from({ length: 16 }, async () => {
+    while (reading) await index.find({ words: "lantern", limit: 50 }).catch(() => {});
+  });
+  try {
+    for (let n = 0; n < 6; n++) {
+      await index.put(note("a"));
+      await store.reset({ keepVectors: false });
+    }
+  } finally {
+    reading = false;
+  }
+  await Promise.all(searches);
+  await index.put(note("b"));
+  assert.deepEqual(
+    (await index.find({ words: "lantern", limit: 50 })).hits.map(({ id }) => id),
+    ["b"],
+  );
+});
+
 test("a bucket that holds an index of an older version is refused", { timeout }, async (t) => {
   const { s3, serve } = await place(t);
   const lease = `${s3.endpoint}/${s3.bucket}/copy/_groveindex/lease.json`;

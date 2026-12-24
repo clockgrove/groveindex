@@ -536,7 +536,7 @@ export class Follower {
   private closed = new AbortController();
   private ended!: (error: unknown) => void;
   private reset!: () => void;
-  /** When each file that the copy no longer names was first seen so. */
+  /** When each file or folder that the copy no longer names was first seen so. */
   private readonly stale = new Map<string, number>();
   /** The record the folder holds. */
   applied!: Applied;
@@ -593,7 +593,7 @@ export class Follower {
         }
         for (const [path, since] of this.stale) {
           if (now - since < KEEP_MS) continue;
-          await rm(join(dir, path), { force: true });
+          await rm(join(dir, path), { recursive: true, force: true });
           this.stale.delete(path);
         }
       } catch (error) {

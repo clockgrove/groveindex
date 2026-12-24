@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -1325,9 +1325,19 @@ async function place(
     closed,
   );
   for (const [path, bytes] of manifests) {
-    await mkdir(dirname(join(dir, path)), { recursive: true });
-    await writeFile(join(dir, `${path}.part`), bytes, { flush: true });
-    await rename(join(dir, `${path}.part`), join(dir, path));
+    const versions = dirname(join(dir, path));
+    if (existsSync(versions)) {
+      await writeFile(join(dir, `${path}.part`), bytes, { flush: true });
+      await rename(join(dir, `${path}.part`), join(dir, path));
+      continue;
+    }
+    // A new table's versions appear in one step with the first of them: to a search, rows beside
+    // versions that are not there yet are a damaged table, and rows alone are no table.
+    const made = `${versions}.new`;
+    await rm(made, { recursive: true, force: true });
+    await mkdir(made, { recursive: true });
+    await writeFile(join(made, basename(path)), bytes, { flush: true });
+    await rename(made, versions);
   }
 }
 
@@ -1418,7 +1428,7 @@ async function fill(
   await rename(part, join(dir, "ledger.db"));
 }
 
-/** What `follow` answers: the record it applied, and the table files that record does not name. */
+/** What `follow` answers: the record it applied, and the table files and folders it does not name. */
 export interface Followed extends Applied {
   unnamed: string[];
   /** Whether a table was replaced by a new one of its name, or is gone: the writer's reset. */
@@ -1472,15 +1482,28 @@ export async function follow(
       // The old table's versions go at once, or LanceDB would open the newest of them.
       for (const table of dropped) {
         const folder = `${table}.lance`;
-        if (folders.includes(folder)) await rm(join(dir, folder), { recursive: true });
         for (const path of files)
           if (path.startsWith(`${folder}/_versions/`)) await rm(join(dir, path));
+      }
+      // A table that is gone loses its versions in one step: from then on a search finds no
+      // table. Its rows stay for the searches that are reading them, as unnamed files do.
+      for (const folder of from ? folders : []) {
+        const gone = join(dir, folder, "_versions.gone");
+        await rm(gone, { recursive: true, force: true });
+        await rename(join(dir, folder, "_versions"), gone).catch((error) => {
+          if (code(error) !== "ENOENT") throw error;
+        });
+        await rm(gone, { recursive: true, force: true });
       }
       if (!from) {
         for (const folder of folders) await rm(join(dir, folder), { recursive: true });
         for (const path of files) await rm(join(dir, path));
       }
-      return { ...now, unnamed: from ? files : [], reset: dropped.length > 0 };
+      return {
+        ...now,
+        unnamed: from ? [...folders, ...files] : [],
+        reset: dropped.length > 0,
+      };
     } catch (error) {
       // As in a restore: the writer published again and tidied.
       if (!(error instanceof Gone)) throw error;
