@@ -241,8 +241,6 @@ test(`a removal in a folder that fails part way leaves the write done, and goes 
   assert.equal((await index.status()).removal?.complete, false);
   assert.equal((await index.status()).documents, 30);
   failing.mock.restore();
-  // A writer whose step failed gives its lease up only by letting it run out.
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 61_000 });
   assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
   assert.deepEqual(await holding(everything, [WORD], []), []);
   assert.equal((await index.find({ words: "bridges" })).hits.length, 20);
