@@ -1157,12 +1157,6 @@ export class FolderSaves {
    */
   private leftBehind(ledger: Ledger) {
     const tree = this.collection;
-    const waits = ledger
-      .erasures<Removal>()
-      .some(
-        (r) => r.replaced && !r.rewrittenAt && r.unused && r.unusedIn?.includes(tree) !== false,
-      );
-    if (waits) return;
     const id = randomUUID();
     ledger.erasure(id, {
       id,
