@@ -101,7 +101,8 @@ it("removes the server's container and both Workers, and says what it could not"
     calls.push(args.slice(0, 3).join(" "));
     if (args[1] === "images")
       return args[2] === "list"
-        ? `[{ "name": "groveindex-bench-server-groveindexserver-server", "tags": ["wrangler-b", "wrangler-a"] }]`
+        ? `[{ "name": "groveindex-bench-server-groveindexserver-server", "tags": ["wrangler-b", "wrangler-a"] },
+            { "name": "another-groveindex-bench-server-groveindexserver-server", "tags": ["wrangler-a"] }]`
         : "";
     return args[1] === "list"
       ? `a notice\n${JSON.stringify([

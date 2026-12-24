@@ -12,13 +12,7 @@ const APP_WITH_ITS_OWN = new URL("./app-with-its-own.ts", import.meta.url).href;
 const { code, extended, fragment } = await documented();
 const apps = new Map([
   [APP, code],
-  [
-    APP_WITH_ITS_OWN,
-    `${extended}
-    import { groveIndex } from "@clockgrove/groveindex/cloudflare";
-    export { GroveIndexRouter } from "@clockgrove/groveindex/cloudflare";
-    export default { scheduled: (_, env) => groveIndex(env).scheduled() };`,
-  ],
+  [APP_WITH_ITS_OWN, extended],
 ]);
 
 registerHooks({
@@ -451,6 +445,7 @@ const appEnv = {
   GROVEINDEX_SETTINGS: (fragment.vars as { GROVEINDEX_SETTINGS: object }).GROVEINDEX_SETTINGS,
   GROVEINDEX_API_KEY: key.secret,
   AWS_SECRET_ACCESS_KEY: "aws",
+  AWS_REGION: "the app's own",
   CLOUDFLARE_API_TOKEN: "the app's own",
 };
 
@@ -463,7 +458,12 @@ test("the app of docs/deploy.md runs the server in its own Worker and updates it
   assert.equal(env.GROVEINDEX_STORE, "s3://my-index/index");
   assert.equal(env.GROVEINDEX_WANTED_REGION, "wnam");
   assert.equal(env.AWS_SECRET_ACCESS_KEY, "aws");
-  for (const own of ["GROVEINDEX_API_KEY", "GROVEINDEX_SETTINGS", "CLOUDFLARE_API_TOKEN"])
+  for (const own of [
+    "GROVEINDEX_API_KEY",
+    "GROVEINDEX_SETTINGS",
+    "AWS_REGION",
+    "CLOUDFLARE_API_TOKEN",
+  ])
     assert.equal(own in env, false, own);
   const kept = JSON.stringify([...cf.object("a").kept]);
   assert.ok(kept.includes("my-index") && !kept.includes("aws"), kept);
@@ -495,8 +495,9 @@ test("the app of docs/deploy.md runs the server in its own Worker and updates it
 test("an app gives the server values under other names than its own", async (t) => {
   const cf = await cloudflare(t, APP_WITH_ITS_OWN);
   const index = { INDEX_ACCESS_KEY_ID: "id", INDEX_SECRET_ACCESS_KEY: "index" };
-  cf.deploy({ env: { ...appEnv, ...index, VERSION: { id: "1" } } });
+  cf.deploy({ env: { ...appEnv, ...index, AWS_SESSION_TOKEN: "app", VERSION: { id: "1" } } });
   await cf.pass(3 * MINUTE);
   const [{ env }] = cf.running() as [On];
   assert.deepEqual([env.AWS_ACCESS_KEY_ID, env.AWS_SECRET_ACCESS_KEY], ["id", "index"]);
+  assert.equal("AWS_SESSION_TOKEN" in env, false);
 });

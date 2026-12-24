@@ -12,12 +12,16 @@ type Env = object;
 /** What this Worker writes itself, and the key of a caller in it. */
 const NOT_SERVERS = new Set(["GROVEINDEX_SETTINGS", "GROVEINDEX_API_KEY"]);
 
-/** The values the server gets. Other `CLOUDFLARE_*` ones, such as a token, are the Worker's own. */
+/** The names of the values that the server reads. */
+const SERVERS =
+  /^(GROVEINDEX_.+|AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN)|CLOUDFLARE_(ACCOUNT|GATEWAY)_ID)$/;
+
+/** The values the server gets. */
 export function values(env: Env): [string, string][] {
   return Object.entries(env)
     .filter(
       ([name, value]) =>
-        /^(GROVEINDEX_|AWS_|CLOUDFLARE_(ACCOUNT|GATEWAY)_ID$)/.test(name) &&
+        SERVERS.test(name) &&
         !NOT_SERVERS.has(name) &&
         ["string", "number", "boolean"].includes(typeof value) &&
         value !== "",

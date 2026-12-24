@@ -162,11 +162,16 @@ export function required(name: string): string {
   return value;
 }
 
-/** The images of a Worker in Cloudflare's registry, each with its tag, oldest first. */
+/** The images of a Worker's server in Cloudflare's registry, each with its tag, oldest first. */
 export function images(wrangler: (args: string[]) => string, worker: string): string[] {
-  const listed = wrangler(["containers", "images", "list", "--filter", worker, "--json"]);
+  const own = `${worker.toLowerCase()}-groveindexserver-`;
+  const listed = wrangler(["containers", "images", "list", "--filter", own, "--json"]);
   const all: { name: string; tags: string[] }[] = JSON.parse(listed.slice(listed.indexOf("[")));
-  return all.flatMap(({ name, tags }) => tags.map((tag) => `${name}:${tag}`)).sort();
+  // The filter is a pattern that can match in the middle of a name.
+  return all
+    .filter(({ name }) => name.startsWith(own))
+    .flatMap(({ name, tags }) => tags.map((tag) => `${name}:${tag}`))
+    .sort();
 }
 
 /**

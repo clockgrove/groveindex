@@ -34,8 +34,8 @@ export function merged(config: Json, fragment: Json): Json {
   return both;
 }
 
-/** What docs/deploy.md tells a host app to write. */
-export async function documented(): Promise<{ fragment: Json; code: string; extended: string }> {
+/** What docs/deploy.md tells a host app to write, and the same app with its own names for some values. */
+export async function documented() {
   const page = await readFile(join(root, "docs/deploy.md"), "utf8");
   const section = /^### In your own Worker$(.*?)^### /ms.exec(page)?.[1] ?? "";
   const blocks = (language: string) =>
@@ -44,7 +44,8 @@ export async function documented(): Promise<{ fragment: Json; code: string; exte
     );
   const [fragment] = blocks("jsonc");
   const [code, extended] = blocks("ts");
-  return { fragment: JSON.parse(fragment!), code: code!, extended: extended! };
+  const own = code!.replace("{ GroveIndexRouter, GroveIndexServer }", "{ GroveIndexRouter }");
+  return { fragment: JSON.parse(fragment!) as Json, code: code!, extended: `${own}\n${extended}` };
 }
 
 /** An app with a cron trigger and a Durable Object of its own, and the server in it. */
@@ -54,7 +55,8 @@ export function hostConfig(fragment: Json, settings: Json): Json {
       {
         name: SERVER,
         main: "src/host.js",
-        compatibility_date: "2026-12-01",
+        // The least that docs/deploy.md names.
+        compatibility_date: "2024-09-23",
         workers_dev: true,
         triggers: { crons: ["*/2 * * * *"] },
         durable_objects: { bindings: [{ name: "OWN", class_name: "Own" }] },
@@ -103,13 +105,9 @@ async function main() {
     writeFile(join(dir, "wrangler.jsonc"), JSON.stringify(hostConfig(fragment, settings)));
 
   if (values["dry-run"]) {
-    await configure({});
-    await writeFile(join(dir, "src/extended.ts"), extended);
     const names = "GROVEINDEX_CONFIG_JSON GROVEINDEX_API_KEY INDEX_ACCESS_KEY_ID";
     const secrets = [...names.split(" "), "INDEX_SECRET_ACCESS_KEY"].map((name) => `${name}=x\n`);
     await writeFile(join(dir, ".dev.vars"), secrets.join(""));
-    wrangler(["types"]);
-    await writeFile(join(dir, "own.d.ts"), "interface Env { VERSION: WorkerVersionMetadata }\n");
     await writeFile(
       join(dir, "tsconfig.json"),
       JSON.stringify({
@@ -123,12 +121,23 @@ async function main() {
           noEmit: true,
           skipLibCheck: true,
         },
-        include: ["src/*.ts", "own.d.ts"],
+        include: ["src/index.ts"],
       }),
     );
-    run(dir, join(root, "node_modules/.bin/tsc"), ["--project", "."]);
-    wrangler(["deploy", "--dry-run"]);
-    await say("The app of docs/deploy.md has its types, and wrangler builds it.");
+    const own = { ...fragment, version_metadata: { binding: "VERSION" } };
+    for (const [app, bound] of [
+      [code, fragment],
+      [extended, own],
+    ] as const) {
+      await writeFile(join(dir, "src/index.ts"), app);
+      await writeFile(join(dir, "wrangler.jsonc"), JSON.stringify(hostConfig(bound, {})));
+      wrangler(["types"]);
+      run(dir, join(root, "node_modules/.bin/tsc"), ["--project", "."]);
+      wrangler(["deploy", "--dry-run"]);
+    }
+    await say(
+      "The app of docs/deploy.md has its types, and wrangler builds it, also with values of its own.",
+    );
     return rm(dir, { recursive: true, force: true });
   }
 
@@ -265,7 +274,7 @@ async function main() {
     assert.deepEqual(seen.failed, []);
     assert.notEqual((await bench("state")).route!.serving, before.serving);
 
-    const pushed = images(wrangler, "groveindexserver").filter((name) => name.startsWith(SERVER));
+    const pushed = images(wrangler, SERVER);
     assert.equal(pushed.length, 2, "not one image for each of the two");
     wrangler(["containers", "images", "delete", pushed[0]!, "-y"]);
     assert.deepEqual(images(wrangler, SERVER), pushed.slice(1));

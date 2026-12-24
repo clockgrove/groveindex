@@ -17,8 +17,11 @@ export interface GroveIndexBindings {
   GROVEINDEX_CONFIG_JSON?: string;
   AWS_ACCESS_KEY_ID?: string;
   AWS_SECRET_ACCESS_KEY?: string;
+  AWS_SESSION_TOKEN?: string;
 }
 type Env = GroveIndexBindings;
+/** What a call of the server needs. A host can have its `version_metadata` under another name. */
+type Calls = Omit<Env, "GROVEINDEX_DEPLOY">;
 
 const PORT = 7700;
 /** How long a request waits for a server that is starting. */
@@ -26,13 +29,13 @@ const WAIT_MS = 30_000;
 /** Names the slot that serves, on an answer that came through the other one. */
 const SERVING = "x-groveindex-serving";
 
-const location = (env: Env) => {
+const location = (env: Calls) => {
   const { SERVER_LOCATION } = withSettings(env);
   return SERVER_LOCATION ? (String(SERVER_LOCATION) as DurableObjectLocationHint) : undefined;
 };
-const slot = (env: Env, name: Slot) =>
+const slot = (env: Calls, name: Slot) =>
   env.GROVEINDEX_SERVER.getByName(name, { locationHint: location(env) });
-const router = (env: Env) =>
+const router = (env: Calls) =>
   env.GROVEINDEX_ROUTER.getByName("router", { locationHint: location(env) });
 
 /** Decides which slot serves. Requests go to the slot itself, not through here. */
@@ -201,7 +204,7 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
 /** The slot that served when it was last asked. The other one passes a request on, and names the right one. */
 let serving: Slot = "a";
 
-async function ask(request: Request, env: Env): Promise<Response> {
+async function ask(request: Request, env: Calls): Promise<Response> {
   const answer = await slot(env, serving).fetch(request);
   const now = answer.headers.get(SERVING);
   if (!now) return answer;
@@ -212,7 +215,7 @@ async function ask(request: Request, env: Env): Promise<Response> {
 }
 
 /** Answers a request that carries a key or token of the server. */
-async function answer(request: Request, env: Env): Promise<Response> {
+async function answer(request: Request, env: Calls): Promise<Response> {
   const holder = await known(
     request.headers.get("authorization"),
     env.GROVEINDEX_CONFIG_JSON ?? "",
@@ -235,7 +238,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
 }
 
 /** The server that this Worker runs. Its two Durable Object classes are exported from the Worker's main file. */
-export function groveIndex(env: GroveIndexBindings) {
+export function groveIndex(env: Omit<GroveIndexBindings, "GROVEINDEX_DEPLOY">) {
   return {
     /** Sends the server a request, as `fetch` does. Only the path of the URL counts. */
     fetch: (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>

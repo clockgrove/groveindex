@@ -118,13 +118,13 @@ When a deploy changes the image, the size, a setting or a secret, a second serve
 
 A deploy also cuts off the requests that are under way at that moment, even one that changes nothing. The Worker sends a search or another read once more by itself. A write gets 503 `unavailable`: it may have been done, so repeat it.
 
-**An update that fails changes nothing.** When the new server is not ready within 10 minutes, it is stopped, and the old one goes on with its own image and settings, also after a restart. `status` then says when, in `server.failedUpdate`, and the Worker's log says why the new server stopped. Correct the cause and deploy again.
+**An update that fails leaves the old server as it was.** When the new server is not ready within 10 minutes, it is stopped, and the old one goes on with its own image and settings, also after a restart. `status` then says when, in `server.failedUpdate`, and the Worker's log says why the new server stopped. Correct the cause and deploy again. A gradual deployment that lasts over 10 minutes can also leave the update undone, until the next deploy.
 
 The Durable Object keeps the image, the size and the `vars` its server was started with. It does not keep secrets: a restart always uses the ones that were deployed last. So if you deploy a wrong secret and the old server crashes before you correct it, it cannot come back.
 
 **API keys** are checked twice. The Worker uses the deployed ones at once, so a key you took out stops working with the deploy. The server learns new keys when it is replaced: until the switch, a new key can get 401.
 
-**A new major version** (before 1.0, a new minor version) needs the client of the same version: the server refuses another one with `version_unsupported`. An app that takes both in one deploy, as [your own Worker](#in-your-own-worker) does, has the new client at once and the new server only when it is ready. Until then its searches fail. If that update fails, they go on failing: deploy the app's previous version. Other versions work together, so an update to them has no gap.
+**A new major version** (before 1.0, a new minor version) only works with a client of the same one: the others get `version_unsupported`. Your [own Worker](#in-your-own-worker) takes both in one deploy, so its client is the new one at once, while the old server still answers. Its searches fail until the new server takes over. If that update fails, they go on failing until you deploy the app's previous version. An update to any other version has no such gap.
 
 **To change the embedder,** change `GROVEINDEX_STORE` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index only works with the embedders it was built with: on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
 
@@ -204,7 +204,7 @@ The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedde
 
 ### In your own Worker
 
-An app that is a Worker already can run the server itself, and call it without a second Worker or a public address. The package has the template's own Durable Objects, so [Always on](#always-on) and [Updates](#updates) hold here too, with what is said there of a new major version. A deploy of your app replaces the server only when its image, size, settings or secrets changed.
+An app that is a Worker already can run the server itself, and call it without a second Worker or a public address. The package has the template's own Durable Objects, so [Always on](#always-on) and [Updates](#updates) hold here too. A deploy of your app replaces the server only when its image, size, settings or secrets changed.
 
 1. Install the package, and make a bucket in the [area](#choose-a-region) your app is used from:
 
@@ -256,7 +256,7 @@ An app that is a Worker already can run the server itself, and call it without a
    }
    ```
 
-   `SERVER_LOCATION` is the area the bucket is in. Every other [setting](#settings) that is not a secret goes beside it.
+   `SERVER_LOCATION` is the area the bucket is in. Every other [setting](#settings) that is not a secret goes beside it. Your `compatibility_date` must be 2024-09-23 or later.
 
 4. Export the two classes from your main file, look after the server each minute, and call it where you need it:
 
@@ -291,7 +291,7 @@ An app that is a Worker already can run the server itself, and call it without a
 
 `code_update_strategy` holds for all Durable Objects of a Worker. Without it, the server's go on with the old code for up to 5 minutes after a deploy, and an update begins that much later.
 
-The server gets every `GROVEINDEX_*` and `AWS_*` value of your Worker, except `GROVEINDEX_API_KEY`. If your Worker has `AWS_*` keys or a `version_metadata` binding of its own, give the server its values under the names it knows:
+The server gets the values it reads: every `GROVEINDEX_*` one of your Worker except `GROVEINDEX_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`. If your Worker has `AWS_*` keys or a `version_metadata` binding of its own, give the server its values under the names it knows:
 
 ```ts
 import { GroveIndexServer as Server } from "@clockgrove/groveindex/cloudflare";
@@ -302,6 +302,7 @@ export class GroveIndexServer extends Server {
       ...env,
       AWS_ACCESS_KEY_ID: env.INDEX_ACCESS_KEY_ID,
       AWS_SECRET_ACCESS_KEY: env.INDEX_SECRET_ACCESS_KEY,
+      AWS_SESSION_TOKEN: undefined,
       GROVEINDEX_DEPLOY: env.VERSION,
     });
   }
@@ -395,10 +396,10 @@ To go back, name the old version and digest again. If that version refuses the i
 Each deploy with a new digest puts a copy of that image in your Cloudflare account, which holds [50 GB](https://developers.cloudflare.com/containers/platform/limits/) of images. List the server's, oldest first:
 
 ```sh
-npx wrangler containers images list --filter groveindexserver | sort
+npx wrangler containers images list --filter <your Worker's name>-groveindexserver | sort
 ```
 
-Keep the last two: the one that runs, and the one before it to go back to. Delete each older one by its name and tag:
+Do this for one Worker at a time, and keep the last two of each: the one that runs, and the one before it to go back to. Delete each older one by its name and tag:
 
 ```sh
 npx wrangler containers images delete <repository>:<tag>
