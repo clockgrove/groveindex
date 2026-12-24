@@ -1906,7 +1906,7 @@ interface SurfaceOptions {
   speech?: string;
   /** The collection's speech language; detected per document when absent. */
   language?: string;
-  /** "bundled" reranks with the local model beside the local text models; "none" when absent. */
+  /** "bundled" reranks with the local model, and is refused with a server, or a hosted embedder or space; "none" when absent. */
   reranker?: "bundled" | "none";
   /** What reranks in place of the bundled model. */
   rerankWith?: Reranker;

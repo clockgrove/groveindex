@@ -60,3 +60,38 @@ it("keeps media-only and example searches out of the cross-encoder", async (t) =
   const { hits } = await index.find({ words: "flower", like: { id: "photo" } });
   assert.ok(hits.some((h) => h.id === "doc"));
 });
+
+it("reads passages only, and leaves a picture at the place the search gave it", async (t) => {
+  const dir = await tempDir("rerank-places");
+  const read: string[] = [];
+  let reranking = false;
+  const index = await LocalIndex.open({
+    dir,
+    fields: {},
+    embedder: new ScriptedEmbedder(),
+    // It turns the order it is given around.
+    reranker: async (_, texts) => {
+      if (reranking) read.push(...texts);
+      return texts.map((_, i) => (reranking ? i : -i));
+    },
+  });
+  t.after(async () => {
+    index.close();
+    await cleanup(dir);
+  });
+  await index.put([
+    { id: "photo", bytes: Buffer.from("flower").toString("base64"), mediaType: "image/png" },
+    { id: "a", markdown: "flower" },
+    { id: "b", markdown: "flower garden plant" },
+    { id: "c", markdown: "flower garden plant tree" },
+  ]);
+  const ids = async () => (await index.find({ words: "flower" })).hits.map((h) => h.id);
+  const before = await ids();
+  reranking = true;
+  const after = await ids();
+  assert.equal(after.indexOf("photo"), before.indexOf("photo"));
+  const passages = (list: string[]) => list.filter((id) => id !== "photo");
+  assert.deepEqual(passages(after), passages(before).reverse());
+  assert.equal(read.length, 3);
+  assert.ok(read.every((text) => text.startsWith("flower")));
+});

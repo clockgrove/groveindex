@@ -29,7 +29,7 @@ Leave it off when:
 - the documents or questions are not in English;
 - every search must be quick: on one processor it adds 0.4 to 1.2 seconds to a search, depending on the processor.
 
-It does not run beside a hosted space, where it does harm. With the vectors of OpenAI's `text-embedding-3-large`, on 159 questions about 35 files, it would put the right document first for 84.9%, against 91.2% without it.
+It is refused beside a hosted embedder or space, where it does harm. With the vectors of OpenAI's `text-embedding-3-large`, on 159 questions about 35 files, it would put the right document first for 84.9%, against 91.2% without it.
 
 ### Hosted rerankers
 

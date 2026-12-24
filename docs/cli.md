@@ -51,7 +51,7 @@ With the default `siglip2`, the local index uses SigLIP 2 for images and [Bekko]
 
 Use `--text-url` and `--text-model` together on a local index. They cannot be combined with `--server` or a hosted text space. Repeat the options for indexing, searching and `gidx mcp`. Rebuild with `gidx index --rebuild` when switching encoders.
 
-Adding a hosted `--space` that accepts text cuts [passages by characters](documents.md#views), for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out Bekko. Any hosted space disables reranking.
+Adding a hosted `--space` that accepts text cuts [passages by characters](documents.md#views), for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out Bekko. `--reranker bundled` is refused beside a hosted embedder or space: use `none` or a hosted reranker.
 
 Each command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
