@@ -35,16 +35,6 @@ export async function connectFolder(
   });
 }
 
-/** Connects to the LanceDB tables of a bucket, where a commit returns once the bucket has it. */
-export function connectBucket(
-  lancedb: Pick<typeof Lance, "connect">,
-  uri: string,
-  storageOptions: Record<string, string>,
-  session?: Lance.Session,
-): Promise<Lance.Connection> {
-  return lancedb.connect(uri, { storageOptions, ...(session && { session }) });
-}
-
 /**
  * Forces the names in a folder to the disk, and those in each folder above it as far as `top`, so
  * that new files and folders are found after a power cut.

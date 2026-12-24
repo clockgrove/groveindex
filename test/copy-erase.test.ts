@@ -197,6 +197,24 @@ test("a removed document is in no file of the folder, no object of the copy and 
   assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 30);
   await index.controlJob(waiting.job, "resume");
   assert.equal((await jobs.wait(waiting.job)).superseded, 1);
+
+  // A removal that takes only a waiting save away erases it too, and the indexed document stays.
+  const again = await index.submit({
+    documents: { id: "note-0", markdown: `${WORD}again`, fields: { owner: `${WORD}-again` } },
+  });
+  await index.controlJob(again.job, "pause");
+  assert.ok(await published());
+  assert.ok(holding(await objects()).length > 0);
+  const only = await index.remove({
+    filter: [{ field: "owner", op: "=", value: `${WORD}-again` }],
+  });
+  assert.deepEqual([only.removed, only.queued], [0, 1]);
+  for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes");
+  assert.deepEqual(holding(await filesOf(dir)), []);
+  assert.deepEqual(holding(await objects()), []);
+  assert.deepEqual(holding(await filesOf(await restored())), []);
+  assert.deepEqual((await index.get({ id: "note-0" }))?.fields, { owner: "ordinary" });
 });
 
 test("the copy lets go of a table that a reset dropped, and of no table that is only missing", {

@@ -1,21 +1,13 @@
 import assert from "node:assert/strict";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { readdir, readFile } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
 import { it, type TestContext } from "node:test";
-import { setTimeout as pause } from "node:timers/promises";
 import type { Queued } from "../src/contract/jobs.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
 import type { StoreSpec } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { ServerMetrics } from "../src/server-metrics.ts";
 import { startServer } from "../src/server.ts";
-import { type Failure, Operation } from "../src/telemetry.ts";
-import { LanceStore } from "../src/lance-store.ts";
+import { type Failure } from "../src/telemetry.ts";
 import { LocalIndex } from "../src/local.ts";
-import { SURFACE_FIELDS } from "../src/surface.ts";
 import { mintToken } from "../src/token.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { bearer, keys } from "./helpers/access.ts";
 
@@ -84,7 +76,6 @@ async function served(t: TestContext, store: StoreSpec) {
     metricsKeys: [metrics.entry],
     log: (line) => lines.push(line),
   });
-  // A bucket has to outlive the server, which gives back its lease.
   const close = () => (closing ??= server.close());
   let closing: Promise<void> | undefined;
   t.after(close);
@@ -203,7 +194,6 @@ it("opens /metrics to a metrics credential alone", async (t) => {
     ['groveindex_ingest_items{state="queued"}', 0],
     ["groveindex_ingest_oldest_item_age_seconds", 0],
     ["groveindex_ingest_staging_bytes", 0],
-    ["groveindex_ingest_redelivered_claims_total", 0],
     ["groveindex_ingest_backpressure_pauses_total", 0],
     ["groveindex_embed_retries_total", 0],
     ["groveindex_store_up", 1],
@@ -217,43 +207,11 @@ it("opens /metrics to a metrics credential alone", async (t) => {
     );
 });
 
-it("reports a bucket's lease and the requests a find and a job step made", async (t) => {
-  const s3 = await startConditionalS3(t);
+it("reports the memory and the caches, and the stages of a find", async (t) => {
   const dir = await tempDir("telemetry");
   t.after(() => cleanup(dir));
-  // Built on disk in a bucket's tables, as a copy of a bucket is.
-  const embedder = new ScriptedEmbedder();
-  const options = { embedders: [embedder], fields: SURFACE_FIELDS, bucketTables: true };
-  const local = await LocalIndex.open({
-    dir,
-    collection: "a",
-    embedder,
-    fields: SURFACE_FIELDS,
-    store: await LanceStore.open(dir, options),
-  });
-  await local.put({ id: "one", markdown: "a cobalt harbour" });
-  await local.close();
-  const { accessKeyId, secretAccessKey } = s3.credentials;
-  const client = new S3Client({
-    endpoint: s3.endpoint,
-    region: s3.region,
-    credentials: s3.credentials,
-    forcePathStyle: true,
-  });
-  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const file = join(entry.parentPath, entry.name);
-    const Key = `telemetry/${relative(dir, file).replaceAll(sep, "/")}`;
-    await client.send(new PutObjectCommand({ Bucket: s3.bucket, Key, Body: await readFile(file) }));
-  }
-  client.destroy();
-
-  const { close, call, logged, metrics } = await served(t, {
-    uri: `s3://${s3.bucket}/telemetry`,
-    options: { endpoint: s3.endpoint, region: s3.region },
-    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
-    env: { KEY: accessKeyId, SECRET: secretAccessKey },
-  });
+  const { close, call, logged, metrics } = await served(t, { dir });
+  await call("/v1/collections/a/put", { documents: { id: "one", markdown: "a cobalt harbour" } });
   const scrape = async () =>
     parse(await (await call("/metrics", undefined, metrics.secret)).text());
   const found = await call("/v1/collections/a/find", { words: "cobalt" });
@@ -261,14 +219,9 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   assert.match(timing, /^(\w+;dur=[\d.]+, )+total;dur=[\d.]+$/);
   assert.match(timing, /\bwords;dur=/);
   assert.equal(((await found.json()) as { hits: unknown[] }).hits.length, 1);
-  const idle = await scrape();
-  assert.ok(idle.get('groveindex_find_store_requests_sum{kind="get"}')! >= 1);
-  assert.ok(!idle.has("groveindex_lease_epoch"));
 
   await call("/v1/collections/a/put", { job: true, documents: { id: "two", markdown: "amber" } });
   const busy = await scrape();
-  assert.equal(busy.get("groveindex_lease_held"), 1);
-  assert.equal(busy.get("groveindex_lease_epoch"), 1);
   assert.ok(busy.get('groveindex_cache_limit_bytes{cache="index"}')! > 0);
   assert.ok(busy.get("groveindex_cache_bytes")! > 0);
   assert.equal(busy.get('groveindex_index_bytes{index="text"}'), 0, "not loaded before `warm`");
@@ -276,23 +229,8 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   const memory = (kind: string) => busy.get(`groveindex_memory_bytes{kind="${kind}"}`) ?? 0;
   assert.ok(memory("heap_used") > 0 && memory("heap") >= memory("heap_used"));
   if (process.platform === "linux") assert.ok(memory("native") > 0 && memory("files") > 0);
-  assert.ok([...busy.keys()].some((name) => /^groveindex_lease_holder_info\{holder="/.test(name)));
-  for (const client of ["tables", "control"])
-    assert.ok(
-      busy.get(
-        `groveindex_store_request_duration_seconds_count{operation="put",client="${client}"}`,
-      )! > 0,
-      client,
-    );
   await close();
-  const step = logged().find((line) => line.event === "step")!;
-  assert.ok(step.storeRequests.put! > 0 && step.storeRequests.get! > 0);
-
-  // A find puts nothing, which counts as zero once the process has put anything.
-  const measured = new ServerMetrics();
-  measured.request("find", Object.assign(new Operation(), { alone: true, store: { get: 2 } }));
-  const samples = JSON.stringify(measured["findRequests"].samples());
-  assert.match(samples, /"kind":"put"/);
+  assert.ok(logged().some((line) => line.event === "step"));
 });
 
 it("logs where an unexpected error was thrown, without its message", async (t) => {

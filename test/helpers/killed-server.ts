@@ -6,7 +6,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Expected, note, untilUnlocked } from "../../bench/container/expected.ts";
 import { GroveIndexClient } from "../../src/client.ts";
 import { bearer, configFile } from "./access.ts";
-import type { startConditionalS3 } from "./conditional-s3.ts";
 import { serveProcess } from "./serve.ts";
 
 const IDS = 8;
@@ -32,9 +31,8 @@ export async function killedAt(
     return { ...server, remote };
   };
   /**
-   * Kills the server when a write makes a file under `folder`. The write can be answered by then: a
-   * bucket's upkeep follows the answer, and a system can report a file late. When no file came, the
-   * next write gets its turn.
+   * Kills the server when a write makes a file under `folder`. The write can be answered by then:
+   * a system can report a file late. When no file came, the next write gets its turn.
    */
   const during = async (
     folder: string,
@@ -73,7 +71,7 @@ export async function killedAt(
   const there = Array.from({ length: before }, (_, i) => `there-${i}`);
   if (before)
     await expected.write(there, 1, () => first.remote.put(there.map((id) => note(id, 1))));
-  // A bucket's server answers before it builds.
+  // The server answers before it builds.
   await during("/_indices/", first, () => put(first.remote), undefined, 10_000);
   const second = await start();
   await during(
@@ -155,16 +153,3 @@ export async function killedAgainAndAgain(
   assert.ok(answered >= kills);
   t.diagnostic(`${kills} kills, ${answered} answered writes, ${cut} patches cut short`);
 }
-
-type S3 = Awaited<ReturnType<typeof startConditionalS3>>;
-export const bucketServer = (s3: S3): [flags: string[], env: NodeJS.ProcessEnv] => [
-  [
-    ...["--store", `s3://${s3.bucket}/index`],
-    ...["--store-endpoint", s3.endpoint, "--store-region", s3.region],
-  ],
-  {
-    AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
-    AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
-    AWS_SESSION_TOKEN: undefined,
-  },
-];

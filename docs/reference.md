@@ -123,9 +123,9 @@ interface LocalIndex extends Index {
   localPaths(ids: string[]): Promise<Record<string, string>>;
   /**
    * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
-   * a folder or a bucket has them. A claim lasts `claimMs` without being extended; 60,000 when absent.
+   * a folder has them.
    */
-  jobs(options?: { blobs?: BlobSource; claimMs?: number }): Promise<IngestJobs>;
+  jobs(options?: { blobs?: BlobSource }): Promise<IngestJobs>;
   close(): void | Promise<void>;
 }
 ```
@@ -134,7 +134,7 @@ interface LocalIndex extends Index {
 
 ```ts
 interface LocalIndexOptions {
-  /** The backend's folder. S3 stores coordinate writers in the bucket. */
+  /** The backend's folder. */
   dir: string;
   /** The collection's key, chosen by the caller; "default" when absent. */
   collection?: string;
@@ -3138,12 +3138,9 @@ interface EmbedderRecord {
 
 ```ts
 interface EraseOptions {
-  /** Asked between two tables of a bucket's pruning. When true, the rest waits for the next call. */
-  pause?: () => boolean;
   removed?: boolean;
   now?: boolean;
   built?: boolean;
-  sweep?: (cutoff: number, removedAt: number) => Promise<boolean>;
 }
 ```
 
@@ -3573,10 +3570,7 @@ type StoreSpec =
         env?: Record<string, string | undefined>;
         savedInCopy?: boolean;
       };
-    }
-  | (ObjectStoreSettings & {
-      env?: Record<string, string | undefined>;
-    });
+    };
 ```
 
 ### StoredRow
@@ -4447,9 +4441,6 @@ interface TenantOptions
     | "embedWords"
   > {
   queryCaps?: Partial<QueryCaps>;
-  /** How long a job waits for a worker that stopped answering before another takes over, in
-   * milliseconds; 60,000 when absent. */
-  jobClaimMs?: number;
   /** How long the sandbox may take to read one file or pushed document and cut it into passages, in
    * milliseconds; 600,000 when absent. */
   documentTimeoutMs?: number;

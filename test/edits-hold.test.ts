@@ -114,6 +114,16 @@ test("a removal by filter takes the indexed document at once, and the waiting sa
   // A waiting save whose document was removed never lands.
   assert.equal((await run(taken)).superseded, 1);
   assert.equal(await held("b"), undefined);
+
+  // Only the waiting save is on this shelf: it never lands, and the indexed document stays.
+  await index.put(note("c", "old", { shelf: "open" }));
+  const only = await waiting(note("c", "new", { shelf: "kept" }));
+  assert.deepEqual(
+    await index.remove({ filter: shelf("kept") }).then(({ removed, queued }) => [removed, queued]),
+    [0, 1],
+  );
+  assert.equal((await run(only)).superseded, 1);
+  assert.deepEqual(await held("c"), { text: "old", shelf: "open" });
 });
 
 test("a waiting save that fails leaves the patched document, and the last write wins field by field", async (t) => {

@@ -391,8 +391,6 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         outcome: op.outcome,
         failure: op.failure,
         usage: op.usage,
-        storeRequests: op.store,
-        ...(!op.alone && { storeRequestsShared: true }),
       });
     },
   });

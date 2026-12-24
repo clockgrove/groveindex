@@ -2,12 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
-import { pathToFileURL } from "node:url";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { build, restore } from "../bench/container/build.ts";
+import { build } from "../bench/container/build.ts";
 import { blended, collection, queries, sentences } from "../bench/container/collection.ts";
 import {
-  bucketRead,
   percentile,
   perSearch,
   redacted,
@@ -18,11 +15,6 @@ import {
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
 import { cosine } from "../src/embedder.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
-import type { LocalIndexOptions } from "../src/local.ts";
-import { openIndex } from "../src/open-index.ts";
-import { withServerHttp } from "../src/open-store.ts";
-import { SURFACE_FIELDS } from "../src/surface.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { serveEnv } from "./helpers/serve.ts";
@@ -39,7 +31,7 @@ after(() => cleanup(dir));
 it("builds a collection once, with three texts for every two images", async () => {
   const documents = await collection(100, lines).list();
   assert.equal(documents.filter((d) => d.id.startsWith("text-")).length, 60);
-  const store = { uri: pathToFileURL(join(dir, "store")).href };
+  const store = { dir: join(dir, "store") };
   const spaces = [new ScriptedEmbedder()];
   assert.equal(await build({ store, spaces, documents: 100 }), true);
   assert.equal(await build({ store, spaces, documents: 100 }), false);
@@ -145,16 +137,16 @@ it("leaves no part of the account's id in what it prints", () => {
 });
 
 it("times searches of a server through the caller's Worker", async (t) => {
-  const uri = pathToFileURL(join(dir, "served")).href;
+  const served = join(dir, "served");
   const spaces = [new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
-  await build({ store: { uri }, spaces, documents: 50 });
+  await build({ store: { dir: served }, spaces, documents: 50 });
   const api = createKey({ scope: "read", label: "" });
   const writer = createKey({ scope: "write", label: "" });
   const signing = createSigningKeyPair({ maxTokenLifetimeS: 300 });
   const metrics = createMetricsKey();
   const { url } = await serveEnv(t, {
     GROVEINDEX_EMBEDDER: "scripted",
-    GROVEINDEX_STORE: uri,
+    GROVEINDEX_STORE: served,
     GROVEINDEX_PORT: "0",
     GROVEINDEX_CONFIG_JSON: JSON.stringify({
       keys: [api.entry, writer.entry],
@@ -234,48 +226,4 @@ it("times searches of a server through the caller's Worker", async (t) => {
     ((await refused.json()) as Timings).errors[0]!,
     /^unauthorized: .* The server's clock is -?[\d.]+ s ahead\.$/,
   );
-  assert.match(await (await call("/metrics")).text(), /groveindex_find_store_requests/);
-});
-
-it("restores a collection built in a folder into a bucket, where it is searched and written", async (t) => {
-  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
-  const folder = join(dir, "restored");
-  await build({ store: { dir: folder }, spaces: [new ScriptedEmbedder()], documents: 50 });
-  const client = new S3Client({ endpoint, region, credentials, forcePathStyle: true });
-  t.after(() => client.destroy());
-  await client.send(new PutObjectCommand({ Bucket: bucket, Key: "index/stale", Body: "old" }));
-  assert.ok((await restore(folder, client, bucket, "index")) > 5);
-  const index = await openIndex({
-    backend: "local",
-    dir: join(dir, "restored-work"),
-    fields: SURFACE_FIELDS,
-    embedder: new ScriptedEmbedder(),
-    store: withServerHttp({
-      uri: `s3://${bucket}/index`,
-      options: { endpoint, region },
-      env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
-      credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
-    }) as LocalIndexOptions["store"],
-  });
-  t.after(() => index.close?.());
-  assert.equal((await index.list({ limit: 1000 })).documents.length, 50);
-  assert.ok((await index.find(queries("words", 1, lines)[0]!)).hits.length > 0);
-  await index.put({ id: "after", markdown: "a quillon ferry" });
-  const { hits } = await index.find({ words: "quillon", mode: "keyword" });
-  assert.deepEqual(
-    hits.map(({ id }) => id),
-    ["after"],
-  );
-});
-
-it("the median bucket read is taken from the server's histogram", () => {
-  const line = (client: string, le: string, n: number, operation = "get") =>
-    `groveindex_store_request_duration_seconds_bucket{operation="${operation}",client="${client}",le="${le}"} ${n}`;
-  const metrics = [
-    ...[line("tables", "0.05", 20), line("tables", "0.1", 80), line("tables", "+Inf", 80)],
-    line("control", "0.05", 900),
-    line("tables", "0.05", 900, "put"),
-  ].join("\n");
-  assert.equal(bucketRead(metrics), 67);
-  assert.equal(bucketRead(""), undefined);
 });

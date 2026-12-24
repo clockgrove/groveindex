@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { cacheUse } from "./lance-store.ts";
 import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
-import { controlRequests, type Operation, tableMetric, tableRequests } from "./telemetry.ts";
+import type { Operation } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
 
 const seconds = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
@@ -22,15 +22,12 @@ export class ServerMetrics {
   private readonly embed = new Histogram(seconds);
   private readonly retries = new Counter();
   private readonly stages = new Histogram(seconds);
-  private readonly findRequests = new Histogram([0, 1, 2, 5, 10, 20, 50, 100, 200, 500]);
   private readonly steps = new Counter();
   private readonly commitLag = new Histogram([...seconds, 300, 1800]);
-  private readonly takeovers = new Counter();
   private readonly pauses = new Counter();
 
   constructor() {
     this.retries.add({}, 0);
-    this.takeovers.add({}, 0);
     this.pauses.add({}, 0);
   }
 
@@ -45,17 +42,12 @@ export class ServerMetrics {
     this.embedded(op);
     if (operation === "find" && op.outcome === "ok")
       for (const { stage, seconds } of op.stages) this.stages.observe({ stage }, seconds);
-    if (operation !== "find" || !op.alone || op.outcome !== "ok") return;
-    // A find answered without a request of some kind counts as zero, or the average would be high.
-    for (const kind of new Set([...Object.keys(tableRequests()), ...Object.keys(op.store)]))
-      this.findRequests.observe({ kind }, op.store[kind] ?? 0);
   }
 
   step(op: Operation) {
     this.steps.add({ outcome: op.outcome });
     this.embedded(op);
     for (const lag of op.commitLag) this.commitLag.observe({}, lag);
-    this.takeovers.add({}, op.takeovers);
     this.pauses.add({}, op.pauses);
   }
 
@@ -133,18 +125,6 @@ export class ServerMetrics {
         samples: this.stages.samples(),
       },
       {
-        name: "groveindex_store_request_duration_seconds",
-        type: "histogram",
-        help: "Object-store round trip, by client and operation.",
-        samples: [...tableDurations(), ...controlRequests.samples({ client: "control" })],
-      },
-      {
-        name: "groveindex_find_store_requests",
-        type: "histogram",
-        help: "Object-store requests of a find that ran alone, by kind.",
-        samples: this.findRequests.samples(),
-      },
-      {
         name: "groveindex_write_queue_depth",
         type: "gauge",
         help: "Writes waiting for the writer.",
@@ -163,12 +143,6 @@ export class ServerMetrics {
         samples: this.commitLag.samples(),
       },
       {
-        name: "groveindex_ingest_redelivered_claims",
-        type: "counter",
-        help: "Claims taken over from a worker that stopped.",
-        samples: this.takeovers.samples(),
-      },
-      {
         name: "groveindex_ingest_backpressure_pauses",
         type: "counter",
         help: "Times a job paused because the store or an embedder could not take more work.",
@@ -177,30 +151,7 @@ export class ServerMetrics {
     ];
     let up = 1;
     try {
-      const { lease, backlog } = await tenant.state();
-      if (lease) {
-        const held = lease.expiresAt > Date.now();
-        families.push(
-          {
-            name: "groveindex_lease_epoch",
-            type: "gauge",
-            help: "Epoch of the writer lease.",
-            samples: [["", {}, lease.epoch]],
-          },
-          {
-            name: "groveindex_lease_held",
-            type: "gauge",
-            help: "Whether this server holds the writer lease.",
-            samples: [["", {}, held && lease.own ? 1 : 0]],
-          },
-          {
-            name: "groveindex_lease_holder",
-            type: "info",
-            help: "The server that holds the writer lease.",
-            samples: held ? [["_info", { holder: lease.holder }, 1]] : [],
-          },
-        );
-      }
+      const { backlog } = await tenant.state();
       if (backlog) {
         const { states, oldest, stagedBytes } = backlog;
         families.push(
@@ -249,17 +200,3 @@ async function memoryKinds(): Promise<Record<string, number>> {
   if (Number.isNaN(anonymous) || Number.isNaN(files)) return kinds;
   return { ...kinds, native: Math.max(0, anonymous - heapTotal - external), files };
 }
-
-const tableDurations = () =>
-  (["_bucket", "_count", "_sum"] as const).flatMap((suffix) =>
-    tableMetric(`lance_object_store_request_duration_seconds${suffix}`).map(
-      ({
-        value,
-        attributes: { operation = "other", le },
-      }): [string, Record<string, string>, number] => [
-        suffix,
-        { operation, client: "tables", ...(le !== undefined && { le }) },
-        value,
-      ],
-    ),
-  );
