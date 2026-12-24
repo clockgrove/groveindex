@@ -157,6 +157,65 @@ The scan group covers a single document, so its scores give limited evidence abo
 
 Another run, with the local reranker, took 9,909 ms per MB of input during sync, including conversion and indexing, and 4,628 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
+### Search defaults
+
+The defaults are `bekko-embedding-v1-a25m` for text, no reranker, and rankings [mixed by their scores](concepts.md#how-a-search-ranks), with a factor of 10 on the picture model's match odds. The table compares them with the ones before: `all-MiniLM-L6-v2`, and rankings joined by rank. Each search uses every ranking of the default setup, pictures included. The scores are mean reciprocal ranks, and in brackets the share of questions with a right document first.
+
+The questions are split in two by the document that answers them, and the photo questions by turns. The weights and limits were chosen on one half. These are from the other.
+
+| Library                        | Questions                    | Before        | Now           | Difference, 95% interval |
+| ------------------------------ | ---------------------------- | ------------- | ------------- | -----------------------: |
+| 35 files                       | 159 about a document         | 0.540 (36.5%) | 0.876 (80.5%) |            0.336 ± 0.173 |
+| 35 files                       | 75 names, ids, codes, quotes | 0.896 (82.7%) | 0.965 (94.7%) |            0.069 ± 0.061 |
+| 422 files                      | 159 about a document         | 0.476 (31.4%) | 0.716 (64.8%) |            0.240 ± 0.110 |
+| 422 files                      | 75 names, ids, codes, quotes | 0.668 (53.3%) | 0.896 (82.7%) |            0.227 ± 0.099 |
+| 35 files and 316 images        | 159 about a document         | 0.461 (26.4%) | 0.827 (74.2%) |            0.367 ± 0.127 |
+| 35 files and 316 images        | 75 names, ids, codes, quotes | 0.718 (61.3%) | 0.962 (94.7%) |            0.244 ± 0.086 |
+| 35 files and 316 images        | 30 for a picture             | 0.380 (23.3%) | 0.762 (66.7%) |            0.382 ± 0.143 |
+| 488 passages, English          | 454                          | 0.936 (90.7%) | 0.947 (92.3%) |            0.010 ± 0.016 |
+| 488 passages, Spanish          | 454                          | 0.651 (54.8%) | 0.929 (90.3%) |            0.279 ± 0.042 |
+| 488 passages, German           | 454                          | 0.718 (63.7%) | 0.927 (89.6%) |            0.209 ± 0.036 |
+| 488 passages, Japanese         | 454                          | 0.286 (18.7%) | 0.919 (88.1%) |            0.634 ± 0.042 |
+| 488 passages, Chinese          | 454                          | 0.456 (36.3%) | 0.907 (86.8%) |            0.450 ± 0.049 |
+| 488 passages, Arabic           | 454                          | 0.193 (9.0%)  | 0.862 (81.1%) |            0.669 ± 0.042 |
+| 488 passages, Hindi            | 454                          | 0.191 (10.1%) | 0.818 (75.6%) |            0.627 ± 0.042 |
+| 488 passages, English → German | 454                          | 0.482 (38.3%) | 0.883 (83.3%) |            0.400 ± 0.049 |
+
+The 35 files are the 19 above and 16 more spreadsheets. The 422 are those and 387 unrelated ones, all openly licensed. The images are those of the [labelled library](#method), without captions. The passages are those of the [language bench](#language-bench). The files beyond the 19 are not in the repository.
+
+The same rankings alone and mixed, over all the questions, with three text models. The last column is the mix less the better of vectors and keywords.
+
+| Text model, library  | Questions               | Vectors | Keywords |   Mix | Against the better |
+| -------------------- | ----------------------- | ------: | -------: | ----: | -----------------: |
+| Bekko, 35 files      | 156 that quote the text |   0.978 |    0.980 | 0.990 |      0.011 ± 0.017 |
+| Bekko, 35 files      | 159 in other words      |   0.794 |    0.403 | 0.800 |      0.006 ± 0.019 |
+| Bekko, 35 files      | 144 names, ids, codes   |   0.616 |    0.976 | 0.972 |     -0.004 ± 0.008 |
+| Bekko, 422 files     | 156 that quote the text |   0.916 |    0.953 | 0.934 |     -0.019 ± 0.038 |
+| Bekko, 422 files     | 159 in other words      |   0.585 |    0.233 | 0.560 |     -0.025 ± 0.023 |
+| Bekko, 422 files     | 144 names, ids, codes   |   0.387 |    0.898 | 0.882 |     -0.016 ± 0.020 |
+| E5 small, 422 files  | 156 that quote the text |   0.860 |    0.963 | 0.939 |     -0.023 ± 0.038 |
+| E5 small, 422 files  | 159 in other words      |   0.298 |    0.245 | 0.318 |      0.020 ± 0.031 |
+| E5 small, 422 files  | 144 names, ids, codes   |   0.240 |    0.896 | 0.878 |     -0.018 ± 0.014 |
+| MiniLM L6, 422 files | 156 that quote the text |   0.852 |    0.961 | 0.911 |     -0.051 ± 0.047 |
+| MiniLM L6, 422 files | 159 in other words      |   0.565 |    0.238 | 0.546 |     -0.019 ± 0.020 |
+| MiniLM L6, 422 files | 144 names, ids, codes   |   0.368 |    0.899 | 0.894 |     -0.005 ± 0.021 |
+
+- In the seven languages, and for English questions about German passages, the mix scores above both rankings with Bekko and with E5. MiniLM reads English only: in the other languages its mix falls far below keywords alone, Japanese to 0.218 from 0.785.
+- The loss on questions in other words, with Bekko on 422 files, comes from the pictures' share. Without the picture ranking the mix scores 0.582, 0.004 ± 0.018 below vectors.
+- The document each ranking puts first was among the first ten hits for every question here, about files and about pictures. With Bekko, keeping these places gains a right document in the first ten for 1 of 527 questions on 35 files, and beside the images for 2 of 527 about files and 6 of 60 for a picture, where it also loses 1. On 422 files it gains 2 and loses 2.
+- The [media bench](#media-bench)'s 22 clips beside the 35 files, in the default setup: over the 8 questions for a sound the mix scores 0.906, against 0.854 for the sound ranking alone, with the right moment for all 10 clips found. Its first ten hold 0.938 of the right clips, the sound ranking's all.
+- On 422 files, the local reranker puts a right document first for 74.7% of 265 questions, against 72.5% without it (9 won, 3 lost), and the right place for 67.9% against 66.0% (15 won, 10 lost).
+
+Changes that were tried, chosen on one half and measured on the other, with Bekko:
+
+| Change                                    | 422 files, 159 about a document | 30 for a picture |
+| ----------------------------------------- | ------------------------------: | ---------------: |
+| None                                      |                           0.716 |            0.762 |
+| Keyword weight times 1.3                  |                   0.014 ± 0.013 |   -0.034 ± 0.037 |
+| Keyword weight times 1.3, picture odds 13 |                  -0.003 ± 0.013 |   -0.034 ± 0.037 |
+
+Neither gains enough to pay for what the picture questions lose, so the defaults stay. Other powers of the keyword weight, and an anchor at the 25th, 50th, 200th or 400th passage instead of the 100th, did no better than the factor of 1.3 on the first half. Picture odds of 30 there took the picture questions from 0.738 to 0.774 and the questions about a document from 0.901 to 0.848.
+
 ### Rerankers
 
 ```sh
@@ -236,7 +295,7 @@ The passages are those of the [language bench](#language-bench). Bekko is the de
 | `openrouter/openai/text-embedding-3-small`, 1536 |             0.9372 |                          77.0% |                        0.8556 |                          65.5% | 58,449 | $0.0012 |
 | `openrouter/openai/text-embedding-3-large`, 3072 |             0.9548 |                          83.0% |                        0.8523 |                          67.5% | 58,449 | $0.0076 |
 
-Run at `4b5d85c` on December 23, 2026, with zero data retention. The tokens and cost cover the 19 documents and each question three times, as OpenRouter reported them. For all three encoders, a search by vectors alone (`mode: "vector"`) ranks these questions better than the default search, which combines them with full text. With the local reranker, MiniLM reaches 0.8147 and 64.0%.
+Run at `4b5d85c` on December 23, 2026, with zero data retention. The tokens and cost cover the 19 documents and each question three times, as OpenRouter reported them. For all three encoders, a search by vectors alone (`mode: "vector"`) ranked these questions better than the default search, which then joined them with full text by rank. [Search defaults](#search-defaults) has scores for the mix that replaced it. With the local reranker, MiniLM reaches 0.8147 and 64.0%.
 
 ### Compare a local text endpoint on the fixture
 
@@ -552,16 +611,16 @@ Writing only the changed column is not cheaper in general. LanceDB 0.42.1 then w
 
 - **Collection.** 100,000 documents in R2: 60,000 texts of three passages and 40,000 images, so 180,000 text and 40,000 image vectors. Each passage is six sentences of these docs. Its vector is the mean of those sentences' own embeddings with a little noise. One document of ten is about a single topic: its sentences are neighbours in the docs, so its vectors lie near others. An image's vector lies between those of two of 64 drawn pictures. The rankings mean nothing; the sizes and the work are those of a real collection. `node bench/container/build.ts` builds it once in a folder, publishes its copy to the bucket and keeps it for later runs. Each run deploys its server on a copy of that, which it removes.
 - **Spaces.** The full image loads SigLIP 2, Bekko and CLAP, and embeds the queries itself. The slim image runs as `cloudflare/baai/bge-base-en-v1.5`: Cloudflare embeds the documents, and [the image's copy of the model](hosted.md#words-embedded-on-the-server) the words of a search. The run first compares the vectors of both copies for the same texts, and stops when they differ (`node bench/container/same-model.ts`).
-- **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. The run takes one container size (`size`, `standard-2` by default) or every size, and each runs words, then one image `like`. The ceiling is a p95 of 500 ms, and the smallest size within it is the one to use.
+- **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. The run takes one container size (`size`, `standard-2` by default) or every size, and each runs words, then one image `like`. The ceiling is a p95 of 500 ms for words, and the smallest size within it is the one to use. A search with a picture is measured and has no ceiling.
 - **Finds the nearest.** Searches by vector alone, without a filter, with filters, and with a token whose own filter limits it, are compared with every vector in the published copy (`bench/container/quality.ts`). On the full image that is done for the texts in Bekko's space and for the pictures in SigLIP 2's. Each kind must find 95% of the ten nearest documents.
-- **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note.
+- **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note. The searches go on until at least 40 notes are in. The first put, which comes after a pause, is a number of its own.
 - **While fields change.** A field of 1% of the documents is changed each minute, in ten patches a minute, for ten minutes. Each patch is timed to its answer, and to the first search with a filter that finds all of it.
 
 Four more runs of the workflow check a deployed server in place of its speed, on an index of their own that they remove. `proof` and `soak_minutes` use the first image that `images` names, `awake_minutes` the full one and `host` the slim one:
 
 - **`proof`.** A document is removed, and once the server says that is complete, every object of the index's copy in the bucket is read for its text and its vectors, those that the copy's record `current` names and all others. Both must have been there before. Then searches with a filter run while documents move in and out of it. Then the container is killed in writes, in a patch, in an ingest job, in an index build and in a removal, and every write it answered must be there when it is back. Last, requests without a valid key must all get 401.
 - **`soak_minutes`.** Searches, puts, replacements and removals run together that long, with the number of documents staying the same. The run records the server's memory and what it is made of, the bucket's objects and bytes, the table versions and the times each minute, and fails if one of them keeps growing. That takes three hours to tell. `node bench/container/soak.ts` does the same against a server on this machine.
-- **`awake_minutes`.** The full image is deployed beside a bucket made for the run, and must start without a request. It then gets none for that many minutes, and its process must be the same one after it. Its process is killed, once with no request after it and three times under requests, and must come back by itself. A deploy that changes nothing must leave the process alone. Then the server is updated while it is searched and written to, and while the object that decides which server takes the requests keeps being lost: no search may fail and no save may be missing. The next update has a server that cannot start: the old one must go on, also when it is killed, and `status` must name the failure. A last deploy repairs it.
+- **`awake_minutes`.** The full image is deployed beside a bucket made for the run, and must start without a request. It then gets none for that many minutes, and its process must be the same one after it. Its process is killed, once with no request after it and five times under requests, and must come back by itself. Those five give the time to the first search, typical and worst. A deploy that changes nothing must leave the process alone. Then the server is updated while it is searched and written to, and while the object that decides which server takes the requests keeps being lost: no search may fail and no save may be missing. The next update has a server that cannot start: the old one must go on, also when it is killed, and `status` must name the failure. A last deploy repairs it.
 - **`host`.** The app of [In your own Worker](deploy.md#in-your-own-worker) is deployed as that page has it, with a cron trigger and a Durable Object of its own beside it. Its server must start without a request, and the app's own route must find a document in it. The index is backed up while the server runs, the server is killed and must come back, and an update moves it to another image and to the backup while the app searches: no search may fail. Then the older image is deleted. It takes about 20 minutes.
 
 The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, and reads three secrets: `BENCH_CLOUDFLARE_API_TOKEN` (an API token with Workers Scripts, Containers and Workers R2 Storage edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID` (the name of an AI Gateway in the account). The gateway needs credits only when `images` names the slim one. It keeps the collections in a bucket it creates, `groveindex-bench-west`, and uses the token as the bucket's S3 credentials. Each run names what it deploys `groveindex-<name>-<run id>`, and removes both Workers, the server's container and images, and an index of its own when it ends, also after a failure or a cancel. If its last step "Remove the server and its index" did not pass, run the workflow with `remove_only` and that whole name: a container left behind keeps billing.
