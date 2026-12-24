@@ -11,3 +11,14 @@ path = "test/fixtures/speech/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2025 k2-fsa sherpa-onnx project (csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8, test_wavs/0.wav)"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+[[annotations]]
+path = "src/common-words.ts"
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2026 Kirk Marple",
+  "2001 Dr Martin Porter",
+  "2004-2005 Richard Boulton",
+  "Jacques Savoy",
+]
+SPDX-License-Identifier = "MIT AND BSD-3-Clause"

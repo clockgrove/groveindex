@@ -1,4 +1,5 @@
-import { plainWords, queryText, tellingWords } from "./portable.ts";
+import { tellingWords } from "./common-words.ts";
+import { plainWords, queryText } from "./portable.ts";
 import { cachePrefix, cosine } from "./embedder.ts";
 import type {
   BuiltFrom,

@@ -72,6 +72,21 @@ for (const kind of ["a folder", "memory"] as const) {
       }
     });
 
+    it("ignores the common words of the query's own language only", async () => {
+      const { index, ids } = await open(kind);
+      try {
+        await index.put([
+          { id: "coast", markdown: "The towns de la Costa" },
+          { id: "lighthouse", markdown: "El faro" },
+          { id: "war", markdown: "A war diary" },
+        ]);
+        assert.deepEqual(await ids("¿Cuál es el faro de la isla?"), ["lighthouse"]);
+        assert.deepEqual(await ids("war machine"), ["war"]);
+      } finally {
+        index.close();
+      }
+    });
+
     it("keeps a long unspaced clause beside another word", async () => {
       const { index, ids } = await open(kind);
       try {
