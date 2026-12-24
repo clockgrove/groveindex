@@ -13,8 +13,8 @@ import { prepare, run } from "./run.ts";
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    "key-env": { type: "string" },
-    dimension: { type: "string" },
+    "embedder-key-env": { type: "string" },
+    "embedder-dimension": { type: "string" },
     "allow-retention": { type: "boolean", default: false },
     /** Send one request with two texts, and score nothing. */
     once: { type: "boolean", default: false },
@@ -22,9 +22,9 @@ const { values, positionals } = parseArgs({
 });
 const [name = ""] = positionals;
 const [route, vendor, ...model] = name.split("/");
-const keyEnv = values["key-env"];
+const { "embedder-key-env": keyEnv, "embedder-dimension": dimension } = values;
 if (name !== "local" && (!vendor || model.length === 0 || !keyEnv))
-  throw new Error("Give <route>/<vendor>/<model> and --key-env, or local.");
+  throw new Error("Give <route>/<vendor>/<model> and --embedder-key-env, or local.");
 const hosted =
   name === "local"
     ? undefined
@@ -33,7 +33,7 @@ const hosted =
         vendor: vendor as string,
         model: model.join("/"),
         key: { keyEnv: keyEnv as string },
-        ...(values.dimension !== undefined && { dimension: Number(values.dimension) }),
+        ...(dimension !== undefined && { dimension: Number(dimension) }),
         // The bench gives text, and only text is compared.
         inputs: ["text"],
         retention: values["allow-retention"] ? "provider-terms" : "zero",

@@ -177,7 +177,7 @@ test("token, signer and request filters intersect on all row routes and tokens c
   async function probes() {
     const sha256 = hidden.content.sha256;
     return Promise.all([
-      request(token, "rank", { ids: ["visible", "hidden", "draft"] }),
+      request(token, "outliers", { ids: ["visible", "hidden", "draft"] }),
       request(token, "get", { id: "hidden" }),
       request(token, "media", { sha256 }),
       ...[{ id: "hidden" }, { uri: hidden.uri }, { sha256 }].map((like) =>

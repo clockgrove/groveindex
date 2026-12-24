@@ -52,7 +52,7 @@ test("authenticated CLI and remote warm load both spaces once and public probes 
   assert.equal(load.mock.callCount(), 0);
   let output = "";
   assert.equal(
-    await main(["--server", url, "--key-env", keyVariable, "warm", "--json"], {
+    await main(["--server", url, "--server-key-env", keyVariable, "warm", "--json"], {
       stdout: (s) => {
         output += s;
       },

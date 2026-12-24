@@ -84,7 +84,7 @@ export interface SurfaceOptions {
   /** A GroveIndex server's URL; the index is local when absent. */
   server?: string;
   /** The environment variable holding the server's API key. */
-  keyEnv?: string;
+  serverKeyEnv?: string;
   models?: string;
   /** GroveIndex's state directory: the feed cache, web captures and the browser choice; see `defaultStateDir`. */
   state?: string;
@@ -221,9 +221,9 @@ export function publicSurface(
 export function serverKey(variable: string = DEFAULT_KEY_VARIABLE): string {
   const key = process.env[variable];
   if (key) return key;
-  throw new GroveIndexError("invalid_input", "No API key for the GroveIndex server.", {
+  throw new GroveIndexError("credential_missing", "No API key for the GroveIndex server.", {
     hint: `Set the environment variable ${variable} to the server's API key.`,
-    details: { keyVariable: variable },
+    details: { keyEnv: variable },
   });
 }
 
@@ -265,7 +265,7 @@ export async function openSurfaceIndex(
     return openIndex({
       backend: "server",
       url: o.server,
-      key: serverKey(o.keyEnv),
+      key: serverKey(o.serverKeyEnv),
       collection,
       ...(o.embedWords === false && { embedWords: false }),
     });

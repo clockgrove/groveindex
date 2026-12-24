@@ -153,12 +153,20 @@ interface Out {
 }
 
 const publicJson = async (folder: string, ...args: string[]): Promise<Out> => {
-  const r = await gidx(["public", ...args, "--embedder", "scripted", "--json", "--folder", folder]);
+  const r = await gidx([
+    "find-public",
+    ...args,
+    "--embedder",
+    "scripted",
+    "--json",
+    "--folder",
+    folder,
+  ]);
   assert.equal(r.code, 0, r.stderr);
   return JSON.parse(r.stdout) as Out;
 };
 
-describe("gidx public", () => {
+describe("gidx find-public", () => {
   test("ranks hits from both providers and stores nothing", async () => {
     const dir = await tempDir("public-cli");
     try {
@@ -187,7 +195,7 @@ describe("gidx public", () => {
     const dir = await tempDir("public-cli");
     try {
       const r = await gidx([
-        "public",
+        "find-public",
         "stone",
         "bridge",
         "--embedder",
@@ -204,7 +212,7 @@ describe("gidx public", () => {
       assert.ok(pdm.hits.every((h) => h.licence === "pdm"));
 
       const bad = await gidx([
-        "public",
+        "find-public",
         "x",
         "--licence",
         "nope",
@@ -215,7 +223,14 @@ describe("gidx public", () => {
       assert.equal(bad.code, 1);
       assert.match(bad.stderr, /invalid_input/);
 
-      const remote = await gidx(["--server", "http://x", "public", "x", "--embedder", "scripted"]);
+      const remote = await gidx([
+        "--server",
+        "http://x",
+        "find-public",
+        "x",
+        "--embedder",
+        "scripted",
+      ]);
       assert.equal(remote.code, 1);
       assert.match(remote.stderr, /invalid_input/);
     } finally {
@@ -230,7 +245,7 @@ describe("gidx public", () => {
     ]);
     try {
       const env = { ...childEnv, GROVEINDEX_COMMONS_URL: `${lagged.base}/w/api.php` };
-      const args = ["public", "stone", "bridge", "--embedder", "scripted", "--folder", dir];
+      const args = ["find-public", "stone", "bridge", "--embedder", "scripted", "--folder", dir];
       const r = await gidx(args, env);
       assert.equal(r.code, 0, r.stderr);
       assert.match(
@@ -263,7 +278,7 @@ describe("gidx public", () => {
   });
 });
 
-describe("gidx public --media", () => {
+describe("gidx find-public --media", () => {
   test("audio hits are ranked by their preview clip and carry duration", async () => {
     const dir = await tempDir("public-audio");
     try {
@@ -276,7 +291,7 @@ describe("gidx public --media", () => {
       assert.equal(existsSync(join(dir, ".gidx")), false);
 
       const text = await gidx([
-        "public",
+        "find-public",
         "creek",
         "--media",
         "audio",
@@ -307,7 +322,7 @@ describe("gidx public --media", () => {
 
   test("an unknown --media is invalid_input", async () => {
     const r = await gidx([
-      "public",
+      "find-public",
       "rain",
       "--media",
       "sound",
@@ -322,7 +337,7 @@ describe("gidx public --media", () => {
   test("an audio search without the audio model says to set it up", async () => {
     const dir = await tempDir("public-audio-missing");
     try {
-      const r = await gidx(["public", "rain", "--media", "audio", "--json", "--folder", dir], {
+      const r = await gidx(["find-public", "rain", "--media", "audio", "--json", "--folder", dir], {
         ...childEnv,
         GROVEINDEX_MODELS: join(ROOT, "test", "fixtures", "no-models-here"),
       });
@@ -335,12 +350,12 @@ describe("gidx public --media", () => {
 
   test("a dry run for audio reports previews and makes no request", async () => {
     const before = server.requests.length;
-    const r = await gidx(["public", "rain", "--media", "audio", "--dry-run", "--json"]);
+    const r = await gidx(["find-public", "rain", "--media", "audio", "--dry-run", "--json"]);
     assert.equal(r.code, 0, r.stderr);
     const out = JSON.parse(r.stdout) as { planned: { provider: string; previews: number }[] };
     assert.ok(out.planned.some((p) => p.provider === "openverse" && p.previews > 0));
     assert.equal(server.requests.length, before);
-    const text = await gidx(["public", "rain", "--media", "audio", "--dry-run"]);
+    const text = await gidx(["find-public", "rain", "--media", "audio", "--dry-run"]);
     assert.match(text.stdout, /up to \d+ previews/);
   });
 });
@@ -349,7 +364,7 @@ describe("keyed providers from the command line", () => {
   test("a named keyed provider without its key is credential_missing naming the variable", async () => {
     const before = server.requests.length;
     const r = await gidx([
-      "public",
+      "find-public",
       "coffee",
       "--provider",
       "unsplash",
@@ -369,7 +384,7 @@ describe("keyed providers from the command line", () => {
     const env = { ...childEnv, ...KEYS };
     const r = await gidx(
       [
-        "public",
+        "find-public",
         "coffee",
         "--provider",
         "pexels",
@@ -398,7 +413,7 @@ describe("keyed providers from the command line", () => {
     assert.equal(server.requests.length, before);
 
     // no model is loaded: the models folder is empty and the default embedder is asked for
-    const text = await gidx(["public", "coffee", "--provider", "pexels", "--dry-run"], {
+    const text = await gidx(["find-public", "coffee", "--provider", "pexels", "--dry-run"], {
       ...env,
       GROVEINDEX_MODELS: join(ROOT, "test", "fixtures", "no-models-here"),
     });
@@ -412,7 +427,7 @@ describe("keyed providers from the command line", () => {
       const env = { ...childEnv, ...KEYS };
       const before = server.requests.length;
       const r = await gidx(
-        ["public", "stone", "bridge", "--embedder", "scripted", "--json", "--folder", dir],
+        ["find-public", "stone", "bridge", "--embedder", "scripted", "--json", "--folder", dir],
         env,
       );
       assert.equal(r.code, 0, r.stderr);
@@ -430,7 +445,7 @@ describe("keyed providers from the command line", () => {
   });
 });
 
-describe("gidx save", () => {
+describe("gidx save-public", () => {
   test("copies an Openverse hit into the folder and indexes it", async () => {
     const dir = await tempDir("public-cli");
     try {
@@ -438,7 +453,7 @@ describe("gidx save", () => {
       const { url: _url, ...hit } = out.hits[0] as Hit & { url?: string };
       await writeFile(join(dir, "hit.json"), JSON.stringify(hit));
       const flags = ["--embedder", "scripted", "--folder", dir];
-      const r = await gidx(["save", join(dir, "hit.json"), "--json", ...flags]);
+      const r = await gidx(["save-public", join(dir, "hit.json"), "--json", ...flags]);
       assert.equal(r.code, 0, r.stderr);
       const saved = (JSON.parse(r.stdout) as { saved: { id: string; fields: { licence: string } } })
         .saved;
@@ -461,7 +476,7 @@ describe("gidx save", () => {
         [saved.id],
       );
 
-      const bad = await gidx(["save", join(dir, "nope.json"), "--json", ...flags]);
+      const bad = await gidx(["save-public", join(dir, "nope.json"), "--json", ...flags]);
       assert.equal(bad.code, 1);
       assert.match(bad.stderr, /invalid_input/);
     } finally {

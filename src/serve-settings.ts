@@ -4,7 +4,7 @@ import { GroveIndexError } from "./errors.ts";
 import { packageVersion } from "./version.ts";
 
 /** Flags of the command line itself, and of a client. */
-const NOT_SETTINGS = new Set(["--help", "--json", "--key-env", "--server", "--version"]);
+const NOT_SETTINGS = new Set(["--help", "--json", "--server-key-env", "--server", "--version"]);
 const REPEATABLE = new Set([
   "--allow-root",
   "--blob-credential",
