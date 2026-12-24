@@ -11,6 +11,7 @@
  */
 import { endedBy, endSignal, finishChanges, outside } from "./deadline.ts";
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -33,6 +34,7 @@ import {
 } from "./indexer.ts";
 import type { JobHost } from "./ingest-jobs.ts";
 import { resolveIngestSource } from "./ingest-source.ts";
+import { Parts, partWent, queuedDocument } from "./parts.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
@@ -49,7 +51,6 @@ import {
   sha256Hex,
   type SourceDocument,
   type UnreadDocument,
-  withoutReads,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, FieldValue, Row, SourceRow, Store } from "./store.ts";
@@ -252,9 +253,23 @@ export class FolderSaves {
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
 
+  /** The media of this collection's documents on their way in. */
+  readonly parts: Parts;
+
+  /** The most bytes one part may have. */
+  get partLimit(): number {
+    return Math.min(DOCUMENT_LIMIT, this.host.bodyLimit);
+  }
+
   constructor(host: JobHost, o: StepOptions = {}) {
     this.host = host;
     this.o = o;
+    this.parts = new Parts(
+      host.store.dir,
+      host.collection,
+      (bytes) => host.store.room(bytes),
+      async () => (await this.ledger()).home(),
+    );
   }
 
   private ledger(): Promise<Ledger> {
@@ -494,15 +509,35 @@ export class FolderSaves {
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
   async sync(request: SyncRequest): Promise<SyncResult> {
-    const result = await this.syncNow(request);
-    await this.confirmed();
-    return result;
+    for (;;) {
+      try {
+        const result = await this.syncNow(request);
+        await this.confirmed();
+        return result;
+      } catch (error) {
+        // A job that ended took a part with it: the request is looked at again, and lacks it now.
+        if (!partWent(error)) throw error;
+      }
+    }
   }
 
   private async syncNow(given: SyncRequest): Promise<SyncResult> {
     const { host } = this;
     this.admit();
-    const { request, unread } = await withoutReads(given);
+    // A document that names a part this collection does not hold is listed without its content.
+    const lacking = await this.parts.lacking(given.documents);
+    const request: SyncRequest = {
+      ...given,
+      documents: await this.parts.reading(
+        given.documents.map((doc) => {
+          if (!lacking.has(doc.id)) return doc;
+          const { content: _content, ...listed } = doc;
+          return listed;
+        }),
+      ),
+    };
+    const missing = [...new Set([...lacking.values()].flat())];
+    const unread: UnreadDocument[] = [];
     host.checkSync(request);
     const origin = host.originOf(request);
     const { changes, needed, gone } = await host.writing(async () => {
@@ -526,11 +561,16 @@ export class FolderSaves {
       documents: {},
     };
     const works: Work[] = gone.map((id) => ({ id, kind: "remove", details: { origin } }));
+    const parts: string[] = [];
     for (const doc of changes.stale) {
       const whole = sent.get(doc.id)!;
       if (whole.content === undefined) continue;
-      this.checkSize(doc.id, whole);
-      file.documents[doc.id] = whole;
+      // Its media goes to files of its own, so the queue file holds no more than its words.
+      const kept = await this.parts.keep(whole);
+      if (kept.problem) unread.push({ id: doc.id, ...kept.problem });
+      this.checkSize(doc.id, kept.doc);
+      file.documents[doc.id] = kept.doc;
+      parts.push(...kept.files);
       works.push({
         id: doc.id,
         kind: "put",
@@ -538,15 +578,22 @@ export class FolderSaves {
         details: {
           kind: "sync",
           origin,
-          version: doc.version,
+          version: kept.doc.version,
           meta: documentMeta(doc, host.fields),
         } satisfies Facts,
       });
     }
     const finish = needed.length ? undefined : { origin, head: request.head ?? "" };
     if (works.length) {
-      const job = await this.enqueue(works, file, { ...(finish && { finish }) });
-      return { job, ...(needed.length && { needed }), ...(unread.length && { unread }) };
+      const job = await this.enqueue(works, file, { ...(finish && { finish }) }, undefined, [
+        ...new Set(parts),
+      ]);
+      return {
+        job,
+        ...(needed.length && { needed }),
+        ...(missing.length && { missing }),
+        ...(unread.length && { unread }),
+      };
     }
     // Nothing is left to do, so the listing is what the collection was built from.
     if (finish)
@@ -565,6 +612,7 @@ export class FolderSaves {
       embeddedAudio: 0,
       embeddedVideo: 0,
       transcribedS: 0,
+      ...(missing.length && { missing }),
       ...(unread.length && { unread }),
     };
   }
@@ -591,6 +639,7 @@ export class FolderSaves {
     file: QueueFile,
     details: Details,
     runId?: string,
+    parts: string[] = [],
   ): Promise<string> {
     const ledger = await this.ledger();
     const { collection } = this;
@@ -616,16 +665,25 @@ export class FolderSaves {
       }
       // A save is refused before it is confirmed. A removal always goes through.
       if (named) await this.host.store.room(2 * bytes.byteLength);
+      // Where a save waits for the folder's copy, its parts are there before the job is recorded.
+      await this.host.store.copy?.ahead(this.parts.sources(parts));
       const name = named ? await this.host.store.queueFile(bytes) : undefined;
-      const queued = ledger.queue({
-        job,
-        collection,
-        documents: works,
-        ...(name && { file: name }),
-        details,
+      await this.parts.name(parts);
+      // A job that ends deletes its parts where the ledger stops naming them: so they are here.
+      const queued = ledger.write(() => {
+        this.parts.present(parts);
+        return ledger.queue({
+          job,
+          collection,
+          documents: works,
+          ...(name && { file: name, parts }),
+          details,
+        });
       });
       // Another program queued the same request in between.
       await this.drop(queued.known && name ? [name] : queued.files);
+      // The job keeps its parts now: as they arrived they are no longer needed.
+      await this.parts.recorded(parts);
       this.wake();
       return job;
     }
@@ -644,8 +702,17 @@ export class FolderSaves {
     );
   }
 
+  /**
+   * Deletes files that waiting work stopped naming. Each goes inside a transaction of the ledger
+   * and only if nothing names it there: a part may be another job's by now.
+   */
   private async drop(files: string[]) {
-    for (const name of files) await rm(join(this.host.store.dir, name), { force: true });
+    if (!files.length) return;
+    const ledger = await this.ledger();
+    for (const name of files)
+      ledger.write(() => {
+        if (!ledger.named(name)) rmSync(join(this.host.store.dir, name), { force: true });
+      });
   }
 
   /** The queue file of a waiting document. */
@@ -1253,7 +1320,7 @@ export class FolderSaves {
     }
     if ("kind" in facts && facts.kind === "sync") {
       const seed: SyncRequest = {
-        documents: [sent as SyncDocument],
+        documents: [await queuedDocument(host.store.dir, sent as SyncDocument)],
         origin: facts.origin,
         ...(file.options?.vectorsBy && { vectorsBy: file.options.vectorsBy }),
       };

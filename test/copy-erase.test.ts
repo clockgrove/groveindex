@@ -22,9 +22,14 @@ import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { FolderSaves } from "../src/step.ts";
+import { syncSource } from "../src/sync-source.ts";
+import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { startServer } from "../src/index.ts";
+import { bearer, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { picture, pictures } from "./helpers/pictures.ts";
 import { until } from "./helpers/until.ts";
 
 const WORD = "zebrafishpassphrase";
@@ -366,6 +371,68 @@ test("an erasure leaves in a waiting job's queue file only what still waits", {
   assert.deepEqual(await owner("patched"), { owner: "someone" });
   assert.deepEqual(await owner("waits"), { owner: "theirs" });
   assert.equal(await owner("removed"), undefined);
+});
+
+test("an erasure takes a removed document's media out of a waiting job, and the rest stays", {
+  timeout,
+}, async (t) => {
+  const { dir, copy, objects, restored } = await place(t);
+  const store = { dir, copy };
+  const holding = async (at = dir) =>
+    [...(await filesOf(at)), ...(await objects())]
+      .filter(({ bytes }) => bytes.includes(WORD))
+      .map(({ name }) => name);
+  // Media reaches a job in parts, over HTTP.
+  const server = await startServer({ store, embedder: "scripted", keys });
+  t.after(() => server.close());
+  const client = new GroveIndexClient({ url: server.url, key: bearer });
+  const queued = await syncSource(
+    client,
+    pictures({ removed: [picture(WORD, 3000)], waits: [picture("copper kettle", 3000)] }),
+    { wait: false },
+  );
+  assert.ok("jobs" in queued);
+  const job = queued.jobs.at(-1)!;
+  const paused = await client.controlJob(job, "pause");
+  assert.deepEqual([paused.outcome, paused.committed], ["paused", 0]);
+  // The source lists it no more.
+  const listed = await syncSource(client, pictures({ waits: [picture("copper kettle", 3000)] }), {
+    wait: false,
+  });
+  assert.ok("jobs" in listed);
+  assert.equal((await waitForJob(client, listed.jobs.at(-1)!)).outcome, "committed");
+  await server.close();
+
+  const open = async () => {
+    const index = (await openIndex({
+      backend: "local",
+      dir,
+      store,
+      embedder: new ScriptedEmbedder(),
+      fields: {},
+    })) as LocalIndex;
+    t.after(() => index.close());
+    const { store: opened } = index as unknown as { store: LanceStore };
+    return { index, published: () => opened.copy!.reach(true) };
+  };
+  const first = await open();
+  assert.ok(await first.published());
+  for (let looks = 0; !(await first.index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes while the job waits");
+  assert.ok(await first.published());
+  assert.deepEqual(await holding(), []);
+  assert.deepEqual(await holding(await restored()), []);
+  // The job goes on in a program started since, and the other document has its media.
+  first.index.close();
+  const { index } = await open();
+  await index.controlJob(job, "resume");
+  const done = await (await index.jobs()).wait(job);
+  assert.deepEqual([done.committed, done.failed], [1, 0]);
+  assert.deepEqual(
+    (await index.find({ words: "copper kettle", limit: 1 })).hits.map(({ id }) => id),
+    ["waits"],
+  );
+  assert.equal(await index.get({ id: "removed" }), null);
 });
 
 test("a server that saves in its copy has a clean folder when a removal is complete", {

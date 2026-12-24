@@ -41,4 +41,6 @@ export interface IndexDescription {
   fields: Fields;
   /** Converter ids the collection's settings name; a hosted converter runs only when named here or in the call. */
   convertWith?: string[];
+  /** From a server that takes media in parts: the most bytes one part may have. */
+  partLimit?: number;
 }

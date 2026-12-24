@@ -34,6 +34,9 @@ import { transcriberNotNamed } from "./transcriber.ts";
 /** `syncSource` with `wait: false` against an index that queues: the jobs still to finish. */
 export interface SourceSyncQueued {
   jobs: string[];
+  /** How many documents could not be sent; `errors` lists them. */
+  failed?: number;
+  errors?: SyncWritten["errors"];
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   unread?: UnreadDocument[];
@@ -192,6 +195,10 @@ export async function syncSource(
     transcribedS: 0,
   };
   const jobs: string[] = [];
+  const refused = new Set<string>();
+  /** How often in a row the index lacked media it had been sent, by document. */
+  const lacked = new Map<string, number>();
+  const wanted = () => (result.needed ?? []).filter((id) => !refused.has(id));
   /** Lists a document as the index keeps it: with what it held before, if it held any. */
   const keep = (id: string, problem?: UnreadDocument) => {
     if (problem?.again)
@@ -199,17 +206,23 @@ export async function syncSource(
         d.id === id ? { ...d, version: keptVersion(d.version, problem), keep: true } : d,
       );
   };
+  const refuse = (item: NonNullable<SyncResult["errors"]>[number]) => {
+    if (refused.has(item.id)) return;
+    refused.add(item.id);
+    total.failed = (total.failed ?? 0) + 1;
+    total.errors = [...(total.errors ?? []), item];
+  };
   const add = (r: SyncResult) => {
     for (const item of r.unread ?? []) {
       unread.set(item.id, item);
       keep(item.id, item);
     }
+    // A document the index refused stays as the index has it, and is not sent again in this run.
+    for (const item of r.errors ?? []) refuse(item);
     if ("job" in r) {
       jobs.push(r.job);
       return;
     }
-    if (r.failed) total.failed = (total.failed ?? 0) + r.failed;
-    if (r.errors) total.errors = [...(total.errors ?? []), ...r.errors];
     total.written += r.written;
     total.removed += r.removed;
     total.embeddedImages += r.embeddedImages;
@@ -220,12 +233,14 @@ export async function syncSource(
   };
   add(result);
 
-  while ((result.needed ?? []).length > 0) {
-    const needed = result.needed ?? [];
+  while (wanted().length > 0) {
+    const needed = wanted();
     const ids: string[] = [];
     const content = new Map<string, SyncContent>();
     let size = 0;
-    for (const id of needed.slice(0, batch)) {
+    // A document whose media the index lacked goes alone: nothing else's media is beside it then.
+    const alone = needed.find((id) => lacked.has(id));
+    for (const id of alone === undefined ? needed.slice(0, batch) : [alone]) {
       if (size >= BATCH_BYTES) break;
       ids.push(id);
       const doc = byId.get(id);
@@ -265,7 +280,25 @@ export async function syncSource(
     if (o.transcriber !== undefined) request.transcriber = o.transcriber;
     result = await index.sync(request);
     add(result);
-    if (ids.every((id) => (result.needed ?? []).includes(id))) {
+    const again = ids.filter((id) => wanted().includes(id));
+    // Media that was sent and then gone from the index is sent again, a few times. A document the
+    // index still lacks then has more media than the index has room to hold while it is sent.
+    if (result.missing?.length && again.length) {
+      for (const id of again) {
+        const times = (lacked.get(id) ?? 0) + 1;
+        lacked.set(id, times);
+        if (times > 3)
+          refuse({
+            id,
+            error: {
+              code: "disk_full",
+              message: "The index has no room to hold the document's media while it is sent.",
+            },
+          });
+      }
+      continue;
+    }
+    if (again.length === ids.length) {
       throw new GroveIndexError(
         "invalid_input",
         "The index asked again for content it was just given.",
@@ -280,6 +313,7 @@ export async function syncSource(
   if (o.wait === false && jobs.length) {
     return {
       jobs,
+      ...(total.errors && { failed: total.failed, errors: total.errors }),
       ...(leftOut.length && { leftOut }),
       ...(unreadList && { unread: unreadList }),
     };

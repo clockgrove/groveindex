@@ -142,6 +142,10 @@ jobs:
         if: ${{ !cancelled() && env.GROVEINDEX_TEST_BUCKET != '' }}
         run: node bench/container/bucket-copy.ts run
 
+      - name: Send a recording of 30 minutes over HTTP, with its parts in the bucket
+        if: ${{ !cancelled() && env.GROVEINDEX_TEST_BUCKET != '' }}
+        run: node bench/container/bucket-copy.ts recording
+
       - name: Abort unfinished uploads, delete every object and the bucket
         if: ${{ always() && env.GROVEINDEX_TEST_BUCKET != '' }}
         run: node bench/container/bucket-copy.ts remove
