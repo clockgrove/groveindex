@@ -333,6 +333,15 @@
     "source": "https://openrouter.ai/api/v1/embeddings/models"
   },
   {
+    "route": "openrouter",
+    "vendor": "openai",
+    "model": "text-embedding-3-small",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.02,
+    "source": "https://openrouter.ai/api/v1/embeddings/models"
+  },
+  {
     "route": "cloudflare",
     "vendor": "baai",
     "model": "bge-small-en-v1.5",

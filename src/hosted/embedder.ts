@@ -14,6 +14,7 @@ import {
   defaultBaseURL,
   maxInputsFor,
   openrouterProvider,
+  REQUEST_TOKENS,
   ROUTES,
 } from "./catalog.ts";
 import { pricesFor } from "./prices.ts";
@@ -494,8 +495,17 @@ class Hosted implements HostedEmbedder {
 
   async #embed(kind: HostedInput, items: (string | Uint8Array)[]): Promise<Float32Array[]> {
     const batches: (string | Uint8Array)[][] = [];
-    for (let i = 0; i < items.length; i += this.#limit)
-      batches.push(items.slice(i, i + this.#limit));
+    const most = REQUEST_TOKENS[this.hosted.vendor] ?? Infinity;
+    let bytes = 0;
+    for (const item of items) {
+      const size = Buffer.byteLength(item);
+      const batch = batches.at(-1);
+      if (batch === undefined || batch.length === this.#limit || bytes + size > most) {
+        batches.push([item]);
+        bytes = 0;
+      } else batch.push(item);
+      bytes += size;
+    }
     const results: Float32Array[][] = new Array(batches.length);
     let next = 0;
     let failed = false;
