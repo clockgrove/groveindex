@@ -288,5 +288,5 @@ export function hostedReranker(
         texts.map((text) => text || " "),
       ),
     );
-  return Object.assign(score, { documents: 20, passages: 4, hosted: { id } });
+  return Object.assign(score, { documents: 20, passages: 4, headings: true, hosted: { id } });
 }

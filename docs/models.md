@@ -62,10 +62,11 @@ On the 200 questions of the [document bench](bench.md#document-bars), a library 
 | `openrouter/cohere/rerank-5-fast`  | 0.9477 | 85.0%                          | 74.0%                       | 89.5%                                        | $0.20                  |
 
 - These scores were all taken with the text index as it was before it learned to divide [Chinese, Japanese and Thai](concepts.md) into words. With the index as it is now, the local reranker's MRR is 0.7967 and its right document and place first 63.0%; the hosted ones have not been scored on it.
-- Hosted rerankers read up to four passages of each of the first 20 documents, the local one a single passage of each of the first ten.
+- The hosted ones were scored on each passage alone. They now read it as plain text after its title and headings. That took `openrouter/mongodb/rerank-3-lite` from an MRR of 0.9457 to 0.9626 and from 86.5% to 88.0% right document and place first, for no more tokens; three questions of 200 are too few to prove the gain.
+- Hosted rerankers read up to four passages of each of the first 20 documents. The local score is for a single passage of each of the first ten.
 - Cloudflare's `@cf/baai/bge-reranker-base` was scored and is not offered: with an MRR of 0.8155 and the right document and place first for 64.5%, it is too close to the local reranker to be worth a call over the network.
 
-Each words search sends the query and up to 80 passages to the route and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`.
+Each words search sends the query and up to 80 passages, with their titles and headings, to the route and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`.
 
 A result names the service in `reranked.by`. When it fails or takes more than five seconds, `reranked.error` says so and the hits keep the order they had without it.
 

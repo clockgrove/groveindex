@@ -272,19 +272,25 @@ it("refuses an unknown name, a missing key, and a model without zero retention",
 });
 
 it("makes a document's best passage the hit", async (t) => {
+  const read: string[] = [];
   const reranker: Reranker = Object.assign(
-    async (_: string, texts: string[]) => texts.map((text) => Number(text.includes("needle"))),
-    { passages: 4, hosted: { id: "scripted" } },
+    async (_: string, texts: string[]) => {
+      read.push(...texts);
+      return texts.map((text) => Number(text.includes("needle")));
+    },
+    { passages: 4, headings: true, hosted: { id: "scripted" } },
   );
   const index = await openWith(t, reranker);
   const filler = "garden ".repeat(200);
   await index.put([
     { id: "a", markdown: `# One\n\n${filler}` },
-    { id: "b", markdown: `# One\n\n${filler}\n\n# Two\n\ngarden needle` },
+    { id: "b", markdown: `# One\n\n${filler}\n\n# Two\n\ngarden **needle**` },
   ]);
   const { hits, reranked } = await index.find({ words: "garden" });
   assert.equal(hits[0]?.id, "b");
   assert.match(hits[0]?.text ?? "", /needle/);
+  // It reads the title and headings, without the Markdown.
+  assert.match(read.find((text) => text.includes("needle")) ?? "", /Two\s[^*]*needle$/);
   assert.deepEqual(hits[0]?.anchor, { section: ["Two"] });
   assert.deepEqual(reranked, { by: "scripted" });
   assert.deepEqual(
