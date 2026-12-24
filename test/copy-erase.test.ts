@@ -5,12 +5,14 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   CreateMultipartUploadCommand,
   GetObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
+import { connect } from "@lancedb/lancedb";
 import { adopt, type Current, follow, restore } from "../src/bucket-copy.ts";
 import { normalize } from "../src/embedder.ts";
 import { adoptCopy, copyBucket, Follower } from "../src/folder-copy.ts";
@@ -71,7 +73,7 @@ async function place(t: TestContext) {
   t.after(() => bucket.close());
   const dir = await tempDir("copy-erase");
   t.after(() => cleanup(dir));
-  const open = async (at = dir, to = copy) => {
+  const open = async (at = dir, to: typeof copy & { savedInCopy?: true } = copy) => {
     const index = (await openIndex({
       backend: "local",
       dir: at,
@@ -364,6 +366,67 @@ test("an erasure leaves in a waiting job's queue file only what still waits", {
   assert.deepEqual(await owner("patched"), { owner: "someone" });
   assert.deepEqual(await owner("waits"), { owner: "theirs" });
   assert.equal(await owner("removed"), undefined);
+});
+
+test("a server that saves in its copy has a clean folder when a removal is complete", {
+  timeout,
+}, async (t) => {
+  const { dir, copy, open } = await place(t);
+  const { index, store } = await open(dir, { ...copy, savedInCopy: true });
+  t.after(() => index.close());
+  const holding = async () =>
+    (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
+  await index.put([
+    ...ordinary,
+    { id: "removed", markdown: WORD },
+    { id: "patched", markdown: "about bridges", fields: { owner: WORD } },
+  ]);
+  await index.remove("removed");
+  await index.patch("patched", { owner: "someone" });
+  const { pins, layout } = store as unknown as {
+    pins: Map<string, number>;
+    layout: { rowsName: string };
+  };
+  const shown = () => (store as unknown as { pins: typeof pins }).pins.get(layout.rowsName)!;
+  /** A search that goes on until it is let go, and then reads the version it began with. */
+  const search = () => {
+    const held = Promise.withResolvers<void>();
+    const began = Promise.withResolvers<void>();
+    const found = store.published(async () => {
+      const table = await (await connect(dir)).openTable(layout.rowsName);
+      await table.checkout(shown());
+      began.resolve();
+      await held.promise;
+      return (await table.query().where("_row = 'part'").toArray()).length;
+    });
+    found.catch(() => {});
+    return { began: began.promise, found, letGo: held.resolve };
+  };
+  const first = search();
+  await first.began;
+  const before = shown();
+  let over = false;
+  const erasing = index.finishRemoval({ now: true }).finally(() => {
+    over = true;
+  });
+  await until(async () => (await store.removals()).every((r) => r.rewrittenAt > 0));
+  await until(async () => shown() > before);
+  // Searches have moved on. Another one begins, on a version whose file of deleted rows the next
+  // save replaces.
+  await index.put({ ...ordinary[0]!, markdown: "about other bridges" });
+  const second = search();
+  await second.began;
+  await index.put({ ...ordinary[1]!, markdown: "about more bridges" });
+  assert.equal(over, false);
+  first.letGo();
+  // Two parts for each document.
+  assert.equal(await first.found, 62);
+  await Promise.race([erasing, sleep(1500)]);
+  second.letGo();
+  assert.equal(await second.found, 62);
+  assert.deepEqual(await erasing, { complete: true });
+  assert.deepEqual(await holding(), []);
+  assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 31);
 });
 
 test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {

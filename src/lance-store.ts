@@ -393,6 +393,8 @@ const present = (v: unknown) => v !== null && v !== undefined;
 const UNINDEXED_ROWS = 10_000;
 /** What SQLite's file beside the ledger grows to before it is folded in: 1,000 pages of 4 KiB. */
 const LEDGER_ROOM = 4 * 1024 * 1024;
+/** How often the deletion of replaced files is tried again when a save comes between. */
+const PRUNE_ROUNDS = 20;
 /** How often a save that lost a commit to the upkeep is committed again. LanceDB lets the save win. */
 const CONFLICT_TRIES = 5;
 
@@ -475,8 +477,19 @@ export class LanceStore implements Store {
 
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
-    return this.pins ? this.showing.run(true, work) : work();
+    if (!this.pins) return work();
+    const read = this.showing.run(true, work);
+    const over = read.then(
+      () => {},
+      () => {},
+    );
+    this.reads.add(over);
+    void over.then(() => this.reads.delete(over));
+    return read;
   }
+
+  /** The reads of callers that are running, where they see what the folder's copy holds. */
+  private readonly reads = new Set<Promise<void>>();
 
   /** The table at the version the copy holds, or nothing when the copy does not hold it. */
   private async shownTable(name: string): Promise<Lance.Table | undefined> {
@@ -2293,7 +2306,11 @@ export class LanceStore implements Store {
     const cutoff = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
     if (done.length === 0 && !o.now) return removalStatus(held);
-    if (!(await this.prune(cutoff))) return removalStatus(held);
+    const rewritten = Math.max(0, ...done.map((r) => r.rewrittenAt));
+    if (!(await this.prune(cutoff, rewritten))) {
+      this.tendLater();
+      return removalStatus(held);
+    }
     const strays = await this.sweepQueue(cutoff);
     // A copy in a bucket lets go of the files first: the record stays until it has.
     const swept = done.length === 0 || !this.copy || (await this.copy.reach(true));
@@ -2515,21 +2532,42 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Deletes every table version replaced before `cutoff`, and the files only they used. Answers
-   * whether it is through.
+   * Deletes every table version replaced before `cutoff`, and the files only they used: at least
+   * those from before `rewritten`, or none. Answers whether it is through. Where searches read what
+   * the copy holds, they move to a version from after `rewritten` first.
    */
-  private async prune(cutoff: number): Promise<boolean> {
-    // Files no version names are deleted here, so no write may be in flight.
-    const alone = await this.alone();
-    if (alone === false) return false;
-    try {
-      const kept = await this.keptFrom(cutoff);
-      for (const name of await this.tablesHeld())
-        await pruneTable((await this.table(name, "read"))!, kept);
-    } finally {
-      await alone?.release();
+  private async prune(cutoff: number, rewritten: number): Promise<boolean> {
+    for (let round = 0; round < PRUNE_ROUNDS; round++) {
+      if (this.pins && !(await this.copy?.reach())) return false;
+      const shown = new Map(this.pins);
+      // Every later search reads these versions or newer ones. This waits without the step lock,
+      // which a search by example can need.
+      await Promise.all(this.reads);
+      // Files no version names are deleted here, so no write may be in flight.
+      const alone = await this.alone();
+      if (alone === false) return false;
+      try {
+        const cutoffs = new Map<string, number>();
+        for (const name of await this.tablesHeld())
+          cutoffs.set(name, await this.cutoffOf(name, shown.get(name), cutoff));
+        if ([...cutoffs.values()].some((at) => at < Math.min(cutoff, rewritten))) continue;
+        for (const [name, at] of cutoffs) await pruneTable((await this.table(name, "read"))!, at);
+        return true;
+      } finally {
+        await alone?.release();
+      }
     }
-    return true;
+    return false;
+  }
+
+  /** `cutoff`, or an earlier time that keeps the version of this table that searches read. */
+  private async cutoffOf(name: string, shown: number | undefined, cutoff: number): Promise<number> {
+    const t = (await this.table(name, "read"))!;
+    // LanceDB always keeps the newest version.
+    if (shown === undefined || (await t.version()) === shown) return cutoff;
+    const at = (await t.listVersions()).find(({ version }) => version === shown)?.timestamp;
+    // A second less: the time that LanceDB compares with is taken a little later.
+    return Math.min(cutoff, (at?.getTime() ?? 0) - 1000);
   }
 
   async reset(o: { keepVectors: boolean; tree?: string }): Promise<void> {
