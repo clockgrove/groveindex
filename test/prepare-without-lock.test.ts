@@ -16,10 +16,14 @@ const note = (id: string, markdown: string, values: Record<string, FieldValue> =
 });
 
 /** An embedder that holds the text with `word` in it until it is let go: a document being prepared. */
-function gated() {
+function gated(t: TestContext) {
   const embedder = new CountingEmbedder();
   const gates = new Map<string, { began: PromiseWithResolvers<void>; go: () => void }>();
   const embedTexts = embedder.embedTexts.bind(embedder);
+  // A test that failed leaves nothing held: its folder closes.
+  t.after(() => {
+    for (const { go } of gates.values()) go();
+  });
   embedder.embedTexts = async (texts) => {
     for (const [word, { began, go }] of gates)
       if (texts.some((text) => text.includes(word))) {
@@ -66,8 +70,8 @@ async function setup(t: TestContext) {
 it("answers saves, patches and removals while a job's document is prepared, also of that job's documents and from a second program", {
   timeout,
 }, async (t) => {
+  const { embedder, hold } = gated(t);
   const { open } = await setup(t);
-  const { embedder, hold } = gated();
   const { index, jobs, held } = await open(embedder);
   const second = await open();
   await index.put([note("kept", "kept words", { shelf: "k" }), note("old", "old words")]);
@@ -112,8 +116,8 @@ it("answers saves, patches and removals while a job's document is prepared, also
 it("a document prepared across a pause, a cancel or a reset is not written before its time, and not embedded twice", {
   timeout,
 }, async (t) => {
+  const { embedder, hold } = gated(t);
   const { open } = await setup(t);
-  const { embedder, hold } = gated();
   const { index, jobs, held, store } = await open(embedder);
 
   // Paused while it is prepared: nothing is written, and after the resume it is not made again.

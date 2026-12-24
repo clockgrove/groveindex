@@ -733,6 +733,21 @@ export class FolderSaves {
   }
 
   /**
+   * A read of the index that a save, a patch or a removal makes before it is queued, without the
+   * step lock. A reset or a rebuild drops tables under that lock, and a read can fail on them: it
+   * is made once more when the lock is free.
+   */
+  async steady<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (error) {
+      if (error instanceof GroveIndexError) throw error;
+      await (await this.host.store.hold()).release();
+      return read();
+    }
+  }
+
+  /**
    * The waiting writes of this collection, by document: the fields it will hold once they are
    * committed, or that it will be gone. `at` is the ledger's last number then.
    */
