@@ -37,6 +37,7 @@ import {
   nodeRuntime,
   OpenSandbox,
   runSandbox,
+  turn,
 } from "./sandbox.ts";
 
 const ext = extname(import.meta.filename);
@@ -462,7 +463,8 @@ export async function readDocument(
       };
     return convertFile(body.bytes, { hints: body.hints });
   };
-  if (!inServer() || (model && !model.measure)) return inProcess();
+  // Each one read in this process has a worker thread of its own: they take turns as the files do.
+  if (!inServer() || (model && !model.measure)) return turn(inProcess);
   let spec: ModelSpec | undefined;
   let tokenizer: string | undefined;
   if (model?.measure) {
