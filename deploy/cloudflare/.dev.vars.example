@@ -10,5 +10,5 @@ AWS_SECRET_ACCESS_KEY=
 # The keys of the hosted embedders named by GROVEINDEX_EMBEDDER and GROVEINDEX_SPACE.
 # GROVEINDEX_EMBEDDER_KEY=
 # GROVEINDEX_SPACE_KEY=
-# The Vercel AI Gateway key of a hosted GROVEINDEX_RERANKER.
+# The key of a hosted GROVEINDEX_RERANKER's route.
 # GROVEINDEX_RERANKER_KEY=

@@ -122,7 +122,7 @@ describe("hosted embedders through the OpenRouter route", () => {
     const rec = fromFixture(fixture("text-batch"));
     await make(rec.fn).embedTexts(["alpha", "beta", "gamma"]);
     const provider = (rec.seen[0] as Seen).body.provider;
-    assert.deepEqual(provider, { only: ["openai"], allow_fallbacks: false, zdr: true });
+    assert.deepEqual(provider, { only: ["azure"], allow_fallbacks: false, zdr: true });
   });
 
   it("embeds images as image_url parts on a multimodal catalog model", async () => {
@@ -358,9 +358,35 @@ describe("hosted embedders through the OpenRouter route", () => {
 
   it('with retention "provider-terms" keeps the listed pin for a model with no retaining host and omits zdr', async () => {
     const rec = fromFixture(fixture("text-batch"));
-    await make(rec.fn, { retention: "provider-terms" })
+    await make(rec.fn, { vendor: "cohere", model: "embed-5-pro", retention: "provider-terms" })
       .embedTexts(["a"])
       .catch(() => undefined);
+    assert.deepEqual(rec.seen[0]?.body.provider, { only: ["cohere"], allow_fallbacks: false });
+  });
+
+  it("asks OpenAI itself for its models only under provider terms, within its tokens per request", async () => {
+    const rec = replay((s) =>
+      Response.json({
+        id: "gen-emb-o",
+        object: "list",
+        model: "openai/text-embedding-3-small",
+        data: (s.body.input as string[]).map((_, index) => ({
+          object: "embedding",
+          index,
+          embedding: [1, ...new Array(511).fill(0)],
+        })),
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      }),
+    );
+    const small = { model: "text-embedding-3-small", dimension: 512 };
+    // 700 passages of 1000 bytes: more than 300,000 tokens is refused, and a token is at least a byte.
+    const texts = new Array(700).fill("x".repeat(1000));
+    const e = make(rec.fn, { ...small, retention: "provider-terms" });
+    assert.equal((await e.embedTexts(texts)).length, 700);
+    assert.deepEqual(
+      rec.seen.map((s) => (s.body.input as string[]).length),
+      [300, 300, 100],
+    );
     assert.deepEqual(rec.seen[0]?.body.provider, { only: ["openai"], allow_fallbacks: false });
   });
 

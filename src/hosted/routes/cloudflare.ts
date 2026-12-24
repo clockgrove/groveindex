@@ -8,7 +8,8 @@ import {
   RejectedKeyError,
   type RouteFactory,
 } from "../route.ts";
-import { isBge } from "../catalog.ts";
+import { catalogModel, isBge } from "../catalog.ts";
+import { cloudflareVendor } from "./cloudflare-vendor.ts";
 import { MAX_RETRIES, realSleep, waitMs } from "./retry.ts";
 
 /** A failure of the service is mostly over at once, and a search waits for it. */
@@ -33,6 +34,8 @@ function mediaPart(kind: HostedInput, bytes: Uint8Array) {
 
 export const cloudflare: RouteFactory = (ctx) => {
   if (!ctx.cloudflare) throw new GroveIndexError("invalid_input", "missing Cloudflare gateway");
+  const vendorPath = catalogModel("cloudflare", ctx.vendor, ctx.model)?.vendorPath;
+  if (vendorPath !== undefined) return cloudflareVendor(ctx, vendorPath);
   const { accountId, gatewayId } = ctx.cloudflare;
   const url = `${ctx.baseUrl}/accounts/${accountId}/ai/run/@cf/${ctx.vendor}/${ctx.model}`;
   const headers = new Headers({
