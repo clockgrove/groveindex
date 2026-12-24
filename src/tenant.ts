@@ -26,6 +26,7 @@ import {
 } from "./contract.ts";
 import type { IngestJobs } from "./ingest-jobs.ts";
 import type { FolderSaves } from "./step.ts";
+import type { Follower } from "./folder-copy.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
@@ -106,6 +107,13 @@ export interface TenantOptions
   mcp?: Mcp;
   /** Build an MCP handler over the server's collection, sharing its write queue. */
   mcpForIndex?: (index: Index, state: string) => Mcp;
+  /**
+   * Follows the copy that the store's `copy` names, in the store's folder, and only reads: the
+   * server downloads the copy, answers searches from it and keeps up with its writer.
+   */
+  follow?: boolean;
+  /** Told when the copy can no longer be followed, as after a reset. A new start restores it. */
+  onFollowEnd?: (error: unknown) => void;
 }
 
 /** This many documents in one put make a job. */
@@ -121,7 +129,7 @@ function known(status: IngestJobStatus | undefined): IngestJobStatus {
 }
 
 /** An `s3://` place without credentials of its own takes the standard AWS variables. */
-function serverStore<T extends StoreSpec | BlobSourceSettings>(store: T): T {
+export function serverStore<T extends StoreSpec | BlobSourceSettings>(store: T): T {
   if (!("uri" in store) || !store.uri.startsWith("s3://") || store.credentialsEnv !== undefined)
     return store;
   return {
@@ -150,6 +158,12 @@ export class Tenant {
   private readonly working = new Map<Index, IngestJobs | FolderSaves>();
   private owned?: Index;
   private scratch?: string;
+  private follower?: Follower;
+
+  /** Whether the server follows a copy, and so takes no writes. */
+  get follows(): boolean {
+    return this.follower !== undefined;
+  }
 
   private reads = 0;
   private readonly caps: QueryCaps;
@@ -172,11 +186,21 @@ export class Tenant {
     );
     try {
       if (o.store !== undefined) {
-        const store = withServerHttp(serverStore(o.store));
+        const given = withServerHttp(serverStore(o.store));
+        const store =
+          "dir" in given && given.copy ? { ...given, copy: serverStore(given.copy) } : given;
         const place = "memory" in store ? undefined : storeLocation(store);
         // Keep conversion state out of the bucket and separate across tenants.
         if (!place || place.remote) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
         const dir = tenant.scratch ?? place!.dir;
+        if (o.follow) {
+          if (!("dir" in store) || !store.copy)
+            throw new GroveIndexError("invalid_input", "A follower needs a folder and a copy.", {
+              hint: "Give --index and --copy.",
+            });
+          const { Follower } = await import("./folder-copy.ts");
+          tenant.follower = await Follower.start(dir, store.copy, o.onFollowEnd ?? (() => {}));
+        }
         tenant.owned = await openSurfaceIndex(
           {
             folder: dir,
@@ -192,7 +216,12 @@ export class Tenant {
             rerankWith: o.rerankWith,
             embedWords: o.embedWords,
           },
-          { store, fields: o.fields, bodyLimit: defaultDocumentLimit() },
+          {
+            store: o.follow ? { dir } : store,
+            fields: o.fields,
+            bodyLimit: defaultDocumentLimit(),
+            ...(o.follow && { readOnly: true }),
+          },
         );
       }
       for (const index of tenant.owned ? [tenant.owned] : o.indexes!) {
@@ -528,6 +557,7 @@ export class Tenant {
       try {
         for (const store of this.stores) await store.releaseLease();
       } finally {
+        this.follower?.close();
         if (this.owned) await closeIndex(this.owned);
       }
     } finally {

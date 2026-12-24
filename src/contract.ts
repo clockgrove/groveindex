@@ -471,6 +471,12 @@ export interface RemoveResult {
   queued: number;
   /** When they were removed. Every copy is gone once `status().removal` is complete, or names a later time. */
   at: string;
+  /**
+   * Set when the index keeps a copy in a bucket that does not have the removal yet: searches no
+   * longer find the documents, and a restore of the copy still would. The job with this id is done
+   * once the copy has the removal.
+   */
+  job?: string;
 }
 
 /** One place in a document that matched. */
@@ -665,6 +671,13 @@ export interface IndexStatus {
    * still fewer, saves fail with `disk_full`.
    */
   disk?: { freeBytes: number; low: boolean };
+  /**
+   * The index's copy in a bucket, on the server that publishes it. `writer` is false once another
+   * server has taken the copy over: this one then takes no saves. `lacking` counts the saves,
+   * patches and removals made here that the copy does not hold yet, and `error` says why the last
+   * publish failed, while it is tried again.
+   */
+  copy?: { writer: boolean; lacking: number; error?: { code: string; message: string } };
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**

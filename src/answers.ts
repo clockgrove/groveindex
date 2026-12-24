@@ -235,6 +235,14 @@ export const ANSWERS = {
     recordedEmbedder: revision.extend({ dimension: count }).nullable(),
     documents: count,
     removal: z.object({ complete: z.boolean(), since: z.string().optional() }).optional(),
+    copy: z
+      .object({
+        writer: z.boolean().describe("Whether this server writes the copy."),
+        lacking: count.describe("The saves made here that the copy does not have yet."),
+        error: problem.optional().describe("Why publishing fails right now."),
+      })
+      .optional()
+      .describe("The index's copy in a bucket, when it keeps one."),
     disk: z.object({ freeBytes: z.number(), low: z.boolean() }).optional(),
     builtFrom,
     fresh: z.boolean(),
@@ -303,7 +311,17 @@ export const ANSWERS = {
   }) as z.ZodType<ListResult>,
   put: z.union([putWritten, queued]) as z.ZodType<PutResult>,
   patch: z.object({ patched: count, queued: count }) as z.ZodType<PatchResult>,
-  remove: z.object({ removed: count, queued: count, at: z.string() }) as z.ZodType<RemoveResult>,
+  remove: z.object({
+    removed: count,
+    queued: count,
+    at: z.string(),
+    job: z
+      .string()
+      .optional()
+      .describe(
+        "Set, with HTTP 202, when the index's copy in a bucket does not have the removal yet. The job is done once it has.",
+      ),
+  }) as z.ZodType<RemoveResult>,
 } satisfies Record<Exclude<Operation, "media">, z.ZodType>;
 
 export const JOB_ANSWER = job;

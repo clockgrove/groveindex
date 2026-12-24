@@ -80,6 +80,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx get <id>`          | Read one stored document                                            |
 | `gidx list`              | Page through stored documents                                       |
 | `gidx serve`             | Serve a folder or object store over HTTP, with MCP at `/mcp`        |
+| `gidx adopt`             | After a lost disk, take over an index's copy in a bucket            |
 | `gidx mcp`               | Run the MCP server over stdio                                       |
 
 ### gidx setup
@@ -465,7 +466,7 @@ gidx remove --where sensitivityLabel=expired
 gidx remove --all
 ```
 
-Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `conflict`. `--all` removes every document of the collection, indexed files included. Prints `removed: <n>`.
+Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `conflict`. `--all` removes every document of the collection, indexed files included. Prints `removed: <n>`. Against a server whose [copy in a bucket](operations.md#a-copy-in-a-bucket) does not have the removal yet, it also prints the job that is done once it has.
 
 ### gidx erase
 
@@ -639,6 +640,11 @@ The server prints its address and runs until SIGINT or SIGTERM. The API key sele
 | `--blob-endpoint <url>`               | none                | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                                                   |
 | `--blob-region <name>`                | none                | An `s3://` source's region.                                                                                                                                            |
 | `--blob-credential <field=VARIABLE>`  | none                | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                  |
+| `--copy <url>`                        | none                | Keep a [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket): an `s3://bucket/prefix` URL. Only with an index folder, not with an `s3://` store.    |
+| `--copy-endpoint <url>`               | none                | The copy's endpoint, for an S3-compatible store such as R2.                                                                                                            |
+| `--copy-region <region>`              | none                | The copy's region.                                                                                                                                                     |
+| `--copy-credential <field=VARIABLE>`  | the AWS variables   | A credential field of the copy (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                               |
+| `--follow`                            | off                 | Follow the copy and only read: download it into the empty folder `--index` names, keep up with it, and answer searches from it. Needs `--copy`.                        |
 
 For an S3 store, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. Use `--store-credential` to supply a different mapping. A bucket used as a blob source has its own explicit `--blob-credential` mapping and [SDK requirements](server.md#read-media-by-hash).
 
@@ -650,6 +656,14 @@ gidx serve --config server.json --store s3://bucket/indexes/photos --store-endpo
 Create `server.json` and set the client key as in [Access](access.md). `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
 
 There is no TLS. Put the server behind your own TLS terminator before it leaves the machine.
+
+### gidx adopt
+
+```sh
+gidx adopt --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com
+```
+
+After a lost disk, makes the empty folder `--index` names the writer of the index's [copy in a bucket](operations.md#a-copy-in-a-bucket), and downloads the copy into it. Start the server on the folder afterwards. A server that still ran on the old folder stops taking saves. A folder that holds an index is refused, and nothing in it is changed. Takes `--copy`, `--copy-endpoint`, `--copy-region` and `--copy-credential`, as [`gidx serve`](#gidx-serve) does.
 
 ### gidx mcp
 

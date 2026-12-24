@@ -59,6 +59,29 @@ Restore a folder's copy into a folder and a bucket's into a bucket. The two keep
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
 
+## A copy in a bucket
+
+A server on a host keeps its index in a folder on the host's disk. With [`--copy`](cli.md#gidx-serve) it also keeps a copy of the folder in a bucket, so that a lost disk loses nothing that was saved long enough ago to be copied.
+
+```sh
+gidx serve --config server.json --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com
+```
+
+- **A save** is answered once it is on the disk. The copy follows in the background, after each save. A server with nothing new sends the bucket nothing.
+- **A removal** is answered once the copy has it too, so a restore does not bring the documents back. While the bucket cannot be reached, `remove` answers HTTP 202 with a `job`: search no longer finds the documents, and the [job](server.md#ingest-jobs) is `running` until the copy has the removal. A job that removes documents waits the same way. Nothing has to be sent again.
+- **Status.** `copy` in the index's status holds `writer`, whether this server writes the copy, `lacking`, the number of saves the copy does not have yet, and `error` while publishing fails.
+- **Removed documents** leave the copy with the folder's own files: [`removal`](privacy.md#removed-documents) is complete only once no object or unfinished upload in the bucket holds them.
+
+One folder writes a copy. A server that starts with an empty folder and finds a copy in the bucket refuses to start, with `store_settings_invalid`, and changes nothing in the bucket: an empty or missing folder never replaces or deletes the copy. A table that is missing from the folder stops publishing until it is back or [rebuilt](errors.md).
+
+**After a lost disk**, run [`gidx adopt`](cli.md#gidx-adopt) with a new, empty folder, then start the server on it. The folder then holds what the copy held: every save the old disk made after its last publish is lost, which is what `lacking` counted.
+
+**A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy does not have. It still answers searches. Stop it, and send the writes to the new server.
+
+**A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. Each start needs an empty folder. A follower ends, with exit code 1, when the copy it follows was replaced by an older one.
+
+The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.
+
 ## Logs
 
 The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.

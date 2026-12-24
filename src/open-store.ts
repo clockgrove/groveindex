@@ -102,7 +102,14 @@ export function storageOptions(
 
 export type StoreSpec =
   | { memory: true }
-  | { dir: string }
+  | {
+      dir: string;
+      /**
+       * Where the folder keeps a copy of itself: an `s3://bucket/prefix` address. The program
+       * publishes what is saved there after each answer; a removal waits for it.
+       */
+      copy?: ObjectStoreSettings & { env?: Record<string, string | undefined> };
+    }
   | (ObjectStoreSettings & { env?: Record<string, string | undefined> });
 
 const serverHttp = Symbol("serverHttp");
@@ -121,6 +128,8 @@ export interface OpenStoreOptions {
   fields: Fields;
   /** How long a write waits for another program's on the same folder; 60,000 ms when absent. */
   lockTimeoutMs?: number;
+  /** The index only reads: a folder's copy in a bucket is not published. */
+  readOnly?: boolean;
   /** @internal */
   platform?: LanceStoreOptions["platform"];
   /** @internal */
@@ -150,7 +159,7 @@ export function storeLocation(spec: Exclude<StoreSpec, { memory: true }>): {
 export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store> {
   if ("memory" in spec) return new MemoryStore();
   const { dir, ...place } = storeLocation(spec);
-  return LanceStore.open(dir, {
+  const store = await LanceStore.open(dir, {
     embedders: [o.embedder, ...(o.spaces ?? [])],
     fields: o.fields,
     platform: o.platform,
@@ -158,4 +167,14 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
     ...(o.lockTimeoutMs !== undefined && { lockTimeoutMs: o.lockTimeoutMs }),
     ...place,
   });
+  if ("dir" in spec && spec.copy && !o.readOnly) {
+    try {
+      const { FolderCopy } = await import("./folder-copy.ts");
+      store.copy = await FolderCopy.open(dir, await store.ledger(true), spec.copy);
+    } catch (error) {
+      store.close();
+      throw error;
+    }
+  }
+  return store;
 }

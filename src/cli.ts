@@ -21,7 +21,7 @@ import {
 } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
-import type { StoreSpec } from "./open-store.ts";
+import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
 import { LocalIndex } from "./local.ts";
 import { GroveIndexClient } from "./client.ts";
 import { MAX_TEXT } from "./search-page.ts";
@@ -38,6 +38,7 @@ import type { PublicQuery } from "./public/search.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "./keys.ts";
 import { readSettings } from "./serve-settings.ts";
 import { type ServerOptions, startServer } from "./server.ts";
+import { serverStore } from "./tenant.ts";
 import { defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
 import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
@@ -267,6 +268,37 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
   };
 }
 
+export interface CopyFlags {
+  copy?: string;
+  copyEndpoint?: string;
+  copyRegion?: string;
+  copyCredential?: string[];
+}
+
+/** The bucket place the copy flags describe; credentials are names of environment variables. */
+export function copyOptions(o: CopyFlags): ObjectStoreSettings | undefined {
+  const credentials = o.copyCredential ?? [];
+  if (o.copy === undefined) {
+    if (o.copyEndpoint !== undefined || o.copyRegion !== undefined || credentials.length > 0)
+      throw invalid(
+        "--copy-endpoint, --copy-region and --copy-credential need --copy.",
+        "Add --copy <s3 url>.",
+      );
+    return undefined;
+  }
+  const options = {
+    ...(o.copyEndpoint !== undefined && { endpoint: o.copyEndpoint }),
+    ...(o.copyRegion !== undefined && { region: o.copyRegion }),
+  };
+  return {
+    uri: o.copy,
+    ...(Object.keys(options).length > 0 && { options }),
+    ...(credentials.length > 0 && {
+      credentialsEnv: parseCredentials("--copy-credential", credentials),
+    }),
+  };
+}
+
 interface SetupFlags {
   channel?: string;
   connect?: string;
@@ -274,7 +306,8 @@ interface SetupFlags {
   localModels: boolean;
 }
 
-interface ServeFlags extends BlobFlags, StoreFlags {
+interface ServeFlags extends BlobFlags, StoreFlags, CopyFlags {
+  follow?: boolean;
   config?: string;
   configJson?: string;
   host?: string | true;
@@ -332,11 +365,27 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       `The server's configuration has an unknown entry "${unknown}".`,
       `It takes ${SERVER_CONFIG.join(", ")}.`,
     );
+  const store = storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") };
+  const copy = copyOptions(o);
+  if (copy && !("dir" in store))
+    throw invalid("--copy keeps a copy of an index folder.", "Give the folder with --index.");
+  if (o.follow && !copy)
+    throw invalid("--follow needs the copy to follow.", "Add --copy <s3 url>.");
+  // A follower that can no longer follow its copy ends, and its next start restores the copy.
+  const ended = Promise.withResolvers<void>();
   // The address is the first line printed, before a resumed job's.
   let early: string[] | undefined = [];
   const server = await startServer({
     log: (line) => (early ? early.push(line) : io.stdout(`${line}\n`)),
-    store: storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") },
+    store: copy && "dir" in store ? { ...store, copy } : store,
+    ...(o.follow && {
+      follow: true,
+      onFollowEnd: (error) => {
+        io.stderr(`The copy can no longer be followed: ${(error as Error).message}\n`);
+        process.exitCode = 1;
+        ended.resolve();
+      },
+    }),
     collection: o.collection,
     embedder: o.embedder,
     spaces: o.textEndpoint ? [await localTextEmbedder(o.textEndpoint)] : o.spaces,
@@ -386,7 +435,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   server
     .warm()
     .catch((error: Error) => io.stderr(`The query models did not load: ${error.message}\n`));
-  await stopped;
+  await Promise.race([stopped, ended.promise]);
   // Takes no new request, finishes those in progress up to the stop timeout, then exits.
   await server.close();
 }
@@ -1100,7 +1149,11 @@ export function build(io: Io): Command {
             print(g, r, `patched: ${r.patched}${r.queued ? `, and ${r.queued} still queued` : ""}`);
           } else {
             const r = await index.remove(o.all ? { all: true } : selector);
-            print(g, r, `removed: ${r.removed}${r.queued ? `, and ${r.queued} still queued` : ""}`);
+            print(
+              g,
+              r,
+              `removed: ${r.removed}${r.queued ? `, and ${r.queued} still queued` : ""}${r.job ? `\nnot yet in the index's copy in the bucket: job ${r.job} is done once it is` : ""}`,
+            );
           }
         } finally {
           await closeIndex(index);
@@ -1505,11 +1558,44 @@ export function build(io: Io): Command {
     },
   );
 
-  withStore(
+  const withCopy = (command: Command) =>
+    command
+      .option(
+        "--copy <url>",
+        "keep a copy of the index folder in a bucket: an s3://bucket/prefix URL",
+      )
+      .option("--copy-endpoint <url>", "the copy's endpoint: an S3-compatible store such as R2")
+      .option("--copy-region <region>", "the copy's region")
+      .option(
+        "--copy-credential <field=VARIABLE>",
+        "a credential of the copy: field is accessKeyId, secretAccessKey or sessionToken; VARIABLE names an environment variable (repeatable; default the AWS variables)",
+        collect,
+      );
+
+  withCopy(
+    sub("adopt").description(
+      "after a lost disk: make the empty folder --index names the writer of the index's copy in a bucket, and download it",
+    ),
+  ).action(async (o: CopyFlags, cmd: Command) => {
+    const g = globals(cmd);
+    const copy = copyOptions(o);
+    if (!copy) throw invalid("adopt needs the copy to take over.", "Add --copy <s3 url>.");
+    const { adoptCopy } = await import("./folder-copy.ts");
+    const dir = g.index ?? join(g.folder, ".gidx");
+    const { record } = await adoptCopy(dir, serverStore(copy));
+    print(
+      g,
+      { adopted: true, index: dir, tables: Object.keys(record.tables).length },
+      `adopted: ${dir} now writes the index's copy. Start the server on it.`,
+    );
+  });
+
+  const serve = withStore(
     sub("serve").description(
       "serve a folder or object store over HTTP (preview: its API can change in any minor release)",
     ),
-  )
+  );
+  serve
     .option("--config <file>", "server JSON with keys and optional signingKeys")
     .option("--config-json <json>", "the same JSON itself, to pass as a secret in the environment")
     .option(
@@ -1549,6 +1635,11 @@ export function build(io: Io): Command {
       "a credential field read from this environment variable; repeatable",
       (v: string, all: string[]) => [...all, v],
       [] as string[],
+    );
+  withCopy(serve)
+    .option(
+      "--follow",
+      "follow the copy and only read: download it into the empty folder --index names, and answer searches from it",
     )
     .action((_: ServeFlags, cmd: Command) => {
       readSettings(cmd);

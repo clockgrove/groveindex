@@ -1,0 +1,294 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { type TestContext, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { type Current, restore } from "../src/bucket-copy.ts";
+import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { copyBucket } from "../src/folder-copy.ts";
+import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
+import { bearer } from "./helpers/access.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { ledgerOf } from "./helpers/copied-folder.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { serveProcess } from "./helpers/serve.ts";
+import { until } from "./helpers/until.ts";
+
+const timeout = 300_000;
+const note = (id: string) => ({ id, markdown: `${id} is a note about a lantern` });
+
+/** A bucket, and what starts a server, a follower or the adopt command on a folder with its copy there. */
+async function place(t: TestContext) {
+  const s3 = await startConditionalS3(t);
+  const env = {
+    AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
+    AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
+  };
+  const copy = ["--copy", `s3://${s3.bucket}/copy`, "--copy-endpoint", s3.endpoint];
+  const folder = async () => {
+    const dir = await tempDir("copy-server");
+    t.after(() => cleanup(dir));
+    return dir;
+  };
+  const serve = async (dir: string, flags: string[] = []) => {
+    const server = await serveProcess(t, ["--index", dir, ...copy, ...flags], env);
+    const client = new GroveIndexClient({ url: server.url, key: bearer });
+    const kill = async () => {
+      server.child.kill("SIGKILL");
+      await server.closed;
+    };
+    const stop = async () => {
+      server.child.kill("SIGTERM");
+      await server.closed;
+    };
+    /** Resolves once the copy holds everything the server has saved. */
+    const published = () => until(async () => (await client.status()).copy?.lacking === 0);
+    return { ...server, client, kill, stop, published };
+  };
+  const adopt = async (dir: string) => {
+    const child = spawn(
+      process.execPath,
+      ["src/cli.ts", "adopt", "--index", dir, ...copy, "--json"],
+      { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let errors = "";
+    child.stderr.on("data", (chunk) => {
+      errors += chunk;
+    });
+    const [code] = await once(child, "close");
+    return { code, errors };
+  };
+  const bucket = copyBucket({
+    uri: `s3://${s3.bucket}/copy`,
+    options: { endpoint: s3.endpoint },
+    credentialsEnv: { accessKeyId: "AWS_ACCESS_KEY_ID", secretAccessKey: "AWS_SECRET_ACCESS_KEY" },
+    env,
+  });
+  t.after(() => bucket.close());
+  const current = async () => {
+    const reply = await fetch(`${s3.endpoint}/${s3.bucket}/copy/current`);
+    return reply.ok ? ((await reply.json()) as Current) : undefined;
+  };
+  /** The copy as a restore makes it, in a new folder. */
+  const restored = async () => {
+    const dir = await folder();
+    await restore(bucket, dir, { format: FOLDER_FORMAT_VERSION });
+    return dir;
+  };
+  const swaps = () => s3.puts.filter(({ key, status }) => key === "copy/current" && status === 200);
+  return { s3, folder, serve, adopt, current, restored, swaps };
+}
+
+const ids = async (client: GroveIndexClient) =>
+  (await client.list({ limit: 1000 })).documents.map(({ id }) => id).sort();
+
+const refused = async (work: Promise<unknown>) => {
+  const error = await work.then(
+    () => undefined,
+    (error) => error,
+  );
+  assert.ok(error instanceof GroveIndexError, "the write was refused");
+  return error;
+};
+
+test("after a lost disk an empty folder takes the copy over by the adopt command, and never by a start", {
+  timeout,
+}, async (t) => {
+  const { folder, serve, adopt, current, s3 } = await place(t);
+  const lost = await folder();
+  const first = await serve(lost);
+  await first.client.put(["a", "b", "c"].map(note));
+  // A removal is answered once the copy has it.
+  assert.equal((await first.client.remove(["b"])).job, undefined);
+  const { job } = await first.client.submit({ documents: note("queued") });
+  await waitForJob(first.client, job);
+  await first.published();
+  await first.kill();
+  await rm(lost, { recursive: true });
+  const before = await current();
+
+  // A server on an empty disk does not start, and leaves the copy as it is.
+  const empty = await folder();
+  const requests = s3.puts.length;
+  await assert.rejects(serve(empty), /is not its writer/);
+  assert.deepEqual(await current(), before);
+  assert.deepEqual(
+    s3.puts.slice(requests).filter(({ key }) => !key.includes("/probe/")),
+    [],
+  );
+  assert.equal(existsSync(join(empty, "ledger.db")), true, "the folder was opened, not filled");
+  await rm(empty, { recursive: true });
+
+  const { code, errors } = await adopt(empty);
+  assert.equal(code, 0, errors);
+  assert.notEqual((await current())!.mark, before!.mark);
+  const second = await serve(empty);
+  assert.deepEqual(await ids(second.client), ["a", "c", "queued"]);
+  assert.equal((await second.client.find({ words: "lantern" })).hits.length, 3);
+  // The numbers go on from the copy's: a stored document saved again is applied.
+  await second.client.put({ id: "a", markdown: "a is now about a harbour" });
+  assert.equal((await second.client.find({ words: "harbour" })).hits[0]?.id, "a");
+  // The job is the lost server's, and the copy knows the ones it had.
+  assert.equal((await second.client.job(job)).outcome, "committed");
+  await refused(second.client.job("no-such-job"));
+  // A folder that holds an index is never replaced by the copy.
+  assert.match((await adopt(empty)).errors, /holds an index of its own/);
+});
+
+test("with the bucket down a save is answered, and a removal is accepted and done once the copy has it", {
+  timeout,
+}, async (t) => {
+  const { folder, serve, restored, s3 } = await place(t);
+  const dir = await folder();
+  const server = await serve(dir);
+  await server.client.put(["a", "b"].map(note));
+  await server.published();
+
+  s3.down(true);
+  await server.client.put(note("c"));
+  const removed = await server.client.remove(["a"]);
+  assert.equal(removed.removed, 1);
+  assert.ok(removed.job, "accepted, not yet complete");
+  assert.deepEqual(await ids(server.client), ["b", "c"]);
+  const waiting = await server.client.job(removed.job!);
+  assert.equal(waiting.outcome, "running");
+  assert.equal(waiting.blocked?.code, "unavailable");
+  const status = await server.client.status();
+  assert.equal(status.copy?.writer, true);
+  assert.equal(status.copy?.lacking, 2);
+  assert.ok(status.copy?.error);
+  // The server started again while the bucket is down goes on, with what it had saved.
+  await server.kill();
+  const again = await serve(dir);
+  assert.deepEqual(await ids(again.client), ["b", "c"]);
+  assert.equal((await again.client.job(removed.job!)).outcome, "running");
+  await again.client.put(note("d"));
+
+  s3.down(false);
+  // With no other request than the question.
+  assert.equal((await waitForJob(again.client, removed.job!)).outcome, "committed");
+  await again.published();
+  await again.stop();
+  assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
+});
+
+test("a server killed between a save and its publish publishes it at its next start", {
+  timeout,
+}, async (t) => {
+  const { folder, serve, restored, swaps, s3 } = await place(t);
+  const dir = await folder();
+  const server = await serve(dir);
+  await server.client.put(note("a"));
+  await server.published();
+
+  // The swap that would carry the next save never ends.
+  const held = Promise.withResolvers<void>();
+  const arrived = Promise.withResolvers<void>();
+  s3.onPut(async (path) => {
+    if (!path.endsWith("/current")) return;
+    arrived.resolve();
+    await held.promise;
+  });
+  await server.client.put(note("b"));
+  await arrived.promise;
+  await server.kill();
+  s3.onPut(undefined);
+  s3.down(true);
+  held.resolve();
+  await sleep(100);
+  s3.down(false);
+
+  const landed = swaps().length;
+  const again = await serve(dir);
+  assert.deepEqual(await ids(again.client), ["a", "b"]);
+  await again.published();
+  assert.equal(swaps().length, landed + 1);
+
+  // An idle server sends nothing: no swap, and no other request.
+  const quiet = s3.requests.length;
+  await sleep(3_500);
+  assert.deepEqual(s3.requests.slice(quiet), []);
+
+  await again.stop();
+  const copy = await restored();
+  assert.deepEqual(await ledgerOf(copy), await ledgerOf(dir));
+});
+
+test("a replaced server takes no more saves and says how many the copy lacks", {
+  timeout,
+}, async (t) => {
+  const { folder, serve, adopt, current, restored } = await place(t);
+  const old = await serve(await folder());
+  await old.client.put(["a", "b"].map(note));
+  await old.published();
+
+  // Another folder takes the copy over while the old server still runs.
+  const dir = await folder();
+  assert.equal((await adopt(dir)).code, 0);
+  const next = await serve(dir);
+  await next.client.put(note("c"));
+  await next.published();
+  const mark = (await current())!.mark;
+
+  // The old one answers from its disk until its publish is refused.
+  await old.client.put(note("late"));
+  await until(async () => (await old.client.status()).copy?.writer === false);
+  for (const write of [
+    () => old.client.put(note("later")),
+    () => old.client.remove(["a"]),
+    () => old.client.submit({ documents: note("job") }),
+  ]) {
+    const error = await refused(write());
+    assert.equal(error.code, "store_locked");
+    assert.equal(error.details.lacking, 1);
+  }
+  assert.deepEqual((await old.client.status()).copy, { writer: false, lacking: 1 });
+  assert.deepEqual(await ids(old.client), ["a", "b", "late"]);
+  await old.stop();
+
+  // Nothing the new one holds is lost or deleted, and the copy is still its own.
+  assert.equal((await current())!.mark, mark);
+  await next.client.put(note("d"));
+  await next.published();
+  assert.deepEqual(await ids(next.client), ["a", "b", "c", "d"]);
+  await next.stop();
+  assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
+});
+
+test("two servers on one folder publish in turn, and a follower answers searches from the copy", {
+  timeout,
+}, async (t) => {
+  const { folder, serve, restored } = await place(t);
+  const dir = await folder();
+  const one = await serve(dir);
+  const two = await serve(dir);
+  for (let i = 0; i < 4; i++) {
+    await one.client.put(note(`one-${i}`));
+    await two.client.put(note(`two-${i}`));
+  }
+  const all = [0, 1, 2, 3].flatMap((i) => [`one-${i}`, `two-${i}`]).sort();
+  await one.published();
+  await two.published();
+
+  const follower = await serve(await folder(), ["--follow"]);
+  assert.deepEqual(await ids(follower.client), all);
+  assert.equal((await follower.client.find({ words: "lantern", limit: 20 })).hits.length, 8);
+  assert.equal((await refused(follower.client.put(note("x")))).code, "store_locked");
+  // It keeps up with the writer, removals included.
+  assert.equal((await one.client.remove(["one-0"])).job, undefined);
+  await two.client.put(note("new"));
+  await two.published();
+  await until(
+    async () => (await ids(follower.client)).join() === [...all.slice(1), "new"].sort().join(),
+  );
+  // A folder that holds an index never follows.
+  await assert.rejects(serve(dir, ["--follow"]), /holds an index of its own/);
+
+  await one.stop();
+  await two.stop();
+  assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
+});

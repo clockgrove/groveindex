@@ -35,6 +35,7 @@ export async function startConditionalS3(t: TestContext) {
   // S3rver starts multipart uploads but can neither list nor abort them, so they are kept here.
   const uploads = new Map<string, string>();
   let late: { key: string; read: PromiseWithResolvers<void> } | undefined;
+  let down = false;
 
   /** Sends a request with a body already read, and answers the status and the reply's text. */
   async function send(req: IncomingMessage, body: Buffer) {
@@ -139,6 +140,7 @@ export async function startConditionalS3(t: TestContext) {
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const key = decodeURIComponent(req.url!.split("?")[0]!.slice(bucket.length + 2));
     requests.push(`${req.method} ${req.url}`);
+    if (down) return void res.destroy();
     const dropped = cuts.find((c) => c.times > 0 && c.method === req.method && key.endsWith(c.key));
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
@@ -220,6 +222,10 @@ export async function startConditionalS3(t: TestContext) {
     /** Drops the connection of the next `times` requests of this method for keys that end in `key`. */
     drop(method: string, key: string, when: Cut["when"], times = 1) {
       cuts.push({ method, key, when, times });
+    },
+    /** Drops every connection while it is down, with the request unread. */
+    down(now: boolean) {
+      down = now;
     },
     /** Calls back with the path of each object as its PUT arrives. */
     onPut(seen: typeof putting) {

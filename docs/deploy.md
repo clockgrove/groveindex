@@ -21,23 +21,24 @@ Keep `secret` for the client. Put `entry` in the server's `GROVEINDEX_CONFIG_JSO
 
 Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `GROVEINDEX_` and the flag's name in capitals, so `--store-endpoint` is `GROVEINDEX_STORE_ENDPOINT`. An empty variable counts as unset, and a flag on the command line wins. These are the ones a deploy usually sets:
 
-| Variable                                               | Secret | What it is                                                                               |
-| ------------------------------------------------------ | ------ | ---------------------------------------------------------------------------------------- |
-| `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md), and your own [fields](server.md#declare-fields)  |
-| `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`               |
-| `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                                  |
-| `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                                  |
-| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                 |
-| `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `bundled`, `none`, or a [hosted reranker](models.md#hosted-rerankers), and its key       |
-| `GROVEINDEX_EMBED_WORDS`                               | no     | `false` stops a search from sending its words to a hosted embedder                       |
-| `GROVEINDEX_SPEECH`                                    | no     | The [speech model](#the-language-of-recordings)                                          |
-| `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                          |
-| `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                             |
-| `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket       |
-| `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region. Only with a source                                    |
-| `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET`     | no     | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory) |
-| `GROVEINDEX_STOP_TIMEOUT`                              | no     | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping)              |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                     |
+| Variable                                               | Secret | What it is                                                                                   |
+| ------------------------------------------------------ | ------ | -------------------------------------------------------------------------------------------- |
+| `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md), and your own [fields](server.md#declare-fields)      |
+| `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`                   |
+| `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                                      |
+| `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                                      |
+| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                     |
+| `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `bundled`, `none`, or a [hosted reranker](models.md#hosted-rerankers), and its key           |
+| `GROVEINDEX_EMBED_WORDS`                               | no     | `false` stops a search from sending its words to a hosted embedder                           |
+| `GROVEINDEX_SPEECH`                                    | no     | The [speech model](#the-language-of-recordings)                                              |
+| `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                              |
+| `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                                 |
+| `GROVEINDEX_COPY`, `GROVEINDEX_COPY_ENDPOINT`          | no     | A [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket), and its endpoint |
+| `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket           |
+| `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region. Only with a source                                        |
+| `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET`     | no     | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory)     |
+| `GROVEINDEX_STOP_TIMEOUT`                              | no     | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping)                  |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                         |
 
 ## Choose an embedder
 
@@ -65,7 +66,7 @@ docker compose up --detach --wait
 
 On a host that already uses port 80 or 443, set `GROVEINDEX_HTTP_PORT` and `GROVEINDEX_HTTPS_PORT` in `.env`. The public ports 80 and 443 must still reach them, or Caddy cannot obtain the certificate.
 
-The index is kept in the `index` volume. To keep it in object storage instead, set `GROVEINDEX_STORE` to an `s3://` root.
+The index is kept in the `index` volume. To also keep a [copy of it in a bucket](operations.md#a-copy-in-a-bucket), set `GROVEINDEX_COPY`. To keep it in object storage instead, set `GROVEINDEX_STORE` to an `s3://` root.
 
 The server runs without root and without capabilities. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
 

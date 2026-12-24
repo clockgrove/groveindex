@@ -353,6 +353,7 @@ export class LocalIndex implements Index {
           platform: o.platform,
           importLance: o.importLance,
           ...(o.lockTimeoutMs !== undefined && { lockTimeoutMs: o.lockTimeoutMs }),
+          ...(o.readOnly && { readOnly: true }),
         });
     if (o.language !== undefined && o.language.trim() === "") {
       throw invalid("The language must be a non-empty language code.", { language: o.language });
@@ -1663,8 +1664,8 @@ export class LocalIndex implements Index {
 
   async remove(selector: RemoveSelector): Promise<RemoveResult> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
-    const { changed, queued } = await this.mutateDocuments(selector);
-    return { removed: changed, queued, at: new Date().toISOString() };
+    const { changed, queued, job } = await this.mutateDocuments(selector);
+    return { removed: changed, queued, at: new Date().toISOString(), ...(job && { job }) };
   }
 
   /**
@@ -1809,7 +1810,7 @@ export class LocalIndex implements Index {
   private async mutateDocuments(
     selector: RemoveSelector,
     fields?: Record<string, FieldValue>,
-  ): Promise<{ changed: number; queued: number }> {
+  ): Promise<{ changed: number; queued: number; job?: string }> {
     if (this.folderStore) {
       // Queued in the ledger, after every waiting write of the same documents. They are chosen
       // from what the index holds and what the waiting writes will make of it.
@@ -1842,8 +1843,8 @@ export class LocalIndex implements Index {
           await this.engine.assertNotElsewhere();
           return { changed: 0, queued: 0 };
         }
-        const changed = await saves.change([...ids], at, fields, remove && isAll(selector));
-        if (changed !== undefined) return { changed, queued };
+        const made = await saves.change([...ids], at, fields, remove && isAll(selector));
+        if (made) return { ...made, queued };
       }
     }
     const lock = await this.engine.acquireWriter();
@@ -1933,6 +1934,7 @@ export class LocalIndex implements Index {
       })),
     ];
     const disk = await this.folderStore?.disk();
+    const copy = this.folderStore?.copy?.status();
     return {
       collection: this.collection,
       backend: "local",
@@ -1948,6 +1950,7 @@ export class LocalIndex implements Index {
       documents: engine.files,
       removal: await this.removal(),
       ...(disk?.low && { disk }),
+      ...(copy && { copy }),
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? await this.fresh() : engine.fresh,
       ...(engine.heardOtherwise && { heardOtherwise: engine.heardOtherwise }),
@@ -2113,9 +2116,13 @@ export class LocalIndex implements Index {
   /** Ends the jobs' step and a folder's upkeep in progress, then closes the store. */
   close(): void | Promise<void> {
     const { folderStore } = this;
-    if (!this.opened && !folderStore?.tending) return this.engine.close();
-    return this.stopJobs()
-      .then(() => folderStore?.idle())
-      .finally(() => this.engine.close());
+    if (!this.opened && !folderStore?.tending && !folderStore?.copy) return this.engine.close();
+    return (
+      this.stopJobs()
+        .then(() => folderStore?.idle())
+        // What this program saved goes to the folder's copy before it ends, if the bucket answers.
+        .then(async () => void (await folderStore?.copy?.reach()))
+        .finally(() => this.engine.close())
+    );
   }
 }

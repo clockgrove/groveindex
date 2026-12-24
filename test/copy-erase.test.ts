@@ -1,0 +1,284 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { type TestContext, test } from "node:test";
+import {
+  CreateMultipartUploadCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+} from "@aws-sdk/client-s3";
+import { type Current, restore } from "../src/bucket-copy.ts";
+import { normalize } from "../src/embedder.ts";
+import { copyBucket } from "../src/folder-copy.ts";
+import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
+import type { LanceStore } from "../src/lance-store.ts";
+import type { LocalIndex } from "../src/local.ts";
+import { openIndex } from "../src/open-index.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { ledgerOf } from "./helpers/copied-folder.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+const WORD = "zebrafishpassphrase";
+const timeout = 300_000;
+const format = FOLDER_FORMAT_VERSION;
+
+/** Vectors with no two numbers alike, so a part of one is found in no other. */
+class DenseEmbedder extends ScriptedEmbedder {
+  override async embedTexts(texts: string[]) {
+    return texts.map((text) => {
+      const bytes = createHash("shake256", { outputLength: 4 * this.dimension }).update(text);
+      const numbers = new Uint32Array(new Uint8Array(bytes.digest()).buffer);
+      return normalize(Float32Array.from(numbers, (n) => n / 2 ** 32 - 0.5));
+    });
+  }
+}
+const embedder = new DenseEmbedder(256);
+
+/** Every file of a folder: its name and its bytes. */
+async function filesOf(dir: string) {
+  const found = [];
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || entry.name.endsWith(".lock")) continue;
+    const name = join(entry.parentPath, entry.name);
+    // The ledger's files are read by another process: closing one here would drop its locks.
+    const bytes = entry.name.startsWith("ledger.db")
+      ? spawnSync("cat", [name], { maxBuffer: 1 << 30 }).stdout
+      : await readFile(name);
+    found.push({ name, bytes });
+  }
+  return found;
+}
+
+/** An index folder with a copy in a bucket, opened as a program that publishes it. */
+async function place(t: TestContext) {
+  const s3 = await startConditionalS3(t);
+  const env = { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey };
+  const copy = {
+    uri: `s3://${s3.bucket}/copy`,
+    options: { endpoint: s3.endpoint },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env,
+  };
+  const bucket = copyBucket(copy);
+  t.after(() => bucket.close());
+  const dir = await tempDir("copy-erase");
+  t.after(() => cleanup(dir));
+  const open = async () => {
+    const index = (await openIndex({
+      backend: "local",
+      dir,
+      store: { dir, copy },
+      collection: "notes",
+      embedder,
+      fields: { owner: "string" },
+    })) as LocalIndex;
+    const { store } = index as unknown as { store: LanceStore };
+    return { index, store, published: () => store.copy!.reach(true) };
+  };
+  /** Every object of the copy: its name and its bytes. */
+  const objects = async () => {
+    const page = await bucket.client.send(
+      new ListObjectsV2Command({ ...bucket.target(""), Prefix: "copy/" }),
+    );
+    return Promise.all(
+      (page.Contents ?? []).map(async ({ Key }) => {
+        const { Body } = await bucket.client.send(
+          new GetObjectCommand({ ...bucket.target(""), Key }),
+        );
+        return { name: Key!, bytes: Buffer.from(await Body!.transformToByteArray()) };
+      }),
+    );
+  };
+  const current = async () =>
+    JSON.parse(
+      (await objects()).find(({ name }) => name === "copy/current")!.bytes.toString(),
+    ) as Current;
+  const restored = async () => {
+    const to = await tempDir("copy-restored");
+    t.after(() => cleanup(to));
+    await restore(bucket, to, { format });
+    return to;
+  };
+  return { s3, bucket, dir, open, objects, current, restored };
+}
+
+/** The forms bytes can take in a file: as they are, and in base64 at each of its three offsets. */
+function forms(bytes: Buffer): Buffer[] {
+  const encoded = [0, 1, 2].map((skip) => {
+    const whole = bytes.subarray(skip, skip + Math.floor((bytes.length - skip) / 3) * 3);
+    return Buffer.from(whole.toString("base64"));
+  });
+  return [bytes, ...encoded];
+}
+
+const ordinary = Array.from({ length: 30 }, (_, i) => ({
+  id: `note-${i}`,
+  markdown: `an ordinary note ${i} about bridges`,
+  fields: { owner: "ordinary" },
+}));
+
+test("a removed document is in no file of the folder, no object of the copy and no upload", {
+  timeout,
+}, async (t) => {
+  const { s3, bucket, dir, open, objects, restored } = await place(t);
+  const { index, published } = await open();
+  t.after(() => index.close());
+  const texts = [`${WORD}one`, `${WORD}two`, `${WORD}three`];
+  const vectors = await embedder.embedTexts(texts);
+  const planted = texts.map((markdown, i) => ({
+    id: `${WORD}-id-${i}`,
+    markdown,
+    fields: { owner: `${WORD}-owner-${i}` },
+  }));
+  const wanted = [
+    ...[WORD].flatMap((text) => forms(Buffer.from(text))),
+    ...vectors.flatMap((v) =>
+      forms(Buffer.from(v.buffer, v.byteOffset, v.byteLength).subarray(0, 32)),
+    ),
+  ];
+  const holding = (all: { name: string; bytes: Buffer }[]) =>
+    all.filter(({ bytes }) => wanted.some((form) => bytes.includes(form))).map(({ name }) => name);
+
+  await index.put([...ordinary, ...planted.slice(0, 2)]);
+  // The third goes through a job, whose queue file holds it, and waits there for a while.
+  const jobs = await index.jobs();
+  const { job } = await index.submit({ documents: planted[2]! });
+  await jobs.wait(job);
+  const waiting = await index.submit({
+    documents: { id: `${WORD}-id-late`, markdown: `${WORD}late`, fields: { owner: WORD } },
+  });
+  await index.controlJob(waiting.job, "pause");
+  assert.ok(await published());
+  const held = holding(await objects());
+  for (const part of ["/data/", "/queue/", "/ledger/"])
+    assert.ok(
+      held.some((name) => name.includes(part)),
+      `the copy held it under ${part}`,
+    );
+  // What a replaced server, or one that was killed in an upload, left in the bucket.
+  await bucket.client.send(
+    new PutObjectCommand({ ...bucket.target(`vectors.lance/data/${WORD}.lance`), Body: WORD }),
+  );
+  await bucket.client.send(new CreateMultipartUploadCommand(bucket.target(`queue/${WORD}`)));
+  assert.deepEqual(s3.unfinished(), [`copy/queue/${WORD}`]);
+
+  // A removal is answered once the copy has it: a restore no longer finds the documents.
+  const removed = await index.remove({ all: true });
+  assert.deepEqual([removed.removed, removed.queued, removed.job], [33, 1, undefined]);
+  await index.put(ordinary);
+  assert.equal((await index.status()).removal?.complete, false);
+  assert.ok(holding(await objects()).length > 0, "its files are still in the copy");
+  for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes");
+  assert.deepEqual((await index.status()).removal, { complete: true });
+
+  assert.deepEqual(holding(await filesOf(dir)), []);
+  assert.deepEqual(holding(await objects()), []);
+  assert.deepEqual(s3.unfinished(), []);
+  const copy = await restored();
+  assert.deepEqual(holding(await filesOf(copy)), []);
+  assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 30);
+  await index.controlJob(waiting.job, "resume");
+  assert.equal((await jobs.wait(waiting.job)).superseded, 1);
+});
+
+test("the copy lets go of a table that a reset dropped, and of no table that is only missing", {
+  timeout,
+}, async (t) => {
+  const { s3, dir, open, objects, current, restored } = await place(t);
+  const first = await open();
+  const { store } = first;
+  let { index, published } = first;
+  t.after(() => index.close());
+  await index.put(ordinary);
+  assert.ok(await published());
+  const before = await current();
+  const documents = Object.keys(before.tables).find((name) => name.startsWith("documents_"))!;
+  const names = async () => (await objects()).map(({ name }) => name).sort();
+  const held = await names();
+
+  // A drop that is stated and not yet published: the program ends while the bucket is down.
+  s3.down(true);
+  await store.reset({ keepVectors: false });
+  assert.equal(await published(), false);
+  await index.close();
+  s3.down(false);
+  assert.deepEqual(await names(), held);
+  const older = await restored();
+  assert.ok((await readdir(older)).includes(`${documents}.lance`));
+
+  // The next program of the folder publishes the drop.
+  ({ index, published } = await open());
+  assert.ok(await published());
+  assert.equal((await current()).tables[documents], undefined);
+  assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
+  await index.put(ordinary.slice(0, 3));
+  assert.ok(await published());
+  assert.ok((await current()).tables[documents]);
+
+  // A table that is gone and that no reset dropped: the publish fails, and nothing is deleted.
+  const kept = await names();
+  const after = await current();
+  await index.close();
+  await rm(join(dir, `${documents}.lance`), { recursive: true });
+  const damaged = await open();
+  ({ index, published } = damaged);
+  assert.equal(await published(), false);
+  assert.match(damaged.store.copy!.status().error?.message ?? "", /lacks the table/);
+  assert.deepEqual(await current(), after);
+  assert.deepEqual(
+    (await names()).filter((name) => kept.includes(name)),
+    kept,
+  );
+});
+
+test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {
+  timeout,
+}, async (t) => {
+  const { dir, open, objects } = await place(t);
+  const { index } = await open();
+  t.after(() => index.close());
+  const holding = async (text: string) => {
+    const all = [...(await filesOf(dir)), ...(await objects())];
+    return all.filter(({ bytes }) => bytes.includes(text)).map(({ name }) => name);
+  };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  /** Looks as a server does, with the time between two looks gone by. */
+  const looks = async () => {
+    for (let i = 0; i < 3; i++) {
+      await index.finishRemoval();
+      t.mock.timers.tick(121_000);
+    }
+  };
+  await index.put([...ordinary, { id: "kept", markdown: `${WORD}old` }]);
+
+  // Saved again: the old text starts no rewrite, and no removal waits.
+  await index.put({ id: "kept", markdown: "a new text about bridges" });
+  assert.deepEqual((await index.status()).removal, { complete: true });
+  await looks();
+  assert.ok((await holding(`${WORD}old`)).length > 0, "it waits");
+
+  // A removal is gone within its time, and what waited goes with its rewrite.
+  await index.put({ id: "gone", markdown: `${WORD}gone` });
+  await index.remove(["gone"]);
+  assert.equal((await index.status()).removal?.complete, false);
+  t.mock.timers.tick(121_000);
+  await looks();
+  assert.deepEqual((await index.status()).removal, { complete: true });
+  assert.deepEqual(await holding(`${WORD}gone`), []);
+  assert.deepEqual(await holding(`${WORD}old`), []);
+
+  // With no removal, it goes once it is a day old.
+  await index.put({ id: "kept", markdown: `${WORD}newer` });
+  await index.put({ id: "kept", markdown: "the newest text about bridges" });
+  await looks();
+  assert.ok((await holding(`${WORD}newer`)).length > 0, "it waits");
+  t.mock.timers.tick(24 * 60 * 60_000);
+  await looks();
+  assert.deepEqual(await holding(`${WORD}newer`), []);
+  assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 31);
+});
