@@ -385,25 +385,29 @@ async function compact(
     const stats = index && (await t.indexStats(index.name));
     if (stats && !behind(stats)) return;
   }
-  const optimize = () =>
+  await pastNoVectors(t, () =>
     t.optimize({
       cleanupOlderThan: new Date(replacedBefore),
       compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
-    });
-  try {
-    await optimize();
-  } catch (error) {
-    if (!foundNoVectors(error)) throw error;
-    for (const { columns, indexType } of await t.listIndices())
-      if (indexType === "IvfFlat") await touchVector(t, columns[0]!);
-    await optimize();
-  }
+    }),
+  );
 }
 
 /**
  * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
- * temporary file it did not write.
+ * temporary file it did not write. The upkeep then runs again with one such row among them.
  */
+async function pastNoVectors(t: Lance.Table, upkeep: () => Promise<unknown>): Promise<void> {
+  try {
+    await upkeep();
+  } catch (error) {
+    if (!foundNoVectors(error)) throw error;
+    for (const { columns, indexType } of await t.listIndices())
+      if (indexType === "IvfFlat") await touchVector(t, columns[0]!);
+    await upkeep();
+  }
+}
+
 const foundNoVectors = (error: unknown) =>
   error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
 
@@ -423,13 +427,15 @@ const present = (v: unknown) => v !== null && v !== undefined;
 
 /** Deletes the versions replaced before `cutoff` and changes nothing else. */
 async function pruneTable(t: Lance.Table, cutoff: number): Promise<void> {
-  await t.optimize({
-    cleanupOlderThan: new Date(cutoff),
-    // A write that was cut off leaves files no version names. The caller is the only writer.
-    deleteUnverified: true,
-    // No fragment is this small, so none is merged.
-    compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
-  });
+  await pastNoVectors(t, () =>
+    t.optimize({
+      cleanupOlderThan: new Date(cutoff),
+      // A write that was cut off leaves files no version names. The caller is the only writer.
+      deleteUnverified: true,
+      // No fragment is this small, so none is merged.
+      compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
+    }),
+  );
 }
 
 export class LanceStore implements Store {
@@ -950,27 +956,71 @@ export class LanceStore implements Store {
    */
   private async commit(changes = this.pending): Promise<void> {
     if (!changes) return;
-    const removals = [...changes.removals.values()];
-    changes.removals.clear();
-    await this.mergeInto(REMOVALS_TABLE, removals.map(removalRecord));
+    // One at a time: a second commit of the same save writes what the first has left.
+    const before = changes.committing;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    changes.committing = promise;
+    await before;
+    try {
+      await this.write(changes);
+    } finally {
+      resolve();
+    }
+  }
+
+  /** What was gathered leaves the save only once it is written, so a failed commit loses nothing. */
+  private async write(changes: Changes): Promise<void> {
+    const removals = [...changes.removals];
+    await this.mergeInto(
+      REMOVALS_TABLE,
+      removals.map(([, removal]) => removalRecord(removal)),
+    );
+    for (const [id, removal] of removals)
+      if (changes.removals.get(id) === removal) changes.removals.delete(id);
     if (changes.empty) return;
-    const records = [...changes.rows.values()];
-    const { where } = changes;
-    changes.clear();
+    const { records, where, bounded, written } = changes.gathered();
     const name = this.layout.rowsName;
     const t = await this.table(name, records.length ? "write" : "modify");
-    if (!t) return;
+    if (!t) return written();
     if (!records.length) {
       await t.delete(where!);
-      return;
+      return written();
     }
     await this.addFields(t);
-    const data = this.m.lancedb.makeArrowTable(records, { schema: await t.schema() });
-    await merge(t, "key", where).execute(data);
+    // A record that leaves a column out would make the merge one of some columns, which is slower.
+    const schema = await t.schema();
+    const blank = Object.fromEntries(schema.fields.map((field) => [field.name, null]));
+    const data = this.m.lancedb.makeArrowTable(
+      records.map((record) => ({ ...blank, ...record })),
+      { schema },
+    );
+    await merge(
+      t,
+      "key",
+      (await this.takesOut(t, where, bounded, records)) ? where : undefined,
+    ).execute(data);
+    written();
     // Train on the first write.
     const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
     for (const column of this.scalarColumns(name))
       if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
+  }
+
+  /**
+   * Whether a merge has rows to take out: stored rows that `where` matches and `records` do not
+   * write again. A merge that takes rows out compares every row of the table, and one that does not
+   * looks its keys up, so a new document and one that keeps its parts are saved without.
+   */
+  private async takesOut(
+    t: Lance.Table,
+    where: string | undefined,
+    bounded: boolean,
+    records: Record<string, unknown>[],
+  ): Promise<boolean> {
+    if (where === undefined || !bounded) return where !== undefined;
+    const written = new Set(records.map((record) => record.key));
+    const stored = await t.query().where(where).select(["key"]).toArray();
+    return stored.some((o) => !written.has(o.key));
   }
 
   /** Where the bucket's other objects live, when the store is one. */
@@ -1104,7 +1154,8 @@ export class LanceStore implements Store {
       if (
         stats
           ? (stats.numIndices ?? 1) > INDEX_PARTS || (!this.remote && behind(stats))
-          : (await t.countRows(`${column} IS NOT NULL`)) >= least
+          : // `IS NOT NULL` on the column itself takes seconds once some rows have no vector.
+            (await t.countRows(`array_element(${column}, 1) IS NOT NULL`)) >= least
       )
         due.push(column);
     }
