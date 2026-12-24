@@ -5,10 +5,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CompactSign, UnsecuredJWT } from "jose";
 import { createSigningKeyPair, type SigningKeyEntry } from "../src/keys.ts";
-import { withServerHttp } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { LocalIndex } from "../src/local.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -239,19 +237,14 @@ test("token, signer and request filters intersect on all row routes and tokens c
   );
 });
 
-test("patch hides a document from a filtered token on the lease holder and the next server read", async (t) => {
-  // Release the writer lease before the S3 harness shuts down.
+test("patch hides a document from a filtered token on the server that wrote it and on another", async (t) => {
   const close: Array<() => Promise<void>> = [];
   t.after(async () => {
     await Promise.all(close.map((stop) => stop()));
   });
-  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
-  const store = withServerHttp({
-    uri: `s3://${bucket}/index`,
-    options: { endpoint, region },
-    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
-    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
-  });
+  const shared = await tempDir("patch-token-store");
+  t.after(() => cleanup(shared));
+  const store = { dir: shared };
   const signer = createSigningKeyPair({ maxTokenLifetimeS: 120 });
   async function open() {
     const dir = await tempDir("patch-token");

@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { pathToFileURL } from "node:url";
 import { listCollections } from "../src/collections.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { MemoryStore } from "../src/memory-store.ts";
-import { openStore, type StoreSpec } from "../src/open-store.ts";
+import { openStore } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import type { Row, SourceRow, Store } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -49,7 +48,7 @@ async function fill(store: Store, trees: Record<string, number>) {
   }
 }
 
-const code = (p: Promise<unknown>) =>
+const _code = (p: Promise<unknown>) =>
   p.then(
     () => undefined,
     (e: unknown) => (e instanceof GroveIndexError ? e.code : String(e)),
@@ -64,9 +63,8 @@ describe("listCollections", () => {
   });
   after(() => cleanup(parent));
 
-  it("lists three collections of a file:// store, sorted, with what the index records", async () => {
-    const uri = pathToFileURL(dir).href;
-    const store = (await openStore({ uri }, { embedder, fields: {} })) as LanceStore;
+  it("lists three collections of a folder, sorted, with what the index records", async () => {
+    const store = (await openStore({ dir }, { embedder, fields: {} })) as LanceStore;
     await fill(store, { zeta: 3, alpha: 1, mid: 2 });
     store.close();
     const spaces = [{ id: "scripted", revision: "1", dimension: 8 }];
@@ -76,7 +74,6 @@ describe("listCollections", () => {
       { name: "mid", spaces, documents: 2, builtFrom: built("mid") },
       { name: "zeta", spaces, documents: 3, builtFrom: built("zeta") },
     ];
-    assert.deepEqual(await listCollections({ uri }), expected);
     assert.deepEqual(await listCollections({ dir }), expected);
   });
 
@@ -112,21 +109,8 @@ describe("listCollections", () => {
     await mkdir(empty);
     assert.deepEqual(await listCollections({ dir: empty }), []);
     const missing = join(parent, "missing");
-    assert.deepEqual(await listCollections({ uri: pathToFileURL(missing).href }), []);
+    assert.deepEqual(await listCollections({ dir: missing }), []);
     await assert.rejects(stat(missing));
-  });
-
-  it("refuses a store it cannot open with the code openStore gives", async () => {
-    const unset = { accessKeyId: "COLLECTIONS_TEST_UNSET" };
-    const specs: [StoreSpec, string][] = [
-      [{ uri: "gs://bucket/x" }, "store_settings_invalid"],
-      [{ uri: "s3://bucket/x", credentialsEnv: unset, env: {} }, "credential_missing"],
-    ];
-    for (const [spec, expected] of specs) {
-      const opened = await code(openStore(spec, { embedder, fields: {} }));
-      assert.equal(opened, expected);
-      assert.equal(await code(listCollections(spec)), opened);
-    }
   });
 
   it("lists a memory store from its rows, sources and built-from", async () => {

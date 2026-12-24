@@ -1,7 +1,6 @@
 /** What one operation of a server used: a request, or one step of an ingest job. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { EmbedderInput } from "./embedder.ts";
-import { Histogram } from "./metrics.ts";
 
 /** The usage units an operation is measured in. */
 export type Unit =
@@ -46,17 +45,12 @@ export class Operation {
   outcome = "ok";
   /** What broke, when it was not an error GroveIndex answers with. */
   failure?: Failure;
-  /** Whether nothing else used a store in this process meanwhile, which store counts need. */
-  alone = false;
-  /** Object-store requests, by kind. */
-  readonly store: Record<string, number> = {};
   readonly embedding: { input: string; seconds: number }[] = [];
   /** Where a find spent its time. Stages overlap where the work does. */
   readonly stages: { stage: Stage; seconds: number }[] = [];
   computeMs = 0;
   /** Requests to an embedding service sent again. */
   retries = 0;
-  takeovers = 0;
   pauses = 0;
   /** Seconds each committed document waited for the writer. */
   readonly commitLag: number[] = [];
@@ -103,24 +97,8 @@ export function carried<T>(work: () => T): () => T {
   return () => operations.run(current, work);
 }
 
-// Lance reports its requests for the whole process, so work that overlaps cannot be told apart.
-let running = 0;
-let begun = 0;
-
 export async function operate<T>(op: Operation, work: () => Promise<T>): Promise<T> {
-  const first = running++ === 0;
-  const turn = ++begun;
-  const before = tableRequests();
-  try {
-    return await operations.run(op, work);
-  } finally {
-    running--;
-    op.alone = first && begun === turn;
-    for (const [kind, n] of Object.entries(tableRequests())) {
-      const made = n - (before[kind] ?? 0);
-      if (made > 0) op.store[kind] = (op.store[kind] ?? 0) + made;
-    }
-  }
+  return operations.run(op, work);
 }
 
 /** The `Server-Timing` header of an operation: its stages, its embedder calls and all of it, in milliseconds. */
@@ -175,65 +153,4 @@ export async function embedding<T>(
   } finally {
     op.embedding.push({ input, seconds: (performance.now() - began) / 1000 });
   }
-}
-
-const storeSeconds = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
-/** Requests this process made for the lease, the commit record and the ingest queue. */
-export const controlRequests = new Histogram(storeSeconds);
-
-type Command = (args: never) => Promise<unknown>;
-/** AWS SDK middleware that counts and times each request. */
-export const counted =
-  (next: Command, { commandName = "" }: { commandName?: string }) =>
-  async (args: never) => {
-    const kind = commandName.replace(/Object.*|Command$/g, "").toLowerCase();
-    const began = performance.now();
-    try {
-      return await next(args);
-    } finally {
-      const op = operation();
-      if (op) op.store[kind] = (op.store[kind] ?? 0) + 1;
-      controlRequests.observe({ operation: kind }, (performance.now() - began) / 1000);
-    }
-  };
-
-type Observe = (value: number, attributes: Record<string, string>) => void;
-type Callback = (result: { observe: Observe }) => void;
-type Meters = { getMeter(name: string): unknown };
-const instruments = new Map<string, Callback>();
-
-/** Starts Lance's own request counters, which cover the whole process. */
-export function recordTableRequests(lancedb: {
-  instrumentLanceDbMetrics?: (provider: never) => boolean;
-}) {
-  const instrument = (name: string) => ({
-    addCallback: (callback: Callback) => void instruments.set(name, callback),
-  });
-  const meters: Meters = {
-    getMeter: () => ({ createObservableCounter: instrument, createObservableGauge: instrument }),
-  };
-  lancedb.instrumentLanceDbMetrics?.(meters as never);
-}
-
-const local = new Set(["file", "memory", "file-object-store"]);
-
-/** Lance's figures for remote stores. */
-export function tableMetric(name: string) {
-  const points: { value: number; attributes: Record<string, string> }[] = [];
-  instruments.get(name)?.({
-    observe: (value, attributes) => {
-      if (!local.has(attributes.base ?? "")) points.push({ value, attributes });
-    },
-  });
-  return points;
-}
-
-/** Every object-store request this process made for tables, by kind. */
-export function tableRequests() {
-  const counts: Record<string, number> = {};
-  for (const { value, attributes } of tableMetric("lance_object_store_requests_total")) {
-    const kind = attributes.operation ?? "other";
-    counts[kind] = (counts[kind] ?? 0) + value;
-  }
-  return counts;
 }

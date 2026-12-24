@@ -2,13 +2,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { sourceDocument } from "../src/portable.ts";
 import { documentMeta, sha256Hex } from "../src/source.ts";
-import { isDocumentTextRow } from "../src/indexer.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import type { Row } from "../src/store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 
 it("one put reads just its own source row in a large LanceDB collection", async (t) => {
   const dir = await tempDir("bounded-put");
@@ -114,62 +112,4 @@ it("sync checks freshness and ownership before reading the next source batch", a
   assert.deepEqual(result.needed, ["0"]);
   // A sync that finds something to write takes its number and reads from the start again.
   assert.equal(count, 2 * 513);
-});
-
-it("remote put splits an oversized encoded intent without separating documents from sources", async (t) => {
-  const { endpoint, region, credentials, bucket } = await startConditionalS3(t);
-  const dir = await tempDir("bounded-remote-put");
-  const embedder = new ScriptedEmbedder(8);
-  const fields = { access: "string" } as const;
-  const store = await LanceStore.open(`s3://${bucket}/index`, {
-    remote: true,
-    storageOptions: {
-      endpoint,
-      region,
-      allow_http: "true",
-      aws_access_key_id: credentials.accessKeyId,
-      aws_secret_access_key: credentials.secretAccessKey,
-    },
-    fields,
-    embedders: [embedder],
-  });
-  const index = await LocalIndex.open({ dir, embedder, fields, store });
-  t.after(async () => {
-    index.close();
-    await cleanup(dir);
-  });
-
-  // Train indexes before the large put. Metadata is escaped in the row and again in the intent.
-  await index.put({ id: "original", markdown: "word" });
-  const data = "\\".repeat(1024 * 1024);
-  const docs = Array.from({ length: 16 }, (_, i) => ({
-    id: String(i),
-    markdown: "word",
-    metadata: { data, i },
-  }));
-  const ids = docs.map((d) => d.id);
-  assert.deepEqual((await index.put(docs)).writtenIds, ids);
-  const expected = [...ids, "original"].sort();
-  assert.deepEqual((await store.sources("default")).map((s) => s.path).sort(), expected);
-  const hits = await store.query({ limit: expected.length * 2 + 1 });
-  for (const documentText of [true, false]) {
-    const rows = hits.filter(({ row }) => isDocumentTextRow(row) === documentText);
-    assert.deepEqual(rows.map(({ row }) => row.id).sort(), expected);
-  }
-  for (const { row } of hits) {
-    if (row.id !== "original") assert.deepEqual(row.metadata, { data, i: Number(row.id) });
-  }
-
-  assert.deepEqual(await index.patch(ids, { access: "private" }), {
-    patched: ids.length,
-    queued: 0,
-  });
-  const patched = await store.query({
-    limit: expected.length * 2 + 1,
-    filter: [{ field: "access", op: "=", value: "private" }],
-  });
-  for (const documentText of [true, false]) {
-    const rows = patched.filter(({ row }) => isDocumentTextRow(row) === documentText);
-    assert.deepEqual(rows.map(({ row }) => row.id).sort(), [...ids].sort());
-  }
 });

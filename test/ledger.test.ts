@@ -33,9 +33,12 @@ test("work for one id is taken in order, and a removal cancels its waiting saves
     ledger.queue({ job, collection: "c", documents, file: job });
   assert.deepEqual(queue("one", [put("a"), put("b")]), { seqs: [1, 2], files: [], known: false });
   assert.deepEqual(queue("two", [{ id: "a", kind: "patch" }])?.seqs, [3]);
-  // The patch waits for the save before it; the other id does not.
-  assert.deepEqual(seqs(ledger), [1, 2]);
+  // A patch does not wait for the save before it: the save waits for the patch, and has its fields.
+  assert.deepEqual(seqs(ledger), [2, 3]);
+  assert.equal(ledger.amend(1, { size: 1 }, 3), true);
+  assert.deepEqual(ledger.waiting("c")[0]?.details, { patched: { size: 1 }, patchedBy: 3 });
   assert.deepEqual(ledger.done([1]), { seqs: [1], files: [] });
+  assert.equal(ledger.amend(1, { size: 2 }, 3), false);
   assert.deepEqual(seqs(ledger), [2, 3]);
 
   // A removal replaces the waiting patch of its id, and the patch's queue file is free.
