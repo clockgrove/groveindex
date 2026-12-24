@@ -114,6 +114,12 @@ const PART = 64 * 2 ** 20;
 const REQUEST_MS = 5_000;
 /** How long a transfer may go without moving a byte before it is ended. */
 const STALL_MS = 60_000;
+/**
+ * The same for an upload of at most `SMALL` bytes, which are all handed over at once. A larger one
+ * can still be on its way, or the bucket be putting its parts together, when nothing moves here.
+ */
+const SMALL_STALL_MS = 15_000;
+const SMALL = 256 * 1024;
 /** The first pause before a failed publish or delete is tried again, and the longest. Each pause doubles. */
 const RETRY_MS = 1_000;
 const RETRY_MAX_MS = 300_000;
@@ -160,16 +166,17 @@ async function each<T>(
 
 /**
  * Runs one transfer under a signal that ends it when the copy is closed, or when no byte has moved
- * for `STALL_MS`; `moved` is called for every piece that did.
+ * for `stallMs`; `moved` is called for every piece that did.
  */
 async function transfer<T>(
   closed: AbortSignal | undefined,
   work: (signal: AbortSignal, moved: () => void) => Promise<T>,
+  stallMs = STALL_MS,
 ): Promise<T> {
   const stalled = new AbortController();
   const timer = setTimeout(
     () => stalled.abort(new GroveIndexError("unavailable", "A transfer with the bucket stalled.")),
-    STALL_MS,
+    stallMs,
   );
   const signal = closed ? AbortSignal.any([closed, stalled.signal]) : stalled.signal;
   try {
@@ -320,7 +327,8 @@ async function send<T>(
   closed: AbortSignal | undefined,
   request: (Body: Readable | string, abortSignal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  if (end === start) return transfer(closed, (abortSignal) => request("", abortSignal));
+  const stallMs = end - start > SMALL ? STALL_MS : SMALL_STALL_MS;
+  if (end === start) return transfer(closed, (abortSignal) => request("", abortSignal), stallMs);
   const handle = typeof from === "string" ? await open(from) : undefined;
   const source = handle
     ? handle.createReadStream({ start, end: end - 1, autoClose: false })
@@ -346,6 +354,7 @@ async function send<T>(
         moved = move;
         return request(body, abortSignal);
       },
+      stallMs,
     );
   } finally {
     source.unpipe(body);

@@ -27,7 +27,6 @@ import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
-import { documentTimeout } from "./sandbox.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
@@ -45,8 +44,8 @@ export type CopySettings = ObjectStoreSettings & {
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
-/** How long a save waits for the copy where no server sets a time for a document: as long as that. */
-const CONFIRM_MS = 600_000;
+/** How long a save waits for the copy: with its other work, less than a proxy waits for an answer. */
+const CONFIRM_MS = 60_000;
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -389,7 +388,7 @@ export class FolderCopy {
       }
     })();
     // The publish goes on after the caller's time is up: its save is then in the copy later.
-    const limit = AbortSignal.timeout(documentTimeout() ?? CONFIRM_MS);
+    const limit = AbortSignal.timeout(CONFIRM_MS);
     const late = Promise.withResolvers<never>();
     const stop = () =>
       late.reject(
