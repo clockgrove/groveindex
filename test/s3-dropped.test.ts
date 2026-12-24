@@ -7,7 +7,13 @@ import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 async function bucket(t: TestContext) {
   const s3 = await startConditionalS3(t);
   const { endpoint, region, credentials } = s3;
-  const client = new S3Client({ endpoint, region, credentials, forcePathStyle: true });
+  const client = new S3Client({
+    endpoint,
+    region,
+    credentials,
+    forcePathStyle: true,
+    maxAttempts: 1,
+  });
   t.after(() => client.destroy());
   const root = { client, target: (key: string) => ({ Bucket: s3.bucket, Key: `index/${key}` }) };
   const read = async (key: string) => (await readS3Object(root, key, 1024)).bytes.toString();
