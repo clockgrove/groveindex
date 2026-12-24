@@ -511,11 +511,6 @@ interface FindQuery extends ReadOptions {
    * that matched. Absent or 0, a hit has only its `text`.
    */
   context?: number;
-  /** findAcross requests extra results while retaining the caller's limit and example grouping. */
-  merge?: {
-    limit?: number;
-    examples: number[];
-  };
   words?: string;
   like?: Example | Example[];
   where?: string | string[];
@@ -535,11 +530,6 @@ interface FindQuery extends ReadOptions {
 
 ```ts
 interface FindResult {
-  /** Internal paging information for findAcross. Only unranked results have a total. */
-  merge?: {
-    limit: number;
-    total?: number;
-  };
   nextCursor?: string;
   hits: IndexHit[];
   /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
@@ -1066,8 +1056,6 @@ interface PutOptions {
   };
   /** The id of a paid or off-machine transcriber the caller allows to run on this put's audio. */
   transcriber?: string;
-  /** Folders a document's `file` must lie in, by its real path. */
-  within?: string[];
 }
 ```
 
@@ -1615,8 +1603,6 @@ interface FeedSourceOptions {
   feeds?: string[];
   /** The path of a local OPML file whose outlines' `xmlUrl` are feed URLs too. */
   opml?: string;
-  /** The folder `opml` must lie in, by its real path. */
-  within?: string;
   /** Where fetched bodies are kept, content-addressed: `<state>/feeds`. */
   cacheDir: string;
   /** Fetch only public https URLs. */
