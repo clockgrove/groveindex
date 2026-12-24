@@ -241,6 +241,8 @@ export async function openBench(embedder: Embedder): Promise<Bench> {
     embedder: timedEmbedder(embedder, timings),
     timings,
     async close() {
+      // The upkeep may still be writing.
+      await lance.rest();
       lance.close();
       await rm(root, { recursive: true, force: true });
     },
