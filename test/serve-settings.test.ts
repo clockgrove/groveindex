@@ -62,7 +62,7 @@ test("serve takes every setting from the environment, and loads its models at on
     CLOUDFLARE_REGION: "ENAM",
     CLOUDFLARE_LOCATION: "iad01",
     GROVEINDEX_PORT: "0",
-    GROVEINDEX_REGION: "",
+    GROVEINDEX_EMBEDDER_REGION: "",
   });
   const client = new GroveIndexClient({ url, key: bearer, collection: "photos" });
   await client.put({ id: "bridge", sha256, mediaType: "image/png" });
@@ -142,7 +142,7 @@ test("a hosted embedder's key is read from one fixed variable, and runs only whe
     ...base,
     GROVEINDEX_VARIANT: "slim",
     GROVEINDEX_EMBEDDER: hosted,
-    GROVEINDEX_DIMENSION: "1536",
+    GROVEINDEX_EMBEDDER_DIMENSION: "1536",
   });
   const { spaces } = await new GroveIndexClient({ url, key: bearer }).describe();
   assert.deepEqual(
