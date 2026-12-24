@@ -1597,8 +1597,9 @@ export class FolderSaves {
       for (const [seq, error] of failures)
         dropped.push(...ledger.fail(seq, failureFor(error)).files);
       dropped.push(...ledger.done(rows.map(({ seq }) => seq)).files);
+      // Only of what this commit made: another program's commit has noted its own.
       ledger.missed(
-        rows.flatMap(({ seq, kind }) =>
+        live.flatMap(({ seq, kind }) =>
           kind !== "put" && !applied.has(seq) && !failures.has(seq) ? [seq] : [],
         ),
       );
@@ -1657,6 +1658,8 @@ export class FolderSaves {
       this.pauses.delete(row.seq);
       this.kept.delete(row.seq);
       if (!this.waited.has(row.seq)) continue;
+      // Another program's commit made it, and noted in the ledger whether it changed anything.
+      if (row.kind !== "put" && states.get(row.seq) === "done") continue;
       const error = failures.get(row.seq);
       // A save whose rows a commit wrote before it failed is written, by this very row.
       const written = row.kind === "put" && stored.get(row.id) === row.seq;

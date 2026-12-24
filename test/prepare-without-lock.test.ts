@@ -225,3 +225,44 @@ it("a patch and a removal that another program's commit makes count what the ind
     assert.deepEqual([patched ?? removed, queued], [0, 1]);
   }
 });
+
+it("a patch that another program's commit made after this program took it counts the document it changed", {
+  timeout,
+}, async (t) => {
+  const { open } = await setup(t);
+  const first = await open();
+  const second = await open();
+  await first.index.put(note("there", "words that are there"));
+  const saves = second.jobs as unknown as { waited: Set<number> };
+
+  // The second program takes the patch with a save, and commits only after the first has made it.
+  const { store } = second;
+  const lock = store.hold;
+  const made = Promise.withResolvers<void>();
+  let patch: Promise<unknown> | undefined;
+  store.hold = async (...args) => {
+    if (patch) await made.promise;
+    else {
+      patch = second.index.patch("there", { size: 1 });
+      await until(async () => saves.waited.size === 2);
+    }
+    return lock.apply(store, args);
+  };
+  t.after(() => {
+    store.hold = lock;
+    made.resolve();
+  });
+  const put = second.index.put(note("new", "new words"));
+  await until(async () => patch !== undefined);
+  const ledger = (await first.store.ledger())!;
+  const waits = () => ledger.waiting().some((row) => row.kind === "patch");
+  await until(async () => waits());
+  const { job } = await first.jobs.submit({ documents: note("other", "other words") });
+  await first.jobs.wait(job);
+  await until(async () => !waits());
+  made.resolve();
+  await put;
+  const { patched, queued } = (await patch) as Record<string, number>;
+  assert.deepEqual([patched, queued], [1, 0]);
+  assert.equal((await second.held("there"))?.fields.size, 1);
+});
