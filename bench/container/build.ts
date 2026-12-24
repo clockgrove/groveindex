@@ -54,12 +54,13 @@ export async function build(o: { store: StoreSpec; spaces: Embedder[]; documents
   if (found.some((c) => c.name === "default" && c.documents === o.documents)) return false;
   const [embedder, ...spaces] = o.spaces.map(blended);
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
+  const fields = { ...SURFACE_FIELDS, ...BENCH_FIELDS };
   // A folder here is on its way into a bucket, so it keeps a bucket's tables.
   const store =
     "dir" in o.store
       ? await LanceStore.open(o.store.dir, {
           embedders: [embedder!, ...spaces],
-          fields: SURFACE_FIELDS,
+          fields,
           bucketTables: true,
         })
       : o.store;
@@ -69,7 +70,7 @@ export async function build(o: { store: StoreSpec; spaces: Embedder[]; documents
     store,
     embedder: embedder!,
     spaces,
-    fields: { ...SURFACE_FIELDS, ...BENCH_FIELDS },
+    fields,
   });
   try {
     await syncSource(index, collection(o.documents, await sentences()), { batch: 5_000 });
