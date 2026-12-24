@@ -8,6 +8,7 @@
  * Copyright (c) 2004,2005, Richard Boulton
  * Copyright (c) 2013, Yoshiki Shibukawa
  * Copyright (c) 2006-2025, Olly Betts
+ * Copyright (c) 2005, Jacques Savoy
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -214,16 +215,18 @@ const COMMON = Object.values(LISTS).map((words) => new Set(words.split(/\s+/)));
 const ENGLISH = COMMON[0] as Set<string>;
 
 /**
- * The common words of the query's own language, the one most of them belong to. A word common in one
- * language tells documents apart in another, such as "war" or "die". One such word is no sign of
- * another language, so "war machine" is English.
+ * The common words of the query's own language, since a word common in one language tells documents
+ * apart in another, such as "war" or "die". A query is in English unless three different words are
+ * common in another language and not in English, and they outnumber its common English words. Fewer
+ * are often a name or an English phrase: "De La Soul", "men at work".
  */
 function commonIn(words: string[]): Set<string> {
+  const known = [...new Set(words)];
   let common = ENGLISH;
-  let most = 0;
+  let most = Math.max(2, known.filter((word) => ENGLISH.has(word)).length);
   for (const list of COMMON) {
-    const hits = new Set(words.filter((word) => list.has(word))).size;
-    if (hits > most && (list === ENGLISH || hits > 1)) {
+    const hits = known.filter((word) => list.has(word) && !ENGLISH.has(word)).length;
+    if (hits > most) {
       common = list;
       most = hits;
     }
@@ -233,8 +236,9 @@ function commonIn(words: string[]): Set<string> {
 
 /** The words of a query that tell documents apart, or all of them when every one is common. */
 export function tellingWords(query: string): string {
-  const words =
-    query.replaceAll("\u2019", "'").match(/[\p{L}\p{M}\p{N}\u200c\u200d]+(?:'\p{L}+)*/gu) ?? [];
+  const words = (
+    query.replaceAll("\u2019", "'").match(/[\p{L}\p{M}\p{N}\u200c\u200d]+(?:'\p{L}+)*/gu) ?? []
+  ).flatMap((word) => (ENGLISH.has(word.toLowerCase()) ? word : word.split("'")));
   const plain = words.map((word) =>
     word.includes("'") ? word.toLowerCase() : plainWords(word).toLowerCase(),
   );
