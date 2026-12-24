@@ -65,6 +65,7 @@ async function cloudflare(t: TestContext, main = TEMPLATE) {
       GROVEINDEX_DEPLOY: { id: "1" },
     } as Record<string, unknown>,
     image: "one",
+    cron: true,
     /** Images whose server never gets ready. */
     bad: new Set<string>(),
     /** The image whose server does not answer, and the method no slot can be reached for. */
@@ -103,7 +104,7 @@ async function cloudflare(t: TestContext, main = TEMPLATE) {
       for (const until = Date.now() + ms; Date.now() < until; ) {
         t.mock.timers.tick(SECOND);
         for (const o of [...objects.values()]) o.due();
-        if (Date.now() % MINUTE === 0)
+        if (cf.cron && Date.now() % MINUTE === 0)
           void worker.scheduled({ cron: "* * * * *" }, bindings()).catch(() => {});
         for (let i = 0; i < 20; i++) await new Promise(setImmediate);
         await each?.();
@@ -438,6 +439,18 @@ test("a version that never gets ready changes nothing, and the status says so", 
     ["two"],
   );
   assert.equal((await cf.ask()).server, undefined);
+});
+
+test("an update needs no cron trigger, which Cloudflare can hold back after a deploy", async (t) => {
+  const cf = await cloudflare(t);
+  assert.equal((await Promise.all([cf.ask(), cf.pass(10 * SECOND)]))[0].status, 200);
+  cf.cron = false;
+  cf.deploy({ image: "two" });
+  await cf.pass(3 * MINUTE);
+  assert.deepEqual(
+    cf.running().map(({ image }) => image),
+    ["two"],
+  );
 });
 
 test("a deploy during an update takes its place", async (t) => {
