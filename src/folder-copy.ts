@@ -21,7 +21,7 @@ import {
 } from "./bucket-copy.ts";
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
-import { FOLDER_FORMAT_VERSION } from "./index-format.ts";
+import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
@@ -32,8 +32,6 @@ export type CopySettings = ObjectStoreSettings & { env?: Record<string, string |
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
-/** In a folder from the start of an adopt until it is complete. */
-export const ADOPTING = "adopting";
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -87,6 +85,8 @@ export interface CopyStatus {
   writer: boolean;
   /** The saves, patches and removals made here that the copy does not hold yet. */
   lacking: number;
+  /** Whether this server is sending to the bucket now: a publish, or the deletes that follow one. */
+  publishing: boolean;
   /** Why the last publish failed, while it is tried again. */
   error?: { code: string; message: string };
 }
@@ -124,12 +124,6 @@ export class FolderCopy {
    * reached, and catches up later.
    */
   static async open(dir: string, ledger: Ledger, settings: CopySettings): Promise<FolderCopy> {
-    if (existsSync(join(dir, ADOPTING)))
-      throw new GroveIndexError(
-        "store_settings_invalid",
-        `The folder ${dir} was not taken over completely: the adopt command ended early.`,
-        { hint: "Run `gidx adopt` on the folder again." },
-      );
     const own = new FolderCopy(dir, ledger, copyBucket(settings));
     const landed = () => ledger.marks().landed !== undefined;
     try {
@@ -232,6 +226,7 @@ export class FolderCopy {
     return {
       writer: !this.replaced,
       lacking: this.ledger.lacking(),
+      publishing: this.reaching > 0,
       ...(!this.replaced && this.failure !== undefined && { error: shown(this.failure) }),
     };
   }

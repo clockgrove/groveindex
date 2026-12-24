@@ -67,6 +67,7 @@ import type { Retention } from "./hosted/route.ts";
 import {
   applyFormat,
   checkFormat,
+  ADOPTING,
   FOLDER_FORMAT_VERSION,
   FORMAT_TABLE,
   FORMAT_VERSION,
@@ -789,6 +790,12 @@ export class LanceStore implements Store {
    * `platform_unsupported` before LanceDB is imported.
    */
   static async open(dir: string, options: LanceStoreOptions): Promise<LanceStore> {
+    if (!options.remote && existsSync(join(dir, ADOPTING)))
+      throw new GroveIndexError(
+        "store_settings_invalid",
+        `The folder ${dir} was not taken over completely: the adopt command ended early.`,
+        { hint: "Run `gidx adopt` on the folder again." },
+      );
     assertSupportedPlatform(options.platform);
     checkFields(options.fields);
     const m = await (options.importLance ?? importLanceDefault)();
