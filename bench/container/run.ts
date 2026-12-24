@@ -55,7 +55,7 @@ const CALLER_BESIDE: Record<string, string | undefined> = {
   ENAM: "aws:us-east-1",
   WEUR: "aws:eu-west-1",
 };
-/** Warm searches: the slowest 95 of 100 end to end, at `CONCURRENCY` at a time. */
+/** Warm searches by words: 95 of 100 end to end, at `CONCURRENCY` at a time. */
 export const CEILING_MS = 500;
 const CONCURRENCY = 4;
 // Runs of different kinds go side by side, and each removes only what it deployed.
@@ -106,9 +106,9 @@ export interface Row {
   like?: number;
 }
 
-/** The smallest size whose p95s are within the ceiling, if one is. */
+/** The smallest size whose searches by words are within the ceiling, if one is. */
 export const smallest = (rows: Row[], image: Image): string | undefined =>
-  rows.find((r) => r.image === image && r.words <= CEILING_MS && (r.like ?? 0) <= CEILING_MS)?.size;
+  rows.find((r) => r.image === image && r.words <= CEILING_MS)?.size;
 
 /** The template's settings with the bench's own over them. */
 export function serverConfig(

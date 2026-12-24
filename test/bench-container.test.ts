@@ -65,8 +65,8 @@ it("names the smallest size that meets the ceiling", () => {
     190,
   );
   const rows = [
-    { image: "full" as const, size: "standard-2", words: 200, like: 600 },
-    { image: "full" as const, size: "standard-3", words: 150, like: 500 },
+    { image: "full" as const, size: "standard-2", words: 600, like: 900 },
+    { image: "full" as const, size: "standard-3", words: 500, like: 900 },
   ];
   assert.equal(smallest(rows, "full"), "standard-3");
   assert.equal(smallest(rows, "slim"), undefined);

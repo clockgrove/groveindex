@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { GroveIndexClient } from "../../src/client.ts";
+import { percentile } from "../metrics.ts";
 
 /** What the template's Durable Object keeps of the last start, and whether the Container runs. */
 export interface State {
@@ -80,14 +81,18 @@ const listed = (errors: Map<string, number>) =>
 /** Waits for the start that no request asks for. A cron trigger can take 15 minutes to be in force. */
 export async function started(state: Awake["state"], log: Awake["log"]): Promise<void> {
   const deployed = Date.now();
+  let last = "";
   for (;;) {
     // The bench's Worker answers a little after its deploy.
-    const now = await state().catch(() => undefined);
+    const now = await state().catch((error: unknown) => {
+      last = `The last look failed: ${error}`;
+    });
+    if (now) last = `The last look: ${JSON.stringify(now)}`;
     if (now?.running) {
       log(`Started without a request, ${seconds(now.at - deployed)} after the deploy ended.`);
       return;
     }
-    if (Date.now() - deployed > 20 * 60_000) throw new Error("No cron trigger started it.");
+    if (Date.now() - deployed > 20 * 60_000) throw new Error(`No cron trigger started it. ${last}`);
     await sleep(5_000);
   }
 }
@@ -139,11 +144,25 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
     `No request for ${quietMinutes} minutes: the same process still ran, ${up} s old, and the alarm looked ${looks} times.`,
   );
 
+  /** Searches until one is answered, and gives when that was. */
+  const first = async () => {
+    for (const start = Date.now(); ; await sleep(250))
+      try {
+        await client.find({ words: "quillon" });
+        return Date.now();
+      } catch (error) {
+        if (Date.now() - start > 5 * 60_000) throw error;
+      }
+  };
+
   let killed = Date.now();
   await o.kill();
   await sleep(90_000);
   let now = await o.state();
   assert.ok(now.running && now.restarts === before.restarts + 1, JSON.stringify(now));
+  const begun = Date.now();
+  await client.find({ words: "quillon" });
+  const search = Date.now() - begun;
   await finds("quillon", "note");
   assert.equal(
     (await client.status()).server?.restarts,
@@ -151,20 +170,27 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
     "its status does not count it",
   );
   log(
-    `Killed, and left alone for 90 s: started again after ${seconds(now.at - killed)}. ${await came()} A search then worked, and its status says ${now.restarts} restart.`,
+    `Killed, and left alone for 90 s: started again after ${seconds(now.at - killed)}. ${await came()} Its first search then took ${search} ms, and its status says ${now.restarts} restart.`,
   );
 
-  for (let kill = 0; kill < 3; kill++) {
+  const searched: number[] = [];
+  for (let kill = 0; kill < 5; kill++) {
     killed = Date.now();
     await o.kill();
     const { restarts } = now;
-    const back = await asked(o, async () => (await o.state()).restarts > restarts);
+    const [back] = await Promise.all([
+      asked(o, async () => (await o.state()).restarts > restarts),
+      first().then((at) => searched.push(at - killed)),
+    ]);
     now = await o.state();
     log(
       `Killed under requests: started again after ${seconds(now.at - killed)}, no answer for ${seconds(back.gap)}. Errors: ${listed(back.errors)}. ${await came()}`,
     );
     await sleep(20_000);
   }
+  log(
+    `Five kills: the first search was answered after ${seconds(percentile(searched, 0.5))}, at worst ${seconds(Math.max(...searched))}.`,
+  );
 
   const same = { at: now.at, age: await age(), read: Date.now(), born: now.born };
   await o.update({});
