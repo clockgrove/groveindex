@@ -187,6 +187,7 @@ export class Parts {
     let bytes = 0;
     try {
       const file = await open(temporary, "wx");
+      let written: number;
       try {
         for await (const chunk of chunks) {
           bytes += chunk.length;
@@ -197,9 +198,11 @@ export class Parts {
               { details: { limit } },
             );
           hash.update(chunk);
-          await file.write(chunk);
+          // Every byte of it: one write may take fewer.
+          await file.appendFile(chunk);
         }
         await file.sync();
+        written = (await file.stat()).size;
       } finally {
         await file.close();
       }
@@ -209,6 +212,10 @@ export class Parts {
           details: { sha256: name, actual },
         });
       if (bytes === 0) throw invalid("A part has at least one byte.");
+      if (written !== bytes)
+        throw new GroveIndexError("unavailable", "The part was not written whole.", {
+          details: { bytes, written },
+        });
       await rename(temporary, join(this.folder, actual));
       await syncFolders(this.folder, made ? this.dir : this.folder);
       return { part: actual, bytes };
@@ -494,15 +501,15 @@ export async function queuedDocument(dir: string, doc: SyncDocument): Promise<Sy
   return { ...doc, content: { ...doc.content, views } };
 }
 
-/** The parts of a folder that nothing names, the oldest first. */
-async function unnamed(dir: string): Promise<{ path: string; at: number }[]> {
+/** The parts of a folder that nothing names, the oldest first: `whole` unless still being written. */
+async function unnamed(dir: string): Promise<{ path: string; at: number; whole: boolean }[]> {
   const root = join(dir, PARTS_FOLDER);
-  const found: { path: string; at: number }[] = [];
+  const found: { path: string; at: number; whole: boolean }[] = [];
   for (const collection of await readdir(root).catch(() => [])) {
     for (const name of await readdir(join(root, collection)).catch(() => [])) {
       const path = join(root, collection, name);
       const file = await stat(path).catch(() => undefined);
-      if (file?.isFile()) found.push({ path, at: file.mtimeMs });
+      if (file?.isFile()) found.push({ path, at: file.mtimeMs, whole: NAME.test(name) });
     }
   }
   return found.sort((a, b) => a.at - b.at);
@@ -516,7 +523,8 @@ export async function sweepParts(dir: string, now = Date.now()): Promise<void> {
 
 /**
  * Does `check`, which fails with `disk_full` when a save has no room. Parts that nothing names
- * then make way, the oldest first, until it passes or none is left.
+ * then make way, the oldest first, until it passes or none is left. One that is being written
+ * stays: its sender is still here.
  */
 export async function withRoom(dir: string, check: () => Promise<void>): Promise<void> {
   const full = (error: unknown) => error instanceof GroveIndexError && error.code === "disk_full";
@@ -524,7 +532,8 @@ export async function withRoom(dir: string, check: () => Promise<void>): Promise
     return await check();
   } catch (error) {
     if (!full(error)) throw error;
-    for (const { path } of await unnamed(dir)) {
+    for (const { path, whole } of await unnamed(dir)) {
+      if (!whole) continue;
       await rm(path, { force: true });
       try {
         return await check();

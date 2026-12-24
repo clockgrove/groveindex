@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { type IncomingMessage, request } from "node:http";
 import { readdir, readFile, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -354,6 +356,36 @@ test("parts that nothing names make way for a save, and a document over the disk
     [["large", "disk_full"]],
   );
   assert.equal(result.written, 2);
+});
+
+test("a part that is arriving stays when a save needs room", async (t) => {
+  const { server, client, dir } = await serve(t);
+  disk(t, 4 * MiB);
+  const bytes = picture("slow", MiB);
+  const part = sha256Hex(bytes);
+  const { hostname, port } = new URL(server.url);
+  const sending = request({
+    hostname,
+    port,
+    method: "PUT",
+    path: partPath("default", part),
+    headers: { authorization: `Bearer ${bearer}`, "content-length": bytes.length },
+  });
+  const answered = once(sending, "response") as Promise<[IncomingMessage]>;
+  sending.write(bytes.subarray(0, MiB / 2));
+  const folder = join(dir, "parts", sha256Hex("default"));
+  await until(async () =>
+    (await readdir(folder).catch(() => [])).some((name) => name.endsWith(".part")),
+  );
+  // No part can make way, so the save is refused and the upload goes on.
+  await assert.rejects(client.put({ id: "small", markdown: "x ".repeat(MiB) }), {
+    code: "disk_full",
+  });
+  sending.end(bytes.subarray(MiB / 2));
+  const [reply] = await answered;
+  reply.resume();
+  assert.equal(reply.statusCode, 200);
+  assert.deepEqual(await readdir(folder), [part]);
 });
 
 test("a part is no larger than the server takes in one request", async (t) => {
