@@ -44,6 +44,7 @@ import { manifestFiles } from "./lance-files.ts";
 import { COPIED, Ledger, LOCAL } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
+import { slots } from "./several.ts";
 
 /** A bucket, or a place below a prefix in one. */
 export interface Bucket {
@@ -122,22 +123,6 @@ const status = (error: unknown) =>
 const refused = (error: unknown) => [409, 412].includes(status(error) ?? 0);
 const code = (error: unknown) => (error as { code?: unknown } | undefined)?.code;
 
-/** Runs the requests given to it at most `PARALLEL` at once, in the order they came. */
-function slots() {
-  let free = PARALLEL;
-  const waiting: (() => void)[] = [];
-  return async <T>(request: () => Promise<T>): Promise<T> => {
-    if (free) free--;
-    else await new Promise<void>((turn) => waiting.push(turn));
-    try {
-      return await request();
-    } finally {
-      const next = waiting.shift();
-      if (next) next();
-      else free++;
-    }
-  };
-}
 type Slot = ReturnType<typeof slots>;
 
 /**
@@ -578,8 +563,8 @@ export class BucketCopy {
   private publishFailure?: unknown;
   private deleteFailure?: unknown;
   private readonly closed = new AbortController();
-  private readonly uploads = slots();
-  private readonly deletes = slots();
+  private readonly uploads = slots(PARALLEL);
+  private readonly deletes = slots(PARALLEL);
 
   private readonly options: BucketCopyOptions;
 
@@ -1152,7 +1137,7 @@ export async function restore(
 }
 
 async function fill(bucket: Bucket, dir: string, record: Current, mark: string | undefined) {
-  const slot = slots();
+  const slot = slots(PARALLEL);
   const wanted = new Map<string, number | undefined>();
   const manifests = new Map<string, Buffer>();
   await each(Object.values(record.tables), async (key, closed) => {
