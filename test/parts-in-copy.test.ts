@@ -10,7 +10,7 @@ import { sha256Hex } from "../src/source.ts";
 import { syncSource } from "../src/sync-source.ts";
 import { bearer } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { picture, pictures } from "./helpers/pictures.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
@@ -22,7 +22,7 @@ const PART = /\/queue\/[0-9a-f]{64}\.[0-9a-f]{16}\.[0-9a-f-]{36}$/;
 async function place(t: TestContext) {
   const s3 = await startConditionalS3(t);
   const dir = await tempDir("parts-in-copy");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const server = await serveProcess(
     t,
     [

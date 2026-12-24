@@ -213,7 +213,7 @@ The full-text index and a B-tree on each of these columns are built by the first
 
 A source lookup combines the collection (`tree`) and path. A cache lookup combines the collection, embedder and content hash, then selects the requested view. The same content in two collections is embedded once for each. A cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. A batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
 
-A space's vectors are compared one by one until it holds 10,000 of them. The next batch written then builds a vector index, one for each space, which a search keeps in memory while it fits in [LanceDB's cache](operations.md), unlike the column. A search whose filter and kinds keep at least half of the rows, or that has neither, reads the groups of the index nearest the question, and more of them when those do not fill the answer. That finds nearly all of the nearest rows, not all. When they keep fewer rows, or fewer than the search asks for, it compares every vector they keep, so none is missed. The [store bench](bench.md#vector-index) has the numbers and settings. Some rows are compared outside the index:
+A space's vectors are compared one by one until it holds 10,000 of them. The next batch written then builds a vector index, one for each space, which keeps a few bits of each vector and so stays small in [LanceDB's cache](operations.md). A search reads all of it, with or without a filter, and compares the best rows again by their whole vectors. You can count on true scores; among rows that are almost equally near, which come first may differ from comparing every vector. The [store bench](bench.md#vector-index) has the numbers and settings. Some rows are compared outside the index:
 
 - Rows the index does not cover yet, so a new document is found at once. The upkeep adds them, once more than 10,000 wait.
 - The rows of a search filtered to named ids or hashes.
@@ -261,7 +261,7 @@ From 1.0, what works keeps working until the next major version, for:
 
 A minor release may add fields, options and error codes, so accept the ones you do not know.
 
-The promise leaves out the [`Store`](library.md#writing-a-store-adapter) interface and its types, and the helper functions and constants: model manifests, vector maths, hashing, downloads and rank fusion.
+The promise leaves out the helper functions and constants: model manifests, vector maths, hashing, downloads and rank fusion.
 
 A client and a server of the same major version work together whatever their minor versions, from 1.0 on. Before 1.0 they need the same minor version. See [the v1 contract](server.md#the-v1-contract).
 

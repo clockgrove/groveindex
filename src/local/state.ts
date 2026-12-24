@@ -9,7 +9,7 @@ import type { FolderSaves } from "../step.ts";
 import type { StoreSpec } from "../open-store.ts";
 import type { Source, SourceDocument } from "../source.ts";
 import type { EraseOptions, Store } from "../store.ts";
-import type { LocalIndexOptions } from "./options.ts";
+import type { LocalOptions } from "./options.ts";
 
 export const isStore = (s: StoreSpec | Store): s is Store =>
   typeof (s as Store).query === "function" && typeof (s as Store).sources === "function";
@@ -20,14 +20,14 @@ export const invalid = (message: string, details?: Record<string, unknown>): Gro
 /** What the operations of an index share. */
 export class IndexState {
   readonly collection: string;
-  readonly o: LocalIndexOptions;
+  readonly o: LocalOptions;
   readonly store: Store;
   readonly root: string | Store;
   readonly spaces: Embedder[];
   engine!: SearchIndex;
   listed = new Map<string, SourceDocument>();
 
-  constructor(o: LocalIndexOptions, store: Store) {
+  constructor(o: LocalOptions, store: Store) {
     this.o = o;
     this.collection = o.collection ?? "default";
     this.store = store;

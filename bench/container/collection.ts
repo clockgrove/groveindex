@@ -182,6 +182,7 @@ export function blended(inner: Embedder): Embedder {
 
 /** Queries no two of which are the same, so that no cache answers one. */
 export function queries(kind: "words" | "like", count: number, lines: string[]): FindQuery[] {
+  const asked = new Set<string>();
   return Array.from({ length: count }, (_, i): FindQuery => {
     const next = random(`${kind}-query-${i}`);
     if (kind === "like")
@@ -189,10 +190,14 @@ export function queries(kind: "words" | "like", count: number, lines: string[]):
         like: [{ image: Buffer.from(picture(`query-${i}`)).toString("base64") }],
         limit: 10,
       };
-    const words = pick(lines, next)
-      .replace(/[^\p{L}\s]/gu, " ")
-      .split(/\s+/);
-    const other = pick(lines, next).replace(/[^\p{L}\s]/gu, " ");
-    return { words: `${words.slice(0, 4).join(" ")} ${other.split(/\s+/)[1]}`.trim(), limit: 10 };
+    const letters = () =>
+      pick(lines, next)
+        .replace(/[^\p{L}\s]/gu, " ")
+        .split(/\s+/);
+    let words: string;
+    do words = `${letters().slice(0, 4).join(" ")} ${letters()[1]}`.trim();
+    while (asked.has(words));
+    asked.add(words);
+    return { words, limit: 10 };
   });
 }
