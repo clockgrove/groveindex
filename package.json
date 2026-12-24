@@ -62,7 +62,7 @@
     "@aws-sdk/client-s3": "3.1194.0",
     "@aws-sdk/lib-storage": "3.1194.0",
     "@aws-sdk/s3-request-presigner": "3.1194.0",
-    "@clockgrove/groveconvert": "^1.8.1",
+    "@clockgrove/groveconvert": "^1.9.0",
     "@clockgrove/grovestore": "^1.0.1",
     "@hono/node-server": "2.1.13",
     "@huggingface/tokenizers": "0.2.0",
