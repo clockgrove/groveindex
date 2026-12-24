@@ -398,9 +398,13 @@ test("a full disk refuses saves, and searches and removals go on", { timeout }, 
   void store;
 });
 
-test("an index folder on a network drive is refused", async () => {
+// Linux names a folder's file system, Windows a share in its path. macOS names neither.
+test("an index folder on a network drive is refused", {
+  skip: process.platform === "darwin",
+}, async () => {
+  const share = process.platform === "win32" ? "\\\\server\\share\\index" : "/mnt/share/index";
   await assert.rejects(
-    refuseNetworkDrive("/mnt/share/index", async () => 0x6969),
+    refuseNetworkDrive(share, async () => 0x6969),
     { code: "store_settings_invalid" },
   );
   await refuseNetworkDrive("/var/index", async () => 0xef53);

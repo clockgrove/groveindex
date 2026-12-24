@@ -3,8 +3,9 @@
  * with filters, and with a token whose own filter limits it to a few documents.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { connect } from "@lancedb/lancedb";
-import type { FindQuery } from "../../src/contract/find.ts";
+import type { FindQuery, FindResult } from "../../src/contract/find.ts";
 import type { FilterTerm } from "../../src/store.ts";
 import { partOf, TOPICS, topicLines, topicOf, random } from "./collection.ts";
 
@@ -18,27 +19,44 @@ interface Vectors {
 }
 
 /** The vector of every passage of a collection, as the index's table holds it. */
-export async function vectorsOf(uri: string, collection = "default") {
+export async function vectorsOf(uri: string, collection = "default", only: Only = {}) {
   const db = await connect(uri);
   const all: Vectors[] = [];
   try {
     const name = (await db.tableNames()).find((table) => table.startsWith("documents_"));
     if (!name) throw new Error("The index has no rows.");
     const table = await db.openTable(name);
-    const column = (await table.schema()).fields.find((f) => f.name.startsWith("vec_"))!.name;
-    for await (const batch of table
-      .query()
-      .where(`${column} IS NOT NULL AND tree = '${collection}'`)
-      .select(["id", column]))
-      for (const row of batch)
-        all.push({
-          id: row.id as string,
-          vector: Float32Array.from(row[column].toArray()),
-        });
+    // A space's column ends with a hash of the space's id.
+    const space = only.space && createHash("sha256").update(only.space).digest("hex").slice(0, 12);
+    const columns = (await table.schema()).fields
+      .map((field) => field.name)
+      .filter((column) => column.startsWith("vec_") && column.endsWith(space ?? ""));
+    if (!columns.length) throw new Error("The rows have no vectors.");
+    for (const column of columns) {
+      const where = [
+        `${column} IS NOT NULL`,
+        `tree = '${collection}'`,
+        ...(only.id ? [`id = '${only.id}'`] : []),
+        ...(only.kind ? [`\`viewKind\` = '${only.kind}'`] : []),
+      ];
+      for await (const batch of table.query().where(where.join(" AND ")).select(["id", column]))
+        for (const row of batch)
+          all.push({
+            id: row.id as string,
+            vector: Float32Array.from(row[column].toArray()),
+          });
+    }
   } finally {
     db.close();
   }
   return all;
+}
+
+/** Limits what `vectorsOf` reads to a space, a document or a kind of view. */
+interface Only {
+  space?: string;
+  id?: string;
+  kind?: "text" | "image";
 }
 
 /** The nearest documents by their nearest passage. */
@@ -54,21 +72,60 @@ function nearest(asked: Float32Array, among: Vectors[]) {
 
 export interface Quality {
   /** One search by vector alone, with a token that is limited to what matches `limit`. */
-  find(query: FindQuery, limit: FilterTerm[]): Promise<{ id: string }[]>;
+  find(query: FindQuery, limit: FilterTerm[]): Promise<Pick<FindResult, "hits" | "nextCursor">>;
   /** Embeds words as the server does. */
   embed(words: string): Promise<Float32Array>;
+  /**
+   * The space searched, of a server with several: its texts by words, which find pictures too, or its
+   * `pictures` by the words' vector.
+   */
+  space?: string;
+  pictures?: boolean;
   vectors: Vectors[];
   lines: string[];
   log?: (line: string) => void;
+}
+
+/** The ten nearest documents that a search finds in the space asked for. */
+async function searched(
+  o: Quality,
+  words: string,
+  vector: Float32Array,
+  filter: FilterTerm[],
+  limited: boolean,
+) {
+  const query: FindQuery = {
+    ...(o.pictures ? { like: { vector: [...vector], space: o.space! } } : { words }),
+    mode: "vector",
+    limit: LIMIT,
+    ...(!limited && { filter }),
+  };
+  const limit = limited ? filter : [];
+  if (!o.space || o.pictures) return (await o.find(query, limit)).hits;
+  // Pictures stand between the texts, so more hits are read until each of the texts' first ten is there.
+  const found = new Map<number, { id: string }>();
+  let cursor: string | undefined;
+  // The server looks as far for 25 hits as for 10.
+  for (let page = 0; page < 8 && found.size < LIMIT; page++) {
+    const result = await o.find({ ...query, limit: 25, ...(cursor && { cursor }) }, limit);
+    for (const hit of result.hits) {
+      const own = hit.signals.find((s) => s.signal === "words-text" && s.space === o.space);
+      if (own && own.rank <= LIMIT) found.set(own.rank, hit);
+    }
+    cursor = result.nextCursor;
+    if (!cursor) break;
+  }
+  return [...found.values()];
 }
 
 /** Fails when a kind of search finds less than `LOWEST` of the documents nearest to it. */
 export async function quality(o: Quality, searches = 40): Promise<string> {
   const topic = (value: string): FilterTerm => ({ field: "topic", op: "=", value });
   const part = (value: string): FilterTerm => ({ field: "part", op: "=", value });
-  const kinds: [string, boolean, (i: number) => FilterTerm[]][] = [
-    ["No filter", false, () => []],
-    ["1% at random", false, (i) => [part(String(i % 100))]],
+  // Only texts have a topic.
+  const all: [string, boolean, (i: number) => FilterTerm[], pictures?: boolean][] = [
+    ["No filter", false, () => [], true],
+    ["1% at random", false, (i) => [part(String(i % 100))], true],
     // Its texts lie together, and the words of every other search are about something else.
     ["One topic", false, (i) => [topic(String((i * 7) % TOPICS))]],
     [
@@ -76,9 +133,17 @@ export async function quality(o: Quality, searches = 40): Promise<string> {
       false,
       (i) => [topic(String(i % TOPICS)), part(String(i % TOPICS))],
     ],
-    ["All but one topic", false, (i) => [{ field: "topic", op: "!=", value: String(i % TOPICS) }]],
-    ["A token limited to one topic", true, (i) => [topic(String((i * 7) % TOPICS))]],
+    [
+      "All but one topic",
+      false,
+      (i) => [{ field: "topic", op: "!=", value: String(i % TOPICS) }],
+      true,
+    ],
+    o.pictures
+      ? ["A token limited to 1% at random", true, (i) => [part(String(i % 100))], true]
+      : ["A token limited to one topic", true, (i) => [topic(String((i * 7) % TOPICS))]],
   ];
+  const kinds = all.filter(([, , , pictures]) => !o.pictures || pictures);
   o.log?.(
     "| Search by vector alone | Documents that match | Found of the ten nearest | Lowest search |",
   );
@@ -96,10 +161,10 @@ export async function quality(o: Quality, searches = 40): Promise<string> {
       const words = from[Math.floor(next() * from.length)]!;
       const among = o.vectors.filter((v) => filter.every((term) => holds(v.id, term)));
       matched += new Set(among.map((v) => v.id)).size;
-      const exact = nearest(await o.embed(words), among);
+      const vector = await o.embed(words);
+      const exact = nearest(vector, among);
       assert.ok(exact.length, `${kind}: nothing matches`);
-      const query: FindQuery = { words, mode: "vector", limit: LIMIT };
-      const hits = await (limited ? o.find(query, filter) : o.find({ ...query, filter }, []));
+      const hits = await searched(o, words, vector, filter, limited);
       for (const { id } of hits)
         assert.ok(
           filter.every((term) => holds(id, term)),
@@ -118,7 +183,7 @@ export async function quality(o: Quality, searches = 40): Promise<string> {
     if (share < LOWEST) low.push(`${kind}: ${(share * 100).toFixed(1)}%`);
   }
   assert.equal(low.length, 0, `Below ${LOWEST * 100}%: ${low.join(", ")}`);
-  return `Quality: ${kinds.length * searches} searches. Each kind found at least ${LOWEST * 100}% of the documents that comparing every vector finds.`;
+  return `Quality${o.space ? ` of ${o.space}, ${o.pictures ? "pictures" : "texts"}` : ""}: ${kinds.length * searches} searches. Each kind found at least ${LOWEST * 100}% of the documents that comparing every vector finds.`;
 }
 
 function holds(id: string, { field, op, value }: FilterTerm): boolean {
