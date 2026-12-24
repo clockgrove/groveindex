@@ -721,6 +721,8 @@ export class LanceStore implements Store {
         force: true,
       });
     }
+    // The removed tables are gone from the disk before new ones take their place.
+    await syncFolders(this.dir, this.dir);
     // A deleted store folder leaves the connection pointing at nothing; connect afresh.
     this.db = undefined;
     const t = await (await this.connection()).createEmptyTable(name, this.schemas(name), {
@@ -2405,6 +2407,7 @@ export class LanceStore implements Store {
       });
     if (await this.table(this.layout.rowsName, "read"))
       await this.forgetUnused(undefined, o.keepVectors ? o.tree : undefined);
+    let dropped = false;
     for (const name of names) {
       this.tables.get(name)?.close();
       this.tables.delete(name);
@@ -2417,8 +2420,11 @@ export class LanceStore implements Store {
       ) {
         await (await this.connection()).dropTable(name).catch(() => undefined);
         await rm(folder, { recursive: true, force: true });
+        dropped = true;
       }
     }
+    // Else a power cut can bring the tables back.
+    if (dropped) await syncFolders(this.dir, this.dir);
   }
 
   /**
