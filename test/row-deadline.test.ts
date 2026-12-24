@@ -32,7 +32,7 @@ test("get, list and media honor cancellation locally and deadlines over HTTP", a
   }
   await assert.rejects(local.hasMedia({ sha256, signal }), expired);
   for (const [op, request] of Object.entries({ get: { id: "doc" }, list: {}, media: { sha256 } })) {
-    const response = await fetch(server.url + "/v1/indexes/default/" + op, {
+    const response = await fetch(server.url + "/v1/collections/default/" + op, {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}` },
       body: JSON.stringify({ ...request, deadlineMs: 0 }),
@@ -93,7 +93,7 @@ test("media deadline disconnects an in-flight HTTPS blob download", {
     await server.close();
     local.close();
   });
-  const response = await fetch(server.url + "/v1/indexes/default/media", {
+  const response = await fetch(server.url + "/v1/collections/default/media", {
     method: "POST",
     headers: { authorization: `Bearer ${bearer}` },
     body: JSON.stringify({ sha256, deadlineMs: 500 }),

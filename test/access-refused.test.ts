@@ -65,9 +65,9 @@ test("a request cannot set access on a filter term", async (t) => {
   const post = await serve(t);
   const filter = [{ field: "kind", op: "=", value: "visible", access: true }];
   for (const [path, body] of [
-    ["/v1/indexes/one/find", { filter }],
-    ["/v1/indexes/one/list", { filter }],
-    ["/v1/indexes/one/get", { id: "visible", filter }],
+    ["/v1/collections/one/find", { filter }],
+    ["/v1/collections/one/list", { filter }],
+    ["/v1/collections/one/get", { id: "visible", filter }],
   ] as const) {
     const answer = await post(path, body);
     assert.equal(answer.status, 400, path);
@@ -78,14 +78,14 @@ test("a request cannot set access on a filter term", async (t) => {
 
 test("a base filter with != hides a document that lacks the field", async (t) => {
   const post = await serve(t);
-  const listed = await post("/v1/indexes/one/list", {});
+  const listed = await post("/v1/collections/one/list", {});
   assert.deepEqual(listed.json?.documents?.map((d: { id: string }) => d.id) ?? [], ["visible"]);
-  const found = await post("/v1/indexes/one/find", {});
+  const found = await post("/v1/collections/one/find", {});
   assert.deepEqual(
     found.json?.hits.map((h: { id: string }) => h.id),
     ["visible"],
   );
-  const got = await post("/v1/indexes/one/get", { id: "missing" });
+  const got = await post("/v1/collections/one/get", { id: "missing" });
   assert.equal(got.status, 200);
   assert.equal(got.json, null);
 });
@@ -101,13 +101,13 @@ test("a server orders no document by its uri or path", async (t) => {
   for (const body of ordered) {
     for (const op of ["find", "list"])
       for (const as of ["filtered", "full"] as const)
-        assert.equal((await post(`/v1/indexes/one/${op}`, body, as)).status, 400);
+        assert.equal((await post(`/v1/collections/one/${op}`, body, as)).status, 400);
     if ("filter" in body) {
-      const answer = await post("/v1/indexes/one/remove", body, "full");
+      const answer = await post("/v1/collections/one/remove", body, "full");
       assert.match(answer.json!.error.message, /only with = and !=/);
     }
   }
-  const same = await post("/v1/indexes/one/list", { where: "uri=urn:visible" });
+  const same = await post("/v1/collections/one/list", { where: "uri=urn:visible" });
   assert.deepEqual(
     same.json?.documents?.map(({ id }) => id),
     ["visible"],
@@ -118,7 +118,7 @@ test("an error names the fields only to a key that may ask for them", async (t) 
   const post = await serve(t);
   for (const body of [{ where: "nope=1" }, { filter: [{ field: "nope", op: "=", value: "1" }] }]) {
     const [limited, full] = await Promise.all(
-      (["filtered", "full"] as const).map((as) => post("/v1/indexes/one/find", body, as)),
+      (["filtered", "full"] as const).map((as) => post("/v1/collections/one/find", body, as)),
     );
     assert.equal(limited!.json?.error.message, 'Unknown filter field "nope".');
     assert.equal(limited!.json?.error.hint, undefined);
@@ -128,7 +128,7 @@ test("an error names the fields only to a key that may ask for them", async (t) 
 
 test("a key with a base filter takes back and patches nothing, queued or indexed", async (t) => {
   const post = await serve(t);
-  const at = "/v1/indexes/one";
+  const at = "/v1/collections/one";
   const documents = { id: "late", markdown: "words", fields: { kind: "visible" } };
   const { json } = await post(`${at}/put`, { documents, job: true }, "full");
   const { job } = json as unknown as { job: string };

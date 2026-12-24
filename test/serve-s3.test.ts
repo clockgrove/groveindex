@@ -70,13 +70,13 @@ test("serve stores collections in S3, reads a put by hash from a bucket prefix a
     return JSON.parse(text);
   };
   const documents = { id: "lantern", view: "", sha256, mediaType: "image/png" };
-  const written: PutWritten = await request("/v1/indexes/photos/put", { documents });
+  const written: PutWritten = await request("/v1/collections/photos/put", { documents });
   assert.deepEqual(written.writtenIds, ["lantern"]);
-  const repeated: PutWritten = await request("/v1/indexes/photos/put", {
+  const repeated: PutWritten = await request("/v1/collections/photos/put", {
     documents: { id: "lantern", mediaType: "image/png", bytes: bytes.toString("base64") },
   });
   assert.deepEqual(repeated.unchangedIds, ["lantern"]);
-  const found: FindResult = await request("/v1/indexes/photos/find", { words });
+  const found: FindResult = await request("/v1/collections/photos/find", { words });
   assert.deepEqual(
     found.hits.map((h) => h.id),
     ["lantern"],
@@ -138,7 +138,7 @@ test("S3 servers fence a wiped writer and transfer ownership after expiry and SI
       },
     );
   const write = async (url: string, op: "put" | "remove", payload: unknown) => {
-    const response = await fetch(url + "/v1/indexes/photos/" + op, {
+    const response = await fetch(url + "/v1/collections/photos/" + op, {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}` },
       body: JSON.stringify(payload),

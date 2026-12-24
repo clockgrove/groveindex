@@ -45,19 +45,19 @@ async function served(t: TestContext) {
 it("answers a queued put with only its job, status 202, and a runId starts a new run", async (t) => {
   const call = await served(t);
   const documents = [{ id: "x", markdown: "red lantern" }];
-  const queued = await call("/v1/indexes/a/put", { documents, job: true });
+  const queued = await call("/v1/collections/a/put", { documents, job: true });
   assert.equal(queued.status, 202);
   assert.deepEqual(Object.keys(queued.json), ["job"]);
   assert.equal(typeof queued.json.job, "string");
 
-  const first = await call("/v1/indexes/a/put", { documents, runId: "again" });
-  const same = await call("/v1/indexes/a/put", { documents, runId: "again" });
-  const other = await call("/v1/indexes/a/put", { documents, runId: "other" });
+  const first = await call("/v1/collections/a/put", { documents, runId: "again" });
+  const same = await call("/v1/collections/a/put", { documents, runId: "again" });
+  const other = await call("/v1/collections/a/put", { documents, runId: "other" });
   assert.deepEqual([first.status, same.status, other.status], [202, 202, 202]);
   assert.equal(same.json.job, first.json.job);
   assert.notEqual(other.json.job, first.json.job);
 
-  const old = await call("/v1/indexes/a/put", { documents, requestId: "again" });
+  const old = await call("/v1/collections/a/put", { documents, requestId: "again" });
   assert.equal(old.status, 400);
   assert.equal((old.json.error as { code: string }).code, "invalid_input");
 });
@@ -65,11 +65,11 @@ it("answers a queued put with only its job, status 202, and a runId starts a new
 it("answers a direct put with writtenIds and unchangedIds", async (t) => {
   const call = await served(t);
   const documents = [{ id: "x", markdown: "red lantern" }];
-  const first = await call("/v1/indexes/a/put", { documents });
+  const first = await call("/v1/collections/a/put", { documents });
   assert.equal(first.status, 200);
   assert.deepEqual(first.json.writtenIds, ["x"]);
   assert.deepEqual(first.json.unchangedIds, []);
-  const again = await call("/v1/indexes/a/put", { documents });
+  const again = await call("/v1/collections/a/put", { documents });
   assert.deepEqual(again.json.unchangedIds, ["x"]);
   for (const answer of [first.json, again.json]) {
     assert.equal("written" in answer, false);
@@ -85,11 +85,11 @@ it("answers a queued sync with exactly its job, status 202", async (t) => {
   const text = "red lantern";
   const sha256 = sha256Hex(text);
   const doc = { id: "lantern", uri: "doc:lantern", version: "1", fields: {} };
-  const first = await call("/v1/indexes/a/sync", { documents: [doc] });
+  const first = await call("/v1/collections/a/sync", { documents: [doc] });
   assert.equal(first.status, 200);
   assert.deepEqual(first.json.needed, ["lantern"]);
   const content = { sha256, views: [{ view: "text", kind: "text", sha256, text }] };
-  const queued = await call("/v1/indexes/a/sync", { documents: [{ ...doc, content }] });
+  const queued = await call("/v1/collections/a/sync", { documents: [{ ...doc, content }] });
   assert.equal(queued.status, 202);
   assert.deepEqual(Object.keys(queued.json), ["job"]);
 });
@@ -101,7 +101,7 @@ it("answers a queued sync step that still wants content with only its job and ne
   const content = { sha256, views: [{ view: "text", kind: "text", sha256, text }] };
   const lantern = { id: "lantern", uri: "doc:lantern", version: "1", fields: {}, content };
   const kettle = { id: "kettle", uri: "doc:kettle", version: "1", fields: {} };
-  const step = await call("/v1/indexes/a/sync", { documents: [lantern, kettle] });
+  const step = await call("/v1/collections/a/sync", { documents: [lantern, kettle] });
   assert.equal(step.status, 202);
   assert.deepEqual(Object.keys(step.json).sort(), ["job", "needed"]);
   assert.deepEqual(step.json.needed, ["kettle"]);
@@ -109,7 +109,7 @@ it("answers a queued sync step that still wants content with only its job and ne
 
 it("answers media with an unknown hash as not_found, status 404", async (t) => {
   const call = await served(t);
-  const missing = await call("/v1/indexes/a/media", { sha256: sha256Hex("absent") });
+  const missing = await call("/v1/collections/a/media", { sha256: sha256Hex("absent") });
   assert.equal(missing.status, 404);
   assert.equal((missing.json.error as { code: string }).code, "not_found");
 });

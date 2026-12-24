@@ -63,7 +63,7 @@ async function serve(t: { after: (f: () => unknown) => void }) {
 test("a server names the unknown key of any request", async (t) => {
   const post = await serve(t);
   for (const op of OPERATIONS) {
-    const answer = await post(`/v1/indexes/one/${op}`, { notAnOption: 1 });
+    const answer = await post(`/v1/collections/one/${op}`, { notAnOption: 1 });
     assert.equal(answer.status, 400, op);
     assert.equal(answer.code, "invalid_input", op);
     assert.match(answer.message, /"notAnOption"/, op);
@@ -77,23 +77,23 @@ test("a server names the unknown key of any request", async (t) => {
 test("a server names unknown keys nested in a request", async (t) => {
   const post = await serve(t);
   const cases: [string, unknown, string][] = [
-    ["/v1/indexes/one/find", { filters: [] }, "filters"],
+    ["/v1/collections/one/find", { filters: [] }, "filters"],
     [FIND_PATH, { collections: ["one"], filters: [] }, "filters"],
     [
-      "/v1/indexes/one/find",
+      "/v1/collections/one/find",
       { filter: [{ field: "kind", op: "=", value: "a", extra: 1 }] },
       "extra",
     ],
-    ["/v1/indexes/one/find", { like: { id: "x", extra: 1 } }, "extra"],
-    ["/v1/indexes/one/find", { like: { id: "x", bogus: 1 } }, "bogus"],
+    ["/v1/collections/one/find", { like: { id: "x", extra: 1 } }, "extra"],
+    ["/v1/collections/one/find", { like: { id: "x", bogus: 1 } }, "bogus"],
     [
-      "/v1/indexes/one/find",
+      "/v1/collections/one/find",
       { filter: [{ field: "kind", op: "=", value: "a", access: true }] },
       "access",
     ],
-    ["/v1/indexes/one/find", { like: [{ sha256: sha, extra: 1 }] }, "extra"],
+    ["/v1/collections/one/find", { like: [{ sha256: sha, extra: 1 }] }, "extra"],
     [
-      "/v1/indexes/one/sync",
+      "/v1/collections/one/sync",
       {
         documents: [
           {
@@ -107,7 +107,7 @@ test("a server names unknown keys nested in a request", async (t) => {
       "extra",
     ],
     [
-      "/v1/indexes/one/sync",
+      "/v1/collections/one/sync",
       { documents: [{ id: "a", uri: "urn:a", version: "1", provenance: { extra: 1 } }] },
       "extra",
     ],

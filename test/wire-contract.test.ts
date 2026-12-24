@@ -100,7 +100,7 @@ it("finds in several collections, within those a token names", async (t) => {
     [undefined, 400],
   ] as const)
     assert.equal((await call("/v1/find", { ...query, collections })).status, status);
-  const inPath = await call("/v1/indexes/one/find", { ...query, collections: ["two"] });
+  const inPath = await call("/v1/collections/one/find", { ...query, collections: ["two"] });
   assert.equal(inPath.status, 400);
   assert.match(await inPath.text(), /\/v1\/find/);
 });
@@ -197,7 +197,7 @@ it("describes each answer in full", async (t) => {
     answers[name] = answer;
     return answer;
   };
-  const { job } = await check("sync", ANSWERS.sync, "/v1/indexes/one/sync", {
+  const { job } = await check("sync", ANSWERS.sync, "/v1/collections/one/sync", {
     documents: [
       { ...listed, content: { sha256, views: [{ view: "v", kind: "text", sha256, text: NOTE }] } },
     ],
@@ -220,11 +220,11 @@ it("describes each answer in full", async (t) => {
     remove: { ids: ["one-hidden"] },
   };
   for (const op of OPERATIONS)
-    if (op !== "media") await check(op, ANSWERS[op], `/v1/indexes/one/${op}`, bodies[op]);
+    if (op !== "media") await check(op, ANSWERS[op], `/v1/collections/one/${op}`, bodies[op]);
   assert.ok((answers.find as { hits: unknown[] }).hits.length > 0);
   await check("collections", COLLECTIONS_ANSWER, "/v1/collections");
   await check("capabilities", CAPABILITIES_ANSWER, "/v1/capabilities");
-  await check("error", ERROR_ANSWER, "/v1/indexes/one/find", { limit: "many" });
+  await check("error", ERROR_ANSWER, "/v1/collections/one/find", { limit: "many" });
 });
 
 it("names each change that could break a caller, and no other", async () => {

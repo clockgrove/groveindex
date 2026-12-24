@@ -48,7 +48,7 @@ test("authenticated CLI and remote warm load both spaces once and public probes 
   }
   await probe("/healthz", 200);
   await probe("/readyz", 503);
-  assert.equal((await fetch(url + "/v1/indexes/default/warm", { method: "POST" })).status, 401);
+  assert.equal((await fetch(url + "/v1/collections/default/warm", { method: "POST" })).status, 401);
   assert.equal(load.mock.callCount(), 0);
   let output = "";
   assert.equal(
@@ -83,7 +83,7 @@ test("wire deadlines reject slow work without returning a partial result", async
     );
     return { hits: [{ id: "partial" }] };
   });
-  const response = await fetch(url + "/v1/indexes/default/find", {
+  const response = await fetch(url + "/v1/collections/default/find", {
     method: "POST",
     headers,
     body: JSON.stringify({ words: "query", deadlineMs: 50 }),
