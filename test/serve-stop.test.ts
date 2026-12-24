@@ -23,12 +23,16 @@ class SlowEmbedder extends CountingEmbedder {
 
 async function serve(t: TestContext, ms: number, stopTimeoutMs?: number) {
   const dir = await tempDir("serve-stop");
+  const embedder = new SlowEmbedder(0);
   const index = await LocalIndex.open({
     dir,
     collection: "notes",
     fields: FOLDER_FIELDS,
-    embedder: new SlowEmbedder(ms),
+    embedder,
   });
+  // A search of an empty index would not embed its words.
+  await index.put({ id: "hello", markdown: "hello" });
+  embedder.ms = ms;
   const server = await startServer({ indexes: [index], keys, stopTimeoutMs });
   t.after(async () => {
     await server.close();
