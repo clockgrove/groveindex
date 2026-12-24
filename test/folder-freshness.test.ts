@@ -31,7 +31,15 @@ async function indexed(files: Record<string, string>, index?: string) {
     await closeIndex(opened);
     return found.fresh;
   };
-  return { folder, sync, fresh };
+  /** A document handed over, and taken back: neither is the folder's. */
+  const pushed = async () => {
+    const opened = await open();
+    await opened.put({ id: "notes/1", markdown: "a granite note" });
+    await opened.remove("notes/1");
+    await opened.put({ id: "notes/2", markdown: "another granite note" });
+    await closeIndex(opened);
+  };
+  return { folder, sync, fresh, pushed };
 }
 
 const FILES = { "a.md": "a granite bridge", "sub/b.md": "a brick bridge", "c.md": "a rope" };
@@ -95,4 +103,11 @@ it("an index named by its own folder is not compared with an unrelated one", asy
   assert.equal(await fresh(other), true);
   await rm(join(folder, "a.md"));
   assert.equal(await fresh(), false);
+});
+
+it("a document put or removed leaves an unchanged folder's index fresh", async () => {
+  const { sync, fresh, pushed } = await indexed(FILES);
+  await sync();
+  await pushed();
+  assert.equal(await fresh(), true);
 });
