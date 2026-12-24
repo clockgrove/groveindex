@@ -7,6 +7,7 @@
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { GroveIndexError } from "./errors.ts";
+import type { Removal } from "./removal.ts";
 import type { FieldValue, JobRecord } from "./store.ts";
 
 /** The tables a copy of the ledger carries. A change file needs each to have a primary key. */
@@ -382,6 +383,7 @@ export class Ledger {
       let seq = Number(count?.value) - documents.length;
       const first = seq + 1;
       const replaced: number[] = [];
+      const resaved: number[] = [];
       for (const { id, kind, fields, details, beside } of documents) {
         if (kind !== "patch" && !beside) {
           const older = this.all(
@@ -390,6 +392,8 @@ export class Ledger {
             id,
           );
           replaced.push(...older.map((row) => Number(row.seq)));
+          // A removal records what it leaves itself.
+          if (kind === "put") resaved.push(...older.map((row) => Number(row.seq)));
         }
         this.all(
           "INSERT INTO documents VALUES (?, ?, ?, ?, ?, 'waiting', 0, ?, ?, NULL, ?)",
@@ -407,6 +411,7 @@ export class Ledger {
         for (const part of new Set(request.parts))
           this.all("INSERT OR IGNORE INTO parts VALUES (?, ?)", file, part);
       const { files } = this.settle("replaced", replaced);
+      this.outdated(resaved);
       return { seqs: documents.map((_, i) => first + i), files, known: false };
     });
   }
@@ -539,6 +544,7 @@ export class Ledger {
         json({ ...details, patched: { ...details.patched, ...fields }, patchedBy: by }),
         seq,
       );
+      this.outdated([seq]);
       return true;
     });
   }
@@ -620,6 +626,31 @@ export class Ledger {
     };
   }
 
+  /**
+   * Records that queue files and a copy can hold earlier values of these documents, which waited
+   * to be saved. They go as the earlier version of a document that was saved again does.
+   */
+  private outdated(seqs: number[]) {
+    const ids: Record<string, string[]> = {};
+    for (const { collection, id } of this.all(
+      `SELECT DISTINCT collection, id FROM documents WHERE seq IN ${IN}`,
+      JSON.stringify(seqs),
+    ))
+      (ids[String(collection)] ??= []).push(String(id));
+    if (!Object.keys(ids).length) return;
+    const id = crypto.randomUUID();
+    this.erasure(id, {
+      id,
+      at: Date.now(),
+      rewrittenAt: 0,
+      vectors: [],
+      media: [],
+      unused: false,
+      ids,
+      replaced: true,
+    } satisfies Removal);
+  }
+
   /** Whether waiting work names this queue file, or names it as a part of its own. */
   named(file: string): boolean {
     return !!this.get(`SELECT 1 FROM (${WAITING_FILES}) WHERE file = ?`, file);
@@ -628,6 +659,63 @@ export class Ledger {
   /** The queue files that waiting work names, and their parts. */
   files(): string[] {
     return this.all(`${WAITING_FILES} ORDER BY file`).map(({ file }) => String(file));
+  }
+
+  /** The queue file of a waiting document. An erasure can have written it again under a new name. */
+  fileOf(seq: number): string | undefined {
+    return this.get(
+      "SELECT file FROM documents WHERE seq = ? AND state = 'waiting' AND file IS NOT NULL",
+      seq,
+    )?.file as string | undefined;
+  }
+
+  /**
+   * The queue files that can hold more than what waits: a document of the request is settled, or
+   * was patched. With each, the ids that wait and the fields that patches laid over them.
+   */
+  outgrown(): Map<string, Map<string, Record<string, FieldValue> | undefined>> {
+    const found = new Map<string, Map<string, Record<string, FieldValue> | undefined>>();
+    for (const row of this.all(
+      `SELECT file, id, json_extract(details, '$.patched') AS patched FROM documents
+       WHERE state = 'waiting' AND file IN (SELECT d.file FROM documents d
+         WHERE d.state = 'waiting' AND d.file IS NOT NULL
+         AND (json_extract(d.details, '$.patched') IS NOT NULL OR EXISTS
+           (SELECT 1 FROM documents e WHERE e.job = d.job AND e.state <> 'waiting')))`,
+    )) {
+      const file = String(row.file);
+      if (!found.has(file)) found.set(file, new Map());
+      found.get(file)!.set(String(row.id), parsed(row.patched) as Record<string, FieldValue>);
+    }
+    return found;
+  }
+
+  /**
+   * Names `to` in place of the queue file `from`, with `parts`, the parts its documents name.
+   * Answers whether waiting work still named `from`, and the parts that nothing names now.
+   */
+  refile(from: string, to: string, parts: string[]): { named: boolean; gone: string[] } {
+    return this.write(() => {
+      const rows = this.all(
+        "SELECT seq, fields, details FROM documents WHERE state = 'waiting' AND file = ?",
+        from,
+      );
+      for (const { seq, fields, details } of rows) {
+        const { patched } = (parsed(details) ?? {}) as { patched?: object };
+        const now = fields == null ? undefined : { ...(parsed(fields) as object), ...patched };
+        this.all(
+          "UPDATE documents SET file = ?, fields = ? WHERE seq = ?",
+          to,
+          json(now),
+          Number(seq),
+        );
+      }
+      if (!rows.length) return { named: false, gone: [] };
+      const before = this.all("DELETE FROM parts WHERE file = ? RETURNING part", from);
+      for (const part of new Set(parts))
+        this.all("INSERT OR IGNORE INTO parts VALUES (?, ?)", to, part);
+      const gone = before.map(({ part }) => String(part)).filter((part) => !this.named(part));
+      return { named: true, gone };
+    });
   }
 
   /** How many documents are in each state, over every job, and when the oldest waiting job was queued. */

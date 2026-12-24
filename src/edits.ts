@@ -44,8 +44,9 @@ export async function patchIndexed(
   ];
   // The old digest includes the original fields. A subsequent put or sync must recheck them.
   await store.putSources(sources.map((source) => ({ ...source, meta: markOf(source.meta) })));
+  const rows: Row[] = [];
   for await (const page of pages({ store, filter }, fields, { vectors: true }))
-    await store.upsert(
-      page.map(({ row }) => ({ ...(row as Row), fields: { ...row.fields, ...patch } })),
-    );
+    for (const { row } of page) rows.push({ ...(row as Row), fields: { ...row.fields, ...patch } });
+  // As a document that is saved again. All at once: a page can end inside a document.
+  await store.replacePaths(tree, [...new Set(rows.map((row) => row.path))], rows);
 }

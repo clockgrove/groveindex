@@ -19,9 +19,15 @@ import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { FolderSaves } from "../src/step.ts";
+import { syncSource } from "../src/sync-source.ts";
+import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { startServer } from "../src/index.ts";
+import { bearer, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { picture, pictures } from "./helpers/pictures.ts";
 import { until } from "./helpers/until.ts";
 
 const WORD = "zebrafishpassphrase";
@@ -266,6 +272,165 @@ test("the copy lets go of a table that a reset dropped, and of no table that is 
     (await names()).filter((name) => kept.includes(name)),
     kept,
   );
+});
+
+test("the earlier value of a patched document waits as an earlier version does", {
+  timeout,
+}, async (t) => {
+  const { dir, open, objects } = await place(t);
+  const { index, published } = await open();
+  t.after(() => index.close());
+  const holding = async (text: string) => {
+    assert.ok(await published());
+    const all = [...(await filesOf(dir)), ...(await objects())];
+    return all.filter(({ bytes }) => bytes.includes(text)).map(({ name }) => name);
+  };
+  const saved = (id: string) => ({ id, markdown: "about bridges", fields: { owner: WORD } });
+  await index.put([...ordinary, saved("kept")]);
+  await index.patch("kept", { owner: "someone" });
+  // Changes laid over saves that wait: the values were sent, and no row ever holds them.
+  const jobs = await index.jobs();
+  const waiting = await index.submit({ documents: [saved("patched"), saved("replaced")] });
+  await index.controlJob(waiting.job, "pause");
+  assert.ok(await published());
+  await index.patch("patched", { owner: "someone" });
+  await index.put({ ...saved("replaced"), fields: { owner: "someone" } });
+  await index.controlJob(waiting.job, "resume");
+  await jobs.wait(waiting.job);
+  assert.ok(await published());
+  assert.deepEqual((await index.status()).removal, { complete: true });
+
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const looks = async () => {
+    for (let i = 0; i < 3; i++) {
+      await index.finishRemoval();
+      t.mock.timers.tick(121_000);
+    }
+  };
+  await looks();
+  assert.ok((await holding(WORD)).length > 0, "it waits");
+  t.mock.timers.tick(24 * 60 * 60_000);
+  await looks();
+  assert.deepEqual(await holding(WORD), []);
+  const filter = [{ field: "owner", op: "=" as const, value: "someone" }];
+  assert.equal((await index.find({ filter })).hits.length, 3);
+});
+
+test("an erasure leaves in a waiting job's queue file only what still waits", {
+  timeout,
+}, async (t) => {
+  const { dir, open, objects, restored } = await place(t);
+  const { index, published } = await open();
+  t.after(() => index.close());
+  const holding = async (at = dir) =>
+    [...(await filesOf(at)), ...(await objects())]
+      .filter(({ bytes }) => bytes.includes(WORD))
+      .map(({ name }) => name);
+  const jobs = await index.jobs();
+  const { job } = await index.submit({
+    documents: [
+      { id: "removed", markdown: WORD },
+      { id: "replaced", markdown: WORD },
+      { id: "patched", markdown: "about bridges", fields: { owner: WORD } },
+      { id: "late", markdown: "about ferries" },
+      { id: "waits", markdown: "about harbours", fields: { owner: "theirs" } },
+    ],
+  });
+  await index.controlJob(job, "pause");
+  assert.ok(await published());
+  assert.ok((await holding()).some((name) => name.includes("queue")));
+  await index.remove("removed");
+  await index.put({ id: "replaced", markdown: "about towers" });
+  await index.patch("patched", { owner: "someone" });
+  for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes while the job waits");
+  assert.deepEqual(await holding(), []);
+  assert.deepEqual(await holding(await restored()), []);
+  // The job has chosen its work and is about to read the file when an erasure writes it again.
+  await index.remove("late");
+  const saves = FolderSaves.prototype as unknown as { load(...args: unknown[]): Promise<unknown> };
+  const load = saves.load;
+  let erased: Promise<unknown> | undefined;
+  // The job would try again after a read that failed, and hide it.
+  const unread: unknown[] = [];
+  t.mock.method(saves, "load", async function (this: unknown, ...args: unknown[]) {
+    await (erased ??= index.finishRemoval({ now: true }));
+    return Reflect.apply(load, this, args).catch((error) => {
+      unread.push(error);
+      throw error;
+    });
+  });
+  await index.controlJob(job, "resume");
+  const { superseded, failed } = await jobs.wait(job);
+  assert.ok(erased);
+  assert.deepEqual(unread, []);
+  assert.deepEqual([superseded, failed], [3, 0]);
+  const owner = async (id: string) => (await index.get({ id }))?.fields;
+  assert.deepEqual(await owner("patched"), { owner: "someone" });
+  assert.deepEqual(await owner("waits"), { owner: "theirs" });
+  assert.equal(await owner("removed"), undefined);
+});
+
+test("an erasure takes a removed document's media out of a waiting job, and the rest stays", {
+  timeout,
+}, async (t) => {
+  const { dir, copy, objects, restored } = await place(t);
+  const store = { dir, copy };
+  const holding = async (at = dir) =>
+    [...(await filesOf(at)), ...(await objects())]
+      .filter(({ bytes }) => bytes.includes(WORD))
+      .map(({ name }) => name);
+  // Media reaches a job in parts, over HTTP.
+  const server = await startServer({ store, embedder: "scripted", keys });
+  t.after(() => server.close());
+  const client = new GroveIndexClient({ url: server.url, key: bearer });
+  const queued = await syncSource(
+    client,
+    pictures({ removed: [picture(WORD, 3000)], waits: [picture("copper kettle", 3000)] }),
+    { wait: false },
+  );
+  assert.ok("jobs" in queued);
+  const job = queued.jobs.at(-1)!;
+  const paused = await client.controlJob(job, "pause");
+  assert.deepEqual([paused.outcome, paused.committed], ["paused", 0]);
+  // The source lists it no more.
+  const listed = await syncSource(client, pictures({ waits: [picture("copper kettle", 3000)] }), {
+    wait: false,
+  });
+  assert.ok("jobs" in listed);
+  assert.equal((await waitForJob(client, listed.jobs.at(-1)!)).outcome, "committed");
+  await server.close();
+
+  const open = async () => {
+    const index = (await openIndex({
+      backend: "local",
+      dir,
+      store,
+      embedder: new ScriptedEmbedder(),
+      fields: {},
+    })) as LocalIndex;
+    t.after(() => index.close());
+    const { store: opened } = index as unknown as { store: LanceStore };
+    return { index, published: () => opened.copy!.reach(true) };
+  };
+  const first = await open();
+  assert.ok(await first.published());
+  for (let looks = 0; !(await first.index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes while the job waits");
+  assert.ok(await first.published());
+  assert.deepEqual(await holding(), []);
+  assert.deepEqual(await holding(await restored()), []);
+  // The job goes on in a program started since, and the other document has its media.
+  first.index.close();
+  const { index } = await open();
+  await index.controlJob(job, "resume");
+  const done = await (await index.jobs()).wait(job);
+  assert.deepEqual([done.committed, done.failed], [1, 0]);
+  assert.deepEqual(
+    (await index.find({ words: "copper kettle", limit: 1 })).hits.map(({ id }) => id),
+    ["waits"],
+  );
+  assert.equal(await index.get({ id: "removed" }), null);
 });
 
 test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {

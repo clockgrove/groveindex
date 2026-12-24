@@ -43,8 +43,18 @@ import {
   type RemovalStatus,
   removalStatus,
 } from "./removal.ts";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
+import { existsSync, rmSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  opendir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import { arrowTable } from "./arrow-table.ts";
@@ -69,6 +79,7 @@ import {
   FIXED_COLUMNS,
   type FilterTerm,
   type EraseOptions,
+  type FieldValue,
   type RowName,
   resetOriginPaths,
   VECTOR_COLUMN_PREFIX,
@@ -2252,6 +2263,7 @@ export class LanceStore implements Store {
     const atOnce = o.removed;
     if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
       await this.forget(due);
+      await this.trimQueue();
       await this.settleLedger(due);
       await this.rewrite();
       const rewrittenAt = Date.now();
@@ -2357,6 +2369,61 @@ export class LanceStore implements Store {
     }
     // Early, and it may be refused: the one that counts follows the erasure's record.
     ledger.checkpoint();
+  }
+
+  /** Writes a queue file under a random name. It is on the disk when this returns. */
+  async queueFile(bytes: Uint8Array): Promise<string> {
+    const folder = join(this.dir, QUEUE_FOLDER);
+    const made = await mkdir(folder, { recursive: true });
+    const name = randomUUID();
+    const part = join(folder, `${name}.part`);
+    await writeFile(part, bytes, { flush: true });
+    await rename(part, join(folder, name));
+    await syncFolders(folder, made ? this.dir : folder);
+    // As the ledger names it: its place in the folder, which is its name in a copy too.
+    return `${QUEUE_FOLDER}/${name}`;
+  }
+
+  /**
+   * Writes the queue files again that hold more than what waits: without the documents that were
+   * saved, removed or replaced since, and with the patched values in place of those sent.
+   */
+  private async trimQueue(): Promise<void> {
+    const ledger = await this.ledger(true);
+    for (const [name, waiting] of ledger.outgrown()) {
+      const bytes = await readFile(join(this.dir, name)).catch((error: NodeJS.ErrnoException) => {
+        // Its last document was settled meanwhile.
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (!bytes) continue;
+      const file = JSON.parse(bytes.toString()) as {
+        documents: Record<
+          string,
+          { fields?: Record<string, FieldValue>; content?: { views?: { part?: string }[] } }
+        >;
+        sourcePaths?: Record<string, string>;
+      };
+      for (const part of [file.documents, file.sourcePaths ?? {}])
+        for (const id of Object.keys(part)) if (!waiting.has(id)) delete part[id];
+      for (const [id, patched] of waiting) {
+        const sent = file.documents[id];
+        if (sent && patched) sent.fields = { ...sent.fields, ...patched };
+      }
+      const now = Buffer.from(JSON.stringify(file));
+      if (now.equals(bytes)) continue;
+      const next = await this.queueFile(now);
+      // The media of the documents that still wait stays with them, and the rest goes.
+      const parts = Object.values(file.documents).flatMap((doc) =>
+        (doc.content?.views ?? []).flatMap((v) => (v.part ? [`${QUEUE_FOLDER}/${v.part}`] : [])),
+      );
+      const { named, gone } = ledger.refile(name, next, parts);
+      await rm(join(this.dir, named ? name : next), { force: true });
+      for (const part of gone)
+        ledger.write(() => {
+          if (!ledger.named(part)) rmSync(join(this.dir, part), { force: true });
+        });
+    }
   }
 
   /**
