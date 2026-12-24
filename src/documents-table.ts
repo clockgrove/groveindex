@@ -107,6 +107,8 @@ export class Changes {
   readonly removals = new Map<string, Removal>();
   /** Set once the save has ended: what comes later is another save's. */
   closed = false;
+  /** The commit of this save that is being written, when one is. */
+  committing?: Promise<void>;
 
   put(records: Record_[]): void {
     for (const record of records) this.rows.set(record.key as string, record);
@@ -184,14 +186,24 @@ export class Changes {
     return this.rows.size === 0 && this.gone.length === 0;
   }
 
-  /** Matches the rows to take out. A row written in the same commit stays. */
-  get where(): string | undefined {
-    if (!this.gone.length) return undefined;
-    return this.gone.map((gone) => `(${goneWhere(gone)})`).join(" OR ");
-  }
-
-  clear(): void {
-    this.rows.clear();
-    this.gone.length = 0;
+  /**
+   * What is gathered now. `where` matches the rows to take out, and a row written in the same
+   * commit stays. `bounded` says that it names its rows or their documents, so reading the rows it
+   * matches is cheap. `written` takes out what was gathered, once it is in the table.
+   */
+  gathered(): { records: Record_[]; where?: string; bounded: boolean; written: () => void } {
+    const records = [...this.rows.values()];
+    const gone = [...this.gone];
+    return {
+      records,
+      ...(gone.length && { where: gone.map((g) => `(${goneWhere(g)})`).join(" OR ") }),
+      bounded: gone.every((g) => "keys" in g || "paths" in g),
+      written: () => {
+        for (const record of records)
+          if (this.rows.get(record.key as string) === record)
+            this.rows.delete(record.key as string);
+        this.gone.splice(0, gone.length);
+      },
+    };
   }
 }

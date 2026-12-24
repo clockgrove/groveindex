@@ -408,25 +408,29 @@ async function compact(
     const stats = index && (await t.indexStats(index.name));
     if (stats && !behind(stats)) return;
   }
-  const optimize = () =>
+  await pastNoVectors(t, () =>
     t.optimize({
       cleanupOlderThan: new Date(replacedBefore),
       compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
-    });
-  try {
-    await optimize();
-  } catch (error) {
-    if (!foundNoVectors(error)) throw error;
-    for (const { columns, indexType } of await t.listIndices())
-      if (indexType === "IvfFlat") await touchVector(t, columns[0]!);
-    await optimize();
-  }
+    }),
+  );
 }
 
 /**
  * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
- * temporary file it did not write.
+ * temporary file it did not write. The upkeep then runs again with one such row among them.
  */
+async function pastNoVectors(t: Lance.Table, upkeep: () => Promise<unknown>): Promise<void> {
+  try {
+    await upkeep();
+  } catch (error) {
+    if (!foundNoVectors(error)) throw error;
+    for (const { columns, indexType } of await t.listIndices())
+      if (indexType === "IvfFlat") await touchVector(t, columns[0]!);
+    await upkeep();
+  }
+}
+
 const foundNoVectors = (error: unknown) =>
   error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
 
@@ -478,13 +482,15 @@ const fullDisk = (dir: string, free: number, needed: number) =>
 
 /** Deletes the versions replaced before `cutoff` and changes nothing else. */
 async function pruneTable(t: Lance.Table, cutoff: number): Promise<void> {
-  await t.optimize({
-    cleanupOlderThan: new Date(cutoff),
-    // A write that was cut off leaves files no version names. The caller is the only writer.
-    deleteUnverified: true,
-    // No fragment is this small, so none is merged.
-    compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
-  });
+  await pastNoVectors(t, () =>
+    t.optimize({
+      cleanupOlderThan: new Date(cutoff),
+      // A write that was cut off leaves files no version names. The caller is the only writer.
+      deleteUnverified: true,
+      // No fragment is this small, so none is merged.
+      compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
+    }),
+  );
 }
 
 export class LanceStore implements Store {
@@ -1230,12 +1236,29 @@ export class LanceStore implements Store {
    */
   private async commit(changes = this.pending): Promise<void> {
     if (!changes) return;
+    // One at a time: a second commit of the same save writes what the first has left.
+    const before = changes.committing;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    changes.committing = promise;
+    await before;
+    try {
+      await this.write(changes);
+    } finally {
+      resolve();
+    }
+  }
+
+  /** What was gathered leaves the save only once it is written, so a failed commit loses nothing. */
+  private async write(changes: Changes): Promise<void> {
     if (this.layout.documents && (!changes.empty || changes.removals.size)) this.writes();
     const removals = [...changes.removals.values()];
-    changes.removals.clear();
+    const recorded = () => {
+      for (const removal of removals)
+        if (changes.removals.get(removal.id) === removal) changes.removals.delete(removal.id);
+    };
     if (!this.layout.documents) {
       await this.mergeInto(REMOVALS_TABLE, removals.map(removalRecord));
-      return;
+      return recorded();
     }
     if (changes.empty && !removals.length) return;
     const ledger = await this.ledger(true);
@@ -1258,14 +1281,14 @@ export class LanceStore implements Store {
       });
       for (const file of files) await rm(join(this.dir, QUEUE_FOLDER, file), { force: true });
     }
+    recorded();
     if (removals.length) this.tendLater();
     if (changes.empty) return;
-    const records = [...changes.rows.values()];
-    const { where } = changes;
+    const { records, where, bounded, written } = changes.gathered();
     const name = this.layout.rowsName;
     if (records.length) await this.room(records.reduce((sum, record) => sum + sizeOf(record), 0));
     const t = await this.table(name, records.length ? "write" : "modify");
-    if (!t) return changes.clear();
+    if (!t) return written();
     if (records.length) {
       // Before the first rows, so that no kill leaves rows that a search by words cannot find.
       // Rows are found outside the indexes until the upkeep takes them in.
@@ -1281,8 +1304,17 @@ export class LanceStore implements Store {
           await this.addFields(t);
           for (const record of records)
             record._seq = numbers?.seqs?.get(record.path as string) ?? seq;
-          const data = await arrowTable(this.m.lancedb, records, await t.schema());
-          await merge(t, "key", where).execute(data);
+          // A record that leaves a column out would make the merge one of some columns, which
+          // is slower.
+          const schema = await t.schema();
+          const blank = Object.fromEntries(schema.fields.map((field) => [field.name, null]));
+          const data = await arrowTable(
+            this.m.lancedb,
+            records.map((record) => ({ ...blank, ...record })),
+            schema,
+          );
+          const takesOut = await this.takesOut(t, where, bounded, records);
+          await merge(t, "key", takesOut ? where : undefined).execute(data);
         }
         break;
       } catch (error) {
@@ -1290,8 +1322,8 @@ export class LanceStore implements Store {
         await t.checkoutLatest();
       }
     }
-    // Only now: a merge that failed leaves its changes with the caller.
-    changes.clear();
+    // Only now: a merge that failed leaves its changes with the save.
+    written();
     // The table has a version with rows. Read each time: another program may have reset it.
     if (records.length && !ledger.facts(HAS).includes(name)) ledger.fact(HAS + name);
   }
@@ -1310,6 +1342,23 @@ export class LanceStore implements Store {
       );
       if (added && ledger.lastRemoval() > seq) throw new Overtaken();
     }
+  }
+
+  /**
+   * Whether a merge has rows to take out: stored rows that `where` matches and `records` do not
+   * write again. A merge that takes rows out compares every row of the table, and one that does not
+   * looks its keys up, so a new document and one that keeps its parts are saved without.
+   */
+  private async takesOut(
+    t: Lance.Table,
+    where: string | undefined,
+    bounded: boolean,
+    records: Record<string, unknown>[],
+  ): Promise<boolean> {
+    if (where === undefined || !bounded) return where !== undefined;
+    const written = new Set(records.map((record) => record.key));
+    const stored = await t.query().where(where).select(["key"]).toArray();
+    return stored.some((o) => !written.has(o.key));
   }
 
   /** Where the bucket's other objects live, when the store is one. */
@@ -1443,7 +1492,8 @@ export class LanceStore implements Store {
       if (
         stats
           ? (stats.numIndices ?? 1) > INDEX_PARTS || (!this.remote && behind(stats))
-          : (await t.countRows(`${column} IS NOT NULL`)) >= least
+          : // `IS NOT NULL` on the column itself takes seconds once some rows have no vector.
+            (await t.countRows(`array_element(${column}, 1) IS NOT NULL`)) >= least
       )
         due.push(column);
     }
