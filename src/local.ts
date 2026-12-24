@@ -573,6 +573,8 @@ export class LocalIndex implements Index {
     this.checkVectors(req);
     const lock = await this.engine.acquireWriter();
     try {
+      // Before the number, which reads the documents.
+      if (req.rebuild) await this.store.dropDamaged?.();
       return await numbered(this.store, () => this.syncUnder(req, docs, origin));
     } finally {
       await lock.release();
@@ -587,7 +589,6 @@ export class LocalIndex implements Index {
     origin: string,
   ): Promise<SyncWritten> {
     {
-      if (req.rebuild) await this.store.dropDamaged?.();
       const { contents, changes, needed } = await readForWrite(this.store, async () => {
         if (!req.rebuild) await this.engine.assertSameEmbedder();
         return this.checkListing(req, docs, origin);

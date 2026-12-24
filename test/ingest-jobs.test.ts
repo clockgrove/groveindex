@@ -476,7 +476,7 @@ it("commits a queued removal although a later put is open, and that put adds the
 });
 
 it("indexes a document again whose removal another process commits while the put looks at it", async (t) => {
-  const { open } = await setup(t);
+  const { openBucketTables: open } = await setup(t);
   const index = await open();
   const jobs = await index.jobs();
   const a = listed("a", "red lantern");

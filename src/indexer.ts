@@ -648,10 +648,12 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     (await readForWrite(store, () =>
       sourceChanges(store, tree, items, originOf(source), fields, false, undefined, heardBy(o)),
     ));
+  if (changes.stale.length) store.writes?.();
   if (!o.partial) {
     const listed = new Set(items.map((i) => i.path));
     for (const path of skip) listed.add(path);
     const gone = await missingPaths(store, tree, originOf(source), listed);
+    if (gone.length) store.writes?.();
     await removeDocuments(store, tree, gone, originOf(source), o.recordBuiltFrom !== false);
     stats.removed += gone.length;
   }

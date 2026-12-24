@@ -463,6 +463,8 @@ const DROPPING = "dropping:";
 
 /** A refresh met a removal made after it began: it cannot tell what that removed, so it begins again. */
 class Overtaken extends Error {}
+/** A write that has no number yet found something to write. */
+class Unnumbered extends Error {}
 
 /** The numbers a save's rows carry: one for all, or one for each document of a step. */
 type Numbering = { seq: number; seqs?: Map<string, number>; strict: boolean };
@@ -517,16 +519,11 @@ export class LanceStore implements Store {
     if (!this.layout.documents) throw new Error("Only an index in a folder keeps a ledger.");
     if (!this.book && !write && !existsSync(join(this.dir, "ledger.db"))) return undefined;
     this.book ??= (async () => {
-      await mkdir(this.dir, { recursive: true });
-      await refuseNetworkDrive(this.dir);
-      const book = new Ledger(this.dir);
+      const book = await this.bare();
       this.opening = true;
       try {
         book.atLeast(await this.highestSeq());
         return book;
-      } catch (error) {
-        book.close();
-        throw error;
       } finally {
         this.opening = false;
       }
@@ -537,8 +534,20 @@ export class LanceStore implements Store {
     return this.book;
   }
 
-  /** Whether this store has recorded that the folder has its documents table. */
-  private known = false;
+  private opened?: Promise<Ledger>;
+
+  /** The ledger before the documents are read, for what must work in a folder with damage. */
+  private bare(): Promise<Ledger> {
+    this.opened ??= (async () => {
+      await mkdir(this.dir, { recursive: true });
+      await refuseNetworkDrive(this.dir);
+      return new Ledger(this.dir);
+    })();
+    this.opened.catch(() => {
+      this.opened = undefined;
+    });
+    return this.opened;
+  }
 
   /** Whether the ledger is being opened, which reads the documents table. */
   private opening = false;
@@ -554,8 +563,9 @@ export class LanceStore implements Store {
 
   /** Finishes the drop of tables that a reset was killed in. Called with the step lock held. */
   private async finishDrops(): Promise<void> {
-    const ledger = this.layout.documents ? await this.ledger() : undefined;
-    const names = ledger?.facts(DROPPING) ?? [];
+    if (!this.layout.documents || !existsSync(join(this.dir, "ledger.db"))) return;
+    const ledger = await this.bare();
+    const names = ledger.facts(DROPPING);
     if (!names.length) return;
     for (const name of names) {
       this.tables.get(name)?.close();
@@ -564,8 +574,8 @@ export class LanceStore implements Store {
     }
     await syncFolders(this.dir, this.dir);
     this.db = undefined;
-    ledger!.write(() => {
-      for (const name of names) ledger!.fact(DROPPING + name, false);
+    ledger.write(() => {
+      for (const name of names) ledger.fact(DROPPING + name, false);
     });
   }
 
@@ -633,18 +643,24 @@ export class LanceStore implements Store {
   /**
    * Runs a write that is not queued, such as a refresh from a source, under one number taken
    * before the source is read: what a newer save stored meanwhile stays. When a removal was made
-   * meanwhile, the write begins again under a new number.
+   * meanwhile, the write begins again under a new number. The work first runs without a number,
+   * and one that finds nothing to write takes none and writes nothing.
    */
   async numbered<T>(work: () => Promise<T>): Promise<T> {
     if (!this.layout.documents || this.numbering.getStore()) return work();
-    for (;;) {
-      const seq = (await this.ledger(true)).next();
+    for (let seq = -1; ; seq = (await this.ledger(true)).next()) {
       try {
         return await this.numbering.run({ seq, strict: true }, work);
       } catch (error) {
-        if (!(error instanceof Overtaken)) throw error;
+        if (!(error instanceof Overtaken || error instanceof Unnumbered)) throw error;
       }
     }
+  }
+
+  /** Called by a numbered write when it has found something to write, before it reads more. */
+  writes(): void {
+    const numbers = this.numbering.getStore();
+    if (numbers?.strict && numbers.seq < 0) throw new Unnumbered();
   }
 
   /** Runs a step's commit: each document's rows carry the number the ledger gave its work. */
@@ -1038,8 +1054,9 @@ export class LanceStore implements Store {
     }
     this.tables.delete(name);
     if (name === this.layout.rowsName) this.stored.clear();
-    // As LanceDB says of a table it cannot find, so it is reported as damage.
-    if (await this.has(name)) throw new Error(`Not found: ${folder}/_versions`);
+    // A table that is gone altogether, as LanceDB says of one it cannot find: reported as damage.
+    if (!existsSync(folder) && (await this.has(name)))
+      throw new Error(`Not found: ${folder}/_versions`);
     if (mode !== "write") return undefined;
     await rm(folder, { recursive: true, force: true });
     if (name === this.layout.rowsName && !this.layout.documents) {
@@ -1212,6 +1229,7 @@ export class LanceStore implements Store {
    */
   private async commit(changes = this.pending): Promise<void> {
     if (!changes) return;
+    if (this.layout.documents && (!changes.empty || changes.removals.size)) this.writes();
     const removals = [...changes.removals.values()];
     changes.removals.clear();
     if (!this.layout.documents) {
@@ -1233,11 +1251,18 @@ export class LanceStore implements Store {
     if (changes.empty) return;
     const records = [...changes.rows.values()];
     const { where } = changes;
-    changes.clear();
     const name = this.layout.rowsName;
     if (records.length) await this.room(records.reduce((sum, record) => sum + sizeOf(record), 0));
     const t = await this.table(name, records.length ? "write" : "modify");
-    if (!t) return;
+    if (!t) return changes.clear();
+    if (records.length) {
+      // Before the first rows, so that no kill leaves rows that a search by words cannot find.
+      // Rows are found outside the indexes until the upkeep takes them in.
+      await this.addFields(t);
+      const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
+      for (const column of [...this.scalarColumns(name), "_searchText"])
+        if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
+    }
     for (let tries = 1; ; tries++) {
       try {
         if (!records.length) await t.delete(where!);
@@ -1254,15 +1279,10 @@ export class LanceStore implements Store {
         await t.checkoutLatest();
       }
     }
-    if (!records.length) return;
-    if (!this.known) {
-      ledger.fact(HAS + name);
-      this.known = true;
-    }
-    // Made on the first write. Rows that come later are found outside the indexes until the upkeep.
-    const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
-    for (const column of [...this.scalarColumns(name), "_searchText"])
-      if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
+    // Only now: a merge that failed leaves its changes with the caller.
+    changes.clear();
+    // The table has a version with rows. Read each time: another program may have reset it.
+    if (records.length && !ledger.facts(HAS).includes(name)) ledger.fact(HAS + name);
   }
 
   /**
@@ -2516,6 +2536,14 @@ export class LanceStore implements Store {
     })();
   }
 
+  /** Runs a folder's upkeep now, due or not, unless another program is at it. */
+  async tendNow(): Promise<void> {
+    await this.commit();
+    await this.idle();
+    do await this.tend(true);
+    while (this.lostUpkeep);
+  }
+
   /** Resolves once no upkeep is running. */
   async idle(): Promise<void> {
     while (this.tending) await this.tending;
@@ -2544,9 +2572,9 @@ export class LanceStore implements Store {
    * step lock, so saves go on. LanceDB lets a save win a conflict; the call that lost runs again
    * under the step lock.
    */
-  private async tend(): Promise<void> {
+  private async tend(now = false): Promise<void> {
     if (!(await this.ledger())) return;
-    const behind = await this.behindIndex();
+    const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
     const erasing = await this.eraseDue();
     if (!behind && !erasing) return;
     const turn = tryLock(this.dir, "upkeep");
@@ -2561,7 +2589,7 @@ export class LanceStore implements Store {
           await behind.createIndex(column, { config: this.vectorIndex(), replace: true });
         await compact(behind);
         const cache = await this.table("vectors", "read");
-        if (cache) await compact(cache, true);
+        if (cache) await compact(cache, !now);
         this.usage = undefined;
       }
       if (erasing) await this.erase();
@@ -2621,9 +2649,12 @@ export class LanceStore implements Store {
     const ids = removals.map((r) => r.id);
     if (this.layout.documents) {
       const ledger = await this.ledger(true);
-      return ledger.write(() => {
+      ledger.write(() => {
         for (const id of ids) ledger.erasure(id);
       });
+      // The record names the removed documents, and is in the ledger's file until this.
+      ledger.checkpoint();
+      return;
     }
     if (ids.length) await this.deleteFrom(REMOVALS_TABLE, `id IN (${sqlList(ids)})`);
   }
@@ -3154,7 +3185,6 @@ export class LanceStore implements Store {
         if (existsSync(join(this.dir, `${name}.lance`))) ledger.fact(DROPPING + name);
       }
     });
-    this.known = false;
     let dropped = false;
     for (const name of names) {
       this.tables.get(name)?.close();
@@ -3206,15 +3236,13 @@ export class LanceStore implements Store {
     }
     // A documents table that is gone altogether is rebuilt from nothing.
     const { rowsName } = this.layout;
-    const ledger = this.layout.documents ? await this.ledger() : undefined;
-    if (drop.has(rowsName) || !present.includes(rowsName)) {
-      ledger?.fact(HAS + rowsName, false);
-      this.known = false;
-    }
-    if (drop.size === 0) return;
+    const ledger = this.layout.documents ? await this.bare() : undefined;
+    // One transaction decides it: the documents table goes, and what is dropped.
     ledger?.write(() => {
+      if (drop.has(rowsName) || !present.includes(rowsName)) ledger.fact(HAS + rowsName, false);
       for (const name of drop) ledger.fact(DROPPING + name);
     });
+    if (drop.size === 0) return;
     for (const name of drop) {
       this.tables.get(name)?.close();
       this.tables.delete(name);
@@ -3304,7 +3332,8 @@ export class LanceStore implements Store {
   close(): void {
     this.closed = true;
     clearTimeout(this.tendTimer);
-    this.book?.then((book) => book.close()).catch(() => {});
+    this.opened?.then((book) => book.close()).catch(() => {});
+    this.opened = undefined;
     this.book = undefined;
     this.warmed = false;
     this.remote?.close();

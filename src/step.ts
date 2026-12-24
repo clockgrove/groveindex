@@ -630,7 +630,11 @@ export class FolderSaves {
             ...(name && { file: name }),
           }),
     );
-    if (!added) return;
+    if (!added) {
+      // No row names the file.
+      if (name) await this.drop([name]);
+      return;
+    }
     const { seqs, files } = added;
     for (const seq of seqs) this.waited.add(seq);
     queued?.(seqs);
@@ -754,8 +758,12 @@ export class FolderSaves {
    */
   private async step(o: { only?: number[] } = {}): Promise<boolean> {
     const { store } = this.host;
+    // A folder nothing was saved to has no ledger, and looking makes none.
+    if (!o.only && !(await store.ledger())) return false;
     const held = await store.hold({ signal: this.stopping.signal });
-    const op = new Operation();
+    // A caller's own save is counted in its request. What the loop does is a job's.
+    const own = o.only ? operation() : undefined;
+    const op = own ?? new Operation();
     const jobs = new Set<string>();
     try {
       return await operate(op, async () => {
@@ -763,7 +771,7 @@ export class FolderSaves {
         const now = Date.now();
         for (const [seq, at] of this.pauses) if (at <= now) this.pauses.delete(seq);
         const rows = ledger.take(STEP_DOCUMENTS, {
-          skip: [...this.pauses.keys()],
+          skip: o.only ? [...this.pauses.keys()] : [...this.pauses.keys(), ...this.waited],
           collection: this.collection,
           ...(o.only && { only: o.only }),
         });
@@ -803,12 +811,14 @@ export class FolderSaves {
         return true;
       });
     } catch (error) {
-      op.outcome = error instanceof GroveIndexError ? error.code : "unavailable";
-      if (!(error instanceof GroveIndexError)) op.failure = failureOf(error);
+      if (!own) {
+        op.outcome = error instanceof GroveIndexError ? error.code : "unavailable";
+        if (!(error instanceof GroveIndexError)) op.failure = failureOf(error);
+      }
       throw error;
     } finally {
       await held.release();
-      for (const job of jobs) this.o.onStep?.(job, op);
+      if (!own) for (const job of jobs) this.o.onStep?.(job, op);
       // Beside the saves, and only when some is due.
       await store.optimize().catch(() => {});
     }
@@ -1104,6 +1114,15 @@ export class FolderSaves {
     });
     await this.drop(dropped);
     if (waited.length) store.tendLater();
+    // A job's documents are counted here, and how long each waited. A caller's own are its request's.
+    const op = operation();
+    const created = new Map<string, number>();
+    for (const row of live) {
+      if (!op || this.waited.has(row.seq) || failures.has(row.seq)) continue;
+      if (!created.has(row.job)) created.set(row.job, ledger.job(row.job)?.created ?? Date.now());
+      op.add("documents", 1);
+      op.commitLag.push(Math.max(0, Date.now() - created.get(row.job)!) / 1000);
+    }
     for (const row of rows) {
       this.pauses.delete(row.seq);
       if (!this.waited.has(row.seq)) continue;

@@ -3327,6 +3327,8 @@ interface Store {
    * again from its start.
    */
   numbered?<T>(work: () => Promise<T>): Promise<T>;
+  /** Called by a numbered write once it has found something to write, before it reads more. */
+  writes?(): void;
   /** Between two batches of a long write: lets another program that waits to write go first. */
   breathe?(): Promise<void>;
   /** A persistent root's format and last writer. Return undefined only before the first
