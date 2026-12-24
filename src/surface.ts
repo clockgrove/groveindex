@@ -301,6 +301,13 @@ export async function openSurfaceIndex(
   ];
   await queriesHere([embedder, ...spaces], o.models ?? defaultModelsDir());
   const { spaces: _audioSpaces, ...audioRest } = audio;
+  // A server's index can take minutes to come from its copy. The models that load on first use
+  // load meanwhile, one after the other. What fails here fails again when the server warms, which
+  // reports it.
+  if (store !== undefined)
+    void (async () => {
+      for (const space of [embedder, ...spaces] as Embedder[]) await space.warm?.();
+    })().catch(() => {});
   return openIndex({
     backend: "local",
     dir: o.index ?? join(o.folder, ".gidx"),
