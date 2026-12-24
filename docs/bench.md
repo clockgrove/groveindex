@@ -483,9 +483,43 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 ### Vector index
 
-From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. A search of the index compares every vector in it.
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. The index is LanceDB's `IVF_FLAT` with cosine distance and LanceDB's own settings: whole vectors, in groups of about 4,096.
 
-It was checked against comparing every vector on 2026-12-23, with 100,000 short texts, mostly image captions. 400 questions without a filter found the same 10 and the same 100. So did 150 questions, for their 10, with each of these filters: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one.
+A search reads the groups nearest the question (`searchEffort` 0.9, no limit on the groups read when those do not fill the answer). When its filter and the kinds it searches keep less than half of the rows, or fewer rows than it asks for, it reads every group, which compares every vector they keep. What they keep is counted first, and the count is kept until the next write. A table too small for a vector index is not counted.
+
+These settings were measured on 2026-12-23 against comparing every vector. The collection is 100,000 texts that people wrote about photos, from the COCO 2017 captions and Localized Narratives, embedded with `all-MiniLM-L6-v2` (384 numbers each). The 400 questions are other people's captions of the same photos. The index had 24 groups. It ran in a folder on a local disk, on a machine shared with other work, with 4 threads for each library.
+
+Without a filter, by how much of the index a search reads:
+
+| `searchEffort` | Groups read | Same 10 | Same 100 | Median | 95th percentile | Processor time |
+| -------------- | ----------: | ------: | -------: | -----: | --------------: | -------------: |
+| 0.25           |   5.6 of 24 |  97.25% |   96.47% | 4.1 ms |          6.9 ms |         9.1 ms |
+| 0.5            |   9.2 of 24 |  99.25% |   98.94% | 5.8 ms |          9.0 ms |        12.7 ms |
+| 0.75           |  14.8 of 24 |  99.88% |   99.77% | 6.7 ms |          8.5 ms |        16.2 ms |
+| 0.9            |  20.3 of 24 |  99.92% |   99.95% | 8.3 ms |         10.1 ms |        20.4 ms |
+| 1              |    24 of 24 |    100% |     100% | 8.5 ms |         10.0 ms |        21.3 ms |
+| No index       |           – |    100% |        – |  56 ms |           62 ms |         196 ms |
+
+The share of the same 10 falls as groups are added, as a larger collection has more of them. With the same texts in 97 and in 390 groups, 0.5 found 97.2% and 93.4%, 0.75 found 99.65% and 99.35%, and 0.9 found 99.92% and 99.95%, reading 64% and 49% of the vectors.
+
+With a filter, the same 10 at `searchEffort` 0.75, which reads less than the setting in use. Reading every group found 100% for each.
+
+| Filter                 | Rows kept | Same 10 at 0.75 | A search reads |
+| ---------------------- | --------: | --------------: | -------------- |
+| All but one topic      |    95,595 |          99.80% | Nearest groups |
+| One kind of text       |    80,000 |          99.80% | Nearest groups |
+| Random half            |    50,000 |          99.78% | Nearest groups |
+| The other kind of text |    20,000 |          99.60% | Every group    |
+| Random tenth           |    10,000 |          99.75% | Every group    |
+| Three topics           |    10,180 |          97.22% | Every group    |
+| One topic              |     2,285 |          71.80% | Every group    |
+| Random thousandth      |       100 |          94.13% | Every group    |
+
+A topic is the texts with one word in them, so its matches lie together. A filter that matches fewer rows than a search asks for came back with rows that had no distance when only some groups were read (200 asked, 100 kept). Every row had one when every group was read.
+
+Skipping the index (`bypassVectorIndex`) is not the fast way to compare the rows of a filter: it took 54 to 56 ms whatever the filter kept, because it reads the column. It is used only for a filter on named ids or hashes, where 100 rows took 10 ms.
+
+Counting what a filter keeps took 2 to 5 ms. The index is 147 MB on disk, was built in 1.9 s, and the measuring process held 390 to 450 MB.
 
 ### Commits to a folder
 
@@ -519,11 +553,12 @@ The workflow `.github/workflows/search-remote.yml` runs this round trip by hand 
 
 ## Cloudflare container
 
-`.github/workflows/container-bench.yml` measures the [Cloudflare template](deploy.md#on-cloudflare) on Cloudflare, by hand. It has not been run yet, so there are no numbers here.
+`.github/workflows/container-bench.yml` measures the [Cloudflare template](deploy.md#on-cloudflare) on Cloudflare, with the server and the bucket in western North America. It stops when the bucket is not in the region it asks for the server in. The caller's Worker runs near the GitHub runner, and the rows name where. `.github/workflows/candidate.yml` starts every run of it that a release needs, side by side.
 
-- **Collection.** 100,000 documents in R2: 60,000 texts of three passages and 40,000 images, so 180,000 text and 40,000 image vectors. Each passage is six sentences of these docs. Its vector is the mean of those sentences' own embeddings with a little noise. An image's vector lies between those of two of 64 drawn pictures. The rankings mean nothing; the sizes and the work are those of a real collection. `node bench/container/build.ts` builds it once and keeps it for later runs.
+- **Collection.** 100,000 documents in R2: 60,000 texts of three passages and 40,000 images, so 180,000 text and 40,000 image vectors. Each passage is six sentences of these docs. Its vector is the mean of those sentences' own embeddings with a little noise. One document of ten is about a single topic: its sentences are neighbours in the docs, so its vectors lie near others. An image's vector lies between those of two of 64 drawn pictures. The rankings mean nothing; the sizes and the work are those of a real collection. `node bench/container/build.ts` builds it once and keeps it for later runs.
 - **Spaces.** The full image loads SigLIP 2, MiniLM and CLAP, and embeds the queries itself. The slim image runs as `cloudflare/baai/bge-base-en-v1.5`: Cloudflare embeds the documents, and [the image's copy of the model](hosted.md#words-embedded-on-the-server) the words of a search. The run first compares the vectors of both copies for the same texts, and stops when they differ (`node bench/container/same-model.ts`).
-- **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. Each container size runs words, then one image `like`. The ceiling is a p95 of 500 ms, and the smallest size within it is the one to use.
+- **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. The run takes one container size (`size`, `standard-2` by default) or every size, and each runs words, then one image `like`. The ceiling is a p95 of 500 ms, and the smallest size within it is the one to use.
+- **Finds the nearest.** Searches by vector alone, without a filter, with filters, and with a token whose own filter limits it, are compared with every vector in the bucket (`bench/container/quality.ts`). Each kind must find 95% of the ten nearest documents.
 - **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note.
 - **Cold starts.** The container sleeps after a minute without requests. Five times it is woken by a search, and five times by `warm`, which is followed by a search once `/readyz` answers.
 - **Commits.** `node scripts/measure-commit.ts` times each commit of one table of 100,000 rows with their vectors. The longest must stay under the writer lease's 60 seconds.
@@ -535,7 +570,7 @@ Two more runs of the workflow check a deployed slim server in place of its speed
 - **`proof`.** A document is removed, and once the server says that is complete, every object in the bucket is read for its text. Then searches with a filter run while documents move in and out of it. Then the container is killed in writes, in a patch, in an index build and in a removal, and every write it answered must be there when it is back. Last, requests without a valid key must not wake the container or keep it awake.
 - **`soak_minutes`.** Searches, puts, replacements and removals run together that long, with the number of documents staying the same. The run records the server's memory and what it is made of, the bucket's objects and bytes, the table versions and the times each minute, and fails if one of them keeps growing. That takes three hours to tell. `node bench/container/soak.ts` does the same against a server on this machine.
 
-The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, and reads three secrets: `BENCH_CLOUDFLARE_API_TOKEN` (an API token with Workers Scripts, Containers and Workers R2 Storage edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID` (the name of an AI Gateway in the account). The gateway needs credits, unless the run measures the `full` image alone (`images`). It keeps the collections in a bucket it creates, `groveindex-bench`, and uses the token as the bucket's S3 credentials. The run removes both Workers and the server's container when it starts and when it ends. If a run is cut off, run the workflow with `remove_only`: a container left behind keeps billing.
+The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, and reads three secrets: `BENCH_CLOUDFLARE_API_TOKEN` (an API token with Workers Scripts, Containers and Workers R2 Storage edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID` (the name of an AI Gateway in the account). The gateway needs credits, unless the run measures the `full` image alone (`images`). It keeps the collections in a bucket it creates, `groveindex-bench-west`, and uses the token as the bucket's S3 credentials. Each run names what it deploys `groveindex-<name>-<run id>`, and removes both Workers, the server's container and an index of its own when it ends, also after a failure or a cancel. If its last step "Remove the server and its index" did not pass, run the workflow with `remove_only` and that whole name: a container left behind keeps billing.
 
 ## Hand-run workflows
 

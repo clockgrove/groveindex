@@ -633,6 +633,8 @@ export class BucketCopy {
       this.waiting = undefined;
       try {
         this.closed.signal.throwIfAborted();
+        // Before the lock's file and the uploads' folder: nothing is made where no disk is mounted.
+        this.assertThere();
         const held = await lock(this.options.dir, "publish", { signal: this.closed.signal });
         try {
           while (await this.attempt());
@@ -732,6 +734,13 @@ export class BucketCopy {
       held.deletes?.release();
       await sweep();
     }
+  }
+
+  /** A folder that is missing for a moment, as when its disk is not mounted, has no ledger file. */
+  private assertThere(): void {
+    const { dir } = this.options;
+    if (!existsSync(join(dir, "ledger.db")))
+      throw new Error(`The index folder ${dir} is not there: it has no ledger.`);
   }
 
   private async send(id: string, held: { deletes?: Held; again: string[] }): Promise<boolean> {
@@ -864,10 +873,7 @@ export class BucketCopy {
         }
       }
     }
-    // A folder that is missing for a moment, as when its disk is not mounted, has no tables and
-    // no ledger file.
-    if (!existsSync(join(dir, "ledger.db")))
-      throw new Error(`The index folder ${dir} is not there: it has no ledger.`);
+    this.assertThere();
     // A table that the copy holds and the folder lacks is never taken for dropped: nothing here
     // says that it was, so the publish fails and deletes nothing.
     const gone = Object.keys(last?.record.tables ?? {}).filter((table) => !tables[table]);

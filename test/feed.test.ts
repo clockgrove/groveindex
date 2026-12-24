@@ -208,7 +208,8 @@ describe("a podcast feed source", () => {
       });
       const hit = hits.find((h) => h.id === idOf("g1")) as IndexHit;
       assert.equal(hit.uri, `${base}/ep/1`);
-      assert.equal(hit.text, undefined);
+      // The hit is the moment that says it.
+      assert.equal(hit.media, "transcript");
       assert.equal(
         (hit.documentText ?? "").startsWith("Otters & rivers\n\nNotes on otters & water."),
         true,
