@@ -35,6 +35,9 @@ const started = docker(
   ...["--security-opt", `apparmor=${process.env.GROVEINDEX_APPARMOR || "unconfined"}`],
   ...["--env", `GROVEINDEX_CONFIG_JSON=${JSON.stringify({ keys: [entry] })}`],
   ...(slim ? ["--env", "GROVEINDEX_EMBEDDER=scripted"] : []),
+  // Opened at the start, with packages that nothing else in the server loads.
+  ...["--env", "GROVEINDEX_BLOB_SOURCE=s3://media", "--env", "GROVEINDEX_BLOB_REGION=auto"],
+  ...["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"].flatMap((name) => ["--env", `${name}=prove`]),
   tag,
 );
 assert.equal(started.status, 0, started.stderr);
