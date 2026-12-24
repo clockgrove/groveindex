@@ -104,7 +104,7 @@ export interface SurfaceOptions {
   speech?: string;
   /** The collection's speech language; detected per document when absent. */
   language?: string;
-  /** Whether the local text models rerank; "bundled" when absent. */
+  /** "bundled" reranks with the local model, and is refused with a server, or a hosted embedder or space; "none" when absent. */
   reranker?: "bundled" | "none";
   /** What reranks in place of the bundled model. */
   rerankWith?: Reranker;
@@ -261,6 +261,21 @@ export async function openSurfaceIndex(
 ): Promise<Index> {
   const collection = o.collection ?? "default";
   const fields = declaredFields(own);
+  const localModels = o.embedder === undefined || o.embedder === "siglip2";
+  if (o.reranker === "bundled" && o.rerankWith === undefined) {
+    if (o.server !== undefined)
+      throw new GroveIndexError(
+        "invalid_input",
+        "The bundled reranker applies to a local index; a server reranks as it was started.",
+        { hint: "Drop the reranker here, and start the server with it." },
+      );
+    if (!localModels || o.spaces?.some(hostedOf))
+      throw new GroveIndexError(
+        "invalid_input",
+        "The bundled reranker runs only with the local models: beside hosted vectors it puts the right document first less often than no reranker.",
+        { hint: 'Use "none", or a hosted reranker: <route>/<vendor>/<model>.' },
+      );
+  }
   if (o.server !== undefined) {
     return openIndex({
       backend: "server",
@@ -279,8 +294,7 @@ export async function openSurfaceIndex(
   // Pending and sync share the source views across spaces. Hosted text must
   // keep its character-sized inputs and cache keys.
   const defaults =
-    (o.embedder === undefined || o.embedder === "siglip2") &&
-    !o.spaces?.some((space) => hostedOf(space) && inputsOf(space).includes("text"));
+    localModels && !o.spaces?.some((space) => hostedOf(space) && inputsOf(space).includes("text"));
   const spaces = [
     ...(defaults && !endpoint && !o.spaces?.some((space) => space.passageModel)
       ? [await loadTextModel(o.models ?? defaultModelsDir())]
@@ -302,9 +316,9 @@ export async function openSurfaceIndex(
     ...(spaces.length > 0 && { spaces }),
     ...(o.rerankWith
       ? { reranker: o.rerankWith }
-      : defaults &&
-        o.reranker !== "none" &&
-        !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
+      : o.reranker === "bundled" && {
+          reranker: await loadReranker(o.models ?? defaultModelsDir()),
+        }),
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
     fields,

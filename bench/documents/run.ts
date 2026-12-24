@@ -142,7 +142,7 @@ export async function run(
           rerankMs += performance.now() - start;
           return scores;
         },
-        { documents: reranker.documents, passages: reranker.passages },
+        { ...reranker, hosted: undefined },
       ),
     }),
     folder,
@@ -235,7 +235,7 @@ function remembering(reranker: Reranker): Reranker {
       scores.set(key, known);
       return known;
     },
-    { documents: reranker.documents, passages: reranker.passages },
+    { ...reranker, hosted: undefined },
   );
 }
 
@@ -283,14 +283,16 @@ export function benchOptions() {
 if (import.meta.main) {
   const { fixture, measure, context, textEndpoint, reranker, allowRetention } = benchOptions();
   const usage: HostedRerankerUsage[] = [];
-  const hosted =
+  const chosen: Reranker | undefined =
     reranker === undefined
       ? undefined
-      : hostedReranker(reranker as HostedRerankerName, {
-          retention: allowRetention ? "provider-terms" : "zero",
-          timeoutMs: 60_000,
-          onUsage: (request) => usage.push(request),
-        });
+      : reranker === "bundled"
+        ? await loadReranker(defaultModelsDir())
+        : hostedReranker(reranker as HostedRerankerName, {
+            retention: allowRetention ? "provider-terms" : "zero",
+            timeoutMs: 60_000,
+            onUsage: (request) => usage.push(request),
+          });
   const root = await mkdtemp(join(tmpdir(), "groveindex-documents-"));
   try {
     const folder = join(root, "documents");
@@ -301,11 +303,8 @@ if (import.meta.main) {
           : "scripted"
         : undefined,
       textEndpoint: fixture ? undefined : textEndpoint,
-      ...(hosted && { reranker: hosted }),
-      ...(context && {
-        contexts: CONTEXTS,
-        reranker: remembering(hosted ?? (await loadReranker(defaultModelsDir()))),
-      }),
+      ...(chosen && { reranker: context ? remembering(chosen) : chosen }),
+      ...(context && { contexts: CONTEXTS }),
     });
     const total = (of: "promptTokens" | "usd") =>
       usage.every((request) => request[of] !== undefined)
@@ -315,8 +314,8 @@ if (import.meta.main) {
       JSON.stringify(
         {
           ...report,
-          ...(hosted && {
-            reranker,
+          ...(chosen && { reranker }),
+          ...(chosen?.hosted && {
             requests: usage.length,
             promptTokens: total("promptTokens"),
             usd: total("usd"),

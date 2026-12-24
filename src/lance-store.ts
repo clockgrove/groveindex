@@ -1796,15 +1796,11 @@ export class LanceStore implements Store {
 
   async *scan(
     filter: NonNullable<StoreQuery["filter"]>,
-    o: Pick<StoreQuery, "vectors"> = {},
+    o: Pick<StoreQuery, "vectors" | "searchText"> = {},
   ): AsyncIterable<Hit[]> {
     const t = await this.table(this.layout.rowsName, "read");
     if (t)
-      yield* this.scanRows(
-        t,
-        compileFilter(filter, this.layout.fields, await this.missing(t)),
-        o.vectors,
-      );
+      yield* this.scanRows(t, compileFilter(filter, this.layout.fields, await this.missing(t)), o);
   }
 
   async *names(filter: FilterTerm[]): AsyncIterable<RowName[]> {
@@ -1837,15 +1833,20 @@ export class LanceStore implements Store {
 
   /**
    * The columns a read of rows takes. The vectors, and the words the text index holds for a row, are
-   * for writing it again: only a read that asked for vectors takes them.
+   * for writing it again: only a read that asked for them takes them.
    */
-  private columns(missing: string[], vectors = false): string[] {
+  private columns(
+    missing: string[],
+    { vectors, searchText }: Pick<StoreQuery, "vectors" | "searchText"> = {},
+  ): string[] {
     const names = this.schemas(this.layout.rowsName)
       .fields.map((f) => f.name)
       .filter((n) => !missing.includes(n) && !(RECORD_COLUMNS as readonly string[]).includes(n));
     return vectors
       ? names
-      : names.filter((n) => n !== "_searchText" && !n.startsWith(VECTOR_COLUMN_PREFIX));
+      : names.filter(
+          (n) => (searchText || n !== "_searchText") && !n.startsWith(VECTOR_COLUMN_PREFIX),
+        );
   }
 
   /** Declared fields the rows are known to have a column for, so that a search need not ask. */
@@ -1891,8 +1892,12 @@ export class LanceStore implements Store {
     return true;
   }
 
-  private async *scanRows(t: Lance.Table, where?: string, vectors?: boolean): AsyncIterable<Hit[]> {
-    const all = t.query().select(this.columns(await this.missing(t), vectors));
+  private async *scanRows(
+    t: Lance.Table,
+    where?: string,
+    o?: Pick<StoreQuery, "vectors" | "searchText">,
+  ): AsyncIterable<Hit[]> {
+    const all = t.query().select(this.columns(await this.missing(t), o));
     const parts = this.parts(where);
     const query = parts ? all.where(parts) : all;
     let page: Hit[] = [];
@@ -1942,7 +1947,7 @@ export class LanceStore implements Store {
     const missing = await this.missing(t);
     const columns = q.names
       ? [...NAME_COLUMNS, ...(q.fields ?? []).filter((name) => !missing.includes(name))]
-      : this.columns(missing, q.vectors);
+      : this.columns(missing, q);
     const where = [
       q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
       compileFilter(q.filter ?? [], this.layout.fields, missing),
@@ -1984,7 +1989,7 @@ export class LanceStore implements Store {
         hits.sort((a, b) => byKey(a.row, b.row));
         if (hits.length > q.limit) hits.length = q.limit;
       };
-      for await (const page of this.scanRows(t, where, q.vectors)) {
+      for await (const page of this.scanRows(t, where, q)) {
         hits.push(...page);
         if (hits.length > 2 * q.limit + 1024) first();
       }
