@@ -7,13 +7,17 @@
  * closed, POSIX drops every lock the process has on it. The same holds for `ledger.db` and the
  * files beside it.
  */
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { GroveIndexError } from "./errors.ts";
 
-/** One for a step, one for upkeep, one for publishing, one for deleting from the copy. */
-const NAMES = ["step", "upkeep", "publish", "delete"] as const;
+/**
+ * One for a step's take and commit, one for preparing the documents of jobs, one for upkeep, one
+ * for publishing, one for deleting from the copy.
+ */
+const NAMES = ["step", "prepare", "upkeep", "publish", "delete"] as const;
 export type LockName = (typeof NAMES)[number];
 
 export interface Held {
@@ -42,6 +46,31 @@ function hold(path: string): Held | undefined {
     if ((error as { errcode?: number }).errcode === SQLITE_BUSY) return undefined;
     throw error;
   }
+}
+
+const holderPath = (dir: string, holder: string) => join(dir, `holder.${holder}.lock`);
+
+/**
+ * A lock of one program's own, under a name it chose: while it is held, the other programs on the
+ * folder know that the program lives.
+ */
+export function holderLock(dir: string, holder: string): Held {
+  const held = hold(holderPath(dir, holder))!;
+  return {
+    release() {
+      held.release();
+      rmSync(holderPath(dir, holder), { force: true });
+    },
+  };
+}
+
+/** Whether the program of this name has ended. Its lock file goes then. */
+export function holderEnded(dir: string, holder: string): boolean {
+  const free = hold(holderPath(dir, holder));
+  if (!free) return false;
+  free.release();
+  rmSync(holderPath(dir, holder), { force: true });
+  return true;
 }
 
 /** Takes a lock of the folder `dir` when no program holds it or waits for it. */

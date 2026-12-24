@@ -37,7 +37,8 @@ async function place(t: TestContext) {
   const everything: Everything = async () => {
     const found = [];
     for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || entry.name.endsWith(".lock")) continue;
+      // A lock file, or the journal that is beside it while it is held.
+      if (!entry.isFile() || /\.lock(-journal)?$/.test(entry.name)) continue;
       const name = join(entry.parentPath, entry.name);
       // The ledger's files are read by another process: closing one here would drop its locks.
       const bytes = entry.name.startsWith("ledger.db")
