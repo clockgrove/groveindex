@@ -155,6 +155,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
     SIGNING_KEY_ID: signing.entry.keyId,
     SIGNING_KEY: signing.secret,
     API_KEY: api.secret,
+    SERVER_LOCATION: "wnam",
     WRITE_KEY: writer.secret,
     METRICS_KEY: metrics.secret,
   };

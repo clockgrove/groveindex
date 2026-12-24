@@ -110,6 +110,12 @@ test("one request starts the server, and it is then kept up without any", async 
   const alarm = m.alarm;
   await m.keeper.wake();
   assert.equal(m.alarm, alarm, "a request does not move the alarm of a running server");
+  // Cloudflare gives up on an alarm that keeps failing.
+  for (const again of [() => m.keeper.wake(), () => m.forget()]) {
+    m.alarm = null;
+    await again();
+    assert.equal(m.alarm, Date.now() + LOOK_MS);
+  }
 });
 
 test("a server that ends is started again within seconds, and counted", async (t) => {
@@ -140,9 +146,13 @@ test("a server that fails at once is not started in a fast loop, whatever is ask
   const gaps = m.starts.slice(1).map(({ at }, i) => (at - m.starts[i]!.at) / 1000);
   assert.deepEqual(gaps.slice(0, 7), [2, 4, 8, 16, 32, 60, 60]);
   assert.ok(gaps.slice(5).every((gap) => gap === 60));
-  m.broken = false;
-  await m.pass(LOOK_MS + 1_000);
+  // A deploy that repairs it does not wait, and is no restart.
+  const { restarts } = m.starts.at(-1)!;
+  Object.assign(m, { broken: false, version: "b" });
+  await m.keeper.wake();
+  await m.pass(1_000);
   const { length } = m.starts;
+  assert.equal(m.starts.at(-1)?.restarts, restarts);
   await m.pass(20 * MINUTE);
   assert.equal(m.starts.length, length, "it stays up once it can");
   // It has been up for long, so its next end is a first one again.

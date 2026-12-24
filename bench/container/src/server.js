@@ -4,6 +4,9 @@ import worker, { GroveIndexServer as Template } from "./index.ts";
 export default worker;
 
 export class GroveIndexServer extends Template {
+  /** When this object's memory began: a deploy begins it anew. */
+  born = Date.now();
+
   /** Ends the server's process at once, as when it crashes. */
   kill() {
     this.ctx.container.signal(9);
@@ -20,6 +23,7 @@ export class GroveIndexServer extends Template {
     const { kv } = this.ctx.storage;
     return {
       running: this.ctx.container.running,
+      born: this.born,
       looks: kv.get("looks") ?? 0,
       ...kv.get("start"),
     };

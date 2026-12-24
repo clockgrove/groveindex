@@ -86,25 +86,26 @@ Every setting above is a variable in `wrangler.jsonc`, and every secret is liste
 
 ```sh
 npm install
+npx wrangler login                 # or set CLOUDFLARE_API_TOKEN
 cp .dev.vars.example secrets.env   # then fill it in
 npm run deploy -- --secrets-file secrets.env
 ```
 
-The deploy creates the bucket, the Durable Object and the Container. It needs no dashboard, and running it again updates them. The first request with a key starts the server, and [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
+The deploy creates the bucket, the Durable Object and the Container. It needs no dashboard, and running it again updates them. The server then starts by itself, which can take 15 minutes, or at once with the first request that carries a key: [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
 
 The Worker checks the key or token of every request before it passes it on. Without one the answer is 401.
 
 ### Always on
 
-From the first request on, the server runs until you delete it. The Durable Object looks after it with an alarm every minute, and:
+The server runs until you delete it. The Durable Object looks after it with an alarm every minute, a cron trigger sets that alarm again should it be lost, and:
 
 - **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. Requests wait up to 30 seconds for it, and then get 503 `unavailable`.
-- **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
+- **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes, or when you deploy a change. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
 - **It replaces the server after a deploy**, within a minute, when the image, the size or a setting changed. Requests under way at the moment of the deploy can fail with 503 `unavailable`. Later ones are finished by the old server before it stops, and then searches fail or wait while the new one starts.
 
 No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again, and in `region` and `location`, where it runs.
 
-### Choose a region
+The Container uses Cloudflare's [`durable_object` scheduling policy](https://developers.cloudflare.com/containers/configuration/scheduling-policy/), which is in public beta. The other policy, `default`, is deprecated. For you that means: Cloudflare may still change how it works, and then the server needs a newer version of the template. The index in the bucket does not depend on it.
 
 ### Choose a region
 
@@ -119,8 +120,9 @@ Set `SERVER_LOCATION` in `wrangler.jsonc` before the first deploy:
 | Western Europe        | `weur`            |
 | Eastern Europe        | `eeur`            |
 | Asia-Pacific          | `apac`            |
+| Oceania               | `oc`              |
 
-The area is a wish, not a guarantee. Cloudflare [places the Durable Object](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) near it, once, when the first request makes it. It then [chooses a place for the Container](https://developers.cloudflare.com/containers/concepts/placement/) at each start, and that can be another region. `status` says where the server runs, and names the bucket's area as `wantedRegion` when the server is not in it. The server also logs that once, and stays where it is.
+The area is a wish, not a guarantee. Cloudflare [places the Durable Object](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) near it, once, when it is first made. It then [chooses a place for the Container](https://developers.cloudflare.com/containers/concepts/placement/) at each start, and that can be another region. `status` says where the server runs, and names the bucket's area as `wantedRegion` when the server is not in it. The server also logs that once, and stays where it is.
 
 In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
 
@@ -141,7 +143,7 @@ The button needs no terminal, except to [make a key](#make-a-key).
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The token's two keys                                             |
    | `GROVEINDEX_CONFIG_JSON`                     | `{"keys": [<entry>]}`, with the key's `entry`                    |
 
-4. Deploy. The server answers at the `workers.dev` address the page ends with. [Send it a request](#check-it) to start it.
+4. Deploy. The server answers at the `workers.dev` address the page ends with. [Send it a request](#check-it) to start it at once.
 
 The button runs the same `npm run deploy`, so the server is asked for in the area of the bucket, also when Cloudflare made the bucket nearest to you.
 
@@ -159,7 +161,11 @@ The size sets the largest document the server takes, because reading a large tex
 | `standard-3`  |          2 |   8 GB | 16 GB |                    128 MB |    64 MB |                             $56 |
 | `standard-4`  |          4 |  12 GB | 20 GB |                    192 MB |    64 MB |                             $83 |
 
-Memory and disk are paid for all the time, and a processor only while it works: $0.072 an hour, at most $53 a month for each. These are [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/) for 730 hours; the Workers Paid plan, requests, logs and the bucket come on top.
+Memory and disk are paid for all the time, and a processor only while it works: $0.072 an hour, at most $53 a month for each. These are [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/) for 730 hours. On top come:
+
+- the Workers Paid plan, requests, logs and the bucket.
+- the [Durable Object's own time](https://developers.cloudflare.com/durable-objects/platform/pricing/), as it is always active: about 336,000 GB-s a month. The plan includes 400,000 for all Durable Objects of the account, and each million above costs $12.50.
+- what the Container sends out, also to the bucket: $0.025 a GB in North America and Europe after 1 TB a month, and [more elsewhere](https://developers.cloudflare.com/containers/platform/pricing/#network-egress).
 
 Disk and memory can also be sized apart. Give each part a number of its own in place of a name:
 

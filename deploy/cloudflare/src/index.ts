@@ -38,6 +38,11 @@ export class GroveIndexServer extends DurableObject<Env> {
     return this.#keeper.alarm();
   }
 
+  /** Has the server started if it does not run, without a request for it. */
+  wake(): Promise<void> {
+    return this.#keeper.wake();
+  }
+
   override async fetch(request: Request): Promise<Response> {
     if (!this.#container.running || this.#up !== this.#keeper.last?.at)
       await (this.#waiting ??= this.#wait().finally(() => {
@@ -103,7 +108,11 @@ export class GroveIndexServer extends DurableObject<Env> {
   }
 }
 
+const server = ({ SERVER, SERVER_LOCATION }: Env) =>
+  SERVER.getByName("server", { locationHint: SERVER_LOCATION || undefined });
+
 export default {
+  scheduled: (_event, env) => server(env).wake(),
   async fetch(request, env) {
     const authorization = request.headers.get("authorization");
     const holder = await known(authorization, env.GROVEINDEX_CONFIG_JSON ?? "");
@@ -121,7 +130,6 @@ export default {
         },
         { status: 401 },
       );
-    const locationHint = env.SERVER_LOCATION || undefined;
-    return answered(() => env.SERVER.getByName("server", { locationHint }).fetch(request));
+    return answered(() => server(env).fetch(request));
   },
 } satisfies ExportedHandler<Env>;

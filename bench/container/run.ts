@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { GroveIndexClient } from "../../src/client.ts";
 import { packageVersion } from "../../src/version.ts";
-import { awake, type State } from "./awake.ts";
+import { awake, type State, started } from "./awake.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { tableVector } from "./table-vector.ts";
 import { DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
@@ -322,6 +322,7 @@ async function main() {
       main: join(import.meta.dirname, "src/index.ts"),
       compatibility_date: config.compatibility_date,
       workers_dev: true,
+      vars: { SERVER_LOCATION: (await bucketPlace()).toLowerCase() },
       services: [{ binding: "API", service: SERVER }],
       durable_objects: {
         bindings: [{ name: "SERVER", class_name: "GroveIndexServer", script_name: SERVER }],
@@ -510,6 +511,7 @@ async function main() {
     const objects = bucketAt(prefix);
     await deploy(image, size, prefix);
     try {
+      if (Number(values.awake)) await started(() => call<State>("/state"), say);
       await ready();
       const client = new GroveIndexClient({
         url: driver,

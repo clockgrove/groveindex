@@ -9,6 +9,8 @@ import type { GroveIndexClient } from "../../src/client.ts";
 /** What the template's Durable Object keeps of the last start, and whether the Container runs. */
 export interface State {
   running: boolean;
+  /** When the memory of the Durable Object began. */
+  born: number;
   /** How often its alarm ran. */
   looks: number;
   at: number;
@@ -57,6 +59,21 @@ async function asked(o: Awake, done: () => Promise<boolean>, limitMs = 5 * 60_00
 const listed = (errors: Map<string, number>) =>
   [...errors].map(([code, times]) => `${times} ${code}`).join(", ") || "none";
 
+/** Waits for the start that no request asks for. A cron trigger can take 15 minutes to be in force. */
+export async function started(state: Awake["state"], log: Awake["log"]): Promise<void> {
+  const deployed = Date.now();
+  for (;;) {
+    // The bench's Worker answers a little after its deploy.
+    const now = await state().catch(() => undefined);
+    if (now?.running) {
+      log(`Started without a request, ${seconds(now.at - deployed)} after the deploy ended.`);
+      return;
+    }
+    if (Date.now() - deployed > 20 * 60_000) throw new Error("No cron trigger started it.");
+    await sleep(5_000);
+  }
+}
+
 /** `size` is the deployed one in numbers. */
 export async function awake(o: Awake, quietMinutes: number, size: object): Promise<void> {
   const { client, log } = o;
@@ -83,10 +100,20 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   await sleep(quietMinutes * 60_000);
   const after = await o.state();
   const looks = after.looks - before.looks;
-  assert.deepEqual({ ...after, looks: before.looks }, before, "it did not stay up");
+  const { looks: _, born: __, ...stayed } = before;
+  assert.partialDeepStrictEqual(after, stayed, "it did not stay up");
   assert.ok(looks >= quietMinutes - 1, `its alarm ran ${looks} times`);
   /** The age of the server's process, by its own machine. */
   const age = async () => Number(/server up (\d+) s/.exec(await o.machine())?.[1]);
+  /**
+   * How long Cloudflare took from the start it was asked for to the server's process, which it spends
+   * on a place and the image. What comes after is the server's own start.
+   */
+  const came = async () => {
+    const { at } = await o.state();
+    const took = (Date.now() - at) / 1000 - (await age());
+    return `Its process ran about ${Math.max(0, took).toFixed(0)} s after that. ${await place()}.`;
+  };
   const up = await age();
   assert.ok(up >= quietMinutes * 60, `its process is ${up} s old`);
   await finds("quillon", "note");
@@ -99,7 +126,6 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   await sleep(90_000);
   let now = await o.state();
   assert.ok(now.running && now.restarts === before.restarts + 1, JSON.stringify(now));
-  const process = (Date.now() - killed) / 1000 - (await age());
   await finds("quillon", "note");
   assert.equal(
     (await client.status()).server?.restarts,
@@ -107,16 +133,32 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
     "its status does not count it",
   );
   log(
-    `Killed, and left alone for 90 s: it was started again after ${seconds(now.at - killed)}, and its process ran after about ${process.toFixed(0)} s. The first search then worked, and its status says ${now.restarts} restart. ${await place()}.`,
+    `Killed, and left alone for 90 s: started again after ${seconds(now.at - killed)}. ${await came()} A search then worked, and its status says ${now.restarts} restart.`,
   );
 
-  killed = Date.now();
-  await o.kill();
-  const { restarts } = now;
-  const back = await asked(o, async () => (await o.state()).restarts > restarts);
+  for (let kill = 0; kill < 3; kill++) {
+    killed = Date.now();
+    await o.kill();
+    const { restarts } = now;
+    const back = await asked(o, async () => (await o.state()).restarts > restarts);
+    now = await o.state();
+    log(
+      `Killed under requests: started again after ${seconds(now.at - killed)}, no answer for ${seconds(back.gap)}. Errors: ${listed(back.errors)}. ${await came()}`,
+    );
+    await sleep(20_000);
+  }
+
+  const same = { at: now.at, age: await age(), read: Date.now(), born: now.born };
+  await o.update({});
+  await sleep(3 * 60_000);
   now = await o.state();
+  assert.notEqual(now.born, same.born, "the deploy did not begin the object anew");
+  assert.equal(now.at, same.at, "a deploy that changed nothing replaced the server");
+  const older = (await age()) - same.age;
+  const passed = (Date.now() - same.read) / 1000;
+  assert.ok(Math.abs(older - passed) < 10, `its process is ${older} s older after ${passed} s`);
   log(
-    `Killed under requests: started again after ${seconds(now.at - killed)}, no answer for ${seconds(back.gap)}. Errors: ${listed(back.errors)}. ${await place()}.`,
+    `Deployed again with nothing changed, and left alone for 3 minutes: a new object, the same process, ${same.age + older} s old.`,
   );
 
   let { at } = now;
@@ -124,11 +166,10 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   const deployed = Date.now();
   const replaced = await asked(o, async () => (await o.state()).at > at);
   now = await o.state();
-  assert.equal(now.restarts, restarts + 1, "a deploy was counted as a restart");
+  assert.equal(now.restarts, before.restarts + 4, "a deploy was counted as a restart");
   log(
-    `Deployed again with the size in numbers: replaced ${seconds(now.at - deployed)} after the deploy ended, no answer for ${seconds(replaced.gap)}. Errors: ${listed(replaced.errors)}.`,
+    `Deployed again with the size in numbers: replaced ${seconds(now.at - deployed)} after the deploy ended, no answer for ${seconds(replaced.gap)}. Errors: ${listed(replaced.errors)}. ${await came()} The Container: ${await o.machine()}.`,
   );
-  log(`The Container: ${await o.machine()}. ${await place()}.`);
 
   await o.update({ GROVEINDEX_BODY_LIMIT: "wrong" });
   const broken: number[] = [];
@@ -142,10 +183,16 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   assert.ok(broken.length > 3 && broken.length < 12, "the starts are not spaced");
 
   await o.update({ GROVEINDEX_BODY_LIMIT: "" });
+  const { restarts: failed } = await o.state();
   const repaired = Date.now();
   await asked(o, async () => true);
+  const answered = Date.now();
   await finds("quillon", "note");
+  const first = Date.now();
+  await finds("windmill", "table");
+  const second = Date.now();
+  now = await o.state();
   log(
-    `Repaired: it answered ${seconds(Date.now() - repaired)} after the deploy ended. ${await place()}.`,
+    `Repaired: started ${seconds(now.at - repaired)} after the deploy ended, answered after ${seconds(answered - repaired)}. The first search took ${seconds(first - answered)}, the second ${seconds(second - first)}. Restarts ${failed} before, ${now.restarts} after. ${await came()}`,
   );
 }

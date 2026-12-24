@@ -2,8 +2,8 @@
  * Keeps the server's Container running, for as long as the Durable Object exists.
  *
  * Only the alarm starts or stops the Container. A Durable Object has one alarm and runs one at a time,
- * so two of them never act at once. A request, or the Container's end, can only bring the next alarm
- * forward, and never to before the pause after a failed start is over.
+ * so two of them never act at once. A request, the cron trigger or the Container's end can only bring
+ * the next alarm forward, never to before the pause after a failed start is over, or set one that is lost.
  */
 
 /** How often the alarm looks, also when nothing happens. Its look keeps the Container awake. */
@@ -41,14 +41,17 @@ export interface Machine<Options> {
 /** The last start. */
 export interface Start {
   at: number;
-  /** The starts before it that each followed the one before within `STEADY_MS`. */
+  /** What it was started with, as `Wanted` names it. */
+  version: string;
+  /** The starts of this version before it that each followed the one before within `STEADY_MS`. */
   quick: number;
   /** How many times the Container stopped by itself and was started again. */
   restarts: number;
 }
 
-/** When a Container that was started so may be started again. */
-const nextStart = ({ at, quick }: Start) => at + Math.min(FIRST_PAUSE_MS * 2 ** quick, LOOK_MS);
+/** When a Container of this version may be started. Only the version that failed has to wait. */
+const nextStart = (last: Start | undefined, version: string) =>
+  last?.version === version ? last.at + Math.min(FIRST_PAUSE_MS * 2 ** last.quick, LOOK_MS) : 0;
 
 export interface Wanted<Options> {
   /** What to start the Container with. */
@@ -74,24 +77,25 @@ export class Keeper<Options> {
     return this.#machine.storage.kv.get<Start>("start");
   }
 
-  /** Has a stopped Container started as soon as it may be. */
+  /** Has a stopped Container started as soon as it may be, and a running one looked after. */
   async wake(): Promise<void> {
     const { container, storage } = this.#machine;
-    if (container.running) return;
-    const at = Math.max(Date.now(), this.last ? nextStart(this.last) : 0);
+    if (container.running) return this.#look();
+    const { version } = await this.#wanted();
+    const at = Math.max(Date.now(), nextStart(this.last, version));
     const set = await storage.getAlarm();
     if (set === null || set > at) await storage.setAlarm(at);
   }
 
   async alarm(): Promise<void> {
     const { container, storage } = this.#machine;
-    // First, so that no failure below is the last look: Cloudflare gives up on an alarm that keeps failing.
+    // First, so that no failure below is the last look.
     await storage.setAlarm(Date.now() + LOOK_MS);
     try {
       const wanted = await this.#wanted();
-      const replaced = container.running && (await this.#outdated(wanted.version));
-      if (replaced) await this.#stop(wanted.stopMs);
-      if (!container.running) await this.#start(wanted, replaced);
+      if (container.running && (await this.#outdated(wanted.version)))
+        await this.#stop(wanted.stopMs);
+      if (!container.running) await this.#start(wanted);
     } catch (error) {
       console.error(`The server could not be started: ${error}`);
     }
@@ -103,20 +107,28 @@ export class Keeper<Options> {
     if (!this.#machine.container.running) return;
     this.#watch();
     try {
-      await this.#machine.container.setInactivityTimeout(INACTIVE_MS);
+      await Promise.all([this.#look(), this.#machine.container.setInactivityTimeout(INACTIVE_MS)]);
     } catch (error) {
-      console.error(`The inactivity timeout was not set: ${error}`);
+      console.error(`The running server could not be kept: ${error}`);
     }
   }
 
-  async #start({ options, version }: Wanted<Options>, replaced: boolean): Promise<void> {
+  /** Sets the next look if there is none: Cloudflare gives up on an alarm that keeps failing. */
+  async #look(): Promise<void> {
+    const { storage } = this.#machine;
+    if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + LOOK_MS);
+  }
+
+  async #start({ options, version }: Wanted<Options>): Promise<void> {
     const { container, storage } = this.#machine;
     const { last } = this;
     const at = Date.now();
-    if (last && !replaced && at < nextStart(last)) return this.wake();
-    const again = last !== undefined && !replaced;
+    if (at < nextStart(last, version)) return this.wake();
+    // A new version starts afresh, and is no restart.
+    const again = last?.version === version;
     const start: Start = {
       at,
+      version,
       quick: again && at - last.at < STEADY_MS ? last.quick + 1 : 0,
       restarts: (last?.restarts ?? 0) + (again ? 1 : 0),
     };

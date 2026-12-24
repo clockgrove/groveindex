@@ -8,6 +8,8 @@
   "observability": { "enabled": true },
   // Picks the image: slim when GROVEINDEX_EMBEDDER names a hosted embedder, else full.
   "build": { "command": "node select-image.ts" },
+  // Starts the server after a deploy, and has it looked after should its Durable Object's alarm be lost.
+  "triggers": { "crons": ["* * * * *"] },
   "containers": [
     {
       "class_name": "GroveIndexServer",
