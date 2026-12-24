@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { LocalIndex } from "../src/local.ts";
+import { plainWords } from "../src/portable.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -72,21 +73,6 @@ for (const kind of ["a folder", "memory"] as const) {
       }
     });
 
-    it("ignores the common words of the query's own language only", async () => {
-      const { index, ids } = await open(kind);
-      try {
-        await index.put([
-          { id: "coast", markdown: "The towns de la Costa" },
-          { id: "lighthouse", markdown: "El faro" },
-          { id: "war", markdown: "A war diary" },
-        ]);
-        assert.deepEqual(await ids("¿Cuál es el faro de la isla?"), ["lighthouse"]);
-        assert.deepEqual(await ids("war machine"), ["war"]);
-      } finally {
-        index.close();
-      }
-    });
-
     it("keeps a long unspaced clause beside another word", async () => {
       const { index, ids } = await open(kind);
       try {
@@ -133,6 +119,45 @@ for (const kind of ["a folder", "memory"] as const) {
         index.close();
       }
     });
+  });
+}
+
+// Each query, and the words it searches for.
+const TELLING: [string, string][] = [
+  ["men at work", "men work"],
+  ["door is jammed", "door jammed"],
+  ["who will die in the war", "will die war"],
+  ["Men in Black", "Men Black"],
+  ["war machine", "war machine"],
+  ["to be or not to be", "to be or not to be"],
+  ["De La Soul", "De La Soul"],
+  ["Paul de Man", "Paul de Man"],
+  ["São Paulo e Rio", "Sao Paulo e Rio"],
+  ["mot de passe", "mot de passe"],
+  ["en iyi son", "en iyi son"],
+  ["¿Cuál es el faro de la isla?", "faro isla"],
+  ["Wo ist der Schlüssel für die Garage?", "Schlussel Garage"],
+  ["l'histoire de l'art est dans le musée", "histoire art est musee"],
+];
+
+for (const kind of ["a folder", "memory"] as const) {
+  it(`drops the common words of a query's own language, in ${kind}`, async () => {
+    const { index } = await open(kind);
+    try {
+      // A document for each word of the queries: the hits are the words searched for.
+      const words = [...new Set(TELLING.flatMap(([query]) => plainWords(query).split(" ")))];
+      await index.put(words.map((word) => ({ id: `word-${word}`, markdown: word })));
+      const found = async (words: string) => {
+        const { hits } = await index.find({ words, mode: "keyword", limit: 50 });
+        return hits.map(({ id }) => id).filter((id) => id.startsWith("word-"));
+      };
+      for (const [query, telling] of TELLING) {
+        const each = await Promise.all(telling.split(" ").map((word) => found(word)));
+        assert.deepEqual((await found(query)).sort(), [...new Set(each.flat())].sort(), query);
+      }
+    } finally {
+      index.close();
+    }
   });
 }
 
