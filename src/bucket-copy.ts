@@ -22,9 +22,10 @@ import {
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { pipeline as piped, Readable, Transform, Writable } from "node:stream";
+import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
+import { crc32 } from "node:zlib";
 import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
@@ -218,7 +219,39 @@ async function get(bucket: Bucket, key: string, closed?: AbortSignal) {
   });
 }
 
-/** Downloads a file beside its place, checks its length, syncs it and moves it into place. */
+/**
+ * The checksum S3 gives an object that was sent in parts of `PART` bytes: the CRC32 of the parts'
+ * CRC32s, and how many parts. The client checks no checksum of this kind, so a download does.
+ */
+function partsChecksum() {
+  const crcs: number[] = [];
+  let [crc, filled] = [0, 0];
+  const bytes = (value: number) => {
+    const four = Buffer.alloc(4);
+    four.writeUInt32BE(value);
+    return four;
+  };
+  return {
+    add(chunk: Buffer) {
+      for (let at = 0; at < chunk.length; ) {
+        const take = Math.min(PART - filled, chunk.length - at);
+        crc = crc32(chunk.subarray(at, at + take), crc);
+        at += take;
+        filled = (filled + take) % PART;
+        if (!filled) crc = crcs.push(crc) * 0;
+      }
+    },
+    done() {
+      if (filled) crcs.push(crc);
+      return `${bytes(crc32(Buffer.concat(crcs.map(bytes)))).toString("base64")}-${crcs.length}`;
+    },
+  };
+}
+
+/**
+ * Downloads a file beside its place, checks its length and, where the bucket has the checksum of
+ * an upload in parts, that checksum, syncs it and moves it into place.
+ */
 async function download(
   bucket: Bucket,
   key: string,
@@ -228,12 +261,13 @@ async function download(
   await mkdir(dirname(path), { recursive: true });
   await transfer(closed, async (abortSignal, moved) => {
     try {
-      const sent = await bucket.client.send(new GetObjectCommand(bucket.target(key)), {
-        abortSignal,
-      });
+      const asked = new GetObjectCommand({ ...bucket.target(key), ChecksumMode: "ENABLED" });
+      const sent = await bucket.client.send(asked, { abortSignal });
+      const parts = partsChecksum();
       const counted = new Transform({
         transform(chunk, _encoding, done) {
           moved();
+          parts.add(chunk);
           done(null, chunk);
         },
       });
@@ -241,6 +275,13 @@ async function download(
       await pipeline(sent.Body as Readable, counted, part, { signal: abortSignal });
       const got = (await stat(`${path}.part`)).size;
       if (got !== sent.ContentLength || (size !== undefined && got !== size)) throw cut(key);
+      // Parts of another size give another count, and then only the length is checked.
+      const [held, found] = [sent.ChecksumCRC32 ?? "", parts.done()];
+      if (held.slice(held.indexOf("-")) === found.slice(found.indexOf("-")) && held !== found)
+        throw new GroveIndexError(
+          "unavailable",
+          `The download of ${key} does not match the bucket's checksum.`,
+        );
     } catch (error) {
       if (status(error) === 404) throw new Gone(key);
       throw error;
@@ -282,19 +323,32 @@ async function send<T>(
   const source = handle
     ? handle.createReadStream({ start, end: end - 1, autoClose: false })
     : Readable.from([(from as Uint8Array).subarray(start, end)], { objectMode: false });
+  const body = new Transform({
+    transform(chunk, _encoding, done) {
+      moved();
+      done(null, chunk);
+    },
+  });
+  let moved = () => {};
+  // The client listens for no error on a body, and an error there would end the program. So a
+  // read that fails ends the request through its signal, and a stopped transfer closes its
+  // streams with no error.
+  const unread = new AbortController();
+  source.on("error", (error: Error) => unread.abort(error));
+  body.on("error", () => {});
+  source.pipe(body);
   try {
-    return await transfer(closed, (abortSignal, moved) => {
-      const body = new Transform({
-        transform(chunk, _encoding, done) {
-          moved();
-          done(null, chunk);
-        },
-      });
-      piped(source, body, () => {});
-      return request(body, abortSignal);
-    });
+    return await transfer(
+      closed ? AbortSignal.any([closed, unread.signal]) : unread.signal,
+      (abortSignal, move) => {
+        moved = move;
+        return request(body, abortSignal);
+      },
+    );
   } finally {
+    source.unpipe(body);
     source.destroy();
+    body.destroy();
     await handle?.close();
   }
 }
@@ -462,17 +516,11 @@ async function namesOf(bucket: Bucket, { tables, ledger }: Current, slot: Slot) 
 }
 
 /**
- * The newest manifest file of a table folder; nothing when the folder is gone. A folder that is
- * there and cannot be listed, or holds no manifest, is an error: it is not a table that was dropped.
+ * The newest manifest file of a table folder. A folder that cannot be listed, or holds no manifest,
+ * is an error.
  */
-async function newest(tableDir: string): Promise<string | undefined> {
-  let names: string[];
-  try {
-    names = await readdir(join(tableDir, "_versions"));
-  } catch (error) {
-    if (code(error) !== "ENOENT" || existsSync(tableDir)) throw error;
-    return undefined;
-  }
+async function newest(tableDir: string): Promise<string> {
+  const names = await readdir(join(tableDir, "_versions"));
   // LanceDB names a manifest by its version, or by the largest 64-bit number less its version.
   const version = (name: string) => {
     const n = BigInt(name.slice(0, -".manifest".length));
@@ -480,7 +528,7 @@ async function newest(tableDir: string): Promise<string | undefined> {
   };
   const found = names.filter((name) => /^\d+\.manifest$/.test(name));
   if (!found.length) throw new Error(`The table folder ${tableDir} holds no manifest.`);
-  return found.sort((a, b) => (version(a) < version(b) ? -1 : 1)).at(-1);
+  return found.sort((a, b) => (version(a) < version(b) ? -1 : 1)).at(-1) as string;
 }
 
 const noLinks = (cause: unknown) =>
@@ -636,7 +684,9 @@ export class BucketCopy {
     const { ledger, bucket } = this.options;
     const marks = ledger.marks();
     if (this.last && this.last.record.mark === marks.landed) return this.last;
+    // Another program of the folder landed a swap, and may have tidied since.
     this.last = undefined;
+    this.sent.clear();
     const now = await readCurrent(bucket, this.closed.signal);
     if (!now) {
       if (marks.landed) throw new Replaced();
@@ -801,7 +851,6 @@ export class BucketCopy {
       const table = folder.slice(0, -".lance".length);
       for (let missed: string | undefined; ; ) {
         const manifest = await newest(join(dir, folder));
-        if (!manifest) break;
         const published = last?.record.tables[table];
         if (published?.startsWith(`${folder}/_versions/${manifest}.`)) {
           tables[table] = published;
@@ -830,8 +879,15 @@ export class BucketCopy {
         }
       }
     }
-    // A table whose folder is gone was dropped.
-    changed ||= Object.keys(last?.record.tables ?? {}).some((table) => !tables[table]);
+    // A folder that is missing for a moment, as when its disk is not mounted, has no tables and
+    // no ledger file.
+    if (!existsSync(join(dir, "ledger.db")))
+      throw new Error(`The index folder ${dir} is not there: it has no ledger.`);
+    // A table that the copy holds and the folder lacks is never taken for dropped: nothing here
+    // says that it was, so the publish fails and deletes nothing.
+    const gone = Object.keys(last?.record.tables ?? {}).filter((table) => !tables[table]);
+    if (gone.length)
+      throw new Error(`The index folder ${dir} lacks the table ${gone.join(", ")} of its copy.`);
     // An idle folder is silent.
     if (changes && !changes.rows.length && !changed && !marks.sending) return false;
 
@@ -1065,6 +1121,7 @@ export async function restore(
 ): Promise<Applied> {
   await mkdir(dir, { recursive: true });
   unopened(dir);
+  await rm(join(dir, STAGING), { recursive: true, force: true });
   for (let before: string | undefined; ; ) {
     // The folder's ledger is kept until the copy is known to be one this version can restore.
     const now = readable(await readCurrent(bucket), format);

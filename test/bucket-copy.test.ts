@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
-import fs, { cp, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
+import fs, {
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import syncFs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
+import { crc32 } from "node:zlib";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
@@ -392,11 +405,50 @@ test("a restore that was killed half way is done again, and one whose file is go
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.deepEqual(await readdir(to, { recursive: true }), left);
 
-  // The next one keeps the files that are there.
+  // A download that is stopped because another failed ends quietly: here the bucket sends the
+  // start of a file and nothing more.
+  const slow = createServer((_, res) => {
+    res.writeHead(200, { "content-length": 1e6, etag: '"x"', "x-amz-checksum-crc32": "AAAAAA==" });
+    res.write(Buffer.alloc(1000));
+  });
+  slow.listen(0, "127.0.0.1");
+  await once(slow, "listening");
+  const stalled = new S3Client({
+    endpoint: `http://127.0.0.1:${(slow.address() as AddressInfo).port}`,
+    region: "us-east-1",
+    credentials: { accessKeyId: "id", secretAccessKey: "secret" },
+    forcePathStyle: true,
+  });
+  t.after(() => {
+    stalled.destroy();
+    slow.closeAllConnections();
+    slow.close();
+  });
+  let started = 0;
+  const cut = {
+    send: async (
+      command: { constructor: { name: string }; input: { Key?: string } },
+      options?: object,
+    ) => {
+      if (command.constructor.name !== "GetObjectCommand" || !command.input.Key?.includes("/data/"))
+        return bucket.client.send(command as never, options as never);
+      if (++started === 1) return stalled.send(command as never, options as never);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      throw new Error("killed");
+    },
+  } as unknown as S3Client;
+  const other = await tempDir("cut");
+  t.after(() => cleanup(other));
+  await assert.rejects(restore({ ...bucket, client: cut }, other, { format }), /killed/);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  // The next one keeps the files that are there, and removes what a killed publish left.
+  mkdirSync(join(to, "publishing/old"), { recursive: true });
   const gets = () => bucket.sent.filter((line) => line.startsWith("GetObject")).length;
   const before = gets();
   await restore(bucket, to, { format });
   const again = gets() - before;
+  assert.equal(existsSync(join(to, "publishing")), false);
   assert.deepEqual(await stateOf(to), await stateOf(dir));
   const parts = async (folder: string) =>
     (await readdir(folder, { recursive: true })).filter((name) => name.endsWith(".part"));
@@ -494,6 +546,31 @@ test("tidy deletes strays and unfinished uploads, and nothing when `current` is 
   const { dir: whole } = await restored();
   assert.equal((await stat(join(whole, "queue/request-1"))).size, 70 * 2 ** 20);
   assert.deepEqual(await stateOf(whole), await stateOf(dir));
+
+  // For a file sent in parts the bucket has the checksum of its parts' checksums, which the
+  // client does not check: a restore does, and refuses a download that does not match.
+  const four = (value: number) => Buffer.from(new Uint32Array([value]).buffer).reverse();
+  const checksum = (start: string) => {
+    const parts = [Buffer.alloc(64 * 2 ** 20), Buffer.alloc(6 * 2 ** 20)];
+    parts[0]!.write(start);
+    return `${four(crc32(Buffer.concat(parts.map((part) => four(crc32(part)))))).toString("base64")}-2`;
+  };
+  const having = (ChecksumCRC32: string) => ({
+    ...bucket,
+    client: {
+      send: async (command: { input: { Key?: string } }, options?: object) => {
+        const sent = await bucket.client.send(command as never, options as never);
+        return command.input.Key?.endsWith("queue/request-1") ? { ...sent, ChecksumCRC32 } : sent;
+      },
+    } as unknown as S3Client,
+  });
+  const checked = await tempDir("checked");
+  t.after(() => cleanup(checked));
+  await assert.rejects(
+    restore(having(checksum("other documents")), checked, { format }),
+    /checksum/,
+  );
+  await restore(having(checksum("the documents of request 1")), checked, { format });
 
   // `current` deleted: it is not this folder's, so nothing is deleted and nothing is published.
   await stray("documents.lance/data/stray.lance");
@@ -653,35 +730,56 @@ test("a publish sends hard links, so a file deleted meanwhile still arrives", as
   t.mock.restoreAll();
 });
 
-test("a dropped table leaves the copy, and a half-dropped one fails the publish and deletes nothing", async (t) => {
-  const { bucket, copy, restored, dir, work } = await folderWithCopy(t, { retryMs: 10 });
+test("a table folder that is missing or half there fails the publish, and nothing is deleted", async (t) => {
+  const { bucket, copy, restored, dir, ledger } = await folderWithCopy(t, { retryMs: 10 });
   await copy.publish();
   const held = await bucket.keys();
   assert.ok(held.some((key) => key.startsWith("settings.lance/data/")));
-  // The folder is there and its versions are not: the table is not gone, and not publishable.
-  const [versions, aside] = [join(dir, "settings.lance/_versions"), join(dir, "aside")];
-  await rename(versions, aside);
-  await work();
-  let answered = false;
-  const published = copy.publish().then(() => (answered = true));
-  await until(() => !!copy.failure);
-  assert.equal((copy.failure as { code?: string }).code, "ENOENT");
-  assert.deepEqual(
-    (await bucket.keys()).filter((key) => held.includes(key)),
-    held,
+  let round = 0;
+  /** Makes the folder wrong, publishes a change, and puts the folder right once the publish shows why it waits. */
+  const waits = async (wrong: () => Promise<void>, right: () => Promise<void>, why: RegExp) => {
+    await wrong();
+    const documents = [{ id: `later-${++round}`, kind: "remove" as const }];
+    ledger.queue({ job: `later-${round}`, collection: "notes", documents });
+    let answered = false;
+    const published = copy.publish().then(() => (answered = true));
+    await until(() => why.test(String((copy.failure as Error | undefined)?.message)));
+    assert.equal(answered, false);
+    assert.deepEqual(Object.keys((await bucket.current()).tables), ["documents", "settings"]);
+    assert.deepEqual(
+      (await bucket.keys()).filter((key) => held.includes(key)),
+      held,
+    );
+    assert.deepEqual(ledger.deletes(), []);
+    await right();
+    await published;
+  };
+  const [table, versions, aside] = ["settings.lance", "settings.lance/_versions", "aside"].map(
+    (name) => join(dir, name),
+  ) as [string, string, string];
+  // The table's versions are gone and its folder is there.
+  await waits(
+    () => rename(versions, aside),
+    () => rename(aside, versions),
+    /ENOENT.*settings\.lance/,
   );
-  assert.equal(answered, false);
-  await rename(aside, versions);
-  await published;
-  assert.ok((await bucket.current()).tables.settings);
-
-  await rm(join(dir, "settings.lance"), { recursive: true });
-  await copy.publish();
-  await copy.deleted();
-  assert.deepEqual(Object.keys((await bucket.current()).tables), ["documents"]);
-  assert.deepEqual(
-    (await bucket.keys()).filter((key) => key.startsWith("settings.lance/")),
-    [],
+  // The table's folder is gone: nothing says it was dropped, so it is not taken for dropped.
+  await waits(
+    () => rename(table, aside),
+    () => rename(aside, table),
+    /lacks the table settings/,
+  );
+  // The whole folder is missing for a moment, as when its disk is not mounted.
+  await waits(
+    async () => {
+      await rename(dir, `${dir}-aside`);
+      await mkdir(dir);
+    },
+    async () => {
+      await rm(dir, { recursive: true });
+      await rename(`${dir}-aside`, dir);
+    },
+    /not there/,
   );
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
 });
@@ -757,7 +855,7 @@ test("a table set back names files again: they leave the delete list and stay in
 });
 
 test("a swap that is refused for good is shown, a failed upload in parts is ended, and a close ends a transfer", async (t) => {
-  const { bucket, dir, ledger, work } = await folderWithCopy(t);
+  const { bucket, dir, ledger } = await folderWithCopy(t);
   await truncate(join(dir, "queue/request-1"), 70 * 2 ** 20);
   let [swaps, parts] = [2, 1];
   const refusing = failing(bucket, (command, key) => {
@@ -778,23 +876,42 @@ test("a swap that is refused for good is shown, a failed upload in parts is ende
   assert.deepEqual(await bucket.unfinished(), []);
   copy.close();
 
-  // An upload that never ends is ended when the copy is closed.
-  await work();
+  // An upload that never ends is ended when the copy is closed, and so is every stream of it:
+  // the bucket here takes the start of a body and nothing more.
+  const slow = createServer((req) => void req.once("data", () => req.pause()));
+  slow.listen(0, "127.0.0.1");
+  await once(slow, "listening");
+  t.after(() => {
+    slow.closeAllConnections();
+    slow.close();
+  });
+  const stalled = new S3Client({
+    endpoint: `http://127.0.0.1:${(slow.address() as AddressInfo).port}`,
+    region: "us-east-1",
+    credentials: { accessKeyId: "id", secretAccessKey: "secret" },
+    forcePathStyle: true,
+  });
+  t.after(() => stalled.destroy());
+  await writeFile(join(dir, "queue/large"), Buffer.alloc(8 * 2 ** 20, 1));
+  const documents = [{ id: "large", kind: "put" as const }];
+  ledger.queue({ job: "large", collection: "notes", documents, file: "queue/large" });
   let waiting = false;
   const client = {
-    send: (command: { constructor: { name: string } }, options?: { abortSignal?: AbortSignal }) => {
-      const signal = options?.abortSignal;
-      if (command.constructor.name !== "PutObjectCommand" || !signal)
+    send: (
+      command: { constructor: { name: string }; input: { Key?: string } },
+      options?: object,
+    ) => {
+      if (command.constructor.name !== "PutObjectCommand" || !command.input.Key?.includes("queue/"))
         return bucket.client.send(command as never, options as never);
       waiting = true;
-      return new Promise((_, reject) =>
-        signal.addEventListener("abort", () => reject(signal.reason)),
-      );
+      return stalled.send(command as never, options as never);
     },
   } as unknown as S3Client;
   const stuck = await BucketCopy.open({ dir, ledger, bucket: { ...bucket, client }, format });
   const lost = stuck.publish();
   await until(() => waiting);
+  await new Promise((resolve) => setTimeout(resolve, 100));
   stuck.close();
   await assert.rejects(lost, { code: "unavailable" });
+  await new Promise((resolve) => setTimeout(resolve, 100));
 });

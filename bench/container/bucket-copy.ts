@@ -1,7 +1,7 @@
 /**
  * Proves the copy of a folder index on a real R2 bucket made for the run, and times it.
  *
- * `node bench/bucket-copy.ts prepare` creates the bucket in western North America and writes its
+ * `node bench/container/bucket-copy.ts prepare` creates the bucket in western North America and writes its
  * settings to `$GITHUB_ENV`. R2 takes an API token as S3 credentials: the token's id is the access
  * key, and the SHA-256 of its value is the secret key. `run` checks what the local bucket of the
  * tests cannot show, kills a publishing process, and prints the times. `remove` aborts every
@@ -9,7 +9,7 @@
  * account.
  */
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFile, mkdir, mkdtemp, truncate, writeFile } from "node:fs/promises";
 import http from "node:http";
@@ -30,9 +30,10 @@ import {
   S3Client,
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
-import { type Bucket, BucketCopy, restore } from "../src/bucket-copy.ts";
-import { Ledger } from "../src/ledger.ts";
-import { everyFeature, stateOf } from "../test/helpers/copied-folder.ts";
+import { type Bucket, BucketCopy, restore } from "../../src/bucket-copy.ts";
+import { Ledger } from "../../src/ledger.ts";
+import { secretKey } from "./account.ts";
+import { everyFeature, stateOf } from "../../test/helpers/copied-folder.ts";
 
 const API = "https://api.cloudflare.com/client/v4";
 const format = 1;
@@ -130,7 +131,7 @@ if (mode === "prepare") {
   const name = `groveindex-copy-${env("GITHUB_RUN_ID")}-${env("GITHUB_RUN_ATTEMPT")}`;
   const made = await cloudflare("/r2/buckets", "POST", { name, locationHint: "wnam" });
   if (made.status !== 200) throw new Error(`Creating the bucket failed with ${made.status}`);
-  const secret = createHash("sha256").update(env("CLOUDFLARE_API_TOKEN")).digest("hex");
+  const secret = secretKey(env("CLOUDFLARE_API_TOKEN"));
   for (const value of [id, secret]) console.log(`::add-mask::${value}`);
   const settings = {
     GROVEINDEX_TEST_BUCKET: name,
@@ -179,6 +180,30 @@ if (mode === "prepare") {
     if (!holds) process.exitCode = 1;
   };
   const Bucket = env("GROVEINDEX_TEST_BUCKET");
+
+  // A client whose downloads arrive with one bit changed, for the files `damage` picks.
+  let damage = (_path: string) => true;
+  const damaging = client();
+  const plain = damaging.config.requestHandler;
+  const damaged = Object.create(plain) as typeof plain;
+  damaged.handle = async (request, options) => {
+    const sent = await plain.handle(request, options);
+    if (request.method === "GET" && sent.response.statusCode === 200 && damage(request.path)) {
+      const body = sent.response.body as Readable;
+      sent.response.body = Readable.from(
+        (async function* () {
+          let first = true;
+          for await (const chunk of body) {
+            if (first) chunk[0] ^= 1;
+            first = false;
+            yield chunk;
+          }
+        })(),
+      );
+    }
+    return sent;
+  };
+  damaging.config.requestHandler = damaged;
 
   // `current`: create only if absent, replace only if unchanged, each with one winner of a race.
   {
@@ -250,27 +275,6 @@ if (mode === "prepare") {
         );
       return found.join(", ") || "none";
     };
-    const damaging = client();
-    const whole = damaging.config.requestHandler;
-    const damaged = Object.create(whole) as typeof whole;
-    damaged.handle = async (request, options) => {
-      const sent = await whole.handle(request, options);
-      if (request.method === "GET" && sent.response.statusCode === 200) {
-        const body = sent.response.body as Readable;
-        sent.response.body = Readable.from(
-          (async function* () {
-            let first = true;
-            for await (const chunk of body) {
-              if (first) chunk[0] ^= 1;
-              first = false;
-              yield chunk;
-            }
-          })(),
-        );
-      }
-      return sent;
-    };
-    damaging.config.requestHandler = damaged;
     const refusedDamage = async (key: string) =>
       (await damaging.send(new GetObjectCommand({ Bucket, Key: key })))
         .Body!.transformToByteArray()
@@ -284,10 +288,7 @@ if (mode === "prepare") {
       one !== "none" && (await refusedDamage(One)),
       one,
     );
-    const partsRefused = await refusedDamage(Key);
-    rows.push(
-      `| For an object sent in parts the bucket returns | ${parts} | a download that does not match is ${partsRefused ? "refused" : "not refused"} by the client |`,
-    );
+    rows.push(`| For an object sent in parts the bucket returns | ${parts} | |`);
   }
 
   // A listing shows a write at once, and a delete at once.
@@ -371,6 +372,19 @@ if (mode === "prepare") {
   check(
     "A restore gives the folder back",
     JSON.stringify(await stateOf(whole)) === JSON.stringify(await stateOf(dir)),
+  );
+
+  // The client checks no checksum of an object sent in parts, so the restore does.
+  damage = (path) => path.endsWith("queue/large");
+  const harmed = await mkdtemp(join(tmpdir(), "copy-damaged-"));
+  const why = await restore(bucketAt(damaging, prefix), harmed, { format }).then(
+    () => "it answered",
+    (error: Error) => error.message,
+  );
+  check(
+    "A restore refuses a file sent in parts whose download does not match the bucket's checksum",
+    /checksum/.test(why),
+    why.replace(/ of .* does/, " does"),
   );
 
   // Times, as the runner sees them: it is not beside the bucket.

@@ -58,7 +58,7 @@ env:
 
 jobs:
   # A folder index published to R2, restored and taken over: the tests of the copy against a real
-  # bucket, then bench/bucket-copy.ts. The bucket is made for the run and deleted at its end.
+  # bucket, then bench/container/bucket-copy.ts. The bucket is made for the run and deleted at its end.
   copy:
     name: the copy of a folder index
     if: ${{ inputs.copy }}
@@ -83,18 +83,18 @@ jobs:
         run: corepack pnpm install --frozen-lockfile
 
       - name: Make a bucket for the run
-        run: node bench/bucket-copy.ts prepare
+        run: node bench/container/bucket-copy.ts prepare
 
       - name: Run the tests of the copy against the bucket
         run: node --test test/bucket-copy.test.ts
 
       - name: Check what only a real bucket shows, kill a publish, and time it
         if: ${{ !cancelled() && env.GROVEINDEX_TEST_BUCKET != '' }}
-        run: node bench/bucket-copy.ts run
+        run: node bench/container/bucket-copy.ts run
 
       - name: Abort unfinished uploads, delete every object and the bucket
         if: ${{ always() && env.GROVEINDEX_TEST_BUCKET != '' }}
-        run: node bench/bucket-copy.ts remove
+        run: node bench/container/bucket-copy.ts remove
 
   bench:
     if: ${{ !inputs.copy }}
