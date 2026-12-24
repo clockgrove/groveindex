@@ -9,6 +9,8 @@ import type { GroveIndexClient } from "../../src/client.ts";
 /** What the template's Durable Object keeps of the last start, and whether the Container runs. */
 export interface State {
   running: boolean;
+  /** How often its alarm ran. */
+  looks: number;
   at: number;
   quick: number;
   restarts: number;
@@ -46,7 +48,8 @@ async function asked(o: Awake, done: () => Promise<boolean>, limitMs = 5 * 60_00
       const code = String((error as { code?: string }).code ?? error);
       errors.set(code, (errors.get(code) ?? 0) + 1);
     }
-    assert.ok(Date.now() - start < limitMs, `not done: ${JSON.stringify([...errors])}`);
+    if (Date.now() - start > limitMs)
+      throw new Error(`Not done: ${listed(errors)}. ${JSON.stringify(await o.state())}`);
     await sleep(250);
   }
 }
@@ -78,17 +81,24 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
   const before = await o.state();
   await sleep(quietMinutes * 60_000);
   const after = await o.state();
-  assert.deepEqual(after, before, "it did not stay up");
-  const up = Number(/server up (\d+) s/.exec(await o.machine())?.[1]);
+  const looks = after.looks - before.looks;
+  assert.deepEqual({ ...after, looks: before.looks }, before, "it did not stay up");
+  assert.ok(looks >= quietMinutes - 1, `its alarm ran ${looks} times`);
+  /** The age of the server's process, by its own machine. */
+  const age = async () => Number(/server up (\d+) s/.exec(await o.machine())?.[1]);
+  const up = await age();
   assert.ok(up >= quietMinutes * 60, `its process is ${up} s old`);
   await finds("quillon", "note");
-  log(`No request for ${quietMinutes} minutes: the same process still ran, ${up} s old.`);
+  log(
+    `No request for ${quietMinutes} minutes: the same process still ran, ${up} s old, and the alarm looked ${looks} times.`,
+  );
 
   let killed = Date.now();
   await o.kill();
   await sleep(90_000);
   let now = await o.state();
   assert.ok(now.running && now.restarts === before.restarts + 1, JSON.stringify(now));
+  const process = (Date.now() - killed) / 1000 - (await age());
   await finds("quillon", "note");
   assert.equal(
     (await client.status()).server?.restarts,
@@ -96,7 +106,7 @@ export async function awake(o: Awake, quietMinutes: number, size: object): Promi
     "its status does not count it",
   );
   log(
-    `Killed, and left alone for 90 s: it was started again after ${seconds(now.at - killed)}. The first search then worked, and its status says ${now.restarts} restart. ${await place()}.`,
+    `Killed, and left alone for 90 s: it was started again after ${seconds(now.at - killed)}, and its process ran after about ${process.toFixed(0)} s. The first search then worked, and its status says ${now.restarts} restart. ${await place()}.`,
   );
 
   killed = Date.now();

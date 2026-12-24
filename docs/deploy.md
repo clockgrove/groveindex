@@ -101,7 +101,7 @@ From the first request on, the server runs until you delete it. The Durable Obje
 
 - **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server reads the index from the bucket. Requests wait up to 30 seconds for it, and then get 503 `unavailable`.
 - **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
-- **It replaces the server after a deploy**, within a minute, when the image, the size or a setting changed. The old server finishes its requests first. Searches fail or wait while the new one starts.
+- **It replaces the server after a deploy**, within a minute, when the image, the size or a setting changed. Requests under way at the moment of the deploy can fail with 503 `unavailable`. Later ones are finished by the old server before it stops, and then searches fail or wait while the new one starts.
 
 No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again, and in `region` and `location`, where it runs.
 

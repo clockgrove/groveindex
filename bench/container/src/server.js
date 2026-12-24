@@ -9,8 +9,20 @@ export class GroveIndexServer extends Template {
     this.ctx.container.signal(9);
   }
 
+  /** Counts the alarm's looks. */
+  async alarm() {
+    const { kv } = this.ctx.storage;
+    kv.put("looks", (kv.get("looks") ?? 0) + 1);
+    await super.alarm();
+  }
+
   state() {
-    return { running: this.ctx.container.running, ...this.ctx.storage.kv.get("start") };
+    const { kv } = this.ctx.storage;
+    return {
+      running: this.ctx.container.running,
+      looks: kv.get("looks") ?? 0,
+      ...kv.get("start"),
+    };
   }
 
   /** Where the Container runs, what it has of processors, memory and disk, and its server's age. */

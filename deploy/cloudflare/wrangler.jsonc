@@ -18,7 +18,9 @@
     }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "SERVER", "class_name": "GroveIndexServer" }]
+    "bindings": [{ "name": "SERVER", "class_name": "GroveIndexServer" }],
+    // The Durable Object never rests, so by default it would run the old code for 5 minutes more.
+    "code_update_strategy": { "mode": "immediate" }
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GroveIndexServer"] }],
   // Created by the deploy if missing, in the region nearest to whoever deploys. The Container reaches
