@@ -97,7 +97,7 @@ import {
   type QueryVectors,
   rankAcross,
   RRF_K,
-  wordTops,
+  firstRead,
   bestWithin,
   rowsWithin,
   rankingsFor,
@@ -1244,11 +1244,9 @@ export class LocalIndex implements Index {
       const needed = Math.max(page.offset + candidateLimit + 1, classify ? reads : 0);
       const canonical: Hit[] = [];
       const seen = new Set<string>();
-      const mix = {
-        tops: await wordTops(asked, mode === "vector" ? "" : words, fields),
-        pictureOdds: this.o.pictureOdds,
-      };
-      let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 });
+      const read = await firstRead(asked, rankings, mode === "vector" ? "" : words, fields, pool);
+      const mix = { tops: read.tops, spaces: this.spaces, pictureOdds: this.o.pictureOdds };
+      let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 }, read.from);
       for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, mix))) {
         seen.add(documentOf(hit));
         canonical.push(hit);

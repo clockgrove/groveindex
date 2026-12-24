@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { bestViewPerDocument, mixWords, RRF_K, rrf, wordTops } from "../src/find.ts";
+import { bestViewPerDocument, mixWords, RRF_K, rrf, firstRead } from "../src/find.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import type { Hit, Row, StoredRow } from "../src/store.ts";
 import { compareVersions } from "../src/where.ts";
@@ -65,7 +65,20 @@ describe("find over the LanceDB store", () => {
     const want = mixWords(
       lists,
       signals.map((signal) => ({ signal, space: "scripted", query: { limit: 100 } })),
-      { tops: await wordTops([{ store: index.store, filter }], words, {}) },
+      await firstRead(
+        [{ store: index.store, filter }],
+        [
+          {
+            signal: "words-text",
+            space: "scripted",
+            query: { vector: { space: "scripted", value: value! }, kinds: ["text"], limit: 1 },
+          },
+          { signal: "words-fulltext", query: { text: words, limit: 1 } },
+        ],
+        words,
+        {},
+        100,
+      ),
     );
     assert.deepEqual(
       result.hits.map((h) => [h.uri, h.view, h.score]),

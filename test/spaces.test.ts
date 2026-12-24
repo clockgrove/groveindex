@@ -273,9 +273,14 @@ for (const backend of ["local", "json", "server"] as const) {
           if (hit.id.startsWith("img/")) {
             assert.deepEqual([hit.view, hit.media], ["", "image"], `${words}: ${hit.id}`);
           }
+          // Where full text finds the words in the transcript, that moment answers; else an audio window.
           if (hit.id === "talk/interview") {
-            assert.match(hit.view, /^window-\d/);
-            assert.equal(hit.media, "audio", `${words}: ${hit.id}`);
+            assert.match(hit.view, /^(window-\d|t\d)/);
+            assert.equal(
+              hit.media,
+              hit.view.startsWith("t") ? "transcript" : "audio",
+              `${words}: ${hit.id}`,
+            );
           }
           if (hit.id === "notes/handbook") assert.ok(["ladders", "page-3"].includes(hit.view));
         }

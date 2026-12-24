@@ -309,7 +309,7 @@ Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the 
 
 A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`. Quote it in the shell when it holds `<` or `>`. The field is a [sidecar field](#gidx-index), a declared field or `id`, `uri`, `path` or `view`. On a `strings` field only `=` works, and means the list holds the value. `<=` and `>=` work only on number fields. On a folder index the built-in fields are `folder`, `name`, `ext`, `size` and `media`, plus the public-hit fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`.
 
-Output, one line per hit: rank, id and fused score.
+Output, one line per hit: rank, id and [score](concepts.md#how-a-search-ranks).
 
 ```text
 1. lamps/lantern.png  0.0656

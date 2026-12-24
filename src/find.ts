@@ -357,6 +357,8 @@ export function fuseGroups<T>(
 export interface WordsMix {
   /** Each telling word's and quoted phrase's best keyword score alone, 0 when no passage holds it. */
   tops: number[];
+  /** The index's spaces: a picture space's own match scale is read from here. */
+  spaces?: Embedder[];
   /** The factor on the picture model's match odds; the model's own when absent. */
   pictureOdds?: number;
 }
@@ -371,19 +373,27 @@ const MIX_KIND = {
 /** A words query's rankings mixed by their scores (`mixByScores`), each document at its best passage. */
 export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): Hit[] {
   const rows = new Map<string, StoredRow>();
-  const match = MODEL_MANIFEST.match && {
-    ...MODEL_MANIFEST.match,
-    odds: words.pictureOdds ?? MODEL_MANIFEST.match.odds,
+  const matchOf = (space?: string) => {
+    const own =
+      words.spaces?.find((e) => e.id === space)?.match ??
+      (space === MODEL_MANIFEST.id ? MODEL_MANIFEST.match : undefined);
+    return own && { ...own, odds: words.pictureOdds ?? own.odds };
   };
   const mixed = mixByScores(
     lists.map((list, i) => {
       const { signal, space } = rankings[i] as Ranking;
       return {
         kind: MIX_KIND[signal as keyof typeof MIX_KIND],
-        match: signal === "words-image" && space === MODEL_MANIFEST.id ? match : undefined,
+        match: signal === "words-image" ? matchOf(space) : undefined,
         passages: list.map((hit) => {
           rows.set(hit.row.key, hit.row);
-          return { key: hit.row.key, document: documentOf(hit), score: hit.score };
+          return {
+            key: hit.row.key,
+            document: documentOf(hit),
+            score: hit.score,
+            whole: isDocumentTextRow(hit.row),
+            text: hit.row.viewKind === "text" || hit.row.viewKind === "transcript",
+          };
         }),
       };
     }),
@@ -403,18 +413,36 @@ export function scoredWords(words: string): string[] {
   return [...new Set([...phrases.map((phrase) => `"${phrase}"`), ...single])];
 }
 
-/** Each scored word's best keyword score in any passage the query may match, 0 when none holds it. */
-export async function wordTops(
+/**
+ * The rankings' first read together with one limit-1 read for each scored word, which gives
+ * `tops`: each word's best keyword score in any passage the query may match, 0 when none holds
+ * it. `from` starts `deepRankedLists`.
+ */
+export async function firstRead(
   asked: Searched[],
+  rankings: Ranking[],
   words: string,
   fields: Fields,
-): Promise<number[]> {
+  pool: number,
+): Promise<{ from: { lists: Hit[][]; depths: number[]; fetched: number[] }; tops: number[] }> {
+  const mixes = rankings.length > 1 && rankings.some((r) => r.signal === "words-fulltext");
+  const scored = mixes ? scoredWords(words) : [];
   const lists = await rankedLists(
     asked,
-    scoredWords(words).map((text) => ({ query: { text, limit: 1 }, signal: "words-fulltext" })),
+    [
+      ...rankings,
+      ...scored.map((text): Ranking => ({ query: { text, limit: 1 }, signal: "words-fulltext" })),
+    ],
     fields,
   );
-  return lists.map((list) => list[0]?.score ?? 0);
+  return {
+    from: {
+      lists: lists.slice(0, rankings.length),
+      depths: rankings.map(() => pool),
+      fetched: rankings.map((r) => r.query.limit),
+    },
+    tops: lists.slice(rankings.length).map((list) => list[0]?.score ?? 0),
+  };
 }
 
 /**
@@ -745,11 +773,10 @@ export async function rankAcross(
   if (rankings.length === 0) return filtered(asked, fields, q.limit, q.documentIds);
   // The first pool's order stands; documents only a deeper read finds follow it.
   const pool = poolFor(q.limit);
-  const mix: WordsMix = {
-    tops: await wordTops(asked, q.words?.trim() ?? "", fields),
-    pictureOdds: q.pictureOdds,
-  };
-  const first = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 });
+  const read = await firstRead(asked, rankings, q.words?.trim() ?? "", fields, pool);
+  const mix: WordsMix = { tops: read.tops, spaces, pictureOdds: q.pictureOdds };
+  const first = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 }, read.from);
+
   const fused = fuseInputs(first.leading, rankings, RRF_K, mix);
   const seen = new Set(bestViewPerDocument(fused).map(documentOf));
   if (first.done || seen.size >= q.limit) return fused;

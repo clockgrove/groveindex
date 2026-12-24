@@ -118,7 +118,12 @@ describe("a search where one document has hundreds of passages", () => {
     reads.length = 0;
     await index.find({ words: "lantern", limit: 10 });
     for (const kind of ["text", "vector"] as const) {
-      const own = reads.filter((x) => x.kind === kind);
+      // The word's own best score is one more text read, of one row.
+      const own = reads.filter((x) => x.kind === kind && x.limit > 1);
+      assert.equal(
+        reads.filter((x) => x.kind === kind && x.limit === 1).length,
+        kind === "text" ? 1 : 0,
+      );
       const limits = [...new Set(own.map((x) => x.limit))].sort((x, y) => x - y);
       assert.ok(limits.length > 1, `${kind} read again`);
       assert.equal(limits[0], poolFor(10));
@@ -202,7 +207,11 @@ describe("a search where no document has many passages", () => {
     assert.equal(r.hits.length, 8);
     assert.ok(reads.length > 0);
     assert.deepEqual(new Set(reads.map((x) => x.kind)), new Set(["text", "vector"]));
-    assert.equal(reads.filter((x) => x.kind === "text").length, 1);
-    assert.ok(reads.every((x) => x.limit === poolFor(10)));
+    // The full text once at the pool, and once more for the word's own best score.
+    assert.deepEqual(
+      reads.filter((x) => x.kind === "text").map((x) => x.limit),
+      [poolFor(10), 1],
+    );
+    assert.ok(reads.every((x) => x.kind === "text" || x.limit === poolFor(10)));
   });
 });
