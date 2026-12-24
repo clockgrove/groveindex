@@ -205,7 +205,16 @@ describe("gidx index --urls against gidx serve", () => {
 
   test("the pages go to the remote index", async () => {
     const s = await scratch();
-    const r = ["--server", url, "--key-env", KEY_VAR, "--embedder", "scripted", "--state", s.state];
+    const r = [
+      "--server",
+      url,
+      "--server-key-env",
+      KEY_VAR,
+      "--embedder",
+      "scripted",
+      "--state",
+      s.state,
+    ];
     const indexed = await json(["index", "--urls", s.urls, ...r]);
     assert.equal(indexed.written, 2);
     const found = await json(["find", "low", "water", "dawn", ...r]);

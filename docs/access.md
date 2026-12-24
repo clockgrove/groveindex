@@ -14,7 +14,7 @@ unset credential
 gidx serve --config server.json --folder ~/photos
 ```
 
-The server entry contains `tenantId`, `keyId`, `secretHash` (hex SHA-256 of the secret segment), `scope`, `label` and any collection or filter restrictions. The server compares digests in constant time. The command line reads `GROVEINDEX_API_KEY` or the variable selected by `--key-env`.
+The server entry contains `tenantId`, `keyId`, `secretHash` (hex SHA-256 of the secret segment), `scope`, `label` and any collection or filter restrictions. The server compares digests in constant time. The command line reads `GROVEINDEX_API_KEY` or the variable selected by `--server-key-env`.
 
 Deployment scripts can generate the same JSON using the package exports. Store the two secrets separately from the configuration. `gidx signing-keys new` returns the same shape as `createSigningKeyPair()`, with a private Ed25519 PEM and a public entry.
 
@@ -59,14 +59,14 @@ Optional restrictions are `collections`, `baseFilter` with the same field typing
 After authenticating a user, the app looks up their group in its own records. For a member of group `g7`, it can issue a two-minute token like this. Derive the filter on the backend and never accept it from the user.
 
 ```sh
-credential=$(gidx token --private-key signing.pem --kid "$(jq -r '.signingKeys[0].keyId' server.json)" \
-  --exp "$(($(date +%s) + 120))" --sub u42 \
+credential=$(gidx token --private-key signing.pem --key-id "$(jq -r '.signingKeys[0].keyId' server.json)" \
+  --expires-at "$(($(date +%s) + 120))" --sub u42 \
   --filter '[{"field":"groupId","op":"=","value":"g7"}]' | jq -r .token)
 ```
 
 Send only the token to the user over a secure connection. Anyone holding it can use it as a bearer credential until expiry or revocation. Its claims are readable. The server ANDs the signer's `state` term, the token's `groupId` term and all request filters in each queried collection. Dropping the request filter still returns only published documents in group `g7`.
 
-Tokens allow only `find`, `rank`, `get`, `list` and media by hash, even with no filters. A backend can omit `--filter` on a signer without a base filter for all rows in the allowed collections. Tokens never grant metadata, write, job or MCP access.
+Tokens allow only `find`, `outliers`, `get`, `list` and media by hash, even with no filters. A backend can omit `--filter` on a signer without a base filter for all rows in the allowed collections. Tokens never grant metadata, write, job or MCP access.
 
 ### Mint from code
 
@@ -111,7 +111,7 @@ Write includes read. Collection restrictions apply to either scope. A base filte
 
 | Operations                                                                    | Minimum access         |
 | ----------------------------------------------------------------------------- | ---------------------- |
-| `find`, `rank`, `get`, `list`, `media` by hash                                | Read within the filter |
+| `find`, `outliers`, `get`, `list`, `media` by hash                            | Read within the filter |
 | `warm`, `status`, `describe`, `collections`, `capabilities`, `example-vector` | Unfiltered read        |
 | `put`, `patch`, `remove`, `sync`, `pending`, `held-views`, all jobs routes    | Unfiltered write       |
 | `/mcp`                                                                        | Unrestricted write     |

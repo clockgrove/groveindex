@@ -332,7 +332,7 @@ export interface Store {
 
 /** A failed write can leave searchable rows without a source. Only another origin's ledger entry protects a path. */
 export async function resetOriginPaths(
-  store: Store & Required<Pick<Store, "sourcePaths">>,
+  store: Pick<Store, "removePaths" | "removeSources"> & Required<Pick<Store, "sourcePaths">>,
   tree: string,
   origin: string,
   rows: AsyncIterable<string[]>,

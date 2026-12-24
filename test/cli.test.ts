@@ -202,7 +202,7 @@ describe("gidx over a local index", () => {
     }
   });
 
-  test("index, find, filter, rank and status", async () => {
+  test("index, find, filter, outliers and status", async () => {
     const c = common(folder);
     const indexed = await json(["index", ...c, "--collection", "pics"]);
     assert.equal(indexed.written, 5);
@@ -259,7 +259,7 @@ describe("gidx over a local index", () => {
     ]);
 
     const ids = Object.keys(FILES);
-    const ranked = await json(["rank", ...ids, ...c, "--collection", "pics"]);
+    const ranked = await json(["outliers", ...ids, ...c, "--collection", "pics"]);
     assert.equal(ranked.members, 5);
     assert.equal(ranked.ranking[0]?.id, "outlier.png");
 
@@ -280,7 +280,7 @@ describe("gidx over a local index", () => {
     assert.match(status.stdout, /^documents: 5$/m);
     assert.match(status.stdout, /^backend: local$/m);
 
-    const ranked = await gidx(["rank", ...Object.keys(FILES), ...c, "--collection", "pics"]);
+    const ranked = await gidx(["outliers", ...Object.keys(FILES), ...c, "--collection", "pics"]);
     assert.match(ranked.stdout.split("\n")[0] ?? "", /^outlier\.png {2}\d/);
   });
 
@@ -354,15 +354,24 @@ describe("gidx against gidx serve", () => {
     await cleanup(folder);
   });
 
-  test("index, find, rank and status work remotely", async () => {
-    const r = ["--server", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
+  test("index, find, outliers and status work remotely", async () => {
+    const r = [
+      "--server",
+      url,
+      "--server-key-env",
+      KEY_VAR,
+      "--folder",
+      folder,
+      "--embedder",
+      "scripted",
+    ];
     const indexed = await json(["index", ...r]);
     assert.equal(indexed.written, 5);
 
     const found = await json(["find", "red", "lantern", ...r]);
     assert.equal(found.hits[0]?.id, "lamps/red-lantern.png");
 
-    const ranked = await json(["rank", ...Object.keys(FILES), ...r]);
+    const ranked = await json(["outliers", ...Object.keys(FILES), ...r]);
     assert.equal(ranked.ranking[0]?.id, "outlier.png");
 
     const status = await json(["status", ...r]);
@@ -438,7 +447,16 @@ describe("gidx against gidx serve with audio", () => {
   });
 
   test("audio windows are sent as WAV, embedded by the server and found by example", async () => {
-    const r = ["--server", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
+    const r = [
+      "--server",
+      url,
+      "--server-key-env",
+      KEY_VAR,
+      "--folder",
+      folder,
+      "--embedder",
+      "scripted",
+    ];
     const indexed = await json(["index", ...r]);
     assert.ok(
       Number((indexed as Record<string, unknown>).embeddedAudio) > 0,
@@ -525,7 +543,7 @@ describe("gidx against a remote index with a hosted space", () => {
     let stdout = "";
     let stderr = "";
     const code = await main(
-      [...args, "--server", server.url, "--key-env", KEY_VAR, "--collection", "c"],
+      [...args, "--server", server.url, "--server-key-env", KEY_VAR, "--collection", "c"],
       { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) },
     );
     return { code, stdout, stderr };
@@ -734,7 +752,7 @@ describe("gidx hosted embedder credentials", () => {
   test("public search refuses a hosted embedder without --embed-query, before any request", async () => {
     const r = await gidx(
       [
-        "public",
+        "find-public",
         "red",
         "--embedder",
         "cohere/cohere/embed-v5.0-pro",

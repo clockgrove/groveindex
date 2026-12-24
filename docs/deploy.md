@@ -7,6 +7,8 @@ Each release publishes the [GroveIndex server](server.md) as a container image. 
 | `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, Bekko, the MiniLM reranker, CLAP, Whisper, Parakeet                 | Uses the local models                 |
 | `ghcr.io/clockgrove/groveindex:<version>-slim` | BGE base, for [the words of a search](hosted.md#words-embedded-on-the-server) | Refuses to start, naming the settings |
 
+Each image is signed: [verify it](#verify-an-image) before you run it. A release does not publish an image with a known high or critical vulnerability, except those without a fixed version that [`accepted-findings.json`](https://github.com/clockgrove/groveindex/blob/main/deploy/image/accepted-findings.json) lists with a reason.
+
 Neither image calls a paid provider unless you name one. The slim image refuses to run on local models, with `model_missing`, naming the full image. Images are for x64 Linux.
 
 ## Make a key
@@ -26,7 +28,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md), and your own [fields](server.md#declare-fields)  |
 | `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`               |
 | `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                                  |
-| `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                                  |
+| `GROVEINDEX_EMBEDDER_DIMENSION`                        | no     | Its vector length, for a model GroveIndex does not know                                  |
 | `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                 |
 | `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `none`, `bundled` or a [hosted reranker](models.md#hosted-rerankers), and its key        |
 | `GROVEINDEX_EMBED_WORDS`                               | no     | `false` stops a search from sending its words to a hosted embedder                       |
@@ -67,7 +69,7 @@ On a host that already uses port 80 or 443, set `GROVEINDEX_HTTP_PORT` and `GROV
 
 The index is kept in the `index` volume. To keep it in object storage instead, set `GROVEINDEX_STORE` to an `s3://` root.
 
-The server runs without root and without capabilities. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
+The server runs without root and without capabilities, on a read-only file system. It can write to the index and to `/tmp`, which is in memory. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
 
 Ubuntu, from 23.10 on, also restricts user namespaces on the host. There, load the recipe's AppArmor profile once and set `GROVEINDEX_APPARMOR=groveindex` in `.env`:
 
@@ -76,7 +78,7 @@ sudo cp groveindex.apparmor /etc/apparmor.d/groveindex
 sudo apparmor_parser --replace /etc/apparmor.d/groveindex
 ```
 
-To update, set `GROVEINDEX_IMAGE` to the new version and digest, then run `docker compose up --detach --wait` again. The release's notes say when an index must be rebuilt.
+To move to a new version, see [Update](#update).
 
 ## On Cloudflare
 
@@ -86,7 +88,7 @@ Every setting above is a variable in `wrangler.jsonc`, and every secret is liste
 
 ```sh
 npm install
-npx wrangler r2 bucket create groveindex --location enam   # see "Choose a region"
+npx wrangler r2 bucket create groveindex --location wnam   # see "Choose a region"
 cp .dev.vars.example secrets.env   # then fill it in
 npx wrangler deploy --secrets-file secrets.env
 ```
@@ -97,19 +99,19 @@ The Worker checks the key or token of every request before it passes it on, so o
 
 ### Choose a region
 
-Each search and each write makes many requests to the bucket, so run the Container in the bucket's region. The template names eastern North America. For another region, change both before the first deploy:
+Each search and each write makes many requests to the bucket, so run the Container in the bucket's region. The template names western North America. Run what calls the server there too, since each search also travels between the two. For another region, change both before the first deploy:
 
 | Region                | Bucket's `--location` | Container's `regions` |
 | --------------------- | --------------------- | --------------------- |
-| Eastern North America | `enam`                | `["ENAM"]`            |
 | Western North America | `wnam`                | `["WNAM"]`            |
+| Eastern North America | `enam`                | `["ENAM"]`            |
 | Western Europe        | `weur`                | `["WEUR"]`            |
 | Eastern Europe        | `eeur`                | `["EEUR"]`            |
 | Asia-Pacific          | `apac`                | `["APAC"]`            |
 
 `regions` is under `constraints` in `wrangler.jsonc`. A bucket keeps the region it was created in, and Cloudflare takes `--location` as a wish. To see where it is, run `npx wrangler r2 bucket info groveindex`.
 
-Cloudflare chooses the place inside the region. In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
+Cloudflare chooses the place inside the region. In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size. A Container that slept may start in another city. To see where it runs, take its id from `npx wrangler containers list` and run `npx wrangler containers instances <id>`. The time of its reads is `groveindex_store_request_duration_seconds` in its [metrics](operations.md#metrics), and a search waits for two in a row or more.
 
 ### With the button
 
@@ -150,7 +152,7 @@ The size also sets the largest document the server takes, because reading a larg
 | `standard-3`    |   8 GB |                    128 MB |    64 MB |
 | `standard-4`    |  12 GB |                    192 MB |    64 MB |
 
-The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedder, and the full image otherwise. To update, pull the template's new image digests and deploy again.
+The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedder, and the full image otherwise.
 
 ### Call it from another Worker
 
@@ -170,6 +172,49 @@ const client = new GroveIndexClient({
 });
 const { hits } = await client.find({ words: "red lantern" });
 ```
+
+## Verify an image
+
+GitHub signs two statements about each image: the workflow run and commit it was built from, and the list of the packages in it (an SBOM, in SPDX). Check both with the [GitHub CLI](https://cli.github.com), signed in, before you run an image:
+
+```sh
+image=ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>
+gh attestation verify "oci://$image" --repo clockgrove/groveindex \
+  --signer-workflow clockgrove/groveindex/.github/workflows/release.yml
+gh attestation verify "oci://$image" --repo clockgrove/groveindex \
+  --signer-workflow clockgrove/groveindex/.github/workflows/release.yml \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+Each command fails unless this repository's release workflow signed that digest. To save the list of packages, add this to the second command:
+
+```sh
+  --format json --jq '.[0].verificationResult.statement.predicate' > sbom.spdx.json
+```
+
+The list has the system and npm packages, Node.js and FFmpeg. It does not have the models or the headless browser.
+
+The image's FFmpeg is built from the [FFmpeg release](https://ffmpeg.org/releases/) that `deploy/image/Dockerfile` names, under the LGPL 2.1 or later. It has the containers and codecs GroveIndex reads, and no network access. Its source and licence are in the image, in `/opt/ffmpeg`.
+
+## Update
+
+An image is named by its version and its digest. The version says which release it is; the digest decides what runs, so change both together.
+
+1. **Read the [release's notes](https://github.com/clockgrove/groveindex/releases).** They say when an index must be rebuilt.
+2. **[Back up the index](operations.md#back-up-and-restore).** An older version may not read an index a newer one has written.
+3. **Get the new digest.** Add `-slim` to the version for the slim image:
+
+   ```sh
+   docker buildx imagetools inspect ghcr.io/clockgrove/groveindex:<version> --format '{{.Manifest.Digest}}'
+   ```
+
+4. **[Verify it](#verify-an-image).**
+5. **Name it and start it.**
+   - On a Docker host, set `GROVEINDEX_IMAGE` in `.env` to `ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>` and run `docker compose up --detach --wait`.
+   - On Cloudflare, set the version and digest of both images in the template's `Dockerfile` and run `npx wrangler deploy --secrets-file secrets.env`.
+6. **[Check it](#check-it).**
+
+To go back, name the old version and digest again. If that version refuses the index, restore the backup.
 
 ## Check it
 

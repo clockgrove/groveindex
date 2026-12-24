@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { gzipSync } from "node:zlib";
+import { zipSync } from "fflate";
 import { type BaselinePins, installedFfmpegPath, setupBaseline } from "../src/baseline.ts";
 import { pendingSource, syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
@@ -62,8 +62,8 @@ function model(id: string): ModelManifest {
 /** Pins whose FFmpeg build is `script`, served gzipped from the loopback server. */
 function pins(script: Buffer): BaselinePins {
   const browser = Buffer.from("fake-browser");
-  const gz = gzipSync(script);
-  files["/ffmpeg-linux-x64.gz"] = gz;
+  const zip = zipSync({ ffmpeg: script });
+  files["/ffmpeg.zip"] = Buffer.from(zip);
   return {
     models: {
       siglip2: model("siglip2"),
@@ -73,12 +73,12 @@ function pins(script: Buffer): BaselinePins {
       speech: [model("whisper")],
     },
     ffmpeg: {
-      release: "b6.1.1",
-      base,
+      release: "9.1",
       builds: {
         "linux-x64": {
-          gzSha256: sha(gz),
-          gzBytes: gz.length,
+          url: `${base}/ffmpeg.zip`,
+          archiveSha256: sha(Buffer.from(zip)),
+          entry: "ffmpeg",
           sha256: sha(script),
           bytes: script.length,
         },

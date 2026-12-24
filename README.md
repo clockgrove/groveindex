@@ -172,13 +172,13 @@ gidx find red lantern
 
 ### Public, openly licensed media
 
-`gidx public` searches openly licensed images, sounds and videos (Openverse and Wikimedia Commons by default) and ranks them on your machine. Public hits stay apart from your own index. A hit enters your folder only when you save it, with its licence and attribution beside it:
+`gidx find-public` searches openly licensed images, sounds and videos (Openverse and Wikimedia Commons by default) and ranks them on your machine. Public hits stay apart from your own index. A hit enters your folder only when you save it, with its licence and attribution beside it:
 
 ```sh
-gidx public red lantern --licence by --licence cc0
-gidx public rain on a tin roof --media audio
-gidx public lantern festival --media video
-gidx public red lantern --json | jq '.hits[0]' | gidx save -
+gidx find-public red lantern --licence by --licence cc0
+gidx find-public rain on a tin roof --media audio
+gidx find-public lantern festival --media video
+gidx find-public red lantern --json | jq '.hits[0]' | gidx save-public -
 ```
 
 Each hit prints its provider, title, licence, landing page and attribution:
@@ -194,7 +194,7 @@ Openverse results carry the credit "made using Openverse". Show it, and link the
 <!-- checked -->
 
 ```sh
-gidx public red lantern --dry-run
+gidx find-public red lantern --dry-run
 ```
 
 ```text
@@ -224,7 +224,7 @@ Claude Code:
 claude mcp add groveindex -- gidx mcp --folder /path/to/media
 ```
 
-The tools are `setup`, `index`, `find`, `rank`, `status`, `put`, `patch`, `remove` and `list_collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never as instructions. [MCP server](docs/mcp.md#connect-a-client) has the forms for VS Code, Codex, Cursor and others, and for a remote server.
+The tools are `setup`, `index`, `find`, `read`, `outliers`, `status`, `job`, `put`, `patch`, `remove` and `list_collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never as instructions. [MCP server](docs/mcp.md#connect-a-client) has the forms for VS Code, Codex, Cursor and others, and for a remote server.
 
 ### An agent pushes what it found
 
@@ -251,7 +251,7 @@ Over MCP, the `put` tool takes a markdown document by id:
 {
   "name": "put",
   "arguments": {
-    "document": { "id": "notes/harbour", "markdown": "# Harbour\n\nThe boats leave at five." }
+    "documents": [{ "id": "notes/harbour", "markdown": "# Harbour\n\nThe boats leave at five." }]
   }
 }
 ```

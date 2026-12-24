@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { type TestContext, test } from "node:test";
 import { promisify } from "node:util";
-import { FORMAT_VERSION } from "../src/index-format.ts";
-import { rowsTableName } from "../src/lance-store.ts";
+import { FOLDER_FORMAT_VERSION, FORMAT_VERSION } from "../src/index-format.ts";
+import { documentsTableName, rowsTableName } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { withServerHttp } from "../src/open-store.ts";
@@ -151,9 +151,35 @@ test("an index of another format is refused, and never looks empty", async (t) =
   assert.deepEqual(await snapshot(dir), before);
 });
 
+test("a folder index that keeps a document in several tables is refused, and says why", async (t) => {
+  const dir = await tempDir("layout-tables");
+  t.after(() => cleanup(dir));
+  await promisify(execFile)("tar", ["-xzf", "test/fixtures/index/format-2.tgz", "-C", dir]);
+  const before = await snapshot(dir);
+  const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields });
+  t.after(() => index.close());
+  for (const act of [
+    () => index.status(),
+    () => index.find({ words: "kiln" }),
+    () => index.put({ id: "well", markdown: "The well is deep." }),
+  ])
+    await assert.rejects(
+      act,
+      {
+        code: "index_format_unsupported",
+        message: "The index is of format 2, and this version of GroveIndex reads format 3.",
+      },
+      act.toString(),
+    );
+  assert.deepEqual(await snapshot(dir), before);
+});
+
 test("the tables' names change only with the format version", () => {
   // These names are how every release finds an index. If this fails, an index written by an earlier
   // release would look empty: raise FORMAT_VERSION so that it is refused instead, then update both.
   assert.equal(FORMAT_VERSION, 2);
   assert.equal(rowsTableName([new ScriptedEmbedder()]), "rows_scripted_1_1ad2943aa3eb");
+  // The same for an index in a folder.
+  assert.equal(FOLDER_FORMAT_VERSION, 3);
+  assert.equal(documentsTableName([new ScriptedEmbedder()]), "documents_scripted_1_0e822c894310");
 });

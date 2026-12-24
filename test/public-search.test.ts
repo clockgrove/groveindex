@@ -377,7 +377,7 @@ describe("searchPublic", () => {
         e instanceof GroveIndexError &&
         e.code === "credential_missing" &&
         !!e.hint?.includes("BETA_KEY") &&
-        e.details.variable === "BETA_KEY",
+        e.details.keyEnv === "BETA_KEY",
     );
     assert.equal(server.requests.length, 0);
   });
