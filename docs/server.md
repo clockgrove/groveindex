@@ -248,7 +248,7 @@ In both modes, an unchanged document sends no content.
 
 A server whose index is kept in a folder takes the pictures, sound and video of documents in parts, so that neither side holds a long recording at once and no request grows with it. Its `describe` answers `partLimit`, the most bytes one part may have: never more than the server takes in one request. The client library and `gidx index --server` send media this way when they see it.
 
-A part is raw bytes: the bytes of one or more views, one after the other. Its name is the sha256 of those bytes, in lowercase hex.
+A part is raw bytes: the bytes of one or more views of one document, one after the other. Its name is the sha256 of those bytes, in lowercase hex.
 
 | Request                                         | Answer                                                                                     |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -261,7 +261,7 @@ A view of a `sync` then gives `part`, `at` and `bytes` in place of base64: the p
 - A body that is not what the name says is `hash_mismatch` (HTTP 400). One over `partLimit` is `payload_too_large` (HTTP 413). A full disk is `disk_full` (HTTP 507).
 - Sending a part again is safe: the server keeps one. Ask with `GET` first and an upload that was cut off goes on with the parts that are missing.
 - Nothing of a document shows in a search before the `sync` that names its parts has been indexed.
-- A part that no `sync` names is kept for a day, and for less when a save needs the disk's room. A part that a job names is kept with the job and deleted with it, when the job is done, cancelled or replaced or its document removed.
+- A part that no `sync` names is kept for a day, and for less when a save needs the disk's room. A part that a job names is kept with the job and deleted with it, when the job is done, cancelled or replaced or its document removed. A part that several documents name stays until none of the waiting ones names it, even once the removal of one of them is complete, so put the media of one document only in a part.
 - A `sync` that names a part the server does not hold lists its document in `needed` and the part in `missing`: send the part and the `sync` again. That holds for a part an earlier job named too, once that job is done.
 - The server measures media itself: the pixels and seconds of a view in a part are read from its bytes. Sound or video whose length its bytes do not say is a view that cannot be read.
 - A view that ends past its part, or whose bytes differ from its `sha256`, fails its document alone.

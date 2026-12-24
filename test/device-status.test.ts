@@ -7,12 +7,12 @@ import { currentDevice, modelSession } from "../src/device.ts";
 import { withDevice } from "../src/index.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { closeIndex, openSurfaceIndex } from "../src/surface.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 test("CLI and MCP status show recorded providers and honor scoped device choices", async (t) => {
   const folder = await tempDir("device-status");
   const models = await tempDir("device-models");
-  t.after(() => cleanup(folder, models));
+  cleanupLast(t, folder, models);
   const original = process.env.GROVEINDEX_DEVICE;
   t.after(() => {
     if (original === undefined) delete process.env.GROVEINDEX_DEVICE;

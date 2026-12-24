@@ -14,7 +14,7 @@ import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
 import { bearer } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
@@ -31,7 +31,7 @@ async function place(t: TestContext) {
   const copy = ["--copy", `s3://${s3.bucket}/copy`, "--copy-endpoint", s3.endpoint];
   const folder = async () => {
     const dir = await tempDir("copy-server");
-    t.after(() => cleanup(dir));
+    cleanupLast(t, dir);
     return dir;
   };
   const serve = async (dir: string, flags: string[] = []) => {

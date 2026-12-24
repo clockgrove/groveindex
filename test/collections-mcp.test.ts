@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer } from "../src/mcp.ts";
-import { openSurfaceIndex } from "../src/surface.ts";
+import { closeIndex, openSurfaceIndex } from "../src/surface.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 let folder: string;
@@ -19,10 +19,8 @@ before(async () => {
 after(() => cleanup(folder));
 
 test("collections is a read-only tool that returns the store's collections", async () => {
-  const server = createMcpServer({
-    folder,
-    index: () => openSurfaceIndex({ folder, embedder: "scripted" }),
-  });
+  const index = await openSurfaceIndex({ folder, embedder: "scripted" });
+  const server = createMcpServer({ folder, index: async () => index });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -44,5 +42,6 @@ test("collections is a read-only tool that returns the store's collections", asy
   } finally {
     await client.close();
     await server.close();
+    await closeIndex(index);
   }
 });

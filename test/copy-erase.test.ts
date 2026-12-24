@@ -28,7 +28,7 @@ import { startServer } from "../src/index.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { picture, pictures } from "./helpers/pictures.ts";
 import { until } from "./helpers/until.ts";
 
@@ -77,7 +77,7 @@ async function place(t: TestContext) {
   const bucket = copyBucket(copy);
   t.after(() => bucket.close());
   const dir = await tempDir("copy-erase");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const open = async (at = dir, to: typeof copy & { savedInCopy?: true } = copy) => {
     const index = (await openIndex({
       backend: "local",
@@ -108,12 +108,15 @@ async function place(t: TestContext) {
     );
     return Promise.all(
       (page.Contents ?? []).map(async ({ Key }) => {
-        const { Body } = await bucket.client.send(
-          new GetObjectCommand({ ...bucket.target(""), Key }),
-        );
-        return { name: Key!, bytes: Buffer.from(await Body!.transformToByteArray()) };
+        const got = await bucket.client
+          .send(new GetObjectCommand({ ...bucket.target(""), Key }))
+          .catch((error) => {
+            // Deleted since the listing, so the copy does not hold it.
+            if (error.name !== "NoSuchKey") throw error;
+          });
+        return got && { name: Key!, bytes: Buffer.from(await got.Body!.transformToByteArray()) };
       }),
-    );
+    ).then((all) => all.filter((object) => object !== undefined));
   };
   const current = async () =>
     JSON.parse(
@@ -121,7 +124,7 @@ async function place(t: TestContext) {
     ) as Current;
   const restored = async () => {
     const to = await tempDir("copy-restored");
-    t.after(() => cleanup(to));
+    cleanupLast(t, to);
     await restore(bucket, to, { format });
     return to;
   };
@@ -597,6 +600,8 @@ test("the earlier version of a document saved again waits for a removal's rewrit
   assert.equal((await index.status()).removal?.complete, false);
   t.mock.timers.tick(121_000);
   await looks();
+  // Complete once the copy has let go of its files too.
+  assert.ok(await published());
   assert.deepEqual((await index.status()).removal, { complete: true });
   assert.deepEqual(await holding(`${WORD}gone`), []);
   assert.deepEqual(await holding(`${WORD}old`), []);
@@ -635,7 +640,7 @@ test("the copy deletes no object that is not its own, and starts in no place tha
 
   // Put there after the folder's first publish, they stay when the copy lets go of its own files.
   const dir = await tempDir("copy-erase");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const elsewhere = { ...copy, uri: `${copy.uri}/own` };
   const { index, store } = await open(dir, elsewhere);
   t.after(() => index.close());
@@ -675,7 +680,7 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
 
   // An adopt killed after its download and before its last record.
   const dir = await tempDir("copy-erase");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, ADOPTING), "");
   assert.ok(await adopt(bucket, dir, { format }));
@@ -709,7 +714,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
     (await objects()).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
   const adopted = async () => {
     const dir = await tempDir("copy-erase");
-    t.after(() => cleanup(dir));
+    cleanupLast(t, dir);
     await adoptCopy(dir, copy);
     return dir;
   };
@@ -727,7 +732,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
   const stray = { ...bucket.target(""), Key: "copy/queue/stray" };
   await bucket.client.send(new PutObjectCommand({ ...stray, Body: WORD }));
   const again = await tempDir("copy-restored");
-  t.after(() => cleanup(again));
+  cleanupLast(t, again);
   await mkdir(join(again, "queue"), { recursive: true });
   await writeFile(join(again, "queue", "stray"), WORD);
   await restore(bucket, again, { format });
@@ -802,7 +807,7 @@ test("a value that a patch took out is erased by the folder that takes the copy 
   // The copy's ledger records it, so the folder that takes over erases this and nothing else.
   assert.equal((await current()).ahead, false);
   const dir = await tempDir("copy-erase");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   await adoptCopy(dir, copy);
   const { index, published } = await open(dir);
   t.after(() => index.close());
@@ -830,7 +835,7 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   assert.ok(await published());
 
   const dir = await tempDir("copy-follower");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const ended = Promise.withResolvers<unknown>();
   let following: LocalIndex | undefined;
   const did: string[] = [];
@@ -870,7 +875,7 @@ test("a follower's folder answers as an empty index between the writer's reset a
   assert.ok(await published());
 
   const dir = await tempDir("copy-follower");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const bucket = copyBucket(copy);
   t.after(() => bucket.close());
   const format = FOLDER_FORMAT_VERSION;
