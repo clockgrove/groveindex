@@ -28,7 +28,7 @@ gidx find red lantern at night --folder ~/photos
 indexed: 3 written, 0 removed, 3 images, 0 audio windows and 6 texts embedded, 0 s transcribed
 ```
 
-`gidx find` prints one line per hit: rank, document id and fused score, plus the moment that matched when the hit has one.
+`gidx find` prints one line per hit: rank, document id and score, plus the moment that matched when the hit has one.
 
 ```text
 1. lamps/lantern.png  0.0656
@@ -59,8 +59,8 @@ It prints:
 indexed: 0 written, 0 removed, 0 images, 0 audio windows and 0 texts embedded, 0 s transcribed
 put: 1 written, 0 unchanged
 put: 1 written, 0 unchanged
-1. notes/bridge  0.0492  text Stone bridge
-2. notes/lantern  0.0323  text Red lantern
+1. notes/bridge  1.0000  text Stone bridge
+2. notes/lantern  0.0000  text Red lantern
 ```
 
 The index lives in `media/.gidx/`. The first write also prints a few `WARN` lines from LanceDB on stderr.
@@ -240,9 +240,9 @@ gidx find when do the boats leave --folder media --embedder scripted
 
 ```text
 put: 1 written, 0 unchanged
-1. https://example.com/harbour  0.0492  text Harbour at dawn
-2. notes/lantern  0.0323  text Red lantern
-3. notes/bridge  0.0317  text Stone bridge
+1. https://example.com/harbour  1.0000  text Harbour at dawn
+2. notes/lantern  0.0000  text Red lantern
+3. notes/bridge  0.0000  text Stone bridge
 ```
 
 Over MCP, the `put` tool takes a markdown document by id:
@@ -296,7 +296,7 @@ for (const hit of hits) console.log(hit.rank, hit.id, hit.score.toFixed(4));
 Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` as `embedder`; it then prints:
 
 ```text
-1 red-lantern 0.0328
+1 red-lantern 1.0000
 ```
 
 The GroveIndex client runs the same contract [against a server](#run-a-server). `listCollections(store)` lists the collections in a store without opening an index, and `gidx collections` does the same from the command line. `searchPublic` searches public media apart from the index. See the [library reference](docs/library.md) and the [recipes](docs/recipes.md).
@@ -335,11 +335,11 @@ curl -s http://127.0.0.1:7700/v1/indexes/default/find \
 ```
 
 ```text
-1. notes/lantern  0.0492  text Red lantern
-2. https://example.com/harbour  0.0320  text Harbour at dawn
-3. notes/bridge  0.0320  text Stone bridge
-{"rank":1,"id":"notes/lantern","score":0.04918032786885246}
-{"rank":2,"id":"https://example.com/harbour","score":0.03200204813108039}
+1. notes/lantern  1.0000  text Red lantern
+2. notes/bridge  0.0000  text Stone bridge
+3. https://example.com/harbour  0.0000  text Harbour at dawn
+{"rank":1,"id":"notes/lantern","score":1}
+{"rank":2,"id":"notes/bridge","score":0}
 ```
 
 From TypeScript, the GroveIndex client has the same methods as a local index. It needs only `fetch`, so it runs in Node, Cloudflare Workers, browsers, Deno and Bun:
@@ -466,13 +466,13 @@ signals: words-image, words-audio, words-text, words-fulltext, example
 narrowed by filters (where)
         |
         v
-Reciprocal Rank Fusion (k = 60)
+words mixed by score, examples by rank
         |
         v
 hits, each with the moment that matched
 ```
 
-A document is cut into views, and each view is embedded once. A query ranks the views by each signal, and Reciprocal Rank Fusion merges each input's rankings into one list. A query with several inputs (its words and each example) fuses those lists again with equal weight. [Concepts](docs/concepts.md) explains how a search ranks.
+A document is cut into views, and each view is embedded once. A query ranks the views by each signal. The words' rankings mix by their scores: full text counts as much as its best passage holds of the query's rare words, and the vectors count for the rest. An example's rankings merge by Reciprocal Rank Fusion, and a query with several inputs (its words and each example) fuses their lists by rank with equal weight. [Concepts](docs/concepts.md) explains how a search ranks.
 
 ## Models and requirements
 

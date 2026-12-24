@@ -146,6 +146,7 @@ export function blended(inner: Embedder): Embedder {
     revision: inner.revision,
     dimension: inner.dimension,
     ...(inner.inputs && { inputs: inner.inputs }),
+    ...(inner.match && { match: inner.match }),
     ...(inner.passageModel && { passageModel: inner.passageModel }),
     async embedTexts(texts) {
       const lines = [...new Set(texts.flatMap((text) => text.split("\n")))];

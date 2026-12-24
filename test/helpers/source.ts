@@ -76,6 +76,7 @@ export class CountingEmbedder implements Embedder {
   readonly id = this.inner.id;
   readonly revision = this.inner.revision;
   readonly dimension = this.inner.dimension;
+  readonly match = this.inner.match;
   images = 0;
   texts = 0;
   async embedImages(images: Uint8Array[]): Promise<Float32Array[]> {

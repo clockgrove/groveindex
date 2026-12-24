@@ -121,6 +121,7 @@ export class CountedEmbedder implements Embedder {
   readonly revision: string;
   readonly dimension: number;
   readonly paid?: boolean;
+  readonly match?: Embedder["match"];
   readonly inputs?: readonly EmbedderInput[];
   embedImages?: (images: Uint8Array[]) => Promise<Float32Array[]>;
   embedAudio?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
@@ -132,6 +133,7 @@ export class CountedEmbedder implements Embedder {
     this.id = inner.id;
     this.revision = inner.revision;
     this.dimension = inner.dimension;
+    if (inner.match !== undefined) this.match = inner.match;
     if (inner.paid !== undefined) this.paid = inner.paid;
     if (inner.inputs !== undefined) this.inputs = inner.inputs;
     const images = inner.embedImages?.bind(inner);

@@ -40,6 +40,8 @@ export async function corpus() {
     documents.push(...(await json<Document[]>(group + ".json")));
     queries.push(...(await json<Query[]>(group + "-queries.json")));
   }
+  // Names, codes, rare words and phrases, each answered by the document that holds them.
+  queries.push(...(await json<Query[]>("keyword-queries.json")));
   for (const doc of documents) {
     if (
       !/^[\w-]+(?:\.[\w-]+)+$/.test(doc.id) ||

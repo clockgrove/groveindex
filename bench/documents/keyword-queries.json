@@ -1,0 +1,1824 @@
+[
+  {
+    "kind": "name",
+    "query": "Liang",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction"]
+        },
+        "quotes": ["Liang"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "ArXiv",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 2
+        },
+        "quotes": ["ArXiv"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "LinnDrum",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["LinnDrum"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "Dokku",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["Leverage your community", "Share the workload"]
+        },
+        "quotes": ["Dokku"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "WP-CLI",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["It's okay to hit pause"]
+        },
+        "quotes": ["WP-CLI"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "Robert Nyman",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Help people find and follow your project"]
+        },
+        "quotes": ["Robert Nyman"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "JSConf",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Go where your project's audience is (offline)"]
+        },
+        "quotes": ["JSConf"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "Steinmacher",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": ["Finding a project to contribute to"]
+        },
+        "quotes": ["Steinmacher"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "Gitter",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["How do I formalize these leadership roles?"]
+        },
+        "quotes": ["Gitter"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "geom_hline",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1,
+          "bbox": [237.11, 438.97, 523.82, 491.63]
+        },
+        "quotes": ["geom_hline"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "OlsonNames",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["OlsonNames"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "rownames_to_column",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["rownames_to_column"]
+      }
+    ]
+  },
+  {
+    "kind": "name",
+    "query": "WIPO Copyright Treaty",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
+          ]
+        },
+        "quotes": ["WIPO Copyright Treaty"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "d666f1f7-46cb-42bd-9a39-9a39cf2a509f",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        },
+        "quotes": ["d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "314b0a30-5b04-470b-b9f7-eed2c2bec74a",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        },
+        "quotes": ["314b0a30-5b04-470b-b9f7-eed2c2bec74a"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "49e168b7-d2ae-407f-a055-2167576f39a1",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        },
+        "quotes": ["49e168b7-d2ae-407f-a055-2167576f39a1"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "2cdda5c8-e50e-4db4-b5f0-9722a649f455",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 2
+        },
+        "quotes": ["2cdda5c8-e50e-4db4-b5f0-9722a649f455"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "1b92870d-e3b5-4e65-8153-919f4ff45592",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 3
+        },
+        "quotes": ["1b92870d-e3b5-4e65-8153-919f4ff45592"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "a3f6004b-6f4f-4ea8-bee3-3741f4dc385f",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 4
+        },
+        "quotes": ["a3f6004b-6f4f-4ea8-bee3-3741f4dc385f"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "image2.jpg",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 6
+        },
+        "quotes": ["image2.jpg"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "298949",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["298949"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "708-8131",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["708-8131"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "94042",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License",
+            "We'd love to hear from you!"
+          ]
+        },
+        "quotes": ["94042"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "unported.png",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal"]
+        },
+        "quotes": ["unported.png"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "1.9.5",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["1.9.5"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "nc.shp",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["nc.shp"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "1068-rust-governance.md",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["How do I formalize these leadership roles?"]
+        },
+        "quotes": ["1068-rust-governance.md"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "501c3",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["Do I need a legal entity to support my project?"]
+        },
+        "quotes": ["501c3"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "2124-kindly-closing-pull-requests",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["Learning to say no", "Be proactive"]
+        },
+        "quotes": ["2124-kindly-closing-pull-requests"]
+      }
+    ]
+  },
+  {
+    "kind": "id",
+    "query": "8LiV759Bje0",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Launching your own open source project", "Writing a README"]
+        },
+        "quotes": ["8LiV759Bje0"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": ".keep_all = FALSE",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1,
+          "bbox": [454.68, 25, 595.18, 1064.12]
+        },
+        "quotes": [".keep_all = FALSE"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "last_col()",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1,
+          "bbox": [454.68, 25, 595.18, 1064.12]
+        },
+        "quotes": ["last_col()"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "n_distinct",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["n_distinct"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "dense_rank",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["dense_rank"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "geom_rug(sides = \"bl\")",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["geom_rug(sides = \"bl\")"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "position = \"dodge\"",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["position = \"dodge\""]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "label_bquote",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["label_bquote"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "linejoin = \"round\"",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["linejoin = \"round\""]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "change_on_boundary",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["change_on_boundary"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "fast_strptime",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1,
+          "bbox": [179.52, 505.55, 342.78, 796.65]
+        },
+        "quotes": ["fast_strptime"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "%y/%m/%d",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1,
+          "bbox": [179.52, 505.55, 342.78, 796.65]
+        },
+        "quotes": ["%y/%m/%d"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "window.fetch",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Naming and branding your project", "Choosing the right name"]
+        },
+        "quotes": ["window.fetch"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "function/method/variable",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Your pre-launch checklist"]
+        },
+        "quotes": ["function/method/variable"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "UIAlertView",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Should I launch my own open source project?", "Setting your goals"]
+        },
+        "quotes": ["UIAlertView"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "i18n",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": {
+          "section": ["Setting your project up for success", "Be responsive"]
+        },
+        "quotes": ["i18n"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "HTML/CSS",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": ["How to submit a contribution", "Opening a pull request"]
+        },
+        "quotes": ["HTML/CSS"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "FRAMES-PER-BEAT",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["FRAMES-PER-BEAT"]
+      }
+    ]
+  },
+  {
+    "kind": "code",
+    "query": "INSERT/COPY",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["INSERT/COPY"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "divergent thinking",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction"]
+        },
+        "quotes": ["divergent thinking"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "factuality",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction"]
+        },
+        "quotes": ["factuality"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "nested shape",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 5
+        },
+        "quotes": ["Nested Shape"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "aftertouch",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1,
+          "bbox": [82.94, 387.94, 289.34, 471.7]
+        },
+        "quotes": ["aftertouch"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "jotting",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["Documenting your processes"]
+        },
+        "quotes": ["jotting"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "unicorns",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["Leverage your community", "Let others build the solutions they need"]
+        },
+        "quotes": ["unicorns"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "quibble",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": {
+          "section": ["Growing your community", "Don't tolerate bad actors"]
+        },
+        "quotes": ["quibble"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "depersonalizes",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": {
+          "section": ["Resolving conflicts", "Treat your README as a constitution"]
+        },
+        "quotes": ["depersonalizes"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "burritos",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": [
+            "Why contribute to open source?",
+            "Meet people who are interested in similar things"
+          ]
+        },
+        "quotes": ["burritos"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "llamas",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": ["Orienting yourself to a new project"]
+        },
+        "quotes": ["llamas"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "clique",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["How do I formalize these leadership roles?"]
+        },
+        "quotes": ["clique"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "meritocracies",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["What are some of the common governance structures for open source projects?"]
+        },
+        "quotes": ["meritocracies"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "catchy",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Naming and branding your project"]
+        },
+        "quotes": ["catchy"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "mimicked",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": [
+            "Naming and branding your project",
+            "How you write (and code) affects your brand, too!"
+          ]
+        },
+        "quotes": ["mimicked"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "begged",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Go where your project's audience is (offline)"]
+        },
+        "quotes": ["begged"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "phenomenally",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Go where your project's audience is (offline)"]
+        },
+        "quotes": ["phenomenally"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "waivable",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
+          ]
+        },
+        "quotes": ["waivable"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "pseudonym",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
+          ]
+        },
+        "quotes": ["pseudonym"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "rescission",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
+        },
+        "quotes": ["rescission"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "contravention",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
+        },
+        "quotes": ["contravention"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "retention rate",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Customers",
+          "range": "A4:B4"
+        },
+        "quotes": ["Retention Rate"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "battery life",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 2,
+          "bbox": [24.57, 399.72, 1077.46, 525.95]
+        },
+        "quotes": ["battery life"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "epidemiological",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1,
+          "bbox": [549.94, 327.55, 708.94, 796.08]
+        },
+        "quotes": ["Epidemiological"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "median absolute deviation",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["median absolute deviation"]
+      }
+    ]
+  },
+  {
+    "kind": "rare",
+    "query": "encryption",
+    "answers": [
+      {
+        "id": "feature-status.docx",
+        "anchor": {
+          "section": ["Complex Document"]
+        },
+        "quotes": ["Encryption"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"random UUID in the middle\"",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        },
+        "quotes": ["random UUID in the middle"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"A chart to test parsing\"",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 4
+        },
+        "quotes": ["A chart to test parsing"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Composition Without Compromise\"",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["Composition Without Compromise"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"See your Linn dealer today\"",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1,
+          "bbox": [82.94, 309.31, 531.58, 537.94]
+        },
+        "quotes": ["See your Linn dealer today"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"scope creep\"",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["Documenting your processes", "Write down your project's vision"]
+        },
+        "quotes": ["scope creep"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"It's okay to hit pause\"",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["It's okay to hit pause"]
+        },
+        "quotes": ["It's okay to hit pause"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"a labor of love\"",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": {
+          "section": ["Growing your community", "Meet contributors where they're at"]
+        },
+        "quotes": ["a labor of love"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Don't tolerate bad actors\"",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": {
+          "section": ["Growing your community", "Don't tolerate bad actors"]
+        },
+        "quotes": ["Don't tolerate bad actors"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"keep it classy\"",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": ["How to submit a contribution", "Communicating effectively"]
+        },
+        "quotes": ["keep it classy"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"pat yourself on the back\"",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Your pre-launch checklist"]
+        },
+        "quotes": ["pat yourself on the back"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"splash out on a fancy template\"",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Help people find and follow your project"]
+        },
+        "quotes": ["splash out on a fancy template"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Benevolent Dictator for Life\"",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["What are some of the common governance structures for open source projects?"]
+        },
+        "quotes": ["Benevolent Dictator for Life"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"fair use, fair dealing\"",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
+          ]
+        },
+        "quotes": ["fair use, fair dealing"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"moral rights retained by the original\"",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
+        },
+        "quotes": ["moral rights retained by the original"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Regional Breakdown\"",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Regions",
+          "range": "A1:B1"
+        },
+        "quotes": ["Regional Breakdown"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Security notice\"",
+    "answers": [
+      {
+        "id": "feature-status.docx",
+        "anchor": {
+          "section": ["Complex Document"]
+        },
+        "quotes": ["Security notice"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Profit Margin\"",
+    "answers": [
+      {
+        "id": "first-quarter.xlsx",
+        "anchor": {
+          "sheet": "Revenue",
+          "range": "A8:B8"
+        },
+        "quotes": ["Profit Margin"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Budget Allocation\"",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Budget",
+          "range": "A1:B1"
+        },
+        "quotes": ["Budget Allocation"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Projected Sales\"",
+    "answers": [
+      {
+        "id": "widget-sales.xlsx",
+        "anchor": {
+          "sheet": "Forecast Q2",
+          "range": "A1:B1"
+        },
+        "quotes": ["Projected Sales"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Round down to nearest unit\"",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["Round down to nearest unit"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Arrange elements side by side\"",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["Arrange elements side by side"]
+      }
+    ]
+  },
+  {
+    "kind": "phrase",
+    "query": "\"Rows that appear in both\"",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["Rows that appear in both"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "dplyr",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["dplyr"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "mtcars",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["mtcars"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "ggplot",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["ggplot"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "geom_bar",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["geom_bar"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "lubridate",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["lubridate"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "ymd",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["ymd"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "Licensor",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
+          ]
+        },
+        "quotes": ["Licensor"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "Licensed Material",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
+          ]
+        },
+        "quotes": ["Licensed Material"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "Adapted Material",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
+          ]
+        },
+        "quotes": ["Adapted Material"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "CC0",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal"]
+        },
+        "quotes": ["CC0"]
+      }
+    ]
+  },
+  {
+    "kind": "name-many",
+    "query": "Affirmer",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
+        },
+        "quotes": ["Affirmer"]
+      }
+    ]
+  },
+  {
+    "kind": "code-many",
+    "query": "na_matches",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["na_matches"]
+      }
+    ]
+  },
+  {
+    "kind": "code-many",
+    "query": "linetype",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["linetype"]
+      }
+    ]
+  },
+  {
+    "kind": "code-many",
+    "query": "ymin",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["ymin"]
+      }
+    ]
+  },
+  {
+    "kind": "code-many",
+    "query": "tz",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1,
+          "bbox": [549.94, 327.55, 708.94, 796.08]
+        },
+        "quotes": ["tz"]
+      }
+    ]
+  },
+  {
+    "kind": "code-many",
+    "query": "dminutes",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 2,
+          "bbox": [160.23, 545.97, 1070.75, 715.17]
+        },
+        "quotes": ["dminutes"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "maintainer",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["What does it mean to be a maintainer?"]
+        },
+        "quotes": ["maintainer"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "audience",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Go where your project's audience is (online)"]
+        },
+        "quotes": ["audience"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "contribute",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": ["Why contribute to open source?"]
+        },
+        "quotes": ["contribute"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "launch",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Should I launch my own open source project?"]
+        },
+        "quotes": ["launch"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "brand",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": [
+            "Naming and branding your project",
+            "How you write (and code) affects your brand, too!"
+          ]
+        },
+        "quotes": ["brand"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "attribution",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
+          ]
+        },
+        "quotes": ["Attribution"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "durations",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["Durations"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "legend",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2,
+          "bbox": [832.85, 523.05, 1053.45, 688.71]
+        },
+        "quotes": ["legend"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "summarize",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        },
+        "quotes": ["SUMMARIZE"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "song",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["song"]
+      }
+    ]
+  },
+  {
+    "kind": "one-word",
+    "query": "recording",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["Recording"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "Revenue Q1",
+    "answers": [
+      {
+        "id": "first-quarter.xlsx",
+        "anchor": {
+          "sheet": "Revenue",
+          "range": "A1:B8"
+        },
+        "quotes": ["Revenue", "Q1"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "Revenue North South",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Regions",
+          "range": "A1:B5"
+        },
+        "quotes": ["Revenue", "North", "South"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "Authentication feature status",
+    "answers": [
+      {
+        "id": "feature-status.docx",
+        "anchor": {
+          "section": ["Complex Document"]
+        },
+        "quotes": ["Authentication", "Feature", "Status"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "Sales Widget Q1",
+    "answers": [
+      {
+        "id": "widget-sales.xlsx",
+        "anchor": {
+          "sheet": "Sales Q1",
+          "range": "A1:B3"
+        },
+        "quotes": ["Sales", "Widget", "Q1"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "Budget Marketing Operations",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Budget",
+          "range": "A1:B10"
+        },
+        "quotes": ["Budget", "Marketing", "Operations"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "Linn 9000 sync",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        },
+        "quotes": ["Linn", "9000", "sync"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "AutoGen ArXiv paper",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 2
+        },
+        "quotes": ["AutoGen", "ArXiv", "paper"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "LLM GPT-4",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        },
+        "quotes": ["LLM", "GPT-4"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "maintainer burnout",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["It's okay to hit pause"]
+        },
+        "quotes": ["maintainer", "Burnout"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "Rust governance",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["How do I formalize these leadership roles?"]
+        },
+        "quotes": ["Rust", "Governance"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "GitHub Pages",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Help people find and follow your project"]
+        },
+        "quotes": ["GitHub", "Pages"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "Contributor Covenant",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Launching your own open source project", "Establishing a code of conduct"]
+        },
+        "quotes": ["Contributor", "Covenant"]
+      }
+    ]
+  },
+  {
+    "kind": "name-plus",
+    "query": "Mozilla study",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": {
+          "section": ["Setting your project up for success", "Be responsive"]
+        },
+        "quotes": ["Mozilla", "study"]
+      }
+    ]
+  }
+]
