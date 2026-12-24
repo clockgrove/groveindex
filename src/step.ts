@@ -770,8 +770,8 @@ export class FolderSaves {
   }
 
   /**
-   * Runs steps until these documents have left the queue, its own first. While another program
-   * holds the lock it may do them. Past the lock's timeout this takes back what still waits and
+   * Runs steps until these documents have left the queue, its own first. Another program may do
+   * its patches and removals meanwhile. Past the lock's timeout this takes back what still waits and
    * fails with `store_locked`; what was done meanwhile is a success. When nothing can be done
    * for them now, a caller that is not `patient` leaves them waiting.
    */
@@ -944,8 +944,8 @@ export class FolderSaves {
             }
             op.computeMs += performance.now() - began;
           };
-          // The callers' saves are made one after another, as under the lock before, beside the
-          // one step of the jobs: the models hold two documents' work at most.
+          // The callers' saves are made one after another, beside the one step of the jobs: the
+          // models hold the work of two steps at most.
           await (o.only ? this.callers(prepare) : prepare());
           held = await store.hold();
         } else for (const row of rows) made.set(row.seq, { counts: {}, unread: [] });
