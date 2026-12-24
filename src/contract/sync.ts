@@ -25,11 +25,11 @@ export interface SyncView {
   audio?: string;
   video?: string;
   /**
-   * Reads the view's image, audio or video, as often as it is called: in place of base64, for an
+   * @internal Reads the view's image, audio or video, as often as it is called: in place of base64, for an
    * index that `readsViews`. JSON has no place for it.
    */
   read?: () => Promise<Uint8Array>;
-  /** How many bytes `read` gives. */
+  /** @internal How many bytes `read` gives. */
   size?: number;
   /**
    * Where a server finds the view's image, audio or video: in the part of this name, sent before
@@ -66,7 +66,7 @@ export interface SyncDocument {
   sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
-  /** Set when it could not be read: what the index holds of it stays as it is. */
+  /** @internal Set when it could not be read: what the index holds of it stays as it is. */
   keep?: boolean;
   content?: SyncContent;
 }
