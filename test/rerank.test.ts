@@ -18,7 +18,7 @@ it("reranks before limiting, keeping tied hits in fusion order and preserving si
     },
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.put(
@@ -47,7 +47,7 @@ it("keeps media-only and example searches out of the cross-encoder", async (t) =
     reranker: async () => assert.fail("unexpected rerank"),
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.put({
@@ -76,7 +76,7 @@ it("reads passages only, and leaves a picture at the place the search gave it", 
     },
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.put([

@@ -17,7 +17,7 @@ test("get, list and media honor cancellation locally and deadlines over HTTP", a
   const server = await startServer({ indexes: [local], keys });
   t.after(async () => {
     await server.close();
-    local.close();
+    await local.close();
     await cleanup(dir);
   });
   const keyVariable = "GROVEINDEX_ROW_TEST_KEY";
@@ -91,7 +91,7 @@ test("media deadline disconnects an in-flight HTTPS blob download", {
   });
   t.after(async () => {
     await server.close();
-    local.close();
+    await local.close();
   });
   const response = await fetch(server.url + "/v1/collections/default/media", {
     method: "POST",

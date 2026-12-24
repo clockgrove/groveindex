@@ -244,7 +244,7 @@ describe("a plain folder as a source", () => {
       assert.equal(result.embeddedImages, 0);
       assert.equal((await index.status()).documents, 0);
     } finally {
-      index.close();
+      await index.close();
     }
   });
 
@@ -269,7 +269,7 @@ describe("a plain folder as a source", () => {
       const { hits } = await index.find({ words: "example", limit: 1 });
       assert.equal(hits[0]?.id, "example.txt");
     } finally {
-      index.close();
+      await index.close();
     }
   });
 
@@ -300,7 +300,7 @@ describe("a plain folder as a source", () => {
       assert.equal(result.embeddedImages, 0);
       assert.equal((await index.status()).documents, 0);
     } finally {
-      index.close();
+      await index.close();
     }
   });
 
@@ -326,7 +326,7 @@ describe("a plain folder as a source", () => {
       assert.equal(hits[0]?.id, path);
       assert.equal(hits[0]?.fields.media, "image");
     } finally {
-      index.close();
+      await index.close();
     }
   });
 
@@ -347,7 +347,7 @@ describe("a plain folder as a source", () => {
       assert.equal(hits[0]?.id, "notes.txt");
       assert.equal(hits[0]?.fields.media, "text");
     } finally {
-      index.close();
+      await index.close();
     }
   });
 
@@ -491,7 +491,7 @@ describe("a plain folder as a source", () => {
       assert.equal(hits[0]?.id, "lamps/red-lantern.png");
       assert.equal(hits[0]?.fields.folder, "lamps");
     } finally {
-      index.close();
+      await index.close();
     }
   });
 });

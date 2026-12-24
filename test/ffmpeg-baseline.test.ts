@@ -154,7 +154,7 @@ describe("the FFmpeg that gidx setup installs", { skip: process.platform === "wi
       assert.equal(pending.audio, 1);
       await syncSource(index, source);
     } finally {
-      index.close();
+      await index.close();
     }
     assert.notEqual(await readFile(log, "utf8"), "");
   });
@@ -209,7 +209,7 @@ describe("the FFmpeg that gidx setup installs", { skip: process.platform === "wi
     try {
       await syncSource(index, source);
     } finally {
-      index.close();
+      await index.close();
     }
   });
 

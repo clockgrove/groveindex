@@ -40,8 +40,8 @@ async function serve(t: TestContext, blobs = false) {
   });
   t.after(async () => {
     await server.close();
-    notes.close();
-    logs.close();
+    await notes.close();
+    await logs.close();
     await cleanup(dir);
   });
   const remote = await openClient({ url: server.url, keyVariable, collection: "notes" });

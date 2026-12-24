@@ -113,7 +113,7 @@ for (const at of ["before", "between", "after"])
     const dir = await folder(t);
     const killed = saver(t, dir, "group", at);
     await killed.said("saved kept");
-    assert.deepEqual(await killed.ended, [null, "SIGKILL"]);
+    assert.deepEqual(await killed.ended, KILLED);
 
     const { index, ledger } = await program(t, dir);
     const found = async () =>

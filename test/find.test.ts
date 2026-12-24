@@ -27,7 +27,7 @@ describe("find over the LanceDB store", () => {
     opened = await openIndex(store, repo);
   });
   after(async () => {
-    opened.index.close();
+    await opened.index.close();
     await cleanup(repo, store);
   });
 
@@ -232,7 +232,7 @@ describe("SearchIndex.find orders version fields as versions", () => {
     opened = await openIndex(store, repo);
   });
   after(async () => {
-    opened.index.close();
+    await opened.index.close();
     await cleanup(repo, store);
   });
 

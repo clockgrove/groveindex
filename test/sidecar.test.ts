@@ -50,7 +50,7 @@ test("sidecar values keep their per-file types across sync and filter before ran
       "c",
     ]);
   } finally {
-    index.close();
+    await index.close();
     await cleanup(dir);
   }
 });
@@ -84,7 +84,7 @@ test("find refreshes configured sidecars before resolving the first and subseque
     active = "b";
     assert.deepEqual(await lamps(), ["b"]);
   } finally {
-    index.close();
+    await index.close();
     await cleanup(dir);
   }
 });
@@ -122,7 +122,7 @@ test("filters combine declared columns with sidecar values of other types", asyn
       ["b"],
     );
   } finally {
-    index.close();
+    await index.close();
     await cleanup(dir);
   }
 });

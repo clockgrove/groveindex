@@ -77,7 +77,7 @@ test("version-only sync keeps all source B-trees current", async (t) => {
   const db = await connect(dir);
   t.after(async () => {
     db.close();
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const doc = {

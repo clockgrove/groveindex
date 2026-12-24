@@ -33,7 +33,7 @@ async function serve(t: TestContext) {
   const server = await startServer({ indexes: [index], keys });
   t.after(async () => {
     await server.close();
-    index.close();
+    await index.close();
     await cleanup(dir, dir + "-moved");
   });
   const remote = await openClient({ url: server.url, keyVariable });

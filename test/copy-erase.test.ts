@@ -495,7 +495,7 @@ test("an erasure takes a removed document's media out of a waiting job, and the 
   assert.deepEqual(await holding(), []);
   assert.deepEqual(await holding(await restored()), []);
   // The job goes on in a program started since, and the other document has its media.
-  first.index.close();
+  await first.index.close();
   const { index } = await open();
   await index.controlJob(job, "resume");
   const done = await (await index.jobs()).wait(job);

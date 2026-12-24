@@ -146,7 +146,7 @@ for (const name of ["LanceDB", "memory"]) {
     } finally {
       Query.prototype[Symbol.asyncIterator] = iterate;
       Query.prototype.toArray = collect;
-      index.close();
+      await index.close();
       await cleanup(dir);
     }
   });
@@ -172,7 +172,7 @@ test("limited LanceDB find preserves JavaScript key order for supplementary char
     assert.equal((await index.find({ limit: 1 })).hits[0]?.id, first);
     assert.equal((await store.query({ limit: 1 }))[0]?.row.id, first);
   } finally {
-    index.close();
+    await index.close();
     await cleanup(dir);
   }
 });

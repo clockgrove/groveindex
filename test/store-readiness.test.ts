@@ -22,7 +22,7 @@ it("requires a store probe for keyless readiness", async (t) => {
   const server = await startServer({ indexes: [index], keys });
   t.after(async () => {
     await server.close();
-    index.close();
+    await index.close();
   });
   const url = server.url + "/readyz";
   assert.equal((await fetch(url)).status, 200);

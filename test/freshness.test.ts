@@ -64,7 +64,7 @@ describe("freshness", () => {
       assert.equal(hashes?.size, 0);
       assert.equal(loads, 3, "the index loads only the changed one; the touched one is skipped");
     } finally {
-      index.close();
+      await index.close();
       await cleanup(repo, store);
     }
   });
@@ -140,7 +140,7 @@ describe("freshness", () => {
       assert.deepEqual(raw, [], "every view's row is removed");
       assert.equal((await index.store.sources(index.tree)).length, N - 1);
     } finally {
-      index.close();
+      await index.close();
       await cleanup(repo, store);
     }
   });
@@ -179,7 +179,7 @@ describe("freshness", () => {
       assert.deepEqual(await uris(index), onFeature);
       assert.deepEqual([embedder.images, embedder.texts], [0, 0]);
     } finally {
-      index.close();
+      await index.close();
       await cleanup(repo, store);
     }
   });
@@ -212,8 +212,8 @@ describe("freshness", () => {
       const everywhere = await a.index.find({ allTrees: true, limit: 100 });
       assert.equal(everywhere.hits.length, N + (N - 1)); // one tree lost quoted, gained well, lost bridge
     } finally {
-      a.index.close();
-      b.index.close();
+      await a.index.close();
+      await b.index.close();
       await cleanup(repo, store, join(second, ".."));
     }
   });
@@ -223,7 +223,7 @@ describe("freshness", () => {
     const store = await tempDir("store");
     const first = await openIndex(store, repo);
     await first.index.find({});
-    first.index.close();
+    await first.index.close();
     const other = new CountingEmbedder();
     Object.defineProperty(other, "revision", { value: "2" });
     const second = await openIndex(store, repo, other);
@@ -232,7 +232,7 @@ describe("freshness", () => {
       await writeFile(join(repo, "tiles/stone-bridge.png"), "wooden bridge over a canyon at dusk");
       await second.index.find({});
     } finally {
-      second.index.close();
+      await second.index.close();
     }
     const again = await openIndex(store, repo);
     try {
@@ -249,7 +249,7 @@ describe("freshness", () => {
       assert.equal(byLook[0]?.row.uri, "doc://tiles/stone-bridge");
       assert.ok((byLook[0]?.score ?? 0) > 0.99);
     } finally {
-      again.index.close();
+      await again.index.close();
       await cleanup(repo, store);
     }
   });
@@ -298,7 +298,7 @@ describe("the write lock", () => {
         waiting.index(),
         (e) => e instanceof GroveIndexError && e.code === "store_locked",
       );
-      waiting.close();
+      await waiting.close();
 
       // Once released, the next query is fresh again.
       holder.kill("SIGKILL");
@@ -308,7 +308,7 @@ describe("the write lock", () => {
       assert.equal(embedder.images, 2);
     } finally {
       holder?.kill("SIGKILL");
-      index.close();
+      await index.close();
       await cleanup(repo, store);
     }
   });
@@ -390,8 +390,8 @@ describe("the write lock", () => {
         2,
       );
       assert.equal((await a.find({ allTrees: true, limit: 100 })).hits.length, N + 2);
-      a.close();
-      b.close();
+      await a.close();
+      await b.close();
     } finally {
       await cleanup(one, two, store);
     }
@@ -419,7 +419,7 @@ describe("the write lock", () => {
       assert.equal(held, true, "the lock is this process's while the record is written");
       assert.equal(rows, 0, "before the refresh writes any row");
       tryLock(store, "step")!.release();
-      index.close();
+      await index.close();
     } finally {
       await cleanup(one, store);
     }
@@ -459,7 +459,7 @@ describe("rebuild and platform", () => {
         assert.deepEqual(r.hits, first[i], JSON.stringify(q));
       }
       assert.deepEqual(progress, [N]);
-      rebuilt.close();
+      await rebuilt.close();
 
       // A table folder that lost its `_versions` is rebuilt too.
       const tables = (await snapshot(store)).filter((l) =>
@@ -469,7 +469,7 @@ describe("rebuild and platform", () => {
       await rm(join(store, tables[0]!.split(" ")[0]!), { recursive: true });
       assert.deepEqual((await index.find(queries[0]!)).hits, first[0]);
     } finally {
-      index.close();
+      await index.close();
       await cleanup(repo, store);
     }
   });

@@ -10,7 +10,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
@@ -117,7 +117,7 @@ test("saves over /mcp and the saves of a job share one change of the copy", {
 }, async (t) => {
   const s3 = await startConditionalS3(t);
   const dir = await tempDir("served-saves");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const { url } = await serveProcess(
     t,
     [

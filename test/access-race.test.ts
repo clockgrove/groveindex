@@ -35,7 +35,7 @@ test("a filtered key never gets a version it may not read, saved during its requ
   });
   t.after(async () => {
     await server.close();
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const call = async (key: string, op: string, body: object) => {

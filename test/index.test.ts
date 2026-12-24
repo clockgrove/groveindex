@@ -20,7 +20,7 @@ describe("the search index", () => {
     index = await openProject({ root, dir, embedder });
   });
   after(async () => {
-    index.close();
+    await index.close();
     await cleanup(root, dir);
   });
 
@@ -102,7 +102,7 @@ describe("the search index", () => {
       assert.equal((await changed.status()).recordedEmbedder?.id, "other");
       assert.equal((await changed.find({ words: "red lantern" })).hits[0]?.id, "pick/lantern");
     } finally {
-      changed.close();
+      await changed.close();
     }
     // Back under the first embedder for the tests below.
     await index.index({ rebuild: true });
@@ -112,7 +112,7 @@ describe("the search index", () => {
     const store = new MemoryStore();
     const built = await openProject({ root, dir, embedder, store });
     await built.index();
-    built.close();
+    await built.close();
     const inner = new ScriptedEmbedder();
     const other: Embedder = {
       id: "scripted",
@@ -128,7 +128,7 @@ describe("the search index", () => {
         (e: unknown) => e instanceof GroveIndexError && e.code === "embedder_changed",
       );
     } finally {
-      changed.close();
+      await changed.close();
     }
   });
 
@@ -140,7 +140,7 @@ describe("the search index", () => {
       assert.equal(r.hits.length, 4);
       assert.ok(!r.hits.some((h) => h.fields.source === "candidate"));
     } finally {
-      fewer.close();
+      await fewer.close();
     }
     await index.index({ rebuild: true });
   });

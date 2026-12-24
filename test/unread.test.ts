@@ -79,7 +79,7 @@ it("indexes every other file, and names the ones it could not read", async () =>
       assert.equal(hits[0]?.id, id, words);
     }
   } finally {
-    index.close();
+    await index.close();
   }
 });
 
@@ -109,7 +109,7 @@ it("an image the embedder cannot decode leaves the others embedded", async () =>
       { id: "bad.png", code: "decode_failed", message: "The image could not be decoded." },
     ]);
   } finally {
-    index.close();
+    await index.close();
   }
 });
 
@@ -160,7 +160,7 @@ it("speech in a language the model does not know is left out and reported, not i
       details: { reason: "language_unsupported", transcriber: defaultSpeechModel },
     });
   } finally {
-    index.close();
+    await index.close();
   }
 });
 
@@ -188,7 +188,7 @@ it("speech that may be missing some words is indexed and reported", async () => 
     const [hit] = (await index.find({ words: "copper lantern", limit: 1 })).hits;
     assert.equal(hit?.media, "transcript");
   } finally {
-    index.close();
+    await index.close();
   }
 });
 
@@ -234,7 +234,7 @@ it("a file unread because the sandbox could not start is read by the next run", 
     const { hits } = await index.find({ words: "granite", limit: 1 });
     assert.equal(hits[0]?.id, "notes.md");
   } finally {
-    index.close();
+    await index.close();
   }
 });
 

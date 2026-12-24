@@ -23,7 +23,7 @@ before(async () => {
   index = await openProject({ root, dir });
 });
 after(async () => {
-  index.close();
+  await index.close();
   await cleanup(root, dir);
 });
 

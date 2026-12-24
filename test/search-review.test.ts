@@ -33,7 +33,7 @@ async function open(t: TestContext, collection: string, documents: SyncDocument[
     spaces: audio ? [new ScriptedAudioEmbedder()] : [],
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.sync({ documents, vectorsBy: [{ id: embedder.id, revision: embedder.revision }] });

@@ -106,7 +106,7 @@ async function withFolder(
   try {
     await run(index, folder, root);
   } finally {
-    index.close();
+    await index.close();
     await cleanup(root);
   }
 }

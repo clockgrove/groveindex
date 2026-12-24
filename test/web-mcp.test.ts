@@ -122,7 +122,7 @@ describe("the index tool with urls and sitemap", () => {
       );
     } finally {
       await server.close();
-      local.close();
+      await local.close();
     }
   });
 

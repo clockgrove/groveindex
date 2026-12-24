@@ -67,7 +67,7 @@ describe("two-level fusion in a single index", () => {
     await syncSource(index, withHead(root));
   });
   after(async () => {
-    index.close();
+    await index.close();
     await cleanup(...dirs);
   });
 

@@ -45,7 +45,7 @@ async function serve(t: { after: (f: () => unknown) => void }) {
   const server = await startServer({ indexes: [index], keys: [key.entry] });
   t.after(async () => {
     await server.close();
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const post = async (path: string, body: unknown) => {
