@@ -77,6 +77,18 @@ export function picture(seed: string, size = 224): Uint8Array {
 
 const pick = <T>(from: T[], next: () => number): T => from[Math.floor(next() * from.length)]!;
 
+/** Of 10 documents, one is a text about a single topic: its sentences are neighbours in the docs. */
+export const TOPICS = 40;
+export const topicLines = (lines: string[], topic: number) => {
+  const size = Math.floor(lines.length / TOPICS);
+  return lines.slice(topic * size, (topic + 1) * size);
+};
+const numberOf = (id: string) => Number(id.split("-")[1]);
+/** The values a document has for its `topic` and `part` fields. */
+export const topicOf = (id: string) =>
+  numberOf(id) % 10 ? "none" : String((numberOf(id) / 10) % TOPICS);
+export const partOf = (id: string) => String(Math.floor(numberOf(id) / 10) % 100);
+
 /** `documents` documents: three texts of three passages for every two images. */
 export function collection(documents: number, lines: string[]): Source {
   const isText = (n: number) => n % 5 < TEXT_OF_FIVE;
@@ -86,10 +98,18 @@ export function collection(documents: number, lines: string[]): Source {
       Array.from({ length: documents }, (_, n) => {
         const id = `${isText(n) ? "text" : "image"}-${n}`;
         const title = pick(lines, random(`title-${n}`));
-        return { id, uri: `bench:${id}`, path: id, version: "1", fields: { name: id, title } };
+        return {
+          id,
+          uri: `bench:${id}`,
+          path: id,
+          version: "1",
+          fields: { name: id, title, topic: topicOf(id), part: partOf(id) },
+        };
       }),
     load: async ({ id }) => {
-      const n = Number(id.split("-")[1]);
+      const n = numberOf(id);
+      const topic = topicOf(id);
+      const from = topic === "none" ? lines : topicLines(lines, Number(topic));
       const next = random(id);
       if (!isText(n)) {
         const image = picture(id, 8);
@@ -99,7 +119,7 @@ export function collection(documents: number, lines: string[]): Source {
         view: `p${i}`,
         kind: "text",
         anchor: { type: "page", page: i + 1 },
-        text: Array.from({ length: SENTENCES }, () => pick(lines, next)).join("\n"),
+        text: Array.from({ length: SENTENCES }, () => pick(from, next)).join("\n"),
         context: "",
       }));
       return { bytes: new Uint8Array(), views };

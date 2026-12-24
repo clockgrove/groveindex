@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { connect, Index } from "@lancedb/lancedb";
+import { connect, Index, VectorQuery } from "@lancedb/lancedb";
 import { rankedLists } from "../src/find.ts";
 import { documentsTableName, LanceStore, rowsTableName } from "../src/lance-store.ts";
-import type { FilterTerm, Row } from "../src/store.ts";
+import type { FilterTerm, Row, StoreQuery } from "../src/store.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -160,6 +160,41 @@ test("documents without a vector are added beside a vector index", {
   await store.optimize();
   assert.deepEqual(await store.sourcesByPaths("t", ["1.md"]), [source]);
   assert.equal((await store.query({ text: "20503", limit: 5 }))[0]?.row.key, "k20503");
+});
+
+test("a search reads the nearest groups of a vector index, and all of it when a filter or a kind keeps few rows", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered } = await setUp(t, "a folder");
+  // One row in 200 is of another kind.
+  const some = rows(0, 12_000).map((r, n) => (n % 200 ? r : { ...r, viewKind: "audio" as const }));
+  await store.batch(async () => {
+    await store.upsert(some);
+    await store.optimize();
+  });
+  assert.equal(await covered(SPACE), 12_000);
+  const effort = t.mock.method(VectorQuery.prototype, "searchEffort");
+  const read = async (query: Pick<StoreQuery, "filter" | "kinds">, limit = 10) => {
+    effort.mock.resetCalls();
+    const hits = await store.query({
+      vector: { space: SPACE, value: vector(42) },
+      limit,
+      ...query,
+    });
+    assert.ok(hits.every(({ score }) => Number.isFinite(score)));
+    return [effort.mock.calls[0]?.arguments[0] as number, hits.length];
+  };
+  const [part] = await read({});
+  assert.ok(part !== undefined && part > 0 && part < 1, "no filter");
+  assert.deepEqual(await read({ kinds: ["text"] }), [part, 10]);
+  // Half of the rows, and one hundredth fewer.
+  const groups = (n: number): FilterTerm[] => [
+    { field: "group", op: "in", value: Array.from({ length: n }, (_, i) => String(i)) },
+  ];
+  assert.deepEqual(await read({ filter: groups(50) }), [part, 10]);
+  assert.deepEqual(await read({ filter: groups(49) }), [1, 10]);
+  // Fewer rows of the kind than asked for: each has its score.
+  assert.deepEqual(await read({ kinds: ["audio"] }, 100), [1, 60]);
 });
 
 test("a filter that few rows match finds the nearest of them past a vector index", {

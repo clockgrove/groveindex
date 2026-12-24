@@ -2,27 +2,33 @@
  * Measures the Cloudflare template at each container size and prints the rows of docs/bench.md:
  * `node bench/container/run.ts [--documents 100000] [--queries 200] [--out file]`.
  * It deploys two Workers, the template's and the caller beside it, and removes both and the server's
- * container at the end. `--remove` only removes what an earlier run left. `--proof` checks removal,
- * filters and kills on one size (`--size standard-1`) in place of the times, and `--soak <minutes>`
- * works that long. `--awake <minutes>` checks that the full image is always on, and leaves it without
- * requests that long. `--region WNAM` is where `--awake` makes its bucket. The server runs where its bucket is.
+ * container at the end. `--remove` only removes what the run of `BENCH_NAME` left, its own index
+ * included. `--proof` checks removal, filters and kills on one size (`--size standard-1`) in place of
+ * the times, and `--soak <minutes>` works that long. `--awake <minutes>` checks that the full image is
+ * always on, and leaves it without requests that long. `--region ENAM` keeps the container in one of
+ * Cloudflare's regions, and stops the run when the bucket is in another. `--awake` makes its own there.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { GroveIndexClient } from "../../src/client.ts";
+import { GroveIndexClient, mintToken } from "../../src/client.ts";
+import { BGE_MANIFEST } from "../../src/model-manifest.ts";
+import { setupModel } from "../../src/setup.ts";
+import { loadTextModel } from "../../src/text-model.ts";
 import { packageVersion } from "../../src/version.ts";
 import { prepare } from "./account.ts";
 import { awake, type State, started } from "./awake.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { tableVector } from "./table-vector.ts";
-import { DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
+import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { queries, sentences } from "./collection.ts";
 import { filtered, guarded, killed, loaded, removal } from "./proof.ts";
+import { quality, vectorsOf } from "./quality.ts";
 import { THROUGH, type Timings } from "./src/index.ts";
 
 const root = join(import.meta.dirname, "../..");
@@ -42,10 +48,10 @@ const CONCURRENCY = 4;
 const NAME = process.env.BENCH_NAME || "groveindex-bench";
 const SERVER = `${NAME}-server`;
 const DRIVER = `${NAME}-driver`;
+/** Where a run keeps an index of its own. container-bench.yml writes the storage check's there too. */
+const PREFIX = `groveindex-bench/proof-${NAME}`;
 /** The always-on check's own bucket, beside the ones that keep the collections. */
 const AWAKE_BUCKET = `${NAME}-awake`;
-/** What the checks write under. */
-const PROOFS = "groveindex-bench";
 
 export function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -130,13 +136,23 @@ export function serverConfig(
   return config;
 }
 
+/**
+ * Text without the account's id or its `workers.dev` name. GitHub hides the id only where it is
+ * whole, and wrangler cuts long values short.
+ */
+export function redacted(text: string, account = process.env.CLOUDFLARE_ACCOUNT_ID ?? ""): string {
+  let clean = text.replaceAll(/[\w.-]+\.workers\.dev/g, "<a Worker>");
+  // From the longest piece down, so that none leaves a shorter one behind.
+  for (let length = account.length; length >= 4; length--)
+    for (const piece of new Set([account.slice(0, length), account.slice(-length)]))
+      clean = clean.replaceAll(piece, "<account>");
+  return clean;
+}
+
 function run(cwd: string, command: string, args: string[], input?: string): string {
   const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: "utf8", input });
-  if (status !== 0) {
-    // An address of the account's names it.
-    const said = `${stdout}\n${stderr}`.replaceAll(/[\w.-]+\.workers\.dev/g, "a Worker");
-    throw new Error(`${command} ${args[0]} failed:\n${said}`);
-  }
+  if (status !== 0)
+    throw new Error(redacted(`${command} ${args[0]} failed:\n${stdout}\n${stderr}`));
   return stdout;
 }
 
@@ -195,6 +211,21 @@ const newKey = (...args: string[]): { secret: string; entry: { keyId: string } }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A connection to the caller that drops says nothing about the server, and must not end hours of work. */
+async function reached<T>(what: string, ask: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (!(error instanceof TypeError) || attempt === 5) throw error;
+      console.log(
+        redacted(`${what}: ${error.message}, ${(error.cause as Error)?.message}. Asked again.`),
+      );
+      await sleep(attempt * 2_000);
+    }
+  }
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -206,12 +237,14 @@ async function main() {
       proof: { type: "boolean", default: false },
       soak: { type: "string", default: "0" },
       awake: { type: "string", default: "0" },
-      size: { type: "string", default: "standard-1" },
+      size: { type: "string", default: "standard-2" },
+      short: { type: "boolean", default: false },
       region: { type: "string" },
     },
   });
   const [documents, count] = [values.documents, values.queries].map(Number) as [number, number];
   const images = values.images.split(" ") as Image[];
+  const sizesOf = (image: Image) => (values.size === "every" ? SIZES[image] : [values.size]);
   const account = required("CLOUDFLARE_ACCOUNT_ID");
   const token = required("CLOUDFLARE_API_TOKEN");
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
@@ -254,7 +287,7 @@ async function main() {
     if ((await fetch(url, { headers })).status === 404) return;
     const keys = await prepare({ ...process.env, IMAGES: "full" });
     Object.assign(process.env, keys, { BENCH_REMOTE_BUCKET: AWAKE_BUCKET });
-    await bucketAt(PROOFS).empty();
+    await bucketAt(PREFIX).empty();
     const { ok, status } = await fetch(url, { method: "DELETE", headers });
     if (ok) return console.log(`Removed the bucket ${AWAKE_BUCKET}.`);
     console.error(`The bucket ${AWAKE_BUCKET} was not removed: status ${status}`);
@@ -262,6 +295,7 @@ async function main() {
   };
   if (values.remove) {
     await removeAll();
+    if (process.env.BENCH_REMOTE_BUCKET) await bucketAt(PREFIX).empty();
     await removeBucket();
     const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
     const containers: { name: string }[] = JSON.parse(listed.slice(listed.indexOf("[")));
@@ -299,12 +333,15 @@ async function main() {
 
   let driver = "";
   const call = async <T>(path: string, body?: unknown): Promise<T> => {
-    const response = await fetch(`${driver}${path}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${benchKey}` },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
+    const ask = async () => {
+      const response = await fetch(`${driver}${path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${benchKey}` },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+      return { response, text: await response.text() };
+    };
+    const { response, text } = await reached(path, ask);
     if (!response.ok) throw new Error(`${path}: ${response.status} ${text}`);
     return (path === "/metrics" ? text : JSON.parse(text)) as T;
   };
@@ -334,7 +371,7 @@ async function main() {
     const secrets = {
       GROVEINDEX_CONFIG_JSON: JSON.stringify({
         keys: [api.entry, writer.entry],
-        fields: { group: "string" },
+        fields: { group: "string", ...BENCH_FIELDS },
         signingKeys: [signing.entry],
         tokenLifetimeCeilingS: 300,
         metricsKeys: [metrics.entry],
@@ -501,23 +538,34 @@ async function main() {
     `| Size | Search | At once | Caller p50 | ${STAGES.join(" | ")} | Server | Bucket requests |`,
     `|${" --- |".repeat(STAGES.length + 6)}`,
   ];
-  const report: string[] = [];
   /** Printed at once too: a later size that fails must not take it along. */
   const explained = (line: string) => {
     details.push(line);
     console.log(line);
   };
+  if (values.out) writeFileSync(values.out, "");
+  /** Written at once: a run that is stopped keeps the rows it had. */
   const say = (line: string) => {
-    report.push(line);
+    if (values.out) appendFileSync(values.out, `${line}\n`);
     console.log(line);
   };
+  const bucketOptions = () => ({
+    endpoint: required("BENCH_REMOTE_ENDPOINT"),
+    region: "auto",
+    aws_access_key_id: required("AWS_ACCESS_KEY_ID"),
+    aws_secret_access_key: required("AWS_SECRET_ACCESS_KEY"),
+  });
+  /** The region the bucket is in. It must be the one the container is asked for in. */
   async function bucketPlace(): Promise<string> {
     const answer = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}`,
       { headers: { authorization: `Bearer ${token}` } },
     );
     const { result } = (await answer.json()) as { result?: { location?: string } };
-    return result?.location ?? "unknown";
+    const place = result?.location?.toUpperCase() ?? "unknown";
+    if (values.region && place !== values.region)
+      throw new Error(`The bucket's region is ${place}, and the container's ${values.region}.`);
+    return place;
   }
 
   /** Where Cloudflare runs the container and keeps the bucket: a long way between them costs time. */
@@ -533,11 +581,43 @@ async function main() {
     console.log(line);
   }
 
+  /** Reaches the server through the caller's Worker. */
+  const through: typeof fetch = (input, init) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    headers.set("x-authorization", headers.get("authorization") ?? "");
+    headers.set("authorization", `Bearer ${benchKey}`);
+    return fetch(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
+  };
+
+  /** Compares searches of the slim image with every vector in its bucket. */
+  async function compare() {
+    const models = join(dir, "models");
+    await setupModel({ modelsDir: models, manifest: BGE_MANIFEST });
+    const model = await loadTextModel(models, BGE_MANIFEST);
+    const found = await quality({
+      find: async (query, filter) => {
+        const key = await mintToken({
+          privateKey: signing.secret,
+          keyId: signing.entry.keyId,
+          expiresAt: Math.floor(Date.now() / 1000) + 240,
+          ...(filter.length && { filter }),
+        });
+        return (await new GroveIndexClient({ url: driver, key, fetch: through }).find(query)).hits;
+      },
+      embed: async (text) => (await (model.embedQueries ?? model.embedTexts)([text]))[0]!,
+      vectors: await vectorsOf(`s3://${bucket}/${prefixOf("slim", documents)}`, bucketOptions()),
+      lines,
+      log: say,
+    });
+    say(found);
+  }
+
   /** Checks and a long run against the deployed server, on an index of their own that is removed after. */
   async function prove(size: string, image: Image) {
-    const prefix = `${PROOFS}/proof-${randomBytes(6).toString("hex")}`;
-    const objects = bucketAt(prefix);
-    await deploy(image, size, prefix);
+    const objects = bucketAt(PREFIX);
+    await objects.empty();
+    await deploy(image, size, PREFIX);
     try {
       if (Number(values.awake)) await started(() => call<State>("/state"), say);
       await ready();
@@ -545,13 +625,7 @@ async function main() {
         url: driver,
         key: writer.secret,
         ...(Number(values.awake) && { retries: 0 }),
-        fetch: watched((input, init) => {
-          const url = new URL(String(input));
-          const headers = new Headers(init?.headers);
-          headers.set("x-authorization", headers.get("authorization") ?? "");
-          headers.set("authorization", `Bearer ${benchKey}`);
-          return fetch(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
-        }),
+        fetch: watched(through),
       });
       if (Number(values.awake)) {
         const numbers = SIZE_IN_NUMBERS[size];
@@ -591,25 +665,15 @@ async function main() {
             const { error } = (await answer.json()) as { error?: { code: string } };
             return { status: answer.status, ...(error && { code: error.code }) };
           },
-          vector: (id: string) =>
-            tableVector(
-              `s3://${bucket}/${prefix}`,
-              {
-                endpoint: required("BENCH_REMOTE_ENDPOINT"),
-                region: "auto",
-                aws_access_key_id: required("AWS_ACCESS_KEY_ID"),
-                aws_secret_access_key: required("AWS_SECRET_ACCESS_KEY"),
-              },
-              id,
-            ),
+          vector: (id: string) => tableVector(`s3://${bucket}/${PREFIX}`, bucketOptions(), id),
           log: say,
         };
         // The kills come first: only a new index is built by a small write.
         for (const check of [
-          () => killed(deployed),
-          () => loaded(deployed),
+          () => killed(deployed, values.short ? 1 : 5),
+          () => loaded(deployed, values.short ? 20 : 100),
           () => removal(deployed),
-          () => filtered(deployed, 15),
+          () => filtered(deployed, values.short ? 2 : 15),
           () => guarded(deployed),
         ])
           say(await check());
@@ -634,6 +698,7 @@ async function main() {
   }
 
   try {
+    await bucketPlace();
     const image = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
     await writeFile(
       join(dir, "Dockerfile"),
@@ -644,10 +709,10 @@ async function main() {
     say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
     say("| --- | --- | --- | --- | --- | --- | --- |");
     for (const kind of images) {
-      for (const size of SIZES[kind]) {
+      for (const size of sizesOf(kind)) {
         await deploy(kind, size);
         await ready();
-        if (size === SIZES[kind][0]) {
+        if (size === sizesOf(kind)[0]) {
           const done = Object.entries(await call<Record<string, string>>("/put"));
           const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
           puts.push(line);
@@ -664,6 +729,8 @@ async function main() {
         );
         await explain("words", size);
         if (like) await explain("like", size);
+        // Before notes are added: what the bucket holds is compared with what the server finds.
+        if (kind === "slim" && size === sizesOf("slim")[0]) await compare();
         await whileAdding(size);
         await place(size);
         // A request sent again makes its search slow, so the times above are read with this count.
@@ -676,7 +743,6 @@ async function main() {
     say("");
     for (const line of [...puts, ...placed, ...details, ...adds]) say(line);
   } finally {
-    if (values.out) await writeFile(values.out, `${report.join("\n")}\n`);
     await removeAll();
     await removeBucket();
     await rm(dir, { recursive: true, force: true });

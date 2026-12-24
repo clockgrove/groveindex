@@ -46,7 +46,9 @@ export interface Sample extends Stored {
   embed: number;
   /** p95 since the sample before. */
   find: number;
+  /** p95 until a write answered, and until a search showed what it did. */
   write: number;
+  found: number;
   errors: number;
 }
 
@@ -71,9 +73,12 @@ const p95 = (times: number[]) =>
 const mean = (values: number[]) => values.reduce((sum, n) => sum + n, 0) / values.length;
 
 const TOPICS = ["harbour", "windmill", "lantern", "orchard", "glacier", "market", "violin", "kite"];
+/** A word that only this note has, or only this version of it. */
+const mark = (n: number, version?: number) =>
+  version === undefined ? `mark${n}` : `mark${n}v${version}`;
 const note = (n: number, version = 0) => ({
   id: `soak-${n}`,
-  markdown: `# ${TOPICS[n % 8]} ${n}\n\nA ${TOPICS[(n >> 3) % 8]} beside the ${TOPICS[(n >> 6) % 8]}, number ${n}, told ${version} times.`,
+  markdown: `# ${TOPICS[n % 8]} ${n}\n\nA ${TOPICS[(n >> 3) % 8]} beside the ${TOPICS[(n >> 6) % 8]}, number ${n}, told ${version} times. ${mark(n)} ${mark(n, version)}`,
   metadata: { version },
 });
 
@@ -157,6 +162,7 @@ export async function soak(o: Soak): Promise<Sample[]> {
   const began = Date.now();
   let finds: number[] = [];
   let writes: number[] = [];
+  let founds: number[] = [];
   let errors = 0;
   const timed = async (into: () => number[], work: () => Promise<unknown>) => {
     const start = Date.now();
@@ -182,22 +188,38 @@ export async function soak(o: Soak): Promise<Sample[]> {
       await sleep(pause);
     }
   };
+  /** Times a write until it answers, then until a search by `word` shows what it did. */
+  const written = async (work: () => Promise<unknown>, word: string, present: boolean) => {
+    const start = Date.now();
+    let answered = false;
+    await timed(
+      () => writes,
+      async () => {
+        await work();
+        answered = true;
+      },
+    );
+    if (!answered) return;
+    await timed(
+      () => [],
+      async () => {
+        for (;;) {
+          const { hits } = await client.find({ words: word, mode: "keyword", limit: 1 });
+          if (hits.length > 0 === present) break;
+          if (Date.now() - start > 120_000) throw new Error("A write did not show in two minutes.");
+        }
+        founds.push(Date.now() - start);
+      },
+    );
+  };
   /** Each round adds a document, replaces one and removes the oldest, so the number stays. */
   const writer = async () => {
     for (let round = 0; Date.now() < until; round++) {
       const next = documents + round;
-      await timed(
-        () => writes,
-        () => client.put(note(next)),
-      );
-      await timed(
-        () => writes,
-        () => client.put(note(next - (round % (documents >> 1)), round)),
-      );
-      await timed(
-        () => writes,
-        () => client.remove([`soak-${round}`]),
-      );
+      const again = next - (round % (documents >> 1));
+      await written(() => client.put(note(next)), mark(next, 0), true);
+      await written(() => client.put(note(again, round)), mark(again, round), true);
+      await written(() => client.remove([`soak-${round}`]), mark(round), false);
       await sleep(pause);
     }
   };
@@ -206,10 +228,10 @@ export async function soak(o: Soak): Promise<Sample[]> {
   const sampler = async () => {
     log("");
     log(
-      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Caches | Processor | Embed | Objects | MB stored | Versions | Search p95 | Write p95 | Errors |",
+      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Caches | Processor | Embed | Objects | MB stored | Versions | Search p95 | Write p95 | Found p95 | Errors |",
     );
     log(
-      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     );
     while (Date.now() < until) {
       await sleep(Math.min(every * 1_000, Math.max(0, until - Date.now())));
@@ -244,9 +266,10 @@ export async function soak(o: Soak): Promise<Sample[]> {
         ...stored,
         find: p95(finds),
         write: p95(writes),
+        found: p95(founds),
         errors,
       };
-      [finds, writes, errors] = [[], [], 0];
+      [finds, writes, founds, errors] = [[], [], [], 0];
       samples.push(sample);
       log(row(sample));
     }
@@ -260,7 +283,7 @@ export async function soak(o: Soak): Promise<Sample[]> {
 }
 
 const row = (s: Sample) =>
-  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${(s.cache / 1e6).toFixed(0)} | ${s.cpu.toFixed(0)} % | ${s.embed.toFixed(0)} ms | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${s.versions} | ${s.find} ms | ${s.write} ms | ${s.errors} |`;
+  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${(s.cache / 1e6).toFixed(0)} | ${s.cpu.toFixed(0)} % | ${s.embed.toFixed(0)} ms | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${s.versions} | ${s.find} ms | ${s.write} ms | ${s.found} ms | ${s.errors} |`;
 
 /** How much a measure may differ from its own first hour before it counts as growth. */
 const LEVEL = 1.25;
@@ -274,12 +297,14 @@ export function growing(samples: Sample[]): string[] {
   const steady = samples.filter((s) => s.minute >= warm);
   const third = Math.max(1, Math.floor(steady.length / 3));
   const parts = [steady.slice(0, third), steady.slice(third, -third), steady.slice(-third)];
-  return (["memory", "objects", "bytes", "versions", "find", "write"] as const).filter((name) => {
-    const [first, middle, last] = parts.map((part) =>
-      part.length ? mean(part.map((s) => s[name])) : Number.NaN,
-    ) as [number, number, number];
-    return last > first * LEVEL && !(middle >= last) && middle > first;
-  });
+  return (["memory", "objects", "bytes", "versions", "find", "write", "found"] as const).filter(
+    (name) => {
+      const [first, middle, last] = parts.map((part) =>
+        part.length ? mean(part.map((s) => s[name])) : Number.NaN,
+      ) as [number, number, number];
+      return last > first * LEVEL && !(middle >= last) && middle > first;
+    },
+  );
 }
 
 async function folder(dir: string): Promise<Stored> {
@@ -339,18 +364,21 @@ export function bucketAt(prefix: string) {
   };
 }
 
-/** What a long run showed. It fails the process when something kept growing or a request failed. */
+/**
+ * What a long run showed. It fails the process when something kept growing or a request failed.
+ * Caches still fill in the first hour, so growth in less than three hours is told and fails nothing.
+ */
 export function verdict(samples: Sample[]): string[] {
   const grew = growing(samples);
   const failed = samples.reduce((n, s) => n + s.errors, 0);
-  if (grew.length || failed) process.exitCode = 1;
+  const short = (samples.at(-1)?.minute ?? 0) < 180;
+  if ((grew.length && !short) || failed) process.exitCode = 1;
   return [
     "",
-    grew.length
-      ? `Kept growing: ${grew.join(", ")}.`
-      : // Caches still fill in the first hour, and growth shows only against the hours after it.
-        (samples.at(-1)?.minute ?? 0) < 180
-        ? "Too short to say whether anything keeps growing: that takes three hours."
+    short
+      ? `Too short to say whether anything keeps growing: that takes three hours. Grew so far: ${grew.join(", ") || "nothing"}.`
+      : grew.length
+        ? `Kept growing: ${grew.join(", ")}.`
         : "Nothing kept growing.",
     `Requests that failed: ${failed}.`,
   ];

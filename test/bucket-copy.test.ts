@@ -6,6 +6,7 @@ import fs, {
   readFile,
   rename,
   rm,
+  rmdir,
   stat,
   truncate,
   writeFile,
@@ -776,7 +777,8 @@ test("a table folder that is missing or half there fails the publish, and nothin
       await mkdir(dir);
     },
     async () => {
-      await rm(dir, { recursive: true });
+      // Nothing was made in it, however often the publish was tried.
+      await rmdir(dir);
       await rename(`${dir}-aside`, dir);
     },
     /not there/,
