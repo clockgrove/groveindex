@@ -3,6 +3,7 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import { markdownToText } from "@clockgrove/groveconvert";
 import type { RemovalStatus } from "./removal.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { resolve } from "node:path";
@@ -1291,8 +1292,9 @@ export class LocalIndex implements Index {
             asked,
             ranked.map((hit) => hit.row),
             fields,
+            { searchText: classify.headings },
           ),
-          readRows(asked, others.flat(), fields),
+          readRows(asked, others.flat(), fields, { searchText: classify.headings }),
         ]);
         const byKey = new Map(passages.flatMap((row) => (row ? [[row.key, row]] : [])));
         const read = ranked.flatMap((hit, i) => {
@@ -1307,7 +1309,10 @@ export class LocalIndex implements Index {
           return [row, ...texts].map((row, i) => {
             const own = i === 0 ? hit : { ...hit, row };
             resolved.set(own, row);
-            return { hit: own, media: row.viewKind, text: row.text };
+            const text = classify.headings
+              ? markdownToText(row.searchText ?? row.text ?? "")
+              : row.text;
+            return { hit: own, media: row.viewKind, text };
           });
         });
       });
@@ -1315,8 +1320,9 @@ export class LocalIndex implements Index {
       if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
         try {
           const reordered = await staged("rerank", () => rerank(words, groups, classify));
-          documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
-          if (classify.hosted) reranked = { by: classify.hosted.id };
+          if (reordered) documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
+          else reranked = { by: classify.id ?? "local", skipped: "language" };
+          if (reordered && classify.hosted) reranked = { by: classify.hosted.id };
         } catch (err) {
           // A service that is down must not take search with it: the fused order stands.
           if (!classify.hosted) throw err;

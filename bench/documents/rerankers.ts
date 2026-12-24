@@ -191,6 +191,8 @@ const { values } = parseArgs({
     details: { type: "string" },
     plain: { type: "boolean", default: false },
     whole: { type: "boolean", default: false },
+    headings: { type: "boolean", default: false },
+    language: { type: "boolean", default: false },
     order: { type: "string", default: "model" },
     time: { type: "boolean", default: false },
     "index-only": { type: "boolean", default: false },
@@ -205,6 +207,8 @@ let passages = 1;
 const reranker = Object.defineProperties(((query, texts) => score(query, texts)) as Reranker, {
   documents: { get: () => reads },
   passages: { get: () => passages },
+  headings: { get: () => values.headings },
+  language: { get: () => (values.language ? "en" : undefined) },
 });
 try {
   let folder: string;
@@ -367,7 +371,14 @@ try {
         return values.plain ? markdownToText(whole) : whole;
       };
       const model: Reranker = (query, texts) => loaded(query, texts.map(read));
-      const file = [id, values.whole && "whole", values.plain && "plain"].filter(Boolean).join("-");
+      const file = [
+        id,
+        values.headings && "headings",
+        values.whole && "whole",
+        values.plain && "plain",
+      ]
+        .filter(Boolean)
+        .join("-");
       const scored = values.time
         ? model
         : await remembering(model, join(values.scores ?? root, `${file}.jsonl`));

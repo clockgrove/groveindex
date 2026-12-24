@@ -149,9 +149,16 @@ export async function loadReranker(modelsDir: string, manifest: ModelManifest = 
     tjs.AutoModelForSequenceClassification.from_pretrained(dir, { ...options, device }),
   );
   await session.ready();
-  return inBatches(async (query, texts) => {
+  const score = inBatches(async (query, texts) => {
     const inputs = await rerankerInputs(tokenizer, query, texts);
     const { logits } = await session.run((model) => model(inputs));
     return Array.from(logits.data as Float32Array);
   });
+  return Object.assign(score, {
+    id: manifest.id,
+    documents: 10,
+    passages: 3,
+    headings: true,
+    language: "en",
+  } as const);
 }

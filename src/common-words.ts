@@ -234,14 +234,41 @@ function commonIn(words: string[]): Set<string> {
   return common;
 }
 
-/** The words of a query that tell documents apart, or all of them when every one is common. */
-export function tellingWords(query: string): string {
+/** A text's words, and each as the lists hold it. */
+function wordsOf(text: string): { words: string[]; plain: string[] } {
   const words = (
-    query.replaceAll("\u2019", "'").match(/[\p{L}\p{M}\p{N}\u200c\u200d]+(?:'\p{L}+)*/gu) ?? []
+    text.replaceAll("\u2019", "'").match(/[\p{L}\p{M}\p{N}\u200c\u200d]+(?:'\p{L}+)*/gu) ?? []
   ).flatMap((word) => (ENGLISH.has(word.toLowerCase()) ? word : word.split("'")));
   const plain = words.map((word) =>
     word.includes("'") ? word.toLowerCase() : plainWords(word).toLowerCase(),
   );
+  return { words, plain };
+}
+
+/**
+ * Whether a passage is in English: a fifth of its words are common English words, and it holds more
+ * different ones than of any other language. The share tells a language that has no list here, which
+ * shares a few short words with English. A table, code or a list of names is in no language.
+ */
+export function isEnglish(text: string): boolean {
+  const { plain } = wordsOf(text);
+  const share = plain.filter((word) => ENGLISH.has(word)).length / plain.length;
+  if (!(share >= 0.2)) return false;
+  const known = [...new Set(plain)];
+  const [english = 0, ...others] = COMMON.map((list) => known.filter((w) => list.has(w)).length);
+  return others.every((count) => count < english);
+}
+
+/** Whether a query is surely in another language than English: by its script, or its common words. */
+export function isForeign(query: string): boolean {
+  const letters = query.match(/\p{L}/gu) ?? [];
+  const latin = letters.filter((letter) => /\p{Script=Latin}/u.test(letter));
+  return latin.length * 2 < letters.length || commonIn(wordsOf(query).plain) !== ENGLISH;
+}
+
+/** The words of a query that tell documents apart, or all of them when every one is common. */
+export function tellingWords(query: string): string {
+  const { words, plain } = wordsOf(query);
   const common = commonIn(plain);
   const telling = words.filter((_, i) => !common.has(plain[i] as string));
   return plainWords((telling.length ? telling : words).join(" "));

@@ -107,12 +107,13 @@ export async function readRows(
   asked: Searched[],
   rows: StoredRow[],
   fields: Fields,
+  o: { searchText?: boolean } = {},
 ): Promise<(StoredRow | undefined)[]> {
   const read = new Map<string, StoredRow>();
   for (const s of asked) {
     const left = rows.filter((row) => !isRead(row) && !read.has(row.key));
     if (!left.length) break;
-    for (const row of await named(s, left, fields)) read.set(row.key, row);
+    for (const row of await named(s, left, fields, o)) read.set(row.key, row);
   }
   return rows.map((row) => (isRead(row) ? row : read.get(row.key)));
 }
@@ -153,9 +154,10 @@ export async function hitRows(
   asked: Searched[],
   rows: StoredRow[],
   fields: Fields,
+  o: { searchText?: boolean } = {},
 ): Promise<(StoredRow | undefined)[]> {
   const [read, kinds] = await Promise.all([
-    readRows(asked, rows, fields),
+    readRows(asked, rows, fields, o),
     firstViews(
       asked.map((s) => s.store),
       rows,
@@ -381,7 +383,7 @@ const PAGE_SIZE = 256;
 async function* scan(
   store: Store,
   filter: FilterTerm[],
-  o: { vectors?: boolean } = {},
+  o: { vectors?: boolean; searchText?: boolean } = {},
 ): AsyncIterable<Hit[]> {
   checkDeadline();
   if (store.scan) return yield* store.scan(filter, o);
@@ -402,7 +404,7 @@ async function* scan(
 export async function* pages(
   { store, filter }: Searched,
   fields: Fields,
-  o: { vectors?: boolean } = {},
+  o: { vectors?: boolean; searchText?: boolean } = {},
 ): AsyncIterable<Hit[]> {
   const ordered = filter.filter((t) => versionOrder(t, fields));
   const plain = filter.filter((t) => !versionOrder(t, fields));
@@ -527,13 +529,14 @@ export async function named(
   { store, filter }: Searched,
   names: RowName[],
   fields: Fields,
+  o: { searchText?: boolean } = {},
 ): Promise<StoredRow[]> {
   const byKey = new Map<string, StoredRow>();
   for (let at = 0; at < names.length; at += PAGE_SIZE) {
     checkDeadline();
     const value = names.slice(at, at + PAGE_SIZE).map((n) => n.key);
     const these: FilterTerm[] = [...filter, { field: "key", op: "in", value }];
-    for await (const page of pages({ store, filter: these }, fields))
+    for await (const page of pages({ store, filter: these }, fields, o))
       for (const { row } of page) byKey.set(row.key, row);
   }
   return names.flatMap(({ key }) => byKey.get(key) ?? []);

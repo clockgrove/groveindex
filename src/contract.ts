@@ -543,8 +543,12 @@ export interface FindResult {
   merge?: { limit: number; total?: number };
   nextCursor?: string;
   hits: IndexHit[];
-  /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
-  reranked?: { by: string; error?: string };
+  /**
+   * Set when a hosted reranker was asked, or a reranker was left out. With `error` it failed; with
+   * `skipped` it does not read the language of the query or of what was found. Either way the hits
+   * keep the order they had without it.
+   */
+  reranked?: { by: string; error?: string; skipped?: "language" };
   /** Spaces that ranked nothing for part of the search; absent when none was left out. */
   spacesLeftOut?: SpaceLeftOut[];
   fresh: boolean;

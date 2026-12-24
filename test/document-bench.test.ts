@@ -148,3 +148,18 @@ test("reranking keeps ties in order and each document's best passage", async () 
   });
   assert.deepEqual(result, [hits[9], ...hits.slice(1, 9), ...hits.slice(10)]);
 });
+
+test("a document in a language the reranker does not read keeps its place", async () => {
+  const first = { text: "The films are at the desk of the library." };
+  const german = { text: "Die Filme sind in der Bibliothek und nicht bei dem Verleih." };
+  const last = { text: "The members of the library like the films." };
+  const later = Object.assign(async (_: string, texts: string[]) => texts.map((_, i) => i), {
+    language: "en",
+  } as const);
+  assert.deepEqual(await rerank("films", [[first], [german], [last]], later), [
+    last,
+    german,
+    first,
+  ]);
+  assert.equal(await rerank("films", [[german]], later), undefined);
+});

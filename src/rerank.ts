@@ -1,3 +1,5 @@
+import { isEnglish, isForeign } from "./common-words.ts";
+
 export const RERANK_LIMIT = 10;
 
 /** Scores each text against the query; a higher score ranks first. */
@@ -7,6 +9,15 @@ export interface Reranker {
   readonly documents?: number;
   /** How many passages of each document it reads; 1 when absent. The best one becomes the hit. */
   readonly passages?: number;
+  /** Whether it reads each passage as plain text after its title and headings, and not the passage alone. */
+  readonly headings?: boolean;
+  /**
+   * The one language it reads; any when absent. A document in another keeps its place, and a search
+   * in another, or that finds no document in this one, keeps its order.
+   */
+  readonly language?: "en";
+  /** What a result calls it. */
+  readonly id?: string;
   /** The service the query and passages are sent to; absent for a local model. */
   readonly hosted?: { readonly id: string };
 }
@@ -19,13 +30,38 @@ export async function scoresOf(classify: Reranker, query: string, texts: string[
   return scores;
 }
 
-/** The groups' best candidates, best first; ties keep the given order. */
+/** Whether a reranker reads the language of each document, given its passages. */
+function readable(query: string, groups: { text?: string }[][], { language }: Reranker): boolean[] {
+  if (language === undefined) return groups.map(() => true);
+  if (isForeign(query)) return groups.map(() => false);
+  return groups.map((group) => isEnglish(group.map(({ text }) => text ?? "").join("\n")));
+}
+
+/**
+ * The groups' best candidates, best first; ties keep the given order. A group in a language the
+ * reranker does not read keeps its place and its first candidate. Undefined when all of them are.
+ */
 export async function rerank<T extends { text?: string }>(
   query: string,
   groups: T[][],
   classify: Reranker,
-): Promise<T[]> {
+): Promise<T[] | undefined> {
   if (!groups.length) return [];
+  const reads = readable(query, groups, classify);
+  if (!reads.includes(true)) return undefined;
+  const best = await bestOf(
+    query,
+    groups.filter((_, i) => reads[i]),
+    classify,
+  );
+  return groups.map((group, i) => (reads[i] ? best.shift() : group[0]) as T);
+}
+
+async function bestOf<T extends { text?: string }>(
+  query: string,
+  groups: T[][],
+  classify: Reranker,
+): Promise<T[]> {
   const flat = groups.flatMap((group, at) => group.map((item) => ({ at, item })));
   const scores = await scoresOf(
     classify,

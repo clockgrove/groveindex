@@ -126,13 +126,13 @@ export async function run(
   const index = await openSurfaceIndex({
     // The search itself calls it, so what is measured is what a search does. Off, it keeps the order.
     ...(reranker && {
-      rerankWith: async (query: string, texts: string[]) => {
+      rerankWith: Object.assign(async (query: string, texts: string[]) => {
         if (!reranking) return texts.map((_, i) => -i);
         const start = performance.now();
         const scores = await reranker(query, texts);
         rerankMs += performance.now() - start;
         return scores;
-      },
+      }, reranker),
     }),
     folder,
     index: join(root, "index"),
@@ -217,12 +217,12 @@ export async function run(
 /** Every limit reranks the same passages, so each is scored once. */
 function remembering(reranker: Reranker): Reranker {
   const scores = new Map<string, Promise<number[]>>();
-  return (query, texts) => {
+  return Object.assign((query: string, texts: string[]) => {
     const key = JSON.stringify([query, texts]);
     const known = scores.get(key) ?? reranker(query, texts);
     scores.set(key, known);
     return known;
-  };
+  }, reranker);
 }
 
 export function benchOptions() {

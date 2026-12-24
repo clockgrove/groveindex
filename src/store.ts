@@ -127,6 +127,8 @@ export interface StoreQuery {
    * come back with neither.
    */
   vectors?: boolean;
+  /** Read `searchText` without the vectors. */
+  searchText?: boolean;
   /**
    * Rank without reading what the rows hold: a store may then return only what names each row
    * (`RowName`). A ranking reads many more rows than a search answers with.
@@ -263,7 +265,7 @@ export interface Store {
   /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
   /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
-  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors">): AsyncIterable<Hit[]>;
+  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors" | "searchText">): AsyncIterable<Hit[]>;
   /** Visit the names of matching rows once, in storage order, reading nothing else of them. */
   names?(filter: FilterTerm[]): AsyncIterable<RowName[]>;
   /** When supported, look up sidecars without reading vectors or text. */
