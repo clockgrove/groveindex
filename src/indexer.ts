@@ -3,6 +3,7 @@
  * changed media, take vectors from the cache, embed only unseen content, and drop rows for
  * documents that are gone. The caller holds the write lock.
  */
+import { setImmediate } from "node:timers/promises";
 import { checkDeadline, publishChanges, readOptions } from "./deadline.ts";
 import { reading, viewSamples } from "./media.ts";
 import { unknownLanguage } from "./speech.ts";
@@ -804,7 +805,9 @@ export async function pendingWork(o: {
     const was = previous.get(item.path);
     changed.push([item.path, item.version, meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
-    pieces.push(...preparePassages(model, item, piecesOf(loaded.views, item, fields, model, true)));
+    pieces.push(
+      ...(await preparePassages(model, item, piecesOf(loaded.views, item, fields, model, true))),
+    );
     if (o.transcriber && !ownsTranscript(loaded.views)) {
       for (const v of loaded.views) {
         if (viewKind(v) === "audio") transcribeS += secondsOf(v.anchor) ?? 0;
@@ -922,33 +925,42 @@ function passageContext(item: SourceDocument, piece: Piece): string {
 
 // Canonical views have already been split at source boundaries. Arbitrary source views,
 // document fields and generated transcript segments still need the same window guard.
-function preparePassages(
+async function preparePassages(
   model: PassageModel | undefined,
   item: SourceDocument,
   pieces: Piece[],
-): Piece[] {
+): Promise<Piece[]> {
   if (!model) return pieces;
-  return pieces.flatMap((piece): Piece[] => {
-    if (piece.modality !== "text") return [piece];
-    const label = passageContext(item, piece);
-    const input = passageInput(model, label, piece.content as string);
-    if (model.count(input) <= model.window) {
-      return [{ ...piece, context: label, passage: { content: input, sha256: sha256Hex(input) } }];
-    }
-    const [title = "", ...path] = label.split(" › ");
-    const document = (piece.markdown ? wrapMarkdown : plainDocument)(piece.text);
-    return passages(document, [title, ...path], model).map(({ plain, text, context }, i) => {
-      const content = passageInput(model, context, plain);
-      return {
-        ...piece,
-        keyView: i === 0 ? piece.keyView : `${piece.keyView}#p${i}`,
-        text: piece.markdown ? text : plain,
-        context,
-        content: plain,
-        sha256: sha256Hex(plain),
-        passage: { content, sha256: sha256Hex(content) },
-      };
-    });
+  const prepared: Piece[] = [];
+  for (const piece of pieces) {
+    // Counting the tokens of a long document takes seconds, during which others want answers.
+    if (prepared.length > 0) await setImmediate();
+    prepared.push(...fitted(model, item, piece));
+  }
+  return prepared;
+}
+
+/** The piece, cut into passages when it does not fit the model's window. */
+function fitted(model: PassageModel, item: SourceDocument, piece: Piece): Piece[] {
+  if (piece.modality !== "text") return [piece];
+  const label = passageContext(item, piece);
+  const input = passageInput(model, label, piece.content as string);
+  if (model.count(input) <= model.window) {
+    return [{ ...piece, context: label, passage: { content: input, sha256: sha256Hex(input) } }];
+  }
+  const [title = "", ...path] = label.split(" › ");
+  const document = (piece.markdown ? wrapMarkdown : plainDocument)(piece.text);
+  return passages(document, [title, ...path], model).map(({ plain, text, context }, i) => {
+    const content = passageInput(model, context, plain);
+    return {
+      ...piece,
+      keyView: i === 0 ? piece.keyView : `${piece.keyView}#p${i}`,
+      text: piece.markdown ? text : plain,
+      context,
+      content: plain,
+      sha256: sha256Hex(plain),
+      passage: { content, sha256: sha256Hex(content) },
+    };
   });
 }
 
@@ -1048,7 +1060,7 @@ async function refreshBatch(
         operation()?.add("transcribedS", seconds);
       }
     }
-    toWrite.push({ item, sha256, pieces: preparePassages(model, item, pieces) });
+    toWrite.push({ item, sha256, pieces: await preparePassages(model, item, pieces) });
     if (!o.span) operation()?.add("pages", pagesOf(loaded.views));
   }
 
