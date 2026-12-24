@@ -246,7 +246,7 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   warm: z.strictObject(budget),
   describe: z.strictObject(budget),
   status: statusOptions.extend(budget),
-  sync: syncRequest,
+  sync: syncRequest.extend({ callId: z.string().optional() }),
   pending: syncRequest.extend(budget),
   "held-views": heldViews.extend(budget),
   find: findQuery.extend(budget),

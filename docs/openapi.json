@@ -3304,6 +3304,9 @@
           },
           "transcriber": {
             "type": "string"
+          },
+          "callId": {
+            "type": "string"
           }
         },
         "required": ["documents"],
