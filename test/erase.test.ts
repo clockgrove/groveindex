@@ -134,6 +134,13 @@ test("later runs that change nothing finish removing deleted and edited text", a
     t.mock.timers.tick(HOUR);
     await gidx(folder, "index");
   }
+  assert.deepEqual(await holding(["zebrafish"], index), []);
+  // The old text of an edited file starts no rewrite alone, and goes once it is a day old.
+  t.mock.timers.tick(24 * HOUR);
+  for (let run = 0; run < 2; run++) {
+    await gidx(folder, "index");
+    t.mock.timers.tick(HOUR);
+  }
   assert.deepEqual(await holding(["zebrafish", "xylophone"], index), []);
 
   // Then there is nothing left to do, so a run writes no new version.

@@ -101,7 +101,7 @@ Search stops finding a deleted file at the next `gidx index`. Its text leaves th
 - **The conversion**, in the [state directory](cli.md#global-options), is deleted by that `gidx index`, or by a later one if it is less than 10 minutes old.
 - **The index**, `<folder>/.gidx`, is rewritten without the text by that `gidx index`. The replaced files stay at least 2 minutes, for searches still reading them, and the next `gidx index` after that deletes them. `gidx erase` does it at once.
 
-The old text of an edited file goes the same way, but its index files may be rewritten one `gidx index` later.
+The old text of an edited file is the earlier version of [a document saved again](#removed-documents): its index files are rewritten with the next deleted file's, or by the first `gidx index` after it is a day old.
 
 To remove both at once, run `gidx index --rebuild`. It embeds every file again, and a search running at that moment can fail.
 
