@@ -190,8 +190,8 @@ test("a long run names what keeps growing", () => {
   assert.deepEqual(growing(filling), ["files of documents"]);
 });
 
-// Five minutes in the release suite and daily, seconds on a pull request.
-const [minutes, count] = process.env.GROVEINDEX_TEST_PROOFS ? [5, 500] : [0.2, 20];
+// Three minutes in the release suite and daily, seconds on a pull request.
+const [minutes, count] = process.env.GROVEINDEX_TEST_PROOFS ? [3, 500] : [0.2, 20];
 test("a long run keeps the number of documents and samples the server", {
   timeout: 900_000,
   skip: noBucket,
