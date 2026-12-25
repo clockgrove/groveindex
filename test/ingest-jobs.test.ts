@@ -80,6 +80,20 @@ it("indexes a job's documents, isolates a poison one and makes a resend a no-op"
   assert.equal((await index.status()).documents, 3);
 });
 
+it("takes the jobs of several collections in turns, a step of each", async (t) => {
+  const { open } = await setup(t);
+  const long = await (await open({ collection: "long" })).jobs();
+  const short = await (await open({ collection: "short" })).jobs();
+  const many = Array.from({ length: 160 }, (_, i) => note(`n${i}`, `Note ${i}`));
+  const first = await long.submit({ documents: many });
+  const second = await short.submit({ documents: note("one", "red lantern") });
+  assert.equal((await short.wait(second.job)).outcome, "committed");
+  const { outcome, committed } = await long.status(first.job);
+  assert.equal(outcome, "running");
+  assert.ok(committed <= 128, `${committed} were committed first`);
+  assert.equal((await long.wait(first.job)).committed, many.length);
+});
+
 it("ends with the last write of a document, whether a job or a direct call made it", async (t) => {
   const { open } = await setup(t);
   const index = await open();
