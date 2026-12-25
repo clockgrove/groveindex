@@ -237,7 +237,7 @@ jobs:
           SOAK_MINUTES: ${{ inputs.soak_minutes }}
           AWAKE_MINUTES: ${{ inputs.awake_minutes }}
           SIZE: ${{ inputs.size }}
-        run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --awake "$AWAKE_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+        run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --images "$IMAGES" --soak "$SOAK_MINUTES" --awake "$AWAKE_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Check the server in an app's own Worker
         if: ${{ inputs.host }}
