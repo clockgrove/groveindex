@@ -796,10 +796,11 @@ async function main() {
       WRITE_KEY: writer.secret,
       METRICS_KEY: metrics.secret,
     };
-    const vars = {
+    // Asked once the server is deployed, which can make the bucket.
+    const varsOf = async () => ({
       SERVER_LOCATION: (await bucketPlace()).toLowerCase(),
       ...(collection && { COLLECTION: collection }),
-    };
+    });
     if (own) {
       await own.start({
         image: imageOf(image),
@@ -807,7 +808,7 @@ async function main() {
         settings: settingsOf({ ...config.vars, ...secrets }),
       });
       driver = "http://here";
-      reach = own.worker({ ...keys, ...vars });
+      reach = own.worker({ ...keys, ...(await varsOf()) });
       return;
     }
     await writeFile(join(dir, "secrets.json"), JSON.stringify(secrets), { mode: 0o600 });
@@ -820,7 +821,7 @@ async function main() {
       ...(CALLER_BESIDE[values.region ?? ""] && {
         placement: { region: CALLER_BESIDE[values.region ?? ""] },
       }),
-      vars,
+      vars: await varsOf(),
       services: [{ binding: "API", service: SERVER }],
       durable_objects: {
         bindings: [
