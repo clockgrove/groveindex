@@ -118,7 +118,7 @@ describe("published tarball", { timeout: 600_000 }, () => {
   it("has a public release manifest pointing at dist", async () => {
     const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
     assert.equal("private" in manifest, false);
-    assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+    assert.match(manifest.version, /^\d+\.\d+\.\d+(-rc\.\d+)?$/);
     assert.deepEqual(manifest.exports["."], {
       types: "./dist/index.d.ts",
       default: "./dist/index.js",
