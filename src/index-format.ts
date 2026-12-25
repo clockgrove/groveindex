@@ -23,6 +23,10 @@ export const FOLDER_FORMAT_VERSION = 5;
  * the one that the next release will write. A change of format ships in two releases, the first of
  * which only adds the format here, so that two releases in a row can always share an index. The
  * tables of the ledger change the same way, with `LEDGERS_READ`.
+ *
+ * Whoever adds a second format here first settles this: when the next release raises a folder's
+ * format while this one publishes that folder's copy, the copy's record can still name the older
+ * format, as `BucketCopy` takes the higher of its own and the last record's, not the folder's.
  */
 const FORMATS_READ: readonly number[] = [FOLDER_FORMAT_VERSION];
 /** The formats of queue files this release reads. A file that names none is of the first. */
