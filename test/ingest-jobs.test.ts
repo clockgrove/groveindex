@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import type { Queued } from "../src/contract/jobs.ts";
+import { openIndex, waitForJob } from "../src/index.ts";
 import type { SyncDocument } from "../src/contract/sync.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -192,4 +195,27 @@ it("embeds a long source span by span and keeps finished spans across a retry", 
   // Each page once, and the document's own text.
   assert.equal(embedder.texts, 26);
   assert.equal((await index.find({ words: "page", limit: 5 })).hits.length, 1);
+});
+
+it("goes on with an earlier program's job, whose document its blob source has, once resumed", async (t) => {
+  const { dir, embedder, open } = await setup(t);
+  const text = "a red lantern";
+  const blobSource = { uri: join(dir, "blobs") };
+  await mkdir(join(blobSource.uri, "sha256"), { recursive: true });
+  await writeFile(join(blobSource.uri, "sha256", sha256Hex(text)), text);
+  const first = await open({ blobSource });
+  // It ends before it starts on the document.
+  await (await first.queue()).stop();
+  const { job } = await first.submit({
+    documents: { id: "one", sha256: sha256Hex(text), mediaType: "text/markdown" },
+  });
+  await first.close();
+
+  const index = await openIndex({ backend: "local", dir, embedder, fields, blobSource });
+  t.after(() => index.close());
+  assert.equal((await index.job(job)).outcome, "running");
+  assert.equal(await index.get({ id: "one" }), null);
+  await index.controlJob(job, "resume");
+  assert.equal((await waitForJob(index, job)).outcome, "committed");
+  assert.equal((await index.get({ id: "one", text: {} }))?.text?.content.trim(), text);
 });

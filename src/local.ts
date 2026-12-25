@@ -203,6 +203,8 @@ export class LocalIndex implements Index {
     // A cached vector's key begins with "/" and its collection.
     const rooted = [o.embedder, ...(o.spaces ?? [])].find(({ id }) => id.startsWith("/"));
     if (rooted) throw invalid('An embedder id must not begin with "/".', { id: rooted.id });
+    const blobs =
+      o.blobSource && (await (await import("./blob-source.ts")).openBlobSource(o.blobSource));
     const spec = o.store ?? { dir: o.dir };
     const store = isStore(spec)
       ? spec
@@ -219,6 +221,7 @@ export class LocalIndex implements Index {
       throw invalid("The language must be a non-empty language code.", { language: o.language });
     }
     const index = new LocalIndex(o, store);
+    index.state.blobs = blobs;
     index.state.engine = await SearchIndex.open({
       dir: o.dir,
       embedder: o.embedder,
@@ -356,10 +359,7 @@ export class LocalIndex implements Index {
     return localPaths(this.state, ids);
   }
 
-  /**
-   * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
-   * a folder has them. Closing the index stops them where they can resume.
-   */
+  /** @internal The engine of its jobs, started: unfinished ones continue at once. */
   jobs(options?: StepOptions): Promise<FolderSaves> {
     return jobs(this.state, options);
   }
@@ -382,7 +382,7 @@ export class LocalIndex implements Index {
     return queue(this.state, options);
   }
 
-  /** Stops the jobs after the document in progress. The next `jobs()` continues them. */
+  /** Stops the jobs after the document in progress. The next save continues them. */
   stopJobs(): Promise<void> {
     return stopJobs(this.state);
   }

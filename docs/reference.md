@@ -91,28 +91,6 @@ interface GroveIndexClientOptions {
 }
 ```
 
-### IngestJobs
-
-```ts
-/** A local index's ingest jobs. */
-interface IngestJobs {
-  submit(request: IngestRequest): Promise<IngestJobStatus>;
-  /** As `Index.sync`, with the embedding and the removals left to the job it names. */
-  sync(request: SyncRequest): Promise<SyncResult>;
-  status(job: string): Promise<IngestJobStatus>;
-  control(job: string, action: IngestJobAction): Promise<IngestJobStatus>;
-  /** Resolves once the job is no longer running: it ended, or was paused. */
-  wait(
-    job: string,
-    options?: {
-      signal?: AbortSignal;
-    },
-  ): Promise<IngestJobStatus>;
-  /** Ends after the document in progress; the rest stay queued for the next start. */
-  stop(): Promise<void>;
-}
-```
-
 ### LocalIndex
 
 ```ts
@@ -120,11 +98,6 @@ interface IngestJobs {
 interface LocalIndex extends Index {
   /** Maps document ids to their paths in the index's `source`. */
   localPaths(ids: string[]): Promise<Record<string, string>>;
-  /**
-   * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
-   * a folder has them.
-   */
-  jobs(options?: { blobs?: BlobSource }): Promise<IngestJobs>;
   close(): void | Promise<void>;
 }
 ```
@@ -156,6 +129,8 @@ interface LocalIndexOptions {
   fields: Fields;
   /** Where the rows live; `{ dir }` when absent. */
   store?: StoreSpec;
+  /** Where a job reads a document given by its `sha256`: `<root>/sha256/<hex>`. */
+  blobSource?: BlobSourceSettings;
   /** When given, find refreshes the collection from it first, never waiting for another writer. */
   source?: Source;
   /**
