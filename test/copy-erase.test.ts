@@ -78,13 +78,17 @@ async function place(t: TestContext) {
   t.after(() => bucket.close());
   const dir = await tempDir("copy-erase");
   cleanupLast(t, dir);
-  const open = async (at = dir, to: typeof copy & { savedInCopy?: true } = copy) => {
+  const open = async (
+    at = dir,
+    to: typeof copy & { savedInCopy?: true } = copy,
+    by: ScriptedEmbedder = embedder,
+  ) => {
     const index = (await openIndex({
       backend: "local",
       dir: at,
       store: { dir: at, copy: to },
       collection: "notes",
-      embedder,
+      embedder: by,
       fields: { owner: "string" },
     })) as LocalIndex;
     const { store } = index as unknown as { store: LanceStore };
@@ -229,6 +233,39 @@ test("a removed document is in no file of the folder, no object of the copy and 
   assert.deepEqual(holding(await objects()), []);
   assert.deepEqual(holding(await filesOf(await restored())), []);
   assert.deepEqual((await index.get({ id: "note-0" }))?.fields, { owner: "ordinary" });
+});
+
+test("a removal covers the tables of earlier embedders, in the folder and in the copy", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { dir, copy, open, objects, restored } = await place(t);
+  const of = (revision: string) => Object.assign(new DenseEmbedder(256), { revision, paid: true });
+  const saved = { ...copy, savedInCopy: true as const };
+  const planted = { id: `${WORD}-id`, markdown: `${WORD}one` };
+  const [vector] = await embedder.embedTexts([planted.markdown]);
+  const wanted = [
+    ...forms(Buffer.from(WORD)),
+    ...forms(Buffer.from(vector!.buffer, vector!.byteOffset, 32)),
+  ];
+  const holding = (all: { name: string; bytes: Buffer }[]) =>
+    all.filter(({ bytes }) => wanted.some((form) => bytes.includes(form))).map(({ name }) => name);
+
+  const before = await open(dir, saved, of("1"));
+  await before.index.put([planted, ...ordinary]);
+  await before.index.close();
+  const { index } = await open(dir, saved, of("2"));
+  t.after(() => index.close());
+  await index.sync({ documents: [], rebuild: true });
+  await index.put([planted, ...ordinary]);
+  assert.ok(holding(await objects()).length > 0);
+  await index.remove(planted.id);
+  for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes");
+  assert.deepEqual(holding(await filesOf(dir)), []);
+  assert.deepEqual(holding(await objects()), []);
+  assert.deepEqual(holding(await filesOf(await restored())), []);
+  assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 30);
 });
 
 test("a removal leaves no file of a vector index from before, in the folder or in the copy", {
