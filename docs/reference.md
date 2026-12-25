@@ -4187,7 +4187,10 @@ interface RunningServer {
 
 ```ts
 interface ServerOptions
-  extends Omit<TenantOptions, "onStep" | "onDamage" | "onUndeleted" | "onBeside"> {
+  extends Omit<
+    TenantOptions,
+    "onStep" | "onDamage" | "onUndeleted" | "onBeside" | "onUpkeep" | "onPublished"
+  > {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */

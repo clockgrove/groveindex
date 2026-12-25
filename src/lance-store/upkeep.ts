@@ -26,7 +26,10 @@ interface Took {
 /** The least time between two looks for replaced files when some wait for a reader or for more changes. */
 const LOOK_GAP_MS = 30_000;
 
-/** So few rows outside the indexes that taking them in under the step lock is no more than a save's. */
+/**
+ * After a save that was refused for want of room, the deletion comes first when no more rows than
+ * this wait outside the indexes. Saves wait while it takes them in, for seconds in a large index.
+ */
 const FEW_ROWS = 64;
 
 /** How often a first upkeep takes a table's rows in beside the saves when a save wins each time. */
