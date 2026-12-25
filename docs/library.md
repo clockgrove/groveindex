@@ -337,7 +337,7 @@ const status = await waitForJob(client, job);
 
 ### Web pages
 
-`webSource(options)` is a `Source` that indexes web pages, as `gidx index --urls` and `--sitemap` do. Each page is one document with origin `web`; see [web pages](cli.md#index-web-pages) for its views and fields.
+`webSource(options)` is a `Source` that indexes web pages, as `gidx index --url-file` and `--sitemap` do. Each page is one document with origin `web`; see [web pages](cli.md#index-web-pages) for its views and fields.
 
 ```ts
 import {
