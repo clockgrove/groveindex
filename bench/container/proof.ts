@@ -491,8 +491,11 @@ export async function repaired(o: Deployed, waitMs = 10 * 60_000): Promise<strin
  * Searches with a filter while documents are moved in and out of it. A search may show a document
  * that moves during it, never one that had left before it began, and never misses one that stays.
  */
-export async function filtered(o: Deployed, minutes = 3, documents = 60): Promise<string> {
-  const { client } = o;
+export async function filtered(
+  { client }: { client: Pick<GroveIndexClient, "find" | "patch" | "put"> },
+  minutes = 3,
+  documents = 60,
+): Promise<string> {
   const id = (n: number) => `moved-${n}`;
   const body = (n: number, group: string) => ({
     id: id(n),
@@ -554,7 +557,7 @@ export async function filtered(o: Deployed, minutes = 3, documents = 60): Promis
  * from its start to its answer and to the first search with a filter that finds all of it.
  */
 export async function changing(
-  { client }: Pick<Deployed, "client">,
+  { client }: { client: Pick<GroveIndexClient, "find" | "patch"> },
   ids: string[],
   field: string,
   minutes: number,
