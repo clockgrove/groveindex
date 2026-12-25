@@ -122,7 +122,7 @@ export interface FindResult {
   merge?: { limit: number; total?: number };
   nextCursor?: string;
   hits: IndexHit[];
-  /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
+  /** Set when a hosted reranker was asked, which it is only where it can change the page; with `error`, it failed and the hits keep the order they had without it. */
   reranked?: { by: string; error?: string };
   /** Spaces that ranked nothing for part of the search; absent when none was left out. */
   spacesLeftOut?: SpaceLeftOut[];
