@@ -11,7 +11,7 @@ import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { bearer, keys } from "./helpers/access.ts";
+import { bearer, configFile, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveEnv, serveProcess } from "./helpers/serve.ts";
@@ -267,6 +267,32 @@ test("a save is refused in time while the bucket takes requests and never answer
   const next = await serve();
   assert.deepEqual(await ids(next.client), ["answered", "doubtful"]);
   await next.stop();
+});
+
+test("searches go on while the first save with a new field waits for its copy", {
+  timeout,
+}, async (t) => {
+  const { serve, hold } = await place(t);
+  const old = await serve();
+  await old.client.put(note("a"));
+  await old.stop();
+
+  const server = await serve(["--config", await configFile({ fields: { topic: "string" } })]);
+  const swap = hold((path) => path.endsWith("/current"));
+  const saving = server.client.put({ ...note("b"), fields: { topic: "light" } });
+  await swap.arrived;
+  assert.deepEqual(await ids(server.client), ["a"]);
+  const query = {
+    words: "lantern",
+    filter: [{ field: "topic", op: "=" as const, value: "light" }],
+  };
+  assert.equal((await server.client.find(query)).hits.length, 0);
+  swap.release();
+  await saving;
+  assert.deepEqual(
+    (await server.client.find(query)).hits.map(({ id }) => id),
+    ["b"],
+  );
 });
 
 test("a server whose copy another took over confirms nothing more", { timeout }, async (t) => {
