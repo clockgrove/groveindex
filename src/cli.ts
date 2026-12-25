@@ -1213,7 +1213,15 @@ export function build(io: Io): Command {
         if (!(index instanceof LocalIndex))
           throw invalid("A server does this on its own; `gidx status` says when it is done.");
         const r = await index.finishRemoval({ now: true });
-        print(g, r, r.complete ? "every copy is gone" : `copies are left from ${r.since}`);
+        print(
+          g,
+          r,
+          r.complete
+            ? "every copy is gone"
+            : r.rebuild
+              ? `copies can be left in the tables of earlier embedders: rebuild ${r.rebuild.join(", ")}`
+              : `copies are left${r.since ? ` from ${r.since}` : ""}`,
+        );
       } finally {
         await closeIndex(index);
       }
@@ -1503,6 +1511,9 @@ export function build(io: Io): Command {
             ...Object.entries(s.server ?? {}).map(([name, value]) => `server ${name}: ${value}`),
             ...(s.removal?.since
               ? [`copies left of what was removed since ${s.removal.since}`]
+              : []),
+            ...(s.removal?.rebuild
+              ? [`left in the tables of earlier embedders: rebuild ${s.removal.rebuild.join(", ")}`]
               : []),
             `fresh: ${s.fresh}`,
             ...(s.hidden

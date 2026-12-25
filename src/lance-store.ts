@@ -37,13 +37,7 @@ import type { CopySettings, FolderCopy } from "./folder-copy.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
 import { checkDeadline, endSignal, finishChanges } from "./deadline.ts";
-import {
-  fingerprint,
-  REPLACED_KEEP_MS,
-  type Removal,
-  type RemovalStatus,
-  removalStatus,
-} from "./removal.ts";
+import { fingerprint, REPLACED_KEEP_MS, type Removal, type RemovalStatus } from "./removal.ts";
 import { existsSync, rmSync } from "node:fs";
 import {
   mkdir,
@@ -1790,8 +1784,8 @@ export class LanceStore implements Store {
   }
 
   /** A folder's record is the one written last, in any of its documents tables. */
-  private async recordedEmbedders(): Promise<EmbedderRecord[]> {
-    let newest: ReturnType<typeof toEmbedders> | undefined;
+  private async recorded(): Promise<{ records: EmbedderRecord[]; table: string } | undefined> {
+    let newest: (ReturnType<typeof toEmbedders> & { table: string }) | undefined;
     for (const name of await this.documentTables()) {
       const t = await this.table(name, "read");
       if (!t) continue;
@@ -1802,13 +1796,73 @@ export class LanceStore implements Store {
         .select(["_record"])
         .toArray();
       const held = row && toEmbedders(row);
-      if (held && (!newest || held.at > newest.at)) newest = held;
+      if (held && (!newest || held.at > newest.at)) newest = { ...held, table: name };
     }
-    return newest?.records ?? [];
+    return newest;
   }
 
   async embedders(): Promise<EmbedderRecord[]> {
-    return this.recordedEmbedders();
+    return (await this.recorded())?.records ?? [];
+  }
+
+  /** The collections with rows in documents tables other than `current`, by table. */
+  private async besides(current: string): Promise<Map<string, string[]>> {
+    const found = new Map<string, string[]>();
+    for (const name of await this.documentTables()) {
+      const t = name === current ? undefined : await this.table(name, "read");
+      if (!t || !(await t.countRows("tree IS NOT NULL"))) continue;
+      const trees = new Set<string>();
+      for await (const batch of t.query().where("tree IS NOT NULL").select(["tree"]))
+        for (const row of batch) trees.add(row.tree);
+      found.set(name, [...trees]);
+    }
+    return found;
+  }
+
+  /**
+   * What the tables of earlier embedders still hold. A collection that the current one has too
+   * was built again, so `over` is what its rebuild left. `waiting` were not built again yet.
+   */
+  private async earlier(): Promise<{ current: string; over: string[]; waiting: string[] }> {
+    const none = { current: this.layout.rowsName, over: [], waiting: [] };
+    if ((await this.documentTables()).length < 2) return none;
+    const current = (await this.recorded())?.table;
+    if (current === undefined) return none;
+    const trees = new Set([...(await this.besides(current)).values()].flat());
+    const t = await this.table(current, "read");
+    const over: string[] = [];
+    const waiting: string[] = [];
+    for (const tree of trees)
+      ((await t?.countRows(`tree = ${sqlString(tree)}`)) ? over : waiting).push(tree);
+    return { current, over, waiting };
+  }
+
+  /**
+   * Takes collections out of the tables of earlier embedders. They are built again in this
+   * store's own table, so nothing reads those rows any more. It is a removal like any other.
+   */
+  private async leaveEarlier(trees: string[], rebuilding?: string): Promise<void> {
+    const found = await this.besides(this.layout.rowsName);
+    if (![...found.values()].flat().some((tree) => trees.includes(tree))) return;
+    await this.batch(async () => {
+      const gone: [string, string][] = [];
+      for (const [name, held] of found)
+        for (const tree of held.filter((tree) => trees.includes(tree))) {
+          gone.push([name, `tree = ${sqlString(tree)}`]);
+          await this.forgetUnused(tree, rebuilding);
+          const removal = this.startRemoval();
+          const ids = new Set(removal.ids?.[tree]);
+          const t = await this.table(name, "read");
+          const documents = `_row = 'document' AND tree = ${sqlString(tree)}`;
+          for await (const batch of t!.query().where(documents).select(["path"]))
+            for (const { path } of batch) ids.add(path);
+          removal.ids = { ...removal.ids, [tree]: [...ids] };
+          await this.recordRemoval(removal);
+        }
+      // The record comes before the rows go.
+      await this.commit();
+      for (const [name, where] of gone) await this.deleteFrom(name, where);
+    });
   }
 
   async recordEmbedders(records: EmbedderRecord[]): Promise<void> {
@@ -2470,10 +2524,14 @@ export class LanceStore implements Store {
   async removal(): Promise<RemovalStatus> {
     const ledger = await this.ledger();
     const since = ledger?.oldestRemoval();
-    if (since !== undefined) return { complete: false, since: new Date(since).toISOString() };
+    const { over, waiting } = await this.earlier();
     // A copy in a bucket still holds them until its new base has landed and its old files are deleted.
     const behind = ledger?.copied() && (ledger.marks().base || ledger.deletes().length);
-    return { complete: !behind };
+    return {
+      complete: since === undefined && !behind && !over.length && !waiting.length,
+      ...(since !== undefined && { since: new Date(since).toISOString() }),
+      ...(waiting.length && { rebuild: waiting.sort() }),
+    };
   }
 
   /**
@@ -2504,10 +2562,16 @@ export class LanceStore implements Store {
     return ready;
   }
 
+  /** What a rebuild left in the tables of earlier embedders. A store of other ones leaves it alone. */
+  private async leftover(): Promise<string[]> {
+    const { current, over } = await this.earlier();
+    return current === this.layout.rowsName ? over : [];
+  }
+
   async eraseDue(): Promise<boolean> {
     await this.commit();
     const next = (await this.ledger())?.nextErasures() ?? [];
-    return (await this.notRebuilding(next)).some(this.ripe);
+    return (await this.notRebuilding(next)).some(this.ripe) || (await this.leftover()).length > 0;
   }
 
   /**
@@ -2564,6 +2628,7 @@ export class LanceStore implements Store {
     alone?: { release(): Promise<void> },
   ): Promise<RemovalStatus> {
     await this.commit();
+    await this.leaveEarlier(await this.leftover());
     const held = await this.removals();
     const free = options.now ? held : await this.notRebuilding(held);
     const due = free.filter((r) => !r.rewrittenAt);
@@ -2594,20 +2659,20 @@ export class LanceStore implements Store {
     await alone?.release();
     const cutoff = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
-    if (done.length === 0 && !o.now) return removalStatus(held);
+    if (done.length === 0 && !o.now) return this.removal();
     const rewritten = Math.max(0, ...done.map((r) => r.rewrittenAt));
     if (!(await this.prune(turn, cutoff, rewritten))) {
       this.tendLater();
-      return removalStatus(held);
+      return this.removal();
     }
     const strays = await this.sweepQueue(cutoff);
     // A copy in a bucket lets go of the files first: the record stays until it has.
     const swept = done.length === 0 || !this.copy || (await this.copy.reach(true));
-    if (!swept || done.length === 0) return removalStatus(held);
+    if (!swept || done.length === 0) return this.removal();
     // A queue file too new to tell from one being written may hold a removed document.
     if (strays) {
       this.tendLater();
-      return removalStatus(held);
+      return this.removal();
     }
     await this.batch(() => this.unrecordRemovals(done));
     // The copy in a bucket gets a base without the record; `removal` says so until it has.
@@ -2894,6 +2959,7 @@ export class LanceStore implements Store {
     const names = [this.layout.rowsName, ...(o.keepVectors ? [] : ["vectors"])];
     if (await this.table(this.layout.rowsName, "read"))
       await this.forgetUnused(undefined, o.keepVectors ? o.tree : undefined);
+    if (o.tree !== undefined) await this.leaveEarlier([o.tree], o.keepVectors ? o.tree : undefined);
     // What the dropped rows leave behind is recorded before they go, and nothing waits for them.
     await this.commit();
     if (!o.keepVectors) (await this.ledger())?.clearVendorJobs();
@@ -3112,6 +3178,7 @@ export class LanceStore implements Store {
     return this.batch(async () => {
       if (await this.table(this.layout.rowsName, "read"))
         await this.forgetUnused(tree, o.keepVectors ? tree : undefined);
+      await this.leaveEarlier([tree], o.keepVectors ? tree : undefined);
       const { rowsName } = this.layout;
       // A collection can hold more documents than one commit should name, so each page is one.
       const paged = {

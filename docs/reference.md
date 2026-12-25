@@ -3167,6 +3167,11 @@ interface RemovalStatus {
   complete: boolean;
   /** When the oldest removal with a copy left was made. Every earlier one is complete. */
   since?: string;
+  /**
+   * Collections with documents in the tables of earlier embedders and none in the current one.
+   * Those tables can hold removed documents too, until each collection is rebuilt.
+   */
+  rebuild?: string[];
 }
 ```
 
