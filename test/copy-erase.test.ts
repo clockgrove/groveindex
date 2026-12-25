@@ -26,7 +26,7 @@ import { syncSource } from "../src/sync-source.ts";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
 import { startServer } from "../src/index.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { picture, pictures } from "./helpers/pictures.ts";
@@ -66,10 +66,10 @@ async function filesOf(dir: string) {
 
 /** An index folder with a copy in a bucket, opened as a program that publishes it. */
 async function place(t: TestContext) {
-  const s3 = await startConditionalS3(t);
+  const s3 = await throughBucket(t);
   const env = { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey };
   const copy = {
-    uri: `s3://${s3.bucket}/copy`,
+    uri: `${s3.root}/copy`,
     options: { endpoint: s3.endpoint },
     credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
     env,
@@ -104,7 +104,7 @@ async function place(t: TestContext) {
   /** Every object of the copy: its name and its bytes. */
   const objects = async () => {
     const page = await bucket.client.send(
-      new ListObjectsV2Command({ ...bucket.target(""), Prefix: "copy/" }),
+      new ListObjectsV2Command({ ...bucket.target(""), Prefix: `${s3.prefix}/copy/` }),
     );
     return Promise.all(
       (page.Contents ?? []).map(async ({ Key }) => {
@@ -114,7 +114,8 @@ async function place(t: TestContext) {
             // Deleted since the listing, so the copy does not hold it.
             if (error.name !== "NoSuchKey") throw error;
           });
-        return got && { name: Key!, bytes: Buffer.from(await got.Body!.transformToByteArray()) };
+        const name = Key!.slice(s3.prefix.length + 1);
+        return got && { name, bytes: Buffer.from(await got.Body!.transformToByteArray()) };
       }),
     ).then((all) => all.filter((object) => object !== undefined));
   };
@@ -148,6 +149,7 @@ const ordinary = Array.from({ length: 30 }, (_, i) => ({
 
 test("a removed document is in no file of the folder, no object of the copy and no upload", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { s3, bucket, dir, open, objects, restored } = await place(t);
   const { index, published } = await open();
@@ -189,7 +191,7 @@ test("a removed document is in no file of the folder, no object of the copy and 
     new PutObjectCommand({ ...bucket.target(`vectors.lance/data/${WORD}.lance`), Body: WORD }),
   );
   await bucket.client.send(new CreateMultipartUploadCommand(bucket.target(`queue/${WORD}`)));
-  assert.deepEqual(s3.unfinished(), [`copy/queue/${WORD}`]);
+  assert.deepEqual(await s3.unfinished(), [`copy/queue/${WORD}`]);
 
   // A removal is answered once the copy has it: a restore no longer finds the documents.
   const removed = await index.remove({ all: true });
@@ -203,7 +205,7 @@ test("a removed document is in no file of the folder, no object of the copy and 
 
   assert.deepEqual(holding(await filesOf(dir)), []);
   assert.deepEqual(holding(await objects()), []);
-  assert.deepEqual(s3.unfinished(), []);
+  assert.deepEqual(await s3.unfinished(), []);
   const copy = await restored();
   assert.deepEqual(holding(await filesOf(copy)), []);
   assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 30);
@@ -231,6 +233,7 @@ test("a removed document is in no file of the folder, no object of the copy and 
 
 test("a removal leaves no file of a vector index from before, in the folder or in the copy", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { dir, open, objects } = await place(t);
   const { index, store, published } = await open();
@@ -300,6 +303,7 @@ test("a removal leaves no file of a vector index from before, in the folder or i
 
 test("the copy lets go of a table that a reset dropped, and of no table that is only missing", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { s3, dir, open, objects, current, restored } = await place(t);
   const first = await open();
@@ -350,6 +354,7 @@ test("the copy lets go of a table that a reset dropped, and of no table that is 
 
 test("the earlier value of a patched document waits as an earlier version does", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { dir, open, objects } = await place(t);
   const { index, published } = await open();
@@ -392,6 +397,7 @@ test("the earlier value of a patched document waits as an earlier version does",
 
 test("an erasure leaves in a waiting job's queue file only what still waits", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { dir, open, objects, restored } = await place(t);
   const { index, published } = await open();
@@ -447,6 +453,7 @@ test("an erasure leaves in a waiting job's queue file only what still waits", {
 
 test("an erasure takes a removed document's media out of a waiting job, and the rest stays", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { dir, copy, objects, restored } = await place(t);
   const store = { dir, copy };
@@ -509,6 +516,7 @@ test("an erasure takes a removed document's media out of a waiting job, and the 
 
 test("a server that saves in its copy has a clean folder when a removal is complete", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { dir, copy, open } = await place(t);
   const { index, store } = await open(dir, { ...copy, savedInCopy: true });
@@ -635,6 +643,7 @@ test("a removal whose rewrite lost to a save lets a search by example take the l
 
 test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { dir, open, objects } = await place(t);
   const { index, published } = await open();
@@ -688,6 +697,7 @@ test("the earlier version of a document saved again waits for a removal's rewrit
 
 test("the copy deletes no object that is not its own, and starts in no place that holds one", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { s3, bucket, copy, open, objects } = await place(t);
   const theirs = ["copy/backups/monday.tar", "copy/their-report.pdf"];
@@ -735,6 +745,7 @@ test("the copy deletes no object that is not its own, and starts in no place tha
 
 test("an adopt that ended early starts again, and finishes a removal the lost folder had not erased", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { bucket, copy, open, reader, objects } = await place(t);
   const lost = await open();
@@ -773,6 +784,7 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
 
 test("a takeover writes nothing again when no removal is open, and erases a removal that reached the tables after the ledger was cut", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { s3, bucket, copy, open, reader, objects, current } = await place(t);
   const tables = async () =>
@@ -798,8 +810,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
   assert.equal((await current()).ahead, false);
   // What the writer before left: an object that `current` does not name, as after a kill between
   // an upload and its swap, and in a folder a queue file that its ledger does not name.
-  const stray = { ...bucket.target(""), Key: "copy/queue/stray" };
-  await bucket.client.send(new PutObjectCommand({ ...stray, Body: WORD }));
+  await bucket.client.send(new PutObjectCommand({ ...bucket.target("queue/stray"), Body: WORD }));
   const again = await tempDir("copy-restored");
   cleanupLast(t, again);
   await mkdir(join(again, "queue"), { recursive: true });
@@ -813,7 +824,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
   // Its first publish has nothing to send, and deletes what the record does not name.
   assert.ok(await quiet.store.copy!.reach());
   assert.equal(
-    (await objects()).some(({ name }) => name === stray.Key),
+    (await objects()).some(({ name }) => name === "copy/queue/stray"),
     false,
   );
   assert.equal((await quiet.index.finishRemoval()).complete, true);
@@ -864,6 +875,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
 
 test("a value that a patch took out is erased by the folder that takes the copy over", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { copy, open, objects, current } = await place(t);
   const first = await open();
@@ -896,6 +908,7 @@ test("a value that a patch took out is erased by the folder that takes the copy 
 
 test("a follower goes on after the writer's reset, and answers from the new index", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { copy, open, reader } = await place(t);
   const { index, store, published } = await open();
@@ -937,6 +950,7 @@ test("a follower goes on after the writer's reset, and answers from the new inde
 
 test("a follower's folder answers as an empty index between the writer's reset and its next save", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { copy, open, reader } = await place(t);
   const { index, store, published } = await open();

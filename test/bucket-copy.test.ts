@@ -20,9 +20,6 @@ import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
 import { crc32 } from "node:zlib";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
@@ -31,6 +28,7 @@ import {
   ListObjectsV2Command,
   type ListObjectsV2CommandOutput,
   PutObjectCommand,
+  type PutObjectCommandInput,
   S3Client,
   S3ServiceException,
 } from "@aws-sdk/client-s3";
@@ -43,38 +41,24 @@ import {
   restore,
 } from "../src/bucket-copy.ts";
 import { COPIED, Ledger } from "../src/ledger.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
-import { startS3 } from "./helpers/s3.ts";
 
 const format = 1;
 
-/**
- * With GROVEINDEX_TEST_BUCKET, GROVEINDEX_TEST_ENDPOINT and the AWS credentials set, the tests run
- * against that bucket, each under its own prefix below GROVEINDEX_TEST_PREFIX. Those that need a
- * reply lost at a chosen moment, or a bucket that ignores conditions, run on the local one only.
- */
-const REAL = process.env.GROVEINDEX_TEST_BUCKET;
-const local = REAL ? { skip: "needs a bucket whose replies the test can lose" } : {};
+type Place = Pick<
+  ReturnType<typeof realBucket>,
+  "endpoint" | "region" | "bucket" | "credentials" | "prefix"
+>;
 
-type Local = Awaited<ReturnType<typeof startConditionalS3>>;
-
-function bucketOf(
-  t: TestContext,
-  s3: Pick<Local, "endpoint" | "region" | "bucket" | "credentials"> | undefined,
-) {
-  const client = s3
-    ? // The local bucket does not take the checksum the client appends to a body read from disk.
-      new S3Client({ ...s3, forcePathStyle: true, requestChecksumCalculation: "WHEN_REQUIRED" })
-    : new S3Client({
-        endpoint: process.env.GROVEINDEX_TEST_ENDPOINT,
-        region: "auto",
-        forcePathStyle: true,
-      });
+/** A copy of its own below the test's place, straight to the bucket or through what can hold and cut. */
+function bucketOf(t: TestContext, s3: Place) {
+  const { endpoint, region, credentials } = s3;
+  const client = new S3Client({ endpoint, region, credentials, forcePathStyle: true });
   t.after(() => client.destroy());
-  const prefix = `${process.env.GROVEINDEX_TEST_PREFIX ?? "copy"}/${randomUUID()}`;
-  const target = (key: string) => ({ Bucket: s3?.bucket ?? REAL!, Key: `${prefix}/${key}` });
+  const prefix = `${s3.prefix}/${randomUUID()}`;
+  const target = (key: string) => ({ Bucket: s3.bucket, Key: `${prefix}/${key}` });
   /** Every request sent: the command and the key. */
   const sent: string[] = [];
   const counted = {
@@ -121,8 +105,11 @@ function failing(
   return { ...bucket, client: { send } as unknown as S3Client };
 }
 
-async function folderWithCopy(t: TestContext, options: { retryMs?: number } = {}) {
-  const s3 = REAL ? undefined : await startConditionalS3(t);
+async function folderWithCopy(
+  t: TestContext,
+  options: { retryMs?: number } = {},
+  s3: Place = realBucket(t),
+) {
   const bucket = bucketOf(t, s3);
   const folder = await copiedFolder(t);
   await folder.work();
@@ -133,10 +120,12 @@ async function folderWithCopy(t: TestContext, options: { retryMs?: number } = {}
     cleanupLast(t, dir);
     return { dir, applied: await restore(bucket, dir, { format }) };
   };
-  return { s3, bucket, copy, restored, ...folder };
+  return { bucket, copy, restored, ...folder };
 }
 
-test("a folder is published and restored, and an idle folder sends nothing", async (t) => {
+test("a folder is published and restored, and an idle folder sends nothing", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, copy, restored, dir, work, ledger } = await folderWithCopy(t);
   await copy.publish();
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
@@ -179,8 +168,17 @@ test("a folder is published and restored, and an idle folder sends nothing", asy
   assert.equal(bucket.swaps(), count + 1);
 });
 
-test("a bucket that ignores a write's condition is refused at start", local, async (t) => {
-  const bucket = bucketOf(t, await startS3(t));
+test("a bucket that ignores a write's condition is refused at start", {
+  skip: noBucket,
+}, async (t) => {
+  const real = bucketOf(t, realBucket(t));
+  const send = (command: { input: PutObjectCommandInput }, options?: object) => {
+    // R2 takes conditions, so they are left out on the way to it.
+    delete command.input.IfNoneMatch;
+    delete command.input.IfMatch;
+    return real.client.send(command as never, options as never);
+  };
+  const bucket = { ...real, client: { send } as unknown as S3Client };
   const folder = await copiedFolder(t);
   await assert.rejects(BucketCopy.open({ ...folder, bucket, format }), {
     code: "store_settings_invalid",
@@ -188,13 +186,16 @@ test("a bucket that ignores a write's condition is refused at start", local, asy
   assert.deepEqual(await bucket.keys(), []);
 });
 
-test("a program killed at any upload of a publish leaves a copy the next one completes", async (t) => {
-  const s3 = REAL ? undefined : await startConditionalS3(t);
+test("a program killed at any upload of a publish leaves a copy the next one completes", {
+  skip: noBucket,
+}, async (t) => {
+  const s3 = realBucket(t);
   const made = await copiedFolder(t);
   await made.work();
   made.close();
   const expected = await stateOf(made.dir);
-  for (let kill = 1, killed = true; killed; kill++) {
+  /** Kills a publish at this upload, and answers whether it had as many. */
+  const killedAt = async (kill: number) => {
     const [dir, to] = [await tempDir("killed"), await tempDir("killed-restored")];
     await cp(made.dir, dir, { recursive: true });
     const bucket = bucketOf(t, s3);
@@ -208,7 +209,7 @@ test("a program killed at any upload of a publish leaves a copy the next one com
       return true;
     });
     first = await BucketCopy.open({ dir, ledger, bucket: dying, format });
-    killed = await first.publish().then(
+    const killed = await first.publish().then(
       () => false,
       () => true,
     );
@@ -220,7 +221,11 @@ test("a program killed at any upload of a publish leaves a copy the next one com
     assert.deepEqual(await stateOf(to), expected, `killed at upload ${kill}`);
     ledger.close();
     await cleanup(dir, to);
-  }
+    return killed;
+  };
+  // Five at a time, each on a folder and a copy of its own.
+  for (let kill = 1, killed = true; killed; kill += 5)
+    killed = (await Promise.all([0, 1, 2, 3, 4].map((n) => killedAt(kill + n)))).every(Boolean);
 });
 
 /** Answers true once `done` holds. */
@@ -229,7 +234,9 @@ async function until(done: () => boolean): Promise<true> {
   return true;
 }
 
-test("a publish that failed is followed by another commit, and both arrive", async (t) => {
+test("a publish that failed is followed by another commit, and both arrive", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, copy, restored, dir, ledger, work } = await folderWithCopy(t);
   await copy.publish();
   await work();
@@ -248,7 +255,9 @@ test("a publish that failed is followed by another commit, and both arrive", asy
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
 });
 
-test("a program killed after its swap landed finds its own mark in `current`", async (t) => {
+test("a program killed after its swap landed finds its own mark in `current`", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, copy, restored, dir, ledger, work } = await folderWithCopy(t);
   await copy.publish();
   await work();
@@ -284,9 +293,11 @@ test("a program killed after its swap landed finds its own mark in `current`", a
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
 });
 
-test("a swap is settled by reading `current`, and tried again until it lands", local, async (t) => {
-  const { s3: proxy, bucket, copy, restored, dir, work } = await folderWithCopy(t, { retryMs: 10 });
-  const s3 = proxy!;
+test("a swap is settled by reading `current`, and tried again until it lands", {
+  skip: noBucket,
+}, async (t) => {
+  const s3 = await throughBucket(t);
+  const { bucket, copy, restored, dir, work } = await folderWithCopy(t, { retryMs: 10 }, s3);
   const statuses = () =>
     s3.puts.filter(({ key }) => key.endsWith("/current")).map(({ status }) => status);
   await copy.publish();
@@ -324,12 +335,15 @@ test("a swap is settled by reading `current`, and tried again until it lands", l
   assert.ok(sent.length >= 2);
 });
 
-test("of two servers that start at once one becomes the writer, and the late one deletes nothing", async (t) => {
-  const { s3, bucket, copy, restored, dir, ledger, work } = await folderWithCopy(t);
+test("of two servers that start at once one becomes the writer, and the late one deletes nothing", {
+  skip: noBucket,
+}, async (t) => {
+  const s3 = await throughBucket(t);
+  const { bucket, copy, restored, dir, ledger, work } = await folderWithCopy(t, {}, s3);
   await copy.publish();
   const [a, b] = [await tempDir("adopt-a"), await tempDir("adopt-b")];
   cleanupLast(t, a, b);
-  s3?.collide((key) => key.endsWith("/current"));
+  s3.collide((key) => key.endsWith("/current"));
   const [first, second] = await Promise.all([
     adopt(bucket, a, { format }),
     adopt(bucket, b, { format }),
@@ -372,7 +386,9 @@ test("of two servers that start at once one becomes the writer, and the late one
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(won));
 });
 
-test("a planned handover from a record that is behind is refused, and lands after catching up", async (t) => {
+test("a planned handover from a record that is behind is refused, and lands after catching up", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, copy, restored, dir, work } = await folderWithCopy(t);
   await copy.publish();
   const follower = await restored();
@@ -393,8 +409,11 @@ test("a planned handover from a record that is behind is refused, and lands afte
   await assert.rejects(copy.publish(), Replaced);
 });
 
-test("a restore that was killed half way is done again, and one whose file is gone goes on", async (t) => {
-  const { bucket, copy, dir, ledger, table, work } = await folderWithCopy(t);
+test("a restore that was killed half way is done again, and one whose file is gone goes on", {
+  skip: noBucket,
+}, async (t) => {
+  const place = realBucket(t);
+  const { bucket, copy, dir, ledger, table, work } = await folderWithCopy(t, {}, place);
   await copy.publish();
   const to = await tempDir("half");
   cleanupLast(t, to);
@@ -408,25 +427,11 @@ test("a restore that was killed half way is done again, and one whose file is go
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.deepEqual(await readdir(to, { recursive: true }), left);
 
-  // A download that is stopped because another failed ends quietly: here the bucket sends the
-  // start of a file and nothing more.
-  const slow = createServer((_, res) => {
-    res.writeHead(200, { "content-length": 1e6, etag: '"x"', "x-amz-checksum-crc32": "AAAAAA==" });
-    res.write(Buffer.alloc(1000));
-  });
-  slow.listen(0, "127.0.0.1");
-  await once(slow, "listening");
-  const stalled = new S3Client({
-    endpoint: `http://127.0.0.1:${(slow.address() as AddressInfo).port}`,
-    region: "us-east-1",
-    credentials: { accessKeyId: "id", secretAccessKey: "secret" },
-    forcePathStyle: true,
-  });
-  t.after(() => {
-    stalled.destroy();
-    slow.closeAllConnections();
-    slow.close();
-  });
+  // A download that is stopped because another failed ends quietly: here the start of a file
+  // arrives and nothing more.
+  const s3 = await throughBucket(t, place);
+  s3.stall("GET", "");
+  const stalled = bucketOf(t, s3).client;
   let started = 0;
   const cut = {
     send: async (
@@ -483,9 +488,10 @@ test("a restore that was killed half way is done again, and one whose file is go
   assert.equal((await readdir(join(racing, "documents.lance", "_versions"))).length, 1);
 });
 
-test("a commit during a publish is not counted as published before the swap that holds it", async (t) => {
-  const s3 = REAL ? undefined : await startConditionalS3(t);
-  const bucket = bucketOf(t, s3);
+test("a commit during a publish is not counted as published before the swap that holds it", {
+  skip: noBucket,
+}, async (t) => {
+  const bucket = bucketOf(t, realBucket(t));
   const { dir, ledger, table, work } = await copiedFolder(t);
   await work();
   // The ledger's changes are taken before the table's version is chosen. A save that commits in
@@ -523,7 +529,9 @@ test("a commit during a publish is not counted as published before the swap that
   assert.deepEqual(await stateOf(to), source);
 });
 
-test("tidy leaves the probe of a server that is starting, and deletes one that was left", async (t) => {
+test("tidy leaves the probe of a server that is starting, and deletes one that was left", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, copy, dir, ledger } = await folderWithCopy(t);
   await copy.publish();
   let probed = 0;
@@ -558,7 +566,9 @@ test("tidy leaves the probe of a server that is starting, and deletes one that w
   assert.ok(!(await bucket.keys()).includes("probe/left"));
 });
 
-test("tidy does not delete a part that is sent ahead again while it runs", async (t) => {
+test("tidy does not delete a part that is sent ahead again while it runs", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, dir, ledger, copy: first } = await folderWithCopy(t);
   await first.publish();
   const name = createHash("sha256").update("a part").digest("hex");
@@ -588,7 +598,9 @@ test("tidy does not delete a part that is sent ahead again while it runs", async
   assert.ok((await bucket.keys()).includes(key));
 });
 
-test("tidy deletes strays and unfinished uploads, and nothing when `current` is not its own", async (t) => {
+test("tidy deletes strays and unfinished uploads, and nothing when `current` is not its own", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, copy, restored, dir, ledger, work } = await folderWithCopy(t);
   // A file too large for one request goes up in parts.
   await truncate(join(dir, "queue/request-1"), 70 * 2 ** 20);
@@ -652,7 +664,9 @@ test("tidy deletes strays and unfinished uploads, and nothing when `current` is 
   await assert.rejects(copy.publish(), Replaced);
 });
 
-test("the ledger goes up as a base and change files, with a new base at each of its causes", async (t) => {
+test("the ledger goes up as a base and change files, with a new base at each of its causes", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, copy, restored, dir, ledger, work } = await folderWithCopy(t);
   await copy.publish();
   const bases = [(await bucket.current()).ledger.base];
@@ -764,7 +778,9 @@ test("the ledger goes up as a base and change files, with a new base at each of 
   assert.equal(existsSync(join(to, "ledger.db")), true);
 });
 
-test("a publish sends hard links, so a file deleted meanwhile still arrives", async (t) => {
+test("a publish sends hard links, so a file deleted meanwhile still arrives", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, restored, dir, ledger } = await folderWithCopy(t);
   // What a killed publish left is removed at the start, and what a publish linked at its end.
   mkdirSync(join(dir, "publishing/old"), { recursive: true });
@@ -798,7 +814,9 @@ test("a publish sends hard links, so a file deleted meanwhile still arrives", as
   t.mock.restoreAll();
 });
 
-test("a table folder that is missing or half there fails the publish, and nothing is deleted", async (t) => {
+test("a table folder that is missing or half there fails the publish, and nothing is deleted", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, copy, restored, dir, ledger } = await folderWithCopy(t, { retryMs: 10 });
   await copy.publish();
   const held = await bucket.keys();
@@ -855,7 +873,9 @@ test("a table folder that is missing or half there fails the publish, and nothin
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
 });
 
-test("an erase, then a kill before the publish: the next program's publish leaves the id in no file", async (t) => {
+test("an erase, then a kill before the publish: the next program's publish leaves the id in no file", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, copy, dir, ledger, close } = await folderWithCopy(t);
   const id = "zz-erased-id-zz";
   const queued = ledger.queue({
@@ -892,7 +912,9 @@ test("an erase, then a kill before the publish: the next program's publish leave
   }
 });
 
-test("a table set back names files again: they leave the delete list and stay in the copy", async (t) => {
+test("a table set back names files again: they leave the delete list and stay in the copy", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, restored, dir, ledger, table } = await folderWithCopy(t, { retryMs: 10 });
   let refuse = false;
   const denied = failing(bucket, (command) => refuse && command === "DeleteObjectCommand");
@@ -927,7 +949,9 @@ test("a table set back names files again: they leave the delete list and stay in
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
 });
 
-test("a new call ends the pause after a failure and publishes at once", async (t) => {
+test("a new call ends the pause after a failure and publishes at once", {
+  skip: noBucket,
+}, async (t) => {
   const { bucket, dir, ledger, restored } = await folderWithCopy(t);
   let down = false;
   const outage = failing(bucket, () => down);
@@ -943,8 +967,11 @@ test("a new call ends the pause after a failure and publishes at once", async (t
   assert.equal((await restored()).applied.record.mark, ledger.marks().landed);
 });
 
-test("a swap that is refused for good is shown, a failed upload in parts is ended, and a close ends a transfer", async (t) => {
-  const { bucket, dir, ledger } = await folderWithCopy(t);
+test("a swap that is refused for good is shown, a failed upload in parts is ended, and a close ends a transfer", {
+  skip: noBucket,
+}, async (t) => {
+  const place = realBucket(t);
+  const { bucket, dir, ledger } = await folderWithCopy(t, {}, place);
   await truncate(join(dir, "queue/request-1"), 70 * 2 ** 20);
   let [swaps, parts] = [2, 1];
   const refusing = failing(bucket, (command, key) => {
@@ -966,25 +993,13 @@ test("a swap that is refused for good is shown, a failed upload in parts is ende
   await copy.close();
 
   // An upload that never ends is ended when the copy is closed, and so is every stream of it:
-  // the bucket here takes the start of a body and nothing more.
-  const slow = createServer((req) => void req.once("data", () => req.pause()));
-  slow.listen(0, "127.0.0.1");
-  await once(slow, "listening");
-  t.after(() => {
-    slow.closeAllConnections();
-    slow.close();
-  });
-  const stalled = new S3Client({
-    endpoint: `http://127.0.0.1:${(slow.address() as AddressInfo).port}`,
-    region: "us-east-1",
-    credentials: { accessKeyId: "id", secretAccessKey: "secret" },
-    forcePathStyle: true,
-  });
-  t.after(() => stalled.destroy());
+  // here the start of a body is taken and nothing more.
+  const s3 = await throughBucket(t, place);
+  const { began } = s3.stall("PUT", "");
+  const stalled = bucketOf(t, s3).client;
   await writeFile(join(dir, "queue/large"), Buffer.alloc(8 * 2 ** 20, 1));
   const documents = [{ id: "large", kind: "put" as const }];
   ledger.queue({ job: "large", collection: "notes", documents, file: "queue/large" });
-  let waiting = false;
   const client = {
     send: (
       command: { constructor: { name: string }; input: { Key?: string } },
@@ -992,14 +1007,12 @@ test("a swap that is refused for good is shown, a failed upload in parts is ende
     ) => {
       if (command.constructor.name !== "PutObjectCommand" || !command.input.Key?.includes("queue/"))
         return bucket.client.send(command as never, options as never);
-      waiting = true;
       return stalled.send(command as never, options as never);
     },
   } as unknown as S3Client;
   const stuck = await BucketCopy.open({ dir, ledger, bucket: { ...bucket, client }, format });
   const lost = stuck.publish();
-  await until(() => waiting);
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await began;
   void stuck.close();
   await assert.rejects(lost, { code: "unavailable" });
   await new Promise((resolve) => setTimeout(resolve, 100));

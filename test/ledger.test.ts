@@ -4,11 +4,12 @@ import { once } from "node:events";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { COPIED, Ledger, type Work } from "../src/ledger.ts";
 import { lock, tryLock } from "../src/ledger-lock.ts";
+import type { Removal } from "../src/removal.ts";
 import { cleanupLast } from "./helpers/fixture.ts";
 
 function folder(t: TestContext) {
@@ -262,4 +263,47 @@ test("a waiting program is next, and a wait can be called off", async (t) => {
   assert.equal(next.who, "waiter");
   next.held.release();
   (await again).held.release();
+});
+
+test("the oldest erasure is found without reading the others", (t) => {
+  const { open } = folder(t);
+  const ledger = open();
+  const [day, now] = [24 * 60 * 60_000, Date.now()];
+  const record = (id: string, o: Partial<Removal>) =>
+    ledger.erasure(id, { id, at: now, rewrittenAt: 0, vectors: [id], media: [], ...o });
+  ledger.write(() => {
+    for (let n = 0; n < 500; n++) {
+      record(`removed-${n}`, { at: now - n });
+      record(`saved-again-${n}`, { at: now - day - n, replaced: true });
+    }
+    // Its files were written again since, so it is not the next one.
+    record("rewritten", { at: now - 2 * day, rewrittenAt: now });
+    record("rebuilt", { at: now - 3 * day, unused: true, rebuilding: "notes" });
+  });
+  const plan = ledger["all"].bind(ledger);
+  const asked: { sql: string; values: SQLInputValue[]; rows: number }[] = [];
+  for (const name of ["all", "get"] as const) {
+    const run = ledger[name].bind(ledger);
+    t.mock.method(ledger, name as never, (sql: string, ...values: SQLInputValue[]) => {
+      const found = run(sql, ...values);
+      asked.push({ sql, values, rows: [found].flat().length });
+      return found;
+    });
+  }
+  assert.deepEqual(ledger.nextErasures(), [
+    { at: now - 499, rewrittenAt: 0 },
+    { at: now - day - 499, rewrittenAt: 0, replaced: true },
+    { at: now - 3 * day, rewrittenAt: 0, rebuilding: "notes" },
+  ]);
+  assert.equal(ledger.oldestRemoval(), now - 3 * day);
+  t.mock.restoreAll();
+  assert.equal(
+    asked.reduce((sum, { rows }) => sum + rows, 0),
+    4,
+  );
+  // An index gives each its first row: nothing is read to be sorted or left out.
+  const plans = asked.flatMap(({ sql, values }) => plan(`EXPLAIN QUERY PLAN ${sql}`, ...values));
+  for (const { detail } of plans) assert.match(String(detail), /USING INDEX erasures_/);
+  for (const id of ["rebuilt", "rewritten"]) ledger.erasure(id);
+  assert.equal(ledger.oldestRemoval(), now - 499);
 });

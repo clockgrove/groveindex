@@ -9,7 +9,7 @@ import { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { sha256Hex } from "../src/source.ts";
 import type { FieldValue, FilterTerm } from "../src/store.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { pausedJob } from "./helpers/jobs.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
@@ -211,10 +211,11 @@ test("a removal or patch that finds the same change waiting is answered once it 
 
 test("a patch is in the copy when it is answered, and a follower never shows the save without it", {
   timeout: 300_000,
+  skip: noBucket,
 }, async (t) => {
-  const s3 = await startConditionalS3(t);
+  const s3 = await throughBucket(t);
   const copy = {
-    uri: `s3://${s3.bucket}/copy`,
+    uri: `${s3.root}/copy`,
     options: { endpoint: s3.endpoint },
     credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
     env: { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey },
