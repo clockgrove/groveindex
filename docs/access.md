@@ -118,8 +118,6 @@ Write includes read. Collection restrictions apply to either scope. A base filte
 
 `POST /v1/find` needs the permission of `find` in every collection it names. Any valid credential reads `/v1/openapi.json`. With a filtered credential, a find's answer also names the `spaces` searched, so [`findAcross`](library.md#search-across-indexes) can check them.
 
-The table covers authorization. The [HTTP server](server.md) lists the operations implemented today.
-
 ## Changing access
 
 Access fields are ordinary declared fields. An unfiltered write key can set them with `put` or change them on pushed or synced documents with [`patch`](server.md#patch-and-remove) without sending media again. The same key can use `remove` to delete pushed documents. Select documents by id or by a nonempty filter, within the key's allowed collections. A filter naming an undeclared field fails with `invalid_input`.
