@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BENCH_FIELDS, build } from "../bench/container/build.ts";
-import { collection, sentences } from "../bench/container/collection.ts";
+import { collection, idOf, sentences } from "../bench/container/collection.ts";
 import { quality, vectorsOf } from "../bench/container/quality.ts";
 import { GroveIndexClient, mintToken } from "../src/client.ts";
 import { syncSource } from "../src/sync-source.ts";
@@ -45,11 +45,8 @@ it("finds the nearest through a server, with tokens limited by a filter or to a 
   // A small collection whose texts are all about topics, so that its vectors lie together.
   const small = await open("small");
   t.after(() => small.close());
-  const all = collection(4_000, lines);
-  await syncSource(small, {
-    ...all,
-    list: async (...args) => (await all.list(...args)).filter(({ id }) => id.endsWith("0")),
-  });
+  const ids = Array.from({ length: 400 }, (_, n) => idOf(n * 10));
+  await syncSource(small, collection(ids, lines));
   const large = await open("default");
   t.after(() => large.close());
   const signing = createSigningKeyPair({ maxTokenLifetimeS: 300 });
@@ -113,10 +110,13 @@ it("finds the nearest texts and pictures of a server with a space for each", {
           find: (query, limit) =>
             index.find({ ...query, filter: [...(query.filter ?? []), ...limit] }),
           embed: async (text) => (await space.embedTexts([text]))[0]!,
-          vectors: await vectorsOf(dir, "default", { space: space.id, kind }),
+          vectors: await vectorsOf(dir, "default", {
+            space: space.id,
+            ...(kind === "image" && { kind }),
+          }),
           lines: await sentences(),
           space: space.id,
-          pictures: kind === "image",
+          ...(kind === "image" && { media: "pictures" }),
           log: (line) => t.diagnostic(line),
         },
         10,

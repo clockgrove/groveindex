@@ -19,10 +19,12 @@ import { parseArgs } from "node:util";
 import { GroveIndexClient, mintToken } from "../../src/client.ts";
 import {
   BGE_MANIFEST,
+  CLAP_MANIFEST,
   MODEL_MANIFEST,
   type ModelManifest,
   TEXT_MANIFEST,
 } from "../../src/model-manifest.ts";
+import { loadClap } from "../../src/clap.ts";
 import { setupModel } from "../../src/setup.ts";
 import { loadSiglip2 } from "../../src/siglip2.ts";
 import { loadTextModel } from "../../src/text-model.ts";
@@ -739,12 +741,12 @@ async function main() {
 
   /**
    * Compares searches with every vector in the copy: of the slim image's one space, and of the full
-   * image's texts and its pictures, each in the space that ranks them.
+   * image's texts, its pictures and its sounds, each in the space that ranks them.
    */
   async function compare(image: Image) {
     const models = join(dir, "models");
     const install = (manifest: ModelManifest) => setupModel({ modelsDir: models, manifest });
-    const asked: Pick<Quality, "embed" | "vectors" | "space" | "pictures">[] = [];
+    const asked: Pick<Quality, "embed" | "vectors" | "space" | "media">[] = [];
     const text = image === "slim" ? BGE_MANIFEST : TEXT_MANIFEST;
     await install(text);
     const model = await loadTextModel(models, text);
@@ -752,10 +754,13 @@ async function main() {
     if (image === "slim") asked.push({ embed, vectors: await copied((dir) => vectorsOf(dir)) });
     else {
       await install(MODEL_MANIFEST);
+      await install(CLAP_MANIFEST);
       const pictures = await loadSiglip2(models);
+      const sounds = await loadClap(models);
       const only = await copied(async (dir) => ({
-        texts: await vectorsOf(dir, "default", { space: model.id, kind: "text" }),
+        texts: await vectorsOf(dir, "default", { space: model.id }),
         pictures: await vectorsOf(dir, "default", { space: pictures.id, kind: "image" }),
+        sounds: await vectorsOf(dir, "default", { space: sounds.id, kind: "audio" }),
       }));
       asked.push(
         { embed, vectors: only.texts, space: model.id },
@@ -763,7 +768,13 @@ async function main() {
           embed: async (words) => (await pictures.embedTexts([words]))[0]!,
           vectors: only.pictures,
           space: pictures.id,
-          pictures: true,
+          media: "pictures",
+        },
+        {
+          embed: async (words) => (await sounds.embedTexts([words]))[0]!,
+          vectors: only.sounds,
+          space: sounds.id,
+          media: "sounds",
         },
       );
     }

@@ -56,7 +56,7 @@ export async function vectorsOf(uri: string, collection = "default", only: Only 
 interface Only {
   space?: string;
   id?: string;
-  kind?: "text" | "image";
+  kind?: "text" | "image" | "audio";
 }
 
 /** The nearest documents by their nearest passage. */
@@ -76,11 +76,11 @@ export interface Quality {
   /** Embeds words as the server does. */
   embed(words: string): Promise<Float32Array>;
   /**
-   * The space searched, of a server with several: its texts by words, which find pictures too, or its
-   * `pictures` by the words' vector.
+   * The space searched, of a server with several: its texts by words, which find other media too, or
+   * its `media` by the words' vector.
    */
   space?: string;
-  pictures?: boolean;
+  media?: "pictures" | "sounds";
   vectors: Vectors[];
   lines: string[];
   log?: (line: string) => void;
@@ -95,13 +95,13 @@ async function searched(
   limited: boolean,
 ) {
   const query: FindQuery = {
-    ...(o.pictures ? { like: { vector: [...vector], space: o.space! } } : { words }),
+    ...(o.media ? { like: { vector: [...vector], space: o.space! } } : { words }),
     mode: "vector",
     limit: LIMIT,
     ...(!limited && { filter }),
   };
   const limit = limited ? filter : [];
-  if (!o.space || o.pictures) return (await o.find(query, limit)).hits;
+  if (!o.space || o.media) return (await o.find(query, limit)).hits;
   // Pictures stand between the texts, so more hits are read until each of the texts' first ten is there.
   const found = new Map<number, { id: string }>();
   let cursor: string | undefined;
@@ -123,7 +123,7 @@ export async function quality(o: Quality, searches = 40): Promise<string> {
   const topic = (value: string): FilterTerm => ({ field: "topic", op: "=", value });
   const part = (value: string): FilterTerm => ({ field: "part", op: "=", value });
   // Only texts have a topic.
-  const all: [string, boolean, (i: number) => FilterTerm[], pictures?: boolean][] = [
+  const all: [string, boolean, (i: number) => FilterTerm[], media?: boolean][] = [
     ["No filter", false, () => [], true],
     ["1% at random", false, (i) => [part(String(i % 100))], true],
     // Its texts lie together, and the words of every other search are about something else.
@@ -139,11 +139,11 @@ export async function quality(o: Quality, searches = 40): Promise<string> {
       (i) => [{ field: "topic", op: "!=", value: String(i % TOPICS) }],
       true,
     ],
-    o.pictures
+    o.media
       ? ["A token limited to 1% at random", true, (i) => [part(String(i % 100))], true]
       : ["A token limited to one topic", true, (i) => [topic(String((i * 7) % TOPICS))]],
   ];
-  const kinds = all.filter(([, , , pictures]) => !o.pictures || pictures);
+  const kinds = all.filter(([, , , media]) => !o.media || media);
   o.log?.(
     "| Search by vector alone | Documents that match | Found of the ten nearest | Lowest search |",
   );
@@ -183,7 +183,7 @@ export async function quality(o: Quality, searches = 40): Promise<string> {
     if (share < LOWEST) low.push(`${kind}: ${(share * 100).toFixed(1)}%`);
   }
   assert.equal(low.length, 0, `Below ${LOWEST * 100}%: ${low.join(", ")}`);
-  return `Quality${o.space ? ` of ${o.space}, ${o.pictures ? "pictures" : "texts"}` : ""}: ${kinds.length * searches} searches. Each kind found at least ${LOWEST * 100}% of the documents that comparing every vector finds.`;
+  return `Quality${o.space ? ` of ${o.space}, ${o.media ?? "texts"}` : ""}: ${kinds.length * searches} searches. Each kind found at least ${LOWEST * 100}% of the documents that comparing every vector finds.`;
 }
 
 function holds(id: string, { field, op, value }: FilterTerm): boolean {

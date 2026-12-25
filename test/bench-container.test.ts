@@ -2,8 +2,17 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
+import { connect } from "@lancedb/lancedb";
 import { build } from "../bench/container/build.ts";
-import { blended, collection, queries, sentences } from "../bench/container/collection.ts";
+import {
+  BESIDE,
+  besideId,
+  blended,
+  collection,
+  idOf,
+  queries,
+  sentences,
+} from "../bench/container/collection.ts";
 import {
   percentile,
   perSearch,
@@ -28,13 +37,34 @@ before(async () => {
 });
 after(() => cleanup(dir));
 
-it("builds a collection once, with three texts for every two images", async () => {
-  const documents = await collection(100, lines).list();
-  assert.equal(documents.filter((d) => d.id.startsWith("text-")).length, 60);
+it("builds the collection and the one beside it once, with their rows", {
+  timeout: 120_000,
+}, async () => {
+  const kinds = Map.groupBy(
+    Array.from({ length: 10_000 }, (_, n) => idOf(n).split("-")[0]),
+    (kind) => kind,
+  );
+  assert.deepEqual(Object.fromEntries([...kinds].map(([kind, all]) => [kind, all.length])), {
+    text: 6_000,
+    image: 3_800,
+    recording: 150,
+    video: 50,
+  });
   const store = { dir: join(dir, "store") };
-  const spaces = [new ScriptedEmbedder()];
+  const spaces = [new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
   assert.equal(await build({ store, spaces, documents: 100 }), true);
   assert.equal(await build({ store, spaces, documents: 100 }), false);
+  const db = await connect(store.dir);
+  const name = (await db.tableNames()).find((table) => table.startsWith("documents_"))!;
+  const table = await db.openTable(name);
+  // Each document has a row of its own beside these. The first 100 hold one video and three recordings.
+  assert.equal(
+    await table.countRows("tree = 'default' AND id IS NOT NULL"),
+    60 * 4 + 36 * 2 + 3 * (30 + 6 + 1) + (30 + 30 + 6 + 1),
+  );
+  assert.equal(await table.countRows(`tree = '${BESIDE}' AND id IS NOT NULL`), 5 * 4);
+  assert.equal(await table.countRows(`tree = 'default' AND id = '${besideId(100, 0)}'`), 0);
+  db.close();
 });
 
 it("blends the embeddings of a passage's own sentences", async () => {
