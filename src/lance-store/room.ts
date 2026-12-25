@@ -21,16 +21,22 @@ export abstract class LanceRoom extends LanceTables {
   abstract tendLater(): void;
 
   /** The bytes of the documents table, its indexes included, and of its indexes, as last measured. */
-  protected usage?: { table: number; indexes: number };
+  protected usage?: Promise<{ table: number; indexes: number }>;
 
   /** What is in use, without the replaced files that wait to go. */
   protected async measured() {
-    this.usage ??= await this.inUse().catch(async () => {
+    // The promise is kept, so that a measurement that ends after an upkeep does not count.
+    const own = (this.usage ??= this.inUse().catch(async () => {
       // LanceDB cannot say: all that is there, which is never less.
       const root = this.folderOf(this.layout.rowsName);
       return { table: await folderBytes(root), indexes: await folderBytes(join(root, "_indices")) };
-    });
-    return this.usage;
+    }));
+    try {
+      return await own;
+    } catch (error) {
+      if (this.usage === own) this.usage = undefined;
+      throw error;
+    }
   }
 
   private async inUse() {

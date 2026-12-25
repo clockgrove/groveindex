@@ -337,6 +337,7 @@ export abstract class LanceBeside extends LanceRewrite {
       await compact(t, this.folderOf(name), before);
       return true;
     } catch (error) {
+      this.untidy = true;
       if (!isConflict(error)) throw error;
       return false;
     } finally {
