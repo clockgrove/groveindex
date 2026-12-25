@@ -79,15 +79,15 @@ Filter with `where`, such as `"language=en"` or `"statusCode=200"`; the [express
 
 ### How a page is mapped
 
-| Source                                                                  | Document                                                                             |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `metadata.canonicalUrl`, else `metadata.url`, else `sourceURL`          | `id` and `uri`; also `sourceUri` (see below for pages that share one)                |
-| `markdown`                                                              | the text                                                                             |
-| `metadata.title`, `description`, `language`, `etag`, `contentType`      | fields of the same name (an array gives its first string)                            |
-| `metadata.statusCode`                                                   | field `statusCode`, a number                                                         |
-| `screenshot`                                                            | an image view named `screenshot`                                                     |
+| Source | Document |
+| --- | --- |
+| `metadata.canonicalUrl`, else `metadata.url`, else `sourceURL` | `id` and `uri`; also `sourceUri` (see below for pages that share one) |
+| `markdown` | the text |
+| `metadata.title`, `description`, `language`, `etag`, `contentType` | fields of the same name (an array gives its first string) |
+| `metadata.statusCode` | field `statusCode`, a number |
+| `screenshot` | an image view named `screenshot` |
 | all of `metadata`, and every other key of the page (`links`, `html`, …) | `metadata`. A page key that collides with a metadata key goes under `metadata.page`. |
-| the format                                                              | `via: "firecrawl"`                                                                   |
+| the format | `via: "firecrawl"` |
 
 Pages of one result that share a `canonicalUrl` (a paginated page, a query-string variant) each stay their own document: a page whose address an earlier page already took uses its next one (`url`, then `sourceURL`), and when all three are taken, its id is that address with `#page-2`, `#page-3` and so on.
 
@@ -157,25 +157,25 @@ The retrieve tool publishes no machine-readable output schema, so the keys read 
 
 A retrieve is one item, or a list of hits under `retrievalHits`, `results`, `value`, `items` or `documents`. The wrapper's other keys (its own `markdown`, `resultCount`, `stoppedReason` and so on) are kept on each hit's document as `metadata.retrieval`. Each item:
 
-| Source                                                                     | Document                 |
-| -------------------------------------------------------------------------- | ------------------------ |
-| `markdown`, else `content`, else `text` (the others stay in `metadata`)    | the text                 |
-| `entityId`, else `id`, else the source URL                                 | `id`                     |
-| `sourceUrl`, `sourceURL`, `webUrl` or `url`                                | `uri`                    |
+| Source | Document |
+| --- | --- |
+| `markdown`, else `content`, else `text` (the others stay in `metadata`) | the text |
+| `entityId`, else `id`, else the source URL | `id` |
+| `sourceUrl`, `sourceURL`, `webUrl` or `url` | `uri` |
 | `sensitivityLabel`: a string, or an object's `name`, `displayName` or `id` | field `sensitivityLabel` |
-| `title`, else `name`                                                       | field `title`            |
-| every other key                                                            | `metadata`               |
-| the format                                                                 | `via: "workiq"`          |
+| `title`, else `name` | field `title` |
+| every other key | `metadata` |
+| the format | `via: "workiq"` |
 
 A blob fetch is `{ base64Content, contentType, blobName }`:
 
-| Source                                         | Document                        |
-| ---------------------------------------------- | ------------------------------- |
-| `base64Content` with `contentType`             | the bytes, with that media type |
-| `entityId`, else `id`, else `blobName`         | `id`                            |
-| `contentType`, and `sensitivityLabel`, `title` | fields                          |
-| the rest                                       | `metadata`                      |
-| the format                                     | `via: "workiq"`                 |
+| Source | Document |
+| --- | --- |
+| `base64Content` with `contentType` | the bytes, with that media type |
+| `entityId`, else `id`, else `blobName` | `id` |
+| `contentType`, and `sensitivityLabel`, `title` | fields |
+| the rest | `metadata` |
+| the format | `via: "workiq"` |
 
 ## A large result saved to a file
 

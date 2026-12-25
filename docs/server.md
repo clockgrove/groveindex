@@ -48,29 +48,29 @@ console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option                  | Default                    | What it is                                                                                                                                       |
-| ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `store`                 | unless `indexes`           | The store to open. The server closes its index on shutdown.                                                                                      |
-| `collection`            | `default`                  | The collection to serve from `store`.                                                                                                            |
-| `fields`                | none                       | With `store`: [fields of your own](#declare-fields) that the collection declares.                                                                |
-| `indexes`               | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root.                                         |
-| `keys`                  | required                   | API key entries. May be empty with signing keys.                                                                                                 |
-| `signingKeys`           | none                       | Public [signing-key entries](access.md#signed-tokens).                                                                                           |
-| `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                                                          |
-| `metricsKeys`           | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                                                              |
-| `log`                   | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                                                                    |
-| `clockSkewS`            | 60                         | Tolerance for a token issued in the future, in seconds.                                                                                          |
-| `host`                  | `127.0.0.1`                | The address to listen on.                                                                                                                        |
-| `port`                  | `0` (any free port)        | The port.                                                                                                                                        |
-| `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                                                             |
-| `cacheLimit`            | a quarter of memory        | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory).                                              |
-| `bodyBudget`            | an eighth of memory        | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory).                                             |
-| `stopTimeoutMs`         | 20000                      | Milliseconds the work in progress may finish once `close()` or a signal stops the server (0 to 600000).                                          |
-| `documentTimeoutMs`     | 600000                     | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages.                                     |
-| `onDamaged`             | none                       | Called when the server found its index damaged and the copy can [repair it](operations.md#a-damaged-index): close the server and start it again. |
-| `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                                                        |
-| `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                                                             |
-| `mcpForIndex`           | none                       | Builds a handler from one queued index and its private state directory.                                                                          |
+| Option | Default | What it is |
+| --- | --- | --- |
+| `store` | unless `indexes` | The store to open. The server closes its index on shutdown. |
+| `collection` | `default` | The collection to serve from `store`. |
+| `fields` | none | With `store`: [fields of your own](#declare-fields) that the collection declares. |
+| `indexes` | unless `store` | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
+| `keys` | required | API key entries. May be empty with signing keys. |
+| `signingKeys` | none | Public [signing-key entries](access.md#signed-tokens). |
+| `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds. |
+| `metricsKeys` | none | Entries of the credentials for [`/metrics`](operations.md#metrics). |
+| `log` | stdout | Takes each [log line](operations.md#logs) in place of stdout. |
+| `clockSkewS` | 60 | Tolerance for a token issued in the future, in seconds. |
+| `host` | `127.0.0.1` | The address to listen on. |
+| `port` | `0` (any free port) | The port. |
+| `bodyLimit` | 256 MiB | The largest request body, in bytes (1 to 268435456). |
+| `cacheLimit` | a quarter of memory | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory). |
+| `bodyBudget` | an eighth of memory | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory). |
+| `stopTimeoutMs` | 20000 | Milliseconds the work in progress may finish once `close()` or a signal stops the server (0 to 600000). |
+| `documentTimeoutMs` | 600000 | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages. |
+| `onDamaged` | none | Called when the server found its index damaged and the copy can [repair it](operations.md#a-damaged-index): close the server and start it again. |
+| `blobSource` | none | A content-addressed source of media bytes ([below](#read-media-by-hash)). |
+| `mcp` | none | A web-standard request handler served at `/mcp` behind the same key. |
+| `mcpForIndex` | none | Builds a handler from one queued index and its private state directory. |
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP writes as HTTP requests do. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
@@ -148,17 +148,17 @@ A server started with other embedders, to rebuild the index with them, is not re
 
 Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: { maxLimit: 50, maxConcurrentReads: 4 }`. Each tenant has its own allowance. A dedicated server has one tenant, `default`.
 
-| Setting              | Default | Counts                                                                  |
-| -------------------- | ------: | ----------------------------------------------------------------------- |
-| `maxLimit`           |     100 | Hits per page                                                           |
-| `maxWords`           |     500 | Words in `words`                                                        |
-| `maxLike`            |      16 | Examples in `like`                                                      |
-| `maxLikeBytes`       | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
-| `maxCollections`     |       8 | Collections per `find`                                                  |
-| `maxFilterTerms`     |      64 | Terms in `where` and `filter` together                                  |
-| `maxFilterValues`    |   10000 | Values in the `in` lists of a filter                                    |
-| `maxOutlierIds`      |    1000 | Ids in one `outliers`                                                   |
-| `maxConcurrentReads` |      16 | Reads in progress across the tenant's collections                       |
+| Setting | Default | Counts |
+| --- | ---: | --- |
+| `maxLimit` | 100 | Hits per page |
+| `maxWords` | 500 | Words in `words` |
+| `maxLike` | 16 | Examples in `like` |
+| `maxLikeBytes` | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
+| `maxCollections` | 8 | Collections per `find` |
+| `maxFilterTerms` | 64 | Terms in `where` and `filter` together |
+| `maxFilterValues` | 10000 | Values in the `in` lists of a filter |
+| `maxOutlierIds` | 1000 | Ids in one `outliers` |
+| `maxConcurrentReads` | 16 | Reads in progress across the tenant's collections |
 
 The filter caps hold for every read that takes a filter. A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
 
@@ -166,24 +166,24 @@ The filter caps hold for every read that takes a filter. A query over any size o
 
 Each operation is `POST /v1/collections/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` methods](library.md#index-methods).
 
-| Operation        | Body                                                 | Answer                                                                                       |
-| ---------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `find`           | a `FindQuery`                                        | `FindResult`                                                                                 |
-| `put`            | `{ documents, client?, transcriber?, job?, runId? }` | `PutResult`: written (200), or `{ job }` (202) when [queued](#ingest-jobs)                   |
-| `patch`          | `{ ids, fields }` or `{ filter, fields }`            | `{ patched, queued }`                                                                        |
-| `remove`         | `{ ids }`, `{ filter }` or `{ all: true }`           | `{ removed, queued, at, job? }`                                                              |
-| `get`            | `{ id, where?, filter?, text? }`                     | Stored document or `null`                                                                    |
-| `list`           | `{ limit?, offset?, where?, filter? }`               | `{ documents, nextOffset? }`                                                                 |
-| `media`          | `{ sha256, filter? }`                                | Raw bytes from the blob source                                                               |
-| `outliers`       | `{ ids, filter? }`                                   | `OutliersResult`                                                                             |
-| `status`         | `{ checkDrift? }`                                    | `IndexStatus`                                                                                |
-| `warm`           | `{ deadlineMs? }`                                    | `{}`                                                                                         |
-| `describe`       | `{}`                                                 | `IndexDescription`                                                                           |
-| `sync`           | a `SyncRequest`                                      | `SyncResult`: written (200), or `{ job, needed? }` (202) when it [queued](#ingest-jobs) work |
-| `pending`        | a `SyncRequest`                                      | `PendingResult`                                                                              |
-| `held-views`     | `{ views, kind? }`                                   | `{ views }`                                                                                  |
-| `held-documents` | `{ ids, where?, filter? }`                           | `{ ids, queued }`: which documents are indexed, and which wait to be                         |
-| `example-vector` | `{ example, space?, embedQuery? }`                   | `{ vector }`                                                                                 |
+| Operation | Body | Answer |
+| --- | --- | --- |
+| `find` | a `FindQuery` | `FindResult` |
+| `put` | `{ documents, client?, transcriber?, job?, runId? }` | `PutResult`: written (200), or `{ job }` (202) when [queued](#ingest-jobs) |
+| `patch` | `{ ids, fields }` or `{ filter, fields }` | `{ patched, queued }` |
+| `remove` | `{ ids }`, `{ filter }` or `{ all: true }` | `{ removed, queued, at, job? }` |
+| `get` | `{ id, where?, filter?, text? }` | Stored document or `null` |
+| `list` | `{ limit?, offset?, where?, filter? }` | `{ documents, nextOffset? }` |
+| `media` | `{ sha256, filter? }` | Raw bytes from the blob source |
+| `outliers` | `{ ids, filter? }` | `OutliersResult` |
+| `status` | `{ checkDrift? }` | `IndexStatus` |
+| `warm` | `{ deadlineMs? }` | `{}` |
+| `describe` | `{}` | `IndexDescription` |
+| `sync` | a `SyncRequest` | `SyncResult`: written (200), or `{ job, needed? }` (202) when it [queued](#ingest-jobs) work |
+| `pending` | a `SyncRequest` | `PendingResult` |
+| `held-views` | `{ views, kind? }` | `{ views }` |
+| `held-documents` | `{ ids, where?, filter? }` | `{ ids, queued }`: which documents are indexed, and which wait to be |
+| `example-vector` | `{ example, space?, embedQuery? }` | `{ vector }` |
 
 To learn which of your documents to send, ask [`held-documents`](library.md#which-documents-are-indexed) with their ids in place of paging `list`: it reads those documents alone. A follower that cannot take the index over does not know what waits, so its `queued` is empty: ask the writer.
 
@@ -217,12 +217,12 @@ curl -s http://127.0.0.1:7700/v1/collections/default/put \
 
 The answer names the `job`. These routes need an unfiltered write key:
 
-| Route                       | What it does                                          |
-| --------------------------- | ----------------------------------------------------- |
-| `GET /v1/jobs/{id}`         | The job's [`IngestJobStatus`](library.md#ingest-jobs) |
-| `POST /v1/jobs/{id}/pause`  | Stops after the documents in progress                 |
-| `POST /v1/jobs/{id}/resume` | Continues a paused job                                |
-| `POST /v1/jobs/{id}/cancel` | Ends the job. Documents already committed stay        |
+| Route | What it does |
+| --- | --- |
+| `GET /v1/jobs/{id}` | The job's [`IngestJobStatus`](library.md#ingest-jobs) |
+| `POST /v1/jobs/{id}/pause` | Stops after the documents in progress |
+| `POST /v1/jobs/{id}/resume` | Continues a paused job |
+| `POST /v1/jobs/{id}/cancel` | Ends the job. Documents already committed stay |
 
 Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/collections/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `not_found`.
 
@@ -232,13 +232,13 @@ A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plu
 
 These routes [change the embedder](operations.md#change-the-embedder) of the whole index, and need a write key with no filter and no collections:
 
-| Route                     | What it does                                                              |
-| ------------------------- | ------------------------------------------------------------------------- |
-| `GET /v1/reindex`         | How far a build is or, while none goes on, what one takes. Spends nothing |
-| `POST /v1/reindex/start`  | Builds the table of the next embedder beside the one in use               |
-| `POST /v1/reindex/switch` | Switches with documents still missing                                     |
-| `POST /v1/reindex/back`   | Goes back to the embedder from before the switch                          |
-| `POST /v1/reindex/finish` | Drops the table that searches no longer read                              |
+| Route | What it does |
+| --- | --- |
+| `GET /v1/reindex` | How far a build is or, while none goes on, what one takes. Spends nothing |
+| `POST /v1/reindex/start` | Builds the table of the next embedder beside the one in use |
+| `POST /v1/reindex/switch` | Switches with documents still missing |
+| `POST /v1/reindex/back` | Goes back to the embedder from before the switch |
+| `POST /v1/reindex/finish` | Drops the table that searches no longer read |
 
 The store holds the queue and the record, in the folder's [ledger](concepts.md#the-ingest-ledger); no other database or queue service is involved. A job's status can be read for at least 30 days after it was sent. If a process dies while it works on a document, the next one goes on at once.
 
@@ -246,11 +246,11 @@ The store holds the queue and the record, in the folder's [ledger](concepts.md#t
 
 A server started with [`--backup`](operations.md#snapshots) answers these for a write key without a filter or a list of collections:
 
-| Request                           | Answer                                                                                                              |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/snapshots`               | `snapshots`, the newest first, `making`, the id of one being taken, and `error` when the last try failed            |
-| `POST /v1/snapshots`              | 202 with the `id` of the snapshot it began. The body may hold `keepDays`. While one is being taken: `conflict`      |
-| `DELETE /v1/snapshots/{id}`       | The `id` it deleted                                                                                                 |
+| Request | Answer |
+| --- | --- |
+| `GET /v1/snapshots` | `snapshots`, the newest first, `making`, the id of one being taken, and `error` when the last try failed |
+| `POST /v1/snapshots` | 202 with the `id` of the snapshot it began. The body may hold `keepDays`. While one is being taken: `conflict` |
+| `DELETE /v1/snapshots/{id}` | The `id` it deleted |
 | `POST /v1/snapshots/{id}/restore` | 202 with the `id` of the restore it began and its `snapshot`. `latest` is the newest. The body may hold `bringBack` |
 
 A snapshot is in the list once it is whole.
@@ -282,8 +282,8 @@ A server whose index is kept in a folder takes the pictures, sound and video of 
 
 A part is raw bytes: the bytes of one or more views of one document, one after the other. Its name is the sha256 of those bytes, in lowercase hex.
 
-| Request                                         | Answer                                                                                     |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Request | Answer |
+| --- | --- |
 | `GET /v1/collections/{collection}/parts/{name}` | `{ part, bytes }` when the server holds the part, 404 `not_found` otherwise. `HEAD` works. |
 | `PUT /v1/collections/{collection}/parts/{name}` | `{ part, bytes }` once the part is on the server's disk. The body is the bytes themselves. |
 
@@ -377,11 +377,11 @@ await startServer({
 });
 ```
 
-| `uri`                      | Credential fields                                         | Notes                                                                            |
-| -------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| a folder path or `file://` | none                                                      |                                                                                  |
-| `https://host[/path]`      | none; it never sends one                                  | Read only. Follows redirects. `fetch` in `blobSource` replaces the global fetch. |
-| `s3://bucket[/prefix]`     | `accessKeyId`, `secretAccessKey`, optional `sessionToken` | AWS, or any S3-compatible store (such as R2) through `endpoint`.                 |
+| `uri` | Credential fields | Notes |
+| --- | --- | --- |
+| a folder path or `file://` | none | |
+| `https://host[/path]` | none; it never sends one | Read only. Follows redirects. `fetch` in `blobSource` replaces the global fetch. |
+| `s3://bucket[/prefix]` | `accessKeyId`, `secretAccessKey`, optional `sessionToken` | AWS, or any S3-compatible store (such as R2) through `endpoint`. |
 
 `credentialsEnv` and `--blob-credential` name environment variables, never values, and apply to `s3://` only. Credentials or options on a folder or `https://` source are `store_settings_invalid`, as are `az://`, `gs://` and any other scheme.
 

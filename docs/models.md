@@ -39,17 +39,17 @@ Name a hosted reranker as `<route>/<vendor>/<model>`. The routes are `gateway` (
 
 These have their settings built in:
 
-| Name                                          | Data retention                            | US dollars per million tokens                                                |
-| --------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------- |
-| `gateway/typesafe-ai/jev-1.16.0`              | Zero by default                           | Reported with each request                                                   |
-| `gateway/voyage/rerank-3`                     | The provider's own terms; must be allowed | Reported with each request                                                   |
-| `openrouter/typesafe/jev-1.16`                | Zero by default                           | [0.042](https://docs.typesafe.ai/models.md); 0.021 through December 31, 2026 |
-| `openrouter/mongodb/rerank-3` (Voyage's)      | The provider's own terms; must be allowed | [0.05](https://openrouter.ai/mongodb/rerank-3)                               |
-| `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite)                          |
-| `openrouter/cohere/rerank-5-pro`              | Zero by default                           | [0.05](https://openrouter.ai/cohere/rerank-5-pro)                            |
-| `openrouter/cohere/rerank-5-fast`             | Zero by default                           | [0.02](https://openrouter.ai/cohere/rerank-5-fast)                           |
-| `cloudflare/typesafe/jev` (1.13)              | The provider's own terms; must be allowed | [0.042](https://developers.cloudflare.com/ai/models/typesafe/jev/)           |
-| `cloudflare/typesafe/jev-1.14.0`              | The provider's own terms; must be allowed | [0.042](https://docs.typesafe.ai/models.md)                                  |
+| Name | Data retention | US dollars per million tokens |
+| --- | --- | --- |
+| `gateway/typesafe-ai/jev-1.16.0` | Zero by default | Reported with each request |
+| `gateway/voyage/rerank-3` | The provider's own terms; must be allowed | Reported with each request |
+| `openrouter/typesafe/jev-1.16` | Zero by default | [0.042](https://docs.typesafe.ai/models.md); 0.021 through December 31, 2026 |
+| `openrouter/mongodb/rerank-3` (Voyage's) | The provider's own terms; must be allowed | [0.05](https://openrouter.ai/mongodb/rerank-3) |
+| `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite) |
+| `openrouter/cohere/rerank-5-pro` | Zero by default | [0.05](https://openrouter.ai/cohere/rerank-5-pro) |
+| `openrouter/cohere/rerank-5-fast` | Zero by default | [0.02](https://openrouter.ai/cohere/rerank-5-fast) |
+| `cloudflare/typesafe/jev` (1.13) | The provider's own terms; must be allowed | [0.042](https://developers.cloudflare.com/ai/models/typesafe/jev/) |
+| `cloudflare/typesafe/jev-1.14.0` | The provider's own terms; must be allowed | [0.042](https://docs.typesafe.ai/models.md) |
 
 ```sh
 export AI_GATEWAY_API_KEY=...

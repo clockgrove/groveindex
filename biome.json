@@ -170,7 +170,7 @@
       "linter": { "rules": { "nursery": { "noFloatingPromises": "error" } } }
     },
     {
-      "includes": ["skills/**/*.md"],
+      "includes": ["skills/**/*.md", "docs/**/*.md", "!docs/reference.md"],
       "markdown": { "formatter": { "enabled": false } }
     }
   ]

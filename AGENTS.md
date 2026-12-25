@@ -5,7 +5,7 @@ Search any media library by words or by example, for people and agents, on the u
 ## Commands
 
 - `corepack pnpm install --frozen-lockfile`
-- `corepack pnpm check`: Biome lint and format check (Markdown included), then `tsc --noEmit`.
+- `corepack pnpm check`: Biome lint and format check, then `tsc --noEmit`. It leaves the pages of `docs/` as written, since Biome pads tables: write a row there as `| a | b |`, unpadded, so that a new row changes no other.
 - `corepack pnpm test`: the Node test runner over `test/**/*.test.ts`. The tests that need a bucket are skipped unless `GROVEINDEX_TEST_BUCKET`, `GROVEINDEX_TEST_ENDPOINT`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` name a real one; `corepack pnpm test --bucket` runs only the files that hold them.
 - `corepack pnpm build`: compiles `src/` to `dist/`, which `pnpm pack` publishes; `prepack` runs it.
 - `node src/cli.ts <command>`: the CLI from source. `--embedder scripted` runs it offline, with no model.

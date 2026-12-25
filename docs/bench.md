@@ -28,28 +28,28 @@ It exits 1 when a bar is missed. `--fixture` runs offline on a 24-image syntheti
 
 Quality bars are the original spike's measured values minus two standard errors, rounded down to 0.05. Speed bars are measured on the 24-thread reference box. "Shipped mode" means the fused list `find` returns for the query's one input (its words, or one example image). `bench/bars.ts` parses this table. A row is `| id | measure | bar | where |`.
 
-| Id                    | Measure                                                 | Bar       | Where         |
-| --------------------- | ------------------------------------------------------- | --------- | ------------- |
-| look-category         | By look: at least 3 of the top 5 share the kind         | >= 0.85   | dispatch      |
-| look-recall10         | By look: recall@10, same kind and group                 | >= 0.65   | dispatch      |
-| look-pixel16          | By look: recall@10 on pixel art                         | >= 0.50   | dispatch      |
-| words-image-p5        | By words, P@5: image vector only                        | >= 0.45   | dispatch      |
-| words-shipped-p5      | By words, P@5: shipped mode                             | >= 0.65   | dispatch      |
-| filters-rebuild       | Filters return only matching rows; rebuild is identical | = 100%    | test          |
-| text-query-p95        | Text query p95                                          | <= 150 ms | reference box |
-| image-query-p95       | Image query p95                                         | <= 500 ms | reference box |
-| search-10k            | Search over 10,000 documents, fresh                     | < 1000 ms | reference box |
-| indexing              | Indexing, per image                                     | <= 150 ms | reference box |
-| freshness-2000        | Freshness, no changes, 2,000 files                      | <= 100 ms | reference box |
-| media-sound-recall10  | Sound: recall@10                                        | >= 0.85   | dispatch      |
-| media-sound-mrr       | Sound: mean reciprocal rank                             | >= 0.55   | dispatch      |
-| media-sound-moment    | Sound: moment accuracy                                  | >= 0.90   | dispatch      |
-| media-speech-recall10 | Speech: recall@10                                       | >= 0.85   | dispatch      |
-| media-speech-mrr      | Speech: mean reciprocal rank                            | >= 0.50   | dispatch      |
-| media-speech-moment   | Speech: moment accuracy                                 | >= 0.85   | dispatch      |
-| media-video-recall10  | Video: recall@10                                        | >= 0.85   | dispatch      |
-| media-video-mrr       | Video: mean reciprocal rank                             | >= 0.80   | dispatch      |
-| media-video-moment    | Video: moment accuracy                                  | >= 0.65   | dispatch      |
+| Id | Measure | Bar | Where |
+| --- | --- | --- | --- |
+| look-category | By look: at least 3 of the top 5 share the kind | >= 0.85 | dispatch |
+| look-recall10 | By look: recall@10, same kind and group | >= 0.65 | dispatch |
+| look-pixel16 | By look: recall@10 on pixel art | >= 0.50 | dispatch |
+| words-image-p5 | By words, P@5: image vector only | >= 0.45 | dispatch |
+| words-shipped-p5 | By words, P@5: shipped mode | >= 0.65 | dispatch |
+| filters-rebuild | Filters return only matching rows; rebuild is identical | = 100% | test |
+| text-query-p95 | Text query p95 | <= 150 ms | reference box |
+| image-query-p95 | Image query p95 | <= 500 ms | reference box |
+| search-10k | Search over 10,000 documents, fresh | < 1000 ms | reference box |
+| indexing | Indexing, per image | <= 150 ms | reference box |
+| freshness-2000 | Freshness, no changes, 2,000 files | <= 100 ms | reference box |
+| media-sound-recall10 | Sound: recall@10 | >= 0.85 | dispatch |
+| media-sound-mrr | Sound: mean reciprocal rank | >= 0.55 | dispatch |
+| media-sound-moment | Sound: moment accuracy | >= 0.90 | dispatch |
+| media-speech-recall10 | Speech: recall@10 | >= 0.85 | dispatch |
+| media-speech-mrr | Speech: mean reciprocal rank | >= 0.50 | dispatch |
+| media-speech-moment | Speech: moment accuracy | >= 0.85 | dispatch |
+| media-video-recall10 | Video: recall@10 | >= 0.85 | dispatch |
+| media-video-mrr | Video: mean reciprocal rank | >= 0.80 | dispatch |
+| media-video-moment | Video: moment accuracy | >= 0.65 | dispatch |
 
 `words-shipped-p5` was set from the first run on the judged labels: 0.736, standard error 0.036, so 0.65.
 
@@ -131,27 +131,27 @@ Every question searches the entire index. Recall@10 averages the fraction of rel
 
 The baseline below used the default local setup on Linux with Node 26.15.0 and GroveConvert 1.7.1. Bekko embeds each passage with its title and heading path. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
 
-| Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
-| ---------- | --------: | --------: | -----: | --------------: |
-| Overall    |       335 |    0.9970 | 0.9213 |          0.7970 |
-| literal    |       101 |    1.0000 | 0.9851 |          0.9307 |
-| paraphrase |        99 |    0.9899 | 0.7733 |          0.5354 |
-| name       |        13 |    1.0000 | 1.0000 |          1.0000 |
-| id         |        17 |    1.0000 | 0.9706 |          0.9412 |
-| code       |        18 |    1.0000 | 0.9213 |          0.7778 |
-| rare       |        25 |    1.0000 | 1.0000 |          1.0000 |
-| phrase     |        22 |    1.0000 | 1.0000 |          1.0000 |
-| name-many  |        11 |    1.0000 | 1.0000 |          0.5455 |
-| code-many  |         5 |    1.0000 | 1.0000 |          1.0000 |
-| one-word   |        11 |    1.0000 | 0.9545 |          0.6364 |
-| name-plus  |        13 |    1.0000 | 1.0000 |          0.9231 |
-| docx       |        35 |    0.9714 | 0.8362 |          0.6857 |
-| pptx       |        23 |    1.0000 | 0.8040 |          0.7391 |
-| xlsx       |        40 |    1.0000 | 0.9244 |          0.8250 |
-| scan       |        25 |    1.0000 | 0.9680 |          0.9600 |
-| pdf        |        72 |    1.0000 | 0.9618 |          0.7778 |
-| md         |       105 |    1.0000 | 0.9202 |          0.7905 |
-| html       |        35 |    1.0000 | 0.9667 |          0.8571 |
+| Group | Questions | Recall@10 | MRR | Anchor accuracy |
+| --- | ---: | ---: | ---: | ---: |
+| Overall | 335 | 0.9970 | 0.9213 | 0.7970 |
+| literal | 101 | 1.0000 | 0.9851 | 0.9307 |
+| paraphrase | 99 | 0.9899 | 0.7733 | 0.5354 |
+| name | 13 | 1.0000 | 1.0000 | 1.0000 |
+| id | 17 | 1.0000 | 0.9706 | 0.9412 |
+| code | 18 | 1.0000 | 0.9213 | 0.7778 |
+| rare | 25 | 1.0000 | 1.0000 | 1.0000 |
+| phrase | 22 | 1.0000 | 1.0000 | 1.0000 |
+| name-many | 11 | 1.0000 | 1.0000 | 0.5455 |
+| code-many | 5 | 1.0000 | 1.0000 | 1.0000 |
+| one-word | 11 | 1.0000 | 0.9545 | 0.6364 |
+| name-plus | 13 | 1.0000 | 1.0000 | 0.9231 |
+| docx | 35 | 0.9714 | 0.8362 | 0.6857 |
+| pptx | 23 | 1.0000 | 0.8040 | 0.7391 |
+| xlsx | 40 | 1.0000 | 0.9244 | 0.8250 |
+| scan | 25 | 1.0000 | 0.9680 | 0.9600 |
+| pdf | 72 | 1.0000 | 0.9618 | 0.7778 |
+| md | 105 | 1.0000 | 0.9202 | 0.7905 |
+| html | 35 | 1.0000 | 0.9667 | 0.8571 |
 
 The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
 
@@ -163,42 +163,42 @@ The defaults are `bekko-embedding-v1-a25m` for text, no reranker, and rankings [
 
 The questions are split in two by the document that answers them, and the photo questions by turns. The weights and limits were chosen on one half. These are from the other.
 
-| Library                        | Questions                    | Before        | Now           | Difference, 95% interval |
-| ------------------------------ | ---------------------------- | ------------- | ------------- | -----------------------: |
-| 35 files                       | 159 about a document         | 0.540 (36.5%) | 0.876 (80.5%) |            0.336 ± 0.173 |
-| 35 files                       | 75 names, ids, codes, quotes | 0.896 (82.7%) | 0.965 (94.7%) |            0.069 ± 0.061 |
-| 422 files                      | 159 about a document         | 0.476 (31.4%) | 0.716 (64.8%) |            0.240 ± 0.110 |
-| 422 files                      | 75 names, ids, codes, quotes | 0.668 (53.3%) | 0.896 (82.7%) |            0.227 ± 0.099 |
-| 35 files and 316 images        | 159 about a document         | 0.461 (26.4%) | 0.827 (74.2%) |            0.367 ± 0.127 |
-| 35 files and 316 images        | 75 names, ids, codes, quotes | 0.718 (61.3%) | 0.962 (94.7%) |            0.244 ± 0.086 |
-| 35 files and 316 images        | 30 for a picture             | 0.380 (23.3%) | 0.762 (66.7%) |            0.382 ± 0.143 |
-| 488 passages, English          | 454                          | 0.936 (90.7%) | 0.947 (92.3%) |            0.010 ± 0.016 |
-| 488 passages, Spanish          | 454                          | 0.651 (54.8%) | 0.929 (90.3%) |            0.279 ± 0.042 |
-| 488 passages, German           | 454                          | 0.718 (63.7%) | 0.927 (89.6%) |            0.209 ± 0.036 |
-| 488 passages, Japanese         | 454                          | 0.286 (18.7%) | 0.919 (88.1%) |            0.634 ± 0.042 |
-| 488 passages, Chinese          | 454                          | 0.456 (36.3%) | 0.907 (86.8%) |            0.450 ± 0.049 |
-| 488 passages, Arabic           | 454                          | 0.193 (9.0%)  | 0.862 (81.1%) |            0.669 ± 0.042 |
-| 488 passages, Hindi            | 454                          | 0.191 (10.1%) | 0.818 (75.6%) |            0.627 ± 0.042 |
-| 488 passages, English → German | 454                          | 0.482 (38.3%) | 0.883 (83.3%) |            0.400 ± 0.049 |
+| Library | Questions | Before | Now | Difference, 95% interval |
+| --- | --- | --- | --- | ---: |
+| 35 files | 159 about a document | 0.540 (36.5%) | 0.876 (80.5%) | 0.336 ± 0.173 |
+| 35 files | 75 names, ids, codes, quotes | 0.896 (82.7%) | 0.965 (94.7%) | 0.069 ± 0.061 |
+| 422 files | 159 about a document | 0.476 (31.4%) | 0.716 (64.8%) | 0.240 ± 0.110 |
+| 422 files | 75 names, ids, codes, quotes | 0.668 (53.3%) | 0.896 (82.7%) | 0.227 ± 0.099 |
+| 35 files and 316 images | 159 about a document | 0.461 (26.4%) | 0.827 (74.2%) | 0.367 ± 0.127 |
+| 35 files and 316 images | 75 names, ids, codes, quotes | 0.718 (61.3%) | 0.962 (94.7%) | 0.244 ± 0.086 |
+| 35 files and 316 images | 30 for a picture | 0.380 (23.3%) | 0.762 (66.7%) | 0.382 ± 0.143 |
+| 488 passages, English | 454 | 0.936 (90.7%) | 0.947 (92.3%) | 0.010 ± 0.016 |
+| 488 passages, Spanish | 454 | 0.651 (54.8%) | 0.929 (90.3%) | 0.279 ± 0.042 |
+| 488 passages, German | 454 | 0.718 (63.7%) | 0.927 (89.6%) | 0.209 ± 0.036 |
+| 488 passages, Japanese | 454 | 0.286 (18.7%) | 0.919 (88.1%) | 0.634 ± 0.042 |
+| 488 passages, Chinese | 454 | 0.456 (36.3%) | 0.907 (86.8%) | 0.450 ± 0.049 |
+| 488 passages, Arabic | 454 | 0.193 (9.0%) | 0.862 (81.1%) | 0.669 ± 0.042 |
+| 488 passages, Hindi | 454 | 0.191 (10.1%) | 0.818 (75.6%) | 0.627 ± 0.042 |
+| 488 passages, English → German | 454 | 0.482 (38.3%) | 0.883 (83.3%) | 0.400 ± 0.049 |
 
 The 35 files are the 19 above and 16 more spreadsheets. The 422 are those and 387 unrelated ones, all openly licensed. The images are those of the [labelled library](#method), without captions. The passages are those of the [language bench](#language-bench). The files beyond the 19 are not in the repository.
 
 The same rankings alone and mixed, over all the questions, with three text models. The last column is the mix less the better of vectors and keywords.
 
-| Text model, library  | Questions               | Vectors | Keywords |   Mix | Against the better |
-| -------------------- | ----------------------- | ------: | -------: | ----: | -----------------: |
-| Bekko, 35 files      | 156 that quote the text |   0.978 |    0.980 | 0.990 |      0.011 ± 0.017 |
-| Bekko, 35 files      | 159 in other words      |   0.794 |    0.403 | 0.800 |      0.006 ± 0.019 |
-| Bekko, 35 files      | 144 names, ids, codes   |   0.616 |    0.976 | 0.972 |     -0.004 ± 0.008 |
-| Bekko, 422 files     | 156 that quote the text |   0.916 |    0.953 | 0.934 |     -0.019 ± 0.038 |
-| Bekko, 422 files     | 159 in other words      |   0.585 |    0.233 | 0.560 |     -0.025 ± 0.023 |
-| Bekko, 422 files     | 144 names, ids, codes   |   0.387 |    0.898 | 0.882 |     -0.016 ± 0.020 |
-| E5 small, 422 files  | 156 that quote the text |   0.860 |    0.963 | 0.939 |     -0.023 ± 0.038 |
-| E5 small, 422 files  | 159 in other words      |   0.298 |    0.245 | 0.318 |      0.020 ± 0.031 |
-| E5 small, 422 files  | 144 names, ids, codes   |   0.240 |    0.896 | 0.878 |     -0.018 ± 0.014 |
-| MiniLM L6, 422 files | 156 that quote the text |   0.852 |    0.961 | 0.911 |     -0.051 ± 0.047 |
-| MiniLM L6, 422 files | 159 in other words      |   0.565 |    0.238 | 0.546 |     -0.019 ± 0.020 |
-| MiniLM L6, 422 files | 144 names, ids, codes   |   0.368 |    0.899 | 0.894 |     -0.005 ± 0.021 |
+| Text model, library | Questions | Vectors | Keywords | Mix | Against the better |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Bekko, 35 files | 156 that quote the text | 0.978 | 0.980 | 0.990 | 0.011 ± 0.017 |
+| Bekko, 35 files | 159 in other words | 0.794 | 0.403 | 0.800 | 0.006 ± 0.019 |
+| Bekko, 35 files | 144 names, ids, codes | 0.616 | 0.976 | 0.972 | -0.004 ± 0.008 |
+| Bekko, 422 files | 156 that quote the text | 0.916 | 0.953 | 0.934 | -0.019 ± 0.038 |
+| Bekko, 422 files | 159 in other words | 0.585 | 0.233 | 0.560 | -0.025 ± 0.023 |
+| Bekko, 422 files | 144 names, ids, codes | 0.387 | 0.898 | 0.882 | -0.016 ± 0.020 |
+| E5 small, 422 files | 156 that quote the text | 0.860 | 0.963 | 0.939 | -0.023 ± 0.038 |
+| E5 small, 422 files | 159 in other words | 0.298 | 0.245 | 0.318 | 0.020 ± 0.031 |
+| E5 small, 422 files | 144 names, ids, codes | 0.240 | 0.896 | 0.878 | -0.018 ± 0.014 |
+| MiniLM L6, 422 files | 156 that quote the text | 0.852 | 0.961 | 0.911 | -0.051 ± 0.047 |
+| MiniLM L6, 422 files | 159 in other words | 0.565 | 0.238 | 0.546 | -0.019 ± 0.020 |
+| MiniLM L6, 422 files | 144 names, ids, codes | 0.368 | 0.899 | 0.894 | -0.005 ± 0.021 |
 
 - In the seven languages, and for English questions about German passages, the mix scores above both rankings with Bekko and with E5. MiniLM reads English only: in the other languages its mix falls far below keywords alone, Japanese to 0.218 from 0.785.
 - The loss on questions in other words, with Bekko on 422 files, comes from the pictures' share. Without the picture ranking the mix scores 0.582, 0.004 ± 0.018 below vectors.
@@ -208,11 +208,11 @@ The same rankings alone and mixed, over all the questions, with three text model
 
 Changes that were tried, chosen on one half and measured on the other, with Bekko:
 
-| Change                                    | 422 files, 159 about a document | 30 for a picture |
-| ----------------------------------------- | ------------------------------: | ---------------: |
-| None                                      |                           0.716 |            0.762 |
-| Keyword weight times 1.3                  |                   0.014 ± 0.013 |   -0.034 ± 0.037 |
-| Keyword weight times 1.3, picture odds 13 |                  -0.003 ± 0.013 |   -0.034 ± 0.037 |
+| Change | 422 files, 159 about a document | 30 for a picture |
+| --- | ---: | ---: |
+| None | 0.716 | 0.762 |
+| Keyword weight times 1.3 | 0.014 ± 0.013 | -0.034 ± 0.037 |
+| Keyword weight times 1.3, picture odds 13 | -0.003 ± 0.013 | -0.034 ± 0.037 |
 
 Neither gains enough to pay for what the picture questions lose, so the defaults stay. Other powers of the keyword weight, and an anchor at the 25th, 50th, 200th or 400th passage instead of the 100th, did no better than the factor of 1.3 on the first half. Picture odds of 30 there took the picture questions from 0.738 to 0.774 and the questions about a document from 0.901 to 0.848.
 
@@ -229,15 +229,15 @@ Scores the same questions with a [reranker](models.md#reranking) as `rerankedQua
 
 The scores on all 335 questions, on 2026-12-25. The two columns under "in other words" are for the 99 paraphrases among them. The cost is what the route reported, or its tokens at the [listed price](models.md#hosted-rerankers); the gateway's is at Jev's half price through 2026.
 
-| Reranker                                | MRR    | Right document and place first | MRR, in other words | Right document and place first, in other words | First hit's passage answers | First hit's text answers at 8,000 characters | Added ms | Cost of 1,000 searches |
-| --------------------------------------- | ------ | ------------------------------ | ------------------- | ---------------------------------------------- | --------------------------- | -------------------------------------------- | -------- | ---------------------- |
-| None, the default                       | 0.9213 | 79.7%                          | 0.773               | 53.5%                                          |                             |                                              |          |                        |
-| Local (`ms-marco-MiniLM-L-6-v2`)        | 0.9084 | 79.4%                          | 0.722               | 47.5%                                          | 71.3%                       | 84.2%                                        | 178      |                        |
-| `gateway/typesafe-ai/jev-1.16.0`        | 0.9896 | 93.1%                          | 0.970               | 88.9%                                          |                             |                                              | 297      | $0.20                  |
-| `gateway/voyage/rerank-3`               | 0.9796 | 90.7%                          | 0.946               | 79.8%                                          | 86.3%                       | 93.7%                                        | 338      | $0.41                  |
-| `cloudflare/typesafe/jev`               | 0.9615 | 88.4%                          | 0.935               | 81.8%                                          | 83.0%                       | 91.3%                                        | 266      | $0.42                  |
-| `cloudflare/typesafe/jev-1.14.0`        | 0.9660 | 88.1%                          | 0.937               | 78.8%                                          | 83.0%                       | 91.3%                                        | 239      | $0.42                  |
-| `cloudflare/@cf/baai/bge-reranker-base` | 0.8773 | 77.3%                          | 0.667               | 46.5%                                          | 71.6%                       | 80.3%                                        | 497      | $0.07                  |
+| Reranker | MRR | Right document and place first | MRR, in other words | Right document and place first, in other words | First hit's passage answers | First hit's text answers at 8,000 characters | Added ms | Cost of 1,000 searches |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| None, the default | 0.9213 | 79.7% | 0.773 | 53.5% | |  | |  |
+| Local (`ms-marco-MiniLM-L-6-v2`) | 0.9084 | 79.4% | 0.722 | 47.5% | 71.3% | 84.2% | 178 | |
+| `gateway/typesafe-ai/jev-1.16.0` | 0.9896 | 93.1% | 0.970 | 88.9% | |  | 297 | $0.20 |
+| `gateway/voyage/rerank-3` | 0.9796 | 90.7% | 0.946 | 79.8% | 86.3% | 93.7% | 338 | $0.41 |
+| `cloudflare/typesafe/jev` | 0.9615 | 88.4% | 0.935 | 81.8% | 83.0% | 91.3% | 266 | $0.42 |
+| `cloudflare/typesafe/jev-1.14.0` | 0.9660 | 88.1% | 0.937 | 78.8% | 83.0% | 91.3% | 239 | $0.42 |
+| `cloudflare/@cf/baai/bge-reranker-base` | 0.8773 | 77.3% | 0.667 | 46.5% | 71.6% | 80.3% | 497 | $0.07 |
 
 - `cloudflare/@cf/baai/bge-reranker-base` scores below no reranker and below the local one, so it is not among the rerankers with built-in settings.
 - The hosted rerankers do not change the [defaults](#search-defaults). They win mostly on questions in other words, which is also where the mix of rankings loses a little on the larger library, but every search then sends passages to a service and is billed. The local one gains nothing here.
@@ -246,13 +246,13 @@ The scores on all 335 questions, on 2026-12-25. The two columns under "in other 
 
 The rerankers of the `openrouter` route were last scored on 200 of these questions, the literal ones and the paraphrases, with the search and the text index as they were before, where none had an MRR of 0.7037 and 45.5% right document and place first. So these compare with each other, not with the table above:
 
-| Reranker                           | MRR    | Right document and place first |
-| ---------------------------------- | ------ | ------------------------------ |
-| `openrouter/typesafe/jev-1.16`     | 0.9473 | 84.5%                          |
-| `openrouter/mongodb/rerank-3`      | 0.9611 | 89.0%                          |
-| `openrouter/mongodb/rerank-3-lite` | 0.9492 | 87.5%                          |
-| `openrouter/cohere/rerank-5-pro`   | 0.9556 | 88.0%                          |
-| `openrouter/cohere/rerank-5-fast`  | 0.9477 | 85.0%                          |
+| Reranker | MRR | Right document and place first |
+| --- | --- | --- |
+| `openrouter/typesafe/jev-1.16` | 0.9473 | 84.5% |
+| `openrouter/mongodb/rerank-3` | 0.9611 | 89.0% |
+| `openrouter/mongodb/rerank-3-lite` | 0.9492 | 87.5% |
+| `openrouter/cohere/rerank-5-pro` | 0.9556 | 88.0% |
+| `openrouter/cohere/rerank-5-fast` | 0.9477 | 85.0% |
 
 ### Local rerankers on a larger library
 
@@ -274,12 +274,12 @@ The bars score which document and place come first. This run scores what a reade
 
 The questions are split in two by the answer's document. The limit was chosen on one half, of 103 questions, and the other 97 check it. Characters are the mean the first hit returned.
 
-| Returned text    | Choosing: first hit | First three | Characters | Checking: first hit | First three | Characters |
-| ---------------- | ------------------: | ----------: | ---------: | ------------------: | ----------: | ---------: |
-| Passage          |               49.5% |       53.4% |        719 |               47.4% |       53.6% |        629 |
-| Context of 2,000 |               58.3% |       68.9% |      1,607 |               59.8% |       70.1% |      1,490 |
-| Context of 4,000 |               70.9% |       82.5% |      3,312 |               66.0% |       79.4% |      3,093 |
-| Context of 8,000 |               71.8% |       85.4% |      5,548 |               68.0% |       82.5% |      5,444 |
+| Returned text | Choosing: first hit | First three | Characters | Checking: first hit | First three | Characters |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Passage | 49.5% | 53.4% | 719 | 47.4% | 53.6% | 629 |
+| Context of 2,000 | 58.3% | 68.9% | 1,607 | 59.8% | 70.1% | 1,490 |
+| Context of 4,000 | 70.9% | 82.5% | 3,312 | 66.0% | 79.4% | 3,093 |
+| Context of 8,000 | 71.8% | 85.4% | 5,548 | 68.0% | 82.5% | 5,444 |
 
 An MCP `find` returns up to 8,000 characters, which puts answers first. 4,000 comes close at under 60% of the text.
 
@@ -287,14 +287,14 @@ Context is drawn from five passages because that beats widening one. With GroveC
 
 Longer passages did not help. With GroveConvert 1.5.0, `nomic-embed-text-v1.5`, whose window is 8,192 tokens, and a context of 8,000 characters:
 
-| Passages embedded                               | Choosing: first hit | First three | Checking: first hit | First three |
-| ----------------------------------------------- | ------------------: | ----------: | ------------------: | ----------: |
-| Up to 256 tokens, with title and headings       |               70.9% |       81.6% |               70.1% |       84.5% |
-| Up to 400 tokens, with title and headings       |               67.0% |       79.6% |               62.9% |       79.4% |
-| Up to 600 tokens, with title and headings       |               67.0% |       78.6% |               60.8% |       79.4% |
-| Up to 1,000 characters, with title and headings |               71.8% |       80.6% |               66.0% |       82.5% |
-| Up to 2,000 characters, with title and headings |               68.0% |       77.7% |               64.9% |       81.4% |
-| Up to 2,000 characters, alone                   |               64.1% |       72.8% |               64.9% |       77.3% |
+| Passages embedded | Choosing: first hit | First three | Checking: first hit | First three |
+| --- | ---: | ---: | ---: | ---: |
+| Up to 256 tokens, with title and headings | 70.9% | 81.6% | 70.1% | 84.5% |
+| Up to 400 tokens, with title and headings | 67.0% | 79.6% | 62.9% | 79.4% |
+| Up to 600 tokens, with title and headings | 67.0% | 78.6% | 60.8% | 79.4% |
+| Up to 1,000 characters, with title and headings | 71.8% | 80.6% | 66.0% | 82.5% |
+| Up to 2,000 characters, with title and headings | 68.0% | 77.7% | 64.9% | 81.4% |
+| Up to 2,000 characters, alone | 64.1% | 72.8% | 64.9% | 77.3% |
 
 Hosted models, whose tokenizer is not at hand, get up to 1,000 characters with title and headings.
 
@@ -304,11 +304,11 @@ After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP
 
 The scores below are mean reciprocal ranks without a reranker and without the picture ranking. The time is for indexing one passage on one processor of a GitHub runner, storing included.
 
-| Text encoder              |       Bytes | ms a passage | English documents, 200 questions | English passages | Japanese passages |
-| ------------------------- | ----------: | -----------: | -------------------------------: | ---------------: | ----------------: |
-| `bekko-embedding-v1-a25m` | 233,712,076 |          481 |                            0.879 |            0.949 |             0.930 |
-| `multilingual-e5-small`   | 135,392,016 |          420 |                            0.770 |            0.951 |             0.907 |
-| `all-MiniLM-L6-v2`        |  23,685,047 |          378 |                            0.890 |            0.937 |             0.167 |
+| Text encoder | Bytes | ms a passage | English documents, 200 questions | English passages | Japanese passages |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bekko-embedding-v1-a25m` | 233,712,076 | 481 | 0.879 | 0.949 | 0.930 |
+| `multilingual-e5-small` | 135,392,016 | 420 | 0.770 | 0.951 | 0.907 |
+| `all-MiniLM-L6-v2` | 23,685,047 | 378 | 0.890 | 0.937 | 0.167 |
 
 The passages are those of the [language bench](#language-bench). Bekko is the default: it scores within the margin of error of MiniLM on the English documents (-0.011 ± 0.025), and finds the other languages that MiniLM misses. For a smaller model for English alone, serve one from a [local model server](hosted.md#local-model-servers).
 
@@ -316,11 +316,11 @@ The passages are those of the [language bench](#language-bench). Bekko is the de
 
 `node bench/documents/hosted.ts <route>/<vendor>/<model> --embedder-key-env <NAME>` scores a hosted embedder on the same files and questions, and reports the tokens and dollars the service says it used. It is billed to the key in that variable. `--embedder-dimension` and `--allow-retention` work as on the CLI. `--once` sends one request with two short texts and scores nothing. `node bench/documents/hosted.ts local` scores the default text encoder in the same way, for comparison. Nothing is reranked: the local reranker does not run beside a hosted embedder.
 
-| Text encoder                                     | Vectors alone: MRR | Right document and place first | With full text (default): MRR | Right document and place first | Tokens |    Cost |
-| ------------------------------------------------ | -----------------: | -----------------------------: | ----------------------------: | -----------------------------: | -----: | ------: |
-| `all-MiniLM-L6-v2`, local                        |             0.8728 |                          65.0% |                        0.8080 |                          61.5% |        |         |
-| `openrouter/openai/text-embedding-3-small`, 1536 |             0.9372 |                          77.0% |                        0.8556 |                          65.5% | 58,449 | $0.0012 |
-| `openrouter/openai/text-embedding-3-large`, 3072 |             0.9548 |                          83.0% |                        0.8523 |                          67.5% | 58,449 | $0.0076 |
+| Text encoder | Vectors alone: MRR | Right document and place first | With full text (default): MRR | Right document and place first | Tokens | Cost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `all-MiniLM-L6-v2`, local | 0.8728 | 65.0% | 0.8080 | 61.5% | |  |
+| `openrouter/openai/text-embedding-3-small`, 1536 | 0.9372 | 77.0% | 0.8556 | 65.5% | 58,449 | $0.0012 |
+| `openrouter/openai/text-embedding-3-large`, 3072 | 0.9548 | 83.0% | 0.8523 | 67.5% | 58,449 | $0.0076 |
 
 Run at `4b5d85c` on December 23, 2026, with zero data retention. The tokens and cost cover the 19 documents and each question three times, as OpenRouter reported them. For all three encoders, a search by vectors alone (`mode: "vector"`) ranked these questions better than the default search, which then joined them with full text by rank. [Search defaults](#search-defaults) has scores for the mix that replaced it. With the local reranker, MiniLM reaches 0.8147 and 64.0%.
 
@@ -334,9 +334,9 @@ node bench/documents/compare.ts --fixture --text-url http://127.0.0.1:11434/v1 -
 
 At `1308266` on Linux with Node 26.15.0, the endpoint ran on CPU and returned 384-dimensional vectors. A temporary Node HTTP server served the [pinned multilingual E5 model](../bench/documents/candidates.json) on loopback. To match its configuration, load that candidate with [`loadTextModel`](../src/text-model.ts) and pass the input strings from each `POST /v1/embeddings` to `embedTexts` unchanged, without query or passage prefixes.
 
-| Text encoder            | Route    | Quantized ONNX bytes | Vector recall@10 | Vector MRR | Vector anchor accuracy |
-| ----------------------- | -------- | -------------------: | ---------------: | ---------: | ---------------------: |
-| `multilingual-e5-small` | Endpoint |          118,308,185 |             1.00 |       1.00 |                   1.00 |
+| Text encoder | Route | Quantized ONNX bytes | Vector recall@10 | Vector MRR | Vector anchor accuracy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `multilingual-e5-small` | Endpoint | 118,308,185 | 1.00 | 1.00 | 1.00 |
 
 Hybrid and keyword search also returned the answering section first for both literal queries. With only two documents, both fit inside the top ten. The fixture checks that the endpoint works end to end, but cannot show which model is better.
 
@@ -371,16 +371,16 @@ Scores are the mean reciprocal rank (MRR) of the right passage in the first ten 
 
 With `bekko-embedding-v1-a25m` and no reranker. The last row asks English questions about German documents.
 
-| Questions and documents |       Keyword |        Vector |          Both |
-| ----------------------- | ------------: | ------------: | ------------: |
-| English                 | 0.912 ± 0.018 | 0.931 ± 0.016 | 0.949 ± 0.014 |
-| Spanish                 | 0.832 ± 0.025 | 0.908 ± 0.018 | 0.929 ± 0.016 |
-| German                  | 0.817 ± 0.026 | 0.912 ± 0.018 | 0.932 ± 0.016 |
-| Japanese                | 0.791 ± 0.026 | 0.921 ± 0.017 | 0.930 ± 0.015 |
-| Chinese                 | 0.880 ± 0.022 | 0.906 ± 0.018 | 0.924 ± 0.016 |
-| Arabic                  | 0.721 ± 0.030 | 0.865 ± 0.022 | 0.881 ± 0.021 |
-| Hindi                   | 0.691 ± 0.031 | 0.823 ± 0.025 | 0.842 ± 0.024 |
-| English → German        | 0.386 ± 0.037 | 0.894 ± 0.019 | 0.898 ± 0.019 |
+| Questions and documents | Keyword | Vector | Both |
+| --- | ---: | ---: | ---: |
+| English | 0.912 ± 0.018 | 0.931 ± 0.016 | 0.949 ± 0.014 |
+| Spanish | 0.832 ± 0.025 | 0.908 ± 0.018 | 0.929 ± 0.016 |
+| German | 0.817 ± 0.026 | 0.912 ± 0.018 | 0.932 ± 0.016 |
+| Japanese | 0.791 ± 0.026 | 0.921 ± 0.017 | 0.930 ± 0.015 |
+| Chinese | 0.880 ± 0.022 | 0.906 ± 0.018 | 0.924 ± 0.016 |
+| Arabic | 0.721 ± 0.030 | 0.865 ± 0.022 | 0.881 ± 0.021 |
+| Hindi | 0.691 ± 0.031 | 0.823 ± 0.025 | 0.842 ± 0.024 |
+| English → German | 0.386 ± 0.037 | 0.894 ± 0.019 | 0.898 ± 0.019 |
 
 - Both together score highest in every row.
 - Arabic and Hindi score 0.07 and 0.11 below English. The other four are at most 0.03 below.
@@ -395,27 +395,27 @@ These are from GitHub's hosted runners, on CPU with Node 26.15.0.
 
 The mean reciprocal rank, without a reranker, at commit `27bd021`:
 
-| Questions and documents |       Keyword |        Vector |          Both |
-| ----------------------- | ------------: | ------------: | ------------: |
-| English                 | 0.913 ± 0.018 | 0.933 ± 0.016 | 0.951 ± 0.013 |
-| Spanish                 | 0.835 ± 0.025 | 0.900 ± 0.019 | 0.910 ± 0.018 |
-| German                  | 0.817 ± 0.026 | 0.892 ± 0.019 | 0.894 ± 0.020 |
-| Japanese                | 0.791 ± 0.026 | 0.875 ± 0.021 | 0.896 ± 0.019 |
-| Chinese                 | 0.880 ± 0.022 | 0.906 ± 0.018 | 0.925 ± 0.017 |
-| Arabic                  | 0.720 ± 0.030 | 0.842 ± 0.023 | 0.826 ± 0.025 |
-| Hindi                   | 0.691 ± 0.031 | 0.796 ± 0.026 | 0.797 ± 0.027 |
-| Spanish → English       | 0.341 ± 0.037 | 0.890 ± 0.020 | 0.815 ± 0.023 |
-| German → English        | 0.367 ± 0.038 | 0.888 ± 0.020 | 0.846 ± 0.022 |
-| Japanese → English      | 0.064 ± 0.019 | 0.833 ± 0.024 | 0.824 ± 0.025 |
-| Chinese → English       | 0.065 ± 0.020 | 0.888 ± 0.020 | 0.887 ± 0.020 |
-| Arabic → English        | 0.040 ± 0.016 | 0.787 ± 0.026 | 0.788 ± 0.026 |
-| Hindi → English         | 0.031 ± 0.013 | 0.758 ± 0.028 | 0.760 ± 0.028 |
-| English → Spanish       | 0.357 ± 0.037 | 0.897 ± 0.019 | 0.766 ± 0.026 |
-| English → German        | 0.386 ± 0.037 | 0.906 ± 0.018 | 0.750 ± 0.026 |
-| English → Japanese      | 0.066 ± 0.020 | 0.891 ± 0.019 | 0.836 ± 0.021 |
-| English → Chinese       | 0.149 ± 0.028 | 0.891 ± 0.020 | 0.824 ± 0.023 |
-| English → Arabic        | 0.045 ± 0.017 | 0.851 ± 0.023 | 0.800 ± 0.024 |
-| English → Hindi         | 0.049 ± 0.017 | 0.864 ± 0.021 | 0.822 ± 0.022 |
+| Questions and documents | Keyword | Vector | Both |
+| --- | ---: | ---: | ---: |
+| English | 0.913 ± 0.018 | 0.933 ± 0.016 | 0.951 ± 0.013 |
+| Spanish | 0.835 ± 0.025 | 0.900 ± 0.019 | 0.910 ± 0.018 |
+| German | 0.817 ± 0.026 | 0.892 ± 0.019 | 0.894 ± 0.020 |
+| Japanese | 0.791 ± 0.026 | 0.875 ± 0.021 | 0.896 ± 0.019 |
+| Chinese | 0.880 ± 0.022 | 0.906 ± 0.018 | 0.925 ± 0.017 |
+| Arabic | 0.720 ± 0.030 | 0.842 ± 0.023 | 0.826 ± 0.025 |
+| Hindi | 0.691 ± 0.031 | 0.796 ± 0.026 | 0.797 ± 0.027 |
+| Spanish → English | 0.341 ± 0.037 | 0.890 ± 0.020 | 0.815 ± 0.023 |
+| German → English | 0.367 ± 0.038 | 0.888 ± 0.020 | 0.846 ± 0.022 |
+| Japanese → English | 0.064 ± 0.019 | 0.833 ± 0.024 | 0.824 ± 0.025 |
+| Chinese → English | 0.065 ± 0.020 | 0.888 ± 0.020 | 0.887 ± 0.020 |
+| Arabic → English | 0.040 ± 0.016 | 0.787 ± 0.026 | 0.788 ± 0.026 |
+| Hindi → English | 0.031 ± 0.013 | 0.758 ± 0.028 | 0.760 ± 0.028 |
+| English → Spanish | 0.357 ± 0.037 | 0.897 ± 0.019 | 0.766 ± 0.026 |
+| English → German | 0.386 ± 0.037 | 0.906 ± 0.018 | 0.750 ± 0.026 |
+| English → Japanese | 0.066 ± 0.020 | 0.891 ± 0.019 | 0.836 ± 0.021 |
+| English → Chinese | 0.149 ± 0.028 | 0.891 ± 0.020 | 0.824 ± 0.023 |
+| English → Arabic | 0.045 ± 0.017 | 0.851 ± 0.023 | 0.800 ± 0.024 |
+| English → Hindi | 0.049 ± 0.017 | 0.864 ± 0.021 | 0.822 ± 0.022 |
 
 Within one language its vectors score about the same as the default local model's.
 
@@ -491,17 +491,17 @@ All nine media bars were set from one run of the hand-run workflow `.github/work
 
 The bars hold for the default speech model, `parakeet-tdt-0.6b-v3`, too. Both models, with the code of `5eb363d` and the same CLAP and scene threshold:
 
-| Id                      | Count     | Parakeet (default) | Whisper | Bar  |
-| ----------------------- | --------- | ------------------ | ------- | ---- |
-| `media-sound-recall10`  | 8 queries | 1.000              | 1.000   | 0.85 |
-| `media-sound-mrr`       | 8 queries | 0.830              | 0.726   | 0.55 |
-| `media-sound-moment`    | 11 clips  | 0.909              | 0.909   | 0.90 |
-| `media-speech-recall10` | 8 queries | 1.000              | 1.000   | 0.85 |
-| `media-speech-mrr`      | 8 queries | 0.813              | 0.750   | 0.50 |
-| `media-speech-moment`   | 8 clips   | 1.000              | 1.000   | 0.85 |
-| `media-video-recall10`  | 9 queries | 1.000              | 1.000   | 0.85 |
-| `media-video-mrr`       | 9 queries | 0.907              | 0.944   | 0.80 |
-| `media-video-moment`    | 9 clips   | 0.667              | 0.889   | 0.65 |
+| Id | Count | Parakeet (default) | Whisper | Bar |
+| --- | --- | --- | --- | --- |
+| `media-sound-recall10` | 8 queries | 1.000 | 1.000 | 0.85 |
+| `media-sound-mrr` | 8 queries | 0.830 | 0.726 | 0.55 |
+| `media-sound-moment` | 11 clips | 0.909 | 0.909 | 0.90 |
+| `media-speech-recall10` | 8 queries | 1.000 | 1.000 | 0.85 |
+| `media-speech-mrr` | 8 queries | 0.813 | 0.750 | 0.50 |
+| `media-speech-moment` | 8 clips | 1.000 | 1.000 | 0.85 |
+| `media-video-recall10` | 9 queries | 1.000 | 1.000 | 0.85 |
+| `media-video-mrr` | 9 queries | 0.907 | 0.944 | 0.80 |
+| `media-video-moment` | 9 clips | 0.667 | 0.889 | 0.65 |
 
 With so few queries and clips, one more miss moves a score by about 0.1. Whisper lands on the right moment in two more of the nine video clips. In the runs of the matrix, on GitHub's hosted runners, Parakeet transcribed a minute of audio in 1.2 to 3.5 s with a peak of 4.4 GB of memory for the whole bench, and Whisper in 35 to 71 s with 9.0 GB.
 
@@ -521,10 +521,10 @@ node bench/media/run.ts --fixture --cloudflare replay
 **Synthetic fixture results.** Replay without a recording returns the same vector for every Cloudflare request. Local models are scripted. The media fixture uses six solid-colour PNGs in place of video frames. These scores check indexing, ranking and bar comparisons. Live model quality is unmeasured. Search scored 0.958 over six queries against a minimum P@5 of 0.65. Media exits 1 because both sound and speech miss the moment bar and video misses the MRR and moment bars.
 
 | EmbeddingGemma 2 fixture | Recall@10 / minimum | MRR / minimum | Moment / minimum |
-| ------------------------ | ------------------- | ------------- | ---------------- |
-| Sound                    | 1.000 / 0.85        | 1.000 / 0.55  | 0.667 / 0.90     |
-| Speech                   | 1.000 / 0.85        | 0.833 / 0.50  | 0.667 / 0.85     |
-| Video                    | 1.000 / 0.85        | 0.792 / 0.80  | 0.250 / 0.65     |
+| --- | --- | --- | --- |
+| Sound | 1.000 / 0.85 | 1.000 / 0.55 | 0.667 / 0.90 |
+| Speech | 1.000 / 0.85 | 0.833 / 0.50 | 0.667 / 0.85 |
+| Video | 1.000 / 0.85 | 0.792 / 0.80 | 0.250 / 0.65 |
 
 For a paid run on the labelled sets, set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_API_TOKEN` as in [Hosted embedders](hosted.md#cloudflare-workers-ai). These commands send benchmark inputs and queries to Workers AI and save hashes and vectors locally. Use new paths and protect the recordings as index data. Omit `--cloudflare-recording` and its path to run without saving. To repeat the comparisons from saved vectors, change `live` to `replay` with the same inputs and recording paths. A missing request fails replay.
 
@@ -547,20 +547,20 @@ From 10,000 vectors a space is searched through a [vector index](concepts.md#lan
 
 These settings were measured on 2026-12-24 against comparing every vector, on 850,000 texts that people wrote about photos: the COCO 2017 captions, pairs of them, and Localized Narratives, embedded with `all-MiniLM-L6-v2` (384 numbers each). The 400 questions are other people's captions of the same photos. The table is a plain LanceDB table in a folder on a local disk with 207 groups, on a machine shared with other work, with 4 threads for each library. `IVF_FLAT`, which keeps whole vectors, is what the index was before.
 
-| Index      | Size on disk | Memory of the process |  Build |
-| ---------- | -----------: | --------------------: | -----: |
-| `IVF_RQ`   |       215 MB |                0.5 GB | 15.9 s |
-| `IVF_FLAT` |     1,249 MB |               1.65 GB | 15.0 s |
+| Index | Size on disk | Memory of the process | Build |
+| --- | ---: | ---: | ---: |
+| `IVF_RQ` | 215 MB | 0.5 GB | 15.9 s |
+| `IVF_FLAT` | 1,249 MB | 1.65 GB | 15.0 s |
 
 Without a filter, by the rows asked for. The share is of the rows that comparing every vector returns, and the time is the median. A default search asks the store for 100 rows.
 
-| Rows asked for | `IVF_RQ`    | `IVF_FLAT`, every group | `IVF_FLAT`, `searchEffort` 0.9 |
-| -------------: | ----------- | ----------------------- | ------------------------------ |
-|             10 | 100%, 11 ms | 100%, 55 ms             | 99.90%, 37 ms                  |
-|            100 | 100%, 28 ms | 100%, 54 ms             | 99.92%, 38 ms                  |
-|            500 | 100%, 82 ms | 100%, 61 ms             | 99.94%, 50 ms                  |
-|          2,000 | 197 ms      | 62 ms                   | 58 ms                          |
-|         10,000 | 814 ms      | 76 ms                   | 70 ms                          |
+| Rows asked for | `IVF_RQ` | `IVF_FLAT`, every group | `IVF_FLAT`, `searchEffort` 0.9 |
+| ---: | --- | --- | --- |
+| 10 | 100%, 11 ms | 100%, 55 ms | 99.90%, 37 ms |
+| 100 | 100%, 28 ms | 100%, 54 ms | 99.92%, 38 ms |
+| 500 | 100%, 82 ms | 100%, 61 ms | 99.94%, 50 ms |
+| 2,000 | 197 ms | 62 ms | 58 ms |
+| 10,000 | 814 ms | 76 ms | 70 ms |
 
 The second look reads whole vectors from the table's files, which `IVF_FLAT` holds in memory, so a search that asks for more than about 300 rows is slower than it was. A search asks for that many when it pages far into its results, or when long documents fill the first rows with their own passages. Without the second look (factor 1) a search found 97.6% to 98.3% of the same rows, and its scores were the index's estimates.
 
@@ -568,15 +568,15 @@ Reading only the nearest groups does not pay with this index: at `searchEffort` 
 
 With a filter, 10 rows asked for.
 
-| Filter                           | Rows kept | `IVF_RQ`    | `IVF_FLAT`, every group | `IVF_FLAT`, `searchEffort` 0.9 |
-| -------------------------------- | --------: | ----------- | ----------------------- | ------------------------------ |
-| Random half                      |   425,000 | 100%, 44 ms | 100%, 95 ms             | 99.95%, 131 ms                 |
-| One kind of text, lying together |   591,871 | 100%, 40 ms | 100%, 72 ms             | 99.95%, 66 ms                  |
-| One collection of five           |   510,000 | 100%, 20 ms | 100%, 69 ms             | 99.95%, 35 ms                  |
-| Random tenth                     |    85,000 | 100%, 36 ms | 100%, 22 ms             | 99.7%, 35 ms                   |
-| A kind of 1%                     |     9,915 | 100%, 11 ms | 100%, 11 ms             | 99.8%, 7 ms                    |
-| One topic, lying together        |    18,528 | 100%, 33 ms | 100%, 32 ms             | 80.3%, 28 ms                   |
-| Random thousandth                |       850 | 100%, 33 ms | 100%, 31 ms             | 99.1%, 25 ms                   |
+| Filter | Rows kept | `IVF_RQ` | `IVF_FLAT`, every group | `IVF_FLAT`, `searchEffort` 0.9 |
+| --- | ---: | --- | --- | --- |
+| Random half | 425,000 | 100%, 44 ms | 100%, 95 ms | 99.95%, 131 ms |
+| One kind of text, lying together | 591,871 | 100%, 40 ms | 100%, 72 ms | 99.95%, 66 ms |
+| One collection of five | 510,000 | 100%, 20 ms | 100%, 69 ms | 99.95%, 35 ms |
+| Random tenth | 85,000 | 100%, 36 ms | 100%, 22 ms | 99.7%, 35 ms |
+| A kind of 1% | 9,915 | 100%, 11 ms | 100%, 11 ms | 99.8%, 7 ms |
+| One topic, lying together | 18,528 | 100%, 33 ms | 100%, 32 ms | 80.3%, 28 ms |
+| Random thousandth | 850 | 100%, 33 ms | 100%, 31 ms | 99.1%, 25 ms |
 
 A topic is the texts with one word in them. A search that asked for 2,000 rows of a filter that keeps 850 got all 850, each with its distance.
 
@@ -584,14 +584,14 @@ Rows that are almost equally near can change places. With 30 near copies of each
 
 Image vectors, where a text question lies outside the images' own cloud and its best scores are low and close together: the first 300,000 image vectors of LAION-400M (CLIP ViT-B/32, 512 numbers), asked with the text vectors and the image vectors of 400 further rows of that set. The true tenth score of a text question was 0.31 on average and the hundredth 0.28. A topic is the 3,000 images whose own texts are nearest one text.
 
-| Question | Filter                    | Rows kept | 10 rows asked for | 100 rows asked for |
-| -------- | ------------------------- | --------: | ----------------- | ------------------ |
-| Text     | None                      |   300,000 | 99.85%, 10 ms     | 99.97%, 30 ms      |
-| Text     | One topic, lying together |     3,000 | 100%, 20 ms       | 100%, 36 ms        |
-| Text     | Random 1%                 |     3,000 | 100%, 21 ms       | 100%, 39 ms        |
-| Image    | None                      |   300,000 | 100%, 7 ms        | 100%, 28 ms        |
-| Image    | One topic, lying together |     3,000 | 100%, 17 ms       | 100%, 41 ms        |
-| Image    | Random 1%                 |     3,000 | 100%, 19 ms       | 100%, 39 ms        |
+| Question | Filter | Rows kept | 10 rows asked for | 100 rows asked for |
+| --- | --- | ---: | --- | --- |
+| Text | None | 300,000 | 99.85%, 10 ms | 99.97%, 30 ms |
+| Text | One topic, lying together | 3,000 | 100%, 20 ms | 100%, 36 ms |
+| Text | Random 1% | 3,000 | 100%, 21 ms | 100%, 39 ms |
+| Image | None | 300,000 | 100%, 7 ms | 100%, 28 ms |
+| Image | One topic, lying together | 3,000 | 100%, 17 ms | 100%, 41 ms |
+| Image | Random 1% | 3,000 | 100%, 19 ms | 100%, 39 ms |
 
 Of the 400 text questions for 10 rows, 5 got another row in place of one, and the worst of those scored 0.0016 lower than the one it stood in for. The built-in image model (`siglip2-base`, 768 numbers) scores a text against an image lower still, a true tenth of 0.12: on 4,700 COCO val2017 photos asked with 300 captions and 300 further photos, a text question got at least 99.9% of the same first 10 and 99.98% of the first 100, and an image question 100%, with a filter that keeps a tenth lying together and without one.
 
@@ -617,20 +617,20 @@ The machine was busy with other work, which slows every sync call. A disk that i
 
 A patch embeds nothing, and writes the rows of its documents again with their vectors. Measured on 2026-12-24 in a folder of 10,000 documents (30,000 rows, 768 numbers per vector) on a local disk, on a machine shared with other work, with 4 threads for each library. Each patch changed one field of 10 documents. `Visible` counts from the start of the patch to the end of the first search with a filter on the new value, which found all of them. Two runs of 60 patches:
 
-|          |         Median | 95th percentile |
-| -------- | -------------: | --------------: |
-| Answered | 299 and 385 ms |  418 and 606 ms |
-| Visible  | 335 and 429 ms |  466 and 678 ms |
+| | Median | 95th percentile |
+| --- | ---: | ---: |
+| Answered | 299 and 385 ms | 418 and 606 ms |
+| Visible | 335 and 429 ms | 466 and 678 ms |
 
 A patch wrote 201 KB of new files (median). In a run of 340 patches it was 230 KB each (mean), and the upkeep after them, which took their rows into the indexes, wrote 262 MB, about 770 KB more for each patch.
 
 Writing only the changed column is not cheaper in general. LanceDB 0.42.1 then writes that column again for every row of each fragment the patch touches. Measured with LanceDB alone, on tables without vectors and with the fragment size of a folder's upkeep, for a patch of 10 documents spread over the library (median of 11):
 
 | Documents | Few distinct values | A different text of 40 characters in each document |
-| --------: | ------------------: | -------------------------------------------------: |
-|    10,000 |               17 KB |                                             488 KB |
-|   100,000 |               50 KB |                                           1,420 KB |
-| 1,000,000 |               56 KB |                                           1,666 KB |
+| ---: | ---: | ---: |
+| 10,000 | 17 KB | 488 KB |
+| 100,000 | 50 KB | 1,420 KB |
+| 1,000,000 | 56 KB | 1,666 KB |
 
 ## Cloudflare container
 
@@ -664,27 +664,27 @@ Measured on 2026-12-24 with the full image, with the server and its bucket asked
 
 **Searches**, 200 of each kind, 4 at a time, and the median of searches sent one at a time. Milliseconds from the call to the answer:
 
-| Documents | Size         | Words, median | Words, 95% within | Words, one at a time | Image, median | Image, 95% within | Image, one at a time |
-| --------: | ------------ | ------------: | ----------------: | -------------------: | ------------: | ----------------: | -------------------: |
-|     1,000 | `standard-2` |           387 |               480 |                  162 |         1,580 |             2,231 |                  469 |
-|     1,000 | `standard-4` |           334 |               421 |                  148 |           837 |             1,111 |                  275 |
-|    10,000 | `standard-2` |           687 |             1,035 |                  213 |         1,917 |             2,745 |                  530 |
-|    10,000 | `standard-4` |           268 |               334 |                  141 |           656 |               902 |                  261 |
-|   100,000 | `standard-2` |         1,481 |             1,808 |                  424 |         2,329 |             8,717 |                  675 |
-|   100,000 | `standard-4` |           382 |               462 |                  163 |           833 |             1,136 |                  276 |
+| Documents | Size | Words, median | Words, 95% within | Words, one at a time | Image, median | Image, 95% within | Image, one at a time |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | `standard-2` | 387 | 480 | 162 | 1,580 | 2,231 | 469 |
+| 1,000 | `standard-4` | 334 | 421 | 148 | 837 | 1,111 | 275 |
+| 10,000 | `standard-2` | 687 | 1,035 | 213 | 1,917 | 2,745 | 530 |
+| 10,000 | `standard-4` | 268 | 334 | 141 | 656 | 902 | 261 |
+| 100,000 | `standard-2` | 1,481 | 1,808 | 424 | 2,329 | 8,717 | 675 |
+| 100,000 | `standard-4` | 382 | 462 | 163 | 833 | 1,136 | 276 |
 
 The slim image on `standard-2`, with 10,000 documents and Cloudflare's own text model: words 416 in the median, 510 for 95% and 140 one at a time. Beside such searches 45 notes, put one after the other, were answered within 3,122 in the median and 4,179 for 95%. Each of them is embedded through AI Gateway.
 
 **After a kill.** The server's process was killed once in each run, with nothing else going on. Seconds from the kill to the first search by words that was answered, and to the first save. The new server downloads the index in that time:
 
-| Documents | Index in the bucket | Size         | First search | First save |
-| --------: | ------------------: | ------------ | -----------: | ---------: |
-|     1,000 |               28 MB | `standard-2` |         19.6 |       22.8 |
-|     1,000 |               28 MB | `standard-4` |         18.0 |       21.8 |
-|    10,000 |              283 MB | `standard-2` |         52.7 |       56.3 |
-|    10,000 |              283 MB | `standard-4` |         17.2 |       20.1 |
-|   100,000 |            2,850 MB | `standard-2` |         94.3 |       98.5 |
-|   100,000 |            2,850 MB | `standard-4` |         44.0 |       47.8 |
+| Documents | Index in the bucket | Size | First search | First save |
+| ---: | ---: | --- | ---: | ---: |
+| 1,000 | 28 MB | `standard-2` | 19.6 | 22.8 |
+| 1,000 | 28 MB | `standard-4` | 18.0 | 21.8 |
+| 10,000 | 283 MB | `standard-2` | 52.7 | 56.3 |
+| 10,000 | 283 MB | `standard-4` | 17.2 | 20.1 |
+| 100,000 | 2,850 MB | `standard-2` | 94.3 | 98.5 |
+| 100,000 | 2,850 MB | `standard-4` | 44.0 | 47.8 |
 
 A restart does not write the index again: in the five minutes after it, 0.1 MB of new table files came to the bucket in each run.
 
