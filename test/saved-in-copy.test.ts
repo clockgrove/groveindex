@@ -186,6 +186,36 @@ test("a server starts again on its folder, also one that a killed start left hal
   await third.stop();
 });
 
+test("a server that took the copy over answers searches before its first publish, and a save after it", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { serve, hold, current } = await place(t);
+  const first = await serve();
+  await first.client.put(["a", "b"].map(note));
+  await first.lose();
+
+  const base = hold((path) => path.endsWith(".base"));
+  const next = await serve();
+  assert.deepEqual(await ids(next.client), ["a", "b"]);
+  // Its ledger goes up by itself, with no save.
+  await base.arrived;
+  let answered = false;
+  const saving = next.client.put(note("c")).then(() => {
+    answered = true;
+  });
+  await until(async () => (await next.client.status()).copy?.lacking === 1);
+  assert.deepEqual(await ids(next.client), ["a", "b"]);
+  assert.equal(answered, false);
+  base.release();
+  await saving;
+  assert.notEqual((await current())!.ledger.through, undefined);
+  await next.lose();
+  const third = await serve();
+  assert.deepEqual(await ids(third.client), ["a", "b", "c"]);
+  await third.stop();
+});
+
 test("a server on another place for the index is one of its own beside the first, and goes back to an older index", {
   timeout,
   skip: noBucket,

@@ -235,8 +235,10 @@ export class FolderCopy {
    * that nothing names. A folder that has published starts also while the bucket cannot be
    * reached, and catches up later.
    *
-   * With `savedInCopy` the bucket must answer: the folder is published before the start is over,
-   * and `shows` is told what the copy holds then and after every publish.
+   * With `savedInCopy` the bucket must answer, and `shows` is told what the copy holds then and
+   * after every publish. The folder is published before the start is over, unless it was just made
+   * what the copy holds: its own base of the ledger, and the deletes after it, then come beside
+   * the first searches.
    */
   static async open(
     dir: string,
@@ -307,7 +309,10 @@ export class FolderCopy {
     } else rmSync(join(dir, PUBLISHED), { force: true });
     if (own.savedInCopy) {
       try {
-        await own.confirmed();
+        const { taken, sending } = ledger.marks();
+        const same = taken !== undefined && sending === undefined && !ledger.lacking();
+        if (same && !own.replaced && own.copy?.record) own.show(own.copy);
+        else await own.confirmed();
       } catch (error) {
         own.close();
         throw error;
@@ -516,12 +521,12 @@ export class FolderCopy {
    * published, and for a publish of another program that searches here do not show yet.
    */
   private behind(): boolean {
-    const { sending, base, dropped, landed } = this.ledger.marks();
+    const { sending, base, dropped, landed, taken } = this.ledger.marks();
     return (
       (this.savedInCopy
         ? this.ledger.lacking() > 0 || landed !== this.shown
         : this.ledger.unpublished().through > 0) ||
-      [sending, base, dropped].some((mark) => mark !== undefined) ||
+      [sending, base, dropped, taken].some((mark) => mark !== undefined) ||
       this.ledger.deletes().length > 0
     );
   }
@@ -545,8 +550,11 @@ export class FolderCopy {
       );
   }
 
-  /** Answers whether the copy has let go of all that nothing names, where that was asked for. */
-  private async publish(thorough: boolean): Promise<boolean> {
+  /**
+   * Answers whether the copy has let go of all that nothing names, where that was asked for. With
+   * `landed` it answers once the copy holds the work, and what is to be deleted goes beside.
+   */
+  private async publish(thorough: boolean, landed = false): Promise<boolean> {
     const copy = await this.connect();
     if (this.replaced) throw new Replaced();
     // After an erasure the copy gets a new base, and lets go of every file nothing names. So it
@@ -560,14 +568,29 @@ export class FolderCopy {
     }
     await this.notFirst();
     this.show(copy);
-    if (!thorough && base === undefined && taken === undefined) return true;
+    if (thorough) return this.tidied(copy);
+    if (base === undefined && taken === undefined) return true;
+    this.tidying ??= this.tidied(copy).finally(() => {
+      this.tidying = undefined;
+    });
+    if (!landed) await this.tidying;
+    else this.tidying.catch((error) => this.failed(error));
+    return true;
+  }
+
+  /** The deletes that a publish asked for with no caller waiting for them alone. */
+  private tidying?: Promise<boolean>;
+
+  /** Has the copy let go of every file that nothing names. */
+  private async tidied(copy: BucketCopy): Promise<boolean> {
+    const { taken } = this.ledger.marks();
     await copy.deleted();
     // Nothing is deleted while another swap may hold: the next publish asks again.
     const tidied = await copy.tidy();
     if (tidied && taken !== undefined) this.ledger.mark("taken", undefined);
     // The published changes leave the file beside the ledger with this.
     this.ledger.checkpoint();
-    return tidied || !thorough;
+    return tidied;
   }
 
   /**
@@ -641,7 +664,7 @@ export class FolderCopy {
     this.reaching++;
     const sent = (async () => {
       try {
-        await this.publish(false);
+        await this.publish(false, true);
         this.failure = undefined;
       } catch (error) {
         this.failed(error);
