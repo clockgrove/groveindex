@@ -1,0 +1,58 @@
+[
+  {
+    "questions": "en",
+    "documents": "en",
+    "keyword": 0.894,
+    "vector": 0.915,
+    "both": 0.935
+  },
+  {
+    "questions": "es",
+    "documents": "es",
+    "keyword": 0.807,
+    "vector": 0.89,
+    "both": 0.913
+  },
+  {
+    "questions": "de",
+    "documents": "de",
+    "keyword": 0.791,
+    "vector": 0.894,
+    "both": 0.916
+  },
+  {
+    "questions": "ja",
+    "documents": "ja",
+    "keyword": 0.765,
+    "vector": 0.904,
+    "both": 0.915
+  },
+  {
+    "questions": "zh",
+    "documents": "zh",
+    "keyword": 0.858,
+    "vector": 0.888,
+    "both": 0.908
+  },
+  {
+    "questions": "ar",
+    "documents": "ar",
+    "keyword": 0.691,
+    "vector": 0.843,
+    "both": 0.86
+  },
+  {
+    "questions": "hi",
+    "documents": "hi",
+    "keyword": 0.66,
+    "vector": 0.798,
+    "both": 0.818
+  },
+  {
+    "questions": "en",
+    "documents": "de",
+    "keyword": 0.349,
+    "vector": 0.875,
+    "both": 0.879
+  }
+]

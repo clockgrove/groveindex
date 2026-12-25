@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { checkDeadline, withDeadline } from "./deadline.ts";
 import { type Embedder, embedderKey, paidWords } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import { embedding } from "./telemetry.ts";
+import { embedding, inSpace } from "./telemetry.ts";
 
 /** How long a search waits for a service to embed its words. Local models, which may be loading, have no limit. */
 const WORDS_MS = 10_000;
@@ -21,7 +21,7 @@ export function embedWords(e: Embedder, words: string, limitMs = WORDS_MS) {
   const key = `${embedderKey(e)}\0${words}`;
   let vectors = held?.get(key);
   if (!vectors) {
-    vectors = embedding("text", [{}], () => asked(e, words, limitMs));
+    vectors = inSpace(e.id, () => embedding("text", [{}], () => asked(e, words, limitMs)));
     held?.set(key, vectors);
   }
   return vectors;
@@ -42,9 +42,9 @@ export async function embedExample(
 ): Promise<Float32Array[]> {
   const embed = async () =>
     (await (kind === "image" ? e.embedImages?.([bytes]) : e.embedAudio?.([bytes]))) ?? [];
-  if (!e.paid) return embed();
+  if (!e.paid) return inSpace(e.id, embed);
   const what = kind === "image" ? "the example picture" : "the example sound";
-  return answered(e, what, "embedQuery: false", limitMs, embed);
+  return inSpace(e.id, () => answered(e, what, "embedQuery: false", limitMs, embed));
 }
 
 /** What a service answers within the limit. Its request ends there, so that it holds no search. */
