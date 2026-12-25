@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
 import { GroveIndexError } from "../errors.ts";
-import { newest } from "../lance-files.ts";
+import { namesIn } from "../lance-files.ts";
 import { TableReads, versionRead } from "../table-reads.ts";
 import {
   checkFormat,
@@ -193,7 +193,7 @@ export abstract class LanceTables extends LanceShown {
     if (mode === "read" && this.pins && this.showing.getStore()) return this.shownTable(name);
     await this.guard(mode);
     const folder = join(this.dir, `${name}.lance`);
-    const files = (part: string) => readdir(join(folder, part)).catch(() => undefined);
+    const files = (part: string) => namesIn(join(folder, part));
     // LanceDB makes the folder of a new table's versions before the first of them. Until that is
     // there, for a moment or for good after a kill, there is no table. Rows come after it, so rows
     // beside an empty folder of versions are damage, which opening the table reports, unless a
@@ -334,7 +334,7 @@ export abstract class LanceTables extends LanceShown {
 
   /** Every documents table of the folder, whatever embedders it is of. */
   protected async documentTables(): Promise<string[]> {
-    return (await readdir(this.dir).catch(() => []))
+    return ((await namesIn(this.dir)) ?? [])
       .filter((name) => name.startsWith(DOCUMENTS) && name.endsWith(".lance"))
       .map((name) => name.slice(0, -6));
   }

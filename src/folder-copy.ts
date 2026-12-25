@@ -56,7 +56,8 @@ import {
   TRIED,
 } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
-import { staged } from "./telemetry.ts";
+import { copyRequests } from "./metrics.ts";
+import { operation, staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
@@ -92,16 +93,48 @@ export type CopySettings = PlaceSettings & {
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
-/** How long a save waits for the copy: with its other work, less than a proxy waits for an answer. */
-const CONFIRM_MS = 60_000;
+/** How long many callers wait for an answer: MCP clients and proxies give up then. */
+const CALLER_MS = 60_000;
+/**
+ * How long a save waits for the copy, counted from when its call began: with its other work, less
+ * than its caller waits for an answer.
+ */
+const CONFIRM_MS = 45_000;
+/** What a save whose other work took most or all of that still waits, while its caller does. */
+const LEAST_MS = 5_000;
+/** When such a wait ends at the latest, counted the same way: the answer has to reach the caller. */
+const ANSWER_MS = CALLER_MS - 3_000;
+/** How long a start waits for its first publish. */
+const START_MS = 60_000;
 /** How often a takeover tries to swap `current` before a writer that keeps changing it. */
 const CLAIMS = 20;
 /** How long a takeover downloads before its swap, to have less left after it. */
 const CATCH_UP_MS = 10_000;
 /** One save's wait for the copy: when it ends, set as it begins. All that the save waits for shares it. */
 export type CopyWait = { until?: number };
+/**
+ * When a save that waits for the copy from now on gives up. One whose call has run for longer than
+ * many callers wait has a caller that waits longer, and gets the whole time from now.
+ */
+function giveUpAt(): number {
+  const now = performance.now();
+  const began = operation()?.startedAt ?? now;
+  if (now - began >= CALLER_MS) return now + CONFIRM_MS;
+  return Math.max(began + CONFIRM_MS, Math.min(now + LEAST_MS, began + ANSWER_MS));
+}
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
+/** How long the first searches after a takeover have the processor and the bucket for themselves. */
+const FIRST_MS = 10_000;
+/** How long after a round of deletes that did not end well the next one comes. */
+const TIDY_MS = 60_000;
+/**
+ * How far a publish has to be for its caller: the copy holds the work, or has also let go of the
+ * files it no longer names, or of every file that nothing names.
+ */
+type Until = "landed" | "deleted" | "tidied";
+/** How far the publish after a save has to be: a removal can have to wait for the deletes too. */
+export type Confirmed = Exclude<Until, "tidied">;
 
 /** The client reports a failed upload through its error. Its own lines on the console say it twice. */
 const quiet = { trace() {}, debug() {}, info() {}, warn() {}, error() {} };
@@ -141,6 +174,15 @@ export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { c
     },
     logger: quiet,
   });
+  // Behind the client's own retries, so that each try counts.
+  client.middlewareStack.add(
+    (next, { commandName }) =>
+      (args) => {
+        copyRequests.add({ operation: String(commandName).replace(/Command$/, "") });
+        return next(args);
+      },
+    { step: "finalizeRequest", priority: "low", name: "countRequests" },
+  );
   return {
     client,
     target: (key) => ({ Bucket: root.hostname, Key: prefix ? `${prefix}/${key}` : key }),
@@ -238,8 +280,10 @@ export class FolderCopy {
    * that nothing names. A folder that has published starts also while the bucket cannot be
    * reached, and catches up later.
    *
-   * With `savedInCopy` the bucket must answer: the folder is published before the start is over,
-   * and `shows` is told what the copy holds then and after every publish.
+   * With `savedInCopy` the bucket must answer, and `shows` is told what the copy holds then and
+   * after every publish. The folder is published before the start is over, unless it was just made
+   * what the copy holds: its own base of the ledger then comes with the first save or snapshot, or
+   * after a while without one, and the deletes after it beside the searches.
    */
   static async open(
     dir: string,
@@ -310,7 +354,12 @@ export class FolderCopy {
     } else rmSync(join(dir, PUBLISHED), { force: true });
     if (own.savedInCopy) {
       try {
-        await own.confirmed();
+        const { taken, sending } = ledger.marks();
+        const same = taken !== undefined && sending === undefined && !ledger.lacking();
+        if (same && !own.replaced && own.copy?.record) {
+          own.show(own.copy);
+          own.tidyAt = performance.now() + FIRST_MS;
+        } else await own.confirmed({ until: performance.now() + START_MS }, "deleted");
       } catch (error) {
         own.close();
         throw error;
@@ -414,7 +463,7 @@ export class FolderCopy {
     return {
       writer: !this.replaced,
       lacking: this.ledger.lacking(),
-      publishing: this.reaching > 0,
+      publishing: this.reaching > 0 || this.tidying !== undefined,
       ...(!this.replaced && this.failure !== undefined && { error: shown(this.failure) }),
       ...(this.copy?.record?.restored && { restored: this.copy.record.restored }),
     };
@@ -489,7 +538,7 @@ export class FolderCopy {
       this.ledger.mark("forget", randomUUID());
       this.ledger.rebase();
     });
-    if (this.savedInCopy) await this.confirmed();
+    if (this.savedInCopy) await this.confirmed(undefined, "deleted");
     else await this.reach();
   }
 
@@ -516,22 +565,25 @@ export class FolderCopy {
   /**
    * Whether the copy lacks something this folder has, or holds files it is to delete. Where a save
    * waits for the copy, it publishes its own work: the timer then looks for what is done and not
-   * published, and for a publish of another program that searches here do not show yet.
+   * published, and for a publish of another program that searches here do not show yet. Deletes
+   * that go on already need no publish: one would send what a save has written so far, and the
+   * save would then wait for a second one.
    */
   private behind(): boolean {
-    const { sending, base, dropped, landed } = this.ledger.marks();
+    const { sending, base, dropped, landed, taken } = this.ledger.marks();
     return (
       (this.savedInCopy
         ? this.ledger.lacking() > 0 || landed !== this.shown
         : this.ledger.unpublished().through > 0) ||
       [sending, base, dropped].some((mark) => mark !== undefined) ||
-      this.ledger.deletes().length > 0
+      this.untidy(taken) ||
+      (!this.copy?.deleting && this.ledger.deletes().length > 0)
     );
   }
 
   /** On the timer: what another program of the folder committed, and what a failed try left. */
   private look() {
-    if (this.reaching || this.replaced) return;
+    if (this.reaching || this.tidying || this.replaced) return;
     try {
       if (this.behind()) this.soon();
     } catch {
@@ -548,8 +600,11 @@ export class FolderCopy {
       );
   }
 
-  /** Answers whether the copy has let go of all that nothing names, where that was asked for. */
-  private async publish(thorough: boolean): Promise<boolean> {
+  /**
+   * Answers whether the copy has let go of all that nothing names, where that was asked for. A
+   * caller that waits only until it `landed` leaves the deletes to go on beside it.
+   */
+  private async publish(until: Until): Promise<boolean> {
     const copy = await this.connect();
     if (this.replaced) throw new Replaced();
     // After an erasure the copy gets a new base, and lets go of every file nothing names. So it
@@ -563,14 +618,57 @@ export class FolderCopy {
     }
     await this.notFirst();
     this.show(copy);
-    if (!thorough && base === undefined && taken === undefined) return true;
+    if (until === "tidied") return this.tidied(copy);
+    if (base !== undefined || this.untidy(taken)) this.tidySoon(copy, base !== undefined);
+    // Also those that another publish began: its base can hold this caller's work.
+    if (until === "deleted") await this.tidying;
+    return true;
+  }
+
+  /** When the deletes are due again: set as a round begins, until one has let go of everything. */
+  private tidyAt?: number;
+
+  /** Whether the bucket can hold files that nothing names, and it is time to delete them. */
+  private untidy(taken: string | undefined): boolean {
+    return (
+      (taken !== undefined || this.tidyAt !== undefined) && performance.now() >= (this.tidyAt ?? 0)
+    );
+  }
+
+  /** The deletes that go on beside the saves that asked for them. A removal can wait for them. */
+  private tidying?: Promise<void>;
+  private tidyAgain = false;
+
+  /** Has the deletes go on beside the caller. With `anew`, those that run do not count for it. */
+  private tidySoon(copy: BucketCopy, anew: boolean) {
+    this.tidyAgain ||= anew;
+    if (this.tidying) return;
+    this.tidying = (async () => {
+      do {
+        this.tidyAgain = false;
+        await this.tidied(copy);
+      } while (this.tidyAgain);
+    })().finally(() => {
+      this.tidying = undefined;
+    });
+    // Whoever waits for them gets the error too.
+    this.tidying.catch((error) => this.failed(error));
+  }
+
+  /** Has the copy let go of every file that nothing names, and answers whether it could. */
+  private async tidied(copy: BucketCopy): Promise<boolean> {
+    this.tidyAt = performance.now() + TIDY_MS;
+    const { taken } = this.ledger.marks();
     await copy.deleted();
-    // Nothing is deleted while another swap may hold: the next publish asks again.
+    // Nothing is deleted while another swap may hold: the next round asks again.
     const tidied = await copy.tidy();
-    if (tidied && taken !== undefined) this.ledger.mark("taken", undefined);
+    if (tidied) {
+      this.tidyAt = undefined;
+      if (taken !== undefined) this.ledger.mark("taken", undefined);
+    }
     // The published changes leave the file beside the ledger with this.
     this.ledger.checkpoint();
-    return tidied || !thorough;
+    return tidied;
   }
 
   /**
@@ -589,7 +687,7 @@ export class FolderCopy {
     if (ended?.aborted) told();
     ended?.addEventListener("abort", told, { once: true });
     this.reaching++;
-    const landed = this.publish(thorough).then(
+    const landed = this.publish(thorough ? "tidied" : "deleted").then(
       (done) => {
         this.failure = undefined;
         return done;
@@ -637,14 +735,21 @@ export class FolderCopy {
    * Where a save waits for the copy: answers once the copy holds everything committed before the
    * call. While the bucket cannot be reached this waits, and the publish is tried again. Fails
    * with `store_locked` when another server has taken the copy over: nothing is then confirmed.
+   * With `deleted`, it also waits for the deletes that follow. In `confirmedLater` it only notes
+   * how far the caller there has to wait.
    */
-  async confirmed(wait?: CopyWait): Promise<void> {
-    if (!this.savedInCopy || later.getStore()) return;
+  async confirmed(wait?: CopyWait, until: Confirmed = "landed"): Promise<void> {
+    if (!this.savedInCopy) return;
+    const put = later.getStore();
+    if (put) {
+      if (until === "deleted") put.until = until;
+      return;
+    }
     this.admit();
     this.reaching++;
     const sent = (async () => {
       try {
-        await this.publish(false);
+        await this.publish(until);
         this.failure = undefined;
       } catch (error) {
         this.failed(error);
@@ -675,7 +780,7 @@ export class FolderCopy {
     late: () => GroveIndexError,
     wait: CopyWait = {},
   ): Promise<void> {
-    wait.until ??= performance.now() + CONFIRM_MS;
+    wait.until ??= giveUpAt();
     const limit = AbortSignal.timeout(Math.max(0, Math.ceil(wait.until - performance.now())));
     const over = Promise.withResolvers<never>();
     const stop = () => over.reject(late());
@@ -795,19 +900,27 @@ export class FolderCopy {
     this.bucket.close();
     this.backupBucket?.close();
     await ended;
+    // Why they failed was told already.
+    await this.tidying?.catch(() => {});
     if (this.serving) rmSync(join(this.dir, PUBLISHED), { force: true });
     this.serving?.release();
   }
 }
 
-const later = new AsyncLocalStorage<true>();
+const later = new AsyncLocalStorage<{ until: Confirmed }>();
 
 /**
  * Runs a write whose caller waits for the folder's copy itself, after it: with `FolderCopy.confirmed`,
  * once the write has left a queue that others wait in. Writes that end together then share one
- * change of the copy.
+ * change of the copy. `until` is how far that wait has to go.
  */
-export const confirmedLater = <T>(write: () => Promise<T>): Promise<T> => later.run(true, write);
+export async function confirmedLater<T>(
+  write: () => Promise<T>,
+): Promise<{ result: T; until: Confirmed }> {
+  const put: { until: Confirmed } = { until: "landed" };
+  const result = await later.run(put, write);
+  return { result, until: put.until };
+}
 
 const noFolder = (dir: string, what: string) =>
   new GroveIndexError(

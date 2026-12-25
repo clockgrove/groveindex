@@ -258,6 +258,44 @@ async function captions(): Promise<{
   return { of, count: numbers.length / DIMENSION, topic: 600 };
 }
 
+test("a setting has searches compare every vector in place of the index", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered } = await setUp(t);
+  // All so near to each other that the index, which keeps a few bits of each, takes one for another.
+  const close = (seed: number) =>
+    Float32Array.from(
+      { length: DIMENSION },
+      (_, i) => part(near(1, i)) + 0.012 * part(near(seed, i)),
+    );
+  const all = Array.from({ length: 12_000 }, (_, n) => n);
+  const vectors = all.map((n) => close(n + 1000));
+  await store.batch(async () => {
+    await store.upsert(all.map((n) => ({ ...row(n), vectors: { [SPACE]: vectors[n]! } })));
+  });
+  await store.optimize();
+  assert.equal(await covered(SPACE), all.length);
+  t.after(() => delete process.env.GROVEINDEX_EXACT_VECTORS);
+  let missed = 0;
+  for (const k of [0, 1, 2]) {
+    const asked = close(700_000 + k);
+    /** Whether the answer is the ranking of every vector, but for the last digit of a score. */
+    const check = async () => {
+      const hits = await store.query({ vector: { space: SPACE, value: asked }, limit: 10 });
+      assertNearest(hits, asked, 10, all, (n) => vectors[n]!, 1e-6);
+    };
+    delete process.env.GROVEINDEX_EXACT_VECTORS;
+    await check().catch((error: Error) => {
+      assert.match(error.message, /is among the nearest/);
+      missed++;
+    });
+    process.env.GROVEINDEX_EXACT_VECTORS = "true";
+    await check();
+  }
+  // LanceDB draws each index anew, and one may be right about a question.
+  assert.ok(missed > 0, "the index is right about every question");
+});
+
 test("a filter whose matches lie together finds the first ten of them among real vectors", {
   timeout: 120_000,
 }, async (t) => {

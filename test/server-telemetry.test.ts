@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { it, type TestContext } from "node:test";
+import { HeadObjectCommand } from "@aws-sdk/client-s3";
 import type { Queued } from "../src/contract/jobs.ts";
+import { copyBucket } from "../src/folder-copy.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
 import type { StoreSpec } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -206,6 +211,12 @@ it("opens /metrics to a metrics credential alone", async (t) => {
       samples.get(`groveindex_find_stage_duration_seconds_count{stage="${stage}"}`)! >= 1,
       stage,
     );
+  const { id } = new ScriptedEmbedder();
+  assert.equal(
+    samples.get(`groveindex_find_embed_duration_seconds_count{space="${id}"}`),
+    1,
+    "the put's own embedding is not a search's",
+  );
 });
 
 it("reports the memory and the caches, and the stages of a find", async (t) => {
@@ -238,6 +249,34 @@ it("reports the memory and the caches, and the stages of a find", async (t) => {
   if (process.platform === "linux") assert.ok(memory("native") > 0 && memory("files") > 0);
   await close();
   assert.ok(logged().some((line) => line.event === "step"));
+});
+
+it("counts each request to the copy's bucket by its operation", async (t) => {
+  const dir = await tempDir("telemetry");
+  cleanupLast(t, dir);
+  const { call, metrics } = await served(t, { dir });
+  const asked: string[] = [];
+  // Stands in for a bucket: it fails the first request, and the client tries again.
+  const bucket = createServer((request, response) => {
+    asked.push(request.method!);
+    response.writeHead(asked.length === 1 ? 500 : 200).end();
+  });
+  bucket.listen(0, "127.0.0.1");
+  await once(bucket, "listening");
+  t.after(() => bucket.close());
+  const { port } = bucket.address() as AddressInfo;
+  const copy = copyBucket({
+    uri: "s3://a/b",
+    options: { endpoint: `http://127.0.0.1:${port}`, region: "auto" },
+    credentialsEnv: { accessKeyId: "ID", secretAccessKey: "KEY" },
+    env: { ID: "a", KEY: "b" },
+  });
+  t.after(() => copy.close());
+  await copy.client.send(new HeadObjectCommand(copy.target("current")));
+  assert.deepEqual(asked, ["HEAD", "HEAD"]);
+  await call("/v1/collections/a/find", { words: "cobalt" });
+  const samples = parse(await (await call("/metrics", undefined, metrics.secret)).text());
+  assert.equal(samples.get('groveindex_copy_requests_total{operation="HeadObject"}'), 2);
 });
 
 it("logs where an unexpected error was thrown, without its message", async (t) => {

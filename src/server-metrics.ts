@@ -1,7 +1,7 @@
 /** What a server reports about itself: its metrics and the log lines behind them. */
 import { readFile } from "node:fs/promises";
 import { cacheUse } from "./lance-store.ts";
-import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
+import { copyRequests, Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
 import type { Operation } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
 
@@ -12,6 +12,7 @@ export class ServerMetrics {
   private readonly embed = new Histogram(seconds);
   private readonly retries = new Counter();
   private readonly stages = new Histogram(seconds);
+  private readonly spaces = new Histogram(seconds);
   private readonly steps = new Counter();
   private readonly commitLag = new Histogram([...seconds, 300, 1800]);
   private readonly pauses = new Counter();
@@ -30,8 +31,10 @@ export class ServerMetrics {
     this.requests.add({ operation, outcome: op.outcome });
     this.latency.observe({ operation }, op.ms / 1000);
     this.embedded(op);
-    if (operation === "find" && op.outcome === "ok")
+    if (operation === "find" && op.outcome === "ok") {
       for (const { stage, seconds } of op.stages) this.stages.observe({ stage }, seconds);
+      for (const { space, seconds } of op.spaces) this.spaces.observe({ space }, seconds);
+    }
   }
 
   step(op: Operation) {
@@ -115,10 +118,22 @@ export class ServerMetrics {
         samples: this.stages.samples(),
       },
       {
+        name: "groveindex_find_embed_duration_seconds",
+        type: "histogram",
+        help: "Time a space took to embed a find's words or an example. Spaces can overlap.",
+        samples: this.spaces.samples(),
+      },
+      {
         name: "groveindex_write_queue_depth",
         type: "gauge",
         help: "Writes in progress in an index folder, and writes that wait for their turn elsewhere.",
         samples: [["", {}, tenant.waiting]],
+      },
+      {
+        name: "groveindex_copy_requests",
+        type: "counter",
+        help: "Requests sent to the bucket of the index's copy and of its snapshots, by S3 operation.",
+        samples: copyRequests.samples(),
       },
       {
         name: "groveindex_ingest_steps",

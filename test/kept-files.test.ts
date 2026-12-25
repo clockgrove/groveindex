@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { LanceStore } from "../src/lance-store.ts";
 import { Ledger } from "../src/ledger.ts";
+import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { readApart } from "./helpers/erased.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -59,6 +60,32 @@ test("a table that is made again keeps its old files on the list until they are 
   assert.equal(existsSync(join(dir, old)), false);
   assert.deepEqual(ledger.kept(), []);
   assert.equal((await store.removal()).complete, true);
+});
+
+test("a removal names no time while files from before a takeover or files of the copy may hold what was removed before it", async (t) => {
+  const dir = await tempDir("kept-files");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({ dir, fields: {}, embedder: new ScriptedEmbedder() });
+  t.after(() => index.close());
+  await index.put({ id: "a", markdown: "a note" });
+  const { at } = await index.remove("a");
+  const ledger = new Ledger(dir);
+  t.after(() => ledger.close());
+  const old = "vectors.lance/data/old.lance";
+  list(dir, [old], Date.now());
+  ledger.mark("taken", "m1");
+  const removal = async () => (await index.status()).removal;
+  assert.deepEqual(await removal(), { complete: false });
+  // Either one alone is enough.
+  ledger.mark("taken", undefined);
+  assert.deepEqual(await removal(), { complete: false });
+  ledger.mark("taken", "m1");
+  ledger.unkept([old]);
+  assert.deepEqual(await removal(), { complete: false });
+  ledger.mark("taken", undefined);
+  const left = await removal();
+  assert.equal(left?.complete, false);
+  assert.ok(left.since! <= at);
 });
 
 test("a file that cannot be read for a check of its bytes fails the check", () => {

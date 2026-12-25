@@ -4,6 +4,7 @@ import type { IndexStatus } from "../contract/status.ts";
 import { GroveIndexError } from "../errors.ts";
 import { unsupportedFormat } from "../index-format.ts";
 import type { IndexState } from "./state.ts";
+import { textFirst } from "../embedder.ts";
 
 export function readFormat(
   index: IndexState,
@@ -18,12 +19,17 @@ export function readFormat(
 export function warm(index: IndexState, options?: ReadOptions): Promise<Record<string, never>> {
   return withDeadline(options, async (signal) => {
     await index.store.warm?.(signal);
-    for (const space of index.spaces) {
+    for (const space of textFirst(index.spaces)) {
       checkDeadline();
       await space.warm?.();
     }
     return {};
   });
+}
+
+/** Loads what embeds pictures and sound, which `warm` leaves out. */
+export async function warmMedia(index: IndexState): Promise<void> {
+  for (const space of index.spaces) await space.warmMedia?.();
 }
 
 /** What keeps an index from being searched: its models, its store, or nothing. */

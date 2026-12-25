@@ -170,11 +170,15 @@ export abstract class LanceErasure extends LanceBeside {
     ledger!.unkept(paths);
   }
 
-  /** `alone` is the step lock, when the caller holds it: it is let go once the files are written. */
+  /**
+   * `alone` is the step lock, when the caller holds it: it is let go once the files are written.
+   * With `briefly` it is taken for the steps alone that a save can win a conflict with.
+   */
   protected async eraseNow(
     turn: Turn,
     options: EraseOptions = {},
     alone?: { release(): Promise<void> },
+    briefly = false,
   ): Promise<RemovalStatus> {
     await this.commit();
     await this.dropKept(options.now);
@@ -201,7 +205,7 @@ export abstract class LanceErasure extends LanceBeside {
     if (due.length > 0 && (await this.trimQueue())) {
       await this.forget(due);
       await this.settleLedger(due);
-      await this.rewrite();
+      if ((await this.rewrite(briefly ? turn : undefined)) === false) return this.removal();
       // No earlier than its last versions, also when the clock was set back meanwhile.
       const made = [Date.now()];
       for (const name of await this.tablesHeld())

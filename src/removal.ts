@@ -37,8 +37,9 @@ export const REPLACED_KEEP_MS = 24 * 60 * 60_000;
 export interface RemovalStatus {
   complete: boolean;
   /**
-   * When the oldest removal with a copy left was made. Every earlier one is complete. Absent for
-   * some minutes on a server that took the index over, while its disk can hold copies from before.
+   * When the oldest removal with a copy left was made. Every earlier one is complete. Absent while
+   * that is not known, as when the index's copy in a bucket still has files to delete, or for some
+   * minutes on a server that took the index over, while its disk can hold copies from before.
    */
   since?: string;
   /**

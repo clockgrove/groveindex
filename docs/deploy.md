@@ -286,6 +286,16 @@ The button runs the same `npm run deploy`, so the server is asked for in the are
 
 `SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-2` by default, which holds the full image. The slim image also fits `basic`. Change it and deploy again, and the server is replaced. A large index needs more processors to answer fast: with 100,000 documents and four searches at a time, 95% of the searches by words took up to about 1.8 seconds on `standard-2` and 0.5 on `standard-4` ([all sizes measured](bench.md#measured-on-cloudflare)).
 
+For quick searches with the full image take `standard-4`. Of the sizes measured it is the smallest on which 95% of searches by words were answered within 500 ms for every number of documents, with four searches at a time. `standard-2` stays within that up to about 1,000 documents. [Measured](bench.md#measured-on-cloudflare) on 2026-12-24, in milliseconds:
+
+| Documents | `standard-2`, 95% within | `standard-2`, one at a time | `standard-4`, 95% within | `standard-4`, one at a time |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 480 | 162 | 421 | 148 |
+| 10,000 | 1,035 | 213 | 334 | 141 |
+| 100,000 | 1,808 | 424 | 462 | 163 |
+
+"One at a time" is the median. `standard-3` was not measured. A search with an example picture takes longer: 95% within 902 to 1,136 ms on `standard-4`, and 2,231 ms or more on `standard-2`.
+
 The size sets the largest document the server takes, because reading a large text takes about ten times its size in memory. It also sets the price. A month is for a server that runs all of it:
 
 | `SERVER_SIZE` | Processors | Memory | Disk | Largest document in a put | In a job | A month, without processor time |
