@@ -157,6 +157,8 @@ const REQUEST_MS = 5_000;
 const STALL_MS = 60_000;
 /** The longest a writer that can save leaves `current` as it is, where `TAKE_OVER` is set. */
 export const PULSE_MS = 5_000;
+/** How often a writer whose publish failed looks whether the next try has sent something. */
+const MOVED_MS = 500;
 /**
  * The same for an upload of at most `SMALL` bytes, which are all handed over at once. A larger one
  * can still be on its way, or the bucket be putting its parts together, when nothing moves here.
@@ -445,7 +447,12 @@ async function send<T>(
 async function create(
   bucket: Bucket,
   upload: Upload,
-  { slot, closed, check }: { slot: Slot; closed?: AbortSignal; check?: boolean },
+  {
+    slot,
+    closed,
+    check,
+    sent: told,
+  }: { slot: Slot; closed?: AbortSignal; check?: boolean; sent?: () => void },
 ) {
   const { client } = bucket;
   const { key, size } = upload;
@@ -496,6 +503,7 @@ async function create(
             ),
           );
           Parts[i] = { ETag: sent.ETag, PartNumber: i + 1 };
+          told?.();
         },
         closed,
       );
@@ -686,9 +694,11 @@ export class BucketCopy {
   private readonly sent = new Set<string>();
   private replaced?: Replaced;
   /** When `current` was last known to change. */
-  private changed = performance.now();
+  private changed = Number.NEGATIVE_INFINITY;
   /** When the last sign of life was due. */
-  private looked = 0;
+  private looked = Number.NEGATIVE_INFINITY;
+  /** Whether the try that runs has sent something that no later one sends again. */
+  private moved = false;
   private publishFailure?: unknown;
   private deleteFailure?: unknown;
   private readonly closed = new AbortController();
@@ -858,6 +868,7 @@ export class BucketCopy {
         }
         // The same callers wait for the next try, with any that came meanwhile.
         this.publishFailure = error;
+        this.moved = false;
         this.options.onFailure?.(error);
         const later = this.waiting as PromiseWithResolvers<void> | undefined;
         later?.promise.then(callers.resolve, callers.reject);
@@ -1008,9 +1019,10 @@ export class BucketCopy {
   }
 
   /**
-   * Keeps `current` changing beside work that holds the publish lock and can take long. Not once a
-   * publish has failed: a writer that cannot publish must not look as if it could. `lost` ends when
-   * the folder was replaced meanwhile. `stop` answers once no pulse is on its way.
+   * Keeps `current` changing beside work that holds the publish lock and can take long. Not after a
+   * publish that failed until the next try has sent a file: a writer that cannot publish must not
+   * look as if it could. `lost` ends when the folder was replaced meanwhile. `stop` answers once no
+   * pulse is on its way.
    */
   private beating(): { lost: AbortSignal; stop(): Promise<void> } {
     const lost = new AbortController();
@@ -1018,8 +1030,9 @@ export class BucketCopy {
     const over = new AbortController();
     const signal = AbortSignal.any([over.signal, this.closed.signal]);
     const running = (async () => {
-      while (!signal.aborted && !this.publishFailure) {
-        const left = this.changed + PULSE_MS - performance.now();
+      while (!signal.aborted) {
+        const able = !this.publishFailure || this.moved;
+        const left = able ? this.changed + PULSE_MS - performance.now() : MOVED_MS;
         if (left > 0) await sleep(left, undefined, { signal }).catch(() => {});
         else
           await this.beat().catch(async (error) => {
@@ -1336,8 +1349,13 @@ export class BucketCopy {
       await each(
         uploads.filter(({ key }) => !this.sent.has(key)),
         async (upload, stop) => {
-          await create(bucket, upload, { slot: this.uploads, closed: stop, check });
+          // A file under this try's own name is sent again by the next one, however often that fails.
+          const sent = () => {
+            if (!upload.key.includes(id)) this.moved = true;
+          };
+          await create(bucket, upload, { slot: this.uploads, closed: stop, check, sent });
           this.sent.add(upload.key);
+          sent();
         },
         closed,
       );
@@ -1860,8 +1878,11 @@ async function buildLedger(
     ]);
     if (JSON.stringify(Object.entries(held).sort()) !== JSON.stringify(copied.sort()))
       throw unfit("its base does not hold this version's tables");
+    // Nothing else of this process runs meanwhile, and one commit for each file would take minutes.
+    db.exec("BEGIN");
     for (const [i, file] of files.entries())
       if (!db.applyChangeset(file)) throw unfit(`change file ${i + 1} does not fit its base`);
+    db.exec("COMMIT");
     // With the ledger, in one file: no kill leaves a folder that has the rows' files and not this.
     const erasure = db.prepare("INSERT OR REPLACE INTO erasures VALUES (?, ?)");
     for (const removal of record.erasures ?? []) erasure.run(removal.id, JSON.stringify(removal));

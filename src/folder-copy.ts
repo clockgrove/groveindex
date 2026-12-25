@@ -47,6 +47,7 @@ import {
 import { endSignal } from "./deadline.ts";
 import { staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
+import { type Held, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
 import { anotherIndex, pulsing, Silence } from "./take-over.ts";
@@ -66,6 +67,8 @@ export type CopySettings = ObjectStoreSettings & {
     /** Told once another server has taken the copy over from this one. */
     onReplaced: (error: unknown) => void;
   };
+  /** A takeover by this server, which has no `takeOver`, ends that others take over by themselves. */
+  endsTakeOver?: boolean;
 };
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
@@ -152,6 +155,8 @@ export class FolderCopy {
   private reaching = 0;
   private timer?: NodeJS.Timeout;
   private signs?: NodeJS.Timeout;
+  /** Says that this server runs, while others go by what it has published. */
+  private serving?: Held;
   private readonly takeOver?: CopySettings["takeOver"];
   /** Whether a save is answered, and shown by a search, only once the copy has it. */
   readonly savedInCopy: boolean;
@@ -236,6 +241,12 @@ export class FolderCopy {
       if (!ledger.copied()) ledger.mark("base", randomUUID());
     }
     if (own.takeOver) {
+      try {
+        own.serving = serveFolder(dir);
+      } catch (error) {
+        own.close();
+        throw error;
+      }
       own.signs = setInterval(() => void own.sign(), LOOK_MS);
       own.signs.unref();
     } else rmSync(join(dir, PUBLISHED), { force: true });
@@ -559,6 +570,8 @@ export class FolderCopy {
     const ended = this.copy?.close();
     this.bucket.close();
     await ended;
+    if (this.serving) rmSync(join(this.dir, PUBLISHED), { force: true });
+    this.serving?.release();
   }
 }
 
@@ -688,6 +701,8 @@ export class Follower {
   private taken = false;
   private claiming = false;
   private readonly writing?: Writing;
+  /** Whether a takeover by this server ends that the servers of the index take over by themselves. */
+  private ends = false;
   private readonly silence = new Silence();
   /** Told when the writer has been silent for so long that this server takes the copy over. */
   private onSilence?: () => void;
@@ -714,6 +729,7 @@ export class Follower {
     if (existsSync(join(dir, "ledger.db"))) throw noFolder(dir, "follow a copy");
     const { takeOver } = settings;
     const follower = new Follower(copyBucket(settings), takeOver && { url: takeOver.url });
+    follower.ends = settings.endsTakeOver === true;
     try {
       if (takeOver) {
         await mkdir(dir, { recursive: true });
@@ -829,6 +845,7 @@ export class Follower {
       if (!silent) await this.catchUp(AbortSignal.timeout(CATCH_UP_MS));
       for (let tries = silent ? 1 : CLAIMS; !own && tries > 0; tries--) {
         const now = readable(await readCurrent(bucket), format);
+        if (!writing && !this.ends && takesOver(now.record)) throw otherSetting(true);
         if (!silent || now.etag === this.applied.etag) own = await claim(bucket, now, writing);
       }
       if (!own && silent) {

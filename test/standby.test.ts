@@ -7,11 +7,13 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { connect } from "@lancedb/lancedb";
 import { FOLLOWING, PUBLISHED } from "../src/index-format.ts";
-import { ownUrl, passOn } from "../src/pass-on.ts";
+import { passOn, serverUrl } from "../src/pass-on.ts";
 import { Silence, SILENT_MS } from "../src/take-over.ts";
+import { serveFolder } from "../src/ledger-lock.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
 
 const note = (id: string) => ({ id, markdown: `${id} is a note about a lantern` });
 
@@ -55,11 +57,11 @@ test("a request is passed on whole, once, and a failure says whether it may have
     res.writeHead(202, { "content-type": "application/json", "retry-after": "3" });
     res.end(JSON.stringify({ body, url: req.url, key: req.headers.authorization }));
     // What came through one server is not sent on by another.
-    await assert.rejects(passOn(asked(req.headers as Record<string, string>), url), {
+    await assert.rejects(passOn(asked(req.headers as Record<string, string>), url, [url]), {
       code: "store_locked",
     });
   });
-  const answer = await passOn(asked(), url);
+  const answer = await passOn(asked(), url, [url]);
   assert.equal(answer.status, 202);
   assert.equal(answer.headers.get("retry-after"), "3");
   assert.deepEqual(await answer.json(), {
@@ -69,15 +71,23 @@ test("a request is passed on whole, once, and a failure says whether it may have
   });
 
   cut = true;
-  await assert.rejects(passOn(asked(), url), { code: "unavailable" });
+  await assert.rejects(passOn(asked(), url, [url]), { code: "unavailable" });
   // Nothing listens there, or nobody said where the writer is.
   for (const nowhere of ["http://127.0.0.1:1", undefined])
-    await assert.rejects(passOn(asked(), nowhere), {
+    await assert.rejects(passOn(asked(), nowhere, ["http://127.0.0.1:1"]), {
       code: "store_locked",
       details: { retryAfterMs: 1_000 },
     });
+  // The bucket names an address that this server was not given: the credential does not go there.
+  let reached = 0;
+  const other = await writer(t, (_, res) => {
+    reached++;
+    res.end();
+  });
+  await assert.rejects(passOn(asked(), other, [url]), { code: "store_locked", hint: /--peer/ });
+  assert.equal(reached, 0);
   for (const wrong of ["a.example.com", "ftp://a", "https://user:pass@a"])
-    assert.throws(() => ownUrl(wrong), { code: "invalid_input" });
+    assert.throws(() => serverUrl(wrong, "--peer"), { code: "invalid_input" });
 });
 
 test("another program on the folder shows what is published, and saves nothing", async (t) => {
@@ -96,13 +106,16 @@ test("another program on the folder shows what is published, and saves nothing",
     (await db.tableNames()).map(async (name) => [name, await (await db.openTable(name)).version()]),
   );
   await index.put(note("on its way"));
+  const found = async () =>
+    (await index.find({ words: "lantern" })).hits.map(({ id }) => id).sort();
+  const server = serveFolder(dir);
   await writeFile(join(dir, PUBLISHED), JSON.stringify(versions));
-  const { hits } = await index.find({ words: "lantern" });
-  assert.deepEqual(
-    hits.map(({ id }) => id),
-    ["published"],
-  );
+  await until(async () => (await found()).join() === "published");
   await assert.rejects(index.put(note("late")), { code: "store_locked" });
+  // Once that server was killed, what it left holds nobody back.
+  server.release();
+  await index.put(note("after"));
+  await until(async () => (await found()).join() === "after,on its way,published");
   // And in the folder of a server that stands by, it makes no index of its own.
   const second = await tempDir("standby");
   cleanupLast(t, second);

@@ -27,29 +27,42 @@ const HOP = new Set([
   "upgrade",
 ]);
 
-const noWriter = (cause?: unknown) =>
+const noWriter = (
+  cause?: unknown,
+  hint = "Send it again: a server that is lost is replaced within a minute.",
+) =>
   new GroveIndexError(
     "store_locked",
     "This server stands by, and the server that writes the index cannot be reached from here.",
     {
-      hint: "Nothing was done. Send it again: a server that is lost is replaced within a minute.",
+      hint: `Nothing was done. ${hint}`,
       details: { retryAfterMs: RETRY_MS },
       cause,
     },
   );
 
-/** The address other servers reach this one at. */
-export function ownUrl(given: string): string {
+/** An address of a server of the index, as the flag gives it. */
+export function serverUrl(given: string, flag: "--own-url" | "--peer"): string {
   const url = URL.canParse(given) ? new URL(given) : undefined;
   if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.search)
-    throw new GroveIndexError("invalid_input", "--own-url needs an http or https address.", {
-      hint: "Give the address the other servers reach this one at, such as https://a.example.com.",
+    throw new GroveIndexError("invalid_input", `${flag} needs an http or https address.`, {
+      hint: `Give the address ${flag === "--peer" ? "of the other server" : "the other server reaches this one at"}, such as https://a.example.com.`,
     });
   return url.href.replace(/\/$/, "");
 }
 
-export async function passOn(given: Request, writer: string | undefined): Promise<Response> {
+/** `writer` is what the bucket says. The request, with its credential, goes only to one of `peers`. */
+export async function passOn(
+  given: Request,
+  writer: string | undefined,
+  peers: string[],
+): Promise<Response> {
   if (!writer || given.headers.has(PASSED)) throw noWriter();
+  if (!peers.includes(writer))
+    throw noWriter(
+      undefined,
+      "Send it to the server that writes the index, or start this one with that server's --own-url as --peer.",
+    );
   const { pathname, search } = new URL(given.url);
   const url = new URL(`${writer}${pathname}${search}`);
   const headers = Object.fromEntries([...given.headers].filter(([name]) => !HOP.has(name)));

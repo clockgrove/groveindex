@@ -39,7 +39,7 @@ import { Parts, partWent, queuedDocument } from "./parts.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
-import { type Held, holderEnded, holderLock, tryLock } from "./ledger-lock.ts";
+import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-lock.ts";
 import { settled } from "./portable.ts";
 import { slots } from "./several.ts";
 import { canonicalizePut, readPut } from "./push.ts";
@@ -449,7 +449,7 @@ export class FolderSaves {
     const { copy, dir } = this.host.store;
     if (copy) copy.admit();
     // This program's save would be answered before the copy has it.
-    else if (existsSync(join(dir, PUBLISHED))) throw notWriter();
+    else if (existsSync(join(dir, PUBLISHED)) && isServed(dir)) throw notWriter();
   }
 
   /**

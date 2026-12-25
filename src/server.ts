@@ -652,7 +652,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     const passes =
       tenant.standsBy &&
       (isOperation(op) ? rules[op] === "write" : /^(job|(put-)?part$|mcp$)/.test(op));
-    return passes ? passOn(c.req.raw, tenant.writer) : next();
+    return passes ? passOn(c.req.raw, tenant.writer, tenant.peers) : next();
   });
   app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
     const value = c.req.query("deadlineMs");

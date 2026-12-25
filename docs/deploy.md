@@ -111,8 +111,9 @@ A second host, in another zone, goes on when the first is lost. Set up both host
 
 ```sh
 GROVEINDEX_TAKE_OVER=true
-# Each host's own address, which the other one can reach.
+# Each host's own address, and the other one's.
 GROVEINDEX_OWN_URL=https://a.index.example.com
+GROVEINDEX_PEER=https://b.index.example.com
 ```
 
 Put a load balancer before them that asks each one's `/readyz`. Either host takes every request. [Two servers](operations.md#two-servers-one-that-takes-over) says what happens when one is lost.
@@ -200,7 +201,7 @@ The Container uses Cloudflare's [`durable_object` scheduling policy](https://dev
 
 Without one, a lost Container is started again and downloads the index first, and searches wait meanwhile. With `"GROVEINDEX_TAKE_OVER": "true"` in `wrangler.jsonc`, a second Container runs all the time, answers searches when the first cannot, and [takes the index over](operations.md#two-servers-one-that-takes-over) by itself. It costs as much as the first one. `GROVEINDEX_OWN_URL` is not needed: the Worker sends each request to the server that can answer it.
 
-To turn it off, take the setting out and deploy: the new server takes the index over as in any update, and the second one stops.
+To turn it off, set it to `"false"` and deploy: the new server takes the index over as in any update, and the second one stops. Keep the value until that is done. A server without any value does not take such an index over.
 
 ### Updates
 

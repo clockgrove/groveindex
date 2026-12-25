@@ -48,6 +48,7 @@ import type { Removal } from "../src/removal.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { until as untilTrue } from "./helpers/until.ts";
 
 const format = 1;
 
@@ -126,6 +127,51 @@ async function folderWithCopy(
   };
   return { bucket, copy, restored, ...folder };
 }
+
+test("a writer shows that it lives once it is open, and in the try after a failed one once that sends a file", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy: before, work, dir, ledger } = await folderWithCopy(t);
+  await before.publish();
+  await before.close();
+  const mark = async () => (await bucket.current()).mark;
+  const changes = async (from: string) => untilTrue(async () => (await mark()) !== from, 20_000);
+  let passed = 0;
+  const go = Promise.withResolvers<void>();
+  const slow = failing(bucket, async (command, key) => {
+    if (command !== "PutObjectCommand" || !key.includes(".lance/") || !passed++) return false;
+    await go.promise;
+    return false;
+  });
+  let failures = 0;
+  const copy = await BucketCopy.open({
+    dir,
+    ledger,
+    bucket: slow,
+    format,
+    retryMs: 1,
+    takeOver: {},
+    onFailure: () => void failures++,
+    afterCut: async () => {
+      if (!failures) throw new Error("a passing error");
+    },
+  });
+  t.after(() => copy.close());
+  t.after(() => go.resolve());
+  const landed = await mark();
+  await copy.pulse(async () => true);
+  const opened = await mark();
+  assert.notEqual(opened, landed);
+
+  await work();
+  const published = copy.publish();
+  await changes(opened);
+  await changes(await mark());
+  assert.equal(failures, 1);
+  assert.ok(passed > 1);
+  go.resolve();
+  await published;
+});
 
 test("an erasure recorded while a publish reads the tables is in the ledger of whoever takes the copy", {
   skip: noBucket,

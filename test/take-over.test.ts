@@ -37,11 +37,14 @@ async function host(t: TestContext, real: ReturnType<typeof realBucket>) {
   cleanupLast(t, dir);
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
-  const start = async (flags = ["--take-over", "--own-url", url]) => {
+  const peers: string[] = [];
+  const start = async (flags?: string[], env: Record<string, string> = {}) => {
+    flags ??= ["--take-over", "--own-url", url, ...peers.flatMap((peer) => ["--peer", peer])];
     const copy = ["--copy", `${s3.root}/copy`, "--copy-endpoint", s3.endpoint];
     return serveProcess(t, ["--index", dir, ...copy, "--port", String(port), ...flags], {
       AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
       AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
+      ...env,
     });
   };
   const ok = (path: string) =>
@@ -52,6 +55,8 @@ async function host(t: TestContext, real: ReturnType<typeof realBucket>) {
   return {
     s3,
     dir,
+    url,
+    peers,
     start,
     // One try: a save that is sent again could be answered by the other server.
     client: new GroveIndexClient({ url, key: bearer, retries: 0 }),
@@ -64,6 +69,8 @@ async function pair(t: TestContext) {
   const real = realBucket(t);
   const a = await host(t, real);
   const b = await host(t, real);
+  a.peers.push(b.url);
+  b.peers.push(a.url);
   const first = await a.start();
   await a.ready();
   await a.client.put(note("first"));
@@ -194,9 +201,29 @@ test("a takeover that was cut short is made again, and every server has the sett
 
   // Both disks are lost, and the bucket has it all.
   await rm(a.dir, { recursive: true });
-  await a.start();
+  server = await a.start();
   await until(a.writes, TAKEN);
   assert.deepEqual(await ids(a.client), ["a"]);
+  if (noSignal) return;
+
+  // A server without the setting does not take the index over when told, unless it is to end it.
+  const follow = ["--follow", "--saved-in-copy"];
+  const lacking = await b.start(follow);
+  let said = "";
+  lacking.child.stderr.on("data", (chunk) => {
+    said += chunk;
+  });
+  lacking.child.kill("SIGUSR2");
+  await until(async () => said.includes("started without --take-over"));
+  assert.deepEqual((await current()).needs, ["take-over"]);
+  assert.deepEqual([await a.writes(), await b.writes()], [true, false]);
+  lacking.child.kill("SIGTERM");
+  await lacking.closed;
+  const ending = await b.start(follow, { GROVEINDEX_TAKE_OVER: "false" });
+  ending.child.kill("SIGUSR2");
+  await until(b.writes, TAKEN);
+  assert.equal((await current()).needs, undefined);
+  await server.closed;
 });
 
 test("a server that finds its files damaged leaves the index to the other one, and a damaged copy goes round no circle", {
@@ -244,5 +271,6 @@ test("a server that finds its files damaged leaves the index to the other one, a
   await search(b);
   assert.equal(await b.writes(), true);
   assert.equal(last.child.exitCode, null);
-  assert.match((await b.client.status()).damaged!.hint, /copy in the bucket is damaged too/);
+  const error = await refused(b.client.status());
+  assert.match(error.hint!, /copy in the bucket is damaged too/);
 });

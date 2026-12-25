@@ -22,7 +22,7 @@ import type { RemoveSelector } from "./contract/removal.ts";
 import { findAcross } from "./find-across.ts";
 import type { FolderSaves } from "./step.ts";
 import { confirmedLater, type CopySettings, type Follower } from "./folder-copy.ts";
-import { ownUrl } from "./pass-on.ts";
+import { serverUrl } from "./pass-on.ts";
 import { GroveIndexError, isDamage } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
@@ -116,9 +116,11 @@ export interface TenantOptions
    * Has a second server take the index over by itself once the one that writes it is silent. Every
    * server of the index has this setting, and which of them writes is settled at its start. A
    * save waits for the copy. `url` is where the other servers reach this one, to pass on what only
-   * the writer can answer.
+   * the writer can answer. It is passed on with the caller's credential, and only to an address
+   * that `peers` holds. With `false`, the servers of the index no longer do this once this one, as
+   * a follower, has taken the index over.
    */
-  takeOver?: { url?: string };
+  takeOver?: { url?: string; peers?: string[] } | false;
   /** Told once a server that followed the copy writes it. */
   onWriting?: () => void;
   /**
@@ -195,6 +197,9 @@ export class Tenant {
       if (index instanceof LocalIndex && index.replaced) return false;
     return true;
   }
+
+  /** The addresses this server passes requests on to. */
+  peers: string[] = [];
 
   /** Whether this server stands by, so that it passes on what only the writer can answer. */
   get standsBy(): boolean {
@@ -288,6 +293,7 @@ export class Tenant {
       queryCaps(o.queryCaps),
       o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
     );
+    if (o.takeOver) tenant.peers = (o.takeOver.peers ?? []).map((url) => serverUrl(url, "--peer"));
     /** The copy a server follows and may take over. */
     let copy: CopySettings | undefined;
     try {
@@ -295,7 +301,7 @@ export class Tenant {
         const given = o.store;
         const ended = o.onFollowEnd ?? (() => {});
         const takeOver = o.takeOver && {
-          ...(o.takeOver.url && { url: ownUrl(o.takeOver.url) }),
+          ...(o.takeOver.url && { url: serverUrl(o.takeOver.url, "--own-url") }),
           able: () => tenant.able(),
           onReplaced: ended,
         };
@@ -306,6 +312,7 @@ export class Tenant {
                 copy: {
                   ...serverStore(given.copy),
                   ...(takeOver && { savedInCopy: true, takeOver }),
+                  ...(o.takeOver === false && { endsTakeOver: true }),
                 },
               }
             : given;

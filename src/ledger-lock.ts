@@ -7,7 +7,7 @@
  * closed, POSIX drops every lock the process has on it. The same holds for `ledger.db` and the
  * files beside it.
  */
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -34,7 +34,10 @@ export const lockPath = (dir: string, name: LockName) => join(dir, `${name}.lock
 const turnPath = (dir: string, name: LockName) => join(dir, `${name}.wait.lock`);
 
 /** The names of a folder's lock files, for code that reads the folder to skip. */
-export const LOCK_FILES = NAMES.flatMap((name) => [`${name}.lock`, `${name}.wait.lock`]);
+export const LOCK_FILES = [
+  ...NAMES.flatMap((name) => [`${name}.lock`, `${name}.wait.lock`]),
+  "serving.lock",
+];
 
 function hold(path: string): Held | undefined {
   const db = new DatabaseSync(path, { timeout: 0 });
@@ -111,5 +114,43 @@ export async function lock(
     }
   } finally {
     turn?.release();
+  }
+}
+
+/** Held by the server on a folder whose index a second one can take over, for as long as it runs. */
+const SERVING = "serving.lock";
+
+/**
+ * Says that this server publishes the folder and that `published.json` is what the copy holds. Fails
+ * with `store_locked` when another one does and does not end within a few seconds.
+ */
+export function serveFolder(dir: string): Held {
+  const db = new DatabaseSync(join(dir, SERVING), { timeout: 5_000 });
+  try {
+    db.exec("BEGIN EXCLUSIVE");
+    return { release: () => void (db.isOpen && db.close()) };
+  } catch (error) {
+    db.close();
+    if ((error as { errcode?: number }).errcode !== SQLITE_BUSY) throw error;
+    throw new GroveIndexError(
+      "store_locked",
+      `Another server with --take-over runs on the index folder ${dir}.`,
+      { hint: "Give each server a folder of its own.", cause: error },
+    );
+  }
+}
+
+/** Whether such a server runs on the folder now. Programs that ask at once do not see each other. */
+export function isServed(dir: string): boolean {
+  if (!existsSync(join(dir, SERVING))) return false;
+  const db = new DatabaseSync(join(dir, SERVING), { timeout: 0 });
+  try {
+    db.exec("SELECT name FROM sqlite_master");
+    return false;
+  } catch (error) {
+    if ((error as { errcode?: number }).errcode === SQLITE_BUSY) return true;
+    throw error;
+  } finally {
+    db.close();
   }
 }

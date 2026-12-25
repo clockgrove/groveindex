@@ -275,6 +275,7 @@ interface ServeFlags extends BlobFlags, CopyFlags {
   follow?: boolean;
   takeOver?: boolean;
   ownUrl?: string;
+  peer?: string[];
   config?: string;
   configJson?: string;
   host?: string | true;
@@ -364,6 +365,8 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   if (o.takeOver && !copy) throw invalid("--take-over needs the copy.", "Add --copy <s3 url>.");
   if (o.ownUrl !== undefined && !o.takeOver)
     throw invalid("--own-url is for a server with --take-over.", "Add --take-over.");
+  if (o.peer && !o.takeOver)
+    throw invalid("--peer is for a server with --take-over.", "Add --take-over.");
   // A server is ready on an empty folder, so it makes its own. A follower's is made as it follows.
   if (!o.follow)
     try {
@@ -397,7 +400,12 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       ? { ...store, copy: { ...copy, ...(o.savedInCopy && { savedInCopy: true }) } }
       : store,
     ...(o.follow && { follow: true }),
-    ...(o.takeOver && { takeOver: { ...(o.ownUrl && { url: o.ownUrl }) } }),
+    ...(o.takeOver !== undefined && {
+      takeOver: o.takeOver && {
+        ...(o.ownUrl && { url: o.ownUrl }),
+        ...(o.peer && { peers: o.peer }),
+      },
+    }),
     onWriting: () => {
       io.stdout("This server now writes the index's copy.\n");
       // Where the copy is to be repaired, the server reads all of the index again.
@@ -465,12 +473,17 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   started.resolve(server);
   // Until then /readyz answers 503.
   const stopping = new AbortController();
-  warms = () =>
+  let warming = new AbortController();
+  warms = () => {
+    // After a takeover the server is made ready anew, and the calls before it end.
+    warming.abort();
+    warming = new AbortController();
     void keepWarming(
       server,
       (reason) => io.stderr(`The server is not ready: ${reason}\n`),
-      stopping.signal,
+      AbortSignal.any([stopping.signal, warming.signal]),
     );
+  };
   warms();
   await Promise.race([stopped, ended.promise]);
   process.off("SIGUSR2", told);
@@ -1701,6 +1714,11 @@ export function build(io: Io): Command {
     .option(
       "--own-url <url>",
       "with --take-over: where the other server reaches this one, to pass on the requests that only the writer answers",
+    )
+    .option(
+      "--peer <url>",
+      "with --take-over: the --own-url of the other server. What only the writer answers is passed on there, with the caller's credential; repeatable",
+      collect,
     )
     .action((_: ServeFlags, cmd: Command) => {
       readSettings(cmd);

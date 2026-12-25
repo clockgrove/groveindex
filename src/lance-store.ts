@@ -35,7 +35,7 @@ import {
 } from "./documents-table.ts";
 import type { CopySettings, FolderCopy } from "./folder-copy.ts";
 import { Ledger } from "./ledger.ts";
-import { type Held, lock, tryLock } from "./ledger-lock.ts";
+import { type Held, isServed, lock, tryLock } from "./ledger-lock.ts";
 import { checkDeadline, endSignal, finishChanges } from "./deadline.ts";
 import {
   fingerprint,
@@ -447,6 +447,17 @@ interface Turn {
   held: Held | undefined;
 }
 
+/** How often a program looks whether a server publishes its folder. */
+const OTHERS_MS = 1_000;
+/** What a small file holds, or nothing when it is gone. */
+const textOf = (path: string) => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
 const fullDisk = (dir: string, free: number, needed: number) =>
   new GroveIndexError("disk_full", `The disk of the index folder ${dir} is almost full.`, {
     hint: "Free some space or grow the disk, then send the documents again. Searches and removals go on.",
@@ -543,20 +554,19 @@ export class LanceStore implements Store {
   }
 
   /**
-   * On a folder whose writer another program is, where a second server takes over by itself: a
-   * search shows what that program has published.
+   * On a folder that a server publishes, where a second one takes over by itself: a search shows
+   * what that server has published, as it was within the last second. What one left that no longer
+   * runs does not count.
    */
   private showOthers() {
+    const now = performance.now();
+    if (now - this.lookedAt < OTHERS_MS) return;
+    this.lookedAt = now;
     const file = join(this.dir, PUBLISHED);
-    if (existsSync(file)) {
-      this.pins = new Map(JSON.parse(readFileSync(file, "utf8")));
-      this.others = true;
-    } else if (this.others) {
-      this.pins = undefined;
-      this.others = false;
-    }
+    const said = existsSync(file) && isServed(this.dir) ? textOf(file) : undefined;
+    this.pins = said === undefined ? undefined : new Map(JSON.parse(said));
   }
-  private others = false;
+  private lookedAt = Number.NEGATIVE_INFINITY;
 
   /** The reads of callers that are running and see what the folder's copy holds, each with what it held as they began. */
   private readonly reads = new Map<Promise<void>, Map<string, number>>();

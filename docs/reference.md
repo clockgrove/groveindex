@@ -4117,11 +4117,16 @@ interface TenantOptions
    * Has a second server take the index over by itself once the one that writes it is silent. Every
    * server of the index has this setting, and which of them writes is settled at its start. A
    * save waits for the copy. `url` is where the other servers reach this one, to pass on what only
-   * the writer can answer.
+   * the writer can answer. It is passed on with the caller's credential, and only to an address
+   * that `peers` holds. With `false`, the servers of the index no longer do this once this one, as
+   * a follower, has taken the index over.
    */
-  takeOver?: {
-    url?: string;
-  };
+  takeOver?:
+    | {
+        url?: string;
+        peers?: string[];
+      }
+    | false;
   /** Told once a server that followed the copy writes it. */
   onWriting?: () => void;
   /**
