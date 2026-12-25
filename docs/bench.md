@@ -644,7 +644,7 @@ Writing only the changed column is not cheaper in general. LanceDB 0.42.1 then w
 - **Lookups.** A `get` by id, a ranking of 25 named documents, `like` by id, address and hash, a filtered `list`, and searches by words among 1% and 10% of the documents (`bench/container/lookups.ts`). Each is timed 4 at a time and one at a time, and its answers are checked against what was asked. At the end a server of the second collection, on the same index, is searched by words too.
 - **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note. The searches go on until at least 40 notes are in. The first put, which comes after a pause, is a number of its own. The longest search and the longest put are given beside the 95%.
 - **While files grow.** Notes are put one after the other, which adds data files that the upkeep merges. After every fifth the run asks the server how many files the documents table has and times ten searches.
-- **While fields change.** A field of 1% of the documents is changed each minute, in ten patches a minute, for 25 minutes: that is long enough for the documents table to be written again whole. Each patch is timed to its answer, and to the first search with a filter that finds all of it. Meanwhile the run asks the server every five seconds for its disk, and gives the most that was used, and the most the index folder took as a multiple of the index in the bucket. `change_minutes` sets another time.
+- **While fields change.** A field of 1% of the documents is changed each minute, in ten patches a minute, for 25 minutes: the upkeep starts to write the documents table again once a tenth of its rows have changed, after about 10. Each patch is timed to its answer, and to the first search with a filter that finds all of it. Meanwhile the run asks the server every five seconds for its disk, and gives the most that was used, and the most the index folder took as a multiple of the index in the bucket. `change_minutes` sets another time.
 
 **Larger collections.** `documents` takes any number. A collection keeps room in each row for a vector of every space, so 1,000,000 documents take about 50 GB, more than Cloudflare's largest container has. For those, `server: runner` runs the server's image in Docker on the machine of the workflow, with the processors and memory of `size` and that machine's disk, and `runner` names a machine with a larger one. It needs about three times the index: the server's folder, room to merge its files, and the copy that searches are compared with. `build_only` builds a collection and ends, so the measuring run that follows has all of its hours. `size` also takes numbers, as in `8/24576/40000` for processors, MiB of memory and MB of disk.
 
@@ -696,6 +696,18 @@ A restart does not write the index again: in the five minutes after it, 0.1 MB o
 - The removal of a document was answered after 0.8 seconds and complete after 226 seconds. No object in the bucket then held its text or its vector.
 - 4,450 searches with a filter ran while documents moved in and out of it 542 times. None returned a document that had left before the search began, or missed one that stayed.
 - 8 requests without a valid key all got 401.
+
+### The disk under steady changes
+
+Measured on 2026-12-25 on a local disk, on a machine shared with other work: 20,000 documents of the container bench's collection with made-up vectors, in a folder without a copy in a bucket. A field of 1% of them changed each minute, in ten patches a minute, for 25 minutes. The folder's size was read every second:
+
+| Index folder | Size | Multiple of the index |
+| --- | ---: | ---: |
+| Before the changes, in use | 1,058 MB | 1.0 |
+| At most, while fields changed | 2,053 MB | 1.9 |
+| 5 minutes after the last change | 1,213 MB | 1.1 |
+
+In the first 10 minutes, before the upkeep wrote the documents table again, the most was 1,634 MB. After that it did not pass 2,053 MB. No save failed. A server whose saves wait for a bucket keeps replaced files until the bucket has the new ones, which this does not measure.
 
 ## Hand-run workflows
 

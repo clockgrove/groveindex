@@ -54,7 +54,9 @@ On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does 
 
 An index folder checks the free space of its disk before each batch of saves. `status()` and `gidx status` say when the disk is almost full: fewer bytes are free than the documents table takes, which its upkeep can need for a time. Until there is room again, the upkeep only deletes what was replaced and merges nothing. With still fewer, a save is refused with [`disk_full`](errors.md) before anything of it is written, while searches go on. A removal always goes through, and room is kept for writing the files again without what was removed. Make room, then send the refused saves again.
 
-The disk needs more room than the index takes. Changes write new files, and the ones they replace stay for 2 minutes, for the searches that read them; where [searches show what the copy holds](#a-disk-that-does-not-outlive-the-server), also until the copy has the new ones. Once a tenth of the rows have changed, the upkeep can write the whole documents table again, so for a time the disk holds two of it, and three when a save came between.
+**Give the index three times its size.** In [our measurement](bench.md#the-disk-under-steady-changes) it took up to twice its size while fields changed without a pause. The rest is for a copy that lags behind, and for a merge that a save interrupts.
+
+Changes write new files, and the ones they replace stay for 2 minutes, for the searches that read them; where [searches show what the copy holds](#a-disk-that-does-not-outlive-the-server), also until the copy has the new ones. Once a tenth of the rows have changed, the upkeep can write the whole documents table again, so for a time the disk holds two of it, and three when a save came between. When changes stop, the upkeep still deletes the replaced files of a table within a few minutes, once they take more than a quarter of its size.
 
 The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine. On Windows its full path can have 134 characters at most, as the files in it have long names.
 

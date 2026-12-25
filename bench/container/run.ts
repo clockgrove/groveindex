@@ -700,7 +700,7 @@ async function main() {
         await look().catch((error) => console.log(redacted(`${error}`)));
       }
     })();
-    // Once a tenth of the rows have changed the documents table is written again: twice in this time.
+    // The upkeep starts to write the documents table again once a tenth of its rows have changed: after 10.
     const minutes = Number(values.changes) || (values.short ? 1 : 25);
     const { answered, visible } = await changing({ client }, ids, "part", minutes).finally(
       async () => {
