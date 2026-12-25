@@ -169,6 +169,14 @@ When a read, a save or the upkeep fails on a file of a table, the server looks a
 
 The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.
 
+## Two releases on one index
+
+From 1.0, a release opens, writes and hands back what the release before it wrote: the index folder, its [copy in a bucket](#a-copy-in-a-bucket) and the work that waits in it. So both can run on an index during an update, and going back one release loses nothing. That holds from one release to the next, not across several.
+
+- **A change of format ships in two releases.** The first reads the new format and goes on writing the old one. The next writes the new one. An index or a copy that holds the new format keeps its number when the first of them writes to it.
+- **A format this release does not read** is refused with [`index_format_unsupported`](errors.md), and nothing is changed or taken over.
+- **Waiting work in such a format** stays waiting, and other work goes on. `newerWork` in the status counts its documents and names their formats. The work is done once a release that reads it runs on the index. Until then the removal of a document that was sent in the same request does not become `complete`.
+
 ## Logs
 
 The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, and one, `damaged`, when the server finds [its index damaged](#a-damaged-index). Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.

@@ -38,6 +38,7 @@ import { resolveIngestSource } from "./ingest-source.ts";
 import { Parts, partWent, queuedDocument } from "./parts.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import type { CopyWait } from "./folder-copy.ts";
+import { queueFormat, readsQueueFormat } from "./index-format.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
 import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-lock.ts";
@@ -116,7 +117,10 @@ export interface Chosen {
   counted?: true;
 }
 
-/** A request's queue file: its documents as they were sent, and what was asked with them. */
+/**
+ * A request's queue file: its documents as they were sent, and what was asked with them. This form
+ * is the first, which names no format. Another one begins with its number: see `queueFormat`.
+ */
 type QueueFile = {
   options?: PutOptions & Pick<SyncRequest, "vectorsBy">;
   /** Where each document sent as a file was read from. */
@@ -240,10 +244,15 @@ function busyFor(error: unknown): number | undefined {
   return typeof retryAfterMs === "number" ? Math.max(1000, retryAfterMs) : RETRY_MS;
 }
 
+/** What a later release has written, which this one cannot read. */
+const newer = (error: unknown) =>
+  error instanceof GroveIndexError && error.code === "index_format_unsupported";
+
 /** A program that lacks what a document needs leaves it waiting for one that has it. */
 const lacking = (error: unknown) =>
-  error instanceof GroveIndexError &&
-  ["credential_missing", "model_missing", "dependency_missing"].includes(error.code);
+  newer(error) ||
+  (error instanceof GroveIndexError &&
+    ["credential_missing", "model_missing", "dependency_missing"].includes(error.code));
 
 const factsOf = (row: Waiting) => (row.details ?? { origin: PUSH_ORIGIN }) as Facts;
 
@@ -802,6 +811,13 @@ export class FolderSaves {
           name = now;
           return undefined;
         });
+      const format = queueFormat(bytes);
+      if (!readsQueueFormat(format))
+        throw new GroveIndexError(
+          "index_format_unsupported",
+          `The submitted document waits in format ${format}, which this version does not read.`,
+          { hint: "It stays waiting for a version of GroveIndex that reads it." },
+        );
       file = JSON.parse(bytes.toString()) as QueueFile;
       cache.set(row.file!, file);
     }
@@ -1427,7 +1443,7 @@ export class FolderSaves {
   /** The hosted work of a job is priced before any of it is spent. */
   private async priced(ledger: Ledger, rows: Waiting[]) {
     if (!this.host.hosted) return;
-    for (const job of new Set(rows.map((row) => row.job))) {
+    jobs: for (const job of new Set(rows.map((row) => row.job))) {
       const details = (ledger.job(job)?.details ?? {}) as Details;
       if (details.price !== undefined) continue;
       const files = new Map<string, QueueFile>();
@@ -1442,6 +1458,8 @@ export class FolderSaves {
           price = one === "unknown" ? one : { usd: price.usd + one.usd };
         } catch (error) {
           if (endSignal()?.aborted) throw error;
+          // The version that can read the job prices it.
+          if (newer(error)) continue jobs;
           // The document itself fails with this error, or succeeds at a price not known now.
           price = "unknown";
         }

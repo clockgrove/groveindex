@@ -206,11 +206,11 @@ indexed: 3 written, 0 removed, 3 images, 0 audio windows and 3 texts embedded, 0
 #### Index web pages
 
 ```sh
-gidx index --urls pages.txt
+gidx index --url-file pages.txt
 gidx index --sitemap https://example.com/sitemap.xml
 ```
 
-`--urls <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. A URL keeps its fragment, so `https://app.example/#/docs/a` and `https://app.example/#/docs/b` are two pages. `--sitemap <url>` reads a urlset, or a sitemap index one level deep; commented-out entries are skipped, a namespace prefix (`<sm:url>`) is read, and a document whose root is neither `<urlset>` nor `<sitemapindex>` is refused, so it never empties the index. Either indexes those pages instead of the folder. No link is followed.
+`--url-file <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. A URL keeps its fragment, so `https://app.example/#/docs/a` and `https://app.example/#/docs/b` are two pages. `--sitemap <url>` reads a urlset, or a sitemap index one level deep; commented-out entries are skipped, a namespace prefix (`<sm:url>`) is read, and a document whose root is neither `<urlset>` nor `<sitemapindex>` is refused, so it never empties the index. Either indexes those pages instead of the folder. No link is followed.
 
 | Option            | What it does                                                                                                               |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -246,8 +246,8 @@ With `--json`, the result is the sync result plus `skipped: [{ url, reason }]`.
 **Each captured page's address is sent to the service and can cost money.** Count first with `--dry-run`, which asks the service for nothing. Capturing needs `--allow-retention`, because the service keeps what it is sent under its own terms:
 
 ```sh
-gidx index --urls pages.txt --capture-with context-dev --dry-run
-gidx index --urls pages.txt --capture-with context-dev --allow-retention
+gidx index --url-file pages.txt --capture-with context-dev --dry-run
+gidx index --url-file pages.txt --capture-with context-dev --allow-retention
 ```
 
 ```text

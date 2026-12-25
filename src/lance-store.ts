@@ -33,6 +33,7 @@ import {
   toEmbedders,
   toSource,
 } from "./documents-table.ts";
+import type { IndexStatus } from "./contract/status.ts";
 import type { CopySettings, FolderCopy } from "./folder-copy.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, isServed, lock, tryLock } from "./ledger-lock.ts";
@@ -69,6 +70,9 @@ import {
   FORMAT_TABLE,
   type IndexFormat,
   initializeFormat,
+  queueFormat,
+  queueFormatOf,
+  readsQueueFormat,
   unsupportedFormat,
 } from "./index-format.ts";
 import { assertSupportedPlatform } from "./platform.ts";
@@ -2678,9 +2682,10 @@ export class LanceStore implements Store {
     const o = { ...options, now: options.now || rebuilt };
     // A sync that removed documents rewrites its files at once.
     const atOnce = o.removed;
-    if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
+    // Work that only a later release can read may hold a removed document. Then nothing here says
+    // that the document is erased, until that work is done or cancelled.
+    if (due.length > 0 && (o.now || atOnce || due.some(this.ripe)) && (await this.trimQueue())) {
       await this.forget(due);
-      await this.trimQueue();
       await this.settleLedger(due);
       await this.rewrite();
       // No earlier than its last versions, also when the clock was set back meanwhile.
@@ -2814,9 +2819,11 @@ export class LanceStore implements Store {
 
   /**
    * Writes the queue files again that hold more than what waits: without the documents that were
-   * saved, removed or replaced since, and with the patched values in place of those sent.
+   * saved, removed or replaced since, and with the patched values in place of those sent. Answers
+   * false when one is in a format that this release does not read, and is left as it is.
    */
-  private async trimQueue(): Promise<void> {
+  private async trimQueue(): Promise<boolean> {
+    let all = true;
     const ledger = await this.ledger(true);
     for (const [name, waiting] of ledger.outgrown()) {
       const bytes = await readFile(join(this.dir, name)).catch((error: NodeJS.ErrnoException) => {
@@ -2825,6 +2832,10 @@ export class LanceStore implements Store {
         throw error;
       });
       if (!bytes) continue;
+      if (!readsQueueFormat(queueFormat(bytes))) {
+        all = false;
+        continue;
+      }
       const file = JSON.parse(bytes.toString()) as {
         documents: Record<
           string,
@@ -2852,6 +2863,29 @@ export class LanceStore implements Store {
           if (!ledger.named(part)) rmSync(join(this.dir, part), { force: true });
         });
     }
+    return all;
+  }
+
+  /** The formats of the waiting queue files that were looked at. A file never changes. */
+  private queueFormats = new Map<string, number>();
+
+  /** The waiting documents whose queue files are in a format this release does not read. */
+  async newerWork(collection: string): Promise<IndexStatus["newerWork"]> {
+    const seen = new Map<string, number>();
+    const formats = new Set<number>();
+    let documents = 0;
+    for (const waiting of (await this.ledger())?.waitingFiles(collection) ?? []) {
+      const { file } = waiting;
+      const format = this.queueFormats.get(file) ?? (await queueFormatOf(join(this.dir, file)));
+      // Its last document was settled meanwhile.
+      if (format === undefined) continue;
+      seen.set(file, format);
+      if (readsQueueFormat(format)) continue;
+      formats.add(format);
+      documents += waiting.documents;
+    }
+    this.queueFormats = seen;
+    return documents ? { documents, formats: [...formats].sort((a, b) => a - b) } : undefined;
   }
 
   /**
