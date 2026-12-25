@@ -1094,7 +1094,7 @@ async function main() {
       }
     })();
     const minutes = Number(values.changes) || (values.short ? 1 : 10);
-    const { answered, visible } = await changing({ client }, ids, "part", minutes).finally(
+    const { answered, visible, again } = await changing({ client }, ids, "part", minutes).finally(
       async () => {
         working = false;
         await looking;
@@ -1106,6 +1106,7 @@ async function main() {
     const cells = [answered, visible].flatMap((times) =>
       [50, 95, 100].map((p) => `${percentile(times, p)} ms`),
     );
+    console.log(`Patches sent again after \`unavailable\` on \`${size}\` (${image}): ${again}.`);
     changes.push(
       `| ${image} | \`${size}\` | ${documents} | ${cells.join(" | ")} | ${visible.length} |`,
     );
@@ -1545,6 +1546,7 @@ async function main() {
           client,
           metrics: () => call<string>("/metrics"),
           stored: async () => counted(await objects.list()),
+          stolen: async () => Number(/stolen (\d+) s/.exec(await call<string>("/machine"))?.[1]),
           minutes: Number(values.soak),
           documents,
           log: say,

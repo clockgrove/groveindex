@@ -660,16 +660,18 @@ export async function filtered(
 
 /**
  * Changes a field of 1% of these documents each minute, ten times a minute, and times each change
- * from its start to its answer and to the first search with a filter that finds all of it.
+ * from its start to its answer and to the first search with a filter that finds all of it. A patch
+ * that gets `unavailable` is sent again, as the answer says, and its time goes on.
  */
 export async function changing(
   { client }: { client: Pick<GroveIndexClient, "find" | "patch"> },
   ids: string[],
   field: string,
   minutes: number,
-): Promise<{ answered: number[]; visible: number[] }> {
+): Promise<{ answered: number[]; visible: number[]; again: number }> {
   const size = Math.ceil(ids.length / 1000);
   const [answered, visible]: number[][] = [[], []];
+  let again = 0;
   const start = Date.now();
   for (let n = 0; n < minutes * 10; n++) {
     await sleep(Math.max(0, start + n * 6_000 - Date.now()));
@@ -678,17 +680,28 @@ export async function changing(
     const chosen = Array.from({ length: size }, (_, i) => ids[(i * step + n) % ids.length]!);
     const value = `changed-${n}`;
     const from = Date.now();
-    await client.patch(chosen, { [field]: value });
-    answered!.push(Date.now() - from);
+    for (;;) {
+      try {
+        await client.patch(chosen, { [field]: value });
+        break;
+      } catch (error) {
+        const { code } = error as { code?: string };
+        if (code !== "unavailable" || Date.now() - from > 300_000) throw error;
+        again++;
+        await sleep(1_000);
+      }
+    }
+    const done = Date.now();
+    answered!.push(done - from);
     const filter = [{ field, op: "=" as const, value }];
     for (;;) {
       const { hits } = await client.find({ filter, limit: size });
       if (hits.length === size) break;
-      assert.ok(Date.now() - from < 120_000, `${value} is not found after two minutes`);
+      assert.ok(Date.now() - done < 120_000, `${value} is not found two minutes after its answer`);
     }
     visible!.push(Date.now() - from);
   }
-  return { answered: answered!, visible: visible! };
+  return { answered: answered!, visible: visible!, again };
 }
 
 /** Sends requests without a valid key: none is answered with anything else than that. */
