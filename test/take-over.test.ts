@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
@@ -306,16 +307,20 @@ test("an index with two servers goes back to a snapshot, and the second one take
 }, async (t) => {
   const { a, b, first } = await pair(t);
   await a.client.put(note("kept"));
+  // A small file may take less long than a writer may be silent.
+  const markdown = randomBytes(400_000).toString("hex").replace(/.{8}/g, "$& ");
+  await a.client.put({ id: "large", markdown });
   await a.client.takeSnapshot();
   await until(async () => (await a.client.snapshots()).snapshots.length === 1, TAKEN);
   await a.client.put(note("new"));
+  await a.client.put(note("large"));
   await a.client.remove(["first"]);
 
   // The restored state is on its way for longer than a writer may be silent.
   const held = Promise.withResolvers<boolean>();
   let holds = false;
   a.s3.onPut(async (path) => {
-    if (holds || !/\/copy\/ledger\/.*\.base$/.test(path)) return;
+    if (holds || !/\/copy\/documents_[^/]+\/data\//.test(path)) return;
     holds = true;
     await sleep(SILENT);
     held.resolve(await b.writes());
@@ -330,13 +335,13 @@ test("an index with two servers goes back to a snapshot, and the second one take
   await until(async () => (await a.writes()) || (await b.writes()), TAKEN);
   for (const { client, ready } of [a, b]) {
     await ready();
-    assert.deepEqual(await ids(client), ["kept"]);
+    assert.deepEqual(await ids(client), ["kept", "large"]);
   }
   const { client } = (await a.writes()) ? a : b;
   const { restored } = (await client.status()).copy!;
   assert.equal(restored!.id, begun.id);
   assert.deepEqual(
     restored!.notInIt.ids!.map(({ id }) => id),
-    ["new"],
+    ["large", "new"],
   );
 });
