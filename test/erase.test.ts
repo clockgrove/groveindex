@@ -269,12 +269,13 @@ test("a removal covers the tables of earlier embedders", async (t) => {
   assert.equal((await index.status()).removal?.complete, false);
   // Until it is erased here, every snapshot can hold it, whichever erasure was the last.
   const store = index.lanceStore!;
-  const asked: (number | undefined)[] = [];
   const { copy } = store;
-  store.copy = { backups: { holding: (erased?: number) => void asked.push(erased) } } as never;
-  await store.removal();
+  const snapshot = { id: "before", at: "2026-01-01T00:00:00.000Z" };
+  const holds = (erased?: number) => (erased === undefined ? { backups: [snapshot] } : {});
+  store.copy = { backups: { holding: holds } } as never;
+  const removal = await store.removal();
   store.copy = copy;
-  assert.deepEqual(asked, [undefined]);
+  assert.deepEqual([removal.complete, removal.backups], [false, [snapshot]]);
   assert.deepEqual(await index.finishRemoval({ now: true }), {
     complete: false,
     rebuild: ["letters"],

@@ -9,6 +9,7 @@ import type { BackupStatus, Restored } from "./backup.ts";
 import type { BaselineReadiness } from "./baseline.ts";
 import type { CaptureService, ConversionStatus } from "./conversion.ts";
 import type { EmbedderIdentity } from "./description.ts";
+import type { ReindexStatus } from "./reindex.ts";
 
 /** One way the index can decode audio, and whether it is available. */
 export interface DecoderStatus {
@@ -87,6 +88,8 @@ export interface IndexStatus {
    * still fewer, saves fail with `disk_full`.
    */
   disk?: { freeBytes: number; low: boolean };
+  /** A change of embedders that is being built, or that `finish` has not ended yet. */
+  reindex?: ReindexStatus;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**

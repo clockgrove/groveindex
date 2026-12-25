@@ -187,6 +187,12 @@ function patiently(work: () => void) {
   }
 }
 
+/**
+ * The facts that name the documents tables beside the one that counts: the one a reindex fills, and
+ * the one it left, until that is dropped. They are no table of earlier embedders that a rebuild left.
+ */
+export const BESIDE = "beside:";
+
 /** A job's details without these ids, as keys or as values. */
 function without(value: unknown, ids: Set<string>): unknown {
   if (typeof value === "string") return ids.has(value) ? "" : value;

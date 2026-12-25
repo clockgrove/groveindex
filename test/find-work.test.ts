@@ -26,5 +26,5 @@ test("a search asks the folder no more often than it must", async (t) => {
   const select = t.mock.method(Query.prototype, "select");
   assert.deepEqual(await index.find(query), first);
   const asked = select.mock.callCount();
-  assert.ok(asked > 0 && asked <= 9, `${asked} queries, and at most 9 are allowed`);
+  assert.ok(asked > 0 && asked <= 6, `${asked} queries, and at most 6 are allowed`);
 });

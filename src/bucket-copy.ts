@@ -43,7 +43,7 @@ import {
 import { GroveIndexError } from "./errors.ts";
 import { readsFormat } from "./index-format.ts";
 import { manifestFiles, newest, versionOf } from "./lance-files.ts";
-import { COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./ledger.ts";
+import { BESIDE, COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
 import { PartsAhead } from "./parts-copy.ts";
@@ -1227,6 +1227,7 @@ export class BucketCopy {
     // The last write of an erasure when the ledger of this publish is cut, or a moment before its
     // base is.
     let erased = 0;
+    const beside = ledger.facts(BESIDE).join();
     const changes = ledger.write(() => {
       erased = ledger.lastErasing();
       const { bytes } = ledger.unpublished();
@@ -1346,8 +1347,8 @@ export class BucketCopy {
     // A removal is recorded before its rows go. One that was recorded since the ledger was cut
     // may be in the tables just read, so the record carries it.
     const erasures = ledger.erasuresSince(erased);
-    if (!erasures) {
-      // One went a step on meanwhile. Nothing was sent yet: cut the ledger again.
+    if (!erasures || ledger.facts(BESIDE).join() !== beside) {
+      // One went a step on meanwhile, or the tables of a change of embedders did. Nothing was sent yet: cut the ledger again.
       this.tried = !check;
       return true;
     }

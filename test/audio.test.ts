@@ -3,10 +3,11 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { encodeWav } from "@clockgrove/groveconvert/media";
 import { resolveFfmpeg } from "../src/index.ts";
 import { ffmpegPathFor } from "../src/pieces.ts";
 import { serverScope } from "../src/sandbox.ts";
-import { audioDecoders, soundOf } from "../src/media.ts";
+import { audioDecoders, soundOf, viewSamples } from "../src/media.ts";
 import { heardText, ScriptedAudioEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { FFMPEG_NAME } from "./helpers/ffmpeg.ts";
 import { spoken, spokenWav } from "./helpers/wav.ts";
@@ -100,4 +101,15 @@ test("the scripted classes hear a spoken WAV as its text", async () => {
     segments.map((s) => s.text),
     ["hello grove"],
   );
+});
+
+test("an audio view is read at a rate that sound has, and no further than asked", async () => {
+  const wav = (sampleRate: number, seconds: number) =>
+    encodeWav({ samples: new Float32Array(sampleRate * seconds), sampleRate });
+  assert.equal((await viewSamples(wav(8_000, 3))).samples.length, 3 * 48_000);
+  assert.equal((await viewSamples(wav(8_000, 3), 2)).samples.length, 2 * 48_000);
+  await assert.rejects(viewSamples(wav(100, 3)), {
+    code: "invalid_input",
+    message: "An audio view has at least 4000 samples a second, not 100.",
+  });
 });
