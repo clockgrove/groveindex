@@ -23,6 +23,7 @@ import { loadReranker, loadTextModel } from "../../src/text-model.ts";
 import { cloudflareOptions, cloudflareRow } from "../cloudflare.ts";
 import candidates from "../documents/candidates.json" with { type: "json" };
 import { reciprocalRank } from "../metrics.ts";
+import bars from "./bars.json" with { type: "json" };
 import set from "./set.json" with { type: "json" };
 
 /** One language's passages and questions; the ids are the same in every language. */
@@ -234,6 +235,19 @@ export async function measure(
   }
 }
 
+/** The bars, of the mean reciprocal rank, that these scores of the default model miss. */
+export function missed(scores: Pick<Score, "questions" | "documents" | "search" | "mrr">[]) {
+  return bars.flatMap(({ questions, documents, ...searches }) =>
+    Object.entries(searches).flatMap(([search, bar]) => {
+      const mean = scores.find(
+        (s) => s.questions === questions && s.documents === documents && s.search === search,
+      )?.mrr.mean;
+      if (mean !== undefined && mean >= bar) return [];
+      return [`${questions} ${documents} ${search}: ${mean?.toFixed(3) ?? "no score"}, bar ${bar}`];
+    }),
+  );
+}
+
 /** One table for each measure: a row for each pair of languages, a column for each search. */
 export function table(scores: Score[], measure: "mrr" | "first" | "recall10"): string {
   const searches = [...new Set(scores.map(({ search }) => search))];
@@ -315,4 +329,11 @@ if (import.meta.main) {
   console.log(`${report.model}${report.requests ? `, ${report.requests} requests` : ""}`);
   for (const measure of ["mrr", "first", "recall10"] as const)
     console.log(`\n${measure}\n\n${table(scores, measure)}`);
+  // The bars are of the default model, for every language and question.
+  const whole = !values.language && limit === undefined && embedder.id === TEXT_MANIFEST.id;
+  const misses = whole ? missed(scores) : [];
+  if (misses.length) {
+    console.error(`\nmissed ${misses.length} bar(s):\n${misses.join("\n")}`);
+    process.exitCode = 1;
+  }
 }
