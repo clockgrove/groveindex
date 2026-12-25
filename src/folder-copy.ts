@@ -55,6 +55,7 @@ import {
   TRIED,
 } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
+import { copyRequests } from "./metrics.ts";
 import { operation, staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
@@ -170,6 +171,15 @@ export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { c
     },
     logger: quiet,
   });
+  // Behind the client's own retries, so that each try counts.
+  client.middlewareStack.add(
+    (next, { commandName }) =>
+      (args) => {
+        copyRequests.add({ operation: String(commandName).replace(/Command$/, "") });
+        return next(args);
+      },
+    { step: "finalizeRequest", priority: "low", name: "countRequests" },
+  );
   return {
     client,
     target: (key) => ({ Bucket: root.hostname, Key: prefix ? `${prefix}/${key}` : key }),

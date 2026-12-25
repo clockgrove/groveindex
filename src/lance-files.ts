@@ -143,15 +143,22 @@ export const versionOf = (name: string) => {
 };
 
 /**
+ * The names in a folder, or nothing when it is not there. A folder that cannot be listed, as with
+ * too many open files, fails: taken for one that is gone, its table would be made anew.
+ */
+export async function namesIn(folder: string): Promise<string[] | undefined> {
+  return readdir(folder).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+}
+
+/**
  * The newest manifest file of a table folder. A folder without its first version is no table: it
  * is being made, or was left by a program that was killed while it made one.
  */
 export async function newest(tableDir: string): Promise<string | undefined> {
-  const names = await readdir(join(tableDir, "_versions")).catch((error) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
-  return newestOf(names);
+  return newestOf((await namesIn(join(tableDir, "_versions"))) ?? []);
 }
 
 /** The newest version's file among those in a table's `_versions`. */

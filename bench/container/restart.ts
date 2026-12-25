@@ -39,8 +39,13 @@ export async function load(
   return `Load: ${documents} notes of one sentence in ${(took / 60_000).toFixed(1)} min, ${Math.round(took / loaded)} ms for each.`;
 }
 
+/** How long the download of an index of this size may take: 10 MB a second is a slow one. */
+export const downloadMs = (bytes: number) => bytes / 10_000;
+/** How long a start may take that downloads an index of this size. */
+export const startMs = (bytes: number) => 15 * 60_000 + downloadMs(bytes);
+
 /** Asks until an answer comes, and gives when it came after `from`. */
-async function first(from: number, ask: () => Promise<unknown>, limitMs = 15 * 60_000) {
+async function first(from: number, ask: () => Promise<unknown>, limitMs: number) {
   for (;;) {
     const asked = Date.now();
     try {
@@ -77,6 +82,8 @@ export interface Wakes {
  */
 export async function woken(o: {
   wakes: number;
+  /** How long a start may take. */
+  limitMs?: number;
   /** Ends the server's process. It is started again by itself. */
   kill: () => Promise<unknown>;
   /** One search, timed by the caller beside the server. Rejects while there is no answer. */
@@ -89,15 +96,16 @@ export async function woken(o: {
   restMs?: number;
 }): Promise<Wakes> {
   const times: Wakes = { cold: [], ready: [], next: [] };
+  const limitMs = o.limitMs ?? startMs(0);
   for (let wake = 0; wake < o.wakes; wake++)
     for (const warmed of [false, true]) {
       await sleep(o.restMs ?? 60_000);
       const from = Date.now();
       await o.kill();
       if (warmed) {
-        times.ready.push(await first(from, o.warm));
+        times.ready.push(await first(from, o.warm, limitMs));
         times.next.push(await o.find());
-      } else times.cold.push(await first(from, o.find));
+      } else times.cold.push(await first(from, o.find, limitMs));
       const [age, since] = [await o.age(), (Date.now() - from) / 1000];
       // Whole seconds, so up to one more.
       if (!(age <= since + 1))
@@ -125,12 +133,16 @@ export async function restarted(o: {
   const before = await o.files();
   const whole = before.reduce((sum, { bytes }) => sum + bytes, 0);
   const names = new Set(before.map(({ path }) => path));
+  const limitMs = startMs(whole);
   const from = Date.now();
   await o.kill();
   const [search, save] = await Promise.all([
-    first(from, () => client.find({ words: "a short line", limit: 3 })),
-    first(from, () =>
-      client.put({ id: "bench-restart", markdown: "# Back\n\nA short line after a restart." }),
+    first(from, () => client.find({ words: "a short line", limit: 3 }), limitMs),
+    first(
+      from,
+      () =>
+        client.put({ id: "bench-restart", markdown: "# Back\n\nA short line after a restart." }),
+      limitMs,
     ),
   ]);
   const used = Number(/^process_cpu_seconds_total (\S+)$/m.exec(await o.metrics())?.[1]);
