@@ -240,6 +240,8 @@ export class LocalIndex implements Index {
     }
     if (o.collection !== undefined && !o.collection.isWellFormed())
       throw invalid("The collection name is not well-formed text.", {});
+    if (o.collection?.includes("\0"))
+      throw invalid("The collection name holds a NUL character, which no filter can name.", {});
     // A cached vector's key begins with "/" and its collection.
     const rooted = [o.embedder, ...(o.spaces ?? [])].find(({ id }) => id.startsWith("/"));
     if (rooted) throw invalid('An embedder id must not begin with "/".', { id: rooted.id });

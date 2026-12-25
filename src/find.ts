@@ -5,7 +5,7 @@
  */
 import { checkDeadline } from "./deadline.ts";
 import { cacheKey, type Embedder, indexedInputs, paidWords } from "./embedder.ts";
-import { tellingWords } from "./common-words.ts";
+import { phraseWords, tellingWords } from "./common-words.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mixByScores } from "./mix.ts";
 import { MODEL_MANIFEST } from "./model-manifest.ts";
@@ -425,15 +425,29 @@ export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): 
   return mixed.map(({ key, score }) => ({ row: rows.get(key) as StoredRow, score }));
 }
 
+/** The text cut at the bounds of its words, also in a language written without spaces. */
+const segments = (text: string): Intl.SegmentData[] => [
+  ...new Intl.Segmenter(undefined, { granularity: "word" }).segment(text),
+];
+
 /** The words and quoted phrases a keyword search scores, each once. */
 export function scoredWords(words: string): string[] {
   const { phrases, words: rest } = queryText(words);
-  const single = [
-    ...new Intl.Segmenter(undefined, { granularity: "word" }).segment(tellingWords(rest)),
-  ]
+  const single = segments(tellingWords(rest))
     .filter((part) => part.isWordLike)
     .map((part) => part.segment.toLowerCase());
   return [...new Set([...phrases.map((phrase) => `"${phrase}"`), ...single])];
+}
+
+/**
+ * How many words a keyword search looks for: those it scores, each time they are given, and the
+ * words of its quoted phrases. Never fewer than `scoredWords` has.
+ */
+export function countWords(words: string): number {
+  const { phrases, words: rest } = queryText(words);
+  return [...phrases.map(phraseWords), tellingWords(rest)]
+    .flatMap(segments)
+    .filter(({ segment }) => /[\p{L}\p{N}]/u.test(segment)).length;
 }
 
 /**

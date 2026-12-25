@@ -68,12 +68,60 @@ import {
 /** How long a request body may pause before the request is refused. */
 const BODY_STALL_MS = 30_000;
 /** The memory an object or a list of a JSON body takes once read, beside its text. */
-const VALUE_BYTES = 64;
-/** What a piece of a JSON body takes of the budget. */
-function bodyCost(chunk: Uint8Array): number {
-  let opened = 0;
-  for (const byte of chunk) if (byte === 0x7b || byte === 0x5b) opened++;
-  return chunk.length + opened * VALUE_BYTES;
+const OPENED_BYTES = 64;
+/** The same for a key of an object, and for a value in a list or an object. */
+const VALUE_BYTES = 24;
+/** The same for a value in a list of nothing but numbers. */
+const NUMBER_BYTES = 8;
+
+/**
+ * Tells of each piece of a JSON body what it takes of the budget: its bytes, and the memory of its
+ * values once read. Commas and colons count the values, outside of strings.
+ */
+function bodyCost(): (chunk: Uint8Array) => number {
+  let text = false;
+  let escaped = false;
+  /** For the innermost open list, how many numbers it has when it has nothing else; or -1. */
+  let numbers = -1;
+  const outer: number[] = [];
+  return (chunk) => {
+    let cost = chunk.length;
+    /** The innermost list has a value that is no number, so its numbers take as much as others. */
+    const other = () => {
+      if (numbers > 0) cost += numbers * (VALUE_BYTES - NUMBER_BYTES);
+      numbers = -1;
+    };
+    for (let i = 0; i < chunk.length; i++) {
+      const byte = chunk[i]!;
+      if (text) {
+        if (escaped) escaped = false;
+        else if (byte === 0x5c) escaped = true;
+        else if (byte === 0x22) text = false;
+        continue;
+      }
+      // The digits, "-" and ".", which most of a list of numbers is.
+      if (byte >= 0x2d && byte <= 0x39) continue;
+      if (byte === 0x2c) {
+        if (numbers < 0) cost += VALUE_BYTES;
+        else {
+          cost += NUMBER_BYTES;
+          numbers++;
+        }
+      } else if (byte === 0x3a) cost += VALUE_BYTES;
+      else if (byte === 0x22) {
+        text = true;
+        other();
+      } else if (byte === 0x5b || byte === 0x7b) {
+        cost += OPENED_BYTES;
+        other();
+        outer.push(numbers);
+        numbers = byte === 0x5b ? 0 : -1;
+      } else if (byte === 0x5d || byte === 0x7d) numbers = outer.pop() ?? -1;
+      // The first letters of true, false and null.
+      else if (byte === 0x74 || byte === 0x66 || byte === 0x6e) other();
+    }
+    return cost;
+  };
 }
 
 interface Issue {
@@ -660,6 +708,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     let counted = 0;
     // A part is written to the disk as it is.
     const part = /^(put-)?part$/.test(asked(c.req.path, c.req.method).operation);
+    const costOf = part ? (chunk: Uint8Array) => chunk.length : bodyCost();
     let stalled: NodeJS.Timeout | undefined;
     const counter = new TransformStream<Uint8Array, Uint8Array>({
       start(controller) {
@@ -670,7 +719,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       },
       transform(chunk, controller) {
         stalled?.refresh();
-        const cost = part ? chunk.length : bodyCost(chunk);
+        const cost = costOf(chunk);
         if (counted + cost > budget) return controller.error(overWhole());
         if (held + cost > budget) return controller.error(overBudget());
         held += cost;

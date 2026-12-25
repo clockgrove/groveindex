@@ -108,7 +108,7 @@ export interface ListResult {
   nextOffset?: number;
 }
 
-/** Document ids to look for, any number of them. Only documents that pass `where` and `filter` are told of. */
+/** Document ids to look for, any number of them: a client sends many in several requests. Only documents that pass `where` and `filter` are told of. */
 export interface HeldDocumentsRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   ids: string[];
 }

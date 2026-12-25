@@ -151,13 +151,14 @@ Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: {
 | Setting | Default | Counts |
 | --- | ---: | --- |
 | `maxLimit` | 100 | Hits per page |
-| `maxWords` | 500 | Words in `words` |
+| `maxWords` | 500 | Words that a keyword search looks for in `words`, each time they are given: common ones such as "the" count only in a quoted phrase, or when there are no others. `a.b`, `a_b` and `a-b` are two words. |
 | `maxLike` | 16 | Examples in `like` |
 | `maxLikeBytes` | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
 | `maxCollections` | 8 | Collections per `find` |
 | `maxFilterTerms` | 64 | Terms in `where` and `filter` together |
 | `maxFilterValues` | 10000 | Values in the `in` lists of a filter |
 | `maxOutlierIds` | 1000 | Ids in one `outliers` |
+| `maxHeldIds` | 10000 | Ids in one `held-documents`. The client library sends more in several requests of 10000. |
 | `maxConcurrentReads` | 16 | Reads in progress across the tenant's collections |
 
 The filter caps hold for every read that takes a filter. A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.

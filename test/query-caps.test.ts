@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { mcpHttpHandler } from "../src/mcp.ts";
+import { checkedQuery, queryCaps as defaultCaps } from "../src/query-caps.ts";
 import { Tenant } from "../src/tenant.ts";
 import type { FindQuery } from "../src/contract/find.ts";
 import { it, type TestContext } from "node:test";
@@ -24,6 +25,7 @@ const queryCaps = {
   maxLikeBytes: 4,
   maxCollections: 2,
   maxFilterTerms: 1,
+  maxHeldIds: 2,
   maxConcurrentReads: 1,
 };
 
@@ -56,6 +58,8 @@ it("rejects query caps over HTTP before resolving examples, fields or collection
     ["maxLimit", { merge: { limit: 3, examples: [] } }],
     ["maxWords", { words: '"one two" three, four' }],
     ["maxWords", { words: "a".repeat(301) }],
+    ["maxWords", { words: "one.two.three.four" }],
+    ["maxWords", { words: '"one.two.three.four"' }],
     ["maxLike", { like: [{ id: "a" }, { id: "b" }, { id: "c" }] }],
     ["maxLikeBytes", { like: [{ uri: "é" }, { id: "abc" }] }],
     ["maxLikeBytes", { like: { image: Buffer.alloc(5).toString("base64") } }],
@@ -84,7 +88,23 @@ it("rejects query caps over HTTP before resolving examples, fields or collection
     code: "invalid_input",
     details: { cap: "maxLikeBytes", maximum: 4 },
   });
+  await assert.rejects(remote.heldDocuments({ ids: ["a", "b", "c"] }), {
+    code: "invalid_input",
+    details: { cap: "maxHeldIds", maximum: 2 },
+  });
   assert.deepEqual((await remote.find({ where: "id=a" })).hits, []);
+});
+
+it("takes 500 spaced words by default, and says how many a refused query has", () => {
+  const words = (count: number, by: string) =>
+    Array.from({ length: count }, (_, i) => `w${i}`).join(by);
+  const caps = defaultCaps();
+  assert.equal(checkedQuery(caps, { words: words(500, " ") }).limit, 20);
+  for (const by of [" ", ".", "_", ":", "/"])
+    assert.throws(() => checkedQuery(caps, { words: words(501, by) }), {
+      code: "invalid_input",
+      message: "Query exceeds maxWords: 501 is over the limit of 500.",
+    });
 });
 
 it("pages every hit once through the remote client at the tenant maximum", async (t) => {
