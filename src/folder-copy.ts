@@ -106,7 +106,11 @@ export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { c
 
 /** Whether one of two places lies in the other. */
 function within(a: PlaceSettings, b: PlaceSettings): boolean {
-  const root = ({ uri }: PlaceSettings) => `${decodeURIComponent(uri).replace(/\/+$/, "")}/`;
+  const root = ({ uri }: PlaceSettings) => {
+    let whole = decodeURIComponent(uri);
+    while (whole.endsWith("/")) whole = whole.slice(0, -1);
+    return `${whole}/`;
+  };
   if ((a.options?.endpoint ?? "") !== (b.options?.endpoint ?? "")) return false;
   return root(a).startsWith(root(b)) || root(b).startsWith(root(a));
 }
