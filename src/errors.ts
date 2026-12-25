@@ -59,15 +59,18 @@ const DAMAGE =
 export const isDamage = (error: unknown): error is Error =>
   error instanceof Error && !(error instanceof GroveIndexError) && DAMAGE.test(error.message);
 
+/** What to do with a damaged index that has no copy. */
+export const REBUILD = "Rebuild it: `gidx index --rebuild`, or a sync with `rebuild: true`.";
+
 /** `store_corrupt` for a database error that a damaged file caused, else the error itself. */
-export function damaged(error: unknown): unknown {
+export function damaged(error: unknown, hint = REBUILD): unknown {
   if (!isDamage(error)) return error;
   const table = /([\w-]+)\.lance\//.exec(error.message)?.[1];
   return new GroveIndexError(
     "store_corrupt",
     "The index is damaged: one of its files is missing or unreadable.",
     {
-      hint: "Rebuild it: `gidx index --rebuild`, or a sync with `rebuild: true`.",
+      hint,
       ...(table !== undefined && { details: { table } }),
       cause: error,
     },

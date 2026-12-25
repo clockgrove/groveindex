@@ -6,7 +6,11 @@ import { main } from "../src/cli.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { statusFor } from "../src/routes.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { GroveIndexClient } from "../src/client.ts";
+import { bearer } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { serveProcess } from "./helpers/serve.ts";
+import { until } from "./helpers/until.ts";
 
 const made: string[] = [];
 let whole: string;
@@ -91,6 +95,27 @@ it("a damaged index says so, without the path, and how to recover", async () => 
     assert.ok(!JSON.stringify(error).includes(folder));
   }
   assert.equal(statusFor("store_corrupt"), 500);
+});
+
+it("a server without a copy goes on, and its status and errors say what to do", async (t) => {
+  const index = await dir("damaged-index-served");
+  const server = await serveProcess(t, ["--index", index], {});
+  const client = new GroveIndexClient({ url: server.url, key: bearer, retries: 0 });
+  await client.put([{ id: "a", markdown: "a granite bridge" }]);
+  assert.equal((await client.status()).damaged, undefined);
+  const table = (await readdir(index)).find((name) => name.startsWith("documents_"))!;
+  const data = join(index, table, "data");
+  for (const name of await readdir(data)) await rm(join(data, name));
+  const failure = { code: "store_corrupt", hint: /gidx index --rebuild/ };
+  let damaged: { table: string; hint: string } | undefined;
+  await until(async () => {
+    await assert.rejects(client.get({ id: "a" }), failure);
+    damaged = (await client.status().catch(() => undefined))?.damaged;
+    return damaged !== undefined;
+  });
+  assert.equal(`${damaged!.table}.lance`, table);
+  assert.match(damaged!.hint, /gidx index --rebuild/);
+  assert.equal(server.child.exitCode, null);
 });
 
 it("closing tolerates a table that a failed read still uses", async () => {

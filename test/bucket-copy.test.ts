@@ -855,6 +855,33 @@ test("a table folder that is missing or half there fails the publish, and nothin
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
 });
 
+test("a damaged version never replaces the good one of the copy", async (t) => {
+  const { bucket, copy, dir, work } = await folderWithCopy(t);
+  await copy.publish();
+  const good = (await bucket.current()).tables;
+  const files = () => readdir(join(dir, "documents.lance/data"));
+  const versions = () => readdir(join(dir, "documents.lance/_versions"));
+  const held = await files();
+  const oldest = (await versions())
+    .filter((name) => /^\d/.test(name))
+    .sort()
+    .at(-1)!;
+  await work();
+  const fresh = (await files()).find((name) => !held.includes(name))!;
+  const path = join(dir, "documents.lance/data", fresh);
+  const bytes = await readFile(path);
+  await truncate(path, bytes.length >> 1);
+  await assert.rejects(copy.publish(), { code: "store_corrupt", message: /not of its size/ });
+  await rm(path);
+  await assert.rejects(copy.publish(), { code: "store_corrupt", message: /lacks a file/ });
+  // LanceDB opens an older version when the newest are lost.
+  for (const name of await versions())
+    if (name !== oldest) await rm(join(dir, "documents.lance/_versions", name));
+  await assert.rejects(copy.publish(), { code: "store_corrupt", message: /lost the version/ });
+  assert.deepEqual((await bucket.current()).tables, good);
+  assert.equal(await copy.complete(), true);
+});
+
 test("an erase, then a kill before the publish: the next program's publish leaves the id in no file", async (t) => {
   const { bucket, copy, dir, ledger, close } = await folderWithCopy(t);
   const id = "zz-erased-id-zz";

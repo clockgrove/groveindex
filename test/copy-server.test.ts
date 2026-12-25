@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -327,4 +327,37 @@ test("two servers on one folder publish in turn, and a follower answers searches
   await one.stop();
   await two.stop();
   assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
+});
+
+test("a damaged index whose copy trails behind is not replaced by itself, and spoils nothing in the copy", {
+  timeout,
+}, async (t) => {
+  const { folder, serve, adopt, current } = await place(t);
+  const dir = await folder();
+  const server = await serve(dir);
+  await server.client.put(["a", "b"].map(note));
+  await server.published();
+  const before = (await current())!.tables;
+  let output = "";
+  server.child.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  // The table's versions are gone, folder and all: a save would begin an empty table.
+  const table = (await readdir(dir)).find((name) => name.startsWith("documents_"))!;
+  await rm(join(dir, table, "_versions"), { recursive: true });
+  const error = await refused(server.client.put(note("c")));
+  assert.equal(error.code, "store_corrupt");
+  assert.match(error.hint!, /gidx adopt/);
+  await until(async () => output.includes('"damaged"'));
+  assert.match(output, /"event":"damaged","table":"documents_[^"]+","repair":false/);
+  await sleep(2_500);
+  assert.equal(server.child.exitCode, null);
+  assert.deepEqual((await current())!.tables, before);
+  await server.stop();
+
+  const again = await folder();
+  assert.equal((await adopt(again)).code, 0);
+  const next = await serve(again);
+  assert.deepEqual(await ids(next.client), ["a", "b"]);
+  await next.stop();
 });

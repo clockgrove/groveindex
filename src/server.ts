@@ -90,7 +90,7 @@ function invalidBodyMessage(issues: Issue[]): string {
   return `Unknown key "${found.key}"${where ? where : " in the request body"}.`;
 }
 
-export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
+export interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"> {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */
@@ -113,6 +113,12 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   bodyBudget?: number;
   /** How long `close()` waits for the requests and the jobs' documents in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
+  /**
+   * Told when the server found its index damaged and the index's copy in a bucket, which has every
+   * answered save, can repair it. The server answers `unavailable` from then on: close it and start
+   * it again, and the start restores every file. Without this the server goes on with the damage.
+   */
+  onDamaged?: () => void;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;
 }
@@ -320,6 +326,7 @@ const REASONS = {
   starting: "The server has not opened its index yet.",
   models: "The models are not loaded yet.",
   store: "The index cannot be read where it is kept.",
+  restored: "The index was restored from its copy after damage and is being read.",
 };
 
 /** What keeps a server from being ready: one of the reasons above, or the error a search would get. */
@@ -411,8 +418,24 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     print(JSON.stringify({ time: new Date().toISOString(), ...entry }));
   if (o.run?.wantedRegion) log({ event: "elsewhere", ...o.run });
   setCacheLimit(o.cacheLimit);
+  /** Set once the server only waits for its end, to be started again. */
+  let repairing = false;
+  const restarts = () =>
+    new GroveIndexError(
+      "unavailable",
+      "The index was found damaged. The server starts again and restores it from its copy.",
+      { hint: "Send the request again in a moment." },
+    );
   const tenant = await Tenant.open({
     ...o,
+    onDamage: async (table, repair) => {
+      repairing = o.onDamaged !== undefined && ((await repair?.()) ?? false);
+      const message = repairing
+        ? "A file of the index is missing or unreadable. The server ends, and its next start restores the index from its copy."
+        : "A file of the index is missing or unreadable. The status says what to do.";
+      log({ event: "damaged", table, repair: repairing, message });
+      if (repairing) o.onDamaged!();
+    },
     onStep: (collection, job, op) => {
       metrics.step(op);
       log({
@@ -437,10 +460,11 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   let stopping = false;
   let idle: (() => void) | undefined;
   app.use("*", async (c, next) => {
-    if (stopping) {
-      return c.json(errorBody(new GroveIndexError("unavailable", "The server is stopping.")), 503, {
-        Connection: "close",
-      });
+    if (stopping || repairing) {
+      const why = repairing
+        ? restarts()
+        : new GroveIndexError("unavailable", "The server is stopping.");
+      return c.json(errorBody(why), 503, { Connection: "close" });
     }
     inProgress++;
     try {
@@ -936,7 +960,9 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
           hint: "Send it again.",
           cause: thrown,
         })
-      : thrown;
+      : repairing && thrown instanceof GroveIndexError && thrown.code === "store_corrupt"
+        ? restarts()
+        : thrown;
     if (e instanceof GroveIndexError) {
       const wait = (e.details as { retryAfterMs?: unknown } | undefined)?.retryAfterMs;
       return c.json(
