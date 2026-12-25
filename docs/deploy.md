@@ -283,7 +283,7 @@ The button runs the same `npm run deploy`, so the server is asked for in the are
 
 ### Size and cost
 
-`SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-2` by default, which holds the full image. The slim image also fits `basic`. Change it and deploy again, and the server is replaced.
+`SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-2` by default, which holds the full image. The slim image also fits `basic`. Change it and deploy again, and the server is replaced. A large index needs more processors to answer fast: with 100,000 documents and four searches at a time, 95% of the searches by words took up to about 1.8 seconds on `standard-2` and 0.5 on `standard-4` ([all sizes measured](bench.md#measured-on-cloudflare)).
 
 For quick searches with the full image take `standard-4`. Of the sizes measured it is the smallest on which 95% of searches by words were answered within 500 ms for every number of documents, with four searches at a time. `standard-2` stays within that up to about 1,000 documents. [Measured](bench.md#measured-on-cloudflare) on 2026-12-24, in milliseconds:
 

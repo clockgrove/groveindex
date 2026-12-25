@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { connect } from "@lancedb/lancedb";
 import { BENCH_FIELDS, build } from "../bench/container/build.ts";
 import {
@@ -18,18 +19,22 @@ import {
 } from "../bench/container/collection.ts";
 import { ServerHere } from "../bench/container/here.ts";
 import { lookups } from "../bench/container/lookups.ts";
+import { woken } from "../bench/container/restart.ts";
 import {
   explanation,
+  interactive,
+  longest,
+  named,
   percentile,
   perSearch,
   redacted,
   remove,
   serverConfig,
   smallest,
-  verdictOn,
 } from "../bench/container/run.ts";
 import { inNumbers, sizeOf } from "../bench/container/size.ts";
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
+import { GroveIndexClient } from "../src/client.ts";
 import { cosine } from "../src/embedder.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
@@ -108,14 +113,6 @@ it("names the smallest size that meets the ceiling", () => {
   ];
   assert.equal(smallest(rows, "full"), "standard-3");
   assert.equal(smallest(rows, "slim"), undefined);
-  assert.equal(
-    verdictOn(rows, "full"),
-    "The full image: 95% of the searches by words are within 500 ms on `standard-3`, the smallest such size of `standard-2`, `standard-3`.",
-  );
-  assert.equal(
-    verdictOn(rows.slice(0, 1), "full"),
-    "The full image: 95% of the searches by words are within 500 ms on none of `standard-2`.",
-  );
 });
 
 it("says where a search's time went by model, stage, processor and waiting", () => {
@@ -143,6 +140,84 @@ it("says where a search's time went by model, stage, processor and waiting", () 
       "| `standard-2` | words | 4 | 420 | text-model 50, picture-model 100 | 0 | 200 | 0 | 0 | 0 | 0 | 400 | 100 | 300 |",
       "| `standard-2` | words | 1 | 130 | text-model 20, picture-model 30 | 0 | 50 | 0 | 0 | 0 | 0 | 100 | 90 |  |",
     ],
+  );
+});
+
+it("names the smallest size within the interactive ceiling, or how far each is from it", () => {
+  const rows = [
+    { image: "full" as const, size: "standard-2", words: 1_808, like: 8_717 },
+    { image: "full" as const, size: "standard-4", words: 462, like: 1_136 },
+    { image: "slim" as const, size: "basic", words: 1_001 },
+    { image: "slim" as const, size: "standard-1", words: 1_000 },
+  ];
+  assert.equal(interactive(rows, "full"), undefined);
+  assert.deepEqual(named(rows, "full"), [
+    "Interactive ceiling, 95% of searches by words and with a picture within 1000 ms, full image: no measured size meets it. `standard-2` misses it for words by 808 ms and picture by 7717 ms; `standard-4` misses it for picture by 136 ms.",
+    "95% of searches by words within 500 ms, full image: the smallest measured size is `standard-4`.",
+  ]);
+  assert.deepEqual(named(rows, "slim"), [
+    "Interactive ceiling, 95% of searches by words within 1000 ms, slim image: the smallest measured size that meets it is `standard-1`.",
+    "95% of searches by words within 500 ms, slim image: no measured size.",
+  ]);
+});
+
+it("reads the longest commit of a table from the server's timings", () => {
+  const timings = ["embed;dur=900.0, documents;dur=41.5, total;dur=950.0", null, "documents;dur=7"];
+  assert.equal(longest(timings, "documents"), 41.5);
+  assert.equal(longest(timings, "copy"), 0);
+});
+
+it("times the first search of a stopped server, and the one after warm", async (t) => {
+  const env = {
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_INDEX: join(dir, "woken"),
+    GROVEINDEX_PORT: "0",
+  };
+  const { secret, entry } = createKey({ scope: "write", label: "" });
+  const config = { GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys: [entry] }) };
+  let begun = Date.now();
+  let server = await serveEnv(t, { ...env, ...config });
+  const client = () => new GroveIndexClient({ url: server.url, key: secret, retries: 0 });
+  await client().put({ id: "note", markdown: "# Harbour\n\nThe quillon ferry leaves at dusk." });
+  let starting = Promise.resolve();
+  const down = 700;
+  const asked: string[] = [];
+  const stopped = {
+    kill: async () => {
+      asked.push("kill");
+      server.child.kill("SIGKILL");
+      await server.closed;
+      starting = sleep(down).then(async () => {
+        begun = Date.now();
+        server = await serveEnv(t, { ...env, ...config });
+      });
+    },
+    find: async () => {
+      const start = Date.now();
+      const { hits } = await client().find({ words: "quillon" });
+      assert.equal(hits[0]?.id, "note");
+      asked.push("find");
+      return Date.now() - start;
+    },
+    warm: async () => {
+      await client().warm();
+      if (!(await fetch(`${server.url}/readyz`)).ok) throw new Error("not ready");
+      asked.push("warm");
+    },
+    age: async () => Math.floor((Date.now() - begun) / 1000),
+  };
+  const { cold, ready, next } = await woken({ wakes: 2, restMs: 0, ...stopped });
+  await starting;
+  assert.deepEqual([cold.length, ready.length, next.length], [2, 2, 2]);
+  const one = ["kill", "find", "kill", "warm", "find"];
+  assert.deepEqual(asked, [...one, ...one]);
+  // The time without a server counts, and the search after warm is timed by itself.
+  assert.ok([...cold, ...ready].every((ms) => ms >= down));
+  assert.ok(Math.max(...next) < Math.min(...ready));
+  begun = Date.now() - 60_000;
+  await assert.rejects(
+    woken({ wakes: 1, restMs: 0, ...stopped, kill: async () => {} }),
+    /^Error: The server is 6\d s old, /,
   );
 });
 
