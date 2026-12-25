@@ -862,6 +862,11 @@ export class BucketCopy {
     return this.publishFailure ?? this.deleteFailure;
   }
 
+  /** Whether the listed files are being deleted here now, with no failure to try again. */
+  get deleting(): boolean {
+    return this.sweeping && this.deleteFailure === undefined;
+  }
+
   /**
    * Stops trying, and ends the transfers that are running. A publish that has not landed fails.
    * Answers once no publish or delete holds a file of the folder.
