@@ -16,8 +16,8 @@ export interface JobSegment {
   vector: Float32Array;
 }
 
-/** A job's state as read once. */
-export type JobStatus =
+/** An embedding job's state as read once. */
+export type JobEmbeddingStatus =
   | { status: "processing" }
   | { status: "ready"; segments: JobSegment[] }
   | { status: "failed"; reason: string };
@@ -33,7 +33,7 @@ export interface JobEmbedding {
   /** Submits one input; returns the vendor's job id. */
   submit(kind: EmbedderInput, media: Uint8Array): Promise<string>;
   /** Reads a job's state once. */
-  poll(job: string): Promise<JobStatus>;
+  poll(job: string): Promise<JobEmbeddingStatus>;
 }
 
 /** Public identity of an OpenAI-compatible text endpoint, without its URL path or key. */

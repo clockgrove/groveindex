@@ -36,6 +36,7 @@ import { checkOwn, own } from "./own.ts";
 
 export type Mcp = {
   (request: Request): Promise<Response>;
+  /** @internal */
   forTenant?: (index: Index, state: string) => Mcp;
 };
 

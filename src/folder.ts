@@ -196,9 +196,9 @@ function isLfsPointer(bytes: Uint8Array): boolean {
  */
 export async function folderMatches(
   dir: string,
-  recorded: { path: string; version: string }[],
+  recorded: { id: string; version: string }[],
 ): Promise<boolean | undefined> {
-  const versions = new Map(recorded.map((r) => [r.path, r.version]));
+  const versions = new Map(recorded.map((r) => [r.id, r.version]));
   let known = 0;
   let same = true;
   let real: string[] = [];
