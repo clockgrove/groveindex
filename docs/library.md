@@ -288,12 +288,7 @@ const { outcome, committed, failed, errors } = await waitForJob(index, job);
 
 A client's `put` of 64 documents or more is a job too: it answers only `{ job }`.
 
-`close()` on a local index stops its jobs after the document in progress. Opening the index again does not start them, so that a program that only reads does no work. The next `put`, `submit` or `controlJob` does: it goes on with every waiting job of the collection. To go on with one you know, resume it:
-
-```ts
-await index.controlJob(job, "resume");
-await waitForJob(index, job);
-```
+`close()` on a local index stops its jobs after the document in progress. Opening the index again does not start them. The next `put`, `submit`, `controlJob` or `job` does, and so does `waitForJob`: the index goes on with every waiting job of its collection. A paused job stays paused until `controlJob(id, "resume")`, and `waitForJob` answers `paused` at once.
 
 A server goes on with its jobs [by itself](server.md#warm-up-and-health).
 
@@ -302,7 +297,7 @@ A server goes on with its jobs [by itself](server.md#warm-up-and-health).
 - **Price.** Hosted work is priced for the whole job before any of it is sent. The price is `"unknown"` when it is unpublished or a document cannot be read yet.
 - **Failures.** A document gets three attempts, spaced by backoff, and then fails with its error while the rest of the job commits. An embedding service that limits its rate (`rate_limited`) or fails (HTTP 5xx) costs no attempt for the first day: the document waits as long as the service asks, or 10 seconds. When nothing can be processed, for example because another writer holds the store, `blocked` says why and the job tries again without charging a document.
 - **Resends.** The same request is the same job while its result stands, so a resend embeds and writes nothing. If the job failed or its documents changed since, the request becomes a new job. `runId` starts a new run: the same `runId` and documents give the same job while its result stands, and a new `runId` runs again, so URLs are fetched again. It is not an idempotency key.
-- **Unknown job.** A job id the index does not hold is `not_found` from `job` and `controlJob`, as over HTTP.
+- **Unknown job.** A job id the index does not hold, or one of another collection, is `not_found` from `job` and `controlJob`, as over HTTP.
 - **Order.** The last write of a document wins, whether a job or a direct `put` or `remove` by id made it. Earlier ones end `superseded`: a write that waits ends `superseded` as soon as a later put or removal of its document is recorded, and stays so if the later one fails or is cancelled. A `patch` or `remove` holds when it is answered, also while a save of the document waits: the indexed document is changed at once, and the waiting save is indexed with the patch, or not at all when the removal chose it. A removal by filter chooses a waiting save by the fields it was sent with, so a save that no longer matches still lands. One document can count in both `removed` and `queued`. A sync whose documents a later write replaced is not recorded in `builtFrom`; the next sync records it.
 - **Long sources.** Audio and video are embedded in overlapping time windows and paged documents ten pages at a time. A retry repeats only the span that was interrupted.
 

@@ -368,9 +368,9 @@ export class LocalIndex implements Index {
     return submit(this.state, request);
   }
 
-  /** Reads a job without continuing any. */
-  job(id: string): Promise<IngestJobStatus> {
-    return job(this.state, id);
+  /** Reads a job. With `start: false`, one that waits is left waiting. */
+  job(id: string, options?: { start?: boolean }): Promise<IngestJobStatus> {
+    return job(this.state, id, options);
   }
 
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus> {

@@ -648,7 +648,10 @@ interface Index {
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
   /** Records a durable job for documents given inline, by URL or by hash. */
   submit(request: IngestRequest): Promise<IngestJobStatus>;
-  /** A job's state, or a `not_found` error for an unknown one. */
+  /**
+   * A job's state, or a `not_found` error for one this collection does not have. On a local index, a
+   * job that still waits gets going with it.
+   */
   job(id: string): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */

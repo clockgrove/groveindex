@@ -197,7 +197,7 @@ it("embeds a long source span by span and keeps finished spans across a retry", 
   assert.equal((await index.find({ words: "page", limit: 5 })).hits.length, 1);
 });
 
-it("goes on with an earlier program's job, whose document its blob source has, once resumed", async (t) => {
+it("goes on with an earlier program's job, whose document its blob source has", async (t) => {
   const { dir, embedder, open } = await setup(t);
   const text = "a red lantern";
   const blobSource = { uri: join(dir, "blobs") };
@@ -213,9 +213,23 @@ it("goes on with an earlier program's job, whose document its blob source has, o
 
   const index = await openIndex({ backend: "local", dir, embedder, fields, blobSource });
   t.after(() => index.close());
-  assert.equal((await index.job(job)).outcome, "running");
   assert.equal(await index.get({ id: "one" }), null);
-  await index.controlJob(job, "resume");
   assert.equal((await waitForJob(index, job)).outcome, "committed");
   assert.equal((await index.get({ id: "one", text: {} }))?.text?.content.trim(), text);
+});
+
+it("answers at once for a paused job, and knows no job of another collection", async (t) => {
+  const { dir, embedder, open } = await setup(t);
+  const first = await open();
+  const job = await pausedJob(await first.queue(), note("one", "red lantern"));
+  await first.close();
+
+  const index = await openIndex({ backend: "local", dir, embedder, fields });
+  t.after(() => index.close());
+  assert.equal((await waitForJob(index, job)).outcome, "paused");
+  const other = await openIndex({ backend: "local", dir, embedder, fields, collection: "other" });
+  t.after(() => other.close());
+  await assert.rejects(waitForJob(other, job), { code: "not_found", hint: /"default"/ });
+  await index.controlJob(job, "resume");
+  assert.equal((await waitForJob(index, job)).outcome, "committed");
 });
