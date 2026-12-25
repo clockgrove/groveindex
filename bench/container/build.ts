@@ -20,7 +20,7 @@ import { loadSiglip2 } from "../../src/siglip2.ts";
 import { closeIndex, defaultModelsDir, SURFACE_FIELDS } from "../../src/surface.ts";
 import { loadTextModel } from "../../src/text-model.ts";
 import { storeSpec, targetFromEnv } from "../remote.ts";
-import { blended, collection, sentences } from "./collection.ts";
+import { BESIDE, besideId, besideOf, blended, collection, idOf, sentences } from "./collection.ts";
 
 export const DOCUMENTS = 100_000;
 export type Image = "full" | "slim";
@@ -40,7 +40,7 @@ export const BENCH_FIELDS = { topic: "string", part: "string" } as const;
  * format. No server is deployed on it: each run measures a copy of its own.
  */
 export const prefixOf = (image: Image, documents: number) =>
-  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-topics-copy-format-${FOLDER_FORMAT_VERSION}-kept`;
+  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-media-copy-format-${FOLDER_FORMAT_VERSION}-kept`;
 
 /** The spaces the image's server loads. */
 export async function spacesOf(image: Image, models: string): Promise<Embedder[]> {
@@ -49,25 +49,46 @@ export async function spacesOf(image: Image, models: string): Promise<Embedder[]
   return [hostedEmbedder({ ...HOSTED, key: { keyEnv: "CLOUDFLARE_API_TOKEN" }, env: process.env })];
 }
 
+/** The documents one listing names: a sync reads its whole listing for each batch. */
+const LISTED = 50_000;
+
 export async function build(o: { store: StoreSpec; spaces: Embedder[]; documents: number }) {
+  const wanted = [
+    { name: "default", documents: o.documents, id: idOf },
+    {
+      name: BESIDE,
+      documents: besideOf(o.documents),
+      id: (n: number) => besideId(o.documents, n),
+    },
+  ];
   const found = await listCollections(o.store);
-  if (found.some((c) => c.name === "default" && c.documents === o.documents)) return false;
+  const there = (w: { name: string; documents: number }) =>
+    found.some((c) => c.name === w.name && c.documents === w.documents);
+  const left = wanted.filter((w) => !there(w));
+  if (!left.length) return false;
   const [embedder, ...spaces] = o.spaces.map(blended);
-  const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
-  const fields = { ...SURFACE_FIELDS, ...BENCH_FIELDS };
-  const index = await openIndex({
-    backend: "local",
-    dir,
-    store: o.store,
-    embedder: embedder!,
-    spaces,
-    fields,
-  });
-  try {
-    await syncSource(index, collection(o.documents, await sentences()), { batch: 5_000 });
-  } finally {
-    await closeIndex(index);
-    await rm(dir, { recursive: true, force: true });
+  const lines = await sentences();
+  for (const { name, documents, id } of left) {
+    const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
+    const index = await openIndex({
+      backend: "local",
+      dir,
+      store: o.store,
+      collection: name,
+      embedder: embedder!,
+      spaces,
+      fields: { ...SURFACE_FIELDS, ...BENCH_FIELDS },
+    });
+    try {
+      for (let from = 0; from < documents; from += LISTED) {
+        const length = Math.min(LISTED, documents - from);
+        const ids = Array.from({ length }, (_, n) => id(from + n));
+        await syncSource(index, collection(ids, lines, `bench-${from}`), { batch: 5_000 });
+      }
+    } finally {
+      await closeIndex(index);
+      await rm(dir, { recursive: true, force: true });
+    }
   }
   return true;
 }
