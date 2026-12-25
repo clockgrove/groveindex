@@ -1008,6 +1008,17 @@ export function fitted(model: PassageModel, piece: Piece, labelled: () => string
   });
 }
 
+/** The pieces a refresh makes of a document whose views are all text. */
+export const textPieces = (
+  spaces: Embedder[],
+  item: SourceDocument,
+  views: LoadedView[],
+  fields: Fields,
+): Promise<Piece[]> => {
+  const model = passageModelOf(spaces);
+  return preparePassages(model, item, piecesOf(views, item, fields, model));
+};
+
 const pagesOf = (views: LoadedView[]) =>
   new Set(views.flatMap(({ anchor }) => (anchor && "page" in anchor ? [anchor.page] : []))).size;
 

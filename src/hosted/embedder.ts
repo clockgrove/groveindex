@@ -491,19 +491,28 @@ class Hosted implements HostedEmbedder {
     }
   }
 
-  async #embed(kind: HostedInput, items: (string | Uint8Array)[]): Promise<Float32Array[]> {
-    const batches: (string | Uint8Array)[][] = [];
+  /** How many of these items the next request takes, within the model's limits: at least one. */
+  #first(items: Iterable<string | Uint8Array>): number {
     const most = REQUEST_TOKENS[this.hosted.vendor] ?? Infinity;
+    let count = 0;
     let bytes = 0;
     for (const item of items) {
-      const size = Buffer.byteLength(item);
-      const batch = batches.at(-1);
-      if (batch === undefined || batch.length === this.#limit || bytes + size > most) {
-        batches.push([item]);
-        bytes = 0;
-      } else batch.push(item);
-      bytes += size;
+      bytes += Buffer.byteLength(item);
+      if (count === this.#limit || (count > 0 && bytes > most)) break;
+      count++;
     }
+    return count;
+  }
+
+  /** What `textRequests` answers for this embedder. */
+  textRequests(): TextRequests {
+    return { atOnce: this.#concurrency, first: (texts) => this.#first(texts) };
+  }
+
+  async #embed(kind: HostedInput, items: (string | Uint8Array)[]): Promise<Float32Array[]> {
+    const batches: (string | Uint8Array)[][] = [];
+    for (let at = 0; at < items.length; at += batches.at(-1)!.length)
+      batches.push(items.slice(at, at + this.#first(items.slice(at, at + this.#limit))));
     const results: Float32Array[][] = new Array(batches.length);
     let next = 0;
     let failed = false;
@@ -597,6 +606,17 @@ class Hosted implements HostedEmbedder {
         : { requestHandler: this.#seam.requestHandler }),
     });
   }
+}
+
+/** How a hosted embedder sends texts: how many requests at once, and how many texts in the next one. */
+export interface TextRequests {
+  atOnce: number;
+  first(texts: Iterable<string>): number;
+}
+
+/** How this embedder sends texts, when it is a hosted one: `embedTexts` sends what `first` counts in one request. */
+export function textRequests(embedder: Embedder): TextRequests | undefined {
+  return embedder instanceof Hosted ? embedder.textRequests() : undefined;
 }
 
 /** Has a search's words embedded by a local copy of the hosted model, loaded on `warm` or first use. */
