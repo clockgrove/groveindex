@@ -179,3 +179,33 @@ test("a first upkeep that loses to a save on the vector cache alone still delete
   assert.equal(await outside(), 0);
   assert.equal(store["lostUpkeep"], false);
 });
+
+test("a first upkeep that loses to a save tries again beside the saves, and in the end under the step lock", {
+  timeout: 120_000,
+}, async (t) => {
+  for (const losses of [2, 3]) {
+    const { store, dir, stray, table, outside } = await killed(t, { rows: 600, words: 5 });
+    const waiting = await outside();
+    const optimize = table.optimize.bind(table);
+    const calls: { rows: number; locked: boolean }[] = [];
+    t.mock.method(table, "optimize", async (o: Parameters<typeof optimize>[0]) => {
+      const lock = tryLock(dir, "step");
+      lock?.release();
+      calls.push({ rows: await outside(), locked: !lock });
+      if (calls.length <= losses) throw new Error("Retryable commit conflict for version 9");
+      return optimize(o);
+    });
+    store.upkeepSoon();
+    await store.idle();
+    const beside = { rows: waiting, locked: false };
+    assert.deepEqual(calls.slice(0, 4), [
+      beside,
+      beside,
+      beside,
+      // Saves that never stop winning do not put the deletion off.
+      { rows: losses === 3 ? waiting : 0, locked: true },
+    ]);
+    assert.ok(!existsSync(stray));
+    assert.equal(await outside(), 0);
+  }
+});

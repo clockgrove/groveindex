@@ -29,6 +29,9 @@ const LOOK_GAP_MS = 30_000;
 /** So few rows outside the indexes that taking them in under the step lock is no more than a save's. */
 const FEW_ROWS = 64;
 
+/** How often a first upkeep takes a table's rows in beside the saves when a save wins each time. */
+const BESIDE_TRIES = 3;
+
 export abstract class LanceUpkeep extends LanceErasure {
   // Defined by the subjects that build on this one.
   abstract suspect(error: unknown): Promise<boolean>;
@@ -178,11 +181,15 @@ export abstract class LanceUpkeep extends LanceErasure {
 
   /** Whether more rows of any table wait outside an index than a save in between would bring. */
   private async outsideIndexes(): Promise<boolean> {
-    for (const name of await this.tablesHeld()) {
-      const t = (await this.table(name, "read"))!;
-      for (const index of await t.listIndices())
-        if (((await t.indexStats(index.name))?.numUnindexedRows ?? 0) > FEW_ROWS) return true;
-    }
+    for (const name of await this.tablesHeld()) if (await this.manyOutside(name)) return true;
+    return false;
+  }
+
+  /** As `outsideIndexes`, of one table. */
+  private async manyOutside(name: string): Promise<boolean> {
+    const t = (await this.table(name, "read"))!;
+    for (const index of await t.listIndices())
+      if (((await t.indexStats(index.name))?.numUnindexedRows ?? 0) > FEW_ROWS) return true;
     return false;
   }
 
@@ -359,16 +366,24 @@ export abstract class LanceUpkeep extends LanceErasure {
   }
 
   /**
-   * Takes the rows that wait into the indexes of every table, beside the saves. A table where that
-   * fails, or loses to a save, keeps no other from its turn, and does not end the upkeep: the
+   * Takes the rows that wait into the indexes of every table, beside the saves. Where that loses to
+   * a save and many rows still wait, it is done again, also beside the saves. A table where it
+   * fails, or loses each time, keeps no other from its turn, and does not end the upkeep: the
    * deletion under the step lock comes next. It clears what the failure left, makes room on a full
    * disk, and does the same work again. If it fails too, its error is the upkeep's.
    */
   private async indexFirst(did: UpkeepWork[]): Promise<void> {
     const cutoff = Date.now() - KEEP_VERSIONS_MS;
-    // The log's entry for it says that it failed.
     for (const name of await this.tablesHeld())
-      await this.pruneHeld(did, name, cutoff).catch(() => {});
+      for (let tries = 1; ; tries++)
+        try {
+          await this.pruneHeld(did, name, cutoff);
+          break;
+        } catch (error) {
+          // The log's entry for it says that it failed.
+          if (!isConflict(error) || tries === BESIDE_TRIES) break;
+          if (!(await this.manyOutside(name).catch(() => false))) break;
+        }
   }
 
   /** Another program's upkeep is at work, which may not look for replaced files. */
