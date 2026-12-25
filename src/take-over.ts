@@ -14,6 +14,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   type Applied,
   type Bucket,
+  noteFollowing,
   otherSetting,
   PULSE_MS,
   readable,
@@ -28,6 +29,7 @@ import { GroveIndexError } from "./errors.ts";
 import {
   ADOPTING,
   FOLDER_FORMAT_VERSION,
+  FOLLOWING,
   PUBLISHED,
   REPAIRING,
   repairNoted,
@@ -112,6 +114,19 @@ export const anotherIndex = (dir: string, landed?: string) =>
     },
   );
 
+const tablesIn = async (dir: string): Promise<string[]> =>
+  existsSync(dir) ? (await readdir(dir)).filter((name) => name.endsWith(".lance")) : [];
+
+/**
+ * Whether a folder without a ledger, or with one that was never used, has tables that nothing says
+ * are a copy's. They are an index's own, as earlier versions wrote it. With one of these notes the
+ * folder was made from a copy, or is to be.
+ */
+export async function ownTables(dir: string): Promise<boolean> {
+  const noted = [FOLLOWING, ADOPTING, REPAIRING].some((note) => existsSync(join(dir, note)));
+  return !noted && (await tablesIn(dir)).length > 0;
+}
+
 /**
  * Which part a server has at its start. It goes on as the writer when the bucket's record carries a
  * mark of its folder and the folder is complete, or when the bucket holds no index yet. Else it is
@@ -128,9 +143,8 @@ export async function partAtStart(
   const now = await readCurrent(bucket);
   const ledgered = existsSync(join(dir, "ledger.db"));
   if (!now) {
-    const names = existsSync(dir) ? await readdir(dir) : [];
     // A second server's folder is no index of its own: its tables lack what the ledger holds.
-    const second = !ledgered && names.some((name) => name.endsWith(".lance"));
+    const second = !ledgered && (await tablesIn(dir)).length > 0;
     if (follow || second) readable(now, FOLDER_FORMAT_VERSION);
     return "writer";
   }
@@ -142,7 +156,8 @@ export async function partAtStart(
     const ledger = new Ledger(dir);
     try {
       const { index, landed, sending, pulse } = ledger.marks();
-      if (ledger.last() > 0 && (!index || index !== record.index)) throw anotherIndex(dir, landed);
+      const used = ledger.last() > 0 || (!index && (await ownTables(dir)));
+      if (used && (!index || index !== record.index)) throw anotherIndex(dir, landed);
       const own = [landed, sending, pulse].includes(record.mark);
       // With a mark of the folder, the restore that the note is of was not made.
       if (own) await rm(join(dir, RESTORED), { force: true });
@@ -160,7 +175,7 @@ export async function partAtStart(
     } finally {
       ledger.close();
     }
-  }
+  } else if (await ownTables(dir)) throw anotherIndex(dir);
   if (!takesOver(record) && !follow) throw otherSetting(false);
   await privateFolder(dir);
   const held = await ownFolder(dir);
@@ -185,17 +200,19 @@ export async function dropNoted(dir: string): Promise<void> {
 }
 
 /**
- * Whether the folder has no ledger, for a server that is to follow a copy there. One that was never
- * used, as a start that was refused leaves it, is dropped. Any other is an index's own, and stays.
+ * Whether the folder holds no index of its own, for a server that is to follow a copy there. A
+ * ledger that was never used, as a start that was refused leaves it, is dropped. Any other is an
+ * index's own, and stays, as tables do that did not come from a copy.
  */
 export async function dropUnused(dir: string): Promise<boolean> {
-  if (!existsSync(join(dir, "ledger.db"))) return true;
+  if (!existsSync(join(dir, "ledger.db"))) return !(await ownTables(dir));
   const held = await ownFolder(dir);
   try {
     const ledger = new Ledger(dir, { owned: true });
     try {
       const { index, landed, base, sending } = ledger.marks();
       if (ledger.last() > 0 || index || landed || base || sending) return false;
+      if (await ownTables(dir)) return false;
     } finally {
       ledger.close();
     }
@@ -210,6 +227,8 @@ export async function dropUnused(dir: string): Promise<boolean> {
 async function dropped(dir: string, o: { ledgered: boolean; damaged: boolean }) {
   const { ledgered, damaged } = o;
   if (damaged) await writeFile(join(dir, REPAIRING), "");
+  // What stays is of the copy, and no other note says so from here on.
+  else if ((await tablesIn(dir)).length) await noteFollowing(dir);
   // The ledger first: without it the folder is a second server's, however far this gets.
   for (const suffix of ["", "-wal", "-shm"])
     await rm(join(dir, `ledger.db${suffix}`), { force: true });
@@ -217,8 +236,7 @@ async function dropped(dir: string, o: { ledgered: boolean; damaged: boolean }) 
   for (const name of [ADOPTING, PUBLISHED, RESTORED, RESTORING, "queue", "parts"])
     await rm(join(dir, name), { recursive: true, force: true });
   if (damaged) {
-    for (const name of await readdir(dir))
-      if (name.endsWith(".lance")) await rm(join(dir, name), { recursive: true });
+    for (const name of await tablesIn(dir)) await rm(join(dir, name), { recursive: true });
     await syncFolders(dir, dir);
     await writeFile(join(dir, REPAIRING), TRIED);
   }

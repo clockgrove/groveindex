@@ -39,8 +39,9 @@ import {
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { z } from "zod";
+import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
-import { FOLDER_FORMAT_VERSION, readsFormat } from "./index-format.ts";
+import { FOLDER_FORMAT_VERSION, FOLLOWING, readsFormat } from "./index-format.ts";
 import { manifestFiles, newest, versionOf } from "./lance-files.ts";
 import { BESIDE, COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
@@ -1865,6 +1866,12 @@ export function readable(now: Applied | undefined, format: number): Applied {
   return now;
 }
 
+/** Notes that the tables of a folder are a copy's, before it gets the first or loses its ledger. */
+export async function noteFollowing(dir: string): Promise<void> {
+  await writeFile(join(dir, FOLLOWING), "", { flush: true });
+  await syncFolders(dir, dir);
+}
+
 interface Restoring {
   format: number;
   mark?: string | (() => string);
@@ -1877,8 +1884,8 @@ interface Restoring {
  * each manifest back under its LanceDB name, deletes table files that are not named, and builds the
  * ledger from its base and change files. With `keep`, table files that are not named stay, for the
  * searches of a follower that still read them, and the ledger lists them for the upkeep.
- * `ledger.db` is moved into place last: a folder without it is not complete, and is restored
- * again. With `mark`, the folder becomes the writer whose swap carried that mark, and the restore fails when `current` no longer carries it. With `fresh`, no
+ * `ledger.db` is moved into place last: a folder without it is not complete, has the note
+ * `FOLLOWING`, and is restored again. With `mark`, the folder becomes the writer whose swap carried that mark, and the restore fails when `current` no longer carries it. With `fresh`, no
  * file that is there is taken for whole: each is downloaded again. Answers the record it applied.
  *
  * The folder's ledger is replaced, so no program may have the folder open, this one included: the
@@ -1909,10 +1916,12 @@ export async function restoreOwned(
     if (typeof mark === "string" && now.record.mark !== mark) throw new Replaced();
     try {
       const tables = await tablesOf(bucket, now.record, slots(PARALLEL));
+      await noteFollowing(dir);
       for (const suffix of ["", "-wal", "-shm"])
         await rm(join(dir, `ledger.db${suffix}`), { force: true });
       const own = typeof mark === "function" ? mark() : mark;
       await fill(bucket, dir, now.record, { mark: own, keep, fresh, tables });
+      await rm(join(dir, FOLLOWING), { force: true });
       return now;
     } catch (error) {
       // A file is gone: the writer published again and tidied. Go on from the new record, keeping
@@ -2222,6 +2231,7 @@ export async function follow(
         if (!now.record.tables[table] || back || !had.some((path) => tables.wanted.has(path)))
           dropped.push(table);
       }
+      if (!from) await noteFollowing(dir);
       await place(bucket, dir, tables, slot, closed);
       const { folders, files } = await unnamed(dir, now.record, tables);
       // The old table's versions go at once, or LanceDB would open the newest of them.

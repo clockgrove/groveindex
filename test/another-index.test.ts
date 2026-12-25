@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { cp, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import { Ledger } from "../src/ledger.ts";
@@ -8,6 +10,7 @@ import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { ids, note, place } from "./helpers/saved-in-copy.ts";
 import { serveProcess } from "./helpers/serve.ts";
 
+const isTable = (name: string) => name.includes(".lance");
 const timeout = 600_000;
 
 test("a start never replaces a folder's index with another one", {
@@ -56,6 +59,18 @@ test("a start never replaces a folder's index with another one", {
   await assert.rejects(serve([], dir), /another index.*the place it had before/);
   assert.deepEqual(await current(), before);
   assert.deepEqual(await onDisk(dir), ["more", "own"]);
+
+  // No server follows a copy in a folder with tables and no ledger, as earlier versions wrote it.
+  const old = await tempDir("saved-in-copy");
+  cleanupLast(t, old);
+  await cp(dir, old, { recursive: true });
+  for (const name of await readdir(old))
+    if (!name.endsWith(".lance")) await rm(join(old, name), { recursive: true });
+  const files = await readdir(old, { recursive: true });
+  await assert.rejects(serve(["--follow"], old), /holds an index of its own/);
+  await assert.rejects(serve(["--take-over"], old), /another index/);
+  assert.deepEqual((await readdir(old, { recursive: true })).filter(isTable), files);
+  assert.deepEqual(await current(), before);
 
   // One with nothing in it does take the other index over.
   const empty = await tempDir("saved-in-copy");

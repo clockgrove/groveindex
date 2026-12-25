@@ -46,10 +46,12 @@ import {
   restore,
 } from "../src/bucket-copy.ts";
 import { GroveIndexError } from "../src/errors.ts";
+import { FOLLOWING } from "../src/index-format.ts";
 import { versionOf } from "../src/lance-files.ts";
 import { lock } from "../src/ledger-lock.ts";
 import { BESIDE, COPIED, Ledger } from "../src/ledger.ts";
 import type { Removal } from "../src/removal.ts";
+import { dropUnused } from "../src/take-over.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -665,6 +667,7 @@ test("a restore that was killed half way is done again, and one whose file is go
   const dying = failing(bucket, (command) => command === "GetObjectCommand" && ++downloads === 18);
   await assert.rejects(restore(dying, to, { format }), /killed/);
   assert.equal((await readdir(to)).includes("ledger.db"), false);
+  assert.equal(await dropUnused(to), true, "a server may follow the copy there");
   // Once it has answered, none of its downloads goes on.
   const left = await readdir(to, { recursive: true });
   assert.ok(left.length > 5);
@@ -701,6 +704,7 @@ test("a restore that was killed half way is done again, and one whose file is go
   await restore(bucket, to, { format });
   const again = gets() - before;
   assert.equal(existsSync(join(to, "publishing")), false);
+  assert.equal(existsSync(join(to, FOLLOWING)), false);
   assert.deepEqual(await stateOf(to), await stateOf(dir));
   const parts = async (folder: string) =>
     (await readdir(folder, { recursive: true })).filter((name) => name.endsWith(".part"));
