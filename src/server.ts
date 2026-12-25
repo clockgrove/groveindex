@@ -520,6 +520,18 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   });
   // Whether this server takes saves: one that follows a copy, or lost its copy to another, does not.
   app.get("/writez", (c) => c.body(null, tenant.writes ? 200 : 503));
+  const mediaLoading = new WeakSet<LocalIndex>();
+  /**
+   * Once the server is ready: loads what embeds pictures and sound, beside the first searches. Only
+   * a save, or a search by a picture or a sound, needs it. What fails here fails again for that one.
+   */
+  const loadMedia = () => {
+    for (const index of tenant.indexes.values()) {
+      if (!(index instanceof LocalIndex) || mediaLoading.has(index)) continue;
+      mediaLoading.add(index);
+      void index.warmMedia().catch(() => {});
+    }
+  };
   // What kept the server from being ready at the last probe, so that the log has one line for it.
   let unready: string | undefined;
   app.get("/readyz", async (c) => {
@@ -529,6 +541,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     unready = reason;
     if (!why) {
       tenant.begin();
+      loadMedia();
       return c.body(null, 200);
     }
     // The probe needs no key, so it answers a fixed sentence: the error's own words go to the log.
@@ -1080,16 +1093,21 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   const answer = async (request: Request) => app.fetch(request);
   const warm = () =>
     operate(new Usage(), async () => {
+      let ready = true;
       for (const index of tenant.indexes.values()) {
         await index.warm();
-        await index.ready?.();
+        if (!(await index.ready?.())) ready = false;
       }
       tenant.begin();
       // Beside the first searches: only a save needs it.
-      serverScope(() => {
-        for (const index of tenant.indexes.values())
-          if (index instanceof LocalIndex) void openForTexts(index.passageModel);
-      });
+      const opened = serverScope(() =>
+        [...tenant.indexes.values()].map((index) =>
+          index instanceof LocalIndex
+            ? openForTexts(index.passageModel).catch(() => {})
+            : undefined,
+        ),
+      );
+      if (ready) void Promise.all(opened).then(loadMedia);
     });
   let closing: Promise<void> | undefined;
   /** Requests over the socket whose response has not yet been written out. */

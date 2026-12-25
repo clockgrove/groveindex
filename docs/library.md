@@ -120,7 +120,7 @@ A local index and the client have the same methods. Except for the library-only 
 | `status({ checkDrift? })` | `IndexStatus` | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift` |
 | `collections(options?)` | `CollectionInfo[]` | The collections in the store this index lives in, as `listCollections` lists them; a client asks the server's `GET /v1/collections` |
 | `describe(options?)` | `IndexDescription` | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields |
-| `warm(options?)` | `{}` | Opens existing tables and loads the query models used by the collection’s spaces |
+| `warm(options?)` | `{}` | Opens existing tables and loads the models that embed the words of a search |
 | `sync(request)` | `SyncResult` | One step of a sync. `syncSource` drives it. |
 | `pending(request)` | `PendingResult` | Counts what a sync would embed, per space, without embedding |
 | `heldViews({ views, kind? })` | `{ views }` | Which view hashes of one kind (`image` default, or `audio`) already have vectors |
