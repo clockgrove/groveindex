@@ -237,7 +237,7 @@ jobs:
           SOAK_MINUTES: ${{ inputs.soak_minutes }}
           AWAKE_MINUTES: ${{ inputs.awake_minutes }}
           SIZE: ${{ inputs.size }}
-        run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --awake "$AWAKE_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+        run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --images "$IMAGES" --soak "$SOAK_MINUTES" --awake "$AWAKE_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Check the server in an app's own Worker
         if: ${{ inputs.host }}
@@ -258,6 +258,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: container-${{ inputs.name || github.run_id }}
-          path: ${{ runner.temp }}/rows.md
+          path: |
+            ${{ runner.temp }}/rows.md
+            ${{ runner.temp }}/files.txt
           if-no-files-found: ignore
           retention-days: 90
