@@ -28,7 +28,7 @@ import {
   repairAsked,
   repairDone,
   Replaced,
-  restore,
+  restoreOwned,
   takesOver,
   versionsOf,
   type Writing,
@@ -47,7 +47,7 @@ import {
 import { endSignal } from "./deadline.ts";
 import { staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
-import { type Held, serveFolder } from "./ledger-lock.ts";
+import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
 import { anotherIndex, pulsing, Silence } from "./take-over.ts";
@@ -79,6 +79,8 @@ const CONFIRM_MS = 60_000;
 const CLAIMS = 20;
 /** How long a takeover downloads before its swap, to have less left after it. */
 const CATCH_UP_MS = 10_000;
+/** One save's wait for the copy: when it ends, set as it begins. All that the save waits for shares it. */
+export type CopyWait = { until?: number };
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -442,7 +444,7 @@ export class FolderCopy {
    * call. While the bucket cannot be reached this waits, and the publish is tried again. Fails
    * with `store_locked` when another server has taken the copy over: nothing is then confirmed.
    */
-  async confirmed(): Promise<void> {
+  async confirmed(wait?: CopyWait): Promise<void> {
     if (!this.savedInCopy || later.getStore()) return;
     this.admit();
     this.reaching++;
@@ -459,10 +461,9 @@ export class FolderCopy {
       }
     })();
     // The publish goes on after the caller's time is up: its save is then in the copy later.
-    const limit = AbortSignal.timeout(CONFIRM_MS);
-    const late = Promise.withResolvers<never>();
-    const stop = () =>
-      late.reject(
+    await this.inTime(
+      sent,
+      () =>
         new GroveIndexError(
           "unavailable",
           "The index's copy in the bucket did not confirm the save in time. It may still be kept.",
@@ -470,15 +471,28 @@ export class FolderCopy {
             hint: "Send it again, or run the command again: that is safe, and it is answered once the copy has it.",
           },
         ),
-      );
+      wait,
+    );
+  }
+
+  /** Answers with `work`, or fails when the save's time is up or its caller has gone. `work` goes on. */
+  private async inTime(
+    work: Promise<void>,
+    late: () => GroveIndexError,
+    wait: CopyWait = {},
+  ): Promise<void> {
+    wait.until ??= performance.now() + CONFIRM_MS;
+    const limit = AbortSignal.timeout(Math.max(0, Math.ceil(wait.until - performance.now())));
+    const over = Promise.withResolvers<never>();
+    const stop = () => over.reject(late());
     limit.addEventListener("abort", stop, { once: true });
     const ended = endSignal();
     if (ended?.aborted) stop();
     ended?.addEventListener("abort", stop, { once: true });
-    sent.catch(() => {});
-    late.promise.catch(() => {});
+    work.catch(() => {});
+    over.promise.catch(() => {});
     try {
-      await staged("copy", () => Promise.race([sent, late.promise]));
+      await staged("copy", () => Promise.race([work, over.promise]));
     } finally {
       limit.removeEventListener("abort", stop);
       ended?.removeEventListener("abort", stop);
@@ -487,14 +501,30 @@ export class FolderCopy {
 
   /**
    * Where a save waits for the copy: answers when the copy holds these parts, which a job is about
-   * to name. They go beside publishes, so no other save waits for them.
+   * to name. They go beside publishes, so no other save waits for them. When the save's time is up
+   * they are still sent, and the same save sent again goes on from there.
    */
-  async ahead(parts: { key: string; from: string }[]): Promise<void> {
+  async ahead(parts: { key: string; from: string }[], wait?: CopyWait): Promise<void> {
     if (!this.savedInCopy || !parts.length) return;
     this.admit();
-    const copy = await this.connect();
-    this.admit();
-    await copy.ahead.send(parts);
+    const sent = (async () => {
+      const copy = await this.connect();
+      this.admit();
+      await copy.ahead.send(parts);
+    })();
+    await this.inTime(
+      sent,
+      () =>
+        new GroveIndexError(
+          "unavailable",
+          "The index's copy in the bucket did not take the document's media in time.",
+          {
+            hint: "Send it again: what the copy has is not sent twice.",
+            details: { unconfirmed: true },
+          },
+        ),
+      wait,
+    );
   }
 
   /** Lets the copy go of parts sent ahead whose job never came. Not once the copy was lost. */
@@ -601,18 +631,25 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
   // The folder is adopted once its ledger is restored. Until then this file says that
   // an adopt began, and the command starts again on such a folder.
   const began = join(dir, ADOPTING);
-  if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
-    throw noFolder(dir, "take a copy over");
+  const refuse = () => {
+    if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
+      throw noFolder(dir, "take a copy over");
+  };
+  refuse();
   const bucket = copyBucket(settings);
+  let held: Held | undefined;
   try {
     await mkdir(dir, { recursive: true });
+    held = await ownFolder(dir);
+    refuse();
     await writeFile(began, "");
     await syncFolders(dir, dir);
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION });
+    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, owned: true });
     if (!applied) throw lostRace();
     await rm(began);
     return applied;
   } finally {
+    held?.release();
     bucket.close();
   }
 }
@@ -644,6 +681,7 @@ const lostRace = () =>
  */
 export async function takeOver(dir: string, settings: CopySettings): Promise<boolean> {
   const bucket = copyBucket(settings);
+  let held: Held | undefined;
   try {
     const now = await readCurrent(bucket);
     if (!now) {
@@ -658,11 +696,14 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
       return false;
     }
     if (takesOver(now.record)) throw otherSetting(true);
+    await mkdir(dir, { recursive: true });
+    // Before the swap: a server that runs on this folder would be refused its saves by it.
+    held = await ownFolder(dir);
     const noted = await repairNoted(dir);
     const repair = noted !== undefined || (await repairAsked(bucket));
     const fresh = repair && noted !== TRIED;
     if (existsSync(join(dir, "ledger.db"))) {
-      const ledger = new Ledger(dir);
+      const ledger = new Ledger(dir, { owned: true });
       try {
         // Another index's documents are somebody's, and are not replaced. The id is in the bucket
         // only once a publish of this index has landed. A folder that nothing was saved to has none.
@@ -673,10 +714,12 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
         ledger.close();
       }
     }
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, fresh });
+    const format = FOLDER_FORMAT_VERSION;
+    const applied = await adopt(bucket, dir, { format, fresh, owned: true });
     if (!applied) throw lostRace();
     return repair;
   } finally {
+    held?.release();
     bucket.close();
   }
 }
@@ -840,7 +883,9 @@ export class Follower {
     this.closed = ending;
     let own: Applied | undefined;
     let signs: ReturnType<typeof pulsing> | undefined;
+    let held: Held | undefined;
     try {
+      held = await ownFolder(dir);
       // What is here already need not be waited for once the writer before is refused.
       if (!silent) await this.catchUp(AbortSignal.timeout(CATCH_UP_MS));
       for (let tries = silent ? 1 : CLAIMS; !own && tries > 0; tries--) {
@@ -849,6 +894,7 @@ export class Follower {
         if (!silent || now.etag === this.applied.etag) own = await claim(bucket, now, writing);
       }
       if (!own && silent) {
+        held.release();
         this.follow();
         return false;
       }
@@ -866,7 +912,13 @@ export class Follower {
       await this.catchUp();
       if (!isDeepStrictEqual(this.applied.record.tables, own.record.tables)) throw new Replaced();
       const { mark } = own.record;
-      await restore(bucket, dir, { format, mark: writing ? () => mark : mark, keep: true });
+      await restoreOwned(bucket, dir, {
+        format,
+        mark: writing ? () => mark : mark,
+        keep: true,
+      });
+      // At once: a search of this server opens the ledger from here on.
+      held.release();
       if (signs) {
         own = await signs.stop();
         const ledger = new Ledger(dir);
@@ -876,6 +928,7 @@ export class Follower {
       for (const name of [ADOPTING, FOLLOWING]) await rm(join(dir, name), { force: true });
       if (writing) await syncFolders(dir, dir);
     } catch (error) {
+      held?.release();
       await signs?.stop().catch(() => {});
       const failed =
         error instanceof GroveIndexError

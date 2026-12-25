@@ -33,9 +33,13 @@ export const lockPath = (dir: string, name: LockName) => join(dir, `${name}.lock
 /** Held by the program that is next, while it waits, so that a program locking again and again cannot keep it out. */
 const turnPath = (dir: string, name: LockName) => join(dir, `${name}.wait.lock`);
 
+/** Shared by every program that has the folder's ledger open, and held alone by one that replaces the folder. */
+const OPEN = "open.lock";
+
 /** The names of a folder's lock files, for code that reads the folder to skip. */
 export const LOCK_FILES = [
   ...NAMES.flatMap((name) => [`${name}.lock`, `${name}.wait.lock`]),
+  OPEN,
   "serving.lock",
 ];
 
@@ -48,6 +52,69 @@ function hold(path: string): Held | undefined {
     db.close();
     if ((error as { errcode?: number }).errcode === SQLITE_BUSY) return undefined;
     throw error;
+  }
+}
+
+/** Shares the folder while its ledger is open. Fails with `store_locked` while a program replaces it. */
+export function shareFolder(dir: string, timeoutMs: number): Held {
+  const db = new DatabaseSync(join(dir, OPEN), { timeout: timeoutMs });
+  try {
+    // The read keeps its shared lock until the transaction ends.
+    db.exec("BEGIN; SELECT name FROM sqlite_master");
+    return { release: () => void (db.isOpen && db.close()) };
+  } catch (error) {
+    db.close();
+    if ((error as { errcode?: number }).errcode !== SQLITE_BUSY) throw error;
+    throw new GroveIndexError(
+      "store_locked",
+      `The index folder ${dir} is being replaced by a copy from a bucket.`,
+      { hint: "Try again once that is done.", cause: error },
+    );
+  }
+}
+
+/** How long a program that replaces a folder waits for others to close it, such as a command that is about to end. */
+const CLOSING_MS = 5_000;
+
+/** Keeps every other program from opening the ledger of a folder, or answers `undefined` while one has it open. */
+function own(dir: string): Held | undefined {
+  const db = new DatabaseSync(join(dir, OPEN), { timeout: 0 });
+  try {
+    db.exec("BEGIN EXCLUSIVE");
+    // A program of an earlier version has the ledger open and does not share this lock.
+    if (existsSync(join(dir, "ledger.db"))) {
+      const ledger = new DatabaseSync(join(dir, "ledger.db"), { timeout: 0 });
+      try {
+        ledger.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; ROLLBACK");
+      } catch (error) {
+        // A damaged one is for the caller to judge: no program has it in use.
+        if ((error as { errcode?: number }).errcode === SQLITE_BUSY) throw error;
+      } finally {
+        ledger.close();
+      }
+    }
+    return { release: () => void (db.isOpen && db.close()) };
+  } catch (error) {
+    db.close();
+    if ((error as { errcode?: number }).errcode === SQLITE_BUSY) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Holds a folder alone, to replace what it holds: no other program has its ledger open, and none can
+ * open it until the release. Fails with `store_locked` when one keeps it open.
+ */
+export async function ownFolder(dir: string): Promise<Held> {
+  for (const end = performance.now() + CLOSING_MS; ; await sleep(ASK_MS)) {
+    const held = own(dir);
+    if (held) return held;
+    if (performance.now() >= end)
+      throw new GroveIndexError(
+        "store_locked",
+        `Another program has the index folder ${dir} open, so it cannot be replaced by the copy in the bucket. Nothing was changed.`,
+        { hint: "Stop every program that uses the folder, or give another, empty folder." },
+      );
   }
 }
 

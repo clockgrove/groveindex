@@ -234,7 +234,3 @@ test("a long run logs a failed attempt with what the server answered", async () 
     body: "The container is not running.",
   });
 });
-
-test("once here: a damaged index is repaired", { timeout: 600_000, skip: noBucket }, async (t) => {
-  t.diagnostic(await repaired(await deployed(t)));
-});

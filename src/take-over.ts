@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -22,7 +22,6 @@ import {
   Replaced,
   swap,
   takesOver,
-  unopened,
 } from "./bucket-copy.ts";
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -35,6 +34,7 @@ import {
   TRIED,
 } from "./index-format.ts";
 import { Ledger } from "./ledger.ts";
+import { ownFolder } from "./ledger-lock.ts";
 
 /** How long `current` stands still before the second server takes the index over. */
 export const SILENT_MS = 30_000;
@@ -121,7 +121,19 @@ export async function partAtStart(
     }
   }
   if (!takesOver(record) && !follow) throw otherSetting(false);
-  unopened(dir);
+  await mkdir(dir, { recursive: true });
+  const held = await ownFolder(dir);
+  try {
+    await dropped(dir, { ledgered, damaged });
+  } finally {
+    held.release();
+  }
+  return "second";
+}
+
+/** Drops what a folder that is held alone has of the writer it was, or all of it when it is damaged. */
+async function dropped(dir: string, o: { ledgered: boolean; damaged: boolean }) {
+  const { ledgered, damaged } = o;
   if (damaged) await writeFile(join(dir, REPAIRING), "");
   // The ledger first: without it the folder is a second server's, however far this gets.
   for (const suffix of ["", "-wal", "-shm"])
@@ -135,7 +147,6 @@ export async function partAtStart(
     await syncFolders(dir, dir);
     await rm(join(dir, REPAIRING));
   }
-  return "second";
 }
 
 /**

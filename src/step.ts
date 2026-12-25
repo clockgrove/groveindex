@@ -37,6 +37,7 @@ import type { JobHost } from "./ingest-jobs.ts";
 import { resolveIngestSource } from "./ingest-source.ts";
 import { Parts, partWent, queuedDocument } from "./parts.ts";
 import { ingestSpans } from "./ingest-spans.ts";
+import type { CopyWait } from "./folder-copy.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
 import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-lock.ts";
@@ -440,8 +441,8 @@ export class FolderSaves {
   }
 
   /** Where a save waits for the folder's copy: answers once the copy holds what was written. */
-  private async confirmed(): Promise<void> {
-    await this.host.store.copy?.confirmed();
+  private async confirmed(wait?: CopyWait): Promise<void> {
+    await this.host.store.copy?.confirmed(wait);
   }
 
   /** Refuses a write once another server has taken over the folder's copy in a bucket. */
@@ -556,15 +557,16 @@ export class FolderSaves {
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
   async sync(request: SyncRequest): Promise<SyncResult> {
+    const wait: CopyWait = {};
     for (;;) {
       try {
         const origin = this.host.originOf(request);
         const before = this.unconfirmed.get(origin);
         const known = before && Date.now() < before.until && before.callId === request.callId;
-        const result = known ? before.result : await this.syncNow(request);
+        const result = known ? before.result : await this.syncNow(request, wait);
         this.unconfirmed.delete(origin);
         try {
-          await this.confirmed();
+          await this.confirmed(wait);
         } catch (error) {
           if (!(error instanceof GroveIndexError) || error.code !== "unavailable") throw error;
           const until = Date.now() + UNCONFIRMED_MS;
@@ -585,7 +587,7 @@ export class FolderSaves {
     }
   }
 
-  private async syncNow(given: SyncRequest): Promise<SyncResult> {
+  private async syncNow(given: SyncRequest, wait: CopyWait): Promise<SyncResult> {
     const { host } = this;
     this.admit();
     // A document that names a part this collection does not hold is listed without its content.
@@ -649,9 +651,14 @@ export class FolderSaves {
     }
     const finish = needed.length ? undefined : { origin, head: request.head ?? "" };
     if (works.length) {
-      const job = await this.enqueue(works, file, { ...(finish && { finish }) }, undefined, [
-        ...new Set(parts),
-      ]);
+      const job = await this.enqueue(
+        works,
+        file,
+        { ...(finish && { finish }) },
+        undefined,
+        [...new Set(parts)],
+        wait,
+      );
       return {
         job,
         ...(needed.length && { needed }),
@@ -704,6 +711,7 @@ export class FolderSaves {
     details: Details,
     runId?: string,
     parts: string[] = [],
+    wait?: CopyWait,
   ): Promise<string> {
     const ledger = await this.ledger();
     const { collection } = this;
@@ -730,7 +738,7 @@ export class FolderSaves {
       // A save is refused before it is confirmed. A removal always goes through.
       if (named) await this.host.store.room(2 * bytes.byteLength);
       // Where a save waits for the folder's copy, its parts are there before the job is recorded.
-      await this.host.store.copy?.ahead(this.parts.sources(parts));
+      await this.host.store.copy?.ahead(this.parts.sources(parts), wait);
       const name = named ? await this.host.store.queueFile(bytes) : undefined;
       await this.parts.name(parts);
       // A job that ends deletes its parts where the ledger stops naming them: so they are here.
