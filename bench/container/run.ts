@@ -113,6 +113,19 @@ export interface Row {
   like?: number;
 }
 
+/** A row of the server's disk in MiB, with the folder's most as a multiple of the index in the bucket. */
+export function diskRow(
+  size: string,
+  documents: number,
+  indexMb: number,
+  disk: { size: number; before: number; most: number; folder: number; folderMost: number },
+): string {
+  const index = (indexMb * 1e6) / 2 ** 20;
+  const { before, most, folder, folderMost } = disk;
+  const cells = [documents, disk.size, before, most, Math.round(index), folder, folderMost];
+  return `| \`${size}\` | ${cells.join(" | ")} | ${(folderMost / index).toFixed(1)} |`;
+}
+
 /** The smallest size whose searches by words are within the ceiling, if one is. */
 export const smallest = (rows: Row[], image: Image): string | undefined =>
   rows.find((r) => r.image === image && r.words <= CEILING_MS)?.size;
@@ -657,7 +670,7 @@ async function main() {
   }
 
   /** Changes a field of 1% of the documents each minute. */
-  async function whileChanging(size: string) {
+  async function whileChanging(size: string, indexMb: number) {
     const client = new GroveIndexClient({
       url: driver,
       key: writer.secret,
@@ -687,14 +700,13 @@ async function main() {
         await look().catch((error) => console.log(redacted(`${error}`)));
       }
     })();
-    const minutes = Number(values.changes) || (values.short ? 1 : 10);
+    // Once a tenth of the rows have changed the documents table is written again: twice in this time.
+    const minutes = Number(values.changes) || (values.short ? 1 : 25);
     const { answered, visible } = await changing({ client }, ids, "part", minutes).finally(
       async () => {
         working = false;
         await looking;
-        const { before, most, folder, folderMost } = disk;
-        const cells = [documents, disk.size, before, most, folder, folderMost];
-        disks.push(`| \`${size}\` | ${cells.join(" | ")} |`);
+        disks.push(diskRow(size, documents, indexMb, disk));
         console.log(disks.at(-1));
       },
     );
@@ -722,10 +734,10 @@ async function main() {
   ];
   const disks = [
     "",
-    "The server's disk while the field changed, in MiB, asked of it every 5 seconds. What is used includes the image.",
+    "The server's disk while the field changed, in MiB, asked of it every 5 seconds. What is used includes the image. `Index` is the copy in the bucket before the kill, and `Multiple` is the index folder at most, divided by it.",
     "",
-    "| Size | Documents | Disk | Used before | Used at most | Index folder before | Index folder at most |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Size | Documents | Disk | Used before | Used at most | Index | Index folder before | Index folder at most | Multiple |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const changes = [
     "",
@@ -741,7 +753,7 @@ async function main() {
     "| Size | Documents | Index | First search | First save | Processor | Written again |",
     "| --- | --- | --- | --- | --- | --- | --- |",
   ];
-  /** Kills the server, and times what comes after. The one note it saves stays: to remove it would rewrite files under the searches. */
+  /** Kills the server, times what comes after, and answers the MB of the index in the bucket. The one note it saves stays: to remove it would rewrite files under the searches. */
   async function whenKilled(size: string, objects: ReturnType<typeof bucketAt>) {
     const cells = await restarted({
       client: new GroveIndexClient({ url: driver, key: writer.secret, retries: 0, fetch: through }),
@@ -752,6 +764,7 @@ async function main() {
     });
     restarts.push(`| \`${size}\` | ${documents} | ${cells.join(" | ")} |`);
     console.log(restarts.at(-1));
+    return Number.parseFloat(cells[0]!);
   }
 
   const adds = [
@@ -1035,7 +1048,7 @@ async function main() {
         await ready();
         console.log(`The ${kind} image on ${size}: ${await call<string>("/machine")}`);
         // Before the rest: a kill waits until no removal is open.
-        await whenKilled(size, copy);
+        const indexMb = await whenKilled(size, copy);
         if (size === sizesOf(kind)[0]) {
           const done = Object.entries(await call<Record<string, string>>("/put"));
           const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
@@ -1058,7 +1071,7 @@ async function main() {
         await lookUp(size, lookups(documents, count, lines));
         await whileAdding(size);
         await whileFilesGrow(size);
-        await whileChanging(size);
+        await whileChanging(size, indexMb);
         console.log(`At the end: ${await call<string>("/machine")}`);
         await place(size);
         const metrics = await call<string>("/metrics");

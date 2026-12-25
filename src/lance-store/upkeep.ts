@@ -1,8 +1,16 @@
 /** When the upkeep runs, and what it does then. */
+import { folderBytes } from "../durable.ts";
 import { tryLock } from "../ledger-lock.ts";
 import { finishChanges } from "../deadline.ts";
 import { operate, Operation, spent } from "../telemetry.ts";
-import { KEEP_VERSIONS_MS, type Turn, behind, compact, isConflict, pruneTable } from "./compact.ts";
+import {
+  KEEP_VERSIONS_MS,
+  REPLACED,
+  type Turn,
+  compact,
+  isConflict,
+  pruneTable,
+} from "./compact.ts";
 import { LanceErasure } from "./erasure.ts";
 
 export abstract class LanceUpkeep extends LanceErasure {
@@ -19,6 +27,9 @@ export abstract class LanceUpkeep extends LanceErasure {
   protected tendTimer?: NodeJS.Timeout;
   /** The last upkeep lost a commit to a save. The next one runs alone. */
   private lostUpkeep = false;
+  /** The next upkeep looks for replaced files. So does a program's first one. */
+  private lookDue = true;
+  protected lookTimer?: NodeJS.Timeout;
 
   /**
    * Starts a folder's upkeep beside its saves and searches when some is due. Nothing waits for it:
@@ -68,6 +79,44 @@ export abstract class LanceUpkeep extends LanceErasure {
   async tendWhenDue(): Promise<void> {
     await this.commit();
     this.upkeepSoon();
+    this.lookLater();
+  }
+
+  /**
+   * Looks for replaced files once those of now have waited long enough: with no more changes, no
+   * other upkeep comes to delete them. Never keeps a process alive.
+   */
+  private lookLater(): void {
+    if (this.closed || this.lookTimer) return;
+    this.lookTimer = setTimeout(() => {
+      this.lookTimer = undefined;
+      this.lookDue = true;
+      this.upkeepSoon();
+    }, KEEP_VERSIONS_MS + 1000).unref();
+  }
+
+  /**
+   * The tables whose replaced files take more than a quarter of what the table does, and can go.
+   * A deletion also takes new rows into the indexes, so it waits for that much.
+   */
+  private async outgrown(): Promise<string[]> {
+    const found: string[] = [];
+    for (const name of await this.tablesHeld()) {
+      const t = (await this.table(name, "read"))!;
+      const { versions, first, before } = await this.staying(
+        name,
+        t,
+        Date.now() - KEEP_VERSIONS_MS,
+      );
+      const goes = versions.some(({ at }) => at < before);
+      const waits = first < (versions.at(-1)?.version ?? 0);
+      if (!goes && !waits) continue;
+      if (!((await folderBytes(this.folderOf(name))) > REPLACED * (await t.stats()).totalBytes))
+        continue;
+      if (goes) found.push(name);
+      if (waits) this.lookLater();
+    }
+    return found;
   }
 
   /** Runs a folder's upkeep now, due or not, unless another program is at it. */
@@ -107,7 +156,9 @@ export abstract class LanceUpkeep extends LanceErasure {
     this.copy?.forgetAhead();
     const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
     const erasing = await this.eraseDue();
-    if (!behind && !erasing && !this.short) return;
+    const outgrown = this.lookDue ? await this.outgrown() : [];
+    this.lookDue = false;
+    if (!behind && !erasing && !this.short && !outgrown.length) return;
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
     // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
     let alone: { release(): Promise<void> } | undefined;
@@ -159,20 +210,29 @@ export abstract class LanceUpkeep extends LanceErasure {
         if (cache && low) await pruneTable(cache, cached!);
         else if (cache) await compact(cache, this.folderOf("vectors"), cached!, !now);
         this.usage = undefined;
-        // The copy takes the merged files now, so that the files they replace can go.
-        if (this.copy?.savedInCopy) this.copy.soon();
       }
+      for (const name of outgrown) {
+        // The merge above deleted these.
+        if (t && (name === rowsName || name === "vectors")) continue;
+        const own = await this.table(name, "read");
+        if (own) await pruneTable(own, (await this.staying(name, own, cutoff)).before);
+      }
+      // The copy takes the new files now, so that the files they replace can go.
+      if ((t || outgrown.length) && this.copy?.savedInCopy) this.copy.soon();
       if (erasing) await this.eraseNow(turn, {}, alone);
       this.lostUpkeep = false;
     } catch (error) {
       // Whatever ended it, it may have left files that no version names.
       this.untidy = true;
+      this.lookDue = true;
       if (!isConflict(error)) throw error;
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
       this.worked.ms = this.workedMs;
       this.worked.since = undefined;
+      // What it replaced goes too, also when nothing changes any more.
+      this.lookLater();
       turn.held?.release();
       await alone?.release();
     }

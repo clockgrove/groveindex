@@ -8,6 +8,8 @@ import { VECTOR_COLUMN_PREFIX } from "../store.ts";
 export const FRAGMENT_ROWS = 8192;
 /** How long a replaced version stays on disk, for the reads still using it. */
 export const KEEP_VERSIONS_MS = 2 * 60_000;
+/** The size of a table's folder, as a multiple of what is in use, from which replaced files are deleted by themselves. */
+export const REPLACED = 1.25;
 
 /** The rows that may always wait outside an index, however small it is. */
 const WAITING_ROWS = 1000;
@@ -40,7 +42,7 @@ export async function compact(
     if (stats && !behind(stats)) {
       // Each deletion also takes the new rows into the indexes, so it waits for enough to delete.
       const { totalBytes } = await t.stats();
-      if ((await folderBytes(folder)) > 1.25 * totalBytes) await pruneTable(t, replacedBefore);
+      if ((await folderBytes(folder)) > REPLACED * totalBytes) await pruneTable(t, replacedBefore);
       return;
     }
   }

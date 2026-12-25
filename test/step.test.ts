@@ -505,6 +505,40 @@ test("the next upkeep deletes the files of one that failed or was killed", {
   assert.deepEqual(await ids(next.index), ["a", "b", "c"]);
 });
 
+test("replaced files go once they have waited, also when nothing changes any more", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  // Before the first save, which already sets a time for the look after it.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const notes = Array.from({ length: 300 }, (_, i) => note(`n${i}`));
+  await index.put(notes);
+  await store.idle();
+  const root = join(dir, `${store["layout"].rowsName}.lance`);
+  const files = async () =>
+    (await readdir(root, { recursive: true })).filter((file) => /^(data|_indices)\b/.test(file));
+  const built = await files();
+  // LanceDB dates its versions by its own clock, and the upkeep keeps those of the same second.
+  await sleep(1100);
+  t.mock.timers.tick(1100);
+  // Too few rows for the text index to be behind, so no upkeep is due.
+  await index.put(notes.map(({ id }) => note(id, `${id} is another note`)));
+  await store.idle();
+  assert.equal(await store["behindIndex"](), undefined);
+  const [old] = built.filter((file) => /^data.*\.lance$/.test(file));
+  t.mock.timers.tick(119_000);
+  await store.idle();
+  assert.ok((await files()).includes(old!), "it was replaced less than two minutes ago");
+  // Each look comes two minutes after the one before.
+  for (let n = 0; n < 3; n++) {
+    t.mock.timers.tick(121_000);
+    await store.idle();
+  }
+  assert.ok(!(await files()).includes(old!), "nothing reads it");
+  assert.equal((await ids(index)).length, notes.length);
+});
+
 test("the files of single saves are merged also when removals keep the indexes complete", {
   timeout,
 }, async (t) => {
