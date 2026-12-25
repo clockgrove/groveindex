@@ -182,7 +182,7 @@ export abstract class LanceErasure extends LanceBeside {
     if (due.length > 0 && (await this.trimQueue())) {
       await this.forget(due);
       await this.settleLedger(due);
-      if (!(await this.rewrite(briefly ? turn : undefined))) return this.removal();
+      if ((await this.rewrite(briefly ? turn : undefined)) === false) return this.removal();
       // No earlier than its last versions, also when the clock was set back meanwhile.
       const made = [Date.now()];
       for (const name of await this.tablesHeld())

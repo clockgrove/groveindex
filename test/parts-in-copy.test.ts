@@ -192,7 +192,7 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
     }),
     t.test("from the client, while its parts are on their way", async (t) => {
       const { dir, client, syncs, uploaded, hold, jobs } = await place(t);
-      // A save waits 60 seconds, and a transfer may stand still for as long. So the parts first
+      // A save waits 45 seconds, and a transfer may stand still for 60. So the parts first
       // wait for a delete, and then are held on their way.
       const deleting = await lock(dir, "delete", { timeoutMs: 60_000 });
       const parts = hold();

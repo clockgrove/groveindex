@@ -128,7 +128,7 @@ export abstract class LanceRewrite extends LanceSearch {
    * commit to a save. Building the indexes takes the longest, and saves go on beside it. Answers
    * false when another upkeep came between.
    */
-  protected async rewrite(turn?: Turn): Promise<boolean> {
+  protected async rewrite(turn?: Turn): Promise<false | void> {
     for (const table of await this.tablesHeld()) {
       const t = (await this.table(table, "read"))!;
       const files = [...new Set([...(await this.marked(table)), ...(await this.small(t))])];
@@ -148,7 +148,6 @@ export abstract class LanceRewrite extends LanceSearch {
         }
       }
     }
-    return true;
   }
 
   private async rework(t: Lance.Table, step: Rework): Promise<void> {

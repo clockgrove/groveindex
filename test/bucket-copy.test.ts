@@ -860,6 +860,39 @@ test("tidy does not delete a part that is sent ahead again while it runs", {
   assert.ok((await bucket.keys()).includes(key));
 });
 
+test("publishes land while tidy lists the bucket and while it deletes, and lose no file to it", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy: first, dir, ledger, work, restored } = await folderWithCopy(t);
+  await first.publish();
+  await first.deleted();
+  const stray = "documents.lance/data/stray.lance";
+  await bucket.client.send(new PutObjectCommand({ ...bucket.target(stray), Body: "x" }));
+  let landed = 0;
+  const publishing = async () => {
+    await work();
+    await copy.publish();
+    landed++;
+  };
+  const during = new Set<string>();
+  const gated = failing(bucket, async (command, key) => {
+    const listing = command === "ListObjectsV2Command";
+    if (!listing && !(command === "DeleteObjectCommand" && key.endsWith(stray))) return false;
+    if (during.has(command)) return false;
+    during.add(command);
+    await publishing();
+    return false;
+  });
+  const copy = await BucketCopy.open({ dir, ledger, bucket: gated, format });
+  t.after(() => copy.close());
+  assert.equal(await copy.tidy(), true);
+  assert.deepEqual([...during], ["ListObjectsV2Command", "DeleteObjectCommand"]);
+  assert.equal(landed, 2);
+  await copy.deleted();
+  assert.equal((await bucket.keys()).includes(stray), false);
+  assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
+});
+
 test("tidy deletes strays and unfinished uploads, and nothing when `current` is not its own", {
   skip: noBucket,
 }, async (t) => {

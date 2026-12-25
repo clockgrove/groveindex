@@ -105,6 +105,7 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
   const refused = new Set<string>();
   let matches: ((key: string) => boolean) | undefined;
   let putting: ((path: string) => unknown) | undefined;
+  let deleting: ((path: string) => unknown) | undefined;
   let waiting: { key: string; release: () => void } | undefined;
   let late:
     | { key: string; lost: boolean; read: () => void; seen: Promise<void>; landed: Promise<void> }
@@ -230,6 +231,7 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
     const dropped = cuts.find((cut) => cut.times > 0 && of(cut));
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
+    if (req.method === "DELETE") await deleting?.(`/${key}`);
     if (req.method !== "PUT") {
       const held = req.method === "GET" && late?.lost && key.endsWith(late.key) && late;
       await forward(req, res, key, !!dropped);
@@ -307,6 +309,10 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
     /** Calls back with the path of each object as its PUT arrives, and holds the PUT until that is done. */
     onPut(seen: typeof putting) {
       putting = seen;
+    },
+    /** The same for each DELETE. */
+    onDelete(seen: typeof deleting) {
+      deleting = seen;
     },
     /** Loses the reply of the next PUT of a key that ends in `key`, and lands it after the next read. */
     late(key: string) {

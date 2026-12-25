@@ -499,6 +499,38 @@ test("an erasure that lost a commit to a save keeps the saves waiting only while
   assert.deepEqual(await ids(index), ["b", "beside", "c"]);
 });
 
+test("an erasure that loses to a save again keeps the saves waiting for all of its work", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  for (const id of ["a", "b", "c"]) await index.put(note(id));
+  await index.remove("a");
+  await store.idle();
+  const inner = store as unknown as {
+    lostUpkeep: boolean;
+    rework(table: unknown, step: object): Promise<void>;
+  };
+  const rework = inner.rework.bind(store);
+  const indexing: boolean[] = [];
+  let lost = false;
+  inner.rework = async (table, step) => {
+    if (lost && "index" in step) indexing.push(tryLock(dir, "step") === undefined);
+    if (!lost) {
+      lost = true;
+      throw new Error("Retryable commit conflict for version 9");
+    }
+    await rework(table, step);
+  };
+  inner.lostUpkeep = true;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 180_000 });
+  store.upkeepSoon();
+  await store.idle();
+  assert.ok(indexing.length > 0 && indexing.every(Boolean));
+  assert.equal(inner.lostUpkeep, false);
+  assert.deepEqual(await ids(index), ["b", "c"]);
+});
+
 test("the next upkeep deletes the files of one that failed or was killed", {
   timeout,
 }, async (t) => {

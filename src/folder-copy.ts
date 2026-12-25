@@ -89,8 +89,13 @@ export type CopySettings = PlaceSettings & {
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
-/** How long a save waits for the copy: with its other work, less than a proxy waits for an answer. */
-const CONFIRM_MS = 60_000;
+/**
+ * How long a save waits for the copy: with its other work, less than its caller waits for an answer.
+ * MCP clients and many proxies give up after 60 seconds.
+ */
+const CONFIRM_MS = 45_000;
+/** How long a start waits for its first publish. */
+const START_MS = 60_000;
 /** How often a takeover tries to swap `current` before a writer that keeps changing it. */
 const CLAIMS = 20;
 /** How long a takeover downloads before its swap, to have less left after it. */
@@ -307,7 +312,7 @@ export class FolderCopy {
     } else rmSync(join(dir, PUBLISHED), { force: true });
     if (own.savedInCopy) {
       try {
-        await own.confirmed();
+        await own.confirmed({ until: performance.now() + START_MS });
       } catch (error) {
         own.close();
         throw error;
@@ -545,8 +550,11 @@ export class FolderCopy {
       );
   }
 
-  /** Answers whether the copy has let go of all that nothing names, where that was asked for. */
-  private async publish(thorough: boolean): Promise<boolean> {
+  /**
+   * Answers whether the copy has let go of all that nothing names, where that was asked for. With
+   * `landed` it answers once the copy holds the work, and what is to be deleted goes beside.
+   */
+  private async publish(thorough: boolean, landed = false): Promise<boolean> {
     const copy = await this.connect();
     if (this.replaced) throw new Replaced();
     // After an erasure the copy gets a new base, and lets go of every file nothing names. So it
@@ -561,13 +569,31 @@ export class FolderCopy {
     await this.notFirst();
     this.show(copy);
     if (!thorough && base === undefined && taken === undefined) return true;
+    if (!landed) return (await this.tidied(copy)) || !thorough;
+    this.tidying ??= this.tidied(copy)
+      .then(
+        () => {},
+        (error) => this.failed(error),
+      )
+      .finally(() => {
+        this.tidying = undefined;
+      });
+    return true;
+  }
+
+  /** The deletes after a save's publish, which no caller waits for. It never fails. */
+  private tidying?: Promise<void>;
+
+  /** Has the copy let go of every file that nothing names, and answers whether it could tell which. */
+  private async tidied(copy: BucketCopy): Promise<boolean> {
+    const { taken } = this.ledger.marks();
     await copy.deleted();
     // Nothing is deleted while another swap may hold: the next publish asks again.
     const tidied = await copy.tidy();
     if (tidied && taken !== undefined) this.ledger.mark("taken", undefined);
     // The published changes leave the file beside the ledger with this.
     this.ledger.checkpoint();
-    return tidied || !thorough;
+    return tidied;
   }
 
   /**
@@ -641,7 +667,7 @@ export class FolderCopy {
     this.reaching++;
     const sent = (async () => {
       try {
-        await this.publish(false);
+        await this.publish(false, true);
         this.failure = undefined;
       } catch (error) {
         this.failed(error);
@@ -792,6 +818,7 @@ export class FolderCopy {
     this.bucket.close();
     this.backupBucket?.close();
     await ended;
+    await this.tidying;
     if (this.serving) rmSync(join(this.dir, PUBLISHED), { force: true });
     this.serving?.release();
   }
