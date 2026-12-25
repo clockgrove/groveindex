@@ -92,6 +92,8 @@ This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 
 To compare an index with your own records, `index.list({ limit: 1000, offset })` returns every document's id in pages. To ask about a few ids, use `index.list({ filter: [{ field: "id", op: "in", value: ids }] })`: an id it does not return is not stored.
 
+A rebuild with other embedders removes the collection from the tables of the earlier ones. A collection that was not rebuilt yet stays there, so `removal` is not complete until it is, and names it in `rebuild`.
+
 A rebuild with a paid embedder keeps the vectors it needs again until it ends, for up to a day. What they came from counts as removed only after that.
 
 Backups, snapshots, undelete tools and a bucket's own versioning are outside GroveIndex's reach.

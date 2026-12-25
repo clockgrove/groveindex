@@ -37,14 +37,11 @@ export interface RemovalStatus {
   complete: boolean;
   /** When the oldest removal with a copy left was made. Every earlier one is complete. */
   since?: string;
-}
-
-/** Counts removals. The earlier version of a document that was saved again is not one. */
-export function removalStatus(all: Removal[]): RemovalStatus {
-  const held = all.filter((r) => !r.replaced);
-  return held.length === 0
-    ? { complete: true }
-    : { complete: false, since: new Date(Math.min(...held.map((r) => r.at))).toISOString() };
+  /**
+   * Collections with documents in the tables of earlier embedders and none in the current one.
+   * Those tables can hold removed documents too, until each collection is rebuilt.
+   */
+  rebuild?: string[];
 }
 
 /** Names a vector without holding it. */
