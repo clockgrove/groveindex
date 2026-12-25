@@ -106,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
+        part: [1/4, 2/4, 3/4, 4/4]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -140,7 +140,7 @@ jobs:
           BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
           BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
           GROVEINDEX_TEST_PROOFS: ${{ github.event_name == 'schedule' && '1' || '' }}
-        run: corepack pnpm test --bucket --test-shard=${{ matrix.part }}
+        run: corepack pnpm test --bucket --test-concurrency=4 --test-shard=${{ matrix.part }}
 
   ci:
     needs: [check, test, bucket]

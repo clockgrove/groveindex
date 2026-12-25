@@ -194,7 +194,8 @@ test("a program killed at any upload of a publish leaves a copy the next one com
   await made.work();
   made.close();
   const expected = await stateOf(made.dir);
-  for (let kill = 1, killed = true; killed; kill++) {
+  /** Kills a publish at this upload, and answers whether it had as many. */
+  const killedAt = async (kill: number) => {
     const [dir, to] = [await tempDir("killed"), await tempDir("killed-restored")];
     await cp(made.dir, dir, { recursive: true });
     const bucket = bucketOf(t, s3);
@@ -208,7 +209,7 @@ test("a program killed at any upload of a publish leaves a copy the next one com
       return true;
     });
     first = await BucketCopy.open({ dir, ledger, bucket: dying, format });
-    killed = await first.publish().then(
+    const killed = await first.publish().then(
       () => false,
       () => true,
     );
@@ -220,7 +221,11 @@ test("a program killed at any upload of a publish leaves a copy the next one com
     assert.deepEqual(await stateOf(to), expected, `killed at upload ${kill}`);
     ledger.close();
     await cleanup(dir, to);
-  }
+    return killed;
+  };
+  // Five at a time, each on a folder and a copy of its own.
+  for (let kill = 1, killed = true; killed; kill += 5)
+    killed = (await Promise.all([0, 1, 2, 3, 4].map((n) => killedAt(kill + n)))).every(Boolean);
 });
 
 /** Answers true once `done` holds. */
