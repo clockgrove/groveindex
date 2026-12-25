@@ -115,10 +115,70 @@ const sums = (text: string) =>
     }),
   );
 
-/** Loads short notes in one job, and says from the server's own metrics where the time went. */
-export async function loaded(o: Deployed, documents = 100): Promise<string> {
+/** What a job does, and the stages of the server's metric that say how long it took. */
+const STEPS: [what: string, stages: string[]][] = [
+  ["Reading and converting", ["convert"]],
+  ["Embedding", ["embed"]],
+  ["Writing the vector cache", ["cache"]],
+  ["Commits, with their part of the cache and the ledger", ["commit"]],
+  ["Waiting for the lock (the lease)", ["lock"]],
+  ["Taking documents from the queue", ["queue"]],
+  ["Writing the ledger, which holds the queue", ["ledger"]],
+  ["Upkeep, beside it", ["upkeep"]],
+  ["Publishing to the bucket, beside it", ["copy"]],
+];
+const stageOf = (name: string) => `groveindex_ingest_stage_duration_seconds{stage="${name}"}`;
+
+/** The table of where the time of a job went, from the server's metrics before and after it. */
+export function stepsOf(before: string, after: string, documents: number): string[] {
+  const [from, to] = [sums(before), sums(after)];
+  const grew = (stages: string[], kind: string) =>
+    stages.reduce((sum, stage) => {
+      const key = `${stageOf(stage)} ${kind}`;
+      return sum + (to.get(key) ?? 0) - (from.get(key) ?? 0);
+    }, 0);
+  // A server without the metric would give a table of zeros.
+  if (!grew(["commit"], "count"))
+    throw new Error("The server's metrics name no commit of the job.");
+  return [
+    "| Step | Times | Seconds in all | ms for each document |",
+    "| --- | ---: | ---: | ---: |",
+    ...STEPS.map(([what, stages]) => {
+      const total = grew(stages, "sum");
+      return `| ${what} | ${grew(stages, "count")} | ${total.toFixed(2)} | ${((1000 * total) / documents).toFixed(1)} |`;
+    }),
+  ];
+}
+
+/** The metrics once no upkeep and no publish has ended for `stillMs`: both go on after the job. */
+async function still(metrics: () => Promise<string>, stillMs: number): Promise<string> {
+  const beside = (text: string) => {
+    const all = sums(text);
+    return ["upkeep", "copy"].map((name) => all.get(`${stageOf(name)} count`) ?? 0).join();
+  };
+  const start = Date.now();
+  let text = await metrics();
+  for (let since = start; Date.now() - since < stillMs && Date.now() - start < 5 * 60_000; ) {
+    await sleep(Math.min(2_000, stillMs));
+    const now = await metrics();
+    if (beside(now) !== beside(text)) since = Date.now();
+    text = now;
+  }
+  return text;
+}
+
+/**
+ * Loads short notes in one job, and says from the server's own metrics where the time went. Waits
+ * for the upkeep and the publishes that the job started.
+ */
+export async function loaded(
+  o: Pick<Deployed, "client" | "metrics" | "log">,
+  documents = 100,
+  stillMs = 20_000,
+): Promise<string> {
   const { client, metrics, log = console.log } = o;
-  const before = sums(await metrics());
+  const first = await metrics();
+  const before = sums(first);
   const start = Date.now();
   const { job } = await client.submit({
     documents: Array.from({ length: documents }, (_, i) => ({
@@ -136,7 +196,12 @@ export async function loaded(o: Deployed, documents = 100): Promise<string> {
   }
   const whole = Date.now() - start;
   assert.equal(status.outcome, "committed");
-  const after = sums(await metrics());
+  const last = await still(metrics, stillMs);
+  const after = sums(last);
+  log("");
+  log(`Where the time of a job of ${documents} went. The steps overlap, so they do not add up:`);
+  log("");
+  for (const line of stepsOf(first, last, documents)) log(line);
   log("");
   log("| What, in the server's metrics | Times | Seconds in all | Mean ms |");
   log("| --- | ---: | ---: | ---: |");

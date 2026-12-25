@@ -7,6 +7,18 @@ import type { GroveIndexClient } from "../../src/client.ts";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
+/** The time agreed for 10,000 short documents on the default size: 10 minutes. */
+const AGREED_MS = 10 * 60_000;
+const AGREED_DOCUMENTS = 10_000;
+
+/** What is wrong with the time a load took, if anything. Fewer documents have no limit: the start weighs more there. */
+export function tooSlow(documents: number, tookMs: number): string | undefined {
+  const agreed = (AGREED_MS * documents) / AGREED_DOCUMENTS;
+  if (documents < AGREED_DOCUMENTS || tookMs <= agreed) return undefined;
+  const minutes = (ms: number) => (ms / 60_000).toFixed(1);
+  return `The load of ${documents} documents took ${minutes(tookMs)} min, over the agreed ${minutes(agreed)}.`;
+}
+
 /** Loads short notes in jobs of 200, one job after the other. */
 export async function load(
   client: GroveIndexClient,
@@ -14,7 +26,7 @@ export async function load(
   log: (line: string) => void,
   machine: () => Promise<string>,
   limitMs = 100 * 60_000,
-): Promise<string> {
+): Promise<{ line: string; tookMs: number }> {
   const start = Date.now();
   let loaded = 0;
   while (loaded < documents && Date.now() - start < limitMs) {
@@ -36,7 +48,10 @@ export async function load(
   }
   const took = Date.now() - start;
   if (loaded < documents) throw new Error(`Only ${loaded} of ${documents} were loaded.`);
-  return `Load: ${documents} notes of one sentence in ${(took / 60_000).toFixed(1)} min, ${Math.round(took / loaded)} ms for each.`;
+  return {
+    line: `Load: ${documents} notes of one sentence in ${(took / 60_000).toFixed(1)} min, ${Math.round(took / loaded)} ms for each.`,
+    tookMs: took,
+  };
 }
 
 /** Asks until an answer comes, and gives when it came after `from`. */

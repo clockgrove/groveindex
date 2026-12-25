@@ -32,7 +32,7 @@ import { loadSiglip2 } from "../../src/siglip2.ts";
 import { loadTextModel } from "../../src/text-model.ts";
 import { prepare } from "./account.ts";
 import { awake, type Route, type State, started } from "./awake.ts";
-import { load, restarted } from "./restart.ts";
+import { load, restarted, tooSlow } from "./restart.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { BESIDE, idOf, queries, sentences } from "./collection.ts";
@@ -948,8 +948,16 @@ async function main() {
         );
         return;
       }
-      if (Number(values.load))
-        say(await load(client, Number(values.load), console.log, () => call<string>("/machine")));
+      let slow: string | undefined;
+      if (Number(values.load)) {
+        const notes = Number(values.load);
+        say(await loaded({ client, metrics: () => call<string>("/metrics"), log: say }));
+        const { line, tookMs } = await load(client, notes, console.log, () =>
+          call<string>("/machine"),
+        );
+        say(line);
+        slow = tooSlow(notes, tookMs);
+      }
       if (values.proof) {
         const deployed = {
           client,
@@ -1002,6 +1010,9 @@ async function main() {
       }
       await place(size);
       for (const line of placed) say(line);
+      // Last, so that the rows also say where it ran.
+      if (slow) say(slow);
+      if (slow) throw new Error(slow);
     } catch (error) {
       if ((error as { code?: unknown }).code === "store_corrupt") await keepFiles(objects);
       throw error;
