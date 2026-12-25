@@ -747,35 +747,30 @@ async function main() {
   async function compare(image: Image) {
     const models = join(dir, "models");
     const install = (manifest: ModelManifest) => setupModel({ modelsDir: models, manifest });
-    const asked: Pick<Quality, "embed" | "vectors" | "space" | "media">[] = [];
+    const asked: (Pick<Quality, "embed" | "space" | "media"> & { kind?: "image" | "audio" })[] = [];
     const text = image === "slim" ? BGE_MANIFEST : TEXT_MANIFEST;
     await install(text);
     const model = await loadTextModel(models, text);
     const embed = async (words: string) => (await model.embedQueries([words]))[0]!;
-    if (image === "slim") asked.push({ embed, vectors: await copied((dir) => vectorsOf(dir)) });
+    if (image === "slim") asked.push({ embed });
     else {
       await install(MODEL_MANIFEST);
       await install(CLAP_MANIFEST);
       const pictures = await loadSiglip2(models);
       const sounds = await loadClap(models);
-      const only = await copied(async (dir) => ({
-        texts: await vectorsOf(dir, "default", { space: model.id }),
-        pictures: await vectorsOf(dir, "default", { space: pictures.id, kind: "image" }),
-        sounds: await vectorsOf(dir, "default", { space: sounds.id, kind: "audio" }),
-      }));
       asked.push(
-        { embed, vectors: only.texts, space: model.id },
+        { embed, space: model.id },
         {
           embed: async (words) => (await pictures.embedTexts([words]))[0]!,
-          vectors: only.pictures,
           space: pictures.id,
           media: "pictures",
+          kind: "image",
         },
         {
           embed: async (words) => (await sounds.embedTexts([words]))[0]!,
-          vectors: only.sounds,
           space: sounds.id,
           media: "sounds",
+          kind: "audio",
         },
       );
     }
@@ -788,7 +783,12 @@ async function main() {
       });
       return new GroveIndexClient({ url: driver, key, fetch: through }).find(query);
     };
-    for (const one of asked) say(await quality({ ...one, find, lines, log: say }));
+    await copied(async (folder) => {
+      for (const { kind, ...one } of asked) {
+        const vectors = vectorsOf(folder, "default", { ...one, ...(kind && { kind }) });
+        say(await quality({ ...one, vectors, find, lines, log: say }));
+      }
+    });
   }
 
   /** Writes down what a damaged index's folder and its copy hold, before both are removed. */
@@ -854,8 +854,12 @@ async function main() {
           damage: () => call<string>("/damage"),
           names: async () => (await objects.list()).map(({ path }) => path),
           read: objects.read,
-          vectors: async (id: string) =>
-            (await copied((dir) => vectorsOf(dir, "default", { id }))).map((v) => v.vector),
+          vectors: (id: string) =>
+            copied(async (dir) => {
+              const all: Float32Array[] = [];
+              for await (const { vector } of vectorsOf(dir, "default", { id })) all.push(vector);
+              return all;
+            }),
           metrics: () => call<string>("/metrics"),
           knock: async (path: string, key?: string) => {
             const answer = await fetch(`${driver}${THROUGH}${path}`, {

@@ -74,7 +74,7 @@ it("finds the nearest through a server, with tokens limited by a filter or to a 
       {
         find: async (query, limit) => (await client(limit)).find(query),
         embed: async (text) => (await words.embedTexts([text]))[0]!,
-        vectors: await vectorsOf(dir, name),
+        vectors: vectorsOf(dir, name),
         lines,
         log: (line) => t.diagnostic(`${name} ${line}`),
       },
@@ -110,7 +110,7 @@ it("finds the nearest texts and pictures of a server with a space for each", {
           find: (query, limit) =>
             index.find({ ...query, filter: [...(query.filter ?? []), ...limit] }),
           embed: async (text) => (await space.embedTexts([text]))[0]!,
-          vectors: await vectorsOf(dir, "default", {
+          vectors: vectorsOf(dir, "default", {
             space: space.id,
             ...(kind === "image" && { kind }),
           }),
