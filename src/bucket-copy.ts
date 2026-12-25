@@ -42,7 +42,7 @@ import {
 import { GroveIndexError } from "./errors.ts";
 import { manifestFiles, newest, versionOf } from "./lance-files.ts";
 import { COPIED, Ledger, LOCAL, WAITING_FILES } from "./ledger.ts";
-import { type Held, lock, tryLock } from "./ledger-lock.ts";
+import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
 import { PartsAhead } from "./parts-copy.ts";
 import type { Removal } from "./removal.ts";
@@ -1405,27 +1405,6 @@ export class BucketCopy {
   }
 }
 
-/**
- * Fails when a program has the ledger of the folder `dir` open. Every open ledger holds a shared
- * lock on its file, so SQLite refuses to take the file for itself. The file is only ever opened by
- * SQLite: closing a handle of another kind would drop this process's own locks on it.
- */
-function unopened(dir: string) {
-  if (!existsSync(join(dir, "ledger.db"))) return;
-  const db = new DatabaseSync(join(dir, "ledger.db"), { timeout: 0 });
-  try {
-    db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; ROLLBACK");
-  } catch (error) {
-    throw new GroveIndexError(
-      "store_locked",
-      `A program has the index folder ${dir} open, so it cannot be restored.`,
-      { hint: "Stop every program that uses the folder, then restore it.", cause: error },
-    );
-  } finally {
-    db.close();
-  }
-}
-
 /** What a copy can need that this version knows of. */
 const KNOWN: string[] = [];
 
@@ -1465,17 +1444,28 @@ function readable(now: Applied | undefined, format: number): Applied {
  * carried that mark, and the restore fails when `current` no longer carries it. With `fresh`, no
  * file that is there is taken for whole: each is downloaded again. Answers the record it applied.
  *
- * The folder's ledger is replaced, so no program may have the folder open, this one included. That
- * is checked at the start and refused with `store_locked`; a program that opens the folder during
- * the restore is not seen, and the caller keeps it out.
+ * The folder's ledger is replaced, so no program may have the folder open, this one included: the
+ * restore holds it alone, and is refused with `store_locked` where one has.
  */
 export async function restore(
   bucket: Bucket,
   dir: string,
-  { format, mark, keep, fresh }: { format: number; mark?: string; keep?: boolean; fresh?: boolean },
+  o: { format: number; mark?: string; keep?: boolean; fresh?: boolean },
 ): Promise<Applied> {
   await mkdir(dir, { recursive: true });
-  unopened(dir);
+  const held = await ownFolder(dir);
+  try {
+    return await restoreOwned(bucket, dir, o);
+  } finally {
+    held.release();
+  }
+}
+
+async function restoreOwned(
+  bucket: Bucket,
+  dir: string,
+  { format, mark, keep, fresh }: { format: number; mark?: string; keep?: boolean; fresh?: boolean },
+): Promise<Applied> {
   await rm(join(dir, STAGING), { recursive: true, force: true });
   for (let before: string | undefined; ; ) {
     // The folder's ledger is kept until the copy is known to be one this version can restore.
@@ -1791,8 +1781,26 @@ export async function follow(
  * the planned handover: the swap goes out
  * under that record's tag, never a fresh read, so it is refused when the writer published since.
  * Answers nothing when another server's swap won; a handover then restores again and asks again.
+ *
+ * Where the folder is restored, it is held alone from before the swap: one that is in use is refused
+ * with `store_locked`, and nothing has changed. With `owned`, the caller holds it.
  */
 export async function adopt(
+  bucket: Bucket,
+  dir: string,
+  o: { format: number; applied?: Applied; fresh?: boolean; owned?: boolean },
+): Promise<Applied | undefined> {
+  const restores = !o.applied || !existsSync(join(dir, "ledger.db"));
+  await mkdir(dir, { recursive: true });
+  const held = restores && !o.owned ? await ownFolder(dir) : undefined;
+  try {
+    return await adoptOwned(bucket, dir, o);
+  } finally {
+    held?.release();
+  }
+}
+
+async function adoptOwned(
   bucket: Bucket,
   dir: string,
   { format, applied, fresh }: { format: number; applied?: Applied; fresh?: boolean },
@@ -1807,10 +1815,10 @@ export async function adopt(
     from.etag,
   );
   if (!landed) return undefined;
-  if (!applied) return restore(bucket, dir, { format, mark, fresh });
+  if (!applied) return restoreOwned(bucket, dir, { format, mark, fresh });
   // A follower's folder holds the tables of that record and no ledger: it gets the ledger now.
   if (!existsSync(join(dir, "ledger.db")))
-    return restore(bucket, dir, { format, mark, keep: true });
+    return restoreOwned(bucket, dir, { format, mark, keep: true });
   const ledger = new Ledger(dir);
   try {
     ledger.write(() => {

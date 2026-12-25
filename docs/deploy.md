@@ -103,6 +103,7 @@ A new version that does not get ready gets no request. The script shows its last
 - **After a restart of the machine during an update**, the first server alone answers. It runs the old version or the new one, or does not run at all if the restart came while it was being replaced. Run the script again then too.
 - **The index stays the same.** The script refuses a changed `GROVEINDEX_DATA`, `GROVEINDEX_INDEX` or `GROVEINDEX_COLLECTION`.
 - **The machine needs memory for two servers** during an update.
+- **With `GROVEINDEX_SAVED_IN_COPY`** two servers cannot share the index, as each start takes it over. The script then says that the new version did not get ready, and the first server goes on. Update with `docker compose up --detach groveindex`: nothing is answered until the new server is ready.
 - **The proxy's settings**, the domain and the ports, need `docker compose up --detach --wait`. That command also applies a new image, but nothing answers until the new server is ready.
 
 ### Change the embedder

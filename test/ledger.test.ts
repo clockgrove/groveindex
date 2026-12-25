@@ -8,7 +8,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { COPIED, Ledger, type Work } from "../src/ledger.ts";
-import { lock, tryLock } from "../src/ledger-lock.ts";
+import { lock, ownFolder, shareFolder, tryLock } from "../src/ledger-lock.ts";
 import type { Removal } from "../src/removal.ts";
 import { cleanupLast } from "./helpers/fixture.ts";
 
@@ -34,6 +34,43 @@ test("a damaged ledger is refused, with what to do, and stays as it is", (t) => 
   writeFileSync(path, "junk".repeat(2_000));
   assert.throws(open, { code: "store_corrupt", hint: /new, empty folder/ });
   assert.equal(readFileSync(path, "utf8"), "junk".repeat(2_000));
+});
+
+test("a folder is replaced only while no program has its ledger open, and opened only after it", async (t) => {
+  const { dir, open } = folder(t);
+  const inUse = { code: "store_locked", message: /Another program has the index folder/ };
+  const [one, two] = [new Ledger(dir), new Ledger(dir)];
+  two.close();
+  await assert.rejects(ownFolder(dir), inUse);
+  // One that is about to end is waited for.
+  const owning = ownFolder(dir);
+  await sleep(100);
+  one.close();
+  const held = await owning;
+  assert.throws(() => shareFolder(dir, 0), { code: "store_locked", message: /being replaced/ });
+  new Ledger(dir, { owned: true }).close();
+  held.release();
+
+  // A killed program frees it, and so does one of the version before, which shares no lock.
+  const path = join(dir, "ledger.db");
+  const program = `import { DatabaseSync } from "node:sqlite";
+    const { Ledger } = await import(${JSON.stringify(import.meta.resolve("../src/ledger.ts"))});
+    globalThis.held = process.argv[1] === "old"
+      ? new DatabaseSync(${JSON.stringify(path)})
+      : new Ledger(${JSON.stringify(dir)});
+    if (process.argv[1] === "old") held.exec("BEGIN; SELECT * FROM counter");
+    console.log("open");
+    setInterval(() => {}, 1_000);`;
+  for (const version of ["new", "old"]) {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", program, version]);
+    t.after(() => child.kill("SIGKILL"));
+    await once(child.stdout, "data");
+    await assert.rejects(ownFolder(dir), inUse);
+    child.kill("SIGKILL");
+    await once(child, "exit");
+    (await ownFolder(dir)).release();
+  }
+  open();
 });
 
 test("work for one id is taken in order, and a removal cancels its waiting saves", (t) => {
