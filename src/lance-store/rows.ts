@@ -1,6 +1,8 @@
 /** Helpers for rows, and for the SQL that finds them. */
 import type * as Lance from "@lancedb/lancedb";
-import { VECTOR_COLUMN_PREFIX } from "../store.ts";
+import { plainWords } from "../portable.ts";
+import { type Row, VECTOR_COLUMN_PREFIX } from "../store.ts";
+import type { TableLayout } from "./layout.ts";
 
 export const sqlString = (s: string): string => `'${s.replaceAll("'", "''")}'`;
 export const sqlList = (xs: string[]): string => xs.map(sqlString).join(", ");
@@ -12,6 +14,37 @@ export const merge = (t: Lance.Table, on: string | string[], replaces?: string) 
     ? builder
     : builder.whenNotMatchedBySourceDelete({ where: replaces });
 };
+
+/** The record of a part, as the documents table holds it. */
+export function partRecord(
+  r: Row,
+  { fields, spaces }: Pick<TableLayout, "fields" | "spaces">,
+): Record<string, unknown> {
+  const o: Record<string, unknown> = {
+    key: r.key,
+    _row: "part",
+    tree: r.tree,
+    id: r.id,
+    uri: r.uri,
+    path: r.path,
+    sha256: r.sha256,
+    view: r.view,
+    viewKind: r.viewKind,
+    viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
+    text: r.text ?? null,
+    _searchText: plainWords(r.searchText ?? r.text ?? "") || null,
+    provenance: r.provenance ? JSON.stringify(r.provenance) : null,
+    // Plain metadata is always an object. A tuple keeps sidecars distinct without a table migration.
+    metadata: r.sidecar
+      ? JSON.stringify([r.metadata ?? null, r.sidecar])
+      : r.metadata
+        ? JSON.stringify(r.metadata)
+        : null,
+  };
+  for (const n of Object.keys(fields)) o[n] = r.fields[n] ?? null;
+  for (const s of spaces) o[s.column] = r.vectors[s.id] ?? null;
+  return o;
+}
 
 /** About the bytes a record adds to the table: its words twice, and four for each number of a vector. */
 const sizeOf = (record: Record<string, unknown>) =>
