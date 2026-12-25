@@ -102,6 +102,8 @@ export interface TenantOptions
    * whether the copy is fit for one.
    */
   onDamage?: (table: string, repair?: () => Promise<boolean>) => void;
+  /** @internal Told when a replaced file could not be deleted from the index folder. */
+  onUndeleted?: (error: unknown) => void;
   /** Told when each upkeep of the folder and each publish of its copy begins and is over, on its writer. */
   onBeside?: OnBeside;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
@@ -366,6 +368,7 @@ export class Tenant {
             : given;
         if ("memory" in store) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
         const dir = "memory" in store ? tenant.scratch! : store.dir;
+        if ("dir" in store) tenant.diskLimit = store.diskLimit;
         let follow = o.follow === true;
         if (takeOver && "dir" in store && store.copy) {
           const { copyBucket } = await import("./folder-copy.ts");
@@ -411,7 +414,8 @@ export class Tenant {
             embedWords: o.embedWords,
           },
           {
-            store: follow ? { dir } : store,
+            // One that follows can become the writer.
+            store: follow ? { dir, diskLimit: tenant.diskLimit } : store,
             fields: o.fields,
             bodyLimit: defaultDocumentLimit(),
             ...(follow && { readOnly: true }),
@@ -474,6 +478,7 @@ export class Tenant {
               tenant.working.set(index, jobs);
               const store = index.lanceStore!;
               store.onBeside = o.onBeside;
+              store.onUndeleted = o.onUndeleted;
               if (o.onDamage)
                 store.onDamage = (table) => {
                   const { copy } = store;
@@ -496,6 +501,7 @@ export class Tenant {
           (index) => (index instanceof LocalIndex && index.lanceStore) || [],
         );
       if (follower) {
+        follower.onUndeleted = o.onUndeleted;
         for (const store of followed()) {
           store.follows = follower;
           if (o.onDamage)
@@ -553,6 +559,8 @@ export class Tenant {
 
   /** The index with the other embedders that the settings name. It opens the same folder, and only reads. */
   private other?: LocalIndex;
+  /** The most bytes the index folder may take, when that is set. */
+  private diskLimit?: number;
   /** The folder's copy, on the server that writes it. */
   private copy?: CopySettings;
   /** Has the jobs and the upkeep of the indexes run here. */
@@ -572,15 +580,16 @@ export class Tenant {
     const other = (await openSurfaceIndex(
       { ...given, reranker, rerankWith, embedWords, folder: dir, index: dir, embedder },
       {
-        store: { dir },
+        store: { dir, diskLimit: this.diskLimit },
         fields: o.fields,
         bodyLimit: defaultDocumentLimit(),
         readOnly: true,
         idle: true,
       },
     )) as LocalIndex;
-    if (sameSpaces(owned.spaces, other.spaces)) await other.close();
-    else this.other = other;
+    if (sameSpaces(owned.spaces, other.spaces)) return void (await other.close());
+    other.lanceStore!.sharesUndeleted(owned.lanceStore);
+    this.other = other;
   }
 
   /** Whether the index records the other set of embedders. */

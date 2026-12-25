@@ -33,7 +33,7 @@ export async function reindexPlan(
 ): Promise<ReindexPlan> {
   const disk = {
     neededBytes: next.length ? await neededBytes(store, next) : 0,
-    freeBytes: (await store.disk())?.freeBytes ?? 0,
+    freeBytes: (await store.disk(false))?.freeBytes ?? 0,
   };
   if (status.job) return { ...status, spaces: [], price: "unknown", disk };
   const spaces = next.map((embedder) => {

@@ -66,6 +66,8 @@ export abstract class LanceDamage extends LanceReset {
     readonly tables: Record<string, string>;
     repaired(): Promise<void>;
     unrepaired(): Promise<void>;
+    /** Why a file that the copy names no more could not be deleted, while it is there. */
+    readonly undeleted?: unknown;
   };
   /**
    * Told once when a file of a table is lost or unreadable. A server that writes the index or

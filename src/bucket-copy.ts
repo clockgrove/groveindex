@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -1758,9 +1758,9 @@ interface Restoring {
  * Makes the folder `dir` what `current` names, whatever it held: downloads what is missing, puts
  * each manifest back under its LanceDB name, deletes table files that are not named, and builds the
  * ledger from its base and change files. With `keep`, table files that are not named stay, for the
- * searches of a follower that still read them. `ledger.db` is moved into place last: a folder without it
- * is not complete, and is restored again. With `mark`, the folder becomes the writer whose swap
- * carried that mark, and the restore fails when `current` no longer carries it. With `fresh`, no
+ * searches of a follower that still read them, and the ledger lists them for the upkeep.
+ * `ledger.db` is moved into place last: a folder without it is not complete, and is restored
+ * again. With `mark`, the folder becomes the writer whose swap carried that mark, and the restore fails when `current` no longer carries it. With `fresh`, no
  * file that is there is taken for whole: each is downloaded again. Answers the record it applied.
  *
  * The folder's ledger is replaced, so no program may have the folder open, this one included: the
@@ -1889,7 +1889,11 @@ async function place(
  * The table folders a record does not name, the files of the others that it does not name, and
  * the queue files its ledger does not name.
  */
-async function unnamed(dir: string, record: Current, { wanted, manifests }: Tables) {
+export async function unnamed(
+  dir: string,
+  record: Pick<Current, "tables">,
+  { wanted, manifests }: Tables,
+) {
   const found = { folders: [] as string[], files: [] as string[] };
   for (const folder of (await readdir(dir)).filter((name) => name.endsWith(".lance"))) {
     if (!record.tables[folder.slice(0, -".lance".length)]) {
@@ -1900,9 +1904,7 @@ async function unnamed(dir: string, record: Current, { wanted, manifests }: Tabl
       recursive: true,
       withFileTypes: true,
     })) {
-      const path = join(entry.parentPath, entry.name)
-        .slice(dir.length + 1)
-        .replaceAll("\\", "/");
+      const path = relative(dir, join(entry.parentPath, entry.name)).replaceAll("\\", "/");
       if (entry.isFile() && !wanted.has(path) && !manifests.has(path)) found.files.push(path);
     }
   }
@@ -1911,6 +1913,12 @@ async function unnamed(dir: string, record: Current, { wanted, manifests }: Tabl
   for (const name of await readdir(join(dir, "queue")).catch(() => []))
     if (!wanted.has(`queue/${name}`)) found.files.push(`queue/${name}`);
   return found;
+}
+
+/** Deletes what `unnamed` found. */
+async function dropUnnamed(dir: string, { folders, files }: Awaited<ReturnType<typeof unnamed>>) {
+  for (const folder of folders) await rm(join(dir, folder), { recursive: true });
+  for (const path of files) await rm(join(dir, path));
 }
 
 export async function fill(
@@ -1937,12 +1945,33 @@ export async function fill(
   for (const file of queue) tables.wanted.set(file, undefined);
 
   await place(bucket, dir, tables, slot);
-  if (!keep) {
-    const left = await unnamed(dir, record, tables);
-    for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
-    for (const path of left.files) await rm(join(dir, path));
-  }
+  const left = await unnamed(dir, record, tables);
+  if (keep) await keepFor(dir, part, left);
+  else await dropUnnamed(dir, left);
   await rename(part, join(dir, "ledger.db"));
+}
+
+/** Names the files that stay for searches in the ledger `part`, so that the upkeep deletes them later. */
+export async function keepFor(
+  dir: string,
+  part: string,
+  left: { folders: string[]; files: string[] },
+) {
+  const paths = [...left.files];
+  for (const folder of left.folders)
+    for (const entry of await readdir(join(dir, folder), { recursive: true, withFileTypes: true }))
+      if (entry.isFile())
+        paths.push(relative(dir, join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
+  const db = new DatabaseSync(part);
+  try {
+    db.exec(`CREATE TABLE kept(${LOCAL.kept})`);
+    db.prepare("INSERT INTO kept SELECT value, ? FROM json_each(?)").run(
+      Date.now(),
+      JSON.stringify(paths),
+    );
+  } finally {
+    db.close();
+  }
 }
 
 /** Builds the ledger that a record names in the file `part`, and answers the queue files it names. */
@@ -2085,10 +2114,7 @@ export async function follow(
         });
         await rm(gone, { recursive: true, force: true });
       }
-      if (!from) {
-        for (const folder of folders) await rm(join(dir, folder), { recursive: true });
-        for (const path of files) await rm(join(dir, path));
-      }
+      if (!from) await dropUnnamed(dir, { folders, files });
       return {
         ...now,
         unnamed: from ? [...folders, ...files] : [],

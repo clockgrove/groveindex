@@ -37,7 +37,7 @@ import {
   type Writing,
 } from "./bucket-copy.ts";
 import { Backups } from "./backup.ts";
-import { syncFolders } from "./durable.ts";
+import { privateFolder, syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Restored } from "./contract/backup.ts";
 import type { LanceStore } from "./lance-store.ts";
@@ -61,7 +61,7 @@ import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { dropS3Object, listS3Objects } from "./s3-request.ts";
-import { anotherIndex, dropNoted, dropUnused, pulsing, Silence } from "./take-over.ts";
+import { anotherIndex, dropNoted, dropUnused, Leftovers, pulsing, Silence } from "./take-over.ts";
 
 /** Where snapshots are kept, how often one is taken by itself, and for how long each is kept. */
 export type BackupSettings = PlaceSettings & { everyMs?: number; keepMs?: number };
@@ -950,7 +950,7 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
   const bucket = copyBucket(settings);
   let held: Held | undefined;
   try {
-    await mkdir(dir, { recursive: true });
+    await privateFolder(dir);
     held = await ownFolder(dir);
     refuse();
     await writeFile(began, "");
@@ -1102,8 +1102,9 @@ export class Follower {
   private closed = new AbortController();
   private ended!: (error: unknown) => void;
   private reset!: () => void;
-  /** When each file or folder that the copy no longer names was first seen so. */
-  private readonly stale = new Map<string, number>();
+  private readonly leftovers = new Leftovers();
+  /** Told when a file that the copy no longer names could not be deleted. */
+  onUndeleted?: (error: unknown) => void;
   /** The record the folder holds. */
   applied!: Applied;
   private dir!: string;
@@ -1144,10 +1145,8 @@ export class Follower {
     const follower = new Follower(copyBucket(settings), takeOver && { url: takeOver.url });
     follower.ends = settings.endsTakeOver === true;
     try {
-      if (takeOver) {
-        await mkdir(dir, { recursive: true });
-        await writeFile(join(dir, FOLLOWING), "");
-      }
+      await privateFolder(dir);
+      if (takeOver) await writeFile(join(dir, FOLLOWING), "");
       const format = FOLDER_FORMAT_VERSION;
       follower.applied = (await follow(follower.bucket, dir, { format }))!;
     } catch (error) {
@@ -1182,16 +1181,9 @@ export class Follower {
           if (next.reset) this.reset();
         } else if (this.silence.unchanged(sent, now) && takesOver(this.applied.record))
           this.onSilence?.();
-        if (next?.unnamed) {
-          const unnamed = new Set(next.unnamed);
-          for (const path of this.stale.keys()) if (!unnamed.has(path)) this.stale.delete(path);
-          for (const path of unnamed) if (!this.stale.has(path)) this.stale.set(path, now);
-        }
-        for (const [path, since] of this.stale) {
-          if (now - since < KEEP_MS) continue;
-          await rm(join(dir, path), { recursive: true, force: true });
-          this.stale.delete(path);
-        }
+        if (next?.unnamed) this.leftovers.seen(next.unnamed, now);
+        const failed = await this.leftovers.drop(dir, now, KEEP_MS);
+        if (failed !== undefined) this.onUndeleted?.(failed);
       } catch (error) {
         if (signal.aborted) return;
         this.silence.broken();
@@ -1204,6 +1196,11 @@ export class Follower {
 
   /** Why the last try to take the copy over failed, while this server goes on following. */
   failure?: { code: string; message: string };
+
+  /** Why a file that the copy no longer names is still in the folder after its time. */
+  get undeleted(): unknown {
+    return this.leftovers.undeleted;
+  }
 
   /** Whether the servers of the index take it over by themselves. */
   get standsBy(): boolean {
@@ -1254,8 +1251,11 @@ export class Follower {
         return undefined;
       },
     );
-    if (next) this.applied = { record: next.record, etag: next.etag };
-    if (next?.reset) this.reset();
+    if (!next) return;
+    this.applied = { record: next.record, etag: next.etag };
+    // A takeover that fails goes on following, and the record can name again what was to go.
+    if (next.unnamed) this.leftovers.seen(next.unnamed, performance.now());
+    if (next.reset) this.reset();
   }
 
   /**

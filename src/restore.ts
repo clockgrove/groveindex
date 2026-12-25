@@ -100,7 +100,7 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
     });
   const { here, bytes } = await shared(dir, manifest);
   // The ledger is built from its base, and cut into another one.
-  await store.room(bytes + 2 * manifest.record.ledger.size);
+  await store.room(bytes + 2 * manifest.record.ledger.size, false);
   const alone = holderLock(dir, RESTORING);
   o.begun(kept.id);
 

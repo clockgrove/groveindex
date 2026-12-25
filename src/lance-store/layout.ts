@@ -22,6 +22,8 @@ export interface LanceStoreOptions {
   importLance?: () => Promise<LanceModules>;
   /** How long a write waits for another program's step, in milliseconds; 60,000 when absent. */
   lockTimeoutMs?: number;
+  /** The most bytes that the folder may take; as many as its disk has room for when absent. */
+  diskLimit?: number;
   /** For tests: the free bytes of the folder's disk. */
   freeBytes?: (dir: string) => Promise<number>;
 }

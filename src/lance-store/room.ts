@@ -14,6 +14,11 @@ const fullDisk = (dir: string, free: number, needed: number) =>
     hint: "Free some space or grow the disk, then send the documents again. Searches and removals go on.",
     details: { path: dir, freeBytes: free, neededBytes: needed },
   });
+const overLimit = (dir: string, free: number, needed: number, limitBytes: number) =>
+  new GroveIndexError("disk_full", `The index folder ${dir} has almost reached its disk limit.`, {
+    hint: "Raise the limit or remove documents, then send the documents again. Searches and removals go on.",
+    details: { path: dir, freeBytes: free, neededBytes: needed, limitBytes },
+  });
 
 export abstract class LanceRoom extends LanceTables {
   // Defined by the subjects that build on this one.
@@ -50,43 +55,64 @@ export abstract class LanceRoom extends LanceTables {
     return { table: (await t.stats()).totalBytes, indexes };
   }
 
-  private free(): Promise<number> {
+  private freeOnDisk(): Promise<number> {
     return (this.options.freeBytes ?? freeBytes)(this.dir);
   }
 
+  private async underLimit(): Promise<number> {
+    const { diskLimit } = this.options;
+    if (diskLimit === undefined) return Number.POSITIVE_INFINITY;
+    return Math.max(0, diskLimit - (await folderBytes(this.dir)));
+  }
+
   /**
-   * Refuses a save of `bytes` with `disk_full` when the disk has no room for it beside the ledger
-   * and what erasing a removal needs: the indexes are written again whole. A removal is never
-   * refused.
+   * Refuses a save of `bytes` with `disk_full` when the disk, or the folder's own limit, has no
+   * room for it beside the ledger and what erasing a removal needs: the indexes are written again
+   * whole. A removal is never refused. The folder's own limit is for saves alone: a download and a
+   * change of embedders ask without `limited`.
    */
-  async room(bytes: number): Promise<void> {
+  async room(bytes: number, limited = true): Promise<void> {
     await mkdir(this.dir, { recursive: true });
     // Media that was sent and that no job came to name makes way first.
     const { withRoom } = await import("../parts.ts");
-    await staged("room", () => withRoom(this.dir, () => this.roomNow(bytes)));
+    await staged("room", () => withRoom(this.dir, () => this.roomNow(bytes, limited)));
   }
 
   /** As `room`, of the disk as it is. */
-  async roomNow(bytes: number): Promise<void> {
+  async roomNow(bytes: number, limited: boolean): Promise<void> {
     const needed = bytes + LEDGER_ROOM + (await this.measured()).indexes;
-    const free = await this.free();
-    this.short = free < needed;
-    if (!this.short) return;
+    const { diskLimit } = this.options;
+    const onDisk = await this.freeOnDisk();
+    const allowed = limited ? await this.underLimit() : Number.POSITIVE_INFINITY;
+    const free = Math.min(onDisk, allowed);
+    const short = free < needed;
+    // Room on the disk alone does not say that a save has room again.
+    if (limited || short) this.short = short;
+    if (!short) return;
     // What is replaced makes room, now or once it has waited long enough.
     this.upkeepSoon();
     this.tendLater();
-    throw fullDisk(this.dir, free, needed);
+    throw diskLimit !== undefined && allowed < onDisk
+      ? overLimit(this.dir, free, needed, diskLimit)
+      : fullDisk(this.dir, free, needed);
   }
 
-  /** Whether the disk has room for a small save. */
+  /**
+   * Whether the disk has room for a small save. A server is to write the index also where its
+   * folder's own limit has none: that refuses saves, and no takeover.
+   */
   async hasRoom(): Promise<boolean> {
-    return (await this.free()) >= LEDGER_ROOM + (await this.measured()).indexes;
+    return (await this.freeOnDisk()) >= LEDGER_ROOM + (await this.measured()).indexes;
   }
 
-  /** The disk's free bytes, and whether they are fewer than one upkeep of the table can need. */
-  async disk(): Promise<{ freeBytes: number; low: boolean } | undefined> {
+  /**
+   * The bytes the folder may still take, and whether they are fewer than one upkeep of the table can
+   * need: what its disk has free, or less under its own limit. Without `limited`, the disk alone.
+   */
+  async disk(limited = true): Promise<{ freeBytes: number; low: boolean } | undefined> {
     if (!existsSync(this.dir)) return undefined;
-    const free = await this.free();
+    const onDisk = await this.freeOnDisk();
+    const free = limited ? Math.min(onDisk, await this.underLimit()) : onDisk;
     return { freeBytes: free, low: free < (await this.measured()).table + LEDGER_ROOM };
   }
   /** A save was refused for want of room: the upkeep deletes what it can, due or not. */

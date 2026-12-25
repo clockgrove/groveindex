@@ -1,4 +1,5 @@
 /** Opens a store from a plain description: in memory, or a local folder. */
+import { privateFolder } from "./durable.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
@@ -105,6 +106,11 @@ export type StoreSpec =
   | {
       dir: string;
       /**
+       * The most bytes the folder may take; as many as its disk has room for when absent. A save
+       * that would pass it fails with `disk_full`, while searches and removals go on.
+       */
+      diskLimit?: number;
+      /**
        * Where the folder keeps a copy of itself: an `s3://bucket/prefix` address. The program
        * publishes what is saved there after each answer; a removal waits for it. With
        * `savedInCopy`, for a disk that does not outlive its server, every save waits for it, a
@@ -146,10 +152,17 @@ export interface OpenStoreOptions {
 
 export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store> {
   if ("memory" in spec) return new MemoryStore();
-  const { dir } = spec;
+  const { dir, diskLimit } = spec;
+  if (diskLimit !== undefined && !(Number.isSafeInteger(diskLimit) && diskLimit > 0))
+    throw new GroveIndexError(
+      "invalid_input",
+      "The disk limit must be a positive whole number of bytes.",
+      { details: { diskLimit } },
+    );
   const copied = o.readOnly ? undefined : spec.copy;
   let repaired = false;
   if (copied) {
+    await privateFolder(dir);
     const { takeOver, toRepair, wasRestored } = await import("./folder-copy.ts");
     if (copied.takeOver) repaired = await toRepair(dir, copied);
     else if (copied.savedInCopy || (await wasRestored(dir, copied)))
@@ -161,6 +174,7 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
     platform: o.platform,
     importLance: o.importLance,
     ...(o.lockTimeoutMs !== undefined && { lockTimeoutMs: o.lockTimeoutMs }),
+    ...(diskLimit !== undefined && { diskLimit }),
   });
   store.unproven = repaired;
   if (copied) {

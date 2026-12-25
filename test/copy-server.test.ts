@@ -327,6 +327,8 @@ test("two servers on one folder publish in turn, and a follower answers searches
   await until(
     async () => (await ids(follower.client)).join() === [...all.slice(1), "new"].sort().join(),
   );
+  // Its folder still holds the replaced files, and it does not know of removals: the writer does.
+  assert.equal((await follower.client.status()).removal, undefined);
   // A folder that holds an index never follows, in use or not.
   await assert.rejects(serve(dir, ["--follow"]), /store_locked/);
   await one.stop();

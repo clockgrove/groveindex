@@ -33,7 +33,7 @@ export abstract class LanceFolder {
    * begun to fill them. Every write asks.
    */
   readonly settled = new Set<string>();
-  protected readonly options: Pick<LanceStoreOptions, "lockTimeoutMs" | "freeBytes">;
+  protected readonly options: Pick<LanceStoreOptions, "lockTimeoutMs" | "diskLimit" | "freeBytes">;
   protected readonly given: LanceStoreOptions;
 
   /** The folder's copy in a bucket, when this program publishes it. */
@@ -251,7 +251,8 @@ export abstract class LanceFolder {
     };
     this.layout = tableLayout(origin);
     this.given = options;
-    this.options = { lockTimeoutMs: options.lockTimeoutMs, freeBytes: options.freeBytes };
+    const { lockTimeoutMs, diskLimit, freeBytes } = options;
+    this.options = { lockTimeoutMs, diskLimit, freeBytes };
   }
 
   protected async connection(): Promise<Lance.Connection> {

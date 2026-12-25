@@ -58,6 +58,12 @@ An index folder checks the free space of its disk before each batch of saves. `s
 
 The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine. On Windows its full path can have 134 characters at most, as the files in it have long names.
 
+### A limit for the folder
+
+By default the index folder may take the whole disk. `--disk-limit <bytes>`, or `GROVEINDEX_DISK_LIMIT`, sets the most it may take. Everything in the folder counts: the index, replaced files that wait to go, waiting jobs and media sent in parts. A save that would take the folder past the limit is refused with `disk_full`; searches and removals go on. What the folder holds is counted when the save asks, so saves at the same time can pass the limit together. While a part of the folder cannot be read, saves are refused too. A folder `lost+found` at its root does not count. `status` counts the bytes left under the limit as free. Set it well above the size of the index, as the folder needs the room described above, and at least 4 MiB for its ledger.
+
+The limit refuses saves and nothing else. A removal can pass it until its replaced files are gone. A [change of embedders](#change-the-embedder) needs room on the disk and not under the limit: its second table counts too, so saves can be refused until `--finish`. A server with a [copy in a bucket](#a-copy-in-a-bucket) starts, follows and takes over with the whole index also when that is larger than the limit, and then takes no saves until there is room. Models and temporary files are outside the folder and do not count.
+
 ## Back up and restore
 
 A server with a copy in a bucket can keep [snapshots](#snapshots) and [go back to one](#restore-a-snapshot) with no file to copy by hand. The steps here are for every other index.
@@ -135,6 +141,7 @@ gidx serve --config server.json --index /data --copy s3://bucket/index --copy-en
 ```
 
 - **A save** is answered once it is on the disk. The copy follows in the background, after each save. A server with nothing new sends the bucket nothing.
+- **A search** reads the folder alone and asks the bucket nothing, however large the index is.
 - **A removal** is answered once the copy has it too, so a restore does not bring the documents back. While the bucket cannot be reached, `remove` answers HTTP 202 with a `job`: search no longer finds the documents, and the [job](server.md#ingest-jobs) is `running` until the copy has the removal. A job that removes documents waits the same way. Nothing has to be sent again.
 - **Status.** `copy` in the index's status holds `writer`, whether this server writes the copy, `lacking`, the number of saves the copy does not have yet, `publishing`, whether the server is sending to the bucket now, and `error` while publishing fails.
 - **Removed documents** leave the copy with the folder's own files: [`removal`](privacy.md#removed-documents) is complete only once no object or unfinished upload in the bucket holds them.
@@ -145,7 +152,7 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 
 **A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy did not confirm; the last of them may be in it. It still answers searches. Stop it, and send the writes to the new server. Files it was uploading at that moment can stay in the bucket until the new server next completes a removal.
 
-**A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. Each start needs an empty folder. After the writer resets its index, a follower answers from the new index as soon as the copy holds it.
+**A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. It deletes a replaced file 2 minutes after the copy names it no more, and leaves [`removal`](privacy.md#removed-documents) out of its status: ask the writer. Only when it could not delete such a file does its status have `removal`, with `complete: false` and an `error`. Each start needs an empty folder. After the writer resets its index, a follower answers from the new index as soon as the copy holds it.
 
 ### A disk that does not outlive the server
 
@@ -173,7 +180,7 @@ gidx serve --config server.json --index /data --copy s3://bucket/index --copy-en
 - **The writer shows that it lives** by changing one small record in the bucket at least every 5 seconds. When that record has not changed for 30 seconds, the other server takes the index over, and saves go on once it has. A writer sends no such sign while its models are not loaded, its disk is full or it cannot publish, so it is replaced then too. A server that cannot reach the bucket replaces nobody.
 - **A server that was replaced**, as after a pause or while it was cut off, confirms nothing more. It ends with exit code 75. Have a supervisor start it again after any exit, as Docker's `restart: unless-stopped` does.
 - **A start needs no decision.** The server that wrote the index goes on writing it, if no other has taken it over. Any other stands by, and drops what its folder held of this index that the copy never confirmed. A folder with the documents of another index is refused.
-- **Status.** On the server that stands by, `copy.writer` is false, `copy.error` says why its last takeover failed, and `removal` is left out: ask the writer. `GET /writez` answers 200 from the writer alone.
+- **Status.** On the server that stands by, `copy.writer` is false, `copy.error` says why its last takeover failed, and `removal` is left out: ask the writer. Only when this server could not delete a replaced file is `removal` there, with `complete: false` and an `error`. `GET /writez` answers 200 from the writer alone.
 - **Another program on the writer's folder** can search it and finds what the copy holds. Its saves are refused with `store_locked` while the server runs: send them to the server. While it does not run, send them to the other one: a save into the folder is dropped once another server has taken the index over.
 
 A step of the writer that hangs, while the server itself goes on, is not noticed: no other server takes over. The writer's `/readyz` and its [metrics](#metrics) show it. Restart it then.
@@ -221,7 +228,7 @@ From 1.0, a release opens, writes and hands back what the release before it wrot
 
 ## Logs
 
-The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, and one, `damaged`, when the server finds [its index damaged](#a-damaged-index). Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
+The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, one, `damaged`, when the server finds [its index damaged](#a-damaged-index), and one, `undeleted`, when it [could not delete a replaced file](privacy.md#removed-documents), with the error's kind in `failure`. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
 
 A line never holds query text, a document's id or content, a file name, or a credential. An `unready` line holds the error's message, which can name the index folder, an embedder or a bucket. A collection the server does not have is left out, because its name is the caller's text.
 
@@ -244,7 +251,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 
 | Field | On | What it is |
 | --- | --- | --- |
-| `event` | both | `request`, `step`, `elsewhere`, `unready` or `damaged`. |
+| `event` | both | `request`, `step`, `elsewhere`, `unready`, `damaged` or `undeleted`. |
 | `requestId` | request | A new id, also returned in the `X-Request-Id` response header. |
 | `tenant` | both | Always `default`. |
 | `keyId` | request | The API key's id. |
@@ -258,7 +265,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `computeS` | step | Time spent converting, transcribing and embedding. |
 | `status` | request | The HTTP status. |
 | `outcome` | both | `ok`, or an [error code](errors.md). A step reports the last document that failed in it. |
-| `failure` | both | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
+| `failure` | both, undeleted | What broke, when the server answers `internal`, a step could not write the index or a file could not be deleted: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
 | `reason` | unready | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md). |
 | `table`, `repair` | damaged | The damaged table, and whether the server ends to be started again and repaired. |
 | `message` | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code. |

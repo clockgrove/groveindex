@@ -38,7 +38,8 @@ export interface RemovalStatus {
   complete: boolean;
   /**
    * When the oldest removal with a copy left was made. Every earlier one is complete. Absent while
-   * that is not known, as when the index's copy in a bucket still has files to delete.
+   * that is not known, as when the index's copy in a bucket still has files to delete, or for some
+   * minutes on a server that took the index over, while its disk can hold copies from before.
    */
   since?: string;
   /**
@@ -53,6 +54,18 @@ export interface RemovalStatus {
   backups?: SnapshotRef[];
   /** Set when the place of the snapshots could not be read, so any of them may hold some. */
   backupsUnread?: true;
+  /** Why a file that can hold removed documents was not deleted. It is tried again after a start. */
+  error?: { code: string; message: string; hint?: string };
+}
+
+/** What the status says of a file that could not be deleted. Its name is in no answer. */
+export function undeletable(error: unknown): NonNullable<RemovalStatus["error"]> {
+  const kind = (error as NodeJS.ErrnoException | undefined)?.code;
+  return {
+    code: "unavailable",
+    message: `A replaced file in the index folder could not be deleted${kind ? ` (${kind})` : ""}, and can hold removed documents.`,
+    hint: "Let the server's account delete files in the index folder, then start the server again.",
+  };
 }
 
 /** Names a vector without holding it. */

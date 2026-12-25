@@ -645,6 +645,7 @@ The server prints its address and runs until SIGINT or SIGTERM. It makes the ind
 | `--body-limit <bytes>` | 268435456 | Largest HTTP request body in bytes, from 1 to 268435456 (256 MiB). Larger bodies return HTTP 413 (`payload_too_large`). |
 | `--cache-limit <bytes>` | a quarter of memory | Bytes for the LanceDB caches, shared by every store in the process. See [Memory](operations.md#memory). |
 | `--body-budget <bytes>` | an eighth of memory | Bytes of request bodies held at once. Past it, HTTP 429 (`quota_exceeded`). |
+| `--disk-limit <bytes>` | the whole disk | The most bytes the index folder may take on the server's disk. A save that would pass it fails with `disk_full`. See [Disk space](operations.md#a-limit-for-the-folder). |
 | `--stop-timeout <ms>` | `20000` | Milliseconds requests in progress may finish after SIGTERM or SIGINT, from 0 to 600000. See [Stopping](operations.md#stopping). |
 | `--restarts <n>` | none | How many times what runs this server started it again after it stopped by itself. `status` answers it as `server.restarts`. The [Cloudflare template](deploy.md#always-on) sets it. |
 | `--wanted-region <region>` | none | The region this server should run in. When Cloudflare says it runs in another, `status` answers both, as `server.region` and `server.wantedRegion`, and the server logs it once. |
