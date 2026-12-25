@@ -172,9 +172,10 @@ test("a program killed in a request has the answers before it in the vector cach
   };
   const text = long(150);
   const helper = join(import.meta.dirname, "helpers/hosted-job.ts");
-  const child = spawn(process.execPath, [helper, dir, model.url, text], {
-    stdio: ["ignore", "ignore", "inherit"],
+  const child = spawn(process.execPath, [helper, dir, model.url], {
+    stdio: ["pipe", "ignore", "inherit"],
   });
+  child.stdin.end(text);
   const closed = once(child, "close");
   await within(second.promise, "a second request");
   child.kill("SIGKILL");

@@ -113,6 +113,8 @@ it("asks an OpenRouter reranking model at its one provider, in the given order",
   const score = hostedReranker("openrouter/cohere/rerank-5-pro", {
     env: { OPENROUTER_API_KEY: "k" },
     fetch,
+    // The first call loads OpenRouter's package, which can take seconds on a slow disk.
+    timeoutMs: 60_000,
     onUsage: (u) => usage.push(u),
   });
   assert.equal(score.hosted?.id, "openrouter/cohere/rerank-5-pro");
