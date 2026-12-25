@@ -60,7 +60,7 @@ import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { dropS3Object, listS3Objects } from "./s3-request.ts";
-import { anotherIndex, dropNoted, pulsing, Silence } from "./take-over.ts";
+import { anotherIndex, dropNoted, dropUnused, pulsing, Silence } from "./take-over.ts";
 
 /** Where snapshots are kept, how often one is taken by itself, and for how long each is kept. */
 export type BackupSettings = PlaceSettings & { everyMs?: number; keepMs?: number };
@@ -1017,7 +1017,7 @@ export class Follower {
     reset: () => void = () => {},
     onSilence?: () => void,
   ): Promise<Follower> {
-    if (existsSync(join(dir, "ledger.db"))) throw noFolder(dir, "follow a copy");
+    if (!(await dropUnused(dir))) throw noFolder(dir, "follow a copy");
     // It takes snapshots once it writes, so a wrong place for them is refused now.
     backupBucket(settings)?.close();
     const { takeOver } = settings;

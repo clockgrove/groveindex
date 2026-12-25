@@ -8,9 +8,10 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { connect } from "@lancedb/lancedb";
 import { FOLLOWING, PUBLISHED, REPAIRING, TRIED } from "../src/index-format.ts";
+import { Ledger } from "../src/ledger.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { passOn, serverUrl } from "../src/pass-on.ts";
-import { dropNoted, Silence, SILENT_MS } from "../src/take-over.ts";
+import { dropNoted, dropUnused, Silence, SILENT_MS } from "../src/take-over.ts";
 import { serveFolder } from "../src/ledger-lock.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -172,14 +173,15 @@ test("a server without the index's ledger finds a damaged file, and downloads th
   await whole.warm();
   assert.deepEqual([told, await whole.unready()], [["whole"], undefined]);
 
-  // The bytes are wrong, and the size is not.
+  // The bytes are wrong, and the size is not. This server has read the files before.
+  const serving = await following(false);
+  assert.equal((await serving.find({ words: "lantern" })).hits.length, 1);
   const table = Object.keys(tables).find((name) => name.startsWith("documents_"))!;
   const data = join(dir, `${table}.lance`, "data");
   for (const name of await readdir(data)) {
     const { length } = await readFile(join(data, name));
     await writeFile(join(data, name), Buffer.alloc(length, "junk"));
   }
-  const serving = await following(false);
   await assert.rejects(serving.find({ words: "lantern" }), { code: "store_corrupt" });
   await until(async () => told.length === 2);
   assert.equal(told[1], table);
@@ -197,4 +199,18 @@ test("a server without the index's ledger finds a damaged file, and downloads th
   await writeFile(join(dir, REPAIRING), "");
   await dropNoted(dir);
   assert.deepEqual([await left(), await readFile(join(dir, REPAIRING), "utf8")], [0, TRIED]);
+});
+
+test("a server follows a copy in a folder whose ledger was never used, and in no index of its own", async (t) => {
+  const dir = await tempDir("standby");
+  cleanupLast(t, dir);
+  // As a start that is refused leaves it.
+  new Ledger(dir).close();
+  assert.equal(await dropUnused(dir), true);
+  assert.equal(existsSync(join(dir, "ledger.db")), false);
+  const ledger = new Ledger(dir);
+  ledger.atLeast(1);
+  ledger.close();
+  assert.equal(await dropUnused(dir), false);
+  assert.equal(existsSync(join(dir, "ledger.db")), true);
 });
