@@ -15,7 +15,7 @@ interface HostedRerankerInfo {
   zeroRetention: boolean;
   /** The OpenRouter provider slug a request is pinned to. */
   provider?: string;
-  /** The most tokens one request may hold, where all the passages of a search can be more. */
+  /** The most tokens one request may hold, where the passages of a search can be more: they then go in several. */
   contextTokens?: number;
 }
 
@@ -40,7 +40,6 @@ export const HOSTED_RERANKERS = {
     contextTokens: 32_000,
   },
   "cloudflare/@cf/baai/bge-reranker-base": { kind: "reranking", zeroRetention: true },
-  "cloudflare/@cf/baai/bge-reranker-base-v2": { kind: "reranking", zeroRetention: true },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
 const KEY_ENV = {
@@ -236,59 +235,67 @@ const openrouter: Score = async (call, query, texts) => {
   );
 };
 
-interface CloudflareReply {
-  success?: boolean;
-  result?: {
-    response?: { id: number; score: number }[];
-    answers?: unknown;
-    usage?: { input_tokens?: unknown; prompt_tokens?: unknown };
-  };
+/** The texts in as few runs as keep each request within `limit` tokens. A token is at least one byte. */
+function batches(texts: string[], limit: number, request: (texts: string[]) => unknown) {
+  const bytes = (some: string[]) => Buffer.byteLength(JSON.stringify(request(some)));
+  const runs: string[][] = [];
+  for (const text of texts) {
+    const run = runs.at(-1);
+    if (run && bytes([...run, text]) <= limit) run.push(text);
+    else runs.push([text]);
+  }
+  return runs;
 }
 
 const cloudflare: Score = async (call, query, texts) => {
   const { accountId, gatewayId } = call.cloudflare!;
   const run = `${call.baseUrl ?? ROUTES.cloudflare.baseUrl}/accounts/${accountId}/ai/run`;
-  const deciding = call.kind === "decision";
-  let body: unknown;
-  if (deciding) {
-    const { fitTexts } = await import("./cloudflare-tokens.ts");
-    const passages = fitTexts(texts, call.contextTokens!, (some) =>
-      JSON.stringify(decision(query, some)),
-    );
-    body = { model: call.model, input: decision(query, passages) };
-  } else {
-    // Workers AI refuses a whole request for one blank text.
-    body = {
-      query,
-      contexts: texts.map((text) => ({ text: text.trim() ? text : "-" })),
-      top_k: texts.length,
-    };
-  }
-  const res = await call.fetch(deciding ? run : `${run}/${call.model}`, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      Authorization: `Bearer ${call.apiKey}`,
-      "Content-Type": "application/json",
-      "cf-aig-gateway-id": gatewayId,
-      ...(call.retention === "zero" && {
-        "cf-aig-collect-log": "false",
-        "cf-aig-skip-cache": "true",
+  const post = async <T>(url: string, body: unknown): Promise<T> => {
+    const res = await call.fetch(url, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        Authorization: `Bearer ${call.apiKey}`,
+        "Content-Type": "application/json",
+        "cf-aig-gateway-id": gatewayId,
+        ...(call.retention === "zero" && {
+          "cf-aig-collect-log": "false",
+          "cf-aig-skip-cache": "true",
+        }),
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw await HttpStatusError.from(res);
+    return ((await res.json()) as { result: T }).result;
+  };
+  if (call.kind === "decision") {
+    const input = (some: string[]) => ({ model: call.model, input: decision(query, some) });
+    const scores = await Promise.all(
+      batches(texts, call.contextTokens ?? Number.POSITIVE_INFINITY, input).map(async (some) => {
+        // A catalog model's own reply is the result of a run.
+        const { result } = await post<{
+          result?: { answers?: unknown; usage?: { input_tokens?: unknown } };
+        }>(run, input(some));
+        call.report(some.length, { promptTokens: result?.usage?.input_tokens });
+        return probabilities(result?.answers, some.length);
       }),
-    },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw await HttpStatusError.from(res);
-  const { success, result } = (await res.json()) as CloudflareReply;
-  if (success === false || !result) {
-    throw new GroveIndexError("remote_failed", "Cloudflare returned no scores");
+    );
+    return scores.flat();
   }
-  call.report(texts.length, {
-    promptTokens: result.usage?.input_tokens ?? result.usage?.prompt_tokens,
+  const { response, meta } = await post<{
+    response?: { id: number; score: number }[];
+    meta?: { cost_metric_name_1?: unknown; cost_metric_value_1?: unknown };
+  }>(`${run}/${call.model}`, {
+    query,
+    // Workers AI refuses a whole request for one blank text.
+    contexts: texts.map((text) => ({ text: text.trim() ? text : "-" })),
+    top_k: texts.length,
   });
-  if (deciding) return probabilities(result.answers, texts.length);
+  call.report(texts.length, {
+    ...(meta?.cost_metric_name_1 === "input_tokens" && { promptTokens: meta.cost_metric_value_1 }),
+  });
   return inGivenOrder(
-    (result.response ?? []).map(({ id, score }) => ({ index: id, score })),
+    (response ?? []).map(({ id, score }) => ({ index: id, score })),
     texts.length,
   );
 };

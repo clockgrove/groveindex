@@ -1,10 +1,9 @@
 // Hand-run by the Cloudflare vendor requests workflow: one paid request for each kind of input of each
-// vendor embedding model on the cloudflare route, and for each of its rerankers. Prints the status, the
+// vendor embedding model on the cloudflare route, and one search's worth for each of its rerankers. Prints the status, the
 // dimension or scores and any error text, with ids and tokens removed.
 // Usage: node scripts/prove-cloudflare-vendor.ts [texts in the text request] [embedders|rerankers|all]
 import { readFileSync } from "node:fs";
 import { CATALOG } from "../src/hosted/catalog.ts";
-import { cloudflareTokenCounter } from "../src/hosted/cloudflare-tokens.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import {
   HOSTED_RERANKERS,
@@ -69,60 +68,44 @@ for (const { vendor, model, vendorPath, inputs } of CATALOG) {
   }
 }
 
-// As many passages as a search sends, longer together than Jev takes; the last one answers.
-const prose = readFileSync(new URL("../docs/hosted.md", import.meta.url), "utf8").repeat(9);
-const english = Array.from({ length: 79 }, (_, i) => prose.slice(i * 2000, (i + 1) * 2000));
+// As many passages as a search sends, in several languages; the last one answers.
 const languages = [
+  "The library is closed on Mondays, and opens at nine from Tuesday to Friday.",
   "図書館は毎週月曜日に休館し、火曜日から金曜日までは午前九時に開きます。",
   "تفتح المكتبة أبوابها كل يوم من الساعة التاسعة صباحا حتى الخامسة مساء.",
-  "Библиотека закрыта по понедельникам, а со вторника открыта с девяти утра.",
   "पुस्तकालय सोमवार को बंद रहता है और मंगलवार से सुबह नौ बजे खुलता है।",
-  "Die Stadtbücherei öffnet dienstags um neun und schließt gegen siebzehn Uhr.",
-  "| 2026-03-14 | 0x7f3a9c | 1,204.55 | 98.7% | ok |",
 ];
-const mixed = Array.from({ length: 79 }, (_, i) => languages[i % 6]!.repeat(20));
-const answer = "The lease of the red bicycle ends on 4 May.";
+const passages = Array.from({ length: 79 }, (_, i) => languages[i % 4]!.repeat(20));
+passages.push("The lease of the red bicycle ends on 4 May.");
 for (const [name, info] of Object.entries(HOSTED_RERANKERS)) {
   if (!name.startsWith("cloudflare/") || only === "embedders") continue;
-  const passages = [...(name.endsWith("jev-1.14.0") ? mixed : english), answer];
-  let sent = 0;
-  let status = "no answer";
-  let seen = "";
-  let counted = 0;
-  let reported: number | undefined;
+  const statuses: number[] = [];
+  let tokens = 0;
   const score = hostedReranker(name as HostedRerankerName, {
     retention: info.zeroRetention ? "zero" : "provider-terms",
     timeoutMs: 60_000,
-    onUsage: ({ promptTokens }) => {
-      reported = promptTokens;
+    onUsage: ({ promptTokens = 0 }) => {
+      tokens += promptTokens;
     },
     async fetch(url, init) {
-      if (sent++ > 0) throw new Error("one request only");
-      counted = cloudflareTokenCounter("qwen3-embedding-0.6b")(String(init?.body));
       const res = await fetch(url, init);
-      status = `HTTP ${res.status}`;
-      const costs = [...res.headers].filter(([header]) => /cost|neuron|usage/i.test(header));
-      seen = `${JSON.stringify(costs)} ${[...res.headers.keys()].filter((h) => h.startsWith("cf-")).join()} ${(await res.clone().text()).slice(0, 300)}`;
-      if (res.status === 400 && name.endsWith("-v2")) {
-        const model = name.slice("cloudflare/".length);
-        const again = await fetch(String(url).replace(`/${model}`, ""), {
-          ...init,
-          body: JSON.stringify({ model, input: JSON.parse(String(init?.body)) }),
-        });
-        seen += ` ENVELOPE ${again.status} ${(await again.text()).slice(0, 200)}`;
-      }
+      statuses.push(res.status);
       return res;
     },
   });
   try {
+    const started = performance.now();
     const scores = await score("When does the lease of the red bicycle end?", passages);
-    const best = scores.indexOf(Math.max(...scores));
-    const count = `${counted} tokens counted, ${reported ?? "none"} reported`;
-    console.log(`${name}: ${status}, ${scores.length} scores, best ${best}, ${count}`);
-    if (best !== passages.length - 1) process.exitCode = 1;
+    const ms = Math.round(performance.now() - started);
+    const first = scores.indexOf(Math.max(...scores)) === passages.length - 1;
+    if (!first) process.exitCode = 1;
+    const top = scores.toSorted((a, b) => b - a).slice(0, 2);
+    console.log(
+      `${name}: HTTP ${statuses.join()}, ${tokens} tokens, ${ms} ms, the answer ${first ? "" : "not "}first (${top.join(", ")})`,
+    );
   } catch (err) {
     process.exitCode = 1;
-    console.log(`${name}: ${status}, ${clean(err instanceof Error ? err.message : String(err))}`);
+    const said = err instanceof Error ? err.message : String(err);
+    console.log(`${name}: HTTP ${statuses.join()}, ${clean(said)}`);
   }
-  console.log(`  ${clean(seen)}`);
 }

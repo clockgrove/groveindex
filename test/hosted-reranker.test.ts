@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { it, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { GroveIndexError } from "../src/errors.ts";
-import { cloudflareTokenCounter, fitTexts } from "../src/hosted/cloudflare-tokens.ts";
 import {
   HOSTED_RERANKERS,
   type HostedRerankerName,
@@ -203,13 +202,19 @@ it("asks a Workers AI reranker by its path, with logging and cache off", async (
         { id: 1, score: 0.9 },
         { id: 0, score: 0.1 },
       ],
+      meta: { cost_metric_name_1: "input_tokens", cost_metric_value_1: 1024 },
     },
     success: true,
   }));
   const run = "https://api.cloudflare.com/client/v4/accounts/acct/ai/run";
+  const usage: unknown[] = [];
   // The second is not listed.
   for (const model of ["@cf/baai/bge-reranker-base", "@cf/acme/rank-2.5"] as const) {
-    const score = hostedReranker(`cloudflare/${model}`, { env: cloudflareEnv, fetch });
+    const score = hostedReranker(`cloudflare/${model}`, {
+      env: cloudflareEnv,
+      fetch,
+      onUsage: (u) => usage.push(u),
+    });
     assert.deepEqual(await score("q", ["a", ""]), [0.1, 0.9]);
     const { url, headers, body } = sent.at(-1)!;
     assert.equal(url, `${run}/${model}`);
@@ -218,19 +223,26 @@ it("asks a Workers AI reranker by its path, with logging and cache off", async (
     assert.equal(headers.get("cf-aig-collect-log"), "false");
     assert.equal(headers.get("cf-aig-skip-cache"), "true");
     assert.deepEqual(body, { query: "q", contexts: [{ text: "a" }, { text: "-" }], top_k: 2 });
+    assert.deepEqual(usage.at(-1), { model, count: 2, promptTokens: 1024 });
   }
 });
 
-it("asks Jev on Cloudflare one question per passage, cut to fit its context", async () => {
-  // The documented reply: https://developers.cloudflare.com/ai/models/typesafe/jev/
+it("asks Jev on Cloudflare one question per passage, in requests that fit its context", async () => {
+  // The documented reply (https://developers.cloudflare.com/ai/models/typesafe/jev/), as a run returns it.
   type Body = { model: string; input: { state: { passages: string[] }; questions: object } };
   const { sent, fetch } = service<Body>(({ input }) => ({
     result: {
-      model: "jev-1.13.0",
-      answers: Object.fromEntries(
-        input.state.passages.map((_, i) => [`p${i}`, { type: "noul", noul: i / 100 }]),
-      ),
-      usage: { input_tokens: 426, output_tokens: 73 },
+      state: "Completed",
+      result: {
+        model: "jev-1.13.0",
+        answers: Object.fromEntries(
+          input.state.passages.map((text, i) => [
+            `p${i}`,
+            { type: "noul", noul: Number.parseInt(text, 10) / 100 },
+          ]),
+        ),
+        usage: { input_tokens: 426, output_tokens: 73 },
+      },
     },
     success: true,
   }));
@@ -241,13 +253,13 @@ it("asks Jev on Cloudflare one question per passage, cut to fit its context", as
     retention: "provider-terms",
     onUsage: (u) => usage.push(u),
   });
-  assert.deepEqual(await score("q", ["a", "b"]), [0, 0.01]);
+  assert.deepEqual(await score("q", ["0", "1"]), [0, 0.01]);
   assert.equal(sent[0]?.url, "https://api.cloudflare.com/client/v4/accounts/acct/ai/run");
   assert.equal(sent[0]?.headers.has("cf-aig-collect-log"), false);
   assert.deepEqual(sent[0]?.body, {
     model: "typesafe/jev",
     input: {
-      state: { query: "q", passages: ["a", "b"] },
+      state: { query: "q", passages: ["0", "1"] },
       questions: {
         p0: { type: "noul", instructions: "Does passages[0] contain the answer to the query?" },
         p1: { type: "noul", instructions: "Does passages[1] contain the answer to the query?" },
@@ -256,18 +268,17 @@ it("asks Jev on Cloudflare one question per passage, cut to fit its context", as
   });
   assert.deepEqual(usage, [{ model: "typesafe/jev", count: 2, promptTokens: 426 }]);
 
-  const long = Array.from({ length: 80 }, (_, i) => (i ? `the lease 😀 of ${i} `.repeat(90) : "a"));
-  assert.equal((await score("q", long)).length, 80);
-  const { input } = sent[1]!.body;
-  const tokens = cloudflareTokenCounter("qwen3-embedding-0.6b")(JSON.stringify(input));
-  assert.ok(tokens <= 32_000 && tokens > 28_000, String(tokens));
-  assert.equal(input.state.passages[0], "a");
-  assert.ok(input.state.passages.every((text, i) => text && long[i]!.startsWith(text)));
-});
-
-it("cuts to nothing readable when the query alone fills the request", () => {
-  const request = (texts: string[]) => JSON.stringify(["word ".repeat(200), ...texts]);
-  assert.deepEqual(fitTexts(["some text", "more"], 100, request), [" ", " "]);
+  const long = Array.from({ length: 80 }, (_, i) => `${i} ${"図書館の契約".repeat(90)}`);
+  assert.deepEqual(
+    await score("q", long),
+    long.map((_, i) => i / 100),
+  );
+  const requests = sent.slice(1).map(({ body }) => body);
+  assert.deepEqual(
+    requests.flatMap(({ input }) => input.state.passages),
+    long,
+  );
+  assert.ok(requests.every((body) => Buffer.byteLength(JSON.stringify(body)) <= 32_000));
 });
 
 it("sends a space for a hit without text, which Voyage refuses when empty", async () => {
