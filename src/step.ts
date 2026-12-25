@@ -46,6 +46,7 @@ import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-
 import { settled } from "./portable.ts";
 import { slots } from "./several.ts";
 import { canonicalizePut, checkId, readPut } from "./push.ts";
+import { locked } from "./reindex.ts";
 import type { Removal } from "./removal.ts";
 import {
   documentMeta,
@@ -1707,7 +1708,7 @@ export class FolderSaves {
     )
       return unread.length ? { ...none, unread } : "unchanged";
 
-    const { store, staged } = stagedStore(base, (write) => write());
+    const { store, staged } = stagedStore(base, (write) => locked(host.store, write));
     for (const [embedder, vectors] of this.canaries)
       await store.cacheVectors(embedder, [...vectors.values()]);
     if (seed) {
@@ -1755,6 +1756,7 @@ export class FolderSaves {
     };
     if (spans.length > 1)
       for (const { views } of spans) {
+        // It writes to the document's staged store, which takes the lock itself.
         const span = stagedStore(store, (write) => write());
         await refresh(span.store, { ...loaded, views }, false);
         await done(span.staged.vectors);

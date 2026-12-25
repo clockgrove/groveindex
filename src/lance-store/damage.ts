@@ -6,7 +6,7 @@ import { finishChanges } from "../deadline.ts";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { GroveIndexError, isDamage, REBUILD } from "../errors.ts";
-import { lacksFile, newest } from "../lance-files.ts";
+import { lacksFile, namesIn, newest } from "../lance-files.ts";
 import { FORMAT_TABLE } from "../index-format.ts";
 import { present } from "./rows.ts";
 import { DROPPING, HAS } from "./layout.ts";
@@ -20,7 +20,7 @@ export abstract class LanceDamage extends LanceReset {
   async dropDamaged(): Promise<void> {
     // What is written from here on is looked at anew.
     this.damage = undefined;
-    const present = (await readdir(this.dir).catch(() => []))
+    const present = ((await namesIn(this.dir)) ?? [])
       .filter((name) => name.endsWith(".lance"))
       .map((name) => name.slice(0, -6));
     const drop = new Set<string>();

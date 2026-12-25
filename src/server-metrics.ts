@@ -1,7 +1,7 @@
 /** What a server reports about itself: its metrics and the log lines behind them. */
 import { readFile } from "node:fs/promises";
 import { cacheUse } from "./lance-store.ts";
-import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
+import { copyRequests, Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
 import type { Beside, Operation, Stage } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
 
@@ -142,6 +142,12 @@ export class ServerMetrics {
         type: "gauge",
         help: "Writes in progress in an index folder, and writes that wait for their turn elsewhere.",
         samples: [["", {}, tenant.waiting]],
+      },
+      {
+        name: "groveindex_copy_requests",
+        type: "counter",
+        help: "Requests sent to the bucket of the index's copy and of its snapshots, by S3 operation.",
+        samples: copyRequests.samples(),
       },
       {
         name: "groveindex_ingest_steps",
