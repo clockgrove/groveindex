@@ -175,13 +175,13 @@ An index without a source is fresh once any sync has run, unless it is given an 
 
 Each document records where it came from:
 
-| Origin          | Written by                                          |
-| --------------- | --------------------------------------------------- |
-| `"push"`        | `put`                                               |
-| `"folder"`      | `gidx index` and `folderSource`                     |
-| `"web"`         | `gidx index --urls` or `--sitemap`, and `webSource` |
-| your own string | a `Source` with an `origin`                         |
-| `"source"`      | a `Source` without one                              |
+| Origin          | Written by                                              |
+| --------------- | ------------------------------------------------------- |
+| `"push"`        | `put`                                                   |
+| `"folder"`      | `gidx index` and `folderSource`                         |
+| `"web"`         | `gidx index --url-file` or `--sitemap`, and `webSource` |
+| your own string | a `Source` with an `origin`                             |
+| `"source"`      | a `Source` without one                                  |
 
 A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `conflict`. A rebuild keeps other origins' documents unless the embedders changed or the tables that hold them are damaged. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). A [capture service](cli.md#capture-pages-with-a-service) can take the pages in place of the local browser.
 
