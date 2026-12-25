@@ -78,13 +78,17 @@ async function place(t: TestContext) {
   t.after(() => bucket.close());
   const dir = await tempDir("copy-erase");
   cleanupLast(t, dir);
-  const open = async (at = dir, to: typeof copy & { savedInCopy?: true } = copy) => {
+  const open = async (
+    at = dir,
+    to: typeof copy & { savedInCopy?: true } = copy,
+    by: ScriptedEmbedder = embedder,
+  ) => {
     const index = (await openIndex({
       backend: "local",
       dir: at,
       store: { dir: at, copy: to },
       collection: "notes",
-      embedder,
+      embedder: by,
       fields: { owner: "string" },
     })) as LocalIndex;
     const { store } = index as unknown as { store: LanceStore };
@@ -229,6 +233,39 @@ test("a removed document is in no file of the folder, no object of the copy and 
   assert.deepEqual(holding(await objects()), []);
   assert.deepEqual(holding(await filesOf(await restored())), []);
   assert.deepEqual((await index.get({ id: "note-0" }))?.fields, { owner: "ordinary" });
+});
+
+test("a removal covers the tables of earlier embedders, in the folder and in the copy", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { dir, copy, open, objects, restored } = await place(t);
+  const of = (revision: string) => Object.assign(new DenseEmbedder(256), { revision, paid: true });
+  const saved = { ...copy, savedInCopy: true as const };
+  const planted = { id: `${WORD}-id`, markdown: `${WORD}one` };
+  const [vector] = await embedder.embedTexts([planted.markdown]);
+  const wanted = [
+    ...forms(Buffer.from(WORD)),
+    ...forms(Buffer.from(vector!.buffer, vector!.byteOffset, 32)),
+  ];
+  const holding = (all: { name: string; bytes: Buffer }[]) =>
+    all.filter(({ bytes }) => wanted.some((form) => bytes.includes(form))).map(({ name }) => name);
+
+  const before = await open(dir, saved, of("1"));
+  await before.index.put([planted, ...ordinary]);
+  await before.index.close();
+  const { index } = await open(dir, saved, of("2"));
+  t.after(() => index.close());
+  await index.sync({ documents: [], rebuild: true });
+  await index.put([planted, ...ordinary]);
+  assert.ok(holding(await objects()).length > 0);
+  await index.remove(planted.id);
+  for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes");
+  assert.deepEqual(holding(await filesOf(dir)), []);
+  assert.deepEqual(holding(await objects()), []);
+  assert.deepEqual(holding(await filesOf(await restored())), []);
+  assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 30);
 });
 
 test("a removal leaves no file of a vector index from before, in the folder or in the copy", {
@@ -715,7 +752,7 @@ test("the copy deletes no object that is not its own, and starts in no place tha
   await bucket.client.send(
     new PutObjectCommand({ ...bucket.target("current"), Body: "not a copy" }),
   );
-  await assert.rejects(open(), /no record of an index's copy/);
+  await assert.rejects(open(), /that GroveIndex did not write/);
 
   // Put there after the folder's first publish, they stay when the copy lets go of its own files.
   const dir = await tempDir("copy-erase");
@@ -807,7 +844,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
     { id: "gone", markdown: `${WORD} gone, about bridges` },
   ]);
   await first.index.close();
-  assert.equal((await current()).ahead, false);
+  assert.equal((await current()).erasures, undefined);
   // What the writer before left: an object that `current` does not name, as after a kill between
   // an upload and its swap, and in a folder a queue file that its ledger does not name.
   await bucket.client.send(new PutObjectCommand({ ...bucket.target("queue/stray"), Body: WORD }));
@@ -832,7 +869,8 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
   assert.deepEqual(await tables(), before);
 
   // A removal's rows go after a publish has cut the ledger and before it reads the tables, and
-  // the disk is lost before the next publish: the copy holds the rows' files and no record.
+  // the disk is lost before the next publish: the copy holds the rows' files, and its
+  // ledger no record. `current` has it.
   const publisher = (
     quiet.store.copy as unknown as { copy: { options: { afterCut?: () => Promise<void> } } }
   ).copy;
@@ -852,7 +890,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
     else if (swapped) await held.promise;
   });
   const saving = quiet.store.copy!.reach().catch(() => {});
-  await until(async () => (await current()).ahead === true);
+  await until(async () => (await current()).erasures?.length === 1);
   assert.ok((await holding()).length > 0);
   const dir = await adopted();
   s3.onPut(undefined);
@@ -870,7 +908,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
     (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name),
     [],
   );
-  assert.equal((await current()).ahead, false);
+  assert.equal((await current()).erasures, undefined);
 });
 
 test("a value that a patch took out is erased by the folder that takes the copy over", {
@@ -886,7 +924,7 @@ test("a value that a patch took out is erased by the folder that takes the copy 
   await first.index.patch("kept", { owner: "someone" });
   await first.index.close();
   // The copy's ledger records it, so the folder that takes over erases this and nothing else.
-  assert.equal((await current()).ahead, false);
+  assert.equal((await current()).erasures, undefined);
   const dir = await tempDir("copy-erase");
   cleanupLast(t, dir);
   await adoptCopy(dir, copy);

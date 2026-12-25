@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import type { Queued } from "../src/contract/jobs.ts";
+import { openIndex, waitForJob } from "../src/index.ts";
 import type { SyncDocument } from "../src/contract/sync.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -75,6 +78,29 @@ it("indexes a job's documents, isolates a poison one and makes a resend a no-op"
   assert.equal(ended.errors[0]?.id, "bad");
   assert.equal(ended.errors[0]?.error.code, "invalid_input");
   assert.equal((await index.status()).documents, 3);
+});
+
+it("takes the jobs of several collections in turns, a step of each", async (t) => {
+  const { embedder, open } = await setup(t);
+  // No step ends before both jobs wait.
+  const queued = Promise.withResolvers<void>();
+  const embed = embedder.embedTexts.bind(embedder);
+  embedder.embedTexts = async (texts) => {
+    await queued.promise;
+    return embed(texts);
+  };
+  const steps: string[] = [];
+  const jobsOf = async (collection: string) =>
+    (await open({ collection })).jobs({ onStep: () => steps.push(collection) });
+  const long = await jobsOf("long");
+  const short = await jobsOf("short");
+  const many = Array.from({ length: 160 }, (_, i) => note(`n${i}`, `Note ${i}`));
+  const first = await long.submit({ documents: many });
+  const second = await short.submit({ documents: note("one", "red lantern") });
+  queued.resolve();
+  assert.equal((await long.wait(first.job)).committed, many.length);
+  assert.equal((await short.wait(second.job)).committed, 1);
+  assert.deepEqual(steps, ["long", "short", "long", "long"]);
 });
 
 it("ends with the last write of a document, whether a job or a direct call made it", async (t) => {
@@ -192,4 +218,41 @@ it("embeds a long source span by span and keeps finished spans across a retry", 
   // Each page once, and the document's own text.
   assert.equal(embedder.texts, 26);
   assert.equal((await index.find({ words: "page", limit: 5 })).hits.length, 1);
+});
+
+it("goes on with an earlier program's job, whose document its blob source has", async (t) => {
+  const { dir, embedder, open } = await setup(t);
+  const text = "a red lantern";
+  const blobSource = { uri: join(dir, "blobs") };
+  await mkdir(join(blobSource.uri, "sha256"), { recursive: true });
+  await writeFile(join(blobSource.uri, "sha256", sha256Hex(text)), text);
+  const first = await open({ blobSource });
+  // It ends before it starts on the document.
+  await (await first.queue()).stop();
+  const { job } = await first.submit({
+    documents: { id: "one", sha256: sha256Hex(text), mediaType: "text/markdown" },
+  });
+  await first.close();
+
+  const index = await openIndex({ backend: "local", dir, embedder, fields, blobSource });
+  t.after(() => index.close());
+  assert.equal(await index.get({ id: "one" }), null);
+  assert.equal((await waitForJob(index, job)).outcome, "committed");
+  assert.equal((await index.get({ id: "one", text: {} }))?.text?.content.trim(), text);
+});
+
+it("answers at once for a paused job, and knows no job of another collection", async (t) => {
+  const { dir, embedder, open } = await setup(t);
+  const first = await open();
+  const job = await pausedJob(await first.queue(), note("one", "red lantern"));
+  await first.close();
+
+  const index = await openIndex({ backend: "local", dir, embedder, fields });
+  t.after(() => index.close());
+  assert.equal((await waitForJob(index, job)).outcome, "paused");
+  const other = await openIndex({ backend: "local", dir, embedder, fields, collection: "other" });
+  t.after(() => other.close());
+  await assert.rejects(waitForJob(other, job), { code: "not_found", hint: /"default"/ });
+  await index.controlJob(job, "resume");
+  assert.equal((await waitForJob(index, job)).outcome, "committed");
 });

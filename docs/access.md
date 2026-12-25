@@ -107,14 +107,14 @@ Generate a new pair, add its public entry alongside the old one and restart the 
 
 ## Route permissions
 
-Write includes read. Collection restrictions apply to either scope. A base filter limits either scope to the first row.
+Write includes read. A `sync` with `rebuild: true` that starts other collections over as well, as after a return to earlier embedders, needs a key for all of them. Collection restrictions apply to either scope. A base filter limits either scope to the first row.
 
-| Operations                                                                    | Minimum access         |
-| ----------------------------------------------------------------------------- | ---------------------- |
-| `find`, `outliers`, `get`, `list`, `media` by hash                            | Read within the filter |
-| `warm`, `status`, `describe`, `collections`, `capabilities`, `example-vector` | Unfiltered read        |
-| `put`, `patch`, `remove`, `sync`, `pending`, `held-views`, all jobs routes    | Unfiltered write       |
-| `/mcp`                                                                        | Unrestricted write     |
+| Operations | Minimum access |
+| --- | --- |
+| `find`, `outliers`, `get`, `list`, `held-documents`, `media` by hash | Read within the filter |
+| `warm`, `status`, `describe`, `collections`, `capabilities`, `example-vector` | Unfiltered read |
+| `put`, `patch`, `remove`, `sync`, `pending`, `held-views`, all jobs routes | Unfiltered write |
+| `/mcp` | Unrestricted write |
 
 `POST /v1/find` needs the permission of `find` in every collection it names. Any valid credential reads `/v1/openapi.json`. With a filtered credential, a find's answer also names the `spaces` searched, so [`findAcross`](library.md#search-across-indexes) can check them.
 

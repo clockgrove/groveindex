@@ -237,3 +237,22 @@ test("the files the sandbox holds are enough to cut with a tokenizer", async (t)
   ]);
   assert.ok(Number(stdout) > 1, stdout);
 });
+
+test("the text of a file has the limit of a document", async () => {
+  const bytes = Buffer.from("harbour lights\n");
+  const read = (limit: number) =>
+    run(
+      {
+        op: "convert",
+        name: "",
+        hints: { mediaType: "text/markdown" },
+        most: { id: "log", limit },
+      },
+      bytes,
+    );
+  await assert.rejects(read(10), {
+    code: "payload_too_large",
+    details: { id: "log", size: 15, limit: 10 },
+  });
+  assert.ok(await read(15));
+});

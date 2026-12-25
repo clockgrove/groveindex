@@ -1,0 +1,192 @@
+/** When the upkeep runs, and what it does then. */
+import { tryLock } from "../ledger-lock.ts";
+import { finishChanges } from "../deadline.ts";
+import { operate, Operation, spent } from "../telemetry.ts";
+import { KEEP_VERSIONS_MS, type Turn, behind, compact, isConflict, pruneTable } from "./compact.ts";
+import { LanceErasure } from "./erasure.ts";
+
+export abstract class LanceUpkeep extends LanceErasure {
+  // Defined by the subjects that build on this one.
+  abstract suspect(error: unknown): Promise<boolean>;
+
+  /**
+   * Refresh indexes after a batch, and compact each table.
+   */
+  async optimize(): Promise<void> {
+    return this.tendNow();
+  }
+  private tendAgain = false;
+  protected tendTimer?: NodeJS.Timeout;
+  /** The last upkeep lost a commit to a save. The next one runs alone. */
+  private lostUpkeep = false;
+  /** That one lost a commit too, though it held the saves off while it wrote rows again. */
+  private lostAgain = false;
+
+  /**
+   * Starts a folder's upkeep beside its saves and searches when some is due. Nothing waits for it:
+   * a program that stops leaves files no version names, which a later upkeep deletes.
+   */
+  upkeepSoon(): void {
+    if (this.closed) return;
+    this.tendAgain = true;
+    // It outlives the call that found it due.
+    this.tending ??= finishChanges(() =>
+      // Nor does what it does count as that call's.
+      operate(new Operation(), async () => {
+        try {
+          while (this.tendAgain && !this.closed) {
+            this.tendAgain = false;
+            await this.tend();
+          }
+        } catch (error) {
+          // What is left to do is still due at the next look.
+          void this.suspect(error);
+        } finally {
+          this.tending = undefined;
+        }
+      }),
+    );
+  }
+
+  /** When the upkeep that runs began its work, and how long those before it worked together. */
+  private readonly worked = { since: undefined as number | undefined, ms: 0 };
+  private get workedMs(): number {
+    const { since, ms } = this.worked;
+    return ms + (since === undefined ? 0 : performance.now() - since);
+  }
+
+  /** Runs a save, and notes in its operation how long this program's upkeep worked beside it. */
+  async beside<T>(save: () => Promise<T>): Promise<T> {
+    const before = this.workedMs;
+    try {
+      return await save();
+    } finally {
+      const ms = this.workedMs - before;
+      if (ms > 0) spent("upkeep", performance.now() - ms);
+    }
+  }
+
+  /** After a write to a folder: what it gathered is committed, and the upkeep starts if due. */
+  async tendWhenDue(): Promise<void> {
+    await this.commit();
+    this.upkeepSoon();
+  }
+
+  /** Runs a folder's upkeep now, due or not, unless another program is at it. */
+  private async tendNow(): Promise<void> {
+    await this.commit();
+    await this.idle();
+    await this.tend(true);
+    // Once more, alone, when a save won a conflict with it.
+    if (this.lostUpkeep) await this.tend(true);
+  }
+
+  /** Ends the upkeep's waits for another program, and resolves once no upkeep is running. */
+  async rest(): Promise<void> {
+    this.resting.abort();
+    await this.idle();
+  }
+
+  /** Looks again when the oldest removal has waited long enough. Never keeps a process alive. */
+  tendLater(): void {
+    if (this.closed || this.tendTimer) return;
+    this.tendTimer = setTimeout(() => {
+      this.tendTimer = undefined;
+      this.upkeepSoon();
+    }, KEEP_VERSIONS_MS + 1000).unref();
+  }
+
+  /**
+   * One call of a folder's upkeep, when rows outside the text index are about to slow searches or
+   * a removal is to be erased. It holds the upkeep lock, so one call runs per folder, and not the
+   * step lock, so saves go on. LanceDB lets a save win a conflict; the call that lost runs again
+   * under the step lock.
+   */
+  private async tend(now = false): Promise<void> {
+    if (!(await this.ledger())) return;
+    // Media that was sent and that no job came to name, here and in the folder's copy.
+    await (await import("../parts.ts")).sweepParts(this.dir);
+    this.copy?.forgetAhead();
+    const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
+    const erasing = await this.eraseDue();
+    if (!behind && !erasing && !this.short) return;
+    // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
+    // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
+    let alone: { release(): Promise<void> } | undefined;
+    if (this.lostUpkeep || this.untidy)
+      try {
+        alone = await this.stepLock();
+      } catch {
+        if (this.lostUpkeep) return;
+      }
+    const held = tryLock(this.dir, "upkeep");
+    // Another call does it.
+    if (!held) return alone?.release();
+    const turn: Turn = { held };
+    this.worked.since = performance.now();
+    try {
+      const { rowsName } = this.layout;
+      const cutoff = Date.now() - KEEP_VERSIONS_MS;
+      const cache = await this.table("vectors", "read");
+      if (alone && this.untidy) {
+        const documents = await this.table(rowsName, "read");
+        if (documents)
+          await pruneTable(
+            documents,
+            (await this.staying(rowsName, documents, cutoff)).before,
+            true,
+          );
+        if (cache)
+          await pruneTable(cache, (await this.staying("vectors", cache, cutoff)).before, true);
+        this.untidy = false;
+        // Only a call that lost to a save keeps the saves waiting for all of its work.
+        if (!this.lostUpkeep) {
+          await alone.release();
+          alone = undefined;
+        }
+      }
+      const t = behind ?? (this.short ? await this.table(rowsName, "read") : undefined);
+      if (t) {
+        this.usage = undefined;
+        // An upkeep can write the whole table again. Without the room for that it only deletes.
+        const low = (await this.disk())?.low;
+        const { before } = await this.staying(rowsName, t, cutoff);
+        if (low) await pruneTable(t, before);
+        else {
+          for (const column of await this.vectorsDue(t))
+            await t.createIndex(column, { config: this.vectorIndex(), replace: true });
+          await compact(t, this.folderOf(rowsName), before);
+        }
+        const cached = cache && (await this.staying("vectors", cache, cutoff)).before;
+        if (cache && low) await pruneTable(cache, cached!);
+        else if (cache) await compact(cache, this.folderOf("vectors"), cached!, !now);
+        this.usage = undefined;
+        // The copy takes the merged files now, so that the files they replace can go.
+        if (this.copy?.savedInCopy) this.copy.soon();
+      }
+      if (erasing) {
+        // An erasure builds every index again, which takes long in a large index: the saves wait
+        // for its short steps only, unless that was not enough.
+        const briefly = alone !== undefined && !this.lostAgain;
+        if (briefly) {
+          await alone!.release();
+          alone = undefined;
+        }
+        await this.eraseNow(turn, {}, alone, briefly);
+      }
+      this.lostUpkeep = this.lostAgain = false;
+    } catch (error) {
+      // Whatever ended it, it may have left files that no version names.
+      this.untidy = true;
+      if (!isConflict(error)) throw error;
+      this.lostAgain = this.lostUpkeep;
+      this.lostUpkeep = true;
+      this.tendAgain = true;
+    } finally {
+      this.worked.ms = this.workedMs;
+      this.worked.since = undefined;
+      turn.held?.release();
+      await alone?.release();
+    }
+  }
+}

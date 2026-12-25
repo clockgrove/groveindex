@@ -1,12 +1,13 @@
 /**
  * What a deployed server must hold to beside its speed: a removed document leaves the bucket, a
- * container killed at any moment loses no write it answered, and a filter is right while documents
- * change. Everything goes through the server's HTTP API, and the bucket is read beside it.
+ * container killed at any moment loses no write it answered, a damaged index is repaired from its
+ * copy, and a filter is right while documents change. Everything goes through the server's HTTP API, and the bucket is read beside it.
  */
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { GroveIndexClient } from "../../src/client.ts";
+import { manifestFiles } from "../../src/lance-files.ts";
 import { waitForJob } from "../../src/portable.ts";
 import { Expected, note, untilUnlocked } from "./expected.ts";
 
@@ -15,6 +16,8 @@ export interface Deployed {
   client: GroveIndexClient;
   /** Kills the server's process at once. It starts again by itself. */
   kill: () => Promise<void>;
+  /** Deletes the newest data file of the documents table from the server's disk, and names it. */
+  damage: () => Promise<string>;
   /** The names of the objects in the bucket. */
   names: () => Promise<string[]>;
   read: (name: string) => Promise<Buffer>;
@@ -377,11 +380,122 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
 }
 
 /**
+ * Deletes a data file under the running server, which must find that, end, be started again by its
+ * platform and restore its index. Searches and saves go on meanwhile. The time without answers is
+ * from the last search and save that were answered before to the first of the new server.
+ */
+export async function repaired(o: Deployed, waitMs = 10 * 60_000): Promise<string> {
+  const { client, log = console.log } = o;
+  const expected = new Expected();
+  const ids = Array.from({ length: 20 }, (_, i) => `damaged-${i}`);
+  const body = (id: string) => {
+    const made = note(id, 1);
+    return { ...made, markdown: `${made.markdown}\n\nA cormorant.` };
+  };
+  await expected.write(["damaged-gone"], 1, () => client.put(body("damaged-gone")));
+  await expected.write(["damaged-gone"], 0, () => client.remove(["damaged-gone"]));
+  await expected.write(ids, 1, () => client.put(ids.map(body)));
+  const restarts = async () => (await client.status()).server?.restarts ?? 0;
+  const before = await restarts();
+
+  const current = (await o.names()).find((name) => name.endsWith("/current"))!;
+  const place = current.slice(0, -"current".length);
+  const absent = (error: { name?: string }) => {
+    if (error?.name === "NoSuchKey") return undefined;
+    throw error;
+  };
+  /** The files that a record of the copy names and the bucket lacks. */
+  const lacking = async (record: string) => {
+    const { tables } = JSON.parse(record) as { tables: Record<string, string> };
+    const named: string[] = [];
+    for (const key of Object.values(tables)) {
+      const manifest = await o.read(place + key).catch(absent);
+      named.push(key);
+      const folder = key.slice(0, key.indexOf("/"));
+      for (const { path } of manifest ? manifestFiles(manifest).files : [])
+        named.push(`${folder}/${path}`);
+    }
+    const there = new Set(await o.names());
+    return named.filter((name) => !there.has(place + name));
+  };
+  let over = false;
+  let noted = false;
+  let records = 0;
+  /** Looks at each record of the copy, and for the server's note that it found the damage. */
+  const watch = async () => {
+    for (let last = ""; ; ) {
+      const ended = over;
+      noted ||= (await o.read(`${place}repair`).catch(absent)) !== undefined;
+      const record = (await o.read(current)).toString();
+      if (record !== last) {
+        const lost = await lacking(record);
+        // The files of a record that was replaced meanwhile may be deleted.
+        if ((await o.read(current)).toString() === record) {
+          assert.deepEqual(lost, [], "the copy's record names files that the bucket lacks");
+          records++;
+          last = record;
+        }
+      }
+      if (ended) return;
+      await sleep(200);
+    }
+  };
+  const watching = watch();
+  // Awaited at the end. A failure before that must not end the program.
+  watching.catch(() => {});
+
+  const start = Date.now();
+  log(`Deleted ${await o.damage()} on the server's disk.`);
+  let answered = Date.now();
+  let without = 0;
+  let asked = answered;
+  try {
+    for (let version = 1; !without; version++) {
+      try {
+        const { hits } = await client.find({ words: "cormorant", mode: "keyword", limit: 100 });
+        const found = new Set(hits.map(({ id }) => id));
+        assert.deepEqual(
+          ids.filter((id) => !found.has(id)),
+          [],
+          "a search was answered without a saved document",
+        );
+        const live = ["damaged-live"];
+        await expected.write(live, version, () => client.put(note(live[0]!, version)));
+        const now = Date.now();
+        if ((await restarts()) > before) without = now - answered;
+        else {
+          answered = now;
+          // A search reads this file only when it holds one of its hits.
+          if (now - asked > 60_000) {
+            log(`Not found yet. Deleted ${await o.damage()} too.`);
+            asked = Date.now();
+          }
+        }
+      } catch (error) {
+        if (error instanceof assert.AssertionError || Date.now() - start > waitMs) throw error;
+      }
+      assert.ok(Date.now() - start < waitMs, "the server did not find the damage");
+      await sleep(250);
+    }
+    await expected.check(client);
+  } finally {
+    over = true;
+  }
+  await watching;
+  assert.ok(noted, "the server started again, but not for the damage");
+  assert.equal(await restarts(), before + 1, "the server started more than once");
+  return `Repair: a data file was deleted on the running server, which ended, was started again and restored its index. ${(without / 1000).toFixed(1)} s without answers. No answered save was lost, the removed document stayed gone, and each of the ${records} records of the copy seen meanwhile was whole.`;
+}
+
+/**
  * Searches with a filter while documents are moved in and out of it. A search may show a document
  * that moves during it, never one that had left before it began, and never misses one that stays.
  */
-export async function filtered(o: Deployed, minutes = 3, documents = 60): Promise<string> {
-  const { client } = o;
+export async function filtered(
+  { client }: { client: Pick<GroveIndexClient, "find" | "patch" | "put"> },
+  minutes = 3,
+  documents = 60,
+): Promise<string> {
   const id = (n: number) => `moved-${n}`;
   const body = (n: number, group: string) => ({
     id: id(n),
@@ -443,7 +557,7 @@ export async function filtered(o: Deployed, minutes = 3, documents = 60): Promis
  * from its start to its answer and to the first search with a filter that finds all of it.
  */
 export async function changing(
-  { client }: Pick<Deployed, "client">,
+  { client }: { client: Pick<GroveIndexClient, "find" | "patch"> },
   ids: string[],
   field: string,
   minutes: number,

@@ -9,6 +9,7 @@ import {
 import { Agent, request } from "node:https";
 import type { TestContext } from "node:test";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   AbortMultipartUploadCommand,
   DeleteObjectsCommand,
@@ -104,6 +105,7 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
   const refused = new Set<string>();
   let matches: ((key: string) => boolean) | undefined;
   let putting: ((path: string) => unknown) | undefined;
+  let deleting: ((path: string) => unknown) | undefined;
   let waiting: { key: string; release: () => void } | undefined;
   let late:
     | { key: string; lost: boolean; read: () => void; seen: Promise<void>; landed: Promise<void> }
@@ -230,6 +232,7 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
     if (req.method !== "PUT") {
+      if (req.method === "DELETE") await deleting?.(`/${key}`);
       const held = req.method === "GET" && late?.lost && key.endsWith(late.key) && late;
       await forward(req, res, key, !!dropped);
       if (held) held.read();
@@ -272,6 +275,10 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
     puts,
     /** Every request so far: its method, key and query. */
     requests,
+    /** Resolves once no request has come for a second: the deletes that follow a publish are done. */
+    async quiet() {
+      for (let seen = -1; seen !== requests.length; await sleep(1_000)) seen = requests.length;
+    },
     /** How many of the drops asked for are still to happen. */
     drops: () => cuts.reduce((sum, c) => sum + c.times, 0),
     /** Drops the connection of the next `times` requests of this method for keys that end in `key`. */
@@ -280,9 +287,9 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
     },
     /**
      * Stops the next request of this method for a key that ends in `key` part way through its body
-     * or its reply, or, when not `partly`, a GET before any reply.
+     * or its reply, or, when not `partly`, a GET or a DELETE before any reply.
      */
-    stall(method: "GET" | "PUT", key: string, partly = true) {
+    stall(method: "GET" | "PUT" | "DELETE", key: string, partly = true) {
       const [began, ended] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
       stalls.push({ method, key, partly, began: began.resolve, ended: ended.resolve });
       return { began: began.promise, ended: ended.promise };
@@ -302,6 +309,10 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
     /** Calls back with the path of each object as its PUT arrives, and holds the PUT until that is done. */
     onPut(seen: typeof putting) {
       putting = seen;
+    },
+    /** The same for each DELETE. */
+    onDelete(seen: typeof deleting) {
+      deleting = seen;
     },
     /** Loses the reply of the next PUT of a key that ends in `key`, and lands it after the next read. */
     late(key: string) {

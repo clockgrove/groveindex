@@ -10,12 +10,12 @@ Three probes need no credential: `GET /healthz` answers 200 while the process is
 
 The server works within the memory the process may use: the container's memory limit, or the machine's memory when that is lower or no limit is set. Two settings take a share of it.
 
-| Setting                 | Variable                 | Default                  | What it bounds                                                                                                   |
-| ----------------------- | ------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `--cache-limit <bytes>` | `GROVEINDEX_CACHE_LIMIT` | A quarter of that memory | The LanceDB caches, shared by every store in the process.                                                        |
+| Setting | Variable | Default | What it bounds |
+| --- | --- | --- | --- |
+| `--cache-limit <bytes>` | `GROVEINDEX_CACHE_LIMIT` | A quarter of that memory | The LanceDB caches, shared by every store in the process. |
 | `--body-budget <bytes>` | `GROVEINDEX_BODY_BUDGET` | An eighth of that memory | The request bodies held at once. In code: `cacheLimit` and `bodyBudget` of [`startServer`](server.md#from-code). |
 
-One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size. Pictures, sound and video that reach a job [in parts](server.md#media-in-parts), or that an index in the same process reads a view at a time, do not count: they are kept in files beside the job, and one part may be as large as one document.
+One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. So may the text of a file that the server reads. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size. Pictures, sound and video that reach a job [in parts](server.md#media-in-parts), or that an index in the same process reads a view at a time, do not count: they are kept in files beside the job, and one part may be as large as one document.
 
 The local models need room beside that. In a 6 GiB container with a small index, a server with all the default local models peaked at 3.4 GiB while it took files, four at once, and answered searches. That includes the separate process that parses the files, about 0.6 GiB. After it had transcribed recordings too, it peaked at 4.2 GiB. Give such a server 6 GiB, and more for a large index.
 
@@ -23,14 +23,14 @@ Both settings take a positive integer of bytes. Anything else stops the start wi
 
 Files, recordings and web pages are read in processes beside the server. The limits leave each up to about 1.8 GiB:
 
-| What is read                 | Memory it takes |
-| ---------------------------- | --------------: |
-| PDF of a few pages           |         0.3 GiB |
-| PDF of 50 pages with figures |         0.6 GiB |
-| Sound, 90 minutes            |          12 MiB |
-| HD video                     |         0.2 GiB |
-| 4K video                     |  0.5 to 0.9 GiB |
-| Web page                     |  0.2 to 0.7 GiB |
+| What is read | Memory it takes |
+| --- | ---: |
+| PDF of a few pages | 0.3 GiB |
+| PDF of 50 pages with figures | 0.6 GiB |
+| Sound, 90 minutes | 12 MiB |
+| HD video | 0.2 GiB |
+| 4K video | 0.5 to 0.9 GiB |
+| Web page | 0.2 to 0.7 GiB |
 
 One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. A recording is decoded half an hour at a time, and others may come in between, also while it is transcribed and embedded. Whatever its length, its sound takes about 0.4 GiB on top: up to 173 MB in `/tmp`, which may be in memory, and the rest in the server. The file itself stays on disk, so it may be larger than 2 GiB. Sound whose channels or sample rate change midway takes up to 0.7 GB in `/tmp`, and FFmpeg up to 1.6 GiB. Past about 90 minutes such a recording fails alone with `decode_failed`: convert it to one format first. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait. One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
 
@@ -38,15 +38,15 @@ Of the cache limit, three quarters go to the index cache and one quarter to the 
 
 A server loads the text and vector indexes into the index cache when it starts. A search then does not wait for them. An index that does not fit is not loaded, and searches read it from the store. Compare `groveindex_index_bytes` with `groveindex_cache_limit_bytes{cache="index"}`. A text index takes several times its files' size in memory, so leave room.
 
-A body counts against the budget as its bytes arrive, until its response is ready. A request whose body stops arriving for 30 seconds is refused. A request past the budget gets 429 `quota_exceeded` with `details.retryAfterMs` (1000), `details.budget` and a `Retry-After` header in seconds. Every error with `details.retryAfterMs` carries that header, the [concurrent read cap](server.md#query-caps) included. A body larger than the whole budget is 413 `payload_too_large`: the limit of one request is the lower of `bodyLimit` and the budget.
+A body counts against the budget as its bytes arrive, until its response is ready. Each object and list of a JSON body counts 64 bytes more, which it takes once read. A request whose body stops arriving for 30 seconds is refused. A request past the budget gets 429 `quota_exceeded` with `details.retryAfterMs` (1000), `details.budget` and a `Retry-After` header in seconds. Every error with `details.retryAfterMs` carries that header, the [concurrent read cap](server.md#query-caps) included. A body larger than the whole budget is 413 `payload_too_large`: the limit of one request is the lower of `bodyLimit` and the budget, less for a body of many small objects.
 
 ## Stopping
 
 On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does this, as a process sent SIGTERM there is ended at once. A new request, on a connection already open too, gets 503 `unavailable` with `Connection: close`, health probes included, so `/readyz` fails. Requests in progress, and the document each collection's jobs are at, may finish for up to the stop timeout. What is not done then is ended: a job's document stays queued and the next server makes it again, from the vectors that were already made. The server then closes the remaining connections, gives the upkeep and the last publish to a [copy in a bucket](#a-copy-in-a-bucket) up to 5 seconds, releases the store and exits with code 0. The same signal sent again ends the process at once.
 
-| Setting               | Variable                  | Default | What it bounds                                                                                           |
-| --------------------- | ------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
-| `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long the work in progress may finish, from 0 to 600000. 0 ends it at once. In code: `stopTimeoutMs`. |
+| Setting | Variable | Default | What it bounds |
+| --- | --- | --- | --- |
+| `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000 | How long the work in progress may finish, from 0 to 600000. 0 ends it at once. In code: `stopTimeoutMs`. |
 
 `server.close()` from the library drains the same way. Give the container a stop grace period at least 8 seconds longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`, and its [update script](deploy.md#update-without-a-gap) stops a server only after another one has its traffic.
 
@@ -59,6 +59,8 @@ The disk needs more room than the index takes. Changes write new files, and the 
 The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine. On Windows its full path can have 134 characters at most, as the files in it have long names.
 
 ## Back up and restore
+
+A server with a copy in a bucket can keep [snapshots](#snapshots) and [go back to one](#restore-a-snapshot) with no file to copy by hand. The steps here are for every other index.
 
 An index is its folder, and nothing outside it. A [copy in a bucket](#a-copy-in-a-bucket) is everything under its prefix. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
@@ -74,9 +76,55 @@ To restore:
 
 Restore a folder's backup into a folder and a bucket's into a bucket. To make a folder from a copy in a bucket, use [`gidx adopt`](cli.md#gidx-adopt), not a file sync.
 
-**A server with `--copy`** takes no saves on a folder restored from an older backup: the folder no longer matches its copy, so each is refused with `store_locked`. Back up the bucket instead. To restore, copy the backup to an empty prefix, run `gidx adopt` with that prefix and an empty folder, and start the server on both.
+**A server with `--copy`** takes no saves on a folder restored from an older backup: the folder no longer matches its copy, so each is refused with `store_locked`. Keep [snapshots](#snapshots), or back up the bucket instead. To restore a backup of the bucket, copy the backup to an empty prefix, run `gidx adopt` with that prefix and an empty folder, and start the server on both.
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
+
+## Snapshots
+
+A server that keeps a [copy in a bucket](#a-copy-in-a-bucket) can also keep snapshots: earlier states of the index, each whole, in another place in a bucket.
+
+```sh
+gidx serve --config server.json --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com \
+  --backup s3://other-bucket/snapshots --backup-every 24h --backup-keep 30d
+```
+
+- **The place** needs a prefix of its own that holds nothing else, not inside the copy's nor around it. For the loss of a bucket or an account, use another one: `--backup-endpoint`, `--backup-region` and `--backup-credential` name it, and what they leave out is the copy's. One place holds the snapshots of one index. The bucket needs no versioning.
+- **When.** With `--backup-every` the server takes one that often, and a restart does not change when the next is due. [`gidx snapshot`](cli.md#gidx-snapshot) takes one at once. With [two servers](#two-servers-one-that-takes-over), give both the same place: the one that writes the index takes them.
+- **What is in it.** All tables, the ingest jobs and the documents they wait with, as they were at one moment. Everything answered before the snapshot began is in it. Searches and saves go on meanwhile.
+- **Its size.** The first snapshot sends the whole index. Each later one sends only the files that are new since, and shares the others.
+- **How long.** Each is deleted after `--backup-keep`, with the files that no other snapshot has. The newest one stays until there is another.
+- **When it fails,** as while a bucket cannot be reached, the server tries again after a minute, then after growing pauses of up to an hour. It goes on with the files already sent. A snapshot is listed only once every file of it is there.
+- **Status.** `backup` in the index's status holds `last`, the newest snapshot, `next`, when the server takes another, `making`, the id of one being taken, `restoring`, the id of a restore being made, and `error` when the last try failed.
+- **Removed documents** stay in the snapshots taken before. [`removal`](privacy.md#removed-documents) names them.
+
+[`gidx snapshots`](cli.md#gidx-snapshots) lists them and deletes one. Over HTTP it is [`/v1/snapshots`](server.md#snapshots).
+
+### Restore a snapshot
+
+[`gidx restore`](cli.md#gidx-restore) has the server that writes the index set it back to a snapshot, by its id or `latest`:
+
+```sh
+gidx restore latest --server https://index.example.com
+```
+
+- **It is made whole or not at all.** The server builds the earlier state in the folder `restoring` beside the index, and then changes one record in the bucket. A restore that fails, or a server that is killed before that, has changed nothing.
+- **The disk** needs room for the files of the snapshot that the index no longer has. Without it the restore is refused at once with `disk_full`, whose `details.neededBytes` says how much.
+- **Saves** are taken while the files are downloaded. They are then refused with `unavailable` until the server has started again. Searches go on until it ends.
+- **The present state** is kept as a snapshot first, so you can go back to it too.
+- **The server ends** with code 75 when the restore is made, and its next start has the restored index. Docker and Cloudflare start it again. A follower goes on with the restored index by itself. With [`--take-over`](#two-servers-one-that-takes-over) the second server does too, and one of the two writes the index once the writer has been silent for 30 seconds. The second one takes nothing over while the restore is being made: when the writer is lost before that, the index is as it was.
+- **Removed documents stay removed.** What was removed since the snapshot is taken out of it again, also when a document was saved under the same id since. A document that was only saved or patched since comes back as it was. Where the server cannot tell the two apart, the document does not come back either: after a rebuild since, and after any removal since when the snapshot is older than 30 days or a command also saved documents to the index folder. Ingest work that waited in the snapshot and does not wait now is cancelled. With `--bring-back` both come back.
+- **Saves since the snapshot are not in the index.** `copy.restored` in the status counts them in `notInIt` and names the first 100, and does the same for the `cancelled` saves: send those documents again. `removedAgain` counts the documents that were taken out. One that the index no longer had is counted and not named. One whose id was in use again is also in `notInIt`. All names go once one of those documents is removed.
+
+The server needs the embedders and fields the index had then: else the restore is refused with `embedder_changed`. After a [change of embedder](#change-the-embedder), `gidx reindex --back` goes back to the ones before while their table is kept. A change that was being built then comes back paused, and `gidx job <id> --resume` goes on with it: `gidx reindex` names the job.
+
+**When the index and its bucket are lost,** make an empty place in a bucket the copy of a new index with the state of a snapshot:
+
+```sh
+gidx restore latest --backup s3://other-bucket/snapshots --copy s3://new-bucket/index --bring-back
+```
+
+It needs no server and changes nothing in the snapshots. If the command ends early, run it again. Every document of the snapshot is in the new index, so remove again what was removed since. Then start a server on the place, with an empty folder and `--saved-in-copy`, or run [`gidx adopt`](cli.md#gidx-adopt). Give it a new place for its own snapshots.
 
 ## A copy in a bucket
 
@@ -103,20 +151,44 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 
 Where the disk goes with the server, as in a container, start it with `--saved-in-copy`. The copy is then what stays:
 
-- **A save, a patch, a removal and a job** are answered once the copy has them: the files are uploaded, and one small record in the bucket, `current`, is changed to name them. A small save changes it once. While the bucket cannot be reached or does not answer, searches go on and a write waits up to 60 seconds for the copy. It then gets 503 `unavailable`: it may still be kept, and sending it again is safe. The client library and `gidx index --server` send such a `sync` again themselves, for up to 10 minutes.
-- **The media of a document sent [in parts](server.md#media-in-parts)** is in the bucket before the job that names it is answered, a file for each part. It is uploaded beside other saves, which do not wait for it. A request that ended meanwhile is sent again and goes on: what the bucket has is not uploaded twice, and one job results. The parts leave the bucket when their job is done, cancelled or replaced, and those of a request that never became a job once the server no longer keeps their bytes. The server's disk keeps a job's parts as long: they are deleted with the job.
+- **A save, a patch, a removal and a job** are answered once the copy has them: the files are uploaded, and one small record in the bucket, `current`, is changed to name them. A small save changes it once. While the bucket cannot be reached or does not answer, searches go on and a write waits for the copy until 45 seconds after its request came, what it waited for before counted in. A write that comes to wait for the copy only after 40 seconds or more waits 5 seconds for it, but not past 57 seconds after its request, so that a caller or a proxy that waits a minute has the answer before it gives up. One that comes to it after a minute or more has a caller that waits longer, and waits 45 seconds. It then gets 503 `unavailable`: it may still be kept, and sending it again is safe. The client library and `gidx index --server` send such a `sync` again themselves, for up to 10 minutes.
+- **The media of a document sent [in parts](server.md#media-in-parts)** is in the bucket before the job that names it is answered, a file for each part. It is uploaded beside other saves, which do not wait for it. It counts toward the 45 seconds a write waits. A request that ended meanwhile is sent again and goes on: what the bucket has is not uploaded twice, and one job results. The parts leave the bucket when their job is done, cancelled or replaced, and those of a request that never became a job once the server no longer keeps their bytes. The server's disk keeps a job's parts as long: they are deleted with the job.
 - **A search** shows a document only once the copy has it, so it never shows what a lost disk would take away again.
-- **A start** takes the copy over and then makes the folder what the copy holds. What the folder held beside that was never answered, and is discarded. A removal that was not finished goes on from what the copy records of it, so a start with none open writes no file of the index again. A folder that holds another index than the bucket is refused with `store_settings_invalid`, and nothing in either is changed: each index has an id, which its folder and its copy both hold. With no copy in the bucket yet, the folder is published as it is.
+- **A start** takes the copy over and then makes the folder what the copy holds. What the folder held beside that was never answered, and is discarded. A removal that was not finished goes on from what the copy records of it, so a start with none open writes no file of the index again. The server answers searches as soon as the folder is complete. It publishes the ledger again with the first write or [snapshot](#snapshots), a scheduled one that is due at the start included, or else after 10 seconds, and then deletes what the server before left in the bucket. Until that is done, `removal` is not complete. A folder that another program has open is refused with `store_locked`, and that program goes on. A folder that holds another index than the bucket is refused with `store_settings_invalid`, and nothing in either is changed: each index has an id, which its folder and its copy both hold. With no copy in the bucket yet, the folder is published as it is.
 - **A server that another one took the copy from** notices at its next save. That save and every later one is refused with `store_locked`, and everything it had answered is in the copy. A save it was still sending may be in the copy too: sending it again to the new server is safe.
 - **A follower** started with `--follow --saved-in-copy` takes the copy over when it gets `SIGUSR2`, which needs Linux or macOS, and goes on answering searches meanwhile. It takes over from the record it holds, so it holds every save the writer before has answered, and that writer's later saves are refused. A server that follows nothing goes on as it is when it gets the signal. `GET /writez` then answers 200.
+
+### Two servers, one that takes over
+
+With `--take-over`, two servers keep one index: one writes it, the other answers searches and takes over by itself when the first is lost. Each runs on a host of its own, with a folder of its own and the same copy:
+
+```sh
+# On host a. On host b, --own-url names host b and --peer host a.
+gidx serve --config server.json --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com \
+  --take-over --own-url https://a.internal.example.com --peer https://b.internal.example.com
+```
+
+- **Send requests to either server.** The one that stands by answers searches from its own disk, a moment behind the writer. It passes saves, jobs, parts, snapshots, `held-documents` and `/mcp` on to the writer, with the caller's own credential, at the address the writer gave as `--own-url`. It does so only when that is one of its own `--peer` addresses. Use https: plain http is fine only on a private network, where nobody else can read what the servers send each other. Without these addresses, or while there is no writer, such a request gets 409 `store_locked` with `Retry-After`, and nothing was done: the client library sends it again.
+- **A save** is answered once the copy has it, as with [`--saved-in-copy`](#a-disk-that-does-not-outlive-the-server). So a takeover loses no save that was answered. One that was on its way may be kept, and sending it again is safe.
+- **The writer shows that it lives** by changing one small record in the bucket at least every 5 seconds. When that record has not changed for 30 seconds, the other server takes the index over, and saves go on once it has. A writer sends no such sign while its models are not loaded, its disk is full or it cannot publish, so it is replaced then too. A server that cannot reach the bucket replaces nobody.
+- **A server that was replaced**, as after a pause or while it was cut off, confirms nothing more. It ends with exit code 75. Have a supervisor start it again after any exit, as Docker's `restart: unless-stopped` does.
+- **A start needs no decision.** The server that wrote the index goes on writing it, if no other has taken it over. Any other stands by, and drops what its folder held of this index that the copy never confirmed. A folder with the documents of another index is refused.
+- **Status.** On the server that stands by, `copy.writer` is false, `copy.error` says why its last takeover failed, and `removal` is left out: ask the writer. `GET /writez` answers 200 from the writer alone.
+- **Another program on the writer's folder** can search it and finds what the copy holds. Its saves are refused with `store_locked` while the server runs: send them to the server. While it does not run, send them to the other one: a save into the folder is dropped once another server has taken the index over.
+
+A step of the writer that hangs, while the server itself goes on, is not noticed: no other server takes over. The writer's `/readyz` and its [metrics](#metrics) show it. Restart it then.
+
+To turn this on, start the server that writes the index with `--take-over`, then the second one. From then on a server without the setting is refused, and so is a version of GroveIndex that does not know it. To turn it off, stop both servers and run [`gidx adopt`](cli.md#gidx-adopt) with an empty folder. A follower without the setting does not take the index over. To hand the index over at a moment you choose, as before an update, send `SIGUSR2` to the server that stands by.
 
 A copy that needs a feature this version does not know is refused with `index_format_unsupported`, and is not taken over. So is a bucket that holds an index LanceDB itself wrote there: build the index again under an empty prefix.
 
 ### A damaged index
 
-When a read, a save or the upkeep fails on a file of a table, the server looks at the files themselves. When one of the newest version is missing or unreadable, it logs one line with `"event":"damaged"`. What follows depends on the copy:
+When a read, a save or the upkeep fails on a file of a table, the server looks at the files themselves, also one that stands by or follows a copy. When one of the newest version is missing or unreadable, it logs one line with `"event":"damaged"`. What follows depends on the copy:
 
 - **With `--saved-in-copy`** the copy holds every answered save, so the server repairs the index. It checks that the bucket has every file of the copy, leaves a note of the damage beside it and in the folder, answers `unavailable` from then on and exits with code 75. Docker and Cloudflare start it again. That start downloads every file, whatever the disk holds, and `/readyz` answers 200 once the whole index was read and is whole. Jobs that were accepted go on, and removals that were not finished are finished. A save that was not answered may be lost: send it again.
+- **With [`--take-over`](#two-servers-one-that-takes-over)** the server ends in the same way, and its next start stands by with every file downloaded again. The other server takes the index over meanwhile, reads all of its own files, and `/readyz` answers 200 once they are whole.
+- **A server that stands by, or follows a copy,** has no save of its own. It leaves a note in its folder and exits with code 75, and its next start downloads every file again. `/readyz` answers 200 once all of them were read. The server that writes the index goes on meanwhile.
 - **When the copy is damaged too,** the server stays up and does not start again and again. If the copy lacks a file, nothing is replaced. If the index is still damaged after the repair, `/readyz` stays 503 and the log says `store_corrupt`. Another start on the same folder does not download everything again. Restore a [backup](#back-up-and-restore), or rebuild the index.
 - **With a copy that follows in the background,** nothing is replaced by itself, as the copy can lack the last saves. Stop the server and run [`gidx adopt`](cli.md#gidx-adopt) with a new, empty folder: the saves that `copy.lacking` counts are lost. Or rebuild the index.
 - **When the folder's `ledger.db` is damaged,** a start is refused with `store_corrupt`, and nothing is changed: without it the server cannot tell whose index the folder holds. With `--saved-in-copy`, start with a new, empty folder.
@@ -125,6 +197,27 @@ When a read, a save or the upkeep fails on a file of a table, the server looks a
 `damaged` in the status holds the table and what to do. A table that lacks a file, or has one cut short, is not published: the copy keeps the last whole version.
 
 The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.
+
+## Change the embedder
+
+An index only answers with the embedders it was built with. A server can build it for another embedder beside the one in use, while searches and saves go on:
+
+1. **Name the next embedder.** Set `--next-embedder` and its key, in the environment `GROVEINDEX_NEXT_EMBEDDER` and `GROVEINDEX_NEXT_EMBEDDER_KEY`, and [update the server](deploy.md#change-the-embedder). Other spaces stay as they are.
+2. **Look first.** `gidx reindex --server <url>` prints how many documents there are, which ones are missing, what each embedder has to embed, the price, and the disk it needs beside what is free. It spends nothing, and reads every document, so it takes longer the larger the index is. While a build goes on, it prints how far that is, at once. The price is `unknown` where a hosted model charges by the token and the server has no tokenizer for it, as with every one that `gidx serve` opens: the number of texts then says how much it is.
+3. **Start it** with `gidx reindex --start`. A job builds a second table, and later saves, patches and removals reach that table too. Text is embedded from the index, and media from vectors already made or from the [blob source](server.md#read-media-by-hash). A passage too long for the next embedder is cut shorter. `gidx job <id>` pauses, resumes or cancels it; cancelling drops the new table. A cancelled way back keeps its table. It does not start, and it pauses, while the disk is short of room.
+4. **Send what is missing.** The index does not hold original media, so a document whose media is nowhere to be read is listed as `missing`. A [`sync`](server.md#sync-modes) sends them again; put again what you put.
+5. **It switches by itself** once no document is missing and the new table's indexes are built. Saves wait for a moment while it does, and searches then use the next embedder. `gidx reindex --switch` switches with documents still missing: they stay in the index, but searches do not find their media until they are sent.
+6. **Finish or go back.** The old table stays as it was at the switch. `gidx reindex --finish` drops it, and there is no way back after that. `gidx reindex --back` brings it up to date and switches to it, so no save is lost. A save after the switch has its media embedded for the embedder in use only, as nothing is paid for a way back that was not asked for. Going back then waits and lists those documents as `missing`. Send them again as in step 4, or go back without them with `gidx reindex --switch`. A server with a blob source reads them from there. `--back` is refused when neither setting names the embedder the old table was built with.
+
+`status` has the state in `reindex`. A follower that does not name the new embedder is not ready after the switch. The disk holds both tables until `--finish`. The server uses whichever of its two embedders the index is on, also after a restart. After `--finish`, name the new one as `--embedder` and take `--next-embedder` out with the next update.
+
+## Two releases on one index
+
+A release opens, writes and hands back what the release before it wrote: the index folder, its [copy in a bucket](#a-copy-in-a-bucket) and the work that waits in it. So both can run on an index during an update, and going back one release loses nothing. That holds from one release to the next, not across several.
+
+- **A change of format ships in two releases.** The first reads the new format and goes on writing the old one. The next writes the new one. An index or a copy that holds the new format keeps its number when the first of them writes to it.
+- **A format this release does not read** is refused with [`index_format_unsupported`](errors.md), and nothing is changed or taken over.
+- **Waiting work in such a format** stays waiting, and other work goes on. `newerWork` in the status counts its documents and names their formats. The work is done once a release that reads it runs on the index. Until then the removal of a document that was sent in the same request does not become `complete`.
 
 ## Logs
 
@@ -149,43 +242,59 @@ A line never holds query text, a document's id or content, a file name, or a cre
 }
 ```
 
-| Field               | On               | What it is                                                                                                                                                                               |
-| ------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `event`             | both             | `request`, `step`, `elsewhere`, `unready` or `damaged`.                                                                                                                                  |
-| `requestId`         | request          | A new id, also returned in the `X-Request-Id` response header.                                                                                                                           |
-| `tenant`            | both             | Always `default`.                                                                                                                                                                        |
-| `keyId`             | request          | The API key's id.                                                                                                                                                                        |
-| `kid`, `sub`, `jti` | request          | A [signed token](access.md#signed-tokens)'s signing key and claims.                                                                                                                      |
-| `job`               | step             | The job's id.                                                                                                                                                                            |
-| `operation`         | request          | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`.                                         |
-| `collection`        | both             | The collection, when the path names one.                                                                                                                                                 |
-| `collections`       | request          | The collections a find over several named.                                                                                                                                               |
-| `hits`              | request          | Hits returned, for a find.                                                                                                                                                               |
-| `latencyMs`         | both             | Time taken.                                                                                                                                                                              |
-| `computeS`          | step             | Time spent converting, transcribing and embedding.                                                                                                                                       |
-| `status`            | request          | The HTTP status.                                                                                                                                                                         |
-| `outcome`           | both             | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                                                                                 |
-| `failure`           | both             | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
-| `reason`            | unready          | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md).                     |
-| `table`, `repair`   | damaged          | The damaged table, and whether the server ends to be started again and repaired.                                                                                                         |
-| `message`           | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code.                                                                                              |
-| `usage`             | both             | The units used, below.                                                                                                                                                                   |
+| Field | On | What it is |
+| --- | --- | --- |
+| `event` | both | `request`, `step`, `elsewhere`, `unready` or `damaged`. |
+| `requestId` | request | A new id, also returned in the `X-Request-Id` response header. |
+| `tenant` | both | Always `default`. |
+| `keyId` | request | The API key's id. |
+| `kid`, `sub`, `jti` | request | A [signed token](access.md#signed-tokens)'s signing key and claims. |
+| `job` | step | The job's id. |
+| `operation` | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `reindex`, `reindex-start`, `reindex-switch`, `reindex-back`, `reindex-finish`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`. |
+| `collection` | both | The collection, when the path names one. |
+| `collections` | request | The collections a find over several named. |
+| `hits` | request | Hits returned, for a find. |
+| `latencyMs` | both | Time taken. |
+| `computeS` | step | Time spent converting, transcribing and embedding. |
+| `status` | request | The HTTP status. |
+| `outcome` | both | `ok`, or an [error code](errors.md). A step reports the last document that failed in it. |
+| `failure` | both | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
+| `reason` | unready | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md). |
+| `table`, `repair` | damaged | The damaged table, and whether the server ends to be started again and repaired. |
+| `message` | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code. |
+| `usage` | both | The units used, below. |
 
-Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search each of its stages. Stages can overlap.
+Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search or a save each of its stages. Stages can overlap. Those of a search are in the [metrics](#metrics). Those of a save:
+
+| Stage | What the save did |
+| --- | --- |
+| `convert` | Read and converted what was sent. |
+| `read` | Read what the index holds of its documents. |
+| `room` | Checked the room on the disk. |
+| `turn` | Waited for the saves of other callers. |
+| `lock` | Waited for the folder's lock, which jobs and other programs also take. |
+| `make` | Cut the documents and ran the models, `embed` included. |
+| `ledger` | Wrote the folder's ledger. |
+| `documents` | Wrote the documents table. |
+| `cache` | Wrote the vector cache. |
+| `copy` | Waited for the folder's copy in a bucket, where saves wait for it. |
+| `upkeep` | Ran beside the folder's upkeep for this long. |
+
+When saves are written together, the time of the write is in one of them, and the others have it in `turn`.
 
 A field with no value is left out.
 
 `usage` leaves out units that are zero:
 
-| Unit               | What it counts                                                                                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queries`          | Finds and ranks.                                                                                                                                              |
-| `documents`        | Documents written, patched or removed. A job's documents count in the step that commits them.                                                                 |
-| `texts`, `images`  | Texts and images embedded, counted once in each space. Content already in the vector cache is not embedded again.                                             |
-| `audioS`, `videoS` | Seconds of audio and video embedded, where the length is known.                                                                                               |
-| `transcribedS`     | Seconds of audio transcribed.                                                                                                                                 |
-| `pages`            | Pages of the paged documents processed.                                                                                                                       |
-| `price`            | `{ "usd": n }` as the [hosted embedder](hosted.md)'s service reported it, or `"unknown"` when any of its responses reported none. Absent without hosted work. |
+| Unit | What it counts |
+| --- | --- |
+| `queries` | Finds and ranks. |
+| `documents` | Documents written, patched or removed. A job's documents count in the step that commits them. |
+| `texts`, `images` | Texts and images embedded, counted once in each space. Content already in the vector cache is not embedded again. |
+| `audioS`, `videoS` | Seconds of audio and video embedded, where the length is known. |
+| `transcribedS` | Seconds of audio transcribed. |
+| `pages` | Pages of the paged documents processed. |
+| `price` | `{ "usd": n }` as the [hosted embedder](hosted.md)'s service reported it, or `"unknown"` when any of its responses reported none. Absent without hosted work. |
 
 ## Metrics
 
@@ -201,27 +310,29 @@ The configuration holds only a hash of the secret. Without `metricsKeys`, `/metr
 
 Metrics are for running the server, not for billing. Counters start at zero with the process. No label names a caller, a collection or a document.
 
-| Metric                                        | Type      | Labels                 | What it is                                                                                                                                                                                                             |
-| --------------------------------------------- | --------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `groveindex_requests_total`                   | counter   | `operation`, `outcome` | Requests answered.                                                                                                                                                                                                     |
-| `groveindex_request_duration_seconds`         | histogram | `operation`            | Time to answer.                                                                                                                                                                                                        |
-| `groveindex_embed_duration_seconds`           | histogram | `input`                | Time of each embedder call, retries included.                                                                                                                                                                          |
-| `groveindex_embed_retries_total`              | counter   |                        | Requests sent again after Cloudflare's embedding service refused or failed one.                                                                                                                                        |
-| `groveindex_find_stage_duration_seconds`      | histogram | `stage`                | Time of one stage of a find: `embed` the query, find by `words`, find by `vectors`, read the `rows` of the results, `rerank` them, and check `freshness`. Stages can overlap, and time waiting for a processor counts. |
-| `groveindex_write_queue_depth`                | gauge     |                        | Writes in progress in an index folder, and writes that wait for their turn elsewhere.                                                                                                                                  |
-| `groveindex_ingest_items`                     | gauge     | `state`                | Documents in the ingest ledger: `queued`, `converting`, `embedded`, `committed`, `failed`, `superseded` or `cancelled`. Every save goes through the ledger, so a direct `put` counts too.                              |
-| `groveindex_ingest_oldest_item_age_seconds`   | gauge     |                        | Age of the oldest document not yet settled.                                                                                                                                                                            |
-| `groveindex_ingest_staging_bytes`             | gauge     |                        | Size of the processed documents waiting to be committed.                                                                                                                                                               |
-| `groveindex_ingest_commit_lag_seconds`        | histogram |                        | Time each document waited between being processed and committed.                                                                                                                                                       |
-| `groveindex_ingest_steps_total`               | counter   | `outcome`              | Job steps run.                                                                                                                                                                                                         |
-| `groveindex_ingest_backpressure_pauses_total` | counter   |                        | Times a job paused because the store could not be written or an embedder limited its rate.                                                                                                                             |
-| `process_cpu_seconds_total`                   | counter   |                        | Processor time the server's process has used, in seconds.                                                                                                                                                              |
-| `process_resident_memory_bytes`               | gauge     |                        | Memory the server's process holds. Processes it starts to convert files are not counted.                                                                                                                               |
-| `groveindex_memory_bytes`                     | gauge     | `kind`                 | What that memory is: `heap` and `heap_used` of JavaScript, `external` and the `array_buffers` in it, and on Linux `native` memory and mapped `files`.                                                                  |
-| `groveindex_index_bytes`                      | gauge     | `index`                | Files of the `text` indexes and the `vectors` indexes of every collection, when the server last loaded them.                                                                                                           |
-| `groveindex_cache_limit_bytes`                | gauge     | `cache`                | What the `index` cache and the `metadata` cache may hold.                                                                                                                                                              |
-| `groveindex_cache_bytes`                      | gauge     |                        | What both caches hold now.                                                                                                                                                                                             |
-| `groveindex_store_up`                         | gauge     |                        | 0 when the store did not answer this scrape. The ledger metrics are then missing.                                                                                                                                      |
+| Metric | Type | Labels | What it is |
+| --- | --- | --- | --- |
+| `groveindex_requests_total` | counter | `operation`, `outcome` | Requests answered. |
+| `groveindex_request_duration_seconds` | histogram | `operation` | Time to answer. |
+| `groveindex_embed_duration_seconds` | histogram | `input` | Time of each embedder call, retries included. |
+| `groveindex_embed_retries_total` | counter | | Requests sent again after Cloudflare's embedding service refused or failed one. |
+| `groveindex_find_stage_duration_seconds` | histogram | `stage` | Time of one stage of a find: `embed` the query, find by `words`, find by `vectors`, read the `rows` of the results, `rerank` them, and check `freshness`. Stages can overlap, and time waiting for a processor counts. |
+| `groveindex_find_embed_duration_seconds` | histogram | `space` | Time one space took to embed the words or an example of a find. The spaces of a find are embedded side by side, so their times overlap. |
+| `groveindex_write_queue_depth` | gauge | | Writes in progress in an index folder, and writes that wait for their turn elsewhere. |
+| `groveindex_copy_requests_total` | counter | `operation` | Requests sent to the bucket of the [copy](#a-copy-in-a-bucket) and of its snapshots, each try counted, by S3 operation, as in `GetObject`. A search sends none. |
+| `groveindex_ingest_items` | gauge | `state` | Documents `queued`, which wait to be written, and those that `failed` in the last 30 days. Every save goes through the ledger, so a direct `put` counts too. |
+| `groveindex_ingest_oldest_item_age_seconds` | gauge | | Age of the oldest document not yet settled. |
+| `groveindex_ingest_staging_bytes` | gauge | | Size of the processed documents waiting to be committed. |
+| `groveindex_ingest_commit_lag_seconds` | histogram | | Time each document waited between being processed and committed. |
+| `groveindex_ingest_steps_total` | counter | `outcome` | Job steps run. |
+| `groveindex_ingest_backpressure_pauses_total` | counter | | Times a job paused because the store could not be written or an embedder limited its rate. |
+| `process_cpu_seconds_total` | counter | | Processor time the server's process has used, in seconds. |
+| `process_resident_memory_bytes` | gauge | | Memory the server's process holds. Processes it starts to convert files are not counted. |
+| `groveindex_memory_bytes` | gauge | `kind` | What that memory is: `heap` and `heap_used` of JavaScript, `external` and the `array_buffers` in it, and on Linux `native` memory and mapped `files`. |
+| `groveindex_index_bytes` | gauge | `index` | Files of the `text` indexes and the `vectors` indexes of every collection, when the server last loaded them. |
+| `groveindex_cache_limit_bytes` | gauge | `cache` | What the `index` cache and the `metadata` cache may hold. |
+| `groveindex_cache_bytes` | gauge | | What both caches hold now. |
+| `groveindex_store_up` | gauge | | 0 when the store did not answer this scrape. The ledger metrics are then missing. |
 
 The ledger metrics cover every collection in the store and are read from it on each scrape.
 

@@ -46,6 +46,7 @@ test("a save changes `current` once, and is answered and shown by a search only 
   assert.deepEqual(await ids(server.client), ["a", "b"]);
   assert.equal(swaps(), before + 1);
   // A search reads the folder, and asks the bucket nothing.
+  await s3.quiet();
   const asked = s3.requests.length;
   for (let i = 0; i < 50; i++)
     assert.equal((await server.client.find({ words: "lantern" })).hits.length, 2);
@@ -70,6 +71,53 @@ test("a save changes `current` once, and is answered and shown by a search only 
   assert.deepEqual(await ids(next.client), ["b", "queued"]);
   assert.equal((await next.client.job(job)).outcome, "committed");
   await next.stop();
+});
+
+test("a save is published once, whole, while files are deleted from the copy", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, swaps } = await place(t);
+  // Holds the embedding, so that a save stays between its first write and its last.
+  class Held extends ScriptedEmbedder {
+    hold?: { began: () => void; go: Promise<void> };
+    override async embedTexts(texts: string[]) {
+      this.hold?.began();
+      await this.hold?.go;
+      return super.embedTexts(texts);
+    }
+  }
+  const embedder = new Held();
+  const dir = await tempDir("saved-in-copy");
+  cleanupLast(t, dir);
+  const copy = {
+    uri: `${s3.root}/copy`,
+    options: { endpoint: s3.endpoint },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey },
+    savedInCopy: true,
+  };
+  const store = { dir, copy };
+  const index = await openIndex({ backend: "local", dir, store, embedder, fields: {} });
+  t.after(() => index.close());
+  await index.put(note("a"));
+  await s3.quiet();
+  // The files that this save replaces are deleted after its answer, and that takes a while.
+  const deleting = s3.stall("DELETE", "", false);
+  await index.put(note("b"));
+  await deleting.began;
+  const before = swaps();
+  const began = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  embedder.hold = { began: began.resolve, go: go.promise };
+  const saving = index.put(note("c"));
+  await began.promise;
+  // The folder looks each second for what is left to publish.
+  await sleep(2_500);
+  assert.equal(swaps(), before);
+  go.resolve();
+  await saving;
+  assert.equal(swaps(), before + 1);
 });
 
 test("a job makes at most two requests to the bucket for each short document, and a search after it none", {
@@ -183,6 +231,117 @@ test("a server starts again on its folder, also one that a killed start left hal
   await third.client.put(note("d"));
   assert.deepEqual(await ids(third.client), ["a", "b", "c", "d"]);
   await third.stop();
+});
+
+test("a server that took the copy over answers searches before its first publish, and a save after it", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, serve, hold, current } = await place(t);
+  const first = await serve();
+  await first.client.put(["a", "b"].map(note));
+  await first.lose();
+  // What the lost server had still to delete: the copy names it no more.
+  const left = "copy/ledger/left.base";
+  await s3.put(left, Buffer.from("removed"));
+  const holds = async () => (await fetch(`${s3.url}/${left}`)).ok;
+
+  const base = hold((path) => path.endsWith(".base"));
+  const next = await serve();
+  assert.deepEqual(await ids(next.client), ["a", "b"]);
+  // Its ledger goes up by itself, with no save.
+  await base.arrived;
+  let answered = false;
+  const saving = next.client.put(note("c")).then(() => {
+    answered = true;
+  });
+  await until(async () => (await next.client.status()).copy?.lacking === 1);
+  assert.deepEqual(await ids(next.client), ["a", "b"]);
+  assert.equal(answered, false);
+  // Until that is deleted, no removal is complete.
+  assert.equal(await holds(), true);
+  assert.equal((await next.client.status()).removal?.complete, false);
+  base.release();
+  await saving;
+  await until(async () => (await next.client.status()).removal?.complete === true);
+  assert.equal(await holds(), false);
+  assert.notEqual((await current())!.ledger.through, undefined);
+  await next.lose();
+  const third = await serve();
+  assert.deepEqual(await ids(third.client), ["a", "b", "c"]);
+  await third.stop();
+});
+
+test("a save after a takeover is answered while the bucket still deletes what nothing names", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, serve } = await place(t);
+  const first = await serve();
+  await first.client.put(note("a"));
+  await first.lose();
+  // What the lost server sent and never named.
+  const stray = "copy/ledger/stray.base.1";
+  await s3.put(stray, Buffer.from("x"));
+
+  const begun = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  t.after(() => held.resolve());
+  s3.onDelete(async (path) => {
+    if (path !== `/${stray}`) return;
+    begun.resolve();
+    await held.promise;
+  });
+  const next = await serve();
+  await begun.promise;
+  await next.client.put(note("b"));
+  assert.deepEqual(await ids(next.client), ["a", "b"]);
+  const there = async () => (await fetch(`${s3.url}/${stray}`)).ok;
+  assert.equal(await there(), true);
+  held.resolve();
+  await until(async () => !(await there()));
+  await next.lose();
+  const third = await serve();
+  assert.deepEqual(await ids(third.client), ["a", "b"]);
+  await third.stop();
+});
+
+test("a removal of a document that a restore left out is answered once the bucket has let go of its name", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, serve } = await place(t);
+  const backup = ["--backup", `${s3.root}/backup`];
+  const first = await serve(backup);
+  await first.client.put(note("kept"));
+  const id = await first.client.takeSnapshot();
+  await until(async () => (await first.client.snapshots()).snapshots.some((s) => s.id === id));
+  await first.client.put(note("left-out"));
+  await first.client.restoreSnapshot(id);
+  await first.closed;
+
+  const second = await serve(backup);
+  await second.client.put(note("later"));
+  await until(async () => (await second.client.status()).removal?.complete === true);
+  const deleting = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  s3.onDelete(async () => {
+    deleting.resolve();
+    await held.promise;
+  });
+  let answered = false;
+  const removing = second.client.remove(["left-out"]).then(() => {
+    answered = true;
+  });
+  await deleting.promise;
+  // The new base has landed, and the old one still names the document.
+  await sleep(1_000);
+  assert.equal(answered, false);
+  assert.equal((await second.client.status()).removal?.complete, false);
+  held.resolve();
+  await removing;
+  assert.deepEqual((await second.client.status()).removal?.complete, true);
+  await second.stop();
 });
 
 test("a server on another place for the index is one of its own beside the first, and goes back to an older index", {

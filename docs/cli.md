@@ -6,42 +6,42 @@
 
 Every command takes these. Put them before or after the command name.
 
-| Option                       | Default                                          | What it does                                                                                                                                                                                                                                                                                                                                           |
-| ---------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--folder <dir>`             | the current folder                               | The folder to index. The local index goes in it.                                                                                                                                                                                                                                                                                                       |
-| `--index <dir>`              | `<folder>/.gidx`                                 | The local index's folder, as a path.                                                                                                                                                                                                                                                                                                                   |
-| `--collection <name>`        | `default`                                        | The collection to use.                                                                                                                                                                                                                                                                                                                                 |
-| `--server <url>`             | none                                             | Use a GroveIndex server instead of the local index.                                                                                                                                                                                                                                                                                                    |
-| `--server-key-env <name>`    | `GROVEINDEX_API_KEY`                             | The environment variable that holds the server's API key.                                                                                                                                                                                                                                                                                              |
-| `--models <dir>`             | see below                                        | Where the models are kept.                                                                                                                                                                                                                                                                                                                             |
-| `--device <mode>`            | `GROVEINDEX_DEVICE` or `auto`                    | Local inference device (`auto` or `cpu`).                                                                                                                                                                                                                                                                                                              |
-| `--state <dir>`              | see below                                        | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice.                                                                                                                                                                                                                                                             |
-| `--embedder <name>`          | `siglip2`                                        | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.                                                                                                                                                                                                                                 |
-| `--embedder-key-env <name>`  | none                                             | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`.                                                                                                                                                                                                                                           |
-| `--embedder-profile <name>`  | none                                             | The AWS profile for a `bedrock` embedder, in place of a key variable.                                                                                                                                                                                                                                                                                  |
-| `--embedder-dimension <n>`   | the model's                                      | The hosted embedder's vector dimension.                                                                                                                                                                                                                                                                                                                |
-| `--embedder-region <region>` | none                                             | The hosted embedder's region. Required for `bedrock`.                                                                                                                                                                                                                                                                                                  |
-| `--text-url <url>`           | none                                             | OpenAI-compatible base URL for the [local text model](hosted.md#local-model-servers), for example `http://127.0.0.1:11434/v1`. Requires `--text-model`.                                                                                                                                                                                                |
-| `--text-model <name>`        | none                                             | Model served at `--text-url`. Replaces the Bekko passage encoder for documents, transcripts and queries.                                                                                                                                                                                                                                               |
-| `--text-key-env <name>`      | none                                             | Environment variable holding the text server's bearer key.                                                                                                                                                                                                                                                                                             |
-| `--text-dimension <n>`       | detected                                         | Expected vector length. Supply it to skip the dimension probe.                                                                                                                                                                                                                                                                                         |
-| `--allow-public-text`        | off                                              | Permit sending text outside localhost, loopback and private IP literals. See [privacy](privacy.md).                                                                                                                                                                                                                                                    |
-| `--space <name>`             | none                                             | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Local index only. Needs `--space-key-env`.                                                                                                                                                                                                                          |
-| `--space-key-env <name>`     | none                                             | The environment variable that holds the hosted space's key.                                                                                                                                                                                                                                                                                            |
-| `--space-dimension <n>`      | the model's                                      | The hosted space's vector dimension.                                                                                                                                                                                                                                                                                                                   |
-| `--space-region <region>`    | none                                             | The hosted space's region (`bedrock`).                                                                                                                                                                                                                                                                                                                 |
-| `--reranker <name>`          | `none`                                           | What reorders the best hits of a words search: `none`, `bundled` for the local model, or a [hosted reranker](models.md#hosted-rerankers), as `<route>/<vendor>/<model>`. Local index only.                                                                                                                                                             |
-| `--reranker-key-env <name>`  | By route                                         | The environment variable that holds the hosted reranker's key: by default `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` or `CLOUDFLARE_API_TOKEN`. The `cloudflare` route also reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`.                                                                                                                 |
-| `--ffmpeg <path>`            | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH`     | The FFmpeg binary for video and for audio other than WAV.                                                                                                                                                                                                                                                                                              |
-| `--scene-threshold <x>`      | `0.4`                                            | The scene-change threshold for video frames, above 0 and below 1. Higher keeps fewer frames.                                                                                                                                                                                                                                                           |
-| `--frame-every <seconds>`    | `10`                                             | The longest gap between kept video frames, so a still shot still yields frames.                                                                                                                                                                                                                                                                        |
-| `--language <code>`          | detected per document                            | The language of the collection's speech, such as `fr`. Without it, Whisper detects each recording's. A language the speech model does not know is reported, and its words are not indexed.                                                                                                                                                             |
-| `--speech <id>`              | the recorded choice, else `parakeet-tdt-0.6b-v3` | The [speech model](models.md#the-language-of-recordings): `parakeet-tdt-0.6b-v3`, for English and other European languages, or `whisper-large-v3-turbo` for any other. At `gidx setup` it records the choice in `<models>/speech.json` and installs that model; on other commands it picks the model for that run.                                     |
-| `--allow-retention`          | off                                              | Let a hosted model run under its provider's retention terms (`"provider-terms"`): the hosted embedder (`--embedder`), the hosted space (`--space`), the hosted converters `index --convert-with` names and the capture service `index --capture-with` names. Without it, a hosted model that needs it fails with a message naming `--allow-retention`. |
-| `--no-embed-words`           | words are sent                                   | Never send a search's words to a hosted embedder unless the request asks (`--embed-query`). `GROVEINDEX_EMBED_WORDS=false` does the same for `gidx serve`.                                                                                                                                                                                             |
-| `--json`                     | off                                              | Print JSON. Errors go to stderr as JSON.                                                                                                                                                                                                                                                                                                               |
-| `-V`, `--version`            |                                                  | Print the version.                                                                                                                                                                                                                                                                                                                                     |
-| `-h`, `--help`               |                                                  | Print help, for `gidx` or one command.                                                                                                                                                                                                                                                                                                                 |
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--folder <dir>` | the current folder | The folder to index. The local index goes in it. |
+| `--index <dir>` | `<folder>/.gidx` | The local index's folder, as a path. |
+| `--collection <name>` | `default` | The collection to use. |
+| `--server <url>` | none | Use a GroveIndex server instead of the local index. |
+| `--server-key-env <name>` | `GROVEINDEX_API_KEY` | The environment variable that holds the server's API key. |
+| `--models <dir>` | see below | Where the models are kept. |
+| `--device <mode>` | `GROVEINDEX_DEVICE` or `auto` | Local inference device (`auto` or `cpu`). |
+| `--state <dir>` | see below | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice. |
+| `--embedder <name>` | `siglip2` | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`. |
+| `--embedder-key-env <name>` | none | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`. |
+| `--embedder-profile <name>` | none | The AWS profile for a `bedrock` embedder, in place of a key variable. |
+| `--embedder-dimension <n>` | the model's | The hosted embedder's vector dimension. |
+| `--embedder-region <region>` | none | The hosted embedder's region. Required for `bedrock`. |
+| `--text-url <url>` | none | OpenAI-compatible base URL for the [local text model](hosted.md#local-model-servers), for example `http://127.0.0.1:11434/v1`. Requires `--text-model`. |
+| `--text-model <name>` | none | Model served at `--text-url`. Replaces the Bekko passage encoder for documents, transcripts and queries. |
+| `--text-key-env <name>` | none | Environment variable holding the text server's bearer key. |
+| `--text-dimension <n>` | detected | Expected vector length. Supply it to skip the dimension probe. |
+| `--allow-public-text` | off | Permit sending text outside localhost, loopback and private IP literals. See [privacy](privacy.md). |
+| `--space <name>` | none | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Local index only. Needs `--space-key-env`. |
+| `--space-key-env <name>` | none | The environment variable that holds the hosted space's key. |
+| `--space-dimension <n>` | the model's | The hosted space's vector dimension. |
+| `--space-region <region>` | none | The hosted space's region (`bedrock`). |
+| `--reranker <name>` | `none` | What reorders the best hits of a words search: `none`, `bundled` for the local model, or a [hosted reranker](models.md#hosted-rerankers), as `<route>/<vendor>/<model>`. Local index only. |
+| `--reranker-key-env <name>` | By route | The environment variable that holds the hosted reranker's key: by default `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` or `CLOUDFLARE_API_TOKEN`. The `cloudflare` route also reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`. |
+| `--ffmpeg <path>` | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for video and for audio other than WAV. |
+| `--scene-threshold <x>` | `0.4` | The scene-change threshold for video frames, above 0 and below 1. Higher keeps fewer frames. |
+| `--frame-every <seconds>` | `10` | The longest gap between kept video frames, so a still shot still yields frames. |
+| `--language <code>` | detected per document | The language of the collection's speech, such as `fr`. Without it, Whisper detects each recording's. A language the speech model does not know is reported, and its words are not indexed. |
+| `--speech <id>` | the recorded choice, else `parakeet-tdt-0.6b-v3` | The [speech model](models.md#the-language-of-recordings): `parakeet-tdt-0.6b-v3`, for English and other European languages, or `whisper-large-v3-turbo` for any other. At `gidx setup` it records the choice in `<models>/speech.json` and installs that model; on other commands it picks the model for that run. |
+| `--allow-retention` | off | Let a hosted model run under its provider's retention terms (`"provider-terms"`): the hosted embedder (`--embedder`), the hosted space (`--space`), the hosted converters `index --convert-with` names and the capture service `index --capture-with` names. Without it, a hosted model that needs it fails with a message naming `--allow-retention`. |
+| `--no-embed-words` | words are sent | Never send a search's words to a hosted embedder unless the request asks (`--embed-query`). `GROVEINDEX_EMBED_WORDS=false` does the same for `gidx serve`. |
+| `--json` | off | Print JSON. Errors go to stderr as JSON. |
+| `-V`, `--version` | | Print the version. |
+| `-h`, `--help` | | Print help, for `gidx` or one command. |
 
 By default local models try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64 and use CPU elsewhere. A provider failure produces a warning and a CPU retry. Run `gidx --device cpu index` to force CPU once or set `GROVEINDEX_DEVICE=cpu` for subsequent commands. The flag takes precedence, so `--device auto` restores automatic selection for one command.
 
@@ -57,31 +57,35 @@ Each command that opens the local index also adds the CLAP audio space and the c
 
 ## Commands
 
-| Command                       | What it does                                                        |
-| ----------------------------- | ------------------------------------------------------------------- |
-| `gidx setup`                  | Install and verify the whole local baseline                         |
-| `gidx index [folder]`         | Bring the index up to date with the folder                          |
-| `gidx find [words...]`        | Find documents by words, example files, indexed documents, or a mix |
-| `gidx outliers <ids...>`      | Order documents by distance from the rest, most distant first       |
-| `gidx warm`                   | Open existing tables and load query models                          |
-| `gidx status`                 | Show the index's state                                              |
-| `gidx collections`            | List an index's collections                                         |
-| `gidx put [file]`             | Index documents you hand over, by id                                |
-| `gidx job <id>`               | Follow, pause, resume or cancel an ingest job                       |
-| `gidx patch [ids...]`         | Set declared fields on documents of any origin                      |
-| `gidx remove [ids...]`        | Remove documents you put, or the whole collection                   |
-| `gidx erase`                  | Delete every copy of removed documents now                          |
-| `gidx find-public <words...>` | Search public images, sounds and videos, ranked on this machine     |
-| `gidx save-public <hit>`      | Copy one public hit into the folder, then index it                  |
-| `gidx keys new`               | Create a bearer key and server entry                                |
-| `gidx signing-keys new`       | Create an Ed25519 pair                                              |
-| `gidx metrics-keys new`       | Create a credential for a server's [metrics](operations.md#metrics) |
-| `gidx token`                  | Mint a [signed read token](access.md#signed-tokens) offline         |
-| `gidx get <id>`               | Read one stored document                                            |
-| `gidx list`                   | Page through stored documents                                       |
-| `gidx serve`                  | Serve an index over HTTP, with MCP at `/mcp`                        |
-| `gidx adopt`                  | After a lost disk, take over an index's copy in a bucket            |
-| `gidx mcp`                    | Run the MCP server over stdio                                       |
+| Command | What it does |
+| --- | --- |
+| `gidx setup` | Install and verify the whole local baseline |
+| `gidx index [folder]` | Bring the index up to date with the folder |
+| `gidx find [words...]` | Find documents by words, example files, indexed documents, or a mix |
+| `gidx outliers <ids...>` | Order documents by distance from the rest, most distant first |
+| `gidx warm` | Open existing tables and load query models |
+| `gidx status` | Show the index's state |
+| `gidx collections` | List an index's collections |
+| `gidx put [file]` | Index documents you hand over, by id |
+| `gidx job <id>` | Follow, pause, resume or cancel an ingest job |
+| `gidx reindex` | Change a server's embedder without a gap |
+| `gidx patch [ids...]` | Set declared fields on documents of any origin |
+| `gidx remove [ids...]` | Remove documents you put, or the whole collection |
+| `gidx erase` | Delete every copy of removed documents now |
+| `gidx find-public <words...>` | Search public images, sounds and videos, ranked on this machine |
+| `gidx save-public <hit>` | Copy one public hit into the folder, then index it |
+| `gidx keys new` | Create a bearer key and server entry |
+| `gidx signing-keys new` | Create an Ed25519 pair |
+| `gidx metrics-keys new` | Create a credential for a server's [metrics](operations.md#metrics) |
+| `gidx token` | Mint a [signed read token](access.md#signed-tokens) offline |
+| `gidx get <id>` | Read one stored document |
+| `gidx list` | Page through stored documents |
+| `gidx serve` | Serve an index over HTTP, with MCP at `/mcp` |
+| `gidx adopt` | After a lost disk, take over an index's copy in a bucket |
+| `gidx snapshot` | Have a server keep the present state of its index |
+| `gidx snapshots` | List a server's snapshots, or delete one |
+| `gidx restore` | Set a server's index back to a snapshot |
+| `gidx mcp` | Run the MCP server over stdio |
 
 ### gidx setup
 
@@ -97,15 +101,15 @@ gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 
 `gidx setup` takes no target. It installs and verifies every piece of the local baseline in the models folder, and a second run downloads nothing when every piece is present and verified. Each piece is pinned by version and sha256, and checked on install.
 
-| Piece      | What                                                                                                         | Version                                                            | Size                                                                                                                                       | Downloads from                                                                                                                                                                      |
-| ---------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `siglip2`  | SigLIP 2 image and text model                                                                                | `onnx-community/siglip2-base-patch16-224-ONNX`, at a pinned commit | 689,657,771 bytes                                                                                                                          | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
-| `text`     | Bekko text model                                                                                             | `hotchpotch/bekko-embedding-v1-a25m`, at a pinned commit           | 233,712,076 bytes                                                                                                                          | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
-| `reranker` | MiniLM cross-encoder                                                                                         | `Xenova/ms-marco-MiniLM-L-6-v2`, at a pinned commit                | 23,856,961 bytes                                                                                                                           | the same hosts                                                                                                                                                                      |
-| `clap`     | CLAP audio and text model                                                                                    | pinned commit                                                      | 246,243,365 bytes                                                                                                                          | the same hosts                                                                                                                                                                      |
-| `speech`   | the speech model `--speech` names: Parakeet TDT 0.6B v3 with Silero VAD (default), or Whisper large-v3-turbo | pinned commits                                                     | Parakeet 671,607,391 plus Silero VAD 1,807,522 = 673,414,913 bytes; Whisper 2,991,020,839 bytes                                            | `huggingface.co` and its CDN                                                                                                                                                        |
-| `ffmpeg`   | the FFmpeg build for this platform, unpacked                                                                 | 9.1                                                                | linux-x64 145,953,296; linux-arm64 121,894,384; macOS arm64 66,848,272; Windows x64 110,590,976 bytes (a 29 to 120 MB download)            | `github.com` (BtbN/FFmpeg-Builds releases for Linux, GyanD/codexffmpeg releases for Windows), served by `release-assets.githubusercontent.com`; `ffmpeg.martin-riedl.de` for macOS  |
-| `browser`  | the Chromium headless shell, into `<models>/browsers`                                                        | Chrome for Testing 161.0.8219.4 (Playwright revision 1260)         | on disk: linux-x64 304,187,483; linux-arm64 300,806,374; macOS arm64 220,507,190; Windows x64 339,175,159 bytes (a 108 to 146 MB download) | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com`                                                                       |
+| Piece | What | Version | Size | Downloads from |
+| --- | --- | --- | --- | --- |
+| `siglip2` | SigLIP 2 image and text model | `onnx-community/siglip2-base-patch16-224-ONNX`, at a pinned commit | 689,657,771 bytes | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
+| `text` | Bekko text model | `hotchpotch/bekko-embedding-v1-a25m`, at a pinned commit | 233,712,076 bytes | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
+| `reranker` | MiniLM cross-encoder | `Xenova/ms-marco-MiniLM-L-6-v2`, at a pinned commit | 23,856,961 bytes | the same hosts |
+| `clap` | CLAP audio and text model | pinned commit | 246,243,365 bytes | the same hosts |
+| `speech` | the speech model `--speech` names: Parakeet TDT 0.6B v3 with Silero VAD (default), or Whisper large-v3-turbo | pinned commits | Parakeet 671,607,391 plus Silero VAD 1,807,522 = 673,414,913 bytes; Whisper 2,991,020,839 bytes | `huggingface.co` and its CDN |
+| `ffmpeg` | the FFmpeg build for this platform, unpacked | 9.1 | linux-x64 145,953,296; linux-arm64 121,894,384; macOS arm64 66,848,272; Windows x64 110,590,976 bytes (a 29 to 120 MB download) | `github.com` (BtbN/FFmpeg-Builds releases for Linux, GyanD/codexffmpeg releases for Windows), served by `release-assets.githubusercontent.com`; `ffmpeg.martin-riedl.de` for macOS |
+| `browser` | the Chromium headless shell, into `<models>/browsers` | Chrome for Testing 161.0.8219.4 (Playwright revision 1260) | on disk: linux-x64 304,187,483; linux-arm64 300,806,374; macOS arm64 220,507,190; Windows x64 339,175,159 bytes (a 108 to 146 MB download) | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com` |
 
 Recordings are taken to be in English by default. The default speech model also covers other European languages; for any other language run `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`, which hears the recordings already indexed again. Setup lists each speech model with its size and languages, and [The language of recordings](models.md#the-language-of-recordings) says more.
 
@@ -204,16 +208,16 @@ indexed: 3 written, 0 removed, 3 images, 0 audio windows and 3 texts embedded, 0
 #### Index web pages
 
 ```sh
-gidx index --urls pages.txt
+gidx index --url-file pages.txt
 gidx index --sitemap https://example.com/sitemap.xml
 ```
 
-`--urls <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. A URL keeps its fragment, so `https://app.example/#/docs/a` and `https://app.example/#/docs/b` are two pages. `--sitemap <url>` reads a urlset, or a sitemap index one level deep; commented-out entries are skipped, a namespace prefix (`<sm:url>`) is read, and a document whose root is neither `<urlset>` nor `<sitemapindex>` is refused, so it never empties the index. Either indexes those pages instead of the folder. No link is followed.
+`--url-file <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. A URL keeps its fragment, so `https://app.example/#/docs/a` and `https://app.example/#/docs/b` are two pages. `--sitemap <url>` reads a urlset, or a sitemap index one level deep; commented-out entries are skipped, a namespace prefix (`<sm:url>`) is read, and a document whose root is neither `<urlset>` nor `<sitemapindex>` is refused, so it never empties the index. Either indexes those pages instead of the folder. No link is followed.
 
-| Option            | What it does                                                                                                               |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Option | What it does |
+| --- | --- |
 | `--ignore-robots` | Index pages that robots.txt disallows. By default robots.txt is honoured, for the user-agent token `GroveIndex`, else `*`. |
-| `--rebuild`       | Also capture every page again.                                                                                             |
+| `--rebuild` | Also capture every page again. |
 
 Each page is one document:
 
@@ -228,7 +232,7 @@ A page with a stored `ETag` or `Last-Modified` gets a conditional request, and a
 
 Captures are kept in `<state>/web/pages/<sha256 of the URL>/`: `page.md`, `page.json`, `viewport.png` and `tileN.png`. Screenshots go nowhere else, except to a hosted embedder you pass and, with `--server`, to your server like any media.
 
-A page that is not indexed or not captured this run is printed as `skipped: <url> (<reason>)`, with reason `robots.txt` or `HTTP <status>`. When the host fails (robots.txt answers `5xx` or cannot be reached, or the page answers `5xx`), the reason is `robots.txt unavailable` or `HTTP <5xx>`, and a page captured before stays indexed from its stored capture, with `, stored capture kept` added:
+A page that is not indexed or not captured this run is printed as `skipped: <url> (<reason>)`, with reason `robots.txt` or `HTTP <status>`. When the host fails or is busy, a page captured before stays indexed from its stored capture, with `, stored capture kept` added. The reason is then `robots.txt unavailable` (it answers `5xx` or cannot be reached), `unreachable` (the page cannot be reached or does not load in time) or `HTTP <status>` with `5xx`, `408`, `425` or `429`. The other pages go on:
 
 ```text
 skipped: https://example.com/private (robots.txt)
@@ -244,8 +248,8 @@ With `--json`, the result is the sync result plus `skipped: [{ url, reason }]`.
 **Each captured page's address is sent to the service and can cost money.** Count first with `--dry-run`, which asks the service for nothing. Capturing needs `--allow-retention`, because the service keeps what it is sent under its own terms:
 
 ```sh
-gidx index --urls pages.txt --capture-with context-dev --dry-run
-gidx index --urls pages.txt --capture-with context-dev --allow-retention
+gidx index --url-file pages.txt --capture-with context-dev --dry-run
+gidx index --url-file pages.txt --capture-with context-dev --allow-retention
 ```
 
 ```text
@@ -293,16 +297,16 @@ gidx find notice period --passages 3               # up to three places in each 
 gidx find notice period --context 4000             # the pages or sections that matched
 ```
 
-| Option             | What it does                                                                                                                                                                                  |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--like <file>`    | An example image or audio file. Repeatable.                                                                                                                                                   |
-| `--like-id <id>`   | An indexed document as an example. Repeatable.                                                                                                                                                |
-| `--where <expr>`   | A field filter. Repeatable; all must hold.                                                                                                                                                    |
-| `--limit <n>`      | The most hits to return. Default 20, or 10 with `--context`.                                                                                                                                  |
-| `--passages <n>`   | Also print up to this many matching passages of each hit, 1 to 20.                                                                                                                            |
-| `--context <n>`    | Also print up to this many characters of [text around the matches](concepts.md#context) of each hit.                                                                                          |
-| `--embed-query`    | Also send an example image or recording to a hosted embedder, which sends it to that service. With `--allow-retention`, the index records the query under `provider-terms` before it is sent. |
-| `--no-embed-query` | Send nothing of this search to a hosted embedder; its spaces are left out and each is named in a `note: <space> left out of the words (<reason>)` line (`--json`: `spacesLeftOut`).           |
+| Option | What it does |
+| --- | --- |
+| `--like <file>` | An example image or audio file. Repeatable. |
+| `--like-id <id>` | An indexed document as an example. Repeatable. |
+| `--where <expr>` | A field filter. Repeatable; all must hold. |
+| `--limit <n>` | The most hits to return. Default 20, or 10 with `--context`. |
+| `--passages <n>` | Also print up to this many matching passages of each hit, 1 to 20. |
+| `--context <n>` | Also print up to this many characters of [text around the matches](concepts.md#context) of each hit. |
+| `--embed-query` | Also send an example image or recording to a hosted embedder, which sends it to that service. With `--allow-retention`, the index records the query under `provider-terms` before it is sent. |
+| `--no-embed-query` | Send nothing of this search to a hosted embedder; its spaces are left out and each is named in a `note: <space> left out of the words (<reason>)` line (`--json`: `spacesLeftOut`). |
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
 
@@ -442,6 +446,24 @@ gidx job <id> --pause     # or --resume, or --cancel
 
 Works on a local index and with `--server`. With `--wait`, the command exits 1 if a document failed. Cancelling keeps the documents already indexed.
 
+### gidx reindex
+
+```sh
+gidx reindex --server <url>            # what it takes, and how far it is
+gidx reindex --server <url> --start
+```
+
+Builds a server's index for the embedder its `--next-embedder` names, beside the one in use, and switches to it. [Change the embedder](operations.md#change-the-embedder) describes the steps. Without an option it prints the documents, those that are missing, the price and the disk space, and changes nothing. While a build goes on, it prints how far that is. `gidx job <id>` pauses, resumes or cancels the build. `gidx status` shows it too.
+
+| Option | What it does |
+| --- | --- |
+| `--start` | Build the new table, and switch to it once it is whole. |
+| `--switch` | Switch with documents still missing. Searches do not find their media until it is sent. |
+| `--back` | Go back to the embedder from before the switch. |
+| `--finish` | Drop the table that searches no longer read. There is no way back after it. |
+
+It works with `--server` only. For a local index, run `gidx index --rebuild` with the new embedder.
+
 ### gidx patch
 
 ```sh
@@ -477,25 +499,25 @@ gidx find-public red lantern --provider unsplash --provider pexels --dry-run
 
 Searches public images, sounds and videos live and ranks the hits here. Images are ranked by their thumbnails in the image space. Sounds (`--media audio`, Openverse) are ranked by embedding each hit's preview clip in the audio–text space, which needs `gidx setup`; previews that are not WAV need FFmpeg. Videos (`--media video`, Commons) are ranked by their poster in the image space and by their title and description. Nothing enters the index; [`gidx save-public`](#gidx-save-public) copies a hit in. Thumbnails, previews and vectors are kept for the query only.
 
-| Provider    | Key variable                           | Called          | Rules                                                                                                                            |
-| ----------- | -------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `openverse` | none (optional app credentials, below) | by default      | images and audio; thumbnails and previews for one query only; link the landing page, show "made using Openverse", do not hotlink |
-| `commons`   | none                                   | by default      | images and video; may be linked from `upload.wikimedia.org` with attribution                                                     |
-| `unsplash`  | `UNSPLASH_ACCESS_KEY`                  | only when named | may be hotlinked; saving first calls the photo's `download_location`                                                             |
-| `pexels`    | `PEXELS_API_KEY`                       | only when named | may be hotlinked; show a link back to Pexels                                                                                     |
-| `pixabay`   | `PIXABAY_API_KEY`                      | only when named | API replies kept in memory for 24 hours, as its terms require; do not hotlink                                                    |
+| Provider | Key variable | Called | Rules |
+| --- | --- | --- | --- |
+| `openverse` | none (optional app credentials, below) | by default | images and audio; thumbnails and previews for one query only; link the landing page, show "made using Openverse", do not hotlink |
+| `commons` | none | by default | images and video; may be linked from `upload.wikimedia.org` with attribution |
+| `unsplash` | `UNSPLASH_ACCESS_KEY` | only when named | may be hotlinked; saving first calls the photo's `download_location` |
+| `pexels` | `PEXELS_API_KEY` | only when named | may be hotlinked; show a link back to Pexels |
+| `pixabay` | `PIXABAY_API_KEY` | only when named | API replies kept in memory for 24 hours, as its terms require; do not hotlink |
 
 The keyed providers search images only; naming a provider that does not search the `--media` kind is `invalid_input`. Keys come only from the environment. A named provider whose key is not set fails with `credential_missing`, naming the variable.
 
-| Option             | What it does                                                                                                                                                                      |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--media <kind>`   | `image` (default), `audio` or `video`.                                                                                                                                            |
-| `--like <file>`    | An example image, or a sound with `--media audio`. It re-ranks the hits the words found and adds none. It leaves the machine only with `--embed-query` and a hosted `--embedder`. |
-| `--provider <id>`  | A provider from the table above. Repeatable. Default: `openverse` and `commons`, the providers that need no key.                                                                  |
-| `--licence <code>` | Keep only this licence: `cc0`, `pdm`, `by`, `by-sa`, `by-nc`, `by-nd`, `by-nc-sa`, `by-nc-nd`, the site licences `unsplash`, `pexels` and `pixabay`, or `unknown`. Repeatable.    |
-| `--limit <n>`      | The most hits. Default 10.                                                                                                                                                        |
-| `--dry-run`        | Check the query and report the calls it would make, without any request or embedding. Needs no model.                                                                             |
-| `--embed-query`    | With a hosted `--embedder`, send it the words, the thumbnails and the `--like` image to rank them. Without it a hosted embedder is refused before any request.                    |
+| Option | What it does |
+| --- | --- |
+| `--media <kind>` | `image` (default), `audio` or `video`. |
+| `--like <file>` | An example image, or a sound with `--media audio`. It re-ranks the hits the words found and adds none. It leaves the machine only with `--embed-query` and a hosted `--embedder`. |
+| `--provider <id>` | A provider from the table above. Repeatable. Default: `openverse` and `commons`, the providers that need no key. |
+| `--licence <code>` | Keep only this licence: `cc0`, `pdm`, `by`, `by-sa`, `by-nc`, `by-nd`, `by-nc-sa`, `by-nc-nd`, the site licences `unsplash`, `pexels` and `pixabay`, or `unknown`. Repeatable. |
+| `--limit <n>` | The most hits. Default 10. |
+| `--dry-run` | Check the query and report the calls it would make, without any request or embedding. Needs no model. |
+| `--embed-query` | With a hosted `--embedder`, send it the words, the thumbnails and the `--like` image to rank them. Without it a hosted embedder is refused before any request. |
 
 Each hit prints its provider, title, licence and version, duration in seconds when reported, landing page, attribution line and, for Openverse, its credit line:
 
@@ -559,35 +581,35 @@ gidx list --where media=image --limit 50     # the first page
 gidx list --limit 50 --offset 50             # the next
 ```
 
-| Option           | Default | What it does                                                 |
-| ---------------- | ------- | ------------------------------------------------------------ |
-| `--where <expr>` | none    | List only documents that match. Repeatable: every one holds. |
-| `--limit <n>`    | `20`    | How many documents to list. At most 1,000.                   |
-| `--offset <n>`   | `0`     | How many to pass over first.                                 |
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--where <expr>` | none | List only documents that match. Repeatable: every one holds. |
+| `--limit <n>` | `20` | How many documents to list. At most 1,000. |
+| `--offset <n>` | `0` | How many to pass over first. |
 
 ### gidx keys new
 
 Prints a bearer key, `secret`, and the `entry` for the server's configuration, which holds only its hash. [Access](access.md) explains keys and tokens.
 
-| Option                 | Default   | What it does                                                      |
-| ---------------------- | --------- | ----------------------------------------------------------------- |
-| `--collections <name>` | every one | A collection it opens. Repeatable.                                |
-| `--base-filter <json>` | none      | An array of filter terms that every document it reads must match. |
-| `--field-types <json>` | inferred  | The types of the filter's fields, such as `{"team":"string"}`.    |
-| `--scope <scope>`      | `read`    | `read`, or `write` for a key that may also change the index.      |
-| `--label <text>`       | none      | A name for the entry.                                             |
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--collections <name>` | every one | A collection it opens. Repeatable. |
+| `--base-filter <json>` | none | An array of filter terms that every document it reads must match. |
+| `--field-types <json>` | inferred | The types of the filter's fields, such as `{"team":"string"}`. |
+| `--scope <scope>` | `read` | `read`, or `write` for a key that may also change the index. |
+| `--label <text>` | none | A name for the entry. |
 
 ### gidx signing-keys new
 
 Prints an Ed25519 private key, `secret`, and the public `entry` for the server's configuration.
 
-| Option                           | Default   | What it does                                                 |
-| -------------------------------- | --------- | ------------------------------------------------------------ |
-| `--max-token-lifetime <seconds>` | required  | The longest a token signed with it may last.                 |
-| `--expires-at <seconds>`         | never     | When the key itself ends, in Unix seconds.                   |
-| `--collections <name>`           | every one | A collection its tokens may open. Repeatable.                |
-| `--base-filter <json>`           | none      | Filter terms that every document its tokens read must match. |
-| `--field-types <json>`           | inferred  | The types of the filter's fields.                            |
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--max-token-lifetime <seconds>` | required | The longest a token signed with it may last. |
+| `--expires-at <seconds>` | never | When the key itself ends, in Unix seconds. |
+| `--collections <name>` | every one | A collection its tokens may open. Repeatable. |
+| `--base-filter <json>` | none | Filter terms that every document its tokens read must match. |
+| `--field-types <json>` | inferred | The types of the filter's fields. |
 
 ### gidx metrics-keys new
 
@@ -597,15 +619,15 @@ Prints a credential for a server's [metrics](operations.md#metrics) and its `ent
 
 Mints a [signed read token](access.md#signed-tokens) offline.
 
-| Option                   | Default           | What it does                                  |
-| ------------------------ | ----------------- | --------------------------------------------- |
-| `--private-key <file>`   | required          | The signing key's `secret`, as a PEM file.    |
-| `--key-id <id>`          | required          | The `keyId` of the signing key's entry.       |
-| `--expires-at <seconds>` | required          | When the token ends, in Unix seconds.         |
-| `--collections <name>`   | the signing key's | A collection it opens. Repeatable.            |
-| `--filter <json>`        | none              | Filter terms to add to the signing key's own. |
-| `--sub <id>`             | none              | An opaque user id, which the server logs.     |
-| `--jti <id>`             | none              | An id for the token, which the server logs.   |
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--private-key <file>` | required | The signing key's `secret`, as a PEM file. |
+| `--key-id <id>` | required | The `keyId` of the signing key's entry. |
+| `--expires-at <seconds>` | required | When the token ends, in Unix seconds. |
+| `--collections <name>` | the signing key's | A collection it opens. Repeatable. |
+| `--filter <json>` | none | Filter terms to add to the signing key's own. |
+| `--sub <id>` | none | An opaque user id, which the server logs. |
+| `--jti <id>` | none | An id for the token, which the server logs. |
 
 ### gidx serve
 
@@ -614,31 +636,45 @@ gidx serve --config server.json --folder ~/photos --port 7700
 gidx --server http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. It makes the index folder when there is none, and ends with `store_settings_invalid` when it cannot make or write it. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. It makes the index folder when there is none, and ends with `store_settings_invalid` when it cannot make or write it. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `reindex`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
 
-| Option                               | Default             | What it does                                                                                                                                                                                                                |
-| ------------------------------------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--config <file>`                    | none                | The server JSON with [keys](access.md) and [fields](server.md#declare-fields). This or `--config-json` is required.                                                                                                         |
-| `--config-json <json>`               | none                | The same JSON itself, for a host that passes it as a secret in the environment.                                                                                                                                             |
-| `--body-limit <bytes>`               | 268435456           | Largest HTTP request body in bytes, from 1 to 268435456 (256 MiB). Larger bodies return HTTP 413 (`payload_too_large`).                                                                                                     |
-| `--cache-limit <bytes>`              | a quarter of memory | Bytes for the LanceDB caches, shared by every store in the process. See [Memory](operations.md#memory).                                                                                                                     |
-| `--body-budget <bytes>`              | an eighth of memory | Bytes of request bodies held at once. Past it, HTTP 429 (`quota_exceeded`).                                                                                                                                                 |
-| `--stop-timeout <ms>`                | `20000`             | Milliseconds requests in progress may finish after SIGTERM or SIGINT, from 0 to 600000. See [Stopping](operations.md#stopping).                                                                                             |
-| `--restarts <n>`                     | none                | How many times what runs this server started it again after it stopped by itself. `status` answers it as `server.restarts`. The [Cloudflare template](deploy.md#always-on) sets it.                                         |
-| `--wanted-region <region>`           | none                | The region this server should run in. When Cloudflare says it runs in another, `status` answers both, as `server.region` and `server.wantedRegion`, and the server logs it once.                                            |
-| `--host [host]`                      | `127.0.0.1`         | Listen on this address. Bare `--host` binds all interfaces (`0.0.0.0`).                                                                                                                                                     |
-| `--port <n>`                         | `7700`              | The port. `0` picks a free one.                                                                                                                                                                                             |
-| `--allow-root <dir>`                 | none                | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root.                                                      |
-| `--blob-source <uri>`                | none                | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`.                                                                                                                            |
-| `--blob-endpoint <url>`              | none                | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                                                                                                        |
-| `--blob-region <name>`               | none                | An `s3://` source's region.                                                                                                                                                                                                 |
-| `--blob-credential <field=VARIABLE>` | none                | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                                                                       |
-| `--copy <url>`                       | none                | Keep a [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket): an `s3://bucket/prefix` URL.                                                                                                               |
-| `--copy-endpoint <url>`              | none                | The copy's endpoint, for an S3-compatible store such as R2.                                                                                                                                                                 |
-| `--copy-region <region>`             | none                | The copy's region.                                                                                                                                                                                                          |
-| `--copy-credential <field=VARIABLE>` | the AWS variables   | A credential field of the copy (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                                                                    |
-| `--follow`                           | off                 | Follow the copy and only read: download it into the empty folder `--index` names, keep up with it, and answer searches from it. Needs `--copy`.                                                                             |
-| `--saved-in-copy`                    | off                 | For a [disk that does not outlive the server](operations.md#a-disk-that-does-not-outlive-the-server): answer a save once the copy has it, show it in searches only then, and start by taking the copy over. Needs `--copy`. |
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--config <file>` | none | The server JSON with [keys](access.md) and [fields](server.md#declare-fields). This or `--config-json` is required. |
+| `--config-json <json>` | none | The same JSON itself, for a host that passes it as a secret in the environment. |
+| `--body-limit <bytes>` | 268435456 | Largest HTTP request body in bytes, from 1 to 268435456 (256 MiB). Larger bodies return HTTP 413 (`payload_too_large`). |
+| `--cache-limit <bytes>` | a quarter of memory | Bytes for the LanceDB caches, shared by every store in the process. See [Memory](operations.md#memory). |
+| `--body-budget <bytes>` | an eighth of memory | Bytes of request bodies held at once. Past it, HTTP 429 (`quota_exceeded`). |
+| `--stop-timeout <ms>` | `20000` | Milliseconds requests in progress may finish after SIGTERM or SIGINT, from 0 to 600000. See [Stopping](operations.md#stopping). |
+| `--restarts <n>` | none | How many times what runs this server started it again after it stopped by itself. `status` answers it as `server.restarts`. The [Cloudflare template](deploy.md#always-on) sets it. |
+| `--wanted-region <region>` | none | The region this server should run in. When Cloudflare says it runs in another, `status` answers both, as `server.region` and `server.wantedRegion`, and the server logs it once. |
+| `--next-embedder <name>` | none | The embedder that [`gidx reindex`](#gidx-reindex) builds the index for, beside `--embedder`: `siglip2`, `scripted` or a hosted `<route>/<vendor>/<model>`. |
+| `--next-embedder-key-env <name>` | `GROVEINDEX_NEXT_EMBEDDER_KEY` | The environment variable that holds its key. |
+| `--next-embedder-profile <name>` | none | Its AWS profile, for a `bedrock` one, in place of a key. |
+| `--next-embedder-dimension <n>` | the model's own | Its vector length. |
+| `--next-embedder-region <region>` | none | Its region. |
+| `--host [host]` | `127.0.0.1` | Listen on this address. Bare `--host` binds all interfaces (`0.0.0.0`). |
+| `--port <n>` | `7700` | The port. `0` picks a free one. |
+| `--allow-root <dir>` | none | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root. |
+| `--blob-source <uri>` | none | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`. |
+| `--blob-endpoint <url>` | none | An `s3://` source's endpoint, for an S3-compatible store such as R2. |
+| `--blob-region <name>` | none | An `s3://` source's region. |
+| `--blob-credential <field=VARIABLE>` | none | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable. |
+| `--copy <url>` | none | Keep a [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket): an `s3://bucket/prefix` URL. |
+| `--copy-endpoint <url>` | none | The copy's endpoint, for an S3-compatible store such as R2. |
+| `--copy-region <region>` | none | The copy's region. |
+| `--copy-credential <field=VARIABLE>` | the AWS variables | A credential field of the copy (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable. |
+| `--follow` | off | Follow the copy and only read: download it into the empty folder `--index` names, keep up with it, and answer searches from it. Needs `--copy`. |
+| `--saved-in-copy` | off | For a [disk that does not outlive the server](operations.md#a-disk-that-does-not-outlive-the-server): answer a save once the copy has it, show it in searches only then, and start by taking the copy over. Needs `--copy`. |
+| `--take-over` | off | Run [two servers of one index](operations.md#two-servers-one-that-takes-over), each with this flag: one writes, the other answers searches and takes over by itself when the first is lost. Needs `--copy`, and answers a save once the copy has it. |
+| `--own-url <url>` | none | With `--take-over`: where the other server reaches this one, to pass on what only the writer answers. |
+| `--peer <url>` | none | With `--take-over`: the `--own-url` of the other server. What only the writer answers is passed on there, with the caller's credential, and to no other address. Repeatable. |
+| `--backup <url>` | none | Keep [snapshots of the index](operations.md#snapshots) in another place in a bucket: an `s3://bucket/prefix` URL. Needs `--copy`. |
+| `--backup-endpoint <url>` | the copy's | That place's endpoint. |
+| `--backup-region <region>` | the copy's | That place's region. |
+| `--backup-credential <field=VARIABLE>` | the copy's | A credential field of that place, as `--copy-credential`. Repeatable. |
+| `--backup-every <time>` | only when asked | Take a snapshot this often, such as `24h`. |
+| `--backup-keep <time>` | `30d` | How long to keep each snapshot, in `m`, `h` or `d`. |
 
 For a [copy in a bucket](operations.md#a-copy-in-a-bucket), set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. Use `--copy-credential` to supply a different mapping. A bucket used as a blob source has its own explicit `--blob-credential` mapping and [SDK requirements](server.md#read-media-by-hash).
 
@@ -659,6 +695,36 @@ gidx adopt --index /data --copy s3://bucket/index --copy-endpoint https://s3.exa
 
 After a lost disk, makes the empty folder `--index` names the writer of the index's [copy in a bucket](operations.md#a-copy-in-a-bucket), and downloads the copy into it. Start the server on the folder afterwards. A server that still ran on the old folder stops taking saves. A folder that holds an index is refused, and nothing in it is changed. If the command ends early, run it again on the same folder. Takes `--copy`, `--copy-endpoint`, `--copy-region` and `--copy-credential`, as [`gidx serve`](#gidx-serve) does.
 
+### gidx snapshot
+
+```sh
+gidx snapshot --server https://index.example.com
+gidx snapshot --server https://index.example.com --keep 90d
+```
+
+Has the server keep the present state of its index as a [snapshot](operations.md#snapshots), and waits until it is whole. Everything the server answered before the command is in it. `--keep` sets how long it is kept, in `m`, `h` or `d`; the default is the server's `--backup-keep`. Needs a server started with `--backup`, and a write key that is limited to no collection.
+
+### gidx snapshots
+
+```sh
+gidx snapshots --server https://index.example.com
+gidx snapshots --server https://index.example.com --delete 2026-01-05T09-30-00-1a2b3c
+```
+
+Lists the snapshots, the newest first: the id, when it was taken, how long it is kept and its size. `--delete` deletes one before its time.
+
+### gidx restore
+
+```sh
+gidx restore latest --server https://index.example.com
+gidx restore 2026-01-05T09-30-00-1a2b3c --server https://index.example.com --bring-back
+gidx restore latest --backup s3://other-bucket/snapshots --copy s3://new-bucket/index --bring-back
+```
+
+With `--server`, sets the server's index back to a [snapshot](operations.md#restore-a-snapshot), by its id or `latest`, and waits until the server has started again with it. Prints the saves since then that are not in it. What was removed since stays removed; `--bring-back` brings it back. Needs what `gidx snapshot` needs, and a server that is started again when it ends.
+
+Without `--server`, makes the empty place `--copy` names the copy of a new index with the state of the snapshot. Everything in the snapshot comes back, so it needs `--bring-back`. Takes `--copy`, `--copy-endpoint`, `--copy-region`, `--copy-credential`, `--backup`, `--backup-endpoint`, `--backup-region` and `--backup-credential`, as [`gidx serve`](#gidx-serve) does.
+
 ### gidx mcp
 
 ```sh
@@ -670,21 +736,23 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 ## Environment variables
 
-| Variable                                                                                                                           | Read by                                      | What it holds                                                                            |
-| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `GROVEINDEX_API_KEY`                                                                                                               | `--server`                                   | The server's API key (rename with `--server-key-env`)                                    |
-| `GROVEINDEX_<FLAG>`                                                                                                                | `serve`                                      | Any flag of `serve`, such as `GROVEINDEX_COPY_ENDPOINT` ([settings](deploy.md#settings)) |
-| `GROVEINDEX_EMBEDDER_KEY`, `GROVEINDEX_SPACE_KEY`, `GROVEINDEX_TEXT_KEY`, `GROVEINDEX_RERANKER_KEY`                                | `serve`                                      | The key of each hosted service, when no `--…-key-env` names a variable                   |
-| `GROVEINDEX_MODELS`                                                                                                                | every command                                | The model folder, when `--models` is not given                                           |
-| `GROVEINDEX_DEVICE`                                                                                                                | local inference                              | Device mode when `--device` is absent (`auto` or `cpu`)                                  |
-| `GROVEINDEX_STATE`                                                                                                                 | every command                                | The state directory, when `--state` is not given                                         |
-| `GROVEINDEX_FFMPEG`                                                                                                                | commands that decode audio                   | The FFmpeg binary, when `--ffmpeg` is not given                                          |
-| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                   | `find-public`, `mcp --public`                | Openverse app credentials, for higher rate limits                                        |
-| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                                                         | `find-public`, `save-public`, `mcp --public` | The key of each keyed provider, read only when it is named                               |
-| `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `find-public`, `save-public`, `mcp --public` | Other endpoints for the providers, such as a test server                                 |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                                                  | `serve`, `adopt`                             | Default credentials of the copy                                                          |
-| the names given to `--copy-credential`                                                                                             | `serve`, `adopt`                             | Explicit credentials of the copy                                                         |
-| the names given to `--blob-credential`                                                                                             | `serve`                                      | `s3://` blob source credentials                                                          |
+| Variable | Read by | What it holds |
+| --- | --- | --- |
+| `GROVEINDEX_API_KEY` | `--server` | The server's API key (rename with `--server-key-env`) |
+| `GROVEINDEX_<FLAG>` | `serve` | Any flag of `serve`, such as `GROVEINDEX_COPY_ENDPOINT` ([settings](deploy.md#settings)) |
+| `GROVEINDEX_EMBEDDER_KEY`, `GROVEINDEX_NEXT_EMBEDDER_KEY`, `GROVEINDEX_SPACE_KEY`, `GROVEINDEX_TEXT_KEY`, `GROVEINDEX_RERANKER_KEY` | `serve` | The key of each hosted service, when no `--…-key-env` names a variable |
+| `GROVEINDEX_MODELS` | every command | The model folder, when `--models` is not given |
+| `GROVEINDEX_DEVICE` | local inference | Device mode when `--device` is absent (`auto` or `cpu`) |
+| `GROVEINDEX_EXACT_VECTORS` | every search | `true` compares every vector in place of using the [vector index](bench.md#vector-index), to measure what the index saves. Slow on a large collection |
+| `GROVEINDEX_STATE` | every command | The state directory, when `--state` is not given |
+| `GROVEINDEX_FFMPEG` | commands that decode audio | The FFmpeg binary, when `--ffmpeg` is not given |
+| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | `find-public`, `mcp --public` | Openverse app credentials, for higher rate limits |
+| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY` | `find-public`, `save-public`, `mcp --public` | The key of each keyed provider, read only when it is named |
+| `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `find-public`, `save-public`, `mcp --public` | Other endpoints for the providers, such as a test server |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `serve`, `adopt` | Default credentials of the copy |
+| the names given to `--copy-credential` | `serve`, `adopt` | Explicit credentials of the copy |
+| the names given to `--backup-credential` | `serve` | Explicit credentials of the snapshots' place |
+| the names given to `--blob-credential` | `serve` | `s3://` blob source credentials |
 
 ## Output and errors
 

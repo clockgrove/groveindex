@@ -17,7 +17,7 @@ import type { Transcriber } from "./transcriber.ts";
 import { mediaOf, soundOf } from "./media.ts";
 import { GroveIndexError } from "./errors.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
-import { type Embedder, hostedOf, inputsOf } from "./embedder.ts";
+import { type Embedder, hostedOf, inputsOf, textFirst } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderMatches, folderSource } from "./folder.ts";
 import { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
@@ -249,8 +249,11 @@ export async function openSurfaceIndex(
     fields: own = {},
     bodyLimit,
     load = loadEmbedder,
+    idle,
   }: {
     readOnly?: boolean;
+    /** It is not searched yet, so its models load on first use. */
+    idle?: boolean;
     store?: StoreSpec;
     fields?: Fields;
     bodyLimit?: number;
@@ -295,7 +298,11 @@ export async function openSurfaceIndex(
     localModels && !o.spaces?.some((space) => hostedOf(space) && inputsOf(space).includes("text"));
   const spaces = [
     ...(defaults && !endpoint && !o.spaces?.some((space) => space.passageModel)
-      ? [await loadTextModel(o.models ?? defaultModelsDir())]
+      ? [
+          await loadTextModel(o.models ?? defaultModelsDir(), undefined, {
+            later: store !== undefined,
+          }),
+        ]
       : []),
     ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
     ...(endpoint ? [endpoint] : []),
@@ -303,12 +310,12 @@ export async function openSurfaceIndex(
   ];
   await queriesHere([embedder, ...spaces], o.models ?? defaultModelsDir());
   const { spaces: _audioSpaces, ...audioRest } = audio;
-  // A server's index can take minutes to come from its copy. The models that load on first use
-  // load meanwhile, one after the other. What fails here fails again when the server warms, which
+  // A server's index can take minutes to come from its copy. What embeds a search's words loads
+  // meanwhile, one model after the other. What fails here fails again when the server warms, which
   // reports it.
-  if (store !== undefined)
+  if (store !== undefined && !idle)
     void (async () => {
-      for (const space of [embedder, ...spaces] as Embedder[]) await space.warm?.();
+      for (const space of textFirst([embedder, ...spaces])) await space.warm?.();
     })().catch(() => {});
   return openIndex({
     backend: "local",

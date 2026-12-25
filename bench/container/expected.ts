@@ -20,27 +20,22 @@ export const note = (id: string, version: number, parts = 3) => ({
 const group = (version: number) => `patched${version}`;
 
 /**
- * What each document is known to hold, and what a write without an answer asked for: a version, with
- * a half added once its field is patched, or 0 when it is gone.
+ * What each document is known to hold, and what the writes without an answer asked for since, in
+ * their order: a version, with a half added once its field is patched, or 0 when it is gone. The
+ * next server finishes what a killed one had begun beside the writes it answers itself. So such a
+ * write can show at any time, until it is seen or a newer write of its document is answered.
  */
 export class Expected {
   readonly known = new Map<string, number>();
   readonly asked = new Map<string, Set<number>>();
   readonly jobs = new Map<string, string[]>();
-  /**
-   * What was written without an answer since the last answered write. The next writer finishes what a
-   * killed one had begun, so a search can show such a write only after another one is answered.
-   */
-  private readonly open = new Set<string>();
 
   async write(ids: string[], version: number, run: () => Promise<unknown>) {
     for (const id of ids) {
       const asked = this.asked.get(id) ?? new Set();
       this.asked.set(id, asked.add(version));
-      this.open.add(id);
     }
     await run();
-    this.open.clear();
     for (const id of ids) {
       this.known.set(id, version);
       this.asked.delete(id);
@@ -72,7 +67,7 @@ export class Expected {
     const there = await listed();
     const listAgain = async () => {
       const now = await listed();
-      for (const other of this.open) {
+      for (const other of this.asked.keys()) {
         if (now.has(other)) there.add(other);
         else there.delete(other);
       }
@@ -90,7 +85,7 @@ export class Expected {
       if (id.startsWith("job-") && this.asked.has(id)) return;
       if (there.has(id) !== version > 0) {
         // The new server can finish a write without an answer between the list and this read.
-        assert.ok(again && this.open.has(id), `${id} in the list`);
+        assert.ok(again && this.asked.has(id), `${id} in the list`);
         await listAgain();
         return checkOne(id, false);
       }
@@ -112,12 +107,17 @@ export class Expected {
         }
       } catch (error) {
         // The new server can finish a write without an answer between the read and a search.
-        if (!again || !this.open.has(id)) throw error;
+        if (!again || !this.asked.has(id)) throw error;
         await listAgain();
         return checkOne(id, false);
       }
+      if (held === this.known.get(id)) return;
       this.known.set(id, held);
-      if (!this.open.has(id)) this.asked.delete(id);
+      // It is there, so nothing from before it comes any more.
+      const asked = [...(this.asked.get(id) ?? [])];
+      const later = asked.slice(asked.indexOf(held) + 1);
+      if (later.length) this.asked.set(id, new Set(later));
+      else this.asked.delete(id);
     };
     const ids = [...new Set([...this.known.keys(), ...this.asked.keys()])];
     for (let i = 0; i < ids.length; i += 8)

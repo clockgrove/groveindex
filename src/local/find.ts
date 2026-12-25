@@ -39,7 +39,8 @@ import {
   rankingsFor,
 } from "../find.ts";
 import { spacesNeedingTerms } from "../indexer.ts";
-import { embedding, staged } from "../telemetry.ts";
+import { embedWords } from "../query-words.ts";
+import { staged } from "../telemetry.ts";
 import { DEFAULT_ORIGIN } from "../source.ts";
 import type { Hit } from "../store.ts";
 import type { IndexState } from "./state.ts";
@@ -92,11 +93,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
         free.map(async (e) =>
           (await index.store.mayHold?.(kindsRanked(e, index.spaces))) === false
             ? [NOTHING_HELD]
-            : embedding(
-                "text",
-                [{}],
-                async () => e.embedQueries?.([words]) ?? e.embedTexts([words]),
-              ),
+            : embedWords(e, words),
         ),
       ),
     );
@@ -132,13 +129,12 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   checkDeadline();
   const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
   const chosen = index.o.reranker;
+  // It reorders the leading documents, so a page past them stays as it is.
+  const reorders = page.offset < (chosen?.documents ?? RERANK_LIMIT);
+  // A keyword search sends nothing to any service.
+  const allowed = chosen?.hosted ? mode !== "keyword" : !index.spaces.some(hostedOf);
   const classify =
-    words &&
-    !examples.length &&
-    !q.merge &&
-    (chosen?.hosted !== undefined || !index.spaces.some(hostedOf))
-      ? chosen
-      : undefined;
+    words && !examples.length && !q.merge && reorders && allowed ? chosen : undefined;
   const pool = poolFor(candidateLimit);
   const perDocument = classify?.passages ?? 1;
   const reads = classify?.documents ?? RERANK_LIMIT;
@@ -152,6 +148,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   let ranked: Hit[];
   let lists: Hit[][] = [];
   let total: number | undefined;
+  let deeper = false;
   const signals = new Map<string, Signal[]>();
   if (rankings.length === 0 && mode === "vector") {
     ranked = [];
@@ -173,7 +170,10 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     // on how deep it reads. A reranker reorders the leading `reads` documents, so with one
     // every page builds the order at least that far and reranks the same window.
     const step = candidateLimit + 1;
-    const needed = Math.max(page.offset + candidateLimit + 1, classify ? reads : 0);
+    // A search merged over indexes first takes what the first pool holds, and reads on only when
+    // it asks for more than that.
+    const wanted = limit > pool ? limit : candidateLimit;
+    const needed = Math.max(page.offset + wanted + 1, classify ? reads : 0);
     const canonical: Hit[] = [];
     const seen = new Set<string>();
     const read = await firstRead(asked, rankings, mode === "vector" ? "" : words, fields, pool);
@@ -200,6 +200,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
       for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, whole)))
         if (!seen.has(documentOf(hit))) canonical.push(hit);
     lists = deep.lists;
+    deeper = q.merge !== undefined && !deep.done;
     // The deeper rows only give a reranker passages: the ranking is the same with or without one.
     const leading = deep.leading;
     ranked = canonical;
@@ -264,7 +265,9 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     checkDeadline();
     // Documents without a passage to read keep their places; the others fill the rest.
     const places = groups.flatMap((group, i) => (group.length > 0 ? [i] : []));
-    if (places.length > 0) {
+    // No service is paid for one passage alone, which has nothing to change places with.
+    const paidAlone = classify.hosted !== undefined && groups.flat().length === 1;
+    if (places.length > 0 && places.at(-1)! >= page.offset && !paidAlone) {
       try {
         const read = places.map((i) => groups[i]!);
         const reordered = await staged("rerank", () => rerank(words, read, classify));
@@ -358,6 +361,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   // A build that never finished still holds what a source wrote; `put` alone writes none.
   const fromSource = !fresh && builtFrom === null && (await fromElsewhere(index));
   return {
+    ...(deeper && { nextCursor: String(page.offset + top.length) }),
     ...continuation,
     ...(q.merge && {
       merge: {

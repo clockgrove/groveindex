@@ -2,9 +2,8 @@ name: Server image
 
 # Builds the slim server image from this checkout, runs it from the Compose recipe behind its TLS
 # proxy, updates it there while searches and saves go on, and packs the Cloudflare template onto it, and
-# the app of docs/deploy.md that has the server in its own Worker. A run by hand also builds, runs and
-# scans the full image.
-# Not a required check. The release builds both images, proves them and publishes them (release.yml).
+# the app of docs/deploy.md that has the server in its own Worker. It also builds, runs and scans the
+# full image. Runs by hand. The release builds both images, proves them and publishes them (release.yml).
 #
 # A run by hand on main with `trial: push` does none of that. It builds both images from a commit
 # of main, proves and scans them as a release does, pushes them under `trial-<commit>` and
@@ -12,8 +11,6 @@ name: Server image
 # the Deploy to Cloudflare button can then be tried before a release. `trial: remove` deletes the
 # branch and every image whose tags all begin with `trial-`.
 on:
-  pull_request:
-    paths: ["deploy/**", "docs/deploy.md", "bench/container/host.ts", "bench/container/src/**", "src/**", "scripts/image.ts", "scripts/prove-*.ts", "scripts/traffic.ts", "package.json", "tsconfig*.json", "pnpm-lock.yaml", ".github/workflows/server-image.yml"]
   workflow_dispatch:
     inputs:
       trial:
@@ -73,7 +70,7 @@ jobs:
         run: |
           key=$(node ../../src/cli.ts keys new --scope write --json)
           {
-            echo "GROVEINDEX_IMAGE=ghcr.io/clockgrove/groveindex:$(node -p 'require("../../package.json").version')-slim"
+            echo "GROVEINDEX_IMAGE=groveindex:built-slim"
             echo "GROVEINDEX_DOMAIN=localhost"
             echo "GROVEINDEX_CONFIG_JSON='$(jq -c '{keys: [.entry]}' <<< "$key")'"
             echo "GROVEINDEX_EMBEDDER=scripted"
@@ -91,7 +88,9 @@ jobs:
           docker build --tag groveindex:next - <<< "FROM $slim
           LABEL update=next"
           docker build --tag groveindex:broken - <<< "FROM $slim
-          ENTRYPOINT [\"sleep\", \"infinity\"]"
+          USER root
+          RUN printf '#!/bin/sh\nexec sleep infinity\n' > /opt/node/bin/gidx && chmod +x /opt/node/bin/gidx
+          USER groveindex"
           node ../../scripts/prove-update.ts https://localhost:8443 "$secret" groveindex:next groveindex:broken
 
           # Moves the index to a folder, as docs/deploy.md says.
@@ -120,8 +119,7 @@ jobs:
       - name: Dry-run the Cloudflare deploy on that image
         working-directory: deploy/cloudflare
         run: |
-          slim="ghcr.io/clockgrove/groveindex:$(node -p 'require("../../package.json").version')-slim"
-          sed -i -E "s#^FROM ghcr\.io/\S+ AS (full|slim)#FROM $slim AS \1#" Dockerfile
+          sed -i -E "s#^FROM ghcr\.io/\S+ AS (full|slim)#FROM groveindex:built-slim AS \1#" Dockerfile
           npm ci --ignore-scripts
           ../../node_modules/.bin/tsc --project .
           npx wrangler deploy --dry-run

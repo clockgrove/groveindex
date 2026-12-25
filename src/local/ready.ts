@@ -4,6 +4,7 @@ import type { IndexStatus } from "../contract/status.ts";
 import { GroveIndexError } from "../errors.ts";
 import { unsupportedFormat } from "../index-format.ts";
 import type { IndexState } from "./state.ts";
+import { textFirst } from "../embedder.ts";
 
 export function readFormat(
   index: IndexState,
@@ -18,12 +19,17 @@ export function readFormat(
 export function warm(index: IndexState, options?: ReadOptions): Promise<Record<string, never>> {
   return withDeadline(options, async (signal) => {
     await index.store.warm?.(signal);
-    for (const space of index.spaces) {
+    for (const space of textFirst(index.spaces)) {
       checkDeadline();
       await space.warm?.();
     }
     return {};
   });
+}
+
+/** Loads what embeds pictures and sound, which `warm` leaves out. */
+export async function warmMedia(index: IndexState): Promise<void> {
+  for (const space of index.spaces) await space.warmMedia?.();
 }
 
 /** What keeps an index from being searched: its models, its store, or nothing. */
@@ -32,13 +38,13 @@ export function unready(
   options?: ReadOptions,
 ): Promise<"models" | "store" | "restored" | undefined> {
   return withDeadline(options, async () => {
-    const { folderStore } = index;
-    if (folderStore?.unproven) {
-      if (folderStore.damage === undefined) return "restored";
+    const { keptStore } = index;
+    if (keptStore?.unproven) {
+      if (keptStore.damage === undefined) return "restored";
       throw new GroveIndexError(
         "store_corrupt",
         "The index was restored from its copy in the bucket and is still damaged.",
-        { hint: folderStore.remedy, details: { table: folderStore.damage } },
+        { hint: keptStore.remedy, details: { table: keptStore.damage } },
       );
     }
     if (!index.spaces.every((space) => space.ready?.() ?? true)) return "models";

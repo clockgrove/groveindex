@@ -223,15 +223,17 @@ interface On {
   env: Record<string, string>;
   since: number;
   version: string;
-  /** Whether it was told to take the index over. */
+  /** Whether it was told to take the index over, or did so by itself. */
   told?: boolean;
+  /** Whether it began beside a writer where the servers take over by themselves. */
+  second?: boolean;
 }
 
 /** Whether a server writes the index: it was started to, or was told to while it followed. */
-const writes = (on: On) => !on.env.GROVEINDEX_FOLLOW || on.told === true;
+const writes = (on: On) => (!on.env.GROVEINDEX_FOLLOW && !on.second) || on.told === true;
 
 /** A Container whose server answers after 3 s, and is ready after 20 s. */
-function fake(cf: { image: string; bad: Set<string>; dead: string }) {
+function fake(cf: { image: string; bad: Set<string>; dead: string; running: () => On[] }) {
   let end = (_: Error) => {};
   let ended = Promise.resolve();
   const container = {
@@ -254,6 +256,7 @@ function fake(cf: { image: string; bad: Set<string>; dead: string }) {
         size: options.instance,
         version: options.labels.version,
         since: Date.now(),
+        second: "GROVEINDEX_TAKE_OVER" in options.env && cf.running().some(writes),
       };
       const { promise, reject } = Promise.withResolvers<void>();
       promise.catch(() => {});
@@ -268,9 +271,9 @@ function fake(cf: { image: string; bad: Set<string>; dead: string }) {
       if (container.on) container.on.told = true;
     },
     destroy: async () => container.stop(),
-    stop() {
+    stop(code = 137) {
       container.on = undefined;
-      end(new Error("exit code 137"));
+      end(new Error(`exit code ${code}`));
     },
     getTcpPort: () => ({
       async fetch(url: string) {
@@ -338,6 +341,45 @@ test("an update to another place for the index starts a server of its own, which
   });
   assert.ok(followed);
   assert.deepEqual(cf.running().map(writes), [true]);
+});
+
+test("a second server runs beside the first, gets what the first cannot answer, and serves once it writes", async (t) => {
+  const cf = await cloudflare(t);
+  const settings = { GROVEINDEX_A: "1", GROVEINDEX_SECRET: "", GROVEINDEX_TAKE_OVER: "true" };
+  cf.deploy({
+    env: { GROVEINDEX_TAKE_OVER: "true", GROVEINDEX_SETTINGS: JSON.stringify(settings) },
+  });
+  await cf.pass(3 * MINUTE);
+  const [a, b] = ["a", "b"].map((name) => cf.object(name).container);
+  assert.ok(writes(a!.on!) && !writes(b!.on!));
+  assert.equal((cf.object("router").kept.get("route") as { serving: string }).serving, "a");
+
+  // The first one is lost. No search waits for its new start.
+  a!.stop();
+  assert.equal((await cf.ask()).status, 200);
+  assert.equal(a!.on, undefined);
+  // The second one takes over. The first one starts again at once, as the second.
+  b!.on!.told = true;
+  await cf.pass(5 * SECOND);
+  assert.ok(a!.on && !writes(a!.on));
+  a!.stop(75);
+  await cf.pass(3 * SECOND);
+  assert.ok(a!.on);
+  await cf.pass(2 * MINUTE);
+  assert.equal((cf.object("router").kept.get("route") as { serving: string }).serving, "b");
+  assert.equal((await cf.ask()).status, 200);
+
+  // An update starts the new version in the place of the one that stands by, then both run it.
+  cf.deploy({ image: "two" });
+  await cf.pass(3 * MINUTE, async () => {
+    assert.equal((await cf.ask()).status, 200);
+    assert.ok(cf.running().length <= 2);
+  });
+  assert.deepEqual(
+    cf.running().map(({ image }) => image),
+    ["two", "two"],
+  );
+  assert.equal(cf.running().filter(writes).length, 1);
 });
 
 test("an update moves the requests once the new server is ready, wherever the router is lost", async (t) => {

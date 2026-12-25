@@ -9,7 +9,6 @@ import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { canonicalizePut } from "../src/push.ts";
 import { LanceStore } from "../src/lance-store.ts";
-import { lock } from "../src/ledger-lock.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
@@ -227,10 +226,17 @@ describe("put and remove", () => {
   }
 
   for (const operation of ["patch", "remove"] as const) {
-    it(`${operation} chooses by what a waiting save will make of a document`, async () => {
-      const { index, store, embedder, fields } = await mutationBatch();
+    it(`${operation} chooses by what a waiting save will make of a document`, async (t) => {
+      const { index, store, fields } = await mutationBatch();
       const selector = { filter: [{ field: "access", op: "=" as const, value: "public" }] };
-      // Another program's save of a waits in the ledger when the documents are selected.
+      // Another program's save of a waits in the ledger while it is embedded.
+      const embedder = new ScriptedEmbedder();
+      const gate = Promise.withResolvers<void>();
+      const embedTexts = embedder.embedTexts.bind(embedder);
+      t.mock.method(embedder, "embedTexts", async (...asked: Parameters<typeof embedTexts>) => {
+        await gate.promise;
+        return embedTexts(...asked);
+      });
       const other = await LocalIndex.open({
         store: await LanceStore.open(store.dir, { embedders: [embedder], fields }),
         embedder,
@@ -238,18 +244,18 @@ describe("put and remove", () => {
         dir: store.dir,
       });
       locals.push(other);
-      const held = await lock(store.dir, "step");
       const ledger = await store.ledger(true);
-      const earlier = other.put({ id: "a", markdown: "a", fields: { access: "private" } });
+      const earlier = other.put({ id: "a", markdown: "a again", fields: { access: "private" } });
       await until(async () => ledger.waiting().length === 1);
-      const change =
-        operation === "patch"
-          ? index.patch(selector, { access: "hidden" })
-          : index.remove(selector);
       // The change is for b, and for a as the index holds it: not for the save of a.
-      await until(async () => ledger.waiting().length === 3);
-      held.release();
-      const changed = await change;
+      const changed =
+        operation === "patch"
+          ? await index.patch(selector, { access: "hidden" })
+          : await index.remove(selector);
+      assert.equal(ledger.waiting().length, 1);
+      const now = (await index.get({ id: "a" }))?.fields;
+      assert.deepEqual(now, operation === "patch" ? { access: "hidden" } : undefined);
+      gate.resolve();
       await earlier;
       assert.equal(changed.queued, 0);
       if (operation === "patch")

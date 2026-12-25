@@ -2,6 +2,8 @@
  * The bench's caller: a Worker that searches the deployed server as an app would, through
  * GroveIndex's client and with a token minted per search, and times each search.
  */
+import type { GetRequest } from "../../../src/contract/documents.ts";
+import type { Read } from "../lookups.ts";
 import {
   type FindQuery,
   GroveIndexClient,
@@ -23,6 +25,7 @@ export interface DriverEnv {
       failures(): Promise<string>;
       files(): Promise<string>;
       kill(): Promise<void>;
+      damage(): Promise<string>;
     };
   };
   /** The one that decides which of them serves. */
@@ -34,6 +37,8 @@ export interface DriverEnv {
   };
   /** The area the server is asked for in. */
   SERVER_LOCATION: string;
+  /** The collection the server serves, when not the default one. */
+  COLLECTION?: string;
   /** What the runner must send to use this Worker. */
   BENCH_KEY: string;
   SIGNING_KEY_ID: string;
@@ -64,27 +69,39 @@ const reach =
   (input, init) =>
     env.API.fetch(input, init);
 
-async function search(env: DriverEnv, query: FindQuery, retries: number) {
+/** What a read returned: the ids of its documents. */
+async function read(env: DriverEnv, { operation, request }: Read, retries: number) {
   const key = await mintToken({
     privateKey: env.SIGNING_KEY,
     keyId: env.SIGNING_KEY_ID,
     expiresAt: Math.floor(Date.now() / 1000) + 240,
   });
-  return new GroveIndexClient({ url: URL_BASE, key, fetch: reach(env), retries }).find(query);
+  const client = new GroveIndexClient({
+    url: URL_BASE,
+    collection: env.COLLECTION ?? "default",
+    key,
+    fetch: reach(env),
+    retries,
+  });
+  if (operation === "find") return (await client.find(request)).hits.map(({ id }) => id);
+  if (operation === "list") return (await client.list(request)).documents.map(({ id }) => id);
+  const found = await client.get(request as GetRequest);
+  return found ? [found.id] : [];
 }
 
-/** Runs the queries with `concurrency` of them under way at any time. */
-async function find(env: DriverEnv, queries: FindQuery[], concurrency: number, retries: number) {
-  const timings: Timings = { ms: [], hits: [], errors: [] };
-  const left = queries.entries();
+/** Runs the reads with `concurrency` of them under way at any time. */
+async function timed(env: DriverEnv, reads: Read[], concurrency: number, retries: number) {
+  const timings: Timings & { ids: string[][] } = { ms: [], hits: [], errors: [], ids: [] };
+  const left = reads.entries();
   await Promise.all(
     Array.from({ length: concurrency }, async () => {
-      for (const [, query] of left) {
+      for (const [at, one] of left) {
         const start = Date.now();
         try {
-          const { hits } = await search(env, query, retries);
+          const ids = await read(env, one, retries);
           timings.ms.push(Date.now() - start);
-          timings.hits.push(hits.length);
+          timings.hits.push(ids.length);
+          timings.ids[at] = ids;
         } catch (error) {
           timings.errors.push(`${describe(error)} ${await clocks(env)}`);
         }
@@ -114,6 +131,7 @@ async function warm(env: DriverEnv) {
   const start = Date.now();
   const client = new GroveIndexClient({
     url: URL_BASE,
+    collection: env.COLLECTION ?? "default",
     key: env.API_KEY,
     fetch: reach(env),
     retries: 20,
@@ -128,7 +146,12 @@ async function warm(env: DriverEnv) {
 
 /** Puts a note and a file, finds each by its words, and removes both. What fails is reported by name. */
 async function put(env: DriverEnv): Promise<Record<string, string>> {
-  const client = new GroveIndexClient({ url: URL_BASE, key: env.WRITE_KEY, fetch: reach(env) });
+  const client = new GroveIndexClient({
+    url: URL_BASE,
+    collection: env.COLLECTION ?? "default",
+    key: env.WRITE_KEY,
+    fetch: reach(env),
+  });
   const documents = {
     Markdown: { id: "bench-note", markdown: "# Harbour\n\nThe quillon ferry leaves at dusk." },
     CSV: {
@@ -153,17 +176,31 @@ async function put(env: DriverEnv): Promise<Record<string, string>> {
   return results;
 }
 
-/** Puts one note and searches for it until it is found. Both times count from the put. */
+/**
+ * Puts one note and searches for it until it is found. Both times count from the put, and `timing`
+ * is the server's own account of it.
+ */
 async function add(env: DriverEnv, id: string) {
-  const client = new GroveIndexClient({ url: URL_BASE, key: env.WRITE_KEY, fetch: reach(env) });
+  let timing: string | null = null;
+  const client = new GroveIndexClient({
+    url: URL_BASE,
+    collection: env.COLLECTION ?? "default",
+    key: env.WRITE_KEY,
+    fetch: async (input, init) => {
+      const answer = await reach(env)(input, init);
+      timing = answer.headers.get("server-timing");
+      return answer;
+    },
+  });
   const word = `quillon${id.replaceAll("-", "")}`;
   const start = Date.now();
   await client.put({ id, markdown: `# Harbour\n\nThe ${word} ferry leaves at dusk.` });
   const put = Date.now() - start;
+  const saved = timing;
   for (;;) {
     const { hits } = await client.find({ words: word, mode: "keyword" });
     const found = Date.now() - start;
-    if (hits.some((hit) => hit.id === id)) return { put, found };
+    if (hits.some((hit) => hit.id === id)) return { put, found, timing: saved };
     if (found > 60_000) throw new Error("The note was not found in a minute.");
   }
 }
@@ -209,6 +246,8 @@ export default {
         case "/kill":
           await (await serverOf(env)).kill();
           return Response.json({});
+        case "/damage":
+          return Response.json(await (await serverOf(env)).damage());
         case "/route":
           return Response.json((await routerOf(env).route()) ?? null);
         case "/lose":
@@ -245,6 +284,7 @@ export default {
         case "/remove": {
           const client = new GroveIndexClient({
             url: URL_BASE,
+            collection: env.COLLECTION ?? "default",
             key: env.WRITE_KEY,
             fetch: reach(env),
           });
@@ -262,10 +302,16 @@ export default {
             concurrency: number;
             retries: number;
           };
-          return Response.json({
-            colo: cf?.colo,
-            ...(await find(env, queries, concurrency, retries)),
-          });
+          const reads = queries.map((request): Read => ({ operation: "find", request }));
+          const { ids: _ids, ...timings } = await timed(env, reads, concurrency, retries);
+          return Response.json({ colo: cf?.colo, ...timings });
+        }
+        case "/read": {
+          const { reads, concurrency } = (await request.json()) as {
+            reads: Read[];
+            concurrency: number;
+          };
+          return Response.json(await timed(env, reads, concurrency, 0));
         }
       }
     } catch (error) {

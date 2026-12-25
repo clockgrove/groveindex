@@ -13,8 +13,43 @@ import {
 import { readForWrite } from "../store.ts";
 import { gated, transcriberNotNamed } from "../transcriber.ts";
 import { type IndexState, invalid } from "./state.ts";
+import { staged } from "../telemetry.ts";
 import { upkeep } from "./upkeep.ts";
 import { folderSaves } from "./jobs.ts";
+
+/** The documents as they are saved. */
+async function converted(
+  index: IndexState,
+  given: PutDocument[],
+  options: PutOptions,
+  within: PutOptions["within"],
+) {
+  const limit = index.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
+  const canonical = new Map<string, LoadedDocument>();
+  const docs: SourceDocument[] = [];
+  const unread: UnreadDocument[] = [];
+  const sent: Awaited<ReturnType<typeof readPut>>[] = [];
+  for (const d of given) {
+    const read = await staged("convert", () => outside(() => readPut(d, limit, within)));
+    sent.push(read);
+    const { source, loaded, warnings } = await staged("convert", () =>
+      outside(() =>
+        canonicalizePut(
+          read.doc,
+          index.o.fields,
+          options,
+          limit,
+          read.sourcePath,
+          index.passageModel,
+        ),
+      ),
+    );
+    docs.push(source);
+    canonical.set(source.id, loaded);
+    for (const { code, message } of warnings) unread.push({ id: source.id, code, message });
+  }
+  return { canonical, docs, unread, sent };
+}
 
 export async function put(
   index: IndexState,
@@ -22,7 +57,6 @@ export async function put(
   { within, ...options }: PutOptions = {},
 ): Promise<PutWritten> {
   if (index.o.readOnly) throw invalid("This index is read-only and never writes.");
-  const limit = index.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   const given = [documents].flat();
   const seen = new Set<string>();
   for (const d of given) {
@@ -38,27 +72,7 @@ export async function put(
       );
     }
   }
-  const canonical = new Map<string, LoadedDocument>();
-  const docs: SourceDocument[] = [];
-  const unread: UnreadDocument[] = [];
-  const sent: Awaited<ReturnType<typeof readPut>>[] = [];
-  for (const d of given) {
-    const read = await outside(() => readPut(d, limit, within));
-    sent.push(read);
-    const { source, loaded, warnings } = await outside(() =>
-      canonicalizePut(
-        read.doc,
-        index.o.fields,
-        options,
-        limit,
-        read.sourcePath,
-        index.passageModel,
-      ),
-    );
-    docs.push(source);
-    canonical.set(source.id, loaded);
-    for (const { code, message } of warnings) unread.push({ id: source.id, code, message });
-  }
+  const { canonical, docs, unread, sent } = await converted(index, given, options, within);
   const folder = index.folderStore && (await folderSaves(index));
   const lock = folder ? { release: async () => {} } : await index.engine.acquireWriter();
   try {
@@ -76,7 +90,7 @@ export async function put(
           heardBy(index.listening()),
         );
       });
-    const changes = await (folder ? folder.steady(read) : read());
+    const changes = await staged("read", () => (folder ? folder.steady(read) : read()));
     const stale = new Set(changes.stale.map((d) => d.id));
     const t = index.o.transcriber;
     const named = t !== undefined && options.transcriber === t.id;
@@ -93,18 +107,15 @@ export async function put(
     }
     if (folder) {
       // Written to the ledger first. A step, this program's or another's, commits them.
-      const saved = await folder.put(
-        docs.map((source, i) => ({
-          doc: sent[i]!.doc,
-          ...(sent[i]!.sourcePath !== undefined && { sourcePath: sent[i]!.sourcePath }),
-          prepared: {
-            doc: source,
-            loaded: canonical.get(source.id) as LoadedDocument,
-            warnings: unread.filter(({ id }) => id === source.id),
-          },
-        })),
-        options,
-      );
+      const prepared = docs.map((doc) => ({
+        doc,
+        loaded: canonical.get(doc.id) as LoadedDocument,
+        warnings: unread.filter(({ id }) => id === doc.id),
+      }));
+      // The folder keeps what it has room for while they wait, and nothing is kept here.
+      canonical.clear();
+      docs.length = 0;
+      const saved = await folder.put(sent, prepared, options);
       return {
         writtenIds: saved.written,
         unchangedIds: saved.unchanged,

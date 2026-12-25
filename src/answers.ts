@@ -1,10 +1,18 @@
 /** The shape of each answer the server gives, for the OpenAPI document. */
 import { z } from "zod";
 import type { CollectionInfo } from "./collections.ts";
+import type { Restored, Snapshot, Snapshots } from "./contract/backup.ts";
 import type { IndexDescription } from "./contract/description.ts";
-import type { ListResult, PatchResult, PutResult, StoredDocument } from "./contract/documents.ts";
+import type {
+  HeldDocumentsResult,
+  ListResult,
+  PatchResult,
+  PutResult,
+  StoredDocument,
+} from "./contract/documents.ts";
 import type { FindResult, OutliersResult } from "./contract/find.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
+import type { ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { RemoveResult } from "./contract/removal.ts";
 import type { IndexStatus } from "./contract/status.ts";
 import type { HeldViewsResult, PendingResult, SyncResult } from "./contract/sync.ts";
@@ -30,6 +38,43 @@ const code = z
   .describe("Stable. A later server may send a code this version does not define; accept it.");
 const problem = z.object({ code, message: z.string(), hint: z.string().optional() });
 const itemErrors = z.array(z.object({ id: z.string(), error: problem }));
+
+const snapshot: z.ZodType<Snapshot> = z.object({
+  id: z.string(),
+  at: z.string().describe("When the state it holds was read."),
+  until: z.string().describe("When it is deleted. The newest stays until there is another."),
+  bytes: count,
+  scheduled: z.boolean(),
+});
+const some = z.object({
+  count,
+  ids: z.array(z.object({ collection: z.string(), id: z.string() })).optional(),
+});
+const restored: z.ZodType<Restored> = z.object({
+  id: z.string().describe("The id of the restore."),
+  snapshot: z.string(),
+  at: z.string(),
+  notInIt: some.describe(
+    "The documents saved since the snapshot was taken, whose last save is not in the index, and the first 100 of them.",
+  ),
+  removedAgain: count.describe(
+    "How many documents of the snapshot were taken out again, as they had been removed since.",
+  ),
+  cancelled: some.describe(
+    "The saves that waited in the snapshot's ingest jobs and were not taken up again.",
+  ),
+});
+export const SNAPSHOTS_ANSWER: z.ZodType<Snapshots> = z.object({
+  snapshots: z.array(snapshot).describe("The newest first."),
+  making: z.string().optional().describe("The one that is being taken."),
+  restoring: z.string().optional().describe("The id of the restore that is being made."),
+  error: problem.optional().describe("Why the last try to take, delete or restore one failed."),
+});
+export const SNAPSHOT_ANSWER = z.object({ id: z.string() });
+export const RESTORE_ANSWER = z.object({
+  id: z.string().describe("The id of the restore, for `copy.restored` of the status."),
+  snapshot: z.string(),
+});
 
 const indexFreshness = z.object({
   collection: z.string(),
@@ -129,6 +174,30 @@ const stored = z.object({
 const embedded = { embeddedImages: count, embeddedTexts: count, embeddedAudio: count };
 const transcribedS = z.number().nonnegative();
 const work = { images: count, texts: count, audio: count, video: count };
+const spacesWork = z.array(
+  z.object({
+    space: z.string(),
+    ...work,
+    units: metadata.optional(),
+    price: price.optional(),
+  }),
+);
+
+const reindex = z.object({
+  state: z
+    .enum(["none", "building", "paused", "missing", "switched"])
+    .describe("Where the change is. A later server may send a new state; accept it."),
+  from: z.array(revision).describe("The embedders that searches use now."),
+  to: z.array(revision).optional().describe("The other set, when the server's settings name one."),
+  job: z.string().optional().describe("The job that builds."),
+  documents: count.describe("The documents of the index."),
+  done: count.describe("Those the new table has as they are now."),
+  missing: z
+    .object({ documents: count, ids: z.array(z.string()) })
+    .optional()
+    .describe("The documents a sync has to send again. `ids` holds the first 100."),
+  blocked: problem.omit({ hint: true }).optional().describe("Why it does not go on right now."),
+});
 
 const unread = z
   .array(z.object({ id: z.string(), code: z.string(), message: z.string() }))
@@ -236,17 +305,50 @@ export const ANSWERS = {
     embedder,
     recordedEmbedder: revision.extend({ dimension: count }).nullable(),
     documents: count,
-    removal: z.object({ complete: z.boolean(), since: z.string().optional() }).optional(),
+    removal: z
+      .object({
+        complete: z.boolean().describe("Whether the index and its copy are free of them."),
+        since: z.string().optional(),
+        backups: z
+          .array(z.object({ id: z.string(), at: z.string(), until: z.string().optional() }))
+          .optional()
+          .describe("The snapshots that can still hold removed documents, until each is deleted."),
+        backupsUnread: z
+          .literal(true)
+          .optional()
+          .describe("The place of the snapshots could not be read, so any may hold some."),
+      })
+      .optional(),
+    backup: z
+      .object({
+        last: snapshot.optional(),
+        next: z.string().optional().describe("When the server takes the next one."),
+        making: z.string().optional().describe("The one that is being taken."),
+        restoring: z.string().optional().describe("The id of the restore that is being made."),
+        error: problem
+          .optional()
+          .describe("Why the last try to take, delete or restore one failed."),
+      })
+      .optional()
+      .describe("The index's snapshots, on a server that takes them."),
     copy: z
       .object({
         writer: z.boolean().describe("Whether this server writes the copy."),
         lacking: count.describe("The saves made here that the copy does not have yet."),
         publishing: z.boolean().describe("Whether the server is sending to the bucket now."),
         error: problem.optional().describe("Why publishing fails right now."),
+        restored: restored.optional().describe("The last time the index went back to a snapshot."),
       })
       .optional()
       .describe("The index's copy in a bucket, when it keeps one."),
+    newerWork: z
+      .object({ documents: count, formats: z.array(count) })
+      .optional()
+      .describe(
+        "Waiting documents that a later version queued in a format this server does not read. They stay waiting for a version that does.",
+      ),
     disk: z.object({ freeBytes: z.number(), low: z.boolean() }).optional(),
+    reindex: reindex.optional().describe("A change of embedders, once one was started."),
     builtFrom,
     fresh: z.boolean(),
     heardOtherwise: z
@@ -293,20 +395,17 @@ export const ANSWERS = {
   pending: z.object({
     needed: z.array(z.string()),
     ...work,
-    spaces: z.array(
-      z.object({
-        space: z.string(),
-        ...work,
-        units: metadata.optional(),
-        price: price.optional(),
-      }),
-    ),
+    spaces: spacesWork,
     price,
     audioWindows: count,
     transcribeS: z.number().nonnegative(),
     fingerprint: z.string(),
   }) as unknown as z.ZodType<PendingResult>,
   "held-views": z.object({ views: z.array(z.string()) }) as z.ZodType<HeldViewsResult>,
+  "held-documents": z.object({
+    ids: z.array(z.string()).describe("Those in the index now."),
+    queued: z.array(z.string()).describe("Those that are not, and wait to be indexed."),
+  }) as z.ZodType<HeldDocumentsResult>,
   find,
   "example-vector": z.object({ vector: z.array(z.number()).nullable() }),
   outliers: z.object({
@@ -345,6 +444,12 @@ export const ANSWERS = {
 } satisfies Record<Exclude<Operation, "media">, z.ZodType>;
 
 export const JOB_ANSWER = job;
+export const REINDEX_ANSWER: z.ZodType<ReindexStatus> = reindex;
+export const REINDEX_PLAN_ANSWER = reindex.extend({
+  spaces: spacesWork.describe("What each embedder still has to embed. Empty while a job builds."),
+  price,
+  disk: z.object({ neededBytes: count, freeBytes: count }),
+}) as unknown as z.ZodType<ReindexPlan>;
 export const CAPABILITIES_ANSWER: z.ZodType<Capabilities> = z.object({
   version: z.string().describe("The server's GroveIndex version."),
   resolvesHashes: z.boolean().describe("Whether it reads media sent by hash from a blob source."),

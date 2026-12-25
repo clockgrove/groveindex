@@ -1,27 +1,18 @@
 /** What a server reports about itself: its metrics and the log lines behind them. */
 import { readFile } from "node:fs/promises";
 import { cacheUse } from "./lance-store.ts";
-import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
+import { copyRequests, Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
 import type { Operation } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
 
 const seconds = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
-const STATES = [
-  "queued",
-  "converting",
-  "embedded",
-  "committed",
-  "failed",
-  "superseded",
-  "cancelled",
-];
-
 export class ServerMetrics {
   private readonly requests = new Counter();
   private readonly latency = new Histogram(seconds);
   private readonly embed = new Histogram(seconds);
   private readonly retries = new Counter();
   private readonly stages = new Histogram(seconds);
+  private readonly spaces = new Histogram(seconds);
   private readonly steps = new Counter();
   private readonly commitLag = new Histogram([...seconds, 300, 1800]);
   private readonly pauses = new Counter();
@@ -40,8 +31,10 @@ export class ServerMetrics {
     this.requests.add({ operation, outcome: op.outcome });
     this.latency.observe({ operation }, op.ms / 1000);
     this.embedded(op);
-    if (operation === "find" && op.outcome === "ok")
+    if (operation === "find" && op.outcome === "ok") {
       for (const { stage, seconds } of op.stages) this.stages.observe({ stage }, seconds);
+      for (const { space, seconds } of op.spaces) this.spaces.observe({ space }, seconds);
+    }
   }
 
   step(op: Operation) {
@@ -125,10 +118,22 @@ export class ServerMetrics {
         samples: this.stages.samples(),
       },
       {
+        name: "groveindex_find_embed_duration_seconds",
+        type: "histogram",
+        help: "Time a space took to embed a find's words or an example. Spaces can overlap.",
+        samples: this.spaces.samples(),
+      },
+      {
         name: "groveindex_write_queue_depth",
         type: "gauge",
         help: "Writes in progress in an index folder, and writes that wait for their turn elsewhere.",
         samples: [["", {}, tenant.waiting]],
+      },
+      {
+        name: "groveindex_copy_requests",
+        type: "counter",
+        help: "Requests sent to the bucket of the index's copy and of its snapshots, by S3 operation.",
+        samples: copyRequests.samples(),
       },
       {
         name: "groveindex_ingest_steps",
@@ -158,8 +163,8 @@ export class ServerMetrics {
           {
             name: "groveindex_ingest_items",
             type: "gauge",
-            help: "Documents in the ingest ledger, by state.",
-            samples: STATES.map((state) => ["", { state }, states[state] ?? 0]),
+            help: "Documents that wait to be written, and those that failed in the last 30 days.",
+            samples: Object.entries(states).map(([state, n]) => ["", { state }, n]),
           },
           {
             name: "groveindex_ingest_oldest_item_age_seconds",

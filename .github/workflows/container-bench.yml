@@ -30,6 +30,9 @@ on:
       change_minutes:
         type: string
         default: "0"
+      measure:
+        type: string
+        default: all
       size:
         type: string
         default: standard-2
@@ -42,6 +45,15 @@ on:
       region:
         type: string
         default: WNAM
+      server:
+        type: string
+        default: Cloudflare
+      runner:
+        type: string
+        default: ubuntu-26.04
+      build_only:
+        type: boolean
+        default: false
       remove_only:
         type: boolean
         default: false
@@ -92,13 +104,26 @@ on:
         type: boolean
         default: false
       size:
-        description: The container size, or every size that holds an image
-        type: choice
-        options: [standard-2, standard-3, standard-4, basic, standard-1, every]
+        description: The container size by name, or as processors/MiB of memory/MB of disk, or every size that holds an image
         default: standard-2
+      server:
+        description: Where the measured server runs. On the runner it has the size's processors and memory and the runner's disk
+        type: choice
+        options: [Cloudflare, runner]
+        default: Cloudflare
+      runner:
+        description: The label of the machine that builds the collections and runs the bench. A large collection needs one with a larger disk
+        default: ubuntu-26.04
+      build_only:
+        description: Only build the collections, which stay in the bucket for later runs
+        type: boolean
+        default: false
       change_minutes:
         description: Minutes for which a field of 1% of the documents is changed each minute, or 0 for 10 (1 when short)
         default: "0"
+      measure:
+        description: The parts to measure, of flat searches quality indexes lookups starts writes with spaces between them, or all
+        default: all
       copy:
         description: Only prove and time the copy of a folder index, in a bucket made for the run
         type: boolean
@@ -167,7 +192,7 @@ jobs:
 
   bench:
     if: ${{ !inputs.copy }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 350
     env:
       DOCUMENTS: ${{ inputs.documents }}
@@ -230,16 +255,23 @@ jobs:
           rm -r "$RUNNER_TEMP/models"
 
       - name: Build the server's images
-        if: ${{ !inputs.remove_only }}
+        if: ${{ !inputs.remove_only && !inputs.build_only }}
         run: node scripts/image.ts ${{ inputs.awake_minutes != '0' && 'full' || inputs.host && 'slim' || inputs.images != 'full slim' && inputs.images || '' }}
 
+      # A server on the runner reads files in a sandbox, whose user namespaces Ubuntu's runners forbid.
+      - name: Let the parser sandbox start
+        if: ${{ !inputs.remove_only && inputs.server == 'runner' }}
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Measure each container size
-        if: ${{ !inputs.remove_only && !inputs.proof && !inputs.host && inputs.load == '0' && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
-        timeout-minutes: 180
+        if: ${{ !inputs.remove_only && !inputs.build_only && !inputs.proof && !inputs.host && inputs.load == '0' && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
+        timeout-minutes: 300
         env:
           SIZE: ${{ inputs.size }}
           CHANGES: ${{ inputs.change_minutes }}
-        run: node bench/container/run.ts $SHORT --changes "$CHANGES" ${REGION:+--region "$REGION"} --images "$IMAGES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+          MEASURE: ${{ inputs.measure }}
+          HERE: ${{ inputs.server == 'runner' && '--here' || '' }}
+        run: node bench/container/run.ts $SHORT $HERE --changes "$CHANGES" --measure "$MEASURE" ${REGION:+--region "$REGION"} --images "$IMAGES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Check a deployed server
         if: ${{ !inputs.remove_only && (inputs.proof || inputs.load != '0' || inputs.soak_minutes != '0' || inputs.awake_minutes != '0') }}
@@ -263,7 +295,7 @@ jobs:
         run: node bench/container/run.ts --remove
 
       - name: Show the rows
-        if: always() && !inputs.remove_only
+        if: always() && !inputs.remove_only && !inputs.build_only
         run: cat "$RUNNER_TEMP/rows.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the rows

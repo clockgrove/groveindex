@@ -6,14 +6,14 @@ This page explains each idea once. The [library reference](library.md) has the e
 
 A document is one searchable thing: a photo, a sound file, a note. It has:
 
-| Part      | What it is                                                                                   |
-| --------- | -------------------------------------------------------------------------------------------- |
-| `id`      | Your key for it, unique in its collection. A folder file's id is its `/`-separated path.     |
-| `uri`     | Where it lives. Hits return it.                                                              |
+| Part | What it is |
+| --- | --- |
+| `id` | Your key for it, unique in its collection. A folder file's id is its `/`-separated path. |
+| `uri` | Where it lives. Hits return it. |
 | `version` | An opaque string that changes whenever the content changes. A sync compares it to skip work. |
-| `text`    | Full-text indexed and embedded. When absent, the values of its non-number fields are used.   |
-| `fields`  | Values of the collection's declared fields, for filtering.                                   |
-| views     | The parts that get embedded (below).                                                         |
+| `text` | Full-text indexed and embedded. When absent, the values of its non-number fields are used. |
+| `fields` | Values of the collection's declared fields, for filtering. |
+| views | The parts that get embedded (below). |
 
 A hit never carries a file path. On the local backend, `localPaths(ids)` maps ids back to the source's paths.
 
@@ -21,24 +21,24 @@ A hit never carries a file path. On the local backend, `localPaths(ids)` maps id
 
 A document has one or more views. Each view is embedded and ranked on its own, and a hit reports the view that matched best.
 
-| View kind    | Holds                                                                   |
-| ------------ | ----------------------------------------------------------------------- |
-| `image`      | Encoded image bytes. A still image has one view, `""`.                  |
-| `audio`      | Encoded audio bytes, such as one 10-second window.                      |
-| `video`      | Encoded video bytes. Only a space whose embedder takes video embeds it. |
-| `transcript` | Text a transcriber heard in an audio view, with its time.               |
-| `text`       | A passage of text, such as a section of a note.                         |
+| View kind | Holds |
+| --- | --- |
+| `image` | Encoded image bytes. A still image has one view, `""`. |
+| `audio` | Encoded audio bytes, such as one 10-second window. |
+| `video` | Encoded video bytes. Only a space whose embedder takes video embeds it. |
+| `transcript` | Text a transcriber heard in an audio view, with its time. |
+| `text` | A passage of text, such as a section of a note. |
 
 A view can carry an anchor that says where in the document it lies. The hit returns it, so a caller can open the right place.
 
-| Anchor                  | Means                      |
-| ----------------------- | -------------------------- |
-| `{ startS, endS }`      | A time span, in seconds    |
-| `{ page, bbox? }`       | A page, optionally a box   |
-| `{ section: string[] }` | A heading path             |
-| `{ sheet, range }`      | A spreadsheet range        |
-| `{ slide }`             | A slide number             |
-| `{ fragment }`          | A fragment id, as in a URL |
+| Anchor | Means |
+| --- | --- |
+| `{ startS, endS }` | A time span, in seconds |
+| `{ page, bbox? }` | A page, optionally a box |
+| `{ section: string[] }` | A heading path |
+| `{ sheet, range }` | A spreadsheet range |
+| `{ slide }` | A slide number |
+| `{ fragment }` | A fragment id, as in a URL |
 
 Inside an email's attachment, any of these also carries `attachment: string[]`, the attachment names, outermost first. An attachment's text with no place of its own is `{ section: [], attachment }`.
 
@@ -46,12 +46,12 @@ Inside an email's attachment, any of these also carries `attachment: string[]`, 
 
 A collection declares its fields up front, each with a type:
 
-| Type      | Values            | Filters                                                                 |
-| --------- | ----------------- | ----------------------------------------------------------------------- |
-| `string`  | one string        | `=`, `!=`, `<`, `>`, `in`                                               |
-| `number`  | one finite number | `=`, `!=`, `<`, `>`, `<=`, `>=`, `in`                                   |
+| Type | Values | Filters |
+| --- | --- | --- |
+| `string` | one string | `=`, `!=`, `<`, `>`, `in` |
+| `number` | one finite number | `=`, `!=`, `<`, `>`, `<=`, `>=`, `in` |
 | `strings` | a list of strings | `=` in a `where` expression (`has` as a term): the list holds the value |
-| `version` | one string        | as `string`, but `<` and `>` compare as versions, so `"2"` < `"10"`     |
+| `version` | one string | as `string`, but `<` and `>` compare as versions, so `"2"` < `"10"` |
 
 A field name starts with a letter and holds only letters, digits and `_`. It cannot start with `vec_` or reuse a fixed column (`key`, `tree`, `id`, `uri`, `path`, `sha256`, `view`, `viewKind`, `viewAnchor`, `text`, `fields`, `provenance`, `metadata`). Besides your fields, a filter can name `id`, `uri`, `path` and `view`. The `in` operator exists only in structured terms, not in `where` expressions.
 
@@ -81,15 +81,15 @@ The default local index uses [Bekko](models.md) for text and transcripts. It emb
 
 GroveIndex pins these local models and checks each download by hash.
 
-| Model                                                             | Loader          | Role                                                                                                      | Installed by                                 |
-| ----------------------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| SigLIP2 base (`siglip2-base`, 768 dimensions)                     | `loadSiglip2`   | `embedder`: images and word queries for images                                                            | `gidx setup`                                 |
-| Bekko (`bekko-embedding-v1-a25m`, 384 dimensions)                 | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries                                               | `gidx setup`                                 |
-| BGE base (`bge-base-en-v1.5`, 768 dimensions, English)            | none            | [the words of a search](hosted.md#words-embedded-on-the-server) beside `cloudflare/baai/bge-base-en-v1.5` | the server images                            |
-| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten documents                                                                    | `gidx setup`                                 |
-| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)         | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound                                               | `gidx setup`                                 |
-| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech`    | `transcriber`: speech to `transcript` views, one per sentence                                             | `gidx setup`                                 |
-| Whisper large-v3-turbo (`whisper-large-v3-turbo`)                 | `loadSpeech`    | `transcriber`: speech to `transcript` views                                                               | `gidx setup --speech whisper-large-v3-turbo` |
+| Model | Loader | Role | Installed by |
+| --- | --- | --- | --- |
+| SigLIP2 base (`siglip2-base`, 768 dimensions) | `loadSiglip2` | `embedder`: images and word queries for images | `gidx setup` |
+| Bekko (`bekko-embedding-v1-a25m`, 384 dimensions) | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries | `gidx setup` |
+| BGE base (`bge-base-en-v1.5`, 768 dimensions, English) | none | [the words of a search](hosted.md#words-embedded-on-the-server) beside `cloudflare/baai/bge-base-en-v1.5` | the server images |
+| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`) | `loadReranker` | `reranker` for the first ten documents | `gidx setup` |
+| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions) | `loadClap` | an entry in `spaces`: audio and text, so words find a sound | `gidx setup` |
+| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech` | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup` |
+| Whisper large-v3-turbo (`whisper-large-v3-turbo`) | `loadSpeech` | `transcriber`: speech to `transcript` views | `gidx setup --speech whisper-large-v3-turbo` |
 
 The default `gidx` index requires Bekko. An index made with another text model must be rebuilt. `gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. [Recordings are taken to be in English](models.md#the-language-of-recordings), or another European language, unless you choose Whisper, which transcribes in the collection's `language` or detects each recording's. Parakeet cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 
@@ -103,13 +103,13 @@ These rules guard cost and privacy:
 
 A query's inputs are its words and each example in `like`. Each input produces one or more rankings, called signals:
 
-| Signal           | Ranks by                                                                                                                      |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `words-image`    | The words' vector against image views                                                                                         |
-| `words-audio`    | The words' vector against audio views                                                                                         |
-| `words-text`     | The words' vector against text and transcript views, including the document's own text, in each space that indexes text views |
-| `words-fulltext` | Full-text match on each document's text                                                                                       |
-| `example`        | An example's vector against image and audio views                                                                             |
+| Signal | Ranks by |
+| --- | --- |
+| `words-image` | The words' vector against image views |
+| `words-audio` | The words' vector against audio views |
+| `words-text` | The words' vector against text and transcript views, including the document's own text, in each space that indexes text views |
+| `words-fulltext` | Full-text match on each document's text |
+| `example` | An example's vector against image and audio views |
 
 Words bring the four `words-*` signals, per space where a space applies. An example brings an `example` signal in each space it has a vector in. Vector signals also name their `space`, and an example signal names the example's position in `like`.
 
@@ -128,11 +128,11 @@ These scores are anchored in one index, so a search merged across several indexe
 
 An example's signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, the lists of its inputs fuse by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. An input with no matches still has an empty list and contributes nothing to any score. With one input, fusion ends there.
 
-A search keeps this order unless the index has a [reranker](models.md#reranking). The local one, a MiniLM cross-encoder, reads the query beside up to three passages of each of the first ten documents, as plain text after their title and headings. Each document's best passage becomes the hit. The documents are then ordered by Reciprocal Rank Fusion (k = 60) of the reranker's order and the search's, before the limit is applied. A [hosted reranker](models.md#hosted-rerankers) reads the first 20 documents, up to four passages of each in the same form, and its own order replaces the search's; it also runs beside hosted spaces. The local one is refused beside a hosted embedder or space. Either reads text and transcripts only: a picture or sound keeps the place the search gave it, and the documents with passages share the other places. Queries with examples and merged searches across indexes bypass reranking. The final `rank` reflects the returned order. The original `score` and `signals` still explain fusion, so sorting again by score can undo reranking.
+A search keeps this order unless the index has a [reranker](models.md#reranking). The local one, a MiniLM cross-encoder, reads the query beside up to three passages of each of the first ten documents, as plain text after their title and headings. Each document's best passage becomes the hit. The documents are then ordered by Reciprocal Rank Fusion (k = 60) of the reranker's order and the search's, before the limit is applied. A [hosted reranker](models.md#hosted-rerankers) reads the first 20 documents, up to four passages of each in the same form, and its own order replaces the search's; it also runs beside hosted spaces. The local one is refused beside a hosted embedder or space. Either reads text and transcripts only: a picture or sound keeps the place the search gave it, and the documents with passages share the other places. Queries with examples and merged searches across indexes bypass reranking, and so do pages past the documents it reads. A hosted reranker is not asked in `mode: "keyword"`. The final `rank` reflects the returned order. The original `score` and `signals` still explain fusion, so sorting again by score can undo reranking.
 
 When a local `find` runs just one ranking, each hit keeps that ranking's raw `score`. With words alone and several rankings, the score is the mix's, from 0 to 1. With one example and several rankings, it is Σ 1/(60 + rank) over the signals that placed the hit. With several inputs, it is Σ 1/(60 + rank) over the per-input lists that placed the hit, using its rank in each list. A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
 
-Each ranking first reads its best passages: four times the limit, at least 100. A document counts once in a ranking however many of its passages match. When those passages hold fewer different documents than the page needs (the hits before it and on it, and one more to tell whether there is a next page), the ranking reads twice as many, and again, until it holds enough documents or has no more matches, up to 10,000 passages per ranking. Past that bound a ranking stops, and paging can end before every matching document. A search whose first passages already hold enough documents reads nothing more. The documents in each ranking's first 100 passages come first, in an order that does not depend on the limit or the page. Documents that only a deeper read finds follow them in their own order, so their scores need not fall below those before them.
+Each ranking first reads its best passages: four times the limit, at least 100. A document counts once in a ranking however many of its passages match. When those passages hold fewer different documents than the page needs (the hits before it and on it, and one more to tell whether there is a next page), the ranking reads twice as many, and again, until it holds enough documents or has no more matches, up to 10,000 passages per ranking. Past that bound a ranking stops, and paging can end before every matching document. A search whose first passages already hold enough documents reads nothing more. Passages with the same full-text score come in the order of their collection, path and view, however many there are, so no page repeats or skips one. When more score the same than fit, the search reads the names of those too. The documents in each ranking's first 100 passages come first, in an order that does not depend on the limit or the page. Documents that only a deeper read finds follow them in their own order, so their scores need not fall below those before them.
 
 In full text, words in quotes are a phrase: a match holds them next to each other, in that order, ignoring case. The query's other words then raise its score. Quotes narrow the full-text signal alone, so in the default mode another signal can still bring in a document without the phrase. Use `mode: "keyword"` for documents that hold it. Other punctuation is ignored.
 
@@ -175,13 +175,13 @@ An index without a source is fresh once any sync has run, unless it is given an 
 
 Each document records where it came from:
 
-| Origin          | Written by                                          |
-| --------------- | --------------------------------------------------- |
-| `"push"`        | `put`                                               |
-| `"folder"`      | `gidx index` and `folderSource`                     |
-| `"web"`         | `gidx index --urls` or `--sitemap`, and `webSource` |
-| your own string | a `Source` with an `origin`                         |
-| `"source"`      | a `Source` without one                              |
+| Origin | Written by |
+| --- | --- |
+| `"push"` | `put` |
+| `"folder"` | `gidx index` and `folderSource` |
+| `"web"` | `gidx index --url-file` or `--sitemap`, and `webSource` |
+| your own string | a `Source` with an `origin` |
+| `"source"` | a `Source` without one |
 
 A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `conflict`. A rebuild keeps other origins' documents unless the embedders changed or the tables that hold them are damaged. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). A [capture service](cli.md#capture-pages-with-a-service) can take the pages in place of the local browser.
 
@@ -206,19 +206,19 @@ The cache of vectors is a table of its own. The vendor jobs and the ingest jobs 
 
 The full-text index and a B-tree on each of these columns are built by the first write to a table.
 
-| Table          | Columns                                                                               |
-| -------------- | ------------------------------------------------------------------------------------- |
-| Documents      | `tree`, `key`, `id`, `uri`, `path`, `sha256`, `viewKind`, the kind of row, the origin |
-| Cached vectors | `embedder`, `sha256`                                                                  |
+| Table | Columns |
+| --- | --- |
+| Documents | `tree`, `key`, `id`, `uri`, `path`, `sha256`, `viewKind`, the kind of row, the origin |
+| Cached vectors | `embedder`, `sha256` |
 
 A source lookup combines the collection (`tree`) and path. A cache lookup combines the collection, embedder and content hash, then selects the requested view. The same content in two collections is embedded once for each. A cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. A batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
 
-A space's vectors are compared one by one until it holds 10,000 of them. The next batch written then builds a vector index, one for each space, which keeps a few bits of each vector and so stays small in [LanceDB's cache](operations.md). A search reads all of it, with or without a filter, and compares the best rows again by their whole vectors. You can count on true scores; among rows that are almost equally near, which come first may differ from comparing every vector. The [store bench](bench.md#vector-index) has the numbers and settings. Some rows are compared outside the index:
+A space's vectors are compared one by one until it holds 10,000 of them. The next batch written then builds a vector index, one for each space, which keeps a few bits of each vector and so stays small in [LanceDB's cache](operations.md). A search reads all of it, with or without a filter, and compares the best rows again by their whole vectors. You can count on true scores. The index only estimates which rows are the best, so the rows can differ from comparing every vector: ones that are almost equally near may change places, and now and then a nearer row is missing. The [store bench](bench.md#vector-index) has the numbers and settings. Some rows are compared outside the index:
 
 - Rows the index does not cover yet, so a new document is found at once. The upkeep adds them, once more than 500 wait, or 0.5% of the table's rows where that is more.
 - The rows of a search filtered to named ids or hashes.
 
-LanceDB writes a new version of a table for each change. The saves that wait are committed together as one new version, up to 64 documents at a time, and a `put` of the calling program goes first. The upkeep merges small data files, adds the new rows to the indexes and deletes the versions replaced more than 2 minutes before. It runs beside saves and searches, and only when that many rows are outside the text index or a removal is to be erased, so [disk use](operations.md#disk-space) follows the size of the index. A save always wins over it: an upkeep that lost to a save runs again with the saves waiting. The next upkeep first deletes the files left by one that failed or was killed. Reads already running keep the version they started on. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
+LanceDB writes a new version of a table for each change. The saves that wait are committed together as one new version, up to 64 documents at a time and fewer when they are large, and a `put` of the calling program goes first. The upkeep merges small data files, adds the new rows to the indexes and deletes the versions replaced more than 2 minutes before. It runs beside saves and searches, and only when that many rows are outside the text index or a removal is to be erased, so [disk use](operations.md#disk-space) follows the size of the index. A save always wins over it: an upkeep that lost to a save runs again with the saves waiting. To erase a removal, they wait then only while rows are written again, not while the indexes are built, unless it loses once more. The next upkeep first deletes the files left by one that failed or was killed. Reads already running keep the version they started on. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
 
 ### What saved means
 
@@ -240,11 +240,11 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 `index.status()` reports the record in `format`, and `gidx status` shows the same values.
 
-| Field               | Meaning                                       |
-| ------------------- | --------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 5.  |
-| `groveIndexVersion` | The last writer's GroveIndex version.         |
-| `lanceVersion`      | The last writer's `@lancedb/lancedb` version. |
+| Field | Meaning |
+| --- | --- |
+| `formatVersion` | The index format. GroveIndex reads format 5. |
+| `groveIndexVersion` | The last writer's GroveIndex version. |
+| `lanceVersion` | The last writer's `@lancedb/lancedb` version. |
 
 An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both.
 
@@ -265,4 +265,4 @@ A client and a server of the same major version work together whatever their min
 
 A release never shows an index it cannot read as empty. It stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
 
-A release opens every index written by an earlier release of the same major version, with the same models. A default model can change in a minor release: the release's notes then say so, and the index must be rebuilt. When a release changes how an index is stored, it raises the format version, so an earlier release refuses the index, even in a server that is already running. Update every GroveIndex that shares a store together.
+A release opens every index written by an earlier release of the same major version, with the same models. A default model can change in a minor release: the release's notes then say so, and the index must be rebuilt. When a release changes how an index is stored, it raises the format version, and the release before it already reads that format. So [two releases in a row can share an index](operations.md#two-releases-on-one-index), and an older one refuses it, even in a server that is already running.

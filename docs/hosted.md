@@ -79,15 +79,15 @@ GroveIndex sends one input per POST, or up to 100 texts for the three `-en-` BGE
 
 Prefix a model below with `cloudflare/` for its GroveIndex id. Each link gives Cloudflare's model details and US dollar rate per million input tokens.
 
-| Vendor/model                                                                                           | Inputs                    | Dimensions                 | Tokens         | USD per million |
-| ------------------------------------------------------------------------------------------------------ | ------------------------- | -------------------------- | -------------- | --------------- |
-| [baai/bge-small-en-v1.5](https://developers.cloudflare.com/workers-ai/models/bge-small-en-v1.5/)       | text                      | 384                        | 512 maximum    | 0.0202          |
-| [baai/bge-base-en-v1.5](https://developers.cloudflare.com/workers-ai/models/bge-base-en-v1.5/)         | text                      | 768                        | 512 maximum    | 0.0666          |
-| [baai/bge-large-en-v1.5](https://developers.cloudflare.com/workers-ai/models/bge-large-en-v1.5/)       | text                      | 1024                       | 512 maximum    | 0.204           |
-| [baai/bge-m3](https://developers.cloudflare.com/workers-ai/models/bge-m3/)                             | text                      | 1024                       | 60,000 context | 0.0118          |
-| [pfnet/plamo-embedding-1b](https://developers.cloudflare.com/workers-ai/models/plamo-embedding-1b/)    | text                      | 2048                       | 4,096 context  | 0.0186          |
-| [qwen/qwen3-embedding-0.6b](https://developers.cloudflare.com/workers-ai/models/qwen3-embedding-0.6b/) | text                      | 1024                       | 8,192 context  | 0.0118          |
-| [google/embeddinggemma-2](https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/)       | text, image, audio, video | 768 default, 128, 256, 512 | 8,192 context  | 0.0017          |
+| Vendor/model | Inputs | Dimensions | Tokens | USD per million |
+| --- | --- | --- | --- | --- |
+| [baai/bge-small-en-v1.5](https://developers.cloudflare.com/workers-ai/models/bge-small-en-v1.5/) | text | 384 | 512 maximum | 0.0202 |
+| [baai/bge-base-en-v1.5](https://developers.cloudflare.com/workers-ai/models/bge-base-en-v1.5/) | text | 768 | 512 maximum | 0.0666 |
+| [baai/bge-large-en-v1.5](https://developers.cloudflare.com/workers-ai/models/bge-large-en-v1.5/) | text | 1024 | 512 maximum | 0.204 |
+| [baai/bge-m3](https://developers.cloudflare.com/workers-ai/models/bge-m3/) | text | 1024 | 60,000 context | 0.0118 |
+| [pfnet/plamo-embedding-1b](https://developers.cloudflare.com/workers-ai/models/plamo-embedding-1b/) | text | 2048 | 4,096 context | 0.0186 |
+| [qwen/qwen3-embedding-0.6b](https://developers.cloudflare.com/workers-ai/models/qwen3-embedding-0.6b/) | text | 1024 | 8,192 context | 0.0118 |
+| [google/embeddinggemma-2](https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/) | text, image, audio, video | 768 default, 128, 256, 512 | 8,192 context | 0.0017 |
 
 Use the per-input maximum where Cloudflare gives one. For example, BGE Base accepts 512 tokens per input even though its context window is 153,600. Cloudflare lists only a context window for BGE-M3. The [BGE-M3 model card](https://huggingface.co/BAAI/bge-m3) gives an 8,192-token sequence length and the vector size. The [Qwen model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) supplies the vector size and [PLaMo's](https://huggingface.co/pfnet/plamo-embedding-1b) supplies both size and context.
 
@@ -155,7 +155,9 @@ The `twelvelabs` route needs the optional peer `twelvelabs-js`. Install `twelvel
 
 ## What a search sends
 
-A find embeds its words in every space, a hosted one included, so a hosted space is sent the words of every search. To stop that, say `embedQuery: false` on the request (`gidx find --no-embed-query`, the MCP `find` flag, the HTTP `find` body), or turn it off for the index or server: `embedWords: false` on `openIndex`, `--no-embed-words`, or `GROVEINDEX_EMBED_WORDS=false` for `gidx serve`. `embedQuery: true` still embeds the words under that setting. `mode: "keyword"` embeds nothing.
+A find embeds its words in every space, a hosted one included, so a hosted space is sent the words of every search. To stop that, say `embedQuery: false` on the request (`gidx find --no-embed-query`, the MCP `find` flag, the HTTP `find` body), or turn it off for the index or server: `embedWords: false` on `openIndex`, `--no-embed-words`, or `GROVEINDEX_EMBED_WORDS=false` for `gidx serve`. `embedQuery: true` still embeds the words under that setting. These concern embedders alone: a [hosted reranker](models.md#hosted-rerankers) that you named still gets the words. `mode: "keyword"` sends nothing to either.
+
+A search waits up to 10 seconds for a hosted space to embed its words, and up to 30 seconds for an example picture or recording, which takes longer to send and to embed. It then fails with `remote_failed`, its request is cancelled, and nothing sends it again by itself. A model that runs in this process has no such limit.
 
 An example picture or recording (`like`, `--like <file>`) is sent to a hosted space only with `embedQuery: true` (`--embed-query`); otherwise it is found by its content hash among stored vectors.
 

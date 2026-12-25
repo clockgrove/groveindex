@@ -54,10 +54,15 @@ export class GroveIndexError extends Error {
 // What LanceDB says of a file that is missing, cut short or not its own.
 const DAMAGE =
   /corrupt file|Invalid format|failed to fill whole buffer|Not found: .*\.lance|Invalid range \S+ for object|Dataset at path .* was not found/;
+// Where it knew a file's layout before the bytes changed, its decoder fails in many other ways.
+const DECODER = /\/lance-(encoding|file)-[^/]+\/src\/|task \d+ panicked with message/;
 
 /** Whether the database failed because a stored file is missing or unreadable. */
 export const isDamage = (error: unknown): error is Error =>
-  error instanceof Error && !(error instanceof GroveIndexError) && DAMAGE.test(error.message);
+  error instanceof Error &&
+  !(error instanceof GroveIndexError) &&
+  (DAMAGE.test(error.message) ||
+    (DECODER.test(error.message) && !/\(os error \d+\)/.test(error.message)));
 
 /** What to do with a damaged index that has no copy. */
 export const REBUILD = "Rebuild it: `gidx index --rebuild`, or a sync with `rebuild: true`.";

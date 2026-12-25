@@ -1,7 +1,13 @@
 /** The HTTP wire of the index contract: operation names, request schemas, and how errors cross. */
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { z } from "zod";
-import type { GetRequest, ListRequest, PutDocument, PutOptions } from "./contract/documents.ts";
+import type {
+  GetRequest,
+  HeldDocumentsRequest,
+  ListRequest,
+  PutDocument,
+  PutOptions,
+} from "./contract/documents.ts";
 import type { Example, FindQuery, OutliersRequest } from "./contract/find.ts";
 import type { StatusOptions } from "./contract/status.ts";
 import type { HeldViewsRequest, SyncRequest } from "./contract/sync.ts";
@@ -154,6 +160,7 @@ const exampleVector = z.strictObject({
   embedQuery: z.boolean().optional(),
 });
 const read = findQuery.pick({ where: true, filter: true }).extend(budget);
+const heldDocuments = read.extend({ ids: z.array(z.string()) });
 const outliers = z.strictObject({
   ids: z.array(z.string()),
   filter: z.array(filterTerm).optional(),
@@ -214,6 +221,7 @@ export interface RequestBodies {
   sync: SyncRequest;
   pending: SyncRequest & Budget;
   "held-views": HeldViewsRequest;
+  "held-documents": HeldDocumentsRequest;
   find: FindQuery;
   "example-vector": Budget & {
     example: Example;
@@ -249,6 +257,7 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   sync: syncRequest.extend({ callId: z.string().optional() }),
   pending: syncRequest.extend(budget),
   "held-views": heldViews.extend(budget),
+  "held-documents": heldDocuments,
   find: findQuery.extend(budget),
   "example-vector": exampleVector.extend(budget),
   outliers: outliers.extend(budget),

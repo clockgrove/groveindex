@@ -12,8 +12,9 @@ import {
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { checkCanonical } from "./canonical.ts";
 import { cutDocument } from "./cut.ts";
+import { GroveIndexError } from "./errors.ts";
 import { measuredModel } from "./passages.ts";
-import type { Request, CutRequest } from "./parser.ts";
+import type { Request, CutRequest, TextLimit } from "./parser.ts";
 
 /** The model of the text before: a process that reads many loads its tokenizer once. */
 let last: { key: string; model: ReturnType<typeof measuredModel> } | undefined;
@@ -24,6 +25,20 @@ function loaded(spec: NonNullable<CutRequest["model"]>) {
 }
 const cut = async (document: CanonicalDocument, { id, model }: CutRequest) =>
   cutDocument(document, id, model && (await loaded(model)));
+
+/** The bytes of a document's text and of its attachments'. */
+const textBytes = ({ markdown, children = [] }: CanonicalDocument): number =>
+  children.reduce((sum, child) => sum + textBytes(child), Buffer.byteLength(markdown));
+
+function checkText(document: CanonicalDocument, { id, limit }: TextLimit) {
+  const size = textBytes(document);
+  if (size > limit)
+    throw new GroveIndexError(
+      "payload_too_large",
+      `The text of document "${id}" is ${size} bytes, over the limit of ${limit} bytes.`,
+      { details: { id, size, limit } },
+    );
+}
 
 export async function run(request: Request, bytes: Uint8Array) {
   const { name } = request;
@@ -93,6 +108,7 @@ export async function run(request: Request, bytes: Uint8Array) {
     }
   }
   const { document, assets } = await convert(bytes, { ...options, assets: true });
+  if (request.op === "convert" && request.most) checkText(document, request.most);
   const wanted = request.op === "markdown" || request.op === "convert" ? request.cut : undefined;
   return {
     document,

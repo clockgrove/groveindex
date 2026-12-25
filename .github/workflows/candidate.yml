@@ -3,8 +3,8 @@ name: Release candidate
 # The long checks of a release candidate, each on its own servers on Cloudflare in western North America, side
 # by side. A commit pushed to the branch `candidate` starts them, and one pushed to `candidate-short` tries them
 # with fewer searches and little time. One that fails leaves the others running, and each keeps its rows as
-# an artifact and in the summary. Only `slim-image` needs AI Gateway: without credits it fails with that
-# reason, and "Re-run failed jobs" runs it alone. It costs money on the bench account.
+# an artifact and in the summary. Only the two `-slim` runs need AI Gateway: without credits they fail with that
+# reason, and "Re-run failed jobs" runs them alone. It costs money on the bench account.
 on:
   push:
     branches: [candidate, candidate-short]
@@ -36,11 +36,14 @@ jobs:
       matrix:
         include:
           - { name: kills, proof: true }
-          - { name: mixed-work, soak: "240", short_soak: "10", documents: "1000", short_documents: "500" }
+          - { name: mixed-work, soak: "240", short_soak: "10", documents: "10000", short_documents: "500" }
+          - { name: mixed-work-slim, soak: "240", short_soak: "10", documents: "10000", short_documents: "500", images: slim }
+          - { name: load, load: "10000", short_load: "1000" }
+          - { name: always-on, awake: "20", short_awake: "2" }
           - { name: docs-1000, documents: "1000" }
           - { name: docs-10000, documents: "10000" }
           - { name: docs-100000, documents: "100000" }
-          - { name: slim-image, documents: "10000", images: slim }
+          - { name: docs-10000-slim, documents: "10000", images: slim }
           - { name: host-app, host: true }
     uses: ./.github/workflows/container-bench.yml
     secrets:
@@ -54,4 +57,6 @@ jobs:
       proof: ${{ matrix.proof || false }}
       host: ${{ matrix.host || false }}
       soak_minutes: ${{ ((inputs.short || github.ref_name == 'candidate-short') && matrix.short_soak || matrix.soak) || '0' }}
+      load: ${{ ((inputs.short || github.ref_name == 'candidate-short') && matrix.short_load || matrix.load) || '0' }}
+      awake_minutes: ${{ ((inputs.short || github.ref_name == 'candidate-short') && matrix.short_awake || matrix.awake) || '0' }}
       short: ${{ inputs.short || github.ref_name == 'candidate-short' }}

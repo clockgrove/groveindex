@@ -18,23 +18,23 @@ The list below is OpenRouter's API reference as read on 2026-12-20. Models come 
 
 OpenAI's models are pinned to `openai` under `retention: "provider-terms"`. They take 8,192 tokens an input, and 2,048 inputs and 300,000 tokens a request. The route sends no more than 300,000 bytes of text at once, which can never be more tokens.
 
-| Model                                   | Takes       | Providers                                              | Pinned          | Text, per 1M tokens | Other published prices                              | Dimensions                      |
-| --------------------------------------- | ----------- | ------------------------------------------------------ | --------------- | ------------------- | --------------------------------------------------- | ------------------------------- |
-| `cohere/embed-5-fast`                   | text, image | `cohere`                                               | `cohere`        | $0.08               | $0.4 per 1M image tokens                            | 2048, 256, 512, 768, 1024, 1536 |
-| `cohere/embed-5-pro`                    | text, image | `cohere`                                               | `cohere`        | $0.12               | $0.4 per 1M image tokens                            | 2048, 256, 512, 768, 1024, 1536 |
-| `google/gemini-embedding-2`             | text, image | `google-ai-studio`, `google-vertex`                    | `google-vertex` | $0.2                | $0.45 per 1M image tokens, $6.5 per 1M audio tokens | 3072, 768, 1536                 |
-| `mistralai/codestral-embed-2505`        | text        | `mistral`                                              | `mistral`       | $0.15               | —                                                   | —                               |
-| `mongodb/voyage-4`                      | text        | `voyageai`                                             | `voyageai`      | $0.06               | —                                                   | 1024, 256, 512, 2048            |
-| `mongodb/voyage-4-large`                | text        | `voyageai`                                             | `voyageai`      | $0.12               | —                                                   | —                               |
-| `mongodb/voyage-4-lite`                 | text        | `voyageai`                                             | `voyageai`      | $0.02               | —                                                   | —                               |
-| `mongodb/voyage-code-4`                 | text        | `voyageai`                                             | `voyageai`      | $0.12               | —                                                   | —                               |
-| `mongodb/voyage-multimodal-3.5`         | text, image | `voyageai`                                             | `voyageai`      | $0.12               | —                                                   | 1024                            |
-| `nvidia/nemotron-3.5-embed-1b`          | text, image | `deepinfra`                                            | `deepinfra`     | $0.015              | $0.035 per 1M image tokens                          | —                               |
-| `openai/text-embedding-3-large`         | text        | `azure`, `openai`                                      | `azure`         | $0.13               | —                                                   | 3072, 256, 1024                 |
-| `openai/text-embedding-3-small`         | text        | `azure`, `openai`                                      | `azure`         | $0.02               | —                                                   | 1536, 512                       |
-| `perplexity/pplx-embed-v1-0.6b`         | text        | `perplexity`                                           | `perplexity`    | $0.004              | —                                                   | —                               |
-| `perplexity/pplx-embed-v1-4b`           | text        | `perplexity`                                           | `perplexity`    | $0.03               | —                                                   | —                               |
-| `perplexity/pplx-embed-v2-context-0.6b` | text, image | `perplexity`                                           | `perplexity`    | $0.02               | $0.4 per 1M image tokens                            | —                               |
-| `perplexity/pplx-embed-v2-context-9b`   | text, image | `perplexity`                                           | `perplexity`    | $0.12               | $0.42 per 1M image tokens                           | —                               |
-| `qwen/qwen3-embedding-4b`               | text        | `deepinfra`, `primeintellect`                          | `deepinfra`     | $0.02               | —                                                   | —                               |
-| `qwen/qwen3-embedding-8b`               | text        | `deepinfra`, `nebius`, `primeintellect`, `siliconflow` | `deepinfra`     | $0.01               | —                                                   | —                               |
+| Model | Takes | Providers | Pinned | Text, per 1M tokens | Other published prices | Dimensions |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cohere/embed-5-fast` | text, image | `cohere` | `cohere` | $0.08 | $0.4 per 1M image tokens | 2048, 256, 512, 768, 1024, 1536 |
+| `cohere/embed-5-pro` | text, image | `cohere` | `cohere` | $0.12 | $0.4 per 1M image tokens | 2048, 256, 512, 768, 1024, 1536 |
+| `google/gemini-embedding-2` | text, image | `google-ai-studio`, `google-vertex` | `google-vertex` | $0.2 | $0.45 per 1M image tokens, $6.5 per 1M audio tokens | 3072, 768, 1536 |
+| `mistralai/codestral-embed-2505` | text | `mistral` | `mistral` | $0.15 | — | — |
+| `mongodb/voyage-4` | text | `voyageai` | `voyageai` | $0.06 | — | 1024, 256, 512, 2048 |
+| `mongodb/voyage-4-large` | text | `voyageai` | `voyageai` | $0.12 | — | — |
+| `mongodb/voyage-4-lite` | text | `voyageai` | `voyageai` | $0.02 | — | — |
+| `mongodb/voyage-code-4` | text | `voyageai` | `voyageai` | $0.12 | — | — |
+| `mongodb/voyage-multimodal-3.5` | text, image | `voyageai` | `voyageai` | $0.12 | — | 1024 |
+| `nvidia/nemotron-3.5-embed-1b` | text, image | `deepinfra` | `deepinfra` | $0.015 | $0.035 per 1M image tokens | — |
+| `openai/text-embedding-3-large` | text | `azure`, `openai` | `azure` | $0.13 | — | 3072, 256, 1024 |
+| `openai/text-embedding-3-small` | text | `azure`, `openai` | `azure` | $0.02 | — | 1536, 512 |
+| `perplexity/pplx-embed-v1-0.6b` | text | `perplexity` | `perplexity` | $0.004 | — | — |
+| `perplexity/pplx-embed-v1-4b` | text | `perplexity` | `perplexity` | $0.03 | — | — |
+| `perplexity/pplx-embed-v2-context-0.6b` | text, image | `perplexity` | `perplexity` | $0.02 | $0.4 per 1M image tokens | — |
+| `perplexity/pplx-embed-v2-context-9b` | text, image | `perplexity` | `perplexity` | $0.12 | $0.42 per 1M image tokens | — |
+| `qwen/qwen3-embedding-4b` | text | `deepinfra`, `primeintellect` | `deepinfra` | $0.02 | — | — |
+| `qwen/qwen3-embedding-8b` | text | `deepinfra`, `nebius`, `primeintellect`, `siliconflow` | `deepinfra` | $0.01 | — | — |

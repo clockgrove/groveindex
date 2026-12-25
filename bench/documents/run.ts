@@ -15,6 +15,7 @@ import {
   type HostedRerankerUsage,
   hostedReranker,
 } from "../../src/hosted/reranker.ts";
+import { realSleep, waitMs } from "../../src/hosted/routes/retry.ts";
 import { loadReranker } from "../../src/text-model.ts";
 import { answered, type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
 
@@ -124,6 +125,8 @@ export async function run(
     onRanking?: (hits: Hit[]) => void;
     /** Measure only how often the text returned at each limit answers. */
     contexts?: number[];
+    /** The milliseconds the reranker has waited for its service's rate limit, which count for no search. */
+    waited?: () => number;
   } = {},
 ) {
   const { documents, queries, bytes } = prepared;
@@ -215,7 +218,7 @@ export async function run(
       ...(reranked && {
         meanQueryMs: queryMs / queries.length,
         rerankedQuality: reranked.quality,
-        meanAddedMs: rerankMs / queries.length,
+        meanAddedMs: (rerankMs - (options.waited?.() ?? 0)) / queries.length,
       }),
       indexMsPerMB,
       peakRssMB: (process.resourceUsage().maxRSS * 1024) / 1_000_000,
@@ -237,6 +240,27 @@ function remembering(reranker: Reranker): Reranker {
     },
     { ...reranker, hosted: undefined },
   );
+}
+
+const LIMIT_WAIT_MS = 15_000;
+
+/** A `fetch` that waits while the service answers 429, all requests together, and then asks again. */
+function patient() {
+  let [waited, pause] = [0, undefined as Promise<void> | undefined];
+  const send: typeof fetch = async (input, init) => {
+    for (;;) {
+      await pause;
+      const res = await fetch(input instanceof Request ? input.clone() : input, init);
+      if (res.status !== 429) return res;
+      await res.body?.cancel();
+      const ms = Math.max(1_000, waitMs(res.headers, LIMIT_WAIT_MS));
+      pause ??= realSleep(ms).then(() => {
+        waited += ms;
+        pause = undefined;
+      });
+    }
+  };
+  return { fetch: send, waited: () => waited };
 }
 
 export function benchOptions() {
@@ -283,6 +307,7 @@ export function benchOptions() {
 if (import.meta.main) {
   const { fixture, measure, context, textEndpoint, reranker, allowRetention } = benchOptions();
   const usage: HostedRerankerUsage[] = [];
+  const service = patient();
   const chosen: Reranker | undefined =
     reranker === undefined
       ? undefined
@@ -290,7 +315,9 @@ if (import.meta.main) {
         ? await loadReranker(defaultModelsDir())
         : hostedReranker(reranker as HostedRerankerName, {
             retention: allowRetention ? "provider-terms" : "zero",
-            timeoutMs: 60_000,
+            // Time for the waits too.
+            timeoutMs: 900_000,
+            fetch: service.fetch,
             onUsage: (request) => usage.push(request),
           });
   const root = await mkdtemp(join(tmpdir(), "groveindex-documents-"));
@@ -305,6 +332,7 @@ if (import.meta.main) {
       textEndpoint: fixture ? undefined : textEndpoint,
       ...(chosen && { reranker: context ? remembering(chosen) : chosen }),
       ...(context && { contexts: CONTEXTS }),
+      waited: service.waited,
     });
     const total = (of: "promptTokens" | "usd") =>
       usage.every((request) => request[of] !== undefined)
@@ -319,6 +347,7 @@ if (import.meta.main) {
             requests: usage.length,
             promptTokens: total("promptTokens"),
             usd: total("usd"),
+            waitedMs: service.waited(),
           }),
         },
         null,

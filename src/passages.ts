@@ -93,8 +93,8 @@ const joinedText = (texts: string[]) =>
 
 /**
  * A document's pieces, cut by GroveConvert to fit the model's window with their title and headings, or
- * at its usual length without a model. `titles` go before the headings, and a
- * heading that repeats the label before it is left out.
+ * at its usual length without a model. `titles` go before the headings, and headings that
+ * repeat the end of the titles are left out.
  */
 export function passages(
   document: CanonicalDocument,
@@ -106,8 +106,10 @@ export function passages(
     const key = JSON.stringify(headings);
     let label = labels.get(key);
     if (label === undefined) {
+      let same = Math.min(titles.length, headings.length);
+      while (same > 0 && titles.slice(-same).some((title, i) => title !== headings[i])) same--;
       label = labelOf(
-        [...titles, ...headings].filter((s, i, all) => s && s !== all[i - 1]),
+        [...titles, ...headings.slice(same)].filter((s, i, all) => s && s !== all[i - 1]),
         model,
       );
       labels.set(key, label);

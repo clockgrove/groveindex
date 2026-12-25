@@ -41,6 +41,7 @@ export function jsonIndex(inner: Index): Index {
     sync: (r) => call((x) => inner.sync(x), r),
     pending: (r) => call((x) => inner.pending(x), r),
     heldViews: (r) => call((x) => inner.heldViews(x), r),
+    heldDocuments: (r) => call((x) => inner.heldDocuments(x), r),
     get: (r) => call((x) => inner.get(x), r),
     list: (r = {}) => call((x) => inner.list(x), r),
     find: (q) => call((x) => inner.find(x), q),

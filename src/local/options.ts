@@ -1,9 +1,10 @@
+import type { BlobSourceSettings } from "../blob-source.ts";
 import type { Reranker } from "../rerank.ts";
 import type { Embedder } from "../embedder.ts";
 import type { SearchIndexOptions } from "../find.ts";
 import type { StoreSpec } from "../open-store.ts";
 import type { Source } from "../source.ts";
-import type { SourceRow, Fields, Store } from "../store.ts";
+import type { Fields, Store } from "../store.ts";
 import type { Transcriber } from "../transcriber.ts";
 
 export interface LocalIndexOptions {
@@ -30,13 +31,15 @@ export interface LocalIndexOptions {
   fields: Fields;
   /** Where the rows live; `{ dir }` when absent. */
   store?: StoreSpec;
+  /** Where a job reads a document given by its `sha256`: `<root>/sha256/<hex>`. */
+  blobSource?: BlobSourceSettings;
   /** When given, find refreshes the collection from it first, never waiting for another writer. */
   source?: Source;
   /**
    * Whether what these documents were indexed from is unchanged, for an index without a source;
    * `find` and `status` report it as `fresh`. Such an index is fresh once built when absent.
    */
-  unchanged?: (documents: SourceRow[]) => Promise<boolean>;
+  unchanged?: (documents: RecordedDocument[]) => Promise<boolean>;
   readOnly?: boolean;
   /** The most bytes a pushed document's body may have; 256 MiB when absent. */
   bodyLimit?: number;
@@ -46,6 +49,17 @@ export interface LocalIndexOptions {
   platform?: SearchIndexOptions["platform"];
   /** @internal */
   importLance?: SearchIndexOptions["importLance"];
+}
+
+/** What an index recorded of a source's document when it indexed it. */
+export interface RecordedDocument {
+  id: string;
+  /** The source's origin, such as `folder` or `web`. */
+  origin: string;
+  /** The `version` the source gave it. */
+  version: string;
+  /** The hash of its content, as the source gave it. */
+  sha256: string;
 }
 
 /** What a local index opens with inside the package, where the store may be open already. */

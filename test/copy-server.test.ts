@@ -244,7 +244,7 @@ test("a server killed between a save and its publish publishes it at its next st
 
   // An idle server sends nothing: no swap, and no other request. It is idle once the deletes
   // that follow its publish have ended.
-  await again.published();
+  await s3.quiet();
   const quiet = s3.requests.length;
   await sleep(3_500);
   assert.deepEqual(s3.requests.slice(quiet), []);
@@ -327,11 +327,11 @@ test("two servers on one folder publish in turn, and a follower answers searches
   await until(
     async () => (await ids(follower.client)).join() === [...all.slice(1), "new"].sort().join(),
   );
-  // A folder that holds an index never follows.
-  await assert.rejects(serve(dir, ["--follow"]), /holds an index of its own/);
-
+  // A folder that holds an index never follows, in use or not.
+  await assert.rejects(serve(dir, ["--follow"]), /store_locked/);
   await one.stop();
   await two.stop();
+  await assert.rejects(serve(dir, ["--follow"]), /holds an index of its own/);
   assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
 });
 

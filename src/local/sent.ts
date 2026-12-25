@@ -15,6 +15,7 @@ import {
   type Source,
   type SourceDocument,
 } from "../source.ts";
+import { checkId } from "../push.ts";
 import type { Store } from "../store.ts";
 import { gated, transcriberNotNamed } from "../transcriber.ts";
 import { type IndexState, invalid } from "./state.ts";
@@ -22,6 +23,7 @@ import { type IndexState, invalid } from "./state.ts";
 export function documents(req: SyncRequest): SourceDocument[] {
   const seen = new Set<string>();
   for (const d of req.documents) {
+    checkId(d.id);
     if (seen.has(d.id)) throw invalid(`Document id "${d.id}" is listed twice.`, { id: d.id });
     seen.add(d.id);
   }

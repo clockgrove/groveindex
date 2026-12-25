@@ -4,20 +4,20 @@ Every document `put` into an index is a canonical document, as GroveConvert defi
 
 ## Fields
 
-| Field      | Holds                                                                                                               |
-| ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| `markdown` | The document's full text.                                                                                           |
-| `metadata` | Facts about the source, such as `mediaType` and `pageCount`.                                                        |
-| `anchors`  | Places in the source, each with an `id`: a page, a section, a time range, a sheet and range, a slide or a fragment. |
-| `segments` | Spans of the markdown (offsets) tied to an anchor id.                                                               |
-| `assets`   | Images and other files pulled out of the source, each with an id and a `sha256`.                                    |
-| `warnings` | What the converter could not carry over.                                                                            |
-| `producer` | What made the document: `{ name, version, converter, leavesMachine }`.                                              |
+| Field | Holds |
+| --- | --- |
+| `markdown` | The document's full text. |
+| `metadata` | Facts about the source, such as `mediaType` and `pageCount`. |
+| `anchors` | Places in the source, each with an `id`: a page, a section, a time range, a sheet and range, a slide or a fragment. |
+| `segments` | Spans of the markdown (offsets) tied to an anchor id. |
+| `assets` | Images and other files pulled out of the source, each with an id and a `sha256`. |
+| `warnings` | What the converter could not carry over. |
+| `producer` | What made the document: `{ name, version, converter, leavesMachine }`. |
 
 ## How a document arrives
 
 - `document`: canonical JSON, as GroveConvert makes it. Text inside raw HTML blocks in its markdown is not searched: GroveConvert turns such blocks into Markdown, so send HTML-bearing Markdown as `markdown`. The JSON is checked against the schema and its cross-references: segment offsets lie inside the markdown and the anchor ids exist. A failure is `invalid_input` naming the path.
-- `markdown`: converted by GroveConvert, as a Markdown file in a folder is. A picture embedded as `data:` stays in the text with all of its data, and a server can refuse a document with tens of megabytes of it with `decode_failed`. Send pictures as documents of their own.
+- `markdown`: converted by GroveConvert, as a Markdown file in a folder is. A block of YAML `key: value` pairs between `---` lines at the very start is front matter and leaves the text: only its `title` is still searched, and `find` and `get` do not return the block. Any other text between such lines stays, with the warning `frontmatter_invalid`. To keep and search its words, send the text as `bytes` with `mediaType: "text/plain"`; its Markdown then counts as plain characters, so `#` makes no heading. A picture embedded as `data:` stays in the text with all of its data, and a server can refuse a document with tens of megabytes of it with `decode_failed`. Send pictures as documents of their own.
 - `bytes` with `mediaType`, or a `file`: converted by GroveConvert, whose [formats](https://github.com/clockgrove/groveconvert/blob/main/docs/formats.md) say what each kind of file becomes. The bytes tell most types; the media type tells text formats apart. The document's id plays no part. A `file` needs no media type: its bytes and name tell it.
 
 Image and audio bodies are indexed as the media itself. The bytes of extracted assets ride in `assetBytes` (`{ [assetId]: base64 }`).

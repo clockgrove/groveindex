@@ -2,26 +2,38 @@
  * The container bench's collection: a large collection made from a few thousand real embeddings.
  * Each passage is six sentences of these docs, and its vector is the mean of the sentences' own
  * embeddings with a little noise. Each image is an 8 x 8 PNG of its own, and its vector lies between
- * those of two of 64 drawn pictures. So the row counts, vector sizes, full-text index and queries are
- * those of a real collection, and its rankings mean nothing.
+ * those of two of 64 drawn pictures. A recording is five minutes of sound windows and a transcript,
+ * and a video has frames too; a sound's vector lies between those of two of 64 made ones. So the row
+ * counts, vector sizes, full-text index and queries are those of a real collection, and its rankings
+ * mean nothing.
  */
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { encodeWav } from "@clockgrove/groveconvert/media";
 import { PNG } from "pngjs";
 import { type Embedder, normalize } from "../../src/embedder.ts";
 import type { FindQuery } from "../../src/contract/find.ts";
-import type { LoadedView, Source } from "../../src/source.ts";
+import { type LoadedView, sha256Hex, type Source } from "../../src/source.ts";
 
+/**
+ * Names what the documents and their vectors are made of. Change it with either: a kept copy of an
+ * earlier recipe is then built again, and sizes of one recipe alone are compared.
+ */
+export const RECIPE = 3;
 const SENTENCES = 6;
 const PASSAGES = 3;
-const PICTURES = 64;
-/** Of 5 documents, this many are text. */
-const TEXT_OF_FIVE = 3;
+/** The pictures, and the sounds, that vectors are blended from. */
+const BASE = 64;
+/** A recording or a video has a window of sound, and a video a frame, every 10 seconds for 5 minutes. */
+const WINDOWS = 30;
+const WINDOW_S = 10;
+/** Passages of its transcript. */
+const SPOKEN = 6;
 
 /** Repeatable numbers in [0, 1) from a seed. */
 export function random(seed: string): () => number {
-  let state = createHash("sha256").update(seed).digest().readUInt32BE(0);
+  let state = digest(seed).readUInt32BE(0);
   return () => {
     state = (state + 0x6d2b79f5) | 0;
     let t = Math.imul(state ^ (state >>> 15), 1 | state);
@@ -29,6 +41,8 @@ export function random(seed: string): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+const digest = (of: string) => createHash("sha256").update(of).digest();
 
 /** Sentences of 6 to 30 plain words from this repository's docs. */
 export async function sentences(): Promise<string[]> {
@@ -46,7 +60,9 @@ export async function sentences(): Promise<string[]> {
 }
 
 /** A drawn picture: a gradient with a few rectangles on it. */
-export function picture(seed: string, size = 224): Uint8Array {
+export const picture = (seed: string, size = 224): Uint8Array => PNG.sync.write(drawn(seed, size));
+
+function drawn(seed: string, size: number): PNG {
   const next = random(seed);
   const png = new PNG({ width: size, height: size });
   const [from, to] = [0, 1].map(() => [next() * 255, next() * 255, next() * 255]) as [
@@ -72,7 +88,43 @@ export function picture(seed: string, size = 224): Uint8Array {
       png.data[(y * size + x) * 4 + 3] = 255;
     }
   }
+  return png;
+}
+
+/**
+ * The picture of an image or a frame, 8 x 8. `random` tells only 2^32 names apart, which some of a
+ * million share, so the colours of its last row are the hash of its name.
+ */
+function ownPicture(name: string): Uint8Array {
+  const png = drawn(name, 8);
+  const hash = digest(name);
+  for (let x = 0; x < 8; x++) hash.copy(png.data, (7 * 8 + x) * 4, x * 3, x * 3 + 3);
   return PNG.sync.write(png);
+}
+
+/** A made sound: two tones that fade, as a WAV. */
+export function sound(seed: string, count = 32_000): Uint8Array {
+  const next = random(seed);
+  const tones = Array.from({ length: 2 }, () => ({
+    turn: ((100 + next() * 4_000) * 2 * Math.PI) / RATE,
+    fade: (next() * 4) / count,
+  }));
+  const samples = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const tone = tones.reduce((sum, t) => sum + Math.sin(i * t.turn) * Math.exp(-i * t.fade), 0);
+    samples[i] = Math.round((tone + (next() - 0.5) / 5) * 12_000) / 32_768;
+  }
+  return encodeWav({ samples, sampleRate: RATE });
+}
+
+/** The samples a second of a made sound. */
+const RATE = 16_000;
+
+/** The sound of a window: its samples are the hash of its name, so no two are the same. */
+function ownSound(name: string): Uint8Array {
+  const hash = digest(name);
+  const samples = Float32Array.from({ length: 16 }, (_, i) => hash.readInt16LE(i * 2) / 32_768);
+  return encodeWav({ samples, sampleRate: RATE });
 }
 
 const pick = <T>(from: T[], next: () => number): T => from[Math.floor(next() * from.length)]!;
@@ -89,50 +141,107 @@ export const topicOf = (id: string) =>
   numberOf(id) % 10 ? "none" : String((numberOf(id) / 10) % TOPICS);
 export const partOf = (id: string) => String(Math.floor(numberOf(id) / 10) % 100);
 
-const isText = (n: number) => n % 5 < TEXT_OF_FIVE;
-export const idOf = (n: number) => `${isText(n) ? "text" : "image"}-${n}`;
+type Kind = "text" | "image" | "recording" | "video";
 
-/** `documents` documents: three texts of three passages for every two images. */
-export function collection(documents: number, lines: string[]): Source {
+/** Of 200 documents, 120 are texts, 76 images, 3 recordings and 1 a video. */
+function kindOf(n: number): Kind {
+  if (n % 5 < 3) return "text";
+  // Moved on by one every 1,000 documents, so that each `part` has some of them.
+  const turn = (Math.floor(n / 5) + Math.floor(n / 1_000)) % 40;
+  if (n % 5 === 3 || turn > 3) return "image";
+  return turn > 0 ? "recording" : "video";
+}
+export const idOf = (n: number) => `${kindOf(n)}-${n}`;
+
+/** The number of the text that comes after `n` others. */
+const textNumber = (n: number) => Math.floor(n / 3) * 5 + (n % 3);
+
+const image = (view: string, name: string): LoadedView => ({ view, image: ownPicture(name) });
+
+/** The hash of the picture that is an image. */
+export const pictureHash = (id: string) => sha256Hex(ownPicture(id));
+
+/** The second collection, of texts alone, in the same table. */
+export const BESIDE = "notes";
+export const besideOf = (documents: number) => Math.ceil(documents / 20);
+/** No text of the second collection has the id of one in the first. */
+export const besideId = (documents: number, n: number) =>
+  `text-${Math.ceil(documents / 5) * 5 + textNumber(n)}`;
+
+/** The documents with these ids. */
+export function collection(ids: string[], lines: string[]): Source {
   return {
     origin: "bench",
     list: async () =>
-      Array.from({ length: documents }, (_, n) => {
-        const id = idOf(n);
-        const title = pick(lines, random(`title-${n}`));
-        return {
-          id,
-          uri: `bench:${id}`,
-          path: id,
-          version: "1",
-          fields: { name: id, title, topic: topicOf(id), part: partOf(id) },
-        };
-      }),
+      ids.map((id) => ({
+        id,
+        uri: `bench:${id}`,
+        path: id,
+        version: "1",
+        fields: {
+          name: id,
+          title: pick(lines, random(`title-${numberOf(id)}`)),
+          topic: topicOf(id),
+          part: partOf(id),
+        },
+      })),
     load: async ({ id }) => {
-      const n = numberOf(id);
       const topic = topicOf(id);
       const from = topic === "none" ? lines : topicLines(lines, Number(topic));
       const next = random(id);
-      if (!isText(n)) {
-        const image = picture(id, 8);
-        return { bytes: image, views: [{ view: "", image }] };
+      const passage = () => Array.from({ length: SENTENCES }, () => pick(from, next)).join("\n");
+      const kind = id.split("-")[0] as Kind;
+      if (kind === "image") {
+        const only = image("", id);
+        return { bytes: only.image!, views: [only] };
       }
-      const views: LoadedView[] = Array.from({ length: PASSAGES }, (_, i) => ({
-        view: `p${i}`,
-        kind: "text",
-        anchor: { type: "page", page: i + 1 },
-        text: Array.from({ length: SENTENCES }, () => pick(from, next)).join("\n"),
-        context: "",
-      }));
-      return { bytes: new Uint8Array(), views };
+      if (kind === "text") {
+        const views = Array.from({ length: PASSAGES }, (_, i): LoadedView => {
+          const anchor = { page: i + 1 };
+          return { view: `p${i}`, kind: "text", anchor, text: passage(), context: "" };
+        });
+        // Of its own, so that a hash names one document.
+        return { bytes: new Uint8Array(), sha256: sha256Hex(id), views };
+      }
+      const span = (i: number, seconds: number) => ({
+        anchor: { startS: i * seconds, endS: (i + 1) * seconds },
+      });
+      const windows = Array.from({ length: WINDOWS }, (_, i) => span(i, WINDOW_S));
+      const views: LoadedView[] = [
+        ...(kind === "video"
+          ? windows.map((at, i) => ({ ...image(`f${i}`, `${id}-${i}`), ...at }))
+          : []),
+        ...windows.map((at, i) => ({
+          view: `w${i}`,
+          kind: "audio" as const,
+          ...at,
+          audio: ownSound(`${id}-${i}`),
+        })),
+        ...Array.from({ length: SPOKEN }, (_, i) => ({
+          view: `t${i}`,
+          kind: "transcript" as const,
+          ...span(i, (WINDOWS * WINDOW_S) / SPOKEN),
+          text: passage(),
+        })),
+      ];
+      return { bytes: new Uint8Array(), sha256: sha256Hex(id), views };
     },
   };
 }
 
+/**
+ * The lines of a text that are embedded. A document's own text holds its name too, which no other
+ * has: a model would embed as many names as there are documents, and each would stay in memory.
+ */
+const sentencesOf = (text: string) => {
+  const lines = text.split("\n");
+  const others = lines.filter((line) => !/^[a-z]+-\d+$/.test(line));
+  return others.length ? others : lines;
+};
+
 /** Stands in for `inner` while indexing: the same space, with vectors blended from a few real ones. */
 export function blended(inner: Embedder): Embedder {
   const known = new Map<string, Float32Array>();
-  let pictures: Promise<Float32Array[]> | undefined;
   const blend = (vectors: Float32Array[], seed: string) => {
     const next = random(seed);
     const noise = 0.2 / Math.sqrt(inner.dimension);
@@ -143,6 +252,19 @@ export function blended(inner: Embedder): Embedder {
       ),
     );
   };
+  /** Vectors that lie between two of a few real ones. */
+  const between = (embed: () => Promise<Float32Array[]>) => {
+    let base: Promise<Float32Array[]> | undefined;
+    return async (media: Uint8Array[]) => {
+      base ??= embed();
+      const real = await base;
+      return media.map((bytes) => {
+        const seed = sha256Hex(bytes);
+        const next = random(`pair-${seed}`);
+        return blend([pick(real, next), pick(real, next)], seed);
+      });
+    };
+  };
   return {
     id: inner.id,
     revision: inner.revision,
@@ -151,7 +273,7 @@ export function blended(inner: Embedder): Embedder {
     ...(inner.match && { match: inner.match }),
     ...(inner.passageModel && { passageModel: inner.passageModel }),
     async embedTexts(texts) {
-      const lines = [...new Set(texts.flatMap((text) => text.split("\n")))];
+      const lines = [...new Set(texts.flatMap(sentencesOf))];
       const fresh = lines.filter((line) => !known.has(line));
       for (let i = 0; i < fresh.length; i += 32) {
         const some = fresh.slice(i, i + 32);
@@ -159,23 +281,20 @@ export function blended(inner: Embedder): Embedder {
       }
       return texts.map((text) =>
         blend(
-          text.split("\n").map((line) => known.get(line)!),
+          sentencesOf(text).map((line) => known.get(line)!),
           text,
         ),
       );
     },
     ...(inner.embedImages && {
-      async embedImages(images) {
-        pictures ??= inner.embedImages!(
-          Array.from({ length: PICTURES }, (_, i) => picture(`base-${i}`)),
-        );
-        const base = await pictures;
-        return images.map((image) => {
-          const seed = createHash("sha256").update(image).digest("hex");
-          const next = random(`pair-${seed}`);
-          return blend([pick(base, next), pick(base, next)], seed);
-        });
-      },
+      embedImages: between(() =>
+        inner.embedImages!(Array.from({ length: BASE }, (_, i) => picture(`base-${i}`))),
+      ),
+    }),
+    ...(inner.embedAudio && {
+      embedAudio: between(() =>
+        inner.embedAudio!(Array.from({ length: BASE }, (_, i) => sound(`base-${i}`))),
+      ),
     }),
   };
 }

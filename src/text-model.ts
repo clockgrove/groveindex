@@ -43,6 +43,8 @@ export async function poolText(
 export async function loadTextModel(
   modelsDir: string,
   manifest: ModelManifest = TEXT_MANIFEST,
+  /** With `later`, answers once the tokenizer is read: `warm` or the first text loads the weights. */
+  { later = false }: { later?: boolean } = {},
 ): Promise<
   Embedder & {
     passageModel: PassageModel;
@@ -52,14 +54,17 @@ export async function loadTextModel(
   const dimension = requireDimension(manifest);
   const { id, revision } = manifest;
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "text");
-  const session = modelSession(modelsDir, "text", (device) =>
-    tjs.AutoModel.from_pretrained(dir, {
+  let loaded = false;
+  const session = modelSession(modelsDir, "text", async (device) => {
+    const model = await tjs.AutoModel.from_pretrained(dir, {
       ...options,
       ...(manifest.dtype && { dtype: manifest.dtype as Record<string, "fp32"> }),
       device,
-    }),
-  );
-  await session.ready();
+    });
+    loaded = true;
+    return model;
+  });
+  if (!later) await session.ready();
   const bge = id.startsWith("bge-");
   const e5 = id === "multilingual-e5-small";
   const queryPrefix = bge
@@ -94,6 +99,8 @@ export async function loadTextModel(
     revision,
     dimension,
     passageModel,
+    ready: () => loaded,
+    warm: () => session.ready(),
     embedTexts: (texts) => embed(texts, false),
     embedQueries: (texts) =>
       embed(

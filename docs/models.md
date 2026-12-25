@@ -39,18 +39,17 @@ Name a hosted reranker as `<route>/<vendor>/<model>`. The routes are `gateway` (
 
 These have their settings built in:
 
-| Name                                          | Data retention                            | US dollars per million tokens                                                     |
-| --------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
-| `gateway/typesafe-ai/jev-1.16.0`              | Zero by default                           | Reported with each request                                                        |
-| `gateway/voyage/rerank-3`                     | The provider's own terms; must be allowed | Reported with each request                                                        |
-| `openrouter/typesafe/jev-1.16`                | Zero by default                           | [0.042](https://docs.typesafe.ai/models.md); 0.021 through December 31, 2026      |
-| `openrouter/mongodb/rerank-3` (Voyage's)      | The provider's own terms; must be allowed | [0.05](https://openrouter.ai/mongodb/rerank-3)                                    |
-| `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite)                               |
-| `openrouter/cohere/rerank-5-pro`              | Zero by default                           | [0.05](https://openrouter.ai/cohere/rerank-5-pro)                                 |
-| `openrouter/cohere/rerank-5-fast`             | Zero by default                           | [0.02](https://openrouter.ai/cohere/rerank-5-fast)                                |
-| `cloudflare/typesafe/jev` (1.13)              | The provider's own terms; must be allowed | [0.042](https://developers.cloudflare.com/ai/models/typesafe/jev/)                |
-| `cloudflare/typesafe/jev-1.14.0`              | The provider's own terms; must be allowed | [0.042](https://docs.typesafe.ai/models.md)                                       |
-| `cloudflare/@cf/baai/bge-reranker-base`       | Zero by default                           | [0.00311](https://developers.cloudflare.com/workers-ai/models/bge-reranker-base/) |
+| Name | Data retention | US dollars per million tokens |
+| --- | --- | --- |
+| `gateway/typesafe-ai/jev-1.16.0` | Zero by default | Reported with each request |
+| `gateway/voyage/rerank-3` | The provider's own terms; must be allowed | Reported with each request |
+| `openrouter/typesafe/jev-1.16` | Zero by default | [0.042](https://docs.typesafe.ai/models.md); 0.021 through December 31, 2026 |
+| `openrouter/mongodb/rerank-3` (Voyage's) | The provider's own terms; must be allowed | [0.05](https://openrouter.ai/mongodb/rerank-3) |
+| `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite) |
+| `openrouter/cohere/rerank-5-pro` | Zero by default | [0.05](https://openrouter.ai/cohere/rerank-5-pro) |
+| `openrouter/cohere/rerank-5-fast` | Zero by default | [0.02](https://openrouter.ai/cohere/rerank-5-fast) |
+| `cloudflare/typesafe/jev` (1.13) | The provider's own terms; must be allowed | [0.042](https://developers.cloudflare.com/ai/models/typesafe/jev/) |
+| `cloudflare/typesafe/jev-1.14.0` | The provider's own terms; must be allowed | [0.042](https://docs.typesafe.ai/models.md) |
 
 ```sh
 export AI_GATEWAY_API_KEY=...
@@ -74,30 +73,11 @@ On the `cloudflare` route:
 - The gateway's credits pay for Jev, unless it holds your own TypeSafe key.
 - Cloudflare lists zero retention for Jev, but a request cannot ask for it, so you must allow retention.
 - Jev takes 32,000 tokens in one request there. The passages of a search go in as many requests as it takes, all at once and none cut. Each request is billed.
-- `bge-reranker-base` reads the first 512 tokens of the query and a passage together.
 - Cloudflare reports the tokens a request used, not its price.
-- The two Jev models have not been scored.
 
-On the 200 questions of the [document bench](bench.md#document-bars), a library of 19 documents:
+A hosted reranker reads up to four passages of each of the first 20 documents. The [document bench](bench.md#rerankers) has their scores: those of the `gateway` and `cloudflare` routes put the right document and place first for 88% to 93% of its 335 questions, against 80% without a reranker. Nearly all of that is won on questions in other words than the document's.
 
-| Reranker                           | MRR    | Right document and place first | First hit's passage answers | First hit's text answers at 8,000 characters | Cost of 1,000 searches |
-| ---------------------------------- | ------ | ------------------------------ | --------------------------- | -------------------------------------------- | ---------------------- |
-| None                               | 0.7037 | 45.5%                          |                             |                                              |                        |
-| Local (`ms-marco-MiniLM-L-6-v2`)   | 0.8046 | 63.0%                          | 48.5%                       | 70.0%                                        |                        |
-| `gateway/typesafe-ai/jev-1.16.0`   | 0.9563 | 88.0%                          | 77.5%                       | 89.5%                                        | $0.23                  |
-| `gateway/voyage/rerank-3`          | 0.9611 | 89.0%                          | 78.5%                       | 91.0%                                        | $0.48                  |
-| `openrouter/typesafe/jev-1.16`     | 0.9473 | 84.5%                          | 76.0%                       | 89.5%                                        | $0.23                  |
-| `openrouter/mongodb/rerank-3`      | 0.9611 | 89.0%                          | 78.5%                       | 90.5%                                        | $0.48                  |
-| `openrouter/mongodb/rerank-3-lite` | 0.9492 | 87.5%                          | 77.0%                       | 89.0%                                        | $0.19                  |
-| `openrouter/cohere/rerank-5-pro`   | 0.9556 | 88.0%                          | 78.0%                       | 90.0%                                        | $0.46                  |
-| `openrouter/cohere/rerank-5-fast`  | 0.9477 | 85.0%                          | 74.0%                       | 89.5%                                        | $0.20                  |
-
-- These scores were all taken with the text index as it was before it learned to divide [Chinese, Japanese and Thai](concepts.md) into words. With the index as it is now, the local reranker's MRR is 0.7967 and its right document and place first 63.0%; the hosted ones have not been scored on it.
-- The hosted ones were scored on each passage alone. They now read it as plain text after its title and headings. That took `openrouter/mongodb/rerank-3-lite` from an MRR of 0.9457 to 0.9626 and from 86.5% to 88.0% right document and place first, for no more tokens; three questions of 200 are too few to prove the gain.
-- Hosted rerankers read up to four passages of each of the first 20 documents. The local score is for a single passage of each of the first ten.
-- `cloudflare/@cf/baai/bge-reranker-base` had an MRR of 0.8155 and the right document and place first for 64.5%: too close to the local reranker to be worth a call over the network for documents in English.
-
-Each words search sends the query and up to 80 passages, with their titles and headings, to the route and is billed to your key. In the library, pass `hostedReranker("gateway/typesafe-ai/jev-1.16.0")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`; `cloudflare` needs no package.
+A words search sends the query and up to 80 passages, with their titles and headings, to the route and is billed to your key. A page past the first 20 documents, a lone passage and `mode: "keyword"` send nothing. In the library, pass `hostedReranker("gateway/typesafe-ai/jev-1.16.0")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`; `cloudflare` needs no package.
 
 A result names the service in `reranked.by`. When it fails or takes more than five seconds, `reranked.error` says so and the hits keep the order they had without it.
 

@@ -1,6 +1,6 @@
 # Library reference
 
-Every export of `@clockgrove/groveindex`, as TypeScript declares it. [Use the library](library.md) explains how they work together. `pnpm reference` writes this page.
+Every export of `@clockgrove/groveindex`, as TypeScript declares it. [Use the library](library.md) explains how they work together. `pnpm reference` writes this page for each release.
 
 ## Open an index
 
@@ -11,6 +11,30 @@ class GroveIndexClient implements Index {
   constructor(o: GroveIndexClientOptions);
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   collections(options?: ReadOptions): Promise<CollectionInfo[]>;
+  /** The snapshots of the server's index, the newest first. */
+  snapshots(options?: ReadOptions): Promise<Snapshots>;
+  /**
+   * Has the server take a snapshot of its index, and answers the id once that has begun.
+   * `snapshots` lists it once it is whole. It is kept `keepDays`, or as long as the server says.
+   */
+  takeSnapshot(options?: { keepDays?: number }): Promise<string>;
+  /**
+   * Has the server set its index back to a snapshot, by its id or `latest`, and answers once that
+   * has begun. What was removed since stays removed, unless `bringBack` is set. The server starts
+   * again when it is made; `copy.restored` of the status then has this id and lists what is not in
+   * the index. When it failed, nothing was changed and `snapshots` has the error.
+   */
+  restoreSnapshot(
+    id: string,
+    options?: {
+      bringBack?: boolean;
+    },
+  ): Promise<{
+    id: string;
+    snapshot: string;
+  }>;
+  /** Deletes a snapshot. */
+  deleteSnapshot(id: string): Promise<void>;
   describe(options?: ReadOptions): Promise<IndexDescription>;
   status(options?: StatusOptions): Promise<IndexStatus>;
   /**
@@ -21,10 +45,13 @@ class GroveIndexClient implements Index {
   submit(request: IngestRequest): Promise<IngestJobStatus>;
   job(id: string, options?: ReadOptions): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  reindex(options?: ReadOptions): Promise<ReindexPlan>;
+  controlReindex(action: ReindexAction): Promise<ReindexStatus>;
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   remove(selector: RemoveSelector): Promise<RemoveResult>;
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
   list(request?: ListRequest): Promise<ListResult>;
   find(query: FindQuery): Promise<FindResult>;
@@ -91,28 +118,6 @@ interface GroveIndexClientOptions {
 }
 ```
 
-### IngestJobs
-
-```ts
-/** A local index's ingest jobs. */
-interface IngestJobs {
-  submit(request: IngestRequest): Promise<IngestJobStatus>;
-  /** As `Index.sync`, with the embedding and the removals left to the job it names. */
-  sync(request: SyncRequest): Promise<SyncResult>;
-  status(job: string): Promise<IngestJobStatus>;
-  control(job: string, action: IngestJobAction): Promise<IngestJobStatus>;
-  /** Resolves once the job is no longer running: it ended, or was paused. */
-  wait(
-    job: string,
-    options?: {
-      signal?: AbortSignal;
-    },
-  ): Promise<IngestJobStatus>;
-  /** Ends after the document in progress; the rest stay queued for the next start. */
-  stop(): Promise<void>;
-}
-```
-
 ### LocalIndex
 
 ```ts
@@ -120,11 +125,6 @@ interface IngestJobs {
 interface LocalIndex extends Index {
   /** Maps document ids to their paths in the index's `source`. */
   localPaths(ids: string[]): Promise<Record<string, string>>;
-  /**
-   * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
-   * a folder has them.
-   */
-  jobs(options?: { blobs?: BlobSource }): Promise<IngestJobs>;
   close(): void | Promise<void>;
 }
 ```
@@ -156,13 +156,15 @@ interface LocalIndexOptions {
   fields: Fields;
   /** Where the rows live; `{ dir }` when absent. */
   store?: StoreSpec;
+  /** Where a job reads a document given by its `sha256`: `<root>/sha256/<hex>`. */
+  blobSource?: BlobSourceSettings;
   /** When given, find refreshes the collection from it first, never waiting for another writer. */
   source?: Source;
   /**
    * Whether what these documents were indexed from is unchanged, for an index without a source;
    * `find` and `status` report it as `fresh`. Such an index is fresh once built when absent.
    */
-  unchanged?: (documents: SourceRow[]) => Promise<boolean>;
+  unchanged?: (documents: RecordedDocument[]) => Promise<boolean>;
   readOnly?: boolean;
   /** The most bytes a pushed document's body may have; 256 MiB when absent. */
   bodyLimit?: number;
@@ -181,6 +183,21 @@ type OpenIndexOptions =
   | ({
       backend: "server";
     } & GroveIndexClientOptions);
+```
+
+### RecordedDocument
+
+```ts
+/** What an index recorded of a source's document when it indexed it. */
+interface RecordedDocument {
+  id: string;
+  /** The source's origin, such as `folder` or `web`. */
+  origin: string;
+  /** The `version` the source gave it. */
+  version: string;
+  /** The hash of its content, as the source gave it. */
+  sha256: string;
+}
 ```
 
 ### Reranker
@@ -534,7 +551,7 @@ interface FindQuery extends ReadOptions {
 interface FindResult {
   nextCursor?: string;
   hits: IndexHit[];
-  /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
+  /** Set when a hosted reranker was asked, which it is only where it can change the page; with `error`, it failed and the hits keep the order they had without it. */
   reranked?: {
     by: string;
     error?: string;
@@ -595,6 +612,27 @@ type GroveIndexErrorCode =
   | "internal";
 ```
 
+### HeldDocumentsRequest
+
+```ts
+/** Document ids to look for, any number of them. Only documents that pass `where` and `filter` are told of. */
+interface HeldDocumentsRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
+  ids: string[];
+}
+```
+
+### HeldDocumentsResult
+
+```ts
+/** Which of the requested ids the index knows, each list in request order. An id in neither is unknown to it. */
+interface HeldDocumentsResult {
+  /** Those in the index now. */
+  ids: string[];
+  /** Those that are not, and were sent: they wait to be indexed. */
+  queued: string[];
+}
+```
+
 ### HeldViewsRequest
 
 ```ts
@@ -633,6 +671,8 @@ interface Index {
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  /** Which of the given document ids are indexed, and which wait to be. Its cost follows the number of ids, not the size of the index. */
+  heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
   list(request?: ListRequest): Promise<ListResult>;
   hasMedia?(
@@ -658,9 +698,19 @@ interface Index {
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
   /** Records a durable job for documents given inline, by URL or by hash. */
   submit(request: IngestRequest): Promise<IngestJobStatus>;
-  /** A job's state, or a `not_found` error for an unknown one. */
+  /**
+   * A job's state, or a `not_found` error for one this collection does not have. On a local index, a
+   * job that still waits gets going with it.
+   */
   job(id: string): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  /**
+   * What building the index for the server's next embedders would take, or how far that is. Asking
+   * spends nothing. It covers every collection of the server's index.
+   */
+  reindex?(options?: ReadOptions): Promise<ReindexPlan>;
+  /** Starts a change of embedders, switches with documents missing, goes back, or drops the old table. */
+  controlReindex?(action: ReindexAction): Promise<ReindexStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   /**
@@ -785,6 +835,18 @@ interface IndexStatus {
       code: string;
       message: string;
     };
+    /** The last time the index went back to a snapshot, and what is not in it since. */
+    restored?: Restored;
+  };
+  /** The index's snapshots, on the server that takes them. */
+  backup?: BackupStatus;
+  /**
+   * Waiting documents that a later release queued in a format this one does not read, and those
+   * formats. They stay waiting until a release that reads them runs on the index.
+   */
+  newerWork?: {
+    documents: number;
+    formats: number[];
   };
   /**
    * Set once a server has found a file of a table missing or unreadable: the table, and what to do.
@@ -803,6 +865,8 @@ interface IndexStatus {
     freeBytes: number;
     low: boolean;
   };
+  /** A change of embedders that is being built, or that `finish` has not ended yet. */
+  reindex?: ReindexStatus;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**
@@ -1104,6 +1168,67 @@ interface Queued {
 interface ReadOptions {
   deadlineMs?: number;
   signal?: AbortSignal;
+}
+```
+
+### ReindexAction
+
+```ts
+/** `start` and `back` build the other set's table and switch to it once it is whole, `switch` does with documents missing, `finish` drops the table that no longer counts. */
+type ReindexAction = "start" | "switch" | "back" | "finish";
+```
+
+### ReindexPlan
+
+```ts
+/**
+ * What a build would do. Asking spends nothing, and reads each document that the other table
+ * lacks. While a job builds, only how it stands is told: `spaces` is empty and `price` `unknown`.
+ */
+interface ReindexPlan extends ReindexStatus {
+  spaces: PendingResult["spaces"];
+  price: Price;
+  disk: {
+    neededBytes: number;
+    freeBytes: number;
+  };
+}
+```
+
+### ReindexStatus
+
+```ts
+interface ReindexStatus {
+  /**
+   * `none`: nothing was built. `building`: the job fills the new table. `paused`: by hand,
+   * as a restored snapshot had it under way, or `blocked` says why. `missing`: everything is there but the documents `missing` counts.
+   * `switched`: searches read the new table, and the one before is kept for `back`.
+   */
+  state: "none" | "building" | "paused" | "missing" | "switched";
+  /** The embedders searches use now. */
+  from: {
+    id: string;
+    revision: string;
+  }[];
+  /** The other set, as the server's settings name it. Absent when they name none. */
+  to?: {
+    id: string;
+    revision: string;
+  }[];
+  /** The job that builds. */
+  job?: string;
+  /** The documents of the index, and those the new table has as they are now. */
+  documents: number;
+  done: number;
+  /** Documents that a sync has to send again, of which `ids` names the first 100. */
+  missing?: {
+    documents: number;
+    ids: string[];
+  };
+  blocked?: {
+    code: string;
+    message: string;
+  };
 }
 ```
 
@@ -2196,26 +2321,15 @@ interface JobEmbedding {
   /** Submits one input; returns the vendor's job id. */
   submit(kind: EmbedderInput, media: Uint8Array): Promise<string>;
   /** Reads a job's state once. */
-  poll(job: string): Promise<JobStatus>;
+  poll(job: string): Promise<JobEmbeddingStatus>;
 }
 ```
 
-### JobSegment
+### JobEmbeddingStatus
 
 ```ts
-/** One embedding a job returned: its span of the clip in seconds (absent for a whole input such as an image) and its unit vector. */
-interface JobSegment {
-  startS?: number;
-  endS?: number;
-  vector: Float32Array;
-}
-```
-
-### JobStatus
-
-```ts
-/** A job's state as read once. */
-type JobStatus =
+/** An embedding job's state as read once. */
+type JobEmbeddingStatus =
   | {
       status: "processing";
     }
@@ -2227,6 +2341,17 @@ type JobStatus =
       status: "failed";
       reason: string;
     };
+```
+
+### JobSegment
+
+```ts
+/** One embedding a job returned: its span of the clip in seconds (absent for a whole input such as an image) and its unit vector. */
+interface JobSegment {
+  startS?: number;
+  endS?: number;
+  vector: Float32Array;
+}
 ```
 
 ### LocalEndpoint
@@ -2638,10 +2763,6 @@ const HOSTED_RERANKERS: {
         readonly kind: "decision";
         readonly zeroRetention: false;
         readonly contextTokens: 32000;
-    };
-    readonly "cloudflare/@cf/baai/bge-reranker-base": {
-        readonly kind: "reranking";
-        readonly zeroRetention: true;
     };
 };
 ```
@@ -3167,6 +3288,18 @@ interface RemovalStatus {
   complete: boolean;
   /** When the oldest removal with a copy left was made. Every earlier one is complete. */
   since?: string;
+  /**
+   * Collections with documents in the tables of earlier embedders and none in the current one.
+   * Those tables can hold removed documents too, until each collection is rebuilt.
+   */
+  rebuild?: string[];
+  /**
+   * The snapshots that can still hold removed documents, on a server that takes them. Each goes at
+   * its `until`. `complete` is about the index and its copy alone.
+   */
+  backups?: SnapshotRef[];
+  /** Set when the place of the snapshots could not be read, so any of them may hold some. */
+  backupsUnread?: true;
 }
 ```
 
@@ -3181,25 +3314,6 @@ type Scalar = string | number | boolean;
 
 ```ts
 type SidecarFields = Record<string, FieldValue | boolean>;
-```
-
-### SourceRow
-
-```ts
-/** What a tree's row set was built from: one per indexable file. */
-interface SourceRow {
-  tree: string;
-  /** The media's path inside the source, `/`-separated. */
-  path: string;
-  /** The origin that holds this document; a sync of one origin never touches another's. */
-  origin: string;
-  /** The source document's `version`. */
-  version: string;
-  /** sha256 of the file's bytes. */
-  sha256: string;
-  /** Digest of the listed id, URI, text and fields, optionally followed by ":" and a loaded view context digest, then for a recording by what heard it (`heardMark`). */
-  meta: string;
-}
 ```
 
 ### StoreSpec
@@ -3221,6 +3335,15 @@ type StoreSpec =
       copy?: ObjectStoreSettings & {
         env?: Record<string, string | undefined>;
         savedInCopy?: boolean;
+        /**
+         * Another place in a bucket, for snapshots of the index: one every `everyMs`, each kept
+         * for `keepMs`, 30 days when absent.
+         */
+        backup?: ObjectStoreSettings & {
+          env?: Record<string, string | undefined>;
+          everyMs?: number;
+          keepMs?: number;
+        };
       };
     };
 ```
@@ -3428,7 +3551,8 @@ interface WebSourceOptions {
   maxTiles?: number;
   /**
    * Called for each URL left out or not captured this run, with why: "robots.txt" or "HTTP <status>"
-   * when it is left out; "robots.txt unavailable" or "HTTP <5xx>" when the host failed, and then
+   * when it is left out; "robots.txt unavailable", "unreachable" or "HTTP <status>" (5xx, 408, 425
+   * or 429) when the host failed or was busy, and then
    * ", stored capture kept" when an earlier capture stays listed in its place. What `captureWith`
    * says of a page is "<service>: <reason>".
    */
@@ -3985,7 +4109,6 @@ type KeyEntry = z.infer<typeof keyEntry>;
 ```ts
 type Mcp = {
   (request: Request): Promise<Response>;
-  forTenant?: (index: Index, state: string) => Mcp;
 };
 ```
 
@@ -4000,6 +4123,8 @@ type MetricsKeyEntry = z.infer<typeof metricsKeyEntry>;
 ```ts
 interface QueryCaps {
   maxLimit: number;
+  /** Words in one query. The text models read the first few hundred. */
+  maxWords: number;
   maxLike: number;
   maxLikeBytes: number;
   maxCollections: number;
@@ -4064,6 +4189,12 @@ interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"> {
    * it again, and the start restores every file. Without this the server goes on with the damage.
    */
   onDamaged?: () => void;
+  /**
+   * Told when the index went back to a snapshot. The server answers `unavailable` from then on:
+   * close it and start it again, and the start makes the folder what was restored. Without this a
+   * restore is refused.
+   */
+  onRestored?: () => void;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;
 }
@@ -4100,6 +4231,11 @@ interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /**
+   * The embedder to change to, in place of `embedder`, or the one before the change. The server
+   * uses whichever of the two the index records.
+   */
+  nextEmbedder?: SurfaceOptions["embedder"];
   /** Fields the store's collection declares besides the built-in ones. */
   fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
@@ -4113,7 +4249,26 @@ interface TenantOptions
    * server downloads the copy, answers searches from it and keeps up with its writer.
    */
   follow?: boolean;
-  /** Told when the copy can no longer be followed, as after a reset. A new start restores it. */
+  /**
+   * Has a second server take the index over by itself once the one that writes it is silent. Every
+   * server of the index has this setting, and which of them writes is settled at its start. A
+   * save waits for the copy. `url` is where the other servers reach this one, to pass on what only
+   * the writer can answer. It is passed on with the caller's credential, and only to an address
+   * that `peers` holds. With `false`, the servers of the index no longer do this once this one, as
+   * a follower, has taken the index over.
+   */
+  takeOver?:
+    | {
+        url?: string;
+        peers?: string[];
+      }
+    | false;
+  /** Told once a server that followed the copy writes it. */
+  onWriting?: () => void;
+  /**
+   * Told when this server cannot go on and must be started again: the copy can no longer be
+   * followed, as after a reset, or another server took it over from this one (`conflict`).
+   */
   onFollowEnd?: (error: unknown) => void;
 }
 ```

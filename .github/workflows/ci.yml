@@ -2,7 +2,8 @@ name: CI
 
 # The one required check (`ci`): every Git LFS object is present and intact, every file carries
 # licence metadata under REUSE 3.3, and the package passes its lint, type check and tests. The
-# tests run in parts side by side, and `ci` passes only when every other job has.
+# tests run in parts side by side, and `ci` passes only when every other job has. The tests that need
+# a bucket run only by hand here, and in the release suite and the release.
 # Runs on every pull request and merge-queue entry, once a day on main, and by hand. Not on a push
 # to main: main only moves through the merge queue, whose run tests the commit that lands.
 on:
@@ -50,6 +51,18 @@ jobs:
 
       - name: Lint and type-check
         run: corepack pnpm check
+
+      # The generated page of every export is written in that pull request alone, so that two others
+      # never meet in it.
+      - name: Check the reference page where the version is set
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: |
+          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1) # what this merges into
+          git fetch --quiet --depth=1 origin "$base"
+          before=$(git show "$base:package.json" | jq -r .version)
+          now=$(jq -r .version package.json)
+          echo "version $before before, $now now"
+          if [ "$before" != "$now" ]; then node scripts/reference.ts --check; fi
 
       # The runners need not have strace, which counts the sync calls of a save.
       - name: Test that a save reaches the disk
@@ -99,47 +112,37 @@ jobs:
       - name: Test
         run: corepack pnpm test --no-bucket --test-shard=${{ matrix.part }}
 
-  # The tests that need a bucket use a real one, in Cloudflare R2. A pull request from a fork, or one
-  # of Dependabot's, gets no secrets: it says so here, and the merge queue, which has them, runs these.
+  # The tests that need a bucket use a real one, in Cloudflare R2.
   bucket:
     name: bucket ${{ matrix.part }}
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         part: [1/4, 2/4, 3/4, 4/4]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
-    env:
-      NO_SECRETS: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') }}
     steps:
-      - name: Say that the tests wait for the merge queue
-        if: env.NO_SECRETS == 'true'
-        run: echo "::warning::This pull request gets no secrets, so the tests that need a bucket did not run. The merge queue runs them."
-
       - name: Check out with Git LFS objects
-        if: env.NO_SECRETS != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           lfs: true
 
       - name: Set up Node.js
-        if: env.NO_SECRETS != 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.0
           package-manager-cache: false
 
       - name: Install the locked dependencies
-        if: env.NO_SECRETS != 'true'
         run: corepack pnpm install --frozen-lockfile
 
       - name: Test
-        if: env.NO_SECRETS != 'true'
         env:
           BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
           BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
-          GROVEINDEX_TEST_PROOFS: ${{ github.event_name == 'schedule' && '1' || '' }}
+          GROVEINDEX_TEST_PROOFS: "1"
         run: corepack pnpm test --bucket --test-concurrency=4 --test-shard=${{ matrix.part }}
 
   ci:
@@ -150,5 +153,5 @@ jobs:
     steps:
       - name: Require every job to have passed
         env:
-          PASSED: ${{ needs.check.result == 'success' && needs.test.result == 'success' && needs.bucket.result == 'success' }}
+          PASSED: ${{ needs.check.result == 'success' && needs.test.result == 'success' && (needs.bucket.result == 'success' || (needs.bucket.result == 'skipped' && github.event_name != 'workflow_dispatch')) }}
         run: test "$PASSED" = true
