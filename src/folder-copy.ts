@@ -56,7 +56,7 @@ import {
 } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
 import { copyRequests } from "./metrics.ts";
-import { staged } from "./telemetry.ts";
+import { operation, staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
@@ -90,14 +90,35 @@ export type CopySettings = PlaceSettings & {
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
-/** How long a save waits for the copy: with its other work, less than a proxy waits for an answer. */
-const CONFIRM_MS = 60_000;
+/** How long many callers wait for an answer: MCP clients and proxies give up then. */
+const CALLER_MS = 60_000;
+/**
+ * How long a save waits for the copy, counted from when its call began: with its other work, less
+ * than its caller waits for an answer.
+ */
+const CONFIRM_MS = 45_000;
+/** What a save whose other work took most or all of that still waits, while its caller does. */
+const LEAST_MS = 5_000;
+/** When such a wait ends at the latest, counted the same way: the answer has to reach the caller. */
+const ANSWER_MS = CALLER_MS - 3_000;
+/** How long a start waits for its first publish. */
+const START_MS = 60_000;
 /** How often a takeover tries to swap `current` before a writer that keeps changing it. */
 const CLAIMS = 20;
 /** How long a takeover downloads before its swap, to have less left after it. */
 const CATCH_UP_MS = 10_000;
 /** One save's wait for the copy: when it ends, set as it begins. All that the save waits for shares it. */
 export type CopyWait = { until?: number };
+/**
+ * When a save that waits for the copy from now on gives up. One whose call has run for longer than
+ * many callers wait has a caller that waits longer, and gets the whole time from now.
+ */
+function giveUpAt(): number {
+  const now = performance.now();
+  const began = operation()?.startedAt ?? now;
+  if (now - began >= CALLER_MS) return now + CONFIRM_MS;
+  return Math.max(began + CONFIRM_MS, Math.min(now + LEAST_MS, began + ANSWER_MS));
+}
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 /** How long the first searches after a takeover have the processor and the bucket for themselves. */
@@ -335,7 +356,7 @@ export class FolderCopy {
         if (same && !own.replaced && own.copy?.record) {
           own.show(own.copy);
           own.tidyAt = performance.now() + FIRST_MS;
-        } else await own.confirmed(undefined, "deleted");
+        } else await own.confirmed({ until: performance.now() + START_MS }, "deleted");
       } catch (error) {
         own.close();
         throw error;
@@ -756,7 +777,7 @@ export class FolderCopy {
     late: () => GroveIndexError,
     wait: CopyWait = {},
   ): Promise<void> {
-    wait.until ??= performance.now() + CONFIRM_MS;
+    wait.until ??= giveUpAt();
     const limit = AbortSignal.timeout(Math.max(0, Math.ceil(wait.until - performance.now())));
     const over = Promise.withResolvers<never>();
     const stop = () => over.reject(late());
@@ -876,6 +897,8 @@ export class FolderCopy {
     this.bucket.close();
     this.backupBucket?.close();
     await ended;
+    // Why they failed was told already.
+    await this.tidying?.catch(() => {});
     if (this.serving) rmSync(join(this.dir, PUBLISHED), { force: true });
     this.serving?.release();
   }

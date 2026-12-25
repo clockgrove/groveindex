@@ -1633,6 +1633,10 @@ export class BucketCopy {
    * after; only what was in the list is deleted, and only if `current` is this folder's last swap
    * with no swap in doubt. Otherwise nothing is deleted, and the answer is false. A young probe
    * stays: another server may be starting, and would take its loss for a bucket it cannot use.
+   *
+   * Publishes go on beside the listings and the deletes. They wait only while it is worked out what
+   * to delete: a file or an upload that was listed and that neither `current` nor the ledger names
+   * then is not on its way to be named, as whoever sends it holds that lock or has it in the ledger.
    */
   tidy(): Promise<boolean> {
     return this.during(this.tidyNow());
@@ -1641,49 +1645,45 @@ export class BucketCopy {
   private async tidyNow(): Promise<boolean> {
     const { dir, ledger, bucket } = this.options;
     const signal = this.closed.signal;
+    const listed: string[] = [];
+    for await (const { key, at } of listS3Objects(bucket, "", signal))
+      if (!key.startsWith("probe/") || at < Date.now() - PROBE_MS) listed.push(key);
+    let uploads: S3Upload[] = [];
+    for await (const upload of listS3Uploads(bucket, signal))
+      if (OWN.test(upload.key)) uploads.push(upload);
     const held = await lock(dir, "publish", { signal });
     let beating = this.beating();
     try {
       if (!ledger.marks().landed || ledger.marks().sending) return false;
-      const listed: string[] = [];
-      for await (const { key, at } of listS3Objects(bucket, "", signal))
-        if (!key.startsWith("probe/") || at < Date.now() - PROBE_MS) listed.push(key);
-      const uploads: S3Upload[] = [];
-      for await (const upload of listS3Uploads(bucket, signal))
-        if (OWN.test(upload.key)) uploads.push(upload);
       // No pulse is on its way while the record is compared.
       await beating.stop();
       const marks = ledger.marks();
       const now = await readCurrent(bucket, signal);
       if (!now || now.record.mark !== marks.landed) return false;
       beating = this.beating();
-      // A part goes to the copy ahead of its job beside publishes, and is listed under this lock:
-      // what is listed by now is named below, and what comes later is sent after these deletes.
-      const deleting = await lock(dir, "delete", { signal });
-      try {
-        // With no swap in doubt, the ledger's list of the copy's queue files is exact.
-        const queue: string[] = JSON.parse(marks.queue ?? "[]");
-        const named = new Set([CURRENT, ...queue, ...this.ahead.names()]);
-        for (const name of (await namesOf(bucket, now.record, this.uploads)).names) named.add(name);
-        // Only what a copy writes is deleted: an object of any other name is somebody else's.
-        const unnamed = listed.filter((key) => !named.has(key) && OWN.test(key));
-        await each(unnamed, (key) => this.deletes(() => dropS3Object(bucket, key, signal)), signal);
-        // Uploads and tidy share the publish lock, so no upload of this folder is running but
-        // that of a part sent ahead, which is named.
-        await each(
-          uploads.filter(({ key }) => !named.has(key)),
-          (upload) => this.deletes(() => dropS3Upload(bucket, upload, signal)),
-          signal,
-        );
-        ledger.deleted(unnamed);
-      } finally {
-        deleting.release();
-      }
-      return true;
+      // With no swap in doubt, the ledger's list of the copy's queue files is exact.
+      const queue: string[] = JSON.parse(marks.queue ?? "[]");
+      const named = new Set([CURRENT, ...queue]);
+      for (const name of (await namesOf(bucket, now.record, this.uploads)).names) named.add(name);
+      for (const name of this.ahead.names()) named.add(name);
+      // Uploads and tidy share the publish lock, so none that was listed is still running but that
+      // of a part sent ahead, which is named. One that starts later has an id of its own.
+      uploads = uploads.filter(({ key }) => !named.has(key));
+      // Only what a copy writes is deleted: an object of any other name is somebody else's. The
+      // list leaves out a part that is being sent ahead by now, and one that is sent later is
+      // taken off it. No lock of the deletes is waited for here, as every publish would wait too.
+      ledger.toDelete(listed.filter((key) => !named.has(key) && OWN.test(key)));
     } finally {
       await beating.stop();
       held.release();
     }
+    await each(
+      uploads,
+      (upload) => this.deletes(() => dropS3Upload(bucket, upload, signal)),
+      signal,
+    );
+    await this.deleted();
+    return true;
   }
 }
 
