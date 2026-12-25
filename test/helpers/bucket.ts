@@ -285,9 +285,9 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
     },
     /**
      * Stops the next request of this method for a key that ends in `key` part way through its body
-     * or its reply, or, when not `partly`, a GET before any reply.
+     * or its reply, or, when not `partly`, a GET or a DELETE before any reply.
      */
-    stall(method: "GET" | "PUT", key: string, partly = true) {
+    stall(method: "GET" | "PUT" | "DELETE", key: string, partly = true) {
       const [began, ended] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
       stalls.push({ method, key, partly, began: began.resolve, ended: ended.resolve });
       return { began: began.promise, ended: ended.promise };

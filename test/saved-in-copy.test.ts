@@ -73,6 +73,53 @@ test("a save changes `current` once, and is answered and shown by a search only 
   await next.stop();
 });
 
+test("a save is published once, whole, while files are deleted from the copy", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, swaps } = await place(t);
+  // Holds the embedding, so that a save stays between its first write and its last.
+  class Held extends ScriptedEmbedder {
+    hold?: { began: () => void; go: Promise<void> };
+    override async embedTexts(texts: string[]) {
+      this.hold?.began();
+      await this.hold?.go;
+      return super.embedTexts(texts);
+    }
+  }
+  const embedder = new Held();
+  const dir = await tempDir("saved-in-copy");
+  cleanupLast(t, dir);
+  const copy = {
+    uri: `${s3.root}/copy`,
+    options: { endpoint: s3.endpoint },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey },
+    savedInCopy: true,
+  };
+  const store = { dir, copy };
+  const index = await openIndex({ backend: "local", dir, store, embedder, fields: {} });
+  t.after(() => index.close());
+  await index.put(note("a"));
+  await s3.quiet();
+  // The files that this save replaces are deleted after its answer, and that takes a while.
+  const deleting = s3.stall("DELETE", "", false);
+  await index.put(note("b"));
+  await deleting.began;
+  const before = swaps();
+  const began = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  embedder.hold = { began: began.resolve, go: go.promise };
+  const saving = index.put(note("c"));
+  await began.promise;
+  // The folder looks each second for what is left to publish.
+  await sleep(2_500);
+  assert.equal(swaps(), before);
+  go.resolve();
+  await saving;
+  assert.equal(swaps(), before + 1);
+});
+
 test("a job makes at most two requests to the bucket for each short document, and a search after it none", {
   timeout,
   skip: noBucket,
