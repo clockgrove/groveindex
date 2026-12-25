@@ -422,6 +422,14 @@ class Unnumbered extends Error {}
 /** The numbers a save's rows carry: one for all, or one for each document of a step. */
 type Numbering = { seq: number; seqs?: Map<string, number>; strict: boolean };
 
+/**
+ * The folder's upkeep lock as one call holds it, or nothing while that call gives it up. It is
+ * never kept on the store: another call there would go on under a lock that is not its own.
+ */
+interface Turn {
+  held: Held | undefined;
+}
+
 const fullDisk = (dir: string, free: number, needed: number) =>
   new GroveIndexError("disk_full", `The disk of the index folder ${dir} is almost full.`, {
     hint: "Free some space or grow the disk, then send the documents again. Searches and removals go on.",
@@ -2131,9 +2139,10 @@ export class LanceStore implements Store {
       } catch {
         if (this.lostUpkeep) return;
       }
-    this.turn = tryLock(this.dir, "upkeep");
-    // Another program's call does it.
-    if (!this.turn) return alone?.release();
+    const held = tryLock(this.dir, "upkeep");
+    // Another call does it.
+    if (!held) return alone?.release();
+    const turn: Turn = { held };
     try {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
@@ -2171,7 +2180,7 @@ export class LanceStore implements Store {
         // The copy takes the merged files now, so that the files they replace can go.
         if (this.copy?.savedInCopy) this.copy.soon();
       }
-      if (erasing) await this.erase({}, alone);
+      if (erasing) await this.eraseNow(turn, {}, alone);
       this.lostUpkeep = false;
     } catch (error) {
       // Whatever ended it, it may have left files that no version names.
@@ -2180,7 +2189,7 @@ export class LanceStore implements Store {
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
-      this.letGo();
+      turn.held?.release();
       await alone?.release();
     }
   }
@@ -2359,57 +2368,44 @@ export class LanceStore implements Store {
    * First every file that held a removed document is written again without it, for several removals
    * together. The replaced files go once no search can be reading them.
    */
-  async erase(
-    options: EraseOptions = {},
-    alone?: { release(): Promise<void> },
-  ): Promise<RemovalStatus> {
-    if (this.turn) return this.eraseNow(options, alone);
-    // One upkeep call runs per folder. A caller that holds the step lock never waits for it.
-    this.turn = this.slot ? tryLock(this.dir, "upkeep") : await this.waited("upkeep");
-    if (!this.turn) return this.removal();
+  async erase(options: EraseOptions = {}): Promise<RemovalStatus> {
+    // One upkeep call runs per folder. This store's own can take longer than a lock is waited for.
+    await this.idle();
+    const turn: Turn = { held: await this.waited("upkeep") };
     try {
-      return await this.eraseNow(options);
+      return await this.eraseNow(turn, options);
     } catch (error) {
       this.untidy = true;
-      if (!isConflict(error) || this.slot) throw error;
+      if (!isConflict(error)) throw error;
     } finally {
-      this.letGo();
+      turn.held?.release();
     }
     // A save won the commit. This try runs alone, and takes the step lock first, as every holder
     // of both does.
-    const held = await this.hold();
-    this.turn = tryLock(this.dir, "upkeep");
+    const alone = await this.hold();
+    turn.held = tryLock(this.dir, "upkeep");
     try {
-      if (!this.turn) return await this.removal();
-      return await this.eraseNow(options, held);
+      if (!turn.held) return await this.removal();
+      return await this.eraseNow(turn, options, alone);
     } finally {
-      this.letGo();
-      await held.release();
+      turn.held?.release();
+      await alone.release();
     }
-  }
-
-  /** The folder's upkeep lock, while this store holds it. */
-  private turn?: Held;
-
-  private letGo(): void {
-    this.turn?.release();
-    this.turn = undefined;
   }
 
   /**
    * The step lock for upkeep that needs the tables to itself. A program that holds both locks took
    * the step lock first, so when it is not free the upkeep's is given up and taken again after it.
-   * `false` when another program's upkeep came between.
+   * `false` when another upkeep came between.
    */
-  private async alone(): Promise<{ release(): Promise<void> } | false> {
+  private async alone(turn: Turn): Promise<{ release(): Promise<void> } | false> {
     const free = await this.tryHold();
     if (free) return free;
-    const held = this.turn !== undefined;
-    this.letGo();
+    turn.held?.release();
+    turn.held = undefined;
     const alone = await this.stepLock();
-    if (!held) return alone;
-    this.turn = tryLock(this.dir, "upkeep");
-    if (this.turn) return alone;
+    turn.held = tryLock(this.dir, "upkeep");
+    if (turn.held) return alone;
     await alone.release();
     this.tendLater();
     return false;
@@ -2417,6 +2413,7 @@ export class LanceStore implements Store {
 
   /** `alone` is the step lock, when the caller holds it: it is let go once the files are written. */
   private async eraseNow(
+    turn: Turn,
     options: EraseOptions = {},
     alone?: { release(): Promise<void> },
   ): Promise<RemovalStatus> {
@@ -2452,7 +2449,7 @@ export class LanceStore implements Store {
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
     if (done.length === 0 && !o.now) return removalStatus(held);
     const rewritten = Math.max(0, ...done.map((r) => r.rewrittenAt));
-    if (!(await this.prune(cutoff, rewritten))) {
+    if (!(await this.prune(turn, cutoff, rewritten))) {
       this.tendLater();
       return removalStatus(held);
     }
@@ -2692,14 +2689,14 @@ export class LanceStore implements Store {
    * whether every version from before `rewritten` is gone, and deletes nothing while one has to
    * stay. Where searches read what the copy holds, they move to a version from after it first.
    */
-  private async prune(cutoff: number, rewritten: number): Promise<boolean> {
+  private async prune(turn: Turn, cutoff: number, rewritten: number): Promise<boolean> {
     for (let round = 0; round < PRUNE_ROUNDS; round++) {
       if (this.pins && !(await this.copy?.reach())) return false;
       // Every later search reads these versions or newer ones. This waits without the step lock,
       // which a search by example can need.
       await Promise.all(this.reads.keys());
       // Files no version names are deleted here, so no write may be in flight.
-      const alone = await this.alone();
+      const alone = await this.alone(turn);
       if (alone === false) return false;
       try {
         const cutoffs = new Map<Lance.Table, number>();

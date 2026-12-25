@@ -596,10 +596,10 @@ async function main() {
         console.log(disks.at(-1));
       },
     );
-    const cells = [answered, visible].flatMap((times) => [
-      `${percentile(times, 50)} ms`,
-      `${percentile(times, 95)} ms`,
-    ]);
+    // The longest too: a save can wait for an upkeep that writes a whole table.
+    const cells = [answered, visible].flatMap((times) =>
+      [50, 95, 100].map((p) => `${percentile(times, p)} ms`),
+    );
     changes.push(`| \`${size}\` | ${documents} | ${cells.join(" | ")} | ${visible.length} |`);
     console.log(changes.at(-1));
   }
@@ -615,8 +615,8 @@ async function main() {
     "",
     "A field of 1% of the documents changed each minute, in ten patches. `Visible` counts from the start of a patch to the first search with a filter that finds all of it.",
     "",
-    "| Size | Documents | Answered p50 | Answered p95 | Visible p50 | Visible p95 | Patches |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Size | Documents | Answered p50 | Answered p95 | Answered longest | Visible p50 | Visible p95 | Visible longest | Patches |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const adds = [
     "",

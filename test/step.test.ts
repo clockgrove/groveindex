@@ -479,8 +479,10 @@ test("the upkeep waits for a program that writes while a long write of its own p
   const paused = store.breathe();
   const writing = await asked;
   let free = false;
-  const upkeep = store["alone"]().then(async (alone) => {
+  const turn: Parameters<(typeof store)["alone"]>[0] = { held: undefined };
+  const upkeep = store["alone"](turn).then(async (alone) => {
     assert.ok(alone && free, "it has the lock, and only once the other program let go");
+    turn.held?.release();
     await alone.release();
   });
   await sleep(100);
@@ -490,6 +492,71 @@ test("the upkeep waits for a program that writes while a long write of its own p
   assert.ok(store["slot"], "the long write can pause again");
   await long.release();
   await upkeep;
+});
+
+/** Two documents and a removed one, whose files a call of `erase` is to write again. */
+async function removing(t: TestContext) {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  await index.put([note("a"), note("b"), note("removed")]);
+  await index.remove("removed");
+  await store.idle();
+  const own = store as unknown as { rewrite(): Promise<void>; short: boolean; untidy: boolean };
+  return { dir, index, store, own, rewrite: own.rewrite.bind(store) };
+}
+
+test("a removal writes no file while the upkeep deletes those without a version", {
+  timeout,
+}, async (t) => {
+  const { index, store, own, rewrite } = await removing(t);
+  const [pruning, asked] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let deleting = false;
+  let beside = false;
+  const table = (await store["table"](store["layout"].rowsName, "read"))!;
+  const optimize = table.optimize.bind(table);
+  const prune = t.mock.method(table, "optimize", async (o: Parameters<typeof optimize>[0]) => {
+    prune.mock.restore();
+    assert.ok(o?.deleteUnverified);
+    deleting = true;
+    pruning.resolve();
+    await asked.promise;
+    const done = await optimize(o);
+    deleting = false;
+    return done;
+  });
+  Object.assign(own, { untidy: true, short: true });
+  store.upkeepSoon();
+  await pruning.promise;
+  // The removal either waits for the upkeep, or is at its files already.
+  const idle = store.idle.bind(store);
+  t.mock.method(store, "idle", () => {
+    asked.resolve();
+    return idle();
+  });
+  t.mock.method(own, "rewrite", async () => {
+    beside ||= deleting;
+    asked.resolve();
+    await rewrite();
+  });
+  await store.erase({ removed: true });
+  assert.ok(!beside);
+  assert.deepEqual(await ids(index), ["a", "b"]);
+});
+
+test("an upkeep that comes while a removal is at work leaves the lock to it", {
+  timeout,
+}, async (t) => {
+  const { dir, index, store, own, rewrite } = await removing(t);
+  t.mock.method(own, "rewrite", async () => {
+    await store["tend"](true);
+    assert.equal(tryLock(dir, "upkeep"), undefined, "the removal has it");
+    await rewrite();
+  });
+  await store.erase({ removed: true });
+  const free = tryLock(dir, "upkeep");
+  assert.ok(free, "nobody has it");
+  free.release();
+  assert.deepEqual(await ids(index), ["a", "b"]);
 });
 
 test("a save needs room for the indexes in use, not for the replaced ones", {
