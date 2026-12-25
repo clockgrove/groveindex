@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MergeInsertBuilder, Query } from "@lancedb/lancedb";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { MergeInsertBuilder, Query, type Table } from "@lancedb/lancedb";
 import { LanceStore } from "../src/lance-store.ts";
 import { Ledger } from "../src/ledger.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { versionRead } from "../src/table-reads.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 /** The most that one small save may ask of the folder. A change may lower these, never raise them. */
@@ -73,6 +76,24 @@ test("what a program has read of a document is read again once another program h
   const query = t.mock.method(Query.prototype, "toArray");
   assert.deepEqual(await versions(), before);
   assert.equal(query.mock.callCount(), 0);
+
+  // What one caller changes of its answer, the next one does not see.
+  const { store } = one;
+  const [records, format] = [await store.embedders(), await store.format()];
+  const { source } = (await store.heldDocuments("default", ["a"])).get("a")!;
+  const were = structuredClone({ records, format, source });
+  Object.assign(source, { meta: "changed" });
+  Object.assign(records[0]!, { id: "changed" });
+  records.push(records[0]!);
+  Object.assign(format!, { formatVersion: 0 });
+  assert.deepEqual(
+    {
+      records: await store.embedders(),
+      format: await store.format(),
+      source: (await store.heldDocuments("default", ["a"])).get("a")!.source,
+    },
+    were,
+  );
   await other.index.put([
     { id: "a", markdown: "A brighter lantern." },
     { id: "b", markdown: "Another lantern." },
@@ -88,4 +109,24 @@ test("what a program has read of a document is read again once another program h
     (await versions()).map(([id]) => id),
     ["a"],
   );
+});
+
+test("a read counts for the version its table sees, and for one that was made again never", async (t) => {
+  const folder = await tempDir("save-work");
+  cleanupLast(t, folder);
+  const at = (version: number) => ({ version: async () => version }) as Table;
+  assert.equal(await versionRead(at(3), folder), undefined, "a table without a version");
+  const make = async () => {
+    await rm(join(folder, "_versions"), { recursive: true, force: true });
+    await mkdir(join(folder, "_versions"));
+    await writeFile(join(folder, "_versions", `${2n ** 64n - 1n - 3n}.manifest`), "x");
+  };
+  await make();
+  assert.equal(await versionRead(at(2), folder), undefined, "a table that is behind its folder");
+  const first = await versionRead(at(3), folder);
+  assert.ok(first);
+  assert.equal(await versionRead(at(3), folder), first);
+  await writeFile(join(folder, "beside"), "takes the freed place on the disk");
+  await make();
+  assert.notEqual(await versionRead(at(3), folder), first);
 });

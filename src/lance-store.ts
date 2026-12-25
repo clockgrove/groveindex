@@ -57,7 +57,7 @@ import { arrowTable } from "./arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
 import { damaged, GroveIndexError, isDamage, REBUILD } from "./errors.ts";
 import { lacksFile, newest } from "./lance-files.ts";
-import { TableReads, versionIn } from "./table-reads.ts";
+import { TableReads, versionRead } from "./table-reads.ts";
 import { defaultCacheLimit } from "./memory.ts";
 import { tellingWords } from "./common-words.ts";
 import { plainWords, queryText } from "./portable.ts";
@@ -882,13 +882,12 @@ export class LanceStore implements Store {
   ): Promise<Map<string, { source: SourceRow; seq: number }>> {
     const held = new Map<string, { source: SourceRow; seq: number }>();
     const name = this.layout.rowsName;
-    // Before the table is asked, so what is read is of this version or a newer one.
-    const version = paths.length ? await this.newestVersion(name) : undefined;
     const t = paths.length ? await this.table(name, "read") : undefined;
-    for (let i = 0; t && i < paths.length; i += FORGET_BATCH) {
+    const reads = t && (await this.readsOf(name, t));
+    for (let i = 0; reads && i < paths.length; i += FORGET_BATCH) {
       checkDeadline();
       const keys = paths.slice(i, i + FORGET_BATCH).map((path) => documentKey(tree, path));
-      const found = await this.held.get(version, keys, async (keys) => {
+      const found = await reads.held.get(reads.version, keys, async (keys) => {
         const rows = await t
           .query()
           .where(`key IN (${sqlList(keys)})`)
@@ -897,7 +896,9 @@ export class LanceStore implements Store {
         // A row without a number is older than any number.
         return new Map(rows.map((row) => [row.key, { source: toSource(row), seq: row._seq ?? 0 }]));
       });
-      for (const one of found.values()) held.set(one.source.path, one);
+      // Each caller has its own: what is kept is as the table has it.
+      for (const { source, seq } of found.values())
+        held.set(source.path, { source: { ...source }, seq });
     }
     return held;
   }
@@ -1021,8 +1022,6 @@ export class LanceStore implements Store {
     this.tables = new Map();
     this.stored = new WeakMap();
     this.formatRead = undefined;
-    this.held = new TableReads();
-    this.embeddersRead = new Map();
     this.db = undefined;
     this.usage = undefined;
     shared = undefined;
@@ -1157,13 +1156,35 @@ export class LanceStore implements Store {
   /** The folder's format record as last read, and whether it named this program as the writer. */
   private formatRead?: { version: string; record: IndexFormat; written: boolean };
 
-  /** What saves have read of the documents tables: the documents by key, and the embedders. */
-  private held = new TableReads<{ source: SourceRow; seq: number }>();
-  private embeddersRead = new Map<string, TableReads<ReturnType<typeof toEmbedders>>>();
+  /** What was read of each open table: documents by key, and the text of its records. */
+  private readonly tableReads = new WeakMap<
+    Lance.Table,
+    { held: TableReads<{ source: SourceRow; seq: number }>; records: TableReads<string> }
+  >();
 
-  /** The newest version of a table, or nothing for a caller's read, which sees an older one. */
-  private async newestVersion(name: string): Promise<string | undefined> {
-    return this.pins && this.showing.getStore() ? undefined : versionIn(this.folderOf(name));
+  /** What was read of this table, with the version that a read of it sees from here on. */
+  private async readsOf(name: string, t: Lance.Table) {
+    let kept = this.tableReads.get(t);
+    if (!kept)
+      this.tableReads.set(t, (kept = { held: new TableReads(), records: new TableReads() }));
+    // A table that searches see at the copy's version stands at it.
+    const shown = this.shown.get(name)?.t === t;
+    return { ...kept, version: await versionRead(t, shown ? undefined : this.folderOf(name)) };
+  }
+
+  /** The record that a documents table holds under this key, as text. */
+  private async recordIn(name: string, t: Lance.Table, key: string): Promise<string | undefined> {
+    const { records, version } = await this.readsOf(name, t);
+    checkDeadline();
+    const found = await records.get(version, [key], async () => {
+      const [row] = await t
+        .query()
+        .where(`key = ${sqlString(key)}`)
+        .select(["_record"])
+        .toArray();
+      return new Map(row ? [[key, row._record as string]] : []);
+    });
+    return found.get(key);
   }
 
   private async guard(mode: Mode): Promise<IndexFormat | undefined> {
@@ -1179,13 +1200,15 @@ export class LanceStore implements Store {
     if (names.includes(FORMAT_TABLE)) {
       const { tables } = this;
       // Every table a call opens asks. The record is read again once its table has a new version.
-      const version = await versionIn(this.folderOf(FORMAT_TABLE));
+      const open = tables.get(FORMAT_TABLE);
+      const version =
+        open && (await versionRead(open, this.folderOf(FORMAT_TABLE)).catch(() => undefined));
       const known = this.formatRead;
       if (known && known.version === version && (known.written || mode === "read"))
-        return known.record;
+        return { ...known.record };
       const record = await checkFormat(await this.connection(), mode !== "read", tables);
-      if (version && tables === this.tables)
-        this.formatRead = { version, record, written: mode !== "read" };
+      if (version && tables === this.tables && tables.get(FORMAT_TABLE) === open)
+        this.formatRead = { version, record: { ...record }, written: mode !== "read" };
       return record;
     }
     this.tables.delete(FORMAT_TABLE);
@@ -1881,21 +1904,10 @@ export class LanceStore implements Store {
   private async recorded(): Promise<{ records: EmbedderRecord[]; table: string } | undefined> {
     let newest: (ReturnType<typeof toEmbedders> & { table: string }) | undefined;
     for (const name of await this.documentTables()) {
-      const version = await this.newestVersion(name);
       const t = await this.table(name, "read");
       if (!t) continue;
-      checkDeadline();
-      const reads = this.embeddersRead.get(name) ?? new TableReads();
-      this.embeddersRead.set(name, reads);
-      const found = await reads.get(version, [EMBEDDERS_KEY], async ([key]) => {
-        const [row] = await t
-          .query()
-          .where(`key = ${sqlString(key!)}`)
-          .select(["_record"])
-          .toArray();
-        return new Map(row ? [[key!, toEmbedders(row)]] : []);
-      });
-      const held = found.get(EMBEDDERS_KEY);
+      const _record = await this.recordIn(name, t, EMBEDDERS_KEY);
+      const held = _record === undefined ? undefined : toEmbedders({ _record });
       if (held && (!newest || held.at > newest.at)) newest = { ...held, table: name };
     }
     return newest;
@@ -2062,17 +2074,13 @@ export class LanceStore implements Store {
     return this.change((changes) => changes.put([builtRecord(tree, built)]));
   }
 
+  /** Every search asks for it twice, and it changes only with a build. */
   async builtFrom(tree: string): Promise<BuiltFrom | undefined> {
-    const t = await this.table(this.layout.rowsName, "read");
+    const name = this.layout.rowsName;
+    const t = await this.table(name, "read");
     checkDeadline();
-    const [held] = t
-      ? await t
-          .query()
-          .where(`key = ${sqlString(builtKey(tree))}`)
-          .select(["_record"])
-          .toArray()
-      : [];
-    return held ? toBuilt(held) : undefined;
+    const _record = t && (await this.recordIn(name, t, builtKey(tree)));
+    return _record === undefined ? undefined : toBuilt({ _record });
   }
 
   async sources(tree: string): Promise<SourceRow[]> {
