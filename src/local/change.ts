@@ -57,8 +57,10 @@ async function mutateDocuments(
     const saves = await folderSaves(index);
     const remove = !fields;
     const byFilter = isFilter(selector) && !isAll(selector);
-    // The step lock, once a waiting save is among the chosen: they are then chosen again under it,
-    // when no commit has written half of what it takes from the ledger to the index.
+    // The step lock. While a commit writes a document for the first time, the index does not have
+    // it yet, and the ledger may not say that it comes: a later save has replaced this one, and
+    // was then given up. With the lock held no commit is halfway. Ids that the index holds, and
+    // that no save waits for, are chosen without.
     let held: { release(): Promise<void> } | undefined;
     const release = async () => {
       const lock = held;
@@ -67,7 +69,10 @@ async function mutateDocuments(
     };
     // `steady` waits for that lock itself.
     const read = <T>(work: () => Promise<T>) => (held ? work() : saves.steady(work));
+    const named =
+      isFilter(selector) || isAll(selector) ? undefined : new Set([selector as string[]].flat());
     try {
+      if (!named) held = await index.folderStore.hold();
       for (;;) {
         const { at, documents } = await saves.pending();
         const chosen: Chosen[] = [];
@@ -80,9 +85,8 @@ async function mutateDocuments(
           if (!pending?.put && !pending?.patch)
             chosen.push({ id, ...(pending?.gone && { counted: true }) });
         }
-        const named = isFilter(selector) ? undefined : new Set([selector as string[]].flat());
         for (const [id, pending] of documents) {
-          if (pending.gone || (named && !isAll(selector) && !named.has(id))) continue;
+          if (pending.gone || (named && !named.has(id))) continue;
           if (pending.put) {
             const { put, seq: over, origin } = pending;
             // A removal that is not of all leaves what another origin keeps.
@@ -109,13 +113,17 @@ async function mutateDocuments(
             continue;
           chosen.push({ id });
         }
+        const sure =
+          named &&
+          [...named].every((id) => indexed.has(id)) &&
+          chosen.every(({ over }) => over === undefined);
+        if (!held && !sure) {
+          held = await index.folderStore.hold();
+          continue;
+        }
         if (!chosen.length) {
           await index.engine.assertNotElsewhere();
           return { changed: 0, queued: 0 };
-        }
-        if (!held && chosen.some(({ over }) => over !== undefined)) {
-          held = await index.folderStore.hold();
-          continue;
         }
         const made = await saves.change(chosen, at, fields, remove && isAll(selector), release);
         if (made) return { ...made, queued };

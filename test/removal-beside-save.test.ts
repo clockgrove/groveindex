@@ -58,14 +58,20 @@ function halted(store: LanceStore, id: string) {
 test("a change that comes while the first save of a document is written finds that document", {
   timeout,
 }, async (t) => {
-  const { index, store, ledger } = await program(t);
+  const { dir, index, store, ledger } = await program(t);
   const jobs = await index.jobs();
   await index.put(note("other"));
   /** Asks for `change` while the save of `id` is in its table write, and answers with its result. */
-  const beside = async <T>(id: string, save: () => Promise<unknown>, change: () => Promise<T>) => {
+  const beside = async <T>(
+    id: string,
+    save: () => Promise<unknown>,
+    change: () => Promise<T>,
+    before?: () => Promise<void>,
+  ) => {
     const write = halted(store, id);
     const saved = save();
     await write.reached;
+    await before?.();
     const last = ledger.last();
     const changed = change();
     // It is in the ledger, or waits for the write to end.
@@ -131,6 +137,32 @@ test("a change that comes while the first save of a document is written finds th
     },
   );
   await gone("cancelled");
+
+  // A program that ends before its second save is made: nothing in the ledger names the first.
+  const another = async () => {
+    const embedder = new ScriptedEmbedder();
+    const fields = { kind: "string" as const };
+    const store = await LanceStore.open(dir, { embedders: [embedder], fields });
+    return LocalIndex.open({ store, embedder, fields, dir });
+  };
+  for (const [id, selector] of [
+    ["given-up", "given-up"],
+    ["given-up-too", { all: true }],
+  ] as const)
+    await beside(
+      id,
+      () => index.put(note(id)),
+      async () => assert.ok((await index.remove(selector)).removed >= 1),
+      async () => {
+        const first = ledger.last();
+        const other = await another();
+        const given = assert.rejects(other.put({ ...note(id), markdown: `${id} again` }));
+        while (ledger.last() === first) await sleep(1);
+        await other.close();
+        await given;
+        assert.equal(ledger.waiting().length, 0);
+      },
+    ).then(() => gone(id));
 });
 
 test("an erasure says nothing of a removal whose rows are still there", { timeout }, async (t) => {

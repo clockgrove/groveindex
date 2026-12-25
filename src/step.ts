@@ -941,8 +941,7 @@ export class FolderSaves {
    * have the removal yet, the answer names its job, which is done once the copy has it.
    *
    * What is chosen of a waiting save is chosen and queued with the step lock held, which `release`
-   * then lets go: while a commit writes a save, neither the index nor the ledger says that the
-   * document is there.
+   * then lets go.
    */
   async change(
     chosen: Chosen[],
