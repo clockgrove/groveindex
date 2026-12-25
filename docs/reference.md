@@ -3296,7 +3296,8 @@ interface RemovalStatus {
   complete: boolean;
   /**
    * When the oldest removal with a copy left was made. Every earlier one is complete. Absent while
-   * that is not known, as when the index's copy in a bucket still has files to delete.
+   * that is not known, as when the index's copy in a bucket still has files to delete, or for some
+   * minutes on a server that took the index over, while its disk can hold copies from before.
    */
   since?: string;
   /**
@@ -3311,6 +3312,12 @@ interface RemovalStatus {
   backups?: SnapshotRef[];
   /** Set when the place of the snapshots could not be read, so any of them may hold some. */
   backupsUnread?: true;
+  /** Why a file that can hold removed documents was not deleted. It is tried again after a start. */
+  error?: {
+    code: string;
+    message: string;
+    hint?: string;
+  };
 }
 ```
 
@@ -3336,6 +3343,11 @@ type StoreSpec =
     }
   | {
       dir: string;
+      /**
+       * The most bytes the folder may take; as many as its disk has room for when absent. A save
+       * that would pass it fails with `disk_full`, while searches and removals go on.
+       */
+      diskLimit?: number;
       /**
        * Where the folder keeps a copy of itself: an `s3://bucket/prefix` address. The program
        * publishes what is saved there after each answer; a removal waits for it. With
@@ -4171,7 +4183,8 @@ interface RunningServer {
 ### ServerOptions
 
 ```ts
-interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage" | "onBeside"> {
+interface ServerOptions
+  extends Omit<TenantOptions, "onStep" | "onDamage" | "onUndeleted" | "onBeside"> {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */
