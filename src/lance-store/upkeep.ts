@@ -3,7 +3,7 @@ import { folderBytes } from "../durable.ts";
 import { tryLock } from "../ledger-lock.ts";
 import { endSignal, finishChanges } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
-import { operate, Operation, spent } from "../telemetry.ts";
+import { operate, Operation, spent, type UpkeepWork } from "../telemetry.ts";
 import type * as Lance from "@lancedb/lancedb";
 import {
   KEEP_VERSIONS_MS,
@@ -16,6 +16,12 @@ import {
 } from "./compact.ts";
 import { LanceErasure } from "./erasure.ts";
 import { noted } from "./work.ts";
+
+/** What one upkeep did, and how long it worked, when it had something to do. Its waits do not count. */
+interface Took {
+  seconds?: number;
+  did: UpkeepWork[];
+}
 
 /** The least time between two looks for replaced files when some wait for a reader or for more changes. */
 const LOOK_GAP_MS = 30_000;
@@ -41,7 +47,7 @@ export abstract class LanceUpkeep extends LanceErasure {
   private putOff = false;
   /** That one lost a commit too, though it held the saves off while it wrote rows again. */
   private lostAgain = false;
-  /** No upkeep of this program has yet deleted what an earlier program left, or failed at its work. */
+  /** No upkeep of this program has yet deleted what an earlier program left. */
   private starting = true;
 
   /**
@@ -200,16 +206,17 @@ export abstract class LanceUpkeep extends LanceErasure {
    */
   private async tend(now = false): Promise<void> {
     const over = this.onBeside?.("upkeep");
-    const took: { seconds?: number } = {};
+    const took: Took = { did: [] };
     try {
       await this.tendOnce(now, took);
     } finally {
+      this.tended(performance.now() - (took.seconds ?? 0) * 1000, took.did);
       over?.(took.seconds);
     }
   }
 
-  /** As `tend`. Notes in `took` how long it worked, when it had something to do. */
-  private async tendOnce(now: boolean, took: { seconds?: number }): Promise<void> {
+  /** As `tend`. Notes in `took` what it did. */
+  private async tendOnce(now: boolean, took: Took): Promise<void> {
     if (!(await this.ledger())) return;
     // Media that was sent and that no job came to name, here and in the folder's copy.
     await (await import("../parts.ts")).sweepParts(this.dir);
@@ -223,17 +230,12 @@ export abstract class LanceUpkeep extends LanceErasure {
       return;
     // An upkeep that deletes also takes the rows that wait into the indexes, which can be long work.
     // So the first one does that beside the saves, and leaves little for its hold of the step lock.
-    // Where room is short it deletes first: a killed program's files can be what takes it.
-    if (this.starting && !this.lostUpkeep && !this.short && !(await this.disk())?.low) {
+    // After a save that was refused for want of room it deletes at once, unless many rows wait.
+    const first = this.starting && !this.lostUpkeep && !!(!this.short || behind || uncovered);
+    if (first) {
       const held = tryLock(this.dir, "upkeep");
       if (!held) return this.leaveLook(outgrown);
-      const turn: Turn = { held, did: [] };
-      await this.atWork(turn, took, async () => {
-        const cutoff = Date.now() - KEEP_VERSIONS_MS;
-        for (const name of await this.tablesHeld()) await this.pruneHeld(turn.did, name, cutoff);
-      });
-      // The next one, which comes at once, does all of it alone.
-      if (this.lostUpkeep) return;
+      await this.atWork({ held, did: took.did }, took, () => this.indexFirst(took.did));
     }
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
     // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
@@ -256,9 +258,14 @@ export abstract class LanceUpkeep extends LanceErasure {
     const held = tryLock(this.dir, "upkeep");
     if (!held) {
       this.leaveLook(outgrown);
+      if (first) {
+        // Its deletion is still to come, though no row may wait any more that makes one due.
+        this.putOff = true;
+        this.lookLater(Date.now() + LOOK_GAP_MS);
+      }
       return alone?.release();
     }
-    const turn: Turn = { held, did: [] };
+    const turn: Turn = { held, did: took.did };
     const work = async () => {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
@@ -324,9 +331,30 @@ export abstract class LanceUpkeep extends LanceErasure {
     };
     try {
       await this.atWork(turn, took, work);
+    } catch (error) {
+      // Whatever ended it, it may have left files that no version names.
+      this.untidy = true;
+      this.lookDue = true;
+      if (!isConflict(error)) throw error;
+      this.lostAgain = this.lostUpkeep;
+      this.lostUpkeep = true;
+      this.tendAgain = true;
     } finally {
       await alone?.release();
     }
+  }
+
+  /**
+   * Takes the rows that wait into the indexes of every table, beside the saves. A table where that
+   * fails, or loses to a save, keeps no other from its turn, and does not end the upkeep: the
+   * deletion under the step lock comes next. It clears what the failure left, makes room on a full
+   * disk, and does the same work again. If it fails too, its error is the upkeep's.
+   */
+  private async indexFirst(did: UpkeepWork[]): Promise<void> {
+    const cutoff = Date.now() - KEEP_VERSIONS_MS;
+    // The log's entry for it says that it failed.
+    for (const name of await this.tablesHeld())
+      await this.pruneHeld(did, name, cutoff).catch(() => {});
   }
 
   /** Another program's upkeep is at work, which may not look for replaced files. */
@@ -334,29 +362,12 @@ export abstract class LanceUpkeep extends LanceErasure {
     if (outgrown.length) this.lookLater(Date.now() + LOOK_GAP_MS);
   }
 
-  /**
-   * Runs the work of an upkeep that holds the upkeep lock, and lets go of that lock. One that lost
-   * a commit to a save is noted, and comes again. Any other failure is thrown.
-   */
-  private async atWork(
-    turn: Turn,
-    took: { seconds?: number },
-    work: () => Promise<void>,
-  ): Promise<void> {
+  /** Runs and times the work of an upkeep that holds the upkeep lock, and lets go of that lock. */
+  private async atWork(turn: Turn, took: Took, work: () => Promise<void>): Promise<void> {
     const began = performance.now();
     this.worked.since = began;
     try {
       await work();
-    } catch (error) {
-      // Whatever ended it, it may have left files that no version names. The next one deletes them
-      // before it writes any more.
-      this.untidy = true;
-      this.starting = false;
-      this.lookDue = true;
-      if (!isConflict(error)) throw error;
-      this.lostAgain = this.lostUpkeep;
-      this.lostUpkeep = true;
-      this.tendAgain = true;
     } finally {
       took.seconds = (took.seconds ?? 0) + (performance.now() - began) / 1000;
       this.worked.ms = this.workedMs;
@@ -364,7 +375,6 @@ export abstract class LanceUpkeep extends LanceErasure {
       // What it replaced goes too, also when nothing changes any more.
       this.lookLater();
       turn.held?.release();
-      this.tended(began, turn.did);
     }
   }
 }
