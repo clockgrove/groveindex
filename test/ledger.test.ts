@@ -278,7 +278,15 @@ test("the oldest erasure is found without reading the others", (t) => {
   const ledger = open();
   const [day, now] = [24 * 60 * 60_000, Date.now()];
   const record = (id: string, o: Partial<Removal>) =>
-    ledger.erasure(id, { id, at: now, rewrittenAt: 0, vectors: [id], media: [], ...o });
+    ledger.erasure(id, {
+      id,
+      at: now,
+      rewrittenAt: 0,
+      vectors: [id],
+      media: [],
+      unused: false,
+      ...o,
+    });
   ledger.write(() => {
     for (let n = 0; n < 500; n++) {
       record(`removed-${n}`, { at: now - n });
@@ -314,4 +322,41 @@ test("the oldest erasure is found without reading the others", (t) => {
   for (const { detail } of plans) assert.match(String(detail), /USING INDEX erasures_/);
   for (const id of ["rebuilt", "rewritten"]) ledger.erasure(id);
   assert.equal(ledger.oldestRemoval(), now - 499);
+});
+
+test("a publish learns which erasures were written since its cut, and when one went a step on", (t) => {
+  const { open } = folder(t);
+  const ledger = open();
+  const removal = (id: string): Removal => ({
+    id,
+    at: 1,
+    rewrittenAt: 0,
+    vectors: [],
+    media: [],
+    unused: false,
+  });
+  const since = (n: number) => ledger.erasuresSince(n)?.map(({ id }) => id);
+  // A folder without a copy keeps no list.
+  ledger.erasure("early", removal("early"));
+  assert.equal(ledger.lastErasing(), 0);
+
+  ledger.mark("base", "b1");
+  ledger.erasure("one", removal("one"));
+  const cut = ledger.lastErasing();
+  assert.deepEqual(since(cut), []);
+  ledger.erasure("two", removal("two"));
+  ledger.erasure("one", { ...removal("one"), vectors: ["v"] });
+  assert.deepEqual(since(cut), ["two", "one"]);
+  ledger.erasure("two", { ...removal("two"), rewrittenAt: 2 });
+  assert.equal(since(cut), undefined);
+  const next = ledger.lastErasing();
+  assert.deepEqual(since(next), []);
+  ledger.erasure("two");
+  assert.equal(since(next), undefined);
+  const last = ledger.lastErasing();
+  ledger.dropErasing(last);
+  // The numbers go on after the list was emptied.
+  ledger.erasure("three", removal("three"));
+  assert.ok(ledger.lastErasing() > last);
+  assert.deepEqual(since(last), ["three"]);
 });

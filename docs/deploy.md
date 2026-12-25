@@ -50,7 +50,7 @@ That model is for English only. For other languages, set these before you load d
 - `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
 - `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
 
-The local text model of the full image reads other languages; its reranker reads English only. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
+The local text model of the full image reads other languages. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
 
 ## The language of recordings
 
@@ -94,7 +94,7 @@ Searches and saves go on during the update:
 2. Once it is ready, the proxy sends it every new request. The first server answers the requests it has, finishes its step and stops.
 3. The first server starts again with the new settings. Once it is ready it gets the requests back, and the second one stops the same way.
 
-A search never waits for a server to start. A save can wait while the other server finishes its step. A document that a stopping server does not finish within 30 seconds is indexed again by the other one. With the index in a bucket, a save can fail with `store_locked` until the other server has stopped; send it again.
+A search never waits for a server to start. A save can wait while the other server finishes its step. A document that a stopping server does not finish within 30 seconds is indexed again by the other one.
 
 A new version that does not get ready gets no request. The script shows its last log lines, removes it and ends with an error, while the server before it goes on answering. That is the case when the server exits, when its models do not load, when it cannot read the [index format](concepts.md#index-format), and when it [uses another embedder](#change-the-embedder) than the index was built with. A server has 10 minutes to get ready before the script gives it up; set `GROVEINDEX_START_PERIOD` to change that, such as `20m`.
 
@@ -181,8 +181,6 @@ npm run deploy -- --secrets-file secrets.env
 ```
 
 The deploy creates the bucket, the Durable Objects and the Container. It needs no dashboard, and running it again [updates them](#updates). The server then starts by itself, which can take 15 minutes, or at once with the first request that carries a key: [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
-
-An index that an earlier version of the template kept in the bucket, written there by LanceDB itself, is refused when the server starts, with `index_format_unsupported`: use an empty bucket or another prefix in `GROVEINDEX_COPY`, and send the documents again.
 
 The Worker checks the key or token of every request before it passes it on. Without one the answer is 401.
 

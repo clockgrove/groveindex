@@ -48,28 +48,29 @@ console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option                  | Default                    | What it is                                                                                                   |
-| ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `store`                 | unless `indexes`           | The store to open. The server closes its index on shutdown.                                                  |
-| `collection`            | `default`                  | The collection to serve from `store`.                                                                        |
-| `fields`                | none                       | With `store`: [fields of your own](#declare-fields) that the collection declares.                            |
-| `indexes`               | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root.     |
-| `keys`                  | required                   | API key entries. May be empty with signing keys.                                                             |
-| `signingKeys`           | none                       | Public [signing-key entries](access.md#signed-tokens).                                                       |
-| `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                      |
-| `metricsKeys`           | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                          |
-| `log`                   | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                                |
-| `clockSkewS`            | 60                         | Tolerance for a token issued in the future, in seconds.                                                      |
-| `host`                  | `127.0.0.1`                | The address to listen on.                                                                                    |
-| `port`                  | `0` (any free port)        | The port.                                                                                                    |
-| `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                         |
-| `cacheLimit`            | a quarter of memory        | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory).          |
-| `bodyBudget`            | an eighth of memory        | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory).         |
-| `stopTimeoutMs`         | 20000                      | Milliseconds the work in progress may finish once `close()` or a signal stops the server (0 to 600000).      |
-| `documentTimeoutMs`     | 600000                     | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages. |
-| `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                    |
-| `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                         |
-| `mcpForIndex`           | none                       | Builds a handler from one queued index and its private state directory.                                      |
+| Option                  | Default                    | What it is                                                                                                                                       |
+| ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `store`                 | unless `indexes`           | The store to open. The server closes its index on shutdown.                                                                                      |
+| `collection`            | `default`                  | The collection to serve from `store`.                                                                                                            |
+| `fields`                | none                       | With `store`: [fields of your own](#declare-fields) that the collection declares.                                                                |
+| `indexes`               | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root.                                         |
+| `keys`                  | required                   | API key entries. May be empty with signing keys.                                                                                                 |
+| `signingKeys`           | none                       | Public [signing-key entries](access.md#signed-tokens).                                                                                           |
+| `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                                                          |
+| `metricsKeys`           | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                                                              |
+| `log`                   | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                                                                    |
+| `clockSkewS`            | 60                         | Tolerance for a token issued in the future, in seconds.                                                                                          |
+| `host`                  | `127.0.0.1`                | The address to listen on.                                                                                                                        |
+| `port`                  | `0` (any free port)        | The port.                                                                                                                                        |
+| `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                                                             |
+| `cacheLimit`            | a quarter of memory        | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory).                                              |
+| `bodyBudget`            | an eighth of memory        | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory).                                             |
+| `stopTimeoutMs`         | 20000                      | Milliseconds the work in progress may finish once `close()` or a signal stops the server (0 to 600000).                                          |
+| `documentTimeoutMs`     | 600000                     | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages.                                     |
+| `onDamaged`             | none                       | Called when the server found its index damaged and the copy can [repair it](operations.md#a-damaged-index): close the server and start it again. |
+| `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                                                        |
+| `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                                                             |
+| `mcpForIndex`           | none                       | Builds a handler from one queued index and its private state directory.                                                                          |
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP writes as HTTP requests do. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
@@ -98,7 +99,7 @@ The [library and client](library.md#find) use the same query and result. `mode` 
 
 No answer names a file's path. Where a document's `uri` is a `file:` address, a server gives its `id` as the `uri`, and it leaves out the file paths in `provenance`. Name such a document by `id`. A filter compares `uri` and `path` only with `=` and `!=` there.
 
-The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller.
+The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Ranks go on from page to page, [up to 10,000 passages](concepts.md#how-a-search-ranks) in each ranking. `limit` defaults to 20 or the configured maximum if smaller.
 
 To search several served collections in one request, send the same query to `POST /v1/find` with `collections`, a list of names:
 
@@ -134,8 +135,8 @@ Before sending traffic, call `POST /v1/collections/{collection}/warm` with the A
 The probes require no API key. They return an empty body, except that `/readyz` names the reason with its 503.
 
 - `GET /healthz` returns 200 while the process is up.
-- `GET /readyz` returns 200 when the store root is reachable, this version can read the [index format](concepts.md#index-format), the served collections were built by the same embedders, and their query models are loaded, or 503 otherwise, with an [error](#errors) body that holds only a code and a fixed sentence: `unavailable` while the index is not opened, the models are not loaded or the index cannot be read where it is kept, else the code a search would get, such as `embedder_changed`. It never holds that error's own message, hint or details. Those go to the [log](operations.md#logs), which gets one line when a reason begins. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
-- `GET /writez` returns 200 from a server that takes saves, and 503 from one that [follows a copy](operations.md#a-copy-in-a-bucket).
+- `GET /readyz` returns 200 when the store root is reachable, this version can read the [index format](concepts.md#index-format), the served collections were built by the same embedders, and their query models are loaded, or 503 otherwise, with an [error](#errors) body that holds only a code and a fixed sentence: `unavailable` while the index is not opened, the models are not loaded, the index cannot be read where it is kept or a [repaired index](operations.md#a-damaged-index) is still being read, else the code a search would get, such as `embedder_changed`. It never holds that error's own message, hint or details. Those go to the [log](operations.md#logs), which gets one line when a reason begins. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
+- `GET /writez` returns 200 from a server that takes saves, and 503 from one that [follows a copy or lost its own](operations.md#a-copy-in-a-bucket) to another server.
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.
 
@@ -169,7 +170,7 @@ Each operation is `POST /v1/collections/{collection}/{operation}` with a JSON bo
 | `find`           | a `FindQuery`                                        | `FindResult`                                                                                 |
 | `put`            | `{ documents, client?, transcriber?, job?, runId? }` | `PutResult`: written (200), or `{ job }` (202) when [queued](#ingest-jobs)                   |
 | `patch`          | `{ ids, fields }` or `{ filter, fields }`            | `{ patched, queued }`                                                                        |
-| `remove`         | `{ ids }`, `{ filter }` or `{ all: true }`           | `{ removed, queued, at }`                                                                    |
+| `remove`         | `{ ids }`, `{ filter }` or `{ all: true }`           | `{ removed, queued, at, job? }`                                                              |
 | `get`            | `{ id, where?, filter?, text? }`                     | Stored document or `null`                                                                    |
 | `list`           | `{ limit?, offset?, where?, filter? }`               | `{ documents, nextOffset? }`                                                                 |
 | `media`          | `{ sha256, filter? }`                                | Raw bytes from the blob source                                                               |
@@ -272,7 +273,7 @@ When the server refuses one document of a `sync`, as too large, not valid or mor
 
 ## Patch and remove
 
-Use an unfiltered write key for the collection. Supply exactly one of `ids` (a string or array of strings) and `filter` (a nonempty array of terms, all of which must match). Only declared fields can appear in these filters. `patch` applies to pushed and synced documents. `remove` only deletes [pushed documents](library.md#put-and-remove). Both operations return the number of documents affected, commit before the response and never queue a job.
+Use an unfiltered write key for the collection. Supply exactly one of `ids` (a string or array of strings) and `filter` (a nonempty array of terms, all of which must match). Only declared fields can appear in these filters. `patch` applies to pushed and synced documents. `remove` only deletes [pushed documents](library.md#put-and-remove). Both operations return the number of documents affected and commit before the response.
 
 For example, in a collection with a declared string field `state`, to make all drafts private, send this body to `patch`:
 

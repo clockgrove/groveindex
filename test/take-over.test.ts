@@ -182,7 +182,7 @@ test("a takeover that was cut short is made again, and every server has the sett
   server.child.kill("SIGKILL");
   await server.closed;
 
-  // Killed when the ledger was in place, and what was left to erase was not noted yet.
+  // Killed when the ledger was in place, and its last sign of life was not noted there yet.
   await writeFile(join(a.dir, "adopting"), "");
   server = await a.start();
   assert.equal(await a.writes(), false);

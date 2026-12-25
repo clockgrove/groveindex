@@ -185,7 +185,7 @@ When a tool result is large, the agent may have it saved to a file rather than i
 { "name": "put", "arguments": { "format": "firecrawl", "file": "/work/saved/crawl.json" } }
 ```
 
-`put` takes exactly one of `result` or `file` with `format`, and neither goes with `document` or `documents`. The file is the tool result JSON.
+`put` takes exactly one of `result` or `file` with `format`, and neither goes with `documents`. The file is the tool result JSON.
 
 - Over stdio (`gidx mcp`), the path is any file the server process can read.
 - Over Streamable HTTP (`gidx serve`), a `file` is read only when its real path lies under a root given with `gidx serve --allow-root <dir>`, repeatable. Any other path is `invalid_input`, and with no roots every file is. A symlink that leads out of a root is refused. The rule holds for a document's own `file` too.

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
@@ -8,6 +9,7 @@ import {
   killed,
   loaded,
   removal,
+  repaired,
   type Deployed,
 } from "../bench/container/proof.ts";
 import { growing, type Sample, soak, watched } from "../bench/container/soak.ts";
@@ -35,6 +37,7 @@ async function deployed(t: TestContext): Promise<Deployed> {
       GROVEINDEX_COPY_ENDPOINT: endpoint,
       GROVEINDEX_COPY_REGION: region,
       GROVEINDEX_SAVED_IN_COPY: "true",
+      GROVEINDEX_RESTARTS: String(disks.length - 1),
       GROVEINDEX_CONFIG_JSON: JSON.stringify({
         keys: [key.entry],
         metricsKeys: [metricsKey.entry],
@@ -58,6 +61,25 @@ async function deployed(t: TestContext): Promise<Deployed> {
       server.child.kill("SIGKILL");
       await server.closed;
       server = await start();
+    },
+    damage: async () => {
+      const index = join(disks.at(-1)!, "index");
+      const table = (await readdir(index)).find((name) => /^documents_.*\.lance$/.test(name))!;
+      const data = join(index, table, "data");
+      const files = await Promise.all(
+        (await readdir(data)).map(async (name) => ({
+          name,
+          at: (await stat(join(data, name))).mtimeMs,
+        })),
+      );
+      const { name } = files.sort((a, b) => b.at - a.at)[0]!;
+      await rm(join(data, name));
+      // The platform starts a server again that ends by itself.
+      const { child, closed } = server;
+      void closed.then(async () => {
+        if (child.exitCode === 75) server = await start();
+      });
+      return `${table}/data/${name}`;
     },
     names: async () => {
       const page = await s3.send(
@@ -107,6 +129,9 @@ describe("proved through a server", { concurrency: true, timeout: 900_000, skip 
   });
   test("a kill loses no answered write", async (t) => {
     t.diagnostic(await killed(await deployed(t), 1));
+  });
+  test("a damaged index is repaired", async (t) => {
+    t.diagnostic(await repaired(await deployed(t)));
   });
 });
 
@@ -208,4 +233,8 @@ test("a long run logs a failed attempt with what the server answered", async () 
     timing: "embed;dur=4.0, total;dur=9.0",
     body: "The container is not running.",
   });
+});
+
+test("once here: a damaged index is repaired", { timeout: 600_000, skip: noBucket }, async (t) => {
+  t.diagnostic(await repaired(await deployed(t)));
 });

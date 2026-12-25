@@ -93,7 +93,7 @@ GroveIndex pins these local models and checks each download by hash.
 
 The default `gidx` index requires Bekko. An index made with another text model must be rebuilt. `gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. [Recordings are taken to be in English](models.md#the-language-of-recordings), or another European language, unless you choose Whisper, which transcribes in the collection's `language` or detects each recording's. Parakeet cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 
-Two flags guard cost and privacy:
+These rules guard cost and privacy:
 
 - A find embeds its words in every space, a hosted one included, unless the request says `embedQuery: false` or the index or server turns it off (`embedWords: false`). An example picture or recording goes to a hosted space only with `embedQuery: true`; otherwise it is found by its content hash. Each space left out is named in `spacesLeftOut`.
 - The first sync or put that writes with a hosted space embeds one fixed text in it and keeps the vector with the space's cached vectors. `pending()` counts that text while it is missing, and the sync that embeds it counts it in `embeddedTexts`. `status({ checkDrift: true })` embeds the text again and reports the cosine of the two vectors per hosted space, so a model that changed behind the same name shows as a cosine below 1.
@@ -183,7 +183,7 @@ Each document records where it came from:
 | your own string | a `Source` with an `origin`                         |
 | `"source"`      | a `Source` without one                              |
 
-A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `conflict`. A rebuild keeps other origins' documents unless the embedders changed or the tables that hold them are damaged. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). Hosted capture services are not built in; their markdown and screenshots arrive through `put`.
+A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `conflict`. A rebuild keeps other origins' documents unless the embedders changed or the tables that hold them are damaged. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). A [capture service](cli.md#capture-pages-with-a-service) can take the pages in place of the local browser.
 
 Hits carry their `provenance`: `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt` and the MCP `client`.
 
@@ -206,10 +206,10 @@ The cache of vectors is a table of its own. The vendor jobs and the ingest jobs 
 
 The full-text index and a B-tree on each of these columns are built by the first write to a table.
 
-| Table          | Columns                                                                   |
-| -------------- | ------------------------------------------------------------------------- |
-| Documents      | `tree`, `key`, `id`, `uri`, `path`, `sha256`, the kind of row, the origin |
-| Cached vectors | `embedder`, `sha256`                                                      |
+| Table          | Columns                                                                               |
+| -------------- | ------------------------------------------------------------------------------------- |
+| Documents      | `tree`, `key`, `id`, `uri`, `path`, `sha256`, `viewKind`, the kind of row, the origin |
+| Cached vectors | `embedder`, `sha256`                                                                  |
 
 A source lookup combines the collection (`tree`) and path. A cache lookup combines the collection, embedder and content hash, then selects the requested view. The same content in two collections is embedded once for each. A cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. A batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
 
@@ -246,7 +246,7 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 | `groveIndexVersion` | The last writer's GroveIndex version.         |
 | `lanceVersion`      | The last writer's `@lancedb/lancedb` version. |
 
-An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, or of format 3, which kept waiting work and removals in tables, is refused by a version that reads format 4.
+An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both.
 
 ## Versions
 
