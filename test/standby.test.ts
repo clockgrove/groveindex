@@ -223,6 +223,8 @@ test("what the decoder says of wrong bytes is damage, and what the system refuse
   const at = ".cargo/registry/src/index-1/lance-file-15.0.0/src/reader.rs:1988:35";
   for (const [message, damage] of [
     [`LanceError(IO): failed to decode Protobuf message: invalid wire type value: 6, ${at}`, true],
+    // As Windows writes a path.
+    [`LanceError(IO): failed to decode, ${at.replaceAll("/", "\\")}`, true],
     ['task 9 panicked with message "range end index 117 out of range"', true],
     [`LanceError(IO): Too many open files (os error 24), ${at}`, false],
   ] as const)

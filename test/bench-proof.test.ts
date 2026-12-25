@@ -211,7 +211,9 @@ test("a long run keeps the number of documents and samples the server", {
   });
   assert.ok(samples.length >= 2);
   for (const s of samples) {
-    assert.ok(s.memory > 0 && s.parts.native > 0);
+    assert.ok(s.memory > 0);
+    // Only Linux tells what a process holds outside JavaScript.
+    if (process.platform === "linux") assert.ok(s.parts.native > 0);
     assert.equal(s.errors, 0);
     assert.equal(s.restarts, 0);
     const tables = Object.values(s.tables);
