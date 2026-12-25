@@ -9,6 +9,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { GroveIndexError } from "./errors.ts";
 import type { Removal } from "./removal.ts";
 import type { FieldValue, JobRecord } from "./store.ts";
+import { spent } from "./telemetry.ts";
 
 /** The tables a copy of the ledger carries. A change file needs each to have a primary key. */
 export const COPIED = {
@@ -239,6 +240,7 @@ export class Ledger {
   write<T>(work: () => Sync<T>): T {
     if (this.open) return work();
     this.settledNow = [];
+    const began = performance.now();
     const sessions = Object.keys(COPIED).map((table) => this.db.createSession({ table }));
     try {
       this.db.exec("BEGIN IMMEDIATE");
@@ -263,6 +265,7 @@ export class Ledger {
     } finally {
       this.open = false;
       for (const session of sessions) session.close();
+      spent("ledger", began);
     }
   }
 
