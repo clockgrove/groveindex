@@ -488,8 +488,12 @@ async function main() {
         (result[key] as unknown[]).push(...some[key]);
       if (some.errors.length > 0) break;
     }
-    if (result.errors.length > 0 || result.hits.some((hits) => hits === 0))
-      throw new Error(`${kind}: ${result.errors[0] ?? "a search found nothing"}`);
+    if (result.errors.length > 0 || result.hits.some((hits) => hits === 0)) {
+      const why = await call<string>("/failures").catch(String);
+      throw new Error(
+        redacted(`${kind}: ${result.errors[0] ?? "a search found nothing"}\nIts log: ${why}`),
+      );
+    }
     return result;
   }
 

@@ -18,6 +18,26 @@ export class GroveIndexServer extends Server {
   /** When this object's memory began: a deploy begins it anew. */
   born = Date.now();
 
+  /** Starts the server with its log also kept in a file. */
+  constructor(ctx, env) {
+    const { container } = ctx;
+    const start = container.start.bind(container);
+    const script = `mkfifo /tmp/out
+      tee /tmp/server.log < /tmp/out &
+      exec gidx serve > /tmp/out`;
+    Object.defineProperty(container, "start", {
+      value: (options) => start({ ...options, entrypoint: ["sh", "-c", script] }),
+    });
+    super(ctx, env);
+  }
+
+  /** The last requests that failed, as the server logged them: request, id and reason. */
+  async failures() {
+    const command = ["sh", "-c", "grep '\"failure\":' /tmp/server.log | tail -n 5"];
+    const process = await this.ctx.container.exec(command, { stderr: "ignore" });
+    return new TextDecoder().decode((await process.output()).stdout).trim();
+  }
+
   /** Ends the server's process at once, as when it crashes. */
   kill() {
     this.ctx.container.signal(9);
