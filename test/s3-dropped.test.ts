@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { readS3Object } from "../src/s3-request.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 
 async function bucket(t: TestContext) {
-  const s3 = await startConditionalS3(t);
+  const s3 = await throughBucket(t);
   const { endpoint, region, credentials } = s3;
   const client = new S3Client({
     endpoint,
@@ -15,12 +15,17 @@ async function bucket(t: TestContext) {
     maxAttempts: 1,
   });
   t.after(() => client.destroy());
-  const root = { client, target: (key: string) => ({ Bucket: s3.bucket, Key: `index/${key}` }) };
+  const root = {
+    client,
+    target: (key: string) => ({ Bucket: s3.bucket, Key: `${s3.prefix}/index/${key}` }),
+  };
   const read = async (key: string) => (await readS3Object(root, key, 1024)).bytes.toString();
   return { s3, root, read };
 }
 
-test("a read whose connection drops is sent again, and one that keeps failing has a code", async (t) => {
+test("a read whose connection drops is sent again, and one that keeps failing has a code", {
+  skip: noBucket,
+}, async (t) => {
   const { s3, root, read } = await bucket(t);
   await root.client.send(new PutObjectCommand({ ...root.target("a"), Body: "text" }));
   for (const when of ["before", "after"] as const) {

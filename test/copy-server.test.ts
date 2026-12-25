@@ -12,7 +12,7 @@ import { GroveIndexError } from "../src/errors.ts";
 import { copyBucket } from "../src/folder-copy.ts";
 import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
 import { bearer } from "./helpers/access.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
@@ -23,12 +23,12 @@ const note = (id: string) => ({ id, markdown: `${id} is a note about a lantern` 
 
 /** A bucket, and what starts a server, a follower or the adopt command on a folder with its copy there. */
 async function place(t: TestContext) {
-  const s3 = await startConditionalS3(t);
+  const s3 = await throughBucket(t);
   const env = {
     AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
     AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
   };
-  const copy = ["--copy", `s3://${s3.bucket}/copy`, "--copy-endpoint", s3.endpoint];
+  const copy = ["--copy", `${s3.root}/copy`, "--copy-endpoint", s3.endpoint];
   const folder = async () => {
     const dir = await tempDir("copy-server");
     cleanupLast(t, dir);
@@ -67,14 +67,14 @@ async function place(t: TestContext) {
     return { code, errors };
   };
   const bucket = copyBucket({
-    uri: `s3://${s3.bucket}/copy`,
+    uri: `${s3.root}/copy`,
     options: { endpoint: s3.endpoint },
     credentialsEnv: { accessKeyId: "AWS_ACCESS_KEY_ID", secretAccessKey: "AWS_SECRET_ACCESS_KEY" },
     env,
   });
   t.after(() => bucket.close());
   const current = async () => {
-    const reply = await fetch(`${s3.endpoint}/${s3.bucket}/copy/current`);
+    const reply = await fetch(`${s3.url}/copy/current`);
     return reply.ok ? ((await reply.json()) as Current) : undefined;
   };
   /** The copy as a restore makes it, in a new folder. */
@@ -101,6 +101,7 @@ const refused = async (work: Promise<unknown>) => {
 
 test("after a lost disk an empty folder takes the copy over by the adopt command, and never by a start", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { folder, serve, adopt, current, s3 } = await place(t);
   const lost = await folder();
@@ -145,6 +146,7 @@ test("after a lost disk an empty folder takes the copy over by the adopt command
 
 test("with the bucket down a save is answered, and a removal is accepted and done once the copy has it", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { folder, serve, restored, s3 } = await place(t);
   const dir = await folder();
@@ -182,6 +184,7 @@ test("with the bucket down a save is answered, and a removal is accepted and don
 
 test("a server killed in its first publish starts again and completes it", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { folder, serve, s3 } = await place(t);
   const dir = await folder();
@@ -208,6 +211,7 @@ test("a server killed in its first publish starts again and completes it", {
 
 test("a server killed between a save and its publish publishes it at its next start", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { folder, serve, restored, swaps, s3 } = await place(t);
   const dir = await folder();
@@ -252,6 +256,7 @@ test("a server killed between a save and its publish publishes it at its next st
 
 test("a replaced server takes no more saves and says how many the copy lacks", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { folder, serve, adopt, current, restored } = await place(t);
   const old = await serve(await folder());
@@ -297,6 +302,7 @@ test("a replaced server takes no more saves and says how many the copy lacks", {
 
 test("two servers on one folder publish in turn, and a follower answers searches from the copy", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { folder, serve, restored } = await place(t);
   const dir = await folder();

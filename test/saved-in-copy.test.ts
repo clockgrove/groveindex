@@ -12,7 +12,7 @@ import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer, configFile, keys } from "./helpers/access.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveEnv, serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
@@ -22,13 +22,13 @@ const note = (id: string) => ({ id, markdown: `${id} is a note about a lantern` 
 
 /** A bucket, and what starts a server whose saves wait for its copy there, each on a folder of its own. */
 async function place(t: TestContext) {
-  const s3 = await startConditionalS3(t);
+  const s3 = await throughBucket(t);
   const env = {
     AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
     AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
   };
   const serve = async (flags: string[] = [], on?: string, place = "copy") => {
-    const copy = ["--copy", `s3://${s3.bucket}/${place}`, "--copy-endpoint", s3.endpoint];
+    const copy = ["--copy", `${s3.root}/${place}`, "--copy-endpoint", s3.endpoint];
     const dir = on ?? (await tempDir("saved-in-copy"));
     cleanupLast(t, dir);
     const server = await serveProcess(
@@ -51,7 +51,7 @@ async function place(t: TestContext) {
     return { ...server, dir, client, lose, stop };
   };
   const current = async (): Promise<Current | undefined> => {
-    const reply = await fetch(`${s3.endpoint}/${s3.bucket}/copy/current`);
+    const reply = await fetch(`${s3.url}/copy/current`);
     return reply.ok ? ((await reply.json()) as Current) : undefined;
   };
   const swaps = () =>
@@ -91,6 +91,7 @@ const refused = async (work: Promise<unknown>) => {
 
 test("a save changes `current` once, and is answered and shown by a search only then", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { s3, serve, swaps, hold } = await place(t);
   const server = await serve();
@@ -145,6 +146,7 @@ test("a save changes `current` once, and is answered and shown by a search only 
 
 test("a job makes at most two requests to the bucket for each short document, and a search after it none", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { s3, serve } = await place(t);
   const server = await serve();
@@ -169,6 +171,7 @@ test("a job makes at most two requests to the bucket for each short document, an
 
 test("a server lost at any point of a save loses nothing it has answered", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { s3, serve, current, hold } = await place(t);
   let server = await serve();
@@ -243,6 +246,7 @@ test("a server lost at any point of a save loses nothing it has answered", {
 
 test("a save is refused in time while the bucket takes requests and never answers, and nothing answered is lost", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { s3, serve } = await place(t);
   const server = await serve();
@@ -271,6 +275,7 @@ test("a save is refused in time while the bucket takes requests and never answer
 
 test("searches go on while the first save with a new field waits for its copy", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { serve, hold } = await place(t);
   const old = await serve();
@@ -295,7 +300,10 @@ test("searches go on while the first save with a new field waits for its copy", 
   );
 });
 
-test("a server whose copy another took over confirms nothing more", { timeout }, async (t) => {
+test("a server whose copy another took over confirms nothing more", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
   const { serve, hold } = await place(t);
   const old = await serve();
   await old.client.put(note("a"));
@@ -329,7 +337,7 @@ const noSignal = process.platform === "win32" && "Windows has no SIGUSR2 to tell
 
 test("a follower takes the copy over when told: no search fails, and no answered save is lost", {
   timeout,
-  skip: noSignal,
+  skip: noSignal || noBucket,
 }, async (t) => {
   const { s3, serve } = await place(t);
   const old = await serve();
@@ -412,6 +420,7 @@ test("a follower takes the copy over when told: no search fails, and no answered
 
 test("a server starts again on its folder, also one that a killed start left half restored", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { serve } = await place(t);
   const first = await serve();
@@ -439,6 +448,7 @@ test("a server starts again on its folder, also one that a killed start left hal
 
 test("a server on another place for the index is one of its own beside the first, and goes back to an older index", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { serve } = await place(t);
   const old = await serve();
@@ -469,15 +479,16 @@ test("a server on another place for the index is one of its own beside the first
 
 test("saves made together share a change of `current`", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
-  const s3 = await startConditionalS3(t);
+  const s3 = await throughBucket(t);
   const dir = await tempDir("saved-in-copy");
   cleanupLast(t, dir);
   const { url } = await serveEnv(t, {
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_PORT: "0",
     GROVEINDEX_INDEX: dir,
-    GROVEINDEX_COPY: `s3://${s3.bucket}/copy`,
+    GROVEINDEX_COPY: `${s3.root}/copy`,
     GROVEINDEX_COPY_ENDPOINT: s3.endpoint,
     GROVEINDEX_SAVED_IN_COPY: "true",
     GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys }),
@@ -513,10 +524,11 @@ test("saves made together share a change of `current`", {
 
 test("a reset is in the copy with the save after it, also on a follower that took the copy over, and a save the copy does not confirm in time is refused", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
-  const s3 = await startConditionalS3(t);
+  const s3 = await throughBucket(t);
   const copy = {
-    uri: `s3://${s3.bucket}/copy`,
+    uri: `${s3.root}/copy`,
     options: { endpoint: s3.endpoint },
     credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
     env: { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey },
@@ -737,9 +749,12 @@ test("a table that a search was opening when the tables were replaced is not kep
   assert.notEqual(await store.openTable(rowsName), await before);
 });
 
-test("a bucket that holds an index of an older version is refused", { timeout }, async (t) => {
+test("a bucket that holds an index of an older version is refused", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
   const { s3, serve } = await place(t);
-  const lease = `${s3.endpoint}/${s3.bucket}/copy/_groveindex/lease.json`;
+  const lease = `${s3.url}/copy/_groveindex/lease.json`;
   assert.equal((await fetch(lease, { method: "PUT", body: "{}" })).status, 200);
   await assert.rejects(serve(), /older version.*\n?.*Build the index again/s);
 });
