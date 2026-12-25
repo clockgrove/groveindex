@@ -36,6 +36,8 @@ export function random(seed: string): () => number {
   };
 }
 
+const sha256 = (of: string | Uint8Array) => createHash("sha256").update(of).digest("hex");
+
 /** Sentences of 6 to 30 plain words from this repository's docs. */
 export async function sentences(): Promise<string[]> {
   const docs = join(import.meta.dirname, "../../docs");
@@ -140,6 +142,9 @@ const textNumber = (n: number) => Math.floor(n / 3) * 5 + (n % 3);
 
 const image = (view: string, seed: string): LoadedView => ({ view, image: picture(seed, 8) });
 
+/** The hash of the picture that is an image. */
+export const pictureHash = (id: string) => sha256(picture(id, 8));
+
 /** The second collection, of texts alone, in the same table. */
 export const BESIDE = "notes";
 export const besideOf = (documents: number) => Math.ceil(documents / 20);
@@ -206,8 +211,6 @@ export function collection(ids: string[], lines: string[], origin = "bench"): So
     },
   };
 }
-
-const sha256 = (of: string | Uint8Array) => createHash("sha256").update(of).digest("hex");
 
 /** Stands in for `inner` while indexing: the same space, with vectors blended from a few real ones. */
 export function blended(inner: Embedder): Embedder {
