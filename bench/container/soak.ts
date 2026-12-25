@@ -53,6 +53,10 @@ export interface Sample extends Stored {
   /** The longest search and the longest write since the sample before. */
   longest: { find: number; write: number };
   errors: number;
+  /** How often the server ended and was started again since the run began. */
+  restarts: number;
+  /** The table that the server found damaged and has not repaired. */
+  damaged?: string;
 }
 
 export interface Soak {
@@ -143,9 +147,13 @@ const total = (text: string, name: string) =>
     0,
   );
 
-/** Hours of mixed work. It fails at the first answer that says the index is damaged. */
+/**
+ * Hours of mixed work. It fails at the first answer that says the index is damaged. A server that
+ * repairs its index answers `unavailable` in place of that, so each sample asks for its restarts.
+ */
 export async function soak(o: Soak): Promise<Sample[]> {
   const { client, minutes, documents, every = 60, pause = 500, log = console.log } = o;
+  const before = (await client.status()).server?.restarts ?? 0;
   // The server answers a put of many documents with a job.
   for (let from = 0; from < documents; from += LOAD) {
     const { job } = await client.submit({
@@ -236,17 +244,28 @@ export async function soak(o: Soak): Promise<Sample[]> {
   };
   const samples: Sample[] = [];
   let last = { cpu: Number.NaN, embed: Number.NaN, embeds: Number.NaN };
+  let state: Pick<Sample, "restarts" | "damaged"> = { restarts: 0 };
+  /** Asks the server for it. What it said last stands while it does not answer. */
+  const asked = async () => {
+    const answer = await client.status().catch((error) => {
+      errors++;
+      log(`An error at minute ${((Date.now() - began) / 60_000).toFixed(1)}: ${error}`);
+    });
+    if (!answer) return state;
+    const restarts = (answer.server?.restarts ?? 0) - before;
+    return (state = { restarts, ...(answer.damaged && { damaged: answer.damaged.table }) });
+  };
   const sampler = async () => {
     log("");
     log(
-      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Caches | Processor | Embed | Objects | MB stored | Versions and files of each table | Search p95 | Write p95 | Found p95 | Search longest | Write longest | Errors |",
+      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Caches | Processor | Embed | Objects | MB stored | Versions and files of each table | Search p95 | Write p95 | Found p95 | Search longest | Write longest | Errors | Restarts |",
     );
     log(
-      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     );
     while (Date.now() < until) {
       await sleep(Math.min(every * 1_000, Math.max(0, until - Date.now())));
-      const [text, stored] = await Promise.all([o.metrics(), o.stored()]);
+      const [text, stored, run] = await Promise.all([o.metrics(), o.stored(), asked()]);
       const memory = Number(/^process_resident_memory_bytes (\S+)$/m.exec(text)?.[1]);
       const parts = Object.fromEntries(
         PARTS.map((kind) => [
@@ -280,6 +299,7 @@ export async function soak(o: Soak): Promise<Sample[]> {
         found: p95(founds),
         longest: { find: Math.max(0, ...finds), write: Math.max(0, ...writes) },
         errors,
+        ...run,
       };
       [finds, writes, founds, errors] = [[], [], [], 0];
       samples.push(sample);
@@ -301,7 +321,7 @@ const tablesOf = ({ tables }: Stored) =>
     .join(", ");
 
 const row = (s: Sample) =>
-  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${(s.cache / 1e6).toFixed(0)} | ${s.cpu.toFixed(0)} % | ${s.embed.toFixed(0)} ms | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${tablesOf(s)} | ${s.find} ms | ${s.write} ms | ${s.found} ms | ${s.longest.find} ms | ${s.longest.write} ms | ${s.errors} |`;
+  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${(s.cache / 1e6).toFixed(0)} | ${s.cpu.toFixed(0)} % | ${s.embed.toFixed(0)} ms | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${tablesOf(s)} | ${s.find} ms | ${s.write} ms | ${s.found} ms | ${s.longest.find} ms | ${s.longest.write} ms | ${s.errors} | ${s.restarts} |`;
 
 /** How much a measure may differ from its own first hour before it counts as growth. */
 const LEVEL = 1.25;
@@ -410,14 +430,17 @@ export function bucketAt(prefix: string) {
 }
 
 /**
- * What a long run showed. It fails the process when something kept growing or a request failed.
+ * What a long run showed. It fails the process when something kept growing, a request failed, or the
+ * server started again or found its index damaged.
  * Caches still fill in the first hour, so growth in less than three hours is told and fails nothing.
  */
 export function verdict(samples: Sample[]): string[] {
   const grew = growing(samples);
   const failed = samples.reduce((n, s) => n + s.errors, 0);
   const short = (samples.at(-1)?.minute ?? 0) < 180;
-  if ((grew.length && !short) || failed) process.exitCode = 1;
+  const restarts = Math.max(0, ...samples.map((s) => s.restarts));
+  const damaged = samples.findLast((s) => s.damaged !== undefined)?.damaged;
+  if ((grew.length && !short) || failed || restarts || damaged) process.exitCode = 1;
   return [
     "",
     short
@@ -430,6 +453,10 @@ export function verdict(samples: Sample[]): string[] {
       return `The longest ${kind === "find" ? "search" : "write"}: ${of?.longest[kind]} ms, by minute ${of?.minute.toFixed(0)}.`;
     }),
     `Requests that failed: ${failed}.`,
+    `Times the server ended and was started again, as it does to repair a damaged index: ${restarts}.`,
+    ...(damaged === undefined
+      ? []
+      : [`The server found its index damaged, in the table ${damaged}.`]),
   ];
 }
 
