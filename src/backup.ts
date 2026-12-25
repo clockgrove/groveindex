@@ -10,7 +10,6 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {} from "@aws-sdk/client-s3";
 import {
   type Bucket,
   buildLedger,

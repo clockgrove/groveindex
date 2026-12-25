@@ -100,7 +100,8 @@ export async function partAtStart(
   }
   const { record } = readable(now, FOLDER_FORMAT_VERSION);
   const noted = await repairNoted(dir);
-  let damaged = noted !== undefined;
+  // Where a second server has downloaded every file again already, it only reads them.
+  let damaged = noted !== undefined && (ledgered || noted !== TRIED);
   if (ledgered) {
     const ledger = new Ledger(dir);
     try {
@@ -135,6 +136,18 @@ export async function partAtStart(
   return "second";
 }
 
+/** Has a server that follows a copy download all of it again when its folder was found damaged. */
+export async function dropNoted(dir: string): Promise<void> {
+  const noted = await repairNoted(dir);
+  if (noted === undefined || noted === TRIED) return;
+  const held = await ownFolder(dir);
+  try {
+    await dropped(dir, { ledgered: false, damaged: true });
+  } finally {
+    held.release();
+  }
+}
+
 /** Drops what a folder that is held alone has of the writer it was, or all of it when it is damaged. */
 async function dropped(dir: string, o: { ledgered: boolean; damaged: boolean }) {
   const { ledgered, damaged } = o;
@@ -149,7 +162,7 @@ async function dropped(dir: string, o: { ledgered: boolean; damaged: boolean }) 
     for (const name of await readdir(dir))
       if (name.endsWith(".lance")) await rm(join(dir, name), { recursive: true });
     await syncFolders(dir, dir);
-    await rm(join(dir, REPAIRING));
+    await writeFile(join(dir, REPAIRING), TRIED);
   }
 }
 

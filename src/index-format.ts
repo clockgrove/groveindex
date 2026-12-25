@@ -186,7 +186,11 @@ export const FOLLOWING = "following";
 export const PUBLISHED = "published.json";
 /** In a folder that was found damaged, until a start has restored it and read all of it. */
 export const REPAIRING = "repairing";
-/** What that file holds once a start restored every file and the folder was still damaged. */
+/**
+ * What that file holds once every file was downloaded again: on a server that writes the index when
+ * the folder was still damaged then, and on one that follows it until all of the folder was read.
+ * What is damaged after that is damaged in the copy, so it is not downloaded once more.
+ */
 export const TRIED = "still damaged";
 /** What that file holds, when it is there. */
 export const repairNoted = (dir: string): Promise<string | undefined> =>

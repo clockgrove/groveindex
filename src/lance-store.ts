@@ -7,6 +7,7 @@
  * Writers hold the folder's step lock. Reads never create, repair or write anything.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
 import {
@@ -3750,8 +3751,17 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Told once when a file of a table is lost or unreadable. A server that writes the index sets it,
-   * and without it nothing looks.
+   * On a server that follows a copy: the tables of the copy that the folder holds, and what is told
+   * of a repair. Such a folder has no ledger, and gets none here.
+   */
+  follows?: {
+    readonly tables: Record<string, string>;
+    repaired(): Promise<void>;
+    unrepaired(): Promise<void>;
+  };
+  /**
+   * Told once when a file of a table is lost or unreadable. A server that writes the index or
+   * follows a copy sets it, and without it nothing looks.
    */
   onDamage?: (table: string) => void;
   /** The table whose files were found damaged. */
@@ -3762,11 +3772,11 @@ export class LanceStore implements Store {
 
   /** What to do with the index when it is damaged. */
   get remedy(): string {
-    if (!this.copy) return REBUILD;
+    if (!this.copy && !this.follows) return REBUILD;
     const rebuild = `${REBUILD[0]!.toLowerCase()}${REBUILD.slice(1)}`;
     if (this.unproven && this.damage !== undefined)
       return `Its copy in the bucket is damaged too. Restore a backup, or ${rebuild}`;
-    if (this.copy.savedInCopy)
+    if (!this.copy || this.copy.savedInCopy)
       return `\`gidx serve\` repairs it from its copy in the bucket and starts again: send the request again in a moment. If this stays, the copy cannot be used either: restore a backup, or ${rebuild}`;
     return `To go back to its copy in the bucket, stop the server and run \`gidx adopt\` with a new, empty folder: the saves that \`copy.lacking\` of the status counts are lost. Or ${rebuild}`;
   }
@@ -3801,14 +3811,14 @@ export class LanceStore implements Store {
   private async prove(): Promise<void> {
     this.damage = await this.look(true);
     if (this.damage !== undefined) {
-      await this.copy?.unrepaired().catch(() => {});
+      await (this.follows ?? this.copy)?.unrepaired().catch(() => {});
       throw new GroveIndexError(
         "store_corrupt",
         "The index was restored from its copy in the bucket and is still damaged.",
         { hint: this.remedy, details: { table: this.damage } },
       );
     }
-    await this.copy?.repaired();
+    await (this.follows ?? this.copy)?.repaired();
     this.unproven = false;
   }
 
@@ -3818,6 +3828,10 @@ export class LanceStore implements Store {
     // It is nobody's call, and reads what the folder holds.
     await this.showing.exit(() =>
       finishChanges(async () => {
+        if (this.follows) {
+          found = await this.followedDamaged(read);
+          return;
+        }
         // Only the upkeep and a drop of tables delete files, and both hold this lock.
         const timeoutMs = Number.POSITIVE_INFINITY;
         const held = await lock(this.dir, "upkeep", { timeoutMs, signal: this.resting.signal });
@@ -3829,6 +3843,15 @@ export class LanceStore implements Store {
       }),
     );
     return found;
+  }
+
+  /** On a server that follows a copy. A table can be replaced meanwhile, so it looks twice then. */
+  private async followedDamaged(read: boolean): Promise<string | undefined> {
+    const { follows } = this;
+    const { tables } = follows!;
+    const found = await this.firstDamaged(Object.keys(tables), read);
+    if (found === undefined || isDeepStrictEqual(follows!.tables, tables)) return found;
+    return this.firstDamaged(Object.keys(follows!.tables), read);
   }
 
   private async damaged(read: boolean): Promise<string | undefined> {
@@ -3843,7 +3866,16 @@ export class LanceStore implements Store {
     for (const folder of folders)
       if (await newest(join(this.dir, folder))) names.add(folder.slice(0, -".lance".length));
     for (const name of dropping) names.delete(name);
-    for (const name of names) if (await lacksFile(this.folderOf(name), pins.get(name))) return name;
+    return this.firstDamaged([...names], read, pins);
+  }
+
+  private async firstDamaged(
+    names: string[],
+    read: boolean,
+    pins?: Map<string, number>,
+  ): Promise<string | undefined> {
+    for (const name of names)
+      if (await lacksFile(this.folderOf(name), pins?.get(name))) return name;
     for (const name of names) if (await this.strays(name)) return name;
     if (read) for (const name of names) if (await this.isDamaged(name)) return name;
     return undefined;

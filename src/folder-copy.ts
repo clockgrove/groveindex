@@ -60,7 +60,7 @@ import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { dropS3Object, listS3Objects } from "./s3-request.ts";
-import { anotherIndex, pulsing, Silence } from "./take-over.ts";
+import { anotherIndex, dropNoted, pulsing, Silence } from "./take-over.ts";
 
 /** Where snapshots are kept, how often one is taken by itself, and for how long each is kept. */
 export type BackupSettings = PlaceSettings & { everyMs?: number; keepMs?: number };
@@ -1021,6 +1021,7 @@ export class Follower {
     // It takes snapshots once it writes, so a wrong place for them is refused now.
     backupBucket(settings)?.close();
     const { takeOver } = settings;
+    await dropNoted(dir);
     const follower = new Follower(copyBucket(settings), takeOver && { url: takeOver.url });
     follower.ends = settings.endsTakeOver === true;
     try {
@@ -1035,6 +1036,7 @@ export class Follower {
       throw error;
     }
     follower.dir = dir;
+    follower.unproven = (await repairNoted(dir)) !== undefined;
     follower.ended = ended;
     follower.reset = reset;
     follower.onSilence = onSilence;
@@ -1087,6 +1089,35 @@ export class Follower {
   /** Whether the servers of the index take it over by themselves. */
   get standsBy(): boolean {
     return this.writing !== undefined;
+  }
+
+  /** Whether the folder was downloaded again after damage and not all of it was read since. */
+  unproven = false;
+
+  /** The tables of the copy that the folder holds. */
+  get tables(): Record<string, string> {
+    return this.applied.record.tables;
+  }
+
+  /**
+   * After a table of the folder was found damaged: has the next start download every file again.
+   * False when that was done already and did not help, or when this server writes the index by now.
+   */
+  async askRepair(): Promise<boolean> {
+    while (this.claiming && !this.taken) await sleep(LOOK_MS, undefined, { ref: false });
+    if (this.taken || (await repairNoted(this.dir)) === TRIED) return false;
+    await writeFile(join(this.dir, REPAIRING), "");
+    return true;
+  }
+
+  /** The folder was downloaded again, and all of it was read. */
+  repaired(): Promise<void> {
+    return rm(join(this.dir, REPAIRING), { force: true });
+  }
+
+  /** The folder was downloaded again and is still damaged. */
+  unrepaired(): Promise<void> {
+    return writeFile(join(this.dir, REPAIRING), TRIED);
   }
 
   /** Where the server that writes the index can be reached, when it says so. */
