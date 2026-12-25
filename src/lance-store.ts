@@ -1796,16 +1796,7 @@ export class LanceStore implements Store {
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
     } else if (q.text !== undefined) {
-      const search = fullText(q.text, this.m.lancedb);
-      if (search === undefined) return [];
-      checkDeadline();
-      let fq = t
-        .query()
-        .fullTextSearch(search)
-        .select([...columns, "_score"])
-        .limit(q.limit);
-      if (where) fq = fq.where(where);
-      const found = (await fq.toArray()) as Record<string, unknown>[];
+      const found = await this.matching(t, q.text, where, [...columns, "_score"], q.limit);
       hits = found.map((o) => ({ row: this.toRow(o), score: o._score as number }));
     } else {
       hits = [];
@@ -1822,6 +1813,31 @@ export class LanceStore implements Store {
     }
     // Ties break by key, so equal stores answer in equal order.
     return hits.sort((a, b) => b.score - a.score || byKey(a.row, b.row));
+  }
+
+  /** The rows that match the text best. */
+  private async matching(
+    t: Lance.Table,
+    text: string,
+    where: string | undefined,
+    columns: string[],
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    const search = fullText(text, this.m.lancedb);
+    if (search === undefined) return [];
+    checkDeadline();
+    const query = t.query().fullTextSearch(search).select(columns).limit(limit);
+    return (where ? query.where(where) : query).toArray();
+  }
+
+  /** Reads no row: a search asks this for each of its words. */
+  async topScore(text: string, filter: FilterTerm[]): Promise<number> {
+    const t = await this.table(this.layout.rowsName, "read");
+    checkDeadline();
+    if (!t) return 0;
+    const where = compileFilter(filter, this.layout.fields, await this.missing(t));
+    const [best] = await this.matching(t, text, where, ["_score"], 1);
+    return (best?._score as number | undefined) ?? 0;
   }
 
   /** Every documents table of the folder, whatever embedders it is of. */
@@ -1950,17 +1966,34 @@ export class LanceStore implements Store {
     return this.change((changes) => changes.put([builtRecord(tree, built)]));
   }
 
+  /** The build records of the version a table was last read at, each `_record` or nothing. */
+  private readonly builds = new WeakMap<
+    Lance.Table,
+    { version: number; held: Map<string, Promise<string | undefined>> }
+  >();
+
+  /** Every search asks for it twice, and it changes only with a build. */
   async builtFrom(tree: string): Promise<BuiltFrom | undefined> {
     const t = await this.table(this.layout.rowsName, "read");
     checkDeadline();
-    const [held] = t
-      ? await t
-          .query()
-          .where(`key = ${sqlString(builtKey(tree))}`)
-          .select(["_record"])
-          .toArray()
-      : [];
-    return held ? toBuilt(held) : undefined;
+    if (!t) return undefined;
+    // Asked before the read, so what is kept is of this version or a newer one.
+    const version = await t.version();
+    let kept = this.builds.get(t);
+    if (kept?.version !== version) this.builds.set(t, (kept = { version, held: new Map() }));
+    const { held } = kept;
+    let record = held.get(tree);
+    if (!record) {
+      record = (async () => {
+        const where = `key = ${sqlString(builtKey(tree))}`;
+        const [row] = await t.query().where(where).select(["_record"]).toArray();
+        return row?._record as string | undefined;
+      })();
+      held.set(tree, record);
+      record.catch(() => held.delete(tree));
+    }
+    const _record = await record;
+    return _record === undefined ? undefined : toBuilt({ _record });
   }
 
   async sources(tree: string): Promise<SourceRow[]> {
