@@ -163,7 +163,8 @@ for (const saved of [true, false])
 
     const second = await serve(dir, "copy", saved);
     assert.deepEqual(await ids(second.client), ["changed", "kept"]);
-    assert.equal((await second.client.find({ words: "another" })).hits.length, 0);
+    const { hits } = await second.client.find({ words: "another" });
+    assert.deepEqual(hits.map(({ text }) => text).sort(), ["changed is a note", "kept is a note"]);
     const { copy } = await second.client.status();
     assert.equal(copy!.restored!.id, begun.id);
     assert.equal(copy!.restored!.removedAgain, 1);
