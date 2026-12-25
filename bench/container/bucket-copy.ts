@@ -2,7 +2,7 @@
  * Proves the copy of a folder index on a real R2 bucket made for the run, and times it.
  *
  * `node bench/container/bucket-copy.ts prepare` creates the bucket in western North America and
- * writes its settings to `$GITHUB_ENV`. `run` checks what the local bucket of the tests cannot show,
+ * writes its settings to `$GITHUB_ENV`. `run` checks what the tests do not,
  * kills a publishing process, and prints the times. `remove` aborts every unfinished upload, deletes
  * every object and deletes the bucket. Nothing prints a key or the account.
  */
@@ -129,7 +129,6 @@ if (mode === "prepare") {
   const settings = {
     GROVEINDEX_TEST_BUCKET: name,
     GROVEINDEX_TEST_ENDPOINT: `https://${env("CLOUDFLARE_ACCOUNT_ID")}.r2.cloudflarestorage.com`,
-    GROVEINDEX_TEST_PREFIX: "tests",
     AWS_ACCESS_KEY_ID,
     AWS_SECRET_ACCESS_KEY,
   };

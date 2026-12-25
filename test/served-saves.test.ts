@@ -9,7 +9,7 @@ import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
@@ -114,8 +114,9 @@ test("a removal, a patch and a job do not wait for the model call of another cal
 
 test("saves over /mcp and the saves of a job share one change of the copy", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
-  const s3 = await startConditionalS3(t);
+  const s3 = await throughBucket(t);
   const dir = await tempDir("served-saves");
   cleanupLast(t, dir);
   const { url } = await serveProcess(
@@ -124,7 +125,7 @@ test("saves over /mcp and the saves of a job share one change of the copy", {
       "--index",
       dir,
       "--copy",
-      `s3://${s3.bucket}/copy`,
+      `${s3.root}/copy`,
       "--copy-endpoint",
       s3.endpoint,
       "--saved-in-copy",

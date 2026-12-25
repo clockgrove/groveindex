@@ -133,7 +133,13 @@ jobs:
       - name: Test, installing the downloaded tarball
         env:
           GROVEINDEX_TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
-        run: corepack pnpm test
+        run: corepack pnpm test --no-bucket
+
+      - name: Test with a real bucket
+        env:
+          BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
+          BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
+        run: corepack pnpm test --bucket
 
   # Before anything is published. The full image adds only models to the slim one.
   scan:
