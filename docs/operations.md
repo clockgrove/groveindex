@@ -38,7 +38,7 @@ Of the cache limit, three quarters go to the index cache and one quarter to the 
 
 A server loads the text and vector indexes into the index cache when it starts. A search then does not wait for them. An index that does not fit is not loaded, and searches read it from the store. Compare `groveindex_index_bytes` with `groveindex_cache_limit_bytes{cache="index"}`. A text index takes several times its files' size in memory, so leave room.
 
-A body counts against the budget as its bytes arrive, until its response is ready. A request whose body stops arriving for 30 seconds is refused. A request past the budget gets 429 `quota_exceeded` with `details.retryAfterMs` (1000), `details.budget` and a `Retry-After` header in seconds. Every error with `details.retryAfterMs` carries that header, the [concurrent read cap](server.md#query-caps) included. A body larger than the whole budget is 413 `payload_too_large`: the limit of one request is the lower of `bodyLimit` and the budget.
+A body counts against the budget as its bytes arrive, until its response is ready. Each object and list of a JSON body counts 64 bytes more, which it takes once read. A request whose body stops arriving for 30 seconds is refused. A request past the budget gets 429 `quota_exceeded` with `details.retryAfterMs` (1000), `details.budget` and a `Retry-After` header in seconds. Every error with `details.retryAfterMs` carries that header, the [concurrent read cap](server.md#query-caps) included. A body larger than the whole budget is 413 `payload_too_large`: the limit of one request is the lower of `bodyLimit` and the budget, less for a body of many small objects.
 
 ## Stopping
 

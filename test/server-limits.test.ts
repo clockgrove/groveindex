@@ -127,6 +127,20 @@ it("takes from a caller that only reads what its examples need", async (t) => {
   assert.equal(error.details.limit, 4 * 2 ** 20 + 200);
 });
 
+it("counts each object and list of a body against the budget", async (t) => {
+  const url = await serve(t, { bodyBudget: 10_000 });
+  const body = (examples: number) =>
+    JSON.stringify({ collections: ["notes"], like: Array(examples).fill({}) });
+  const status = async (examples: number) => (await post(url, body(examples))).status;
+  assert.equal(await status(100), 400);
+  assert.equal(await status(150), 413);
+  const held = hold(url);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(await status(140), 429);
+  await held.finish();
+  assert.equal(await status(140), 400);
+});
+
 it("rejects a body budget that is not a positive integer", async () => {
   for (const bodyBudget of [0, -1, 1.5, Number.NaN])
     await assert.rejects(startServer({ indexes: [], keys, bodyBudget, listen: false }), {

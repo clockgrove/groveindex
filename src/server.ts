@@ -65,6 +65,14 @@ import {
 
 /** How long a request body may pause before the request is refused. */
 const BODY_STALL_MS = 30_000;
+/** The memory an object or a list of a JSON body takes once read, beside its text. */
+const VALUE_BYTES = 64;
+/** What a piece of a JSON body takes of the budget. */
+function bodyCost(chunk: Uint8Array): number {
+  let opened = 0;
+  for (const byte of chunk) if (byte === 0x7b || byte === 0x5b) opened++;
+  return chunk.length + opened * VALUE_BYTES;
+}
 
 interface Issue {
   code: string;
@@ -609,11 +617,19 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       "The server holds as many request bodies as it may; try again shortly.",
       { details: { retryAfterMs: 1000, budget } },
     );
+  const overWhole = () =>
+    new GroveIndexError(
+      "payload_too_large",
+      `The request body takes more than the budget of ${budget} bytes to read.`,
+      { details: { limit: budget } },
+    );
   app.use("*", async (c, next) => {
     const raw = c.req.raw;
     if (!raw.body) return next();
     // Bytes count as they arrive, so that a request holds what it sent and not what it declared.
     let counted = 0;
+    // A part is written to the disk as it is.
+    const part = /^(put-)?part$/.test(asked(c.req.path, c.req.method).operation);
     let stalled: NodeJS.Timeout | undefined;
     const counter = new TransformStream<Uint8Array, Uint8Array>({
       start(controller) {
@@ -624,13 +640,11 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       },
       transform(chunk, controller) {
         stalled?.refresh();
-        if (counted + chunk.length > budget) return controller.enqueue(chunk);
-        if (held + chunk.length > budget) {
-          controller.error(overBudget());
-          return;
-        }
-        held += chunk.length;
-        counted += chunk.length;
+        const cost = part ? chunk.length : bodyCost(chunk);
+        if (counted + cost > budget) return controller.error(overWhole());
+        if (held + cost > budget) return controller.error(overBudget());
+        held += cost;
+        counted += cost;
         controller.enqueue(chunk);
       },
     });
