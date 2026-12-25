@@ -42,21 +42,26 @@ test("a restored state keeps out what was removed since, cancels what waited, an
     const then = await open(bringBack ? "back" : "old");
     const { ledger } = then.state;
     const collection = then.index.collection;
-    const queued = { job: "j", collection, documents: [{ id: "late", kind: "put", fields: {} }] };
+    const queued = {
+      job: "j",
+      collection,
+      documents: ["changed", "late"].map((id) => ({ id, kind: "put", fields: {} })),
+    };
     ledger.queue(queued as Parameters<typeof ledger.queue>[0]);
     const ids = (...names: string[]) => names.map((id) => ({ collection, id }));
     const left = await settle(now.state, then.state, join(dir, `${bringBack}.db`), bringBack);
     assert.deepEqual(left, {
-      notInIt: { count: 2, ids: ids("changed", "new") },
+      // The save that waited then is the one that was done since, so it is not missing.
+      notInIt: bringBack ? { count: 1, ids: ids("new") } : { count: 2, ids: ids("changed", "new") },
       removedAgain: bringBack ? 0 : 1,
-      cancelled: bringBack ? { count: 0, ids: [] } : { count: 1, ids: ids("late") },
+      cancelled: bringBack ? { count: 0, ids: [] } : { count: 2, ids: ids("changed") },
     });
     const { documents } = await then.index.list({});
     assert.deepEqual(
       documents.map(({ id }) => id).sort(),
       bringBack ? ["changed", "gone", "kept"] : ["changed", "kept"],
     );
-    assert.equal(ledger.waiting().length, bringBack ? 1 : 0);
+    assert.equal(ledger.waiting().length, bringBack ? 2 : 0);
     assert.ok(ledger.last() >= now.state.ledger.last());
     assert.equal((await then.index.status()).removal!.complete, false);
     await then.index.close();

@@ -25,7 +25,7 @@ import {
   swapRecord,
   type Writing,
 } from "./bucket-copy.ts";
-import type { Restored, SomeDocuments } from "./contract/backup.ts";
+import type { Restored } from "./contract/backup.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FOLDER_FORMAT_VERSION, RESTORED, RESTORING } from "./index-format.ts";
 import type { LanceStore } from "./lance-store.ts";
@@ -342,6 +342,7 @@ export async function settle(
         media: [],
         unused: true,
         unusedIn: [...new Set(cancelled.map(({ collection }) => collection))],
+        ids: {},
       });
     }
 
@@ -374,6 +375,9 @@ export async function settle(
     );
     const differs = `FROM now LEFT JOIN old USING (collection, id) WHERE old.seq IS NOT now.seq`;
     const saves = cancelled.filter(({ kind }) => kind !== "remove");
+    // A document that was removed since is not named again.
+    const there = db.prepare("SELECT 1 FROM now WHERE collection = ? AND id = ?");
+    const named = saves.filter(({ collection, id }) => there.get(collection, id));
     return {
       notInIt: {
         count: Number(db.prepare(`SELECT count(*) AS n ${differs}`).get()!.n),
@@ -383,17 +387,15 @@ export async function settle(
           .map(({ collection, id }) => ({ collection: String(collection), id: String(id) })),
       },
       removedAgain,
-      cancelled: some(saves),
+      cancelled: {
+        count: saves.length,
+        ids: named.slice(0, NAMED).map(({ collection, id }) => ({ collection, id })),
+      },
     };
   } finally {
     db.close();
   }
 }
-
-const some = (all: { collection: string; id: string }[]): SomeDocuments => ({
-  count: all.length,
-  ids: all.slice(0, NAMED).map(({ collection, id }) => ({ collection, id })),
-});
 
 /**
  * Makes an empty place in a bucket the copy of a new index with the state of a snapshot, with no

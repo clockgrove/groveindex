@@ -1113,6 +1113,7 @@ export class Ledger {
     queue?: string;
     dropped?: string;
     taken?: string;
+    forget?: string;
   } {
     return Object.fromEntries(
       this.all("SELECT * FROM marks").map(({ name, mark }) => [name, mark]),
@@ -1121,7 +1122,16 @@ export class Ledger {
 
   /** Sets a mark, or clears it. */
   mark(
-    name: "index" | "pulse" | "landed" | "sending" | "base" | "queue" | "dropped" | "taken",
+    name:
+      | "index"
+      | "pulse"
+      | "landed"
+      | "sending"
+      | "base"
+      | "queue"
+      | "dropped"
+      | "taken"
+      | "forget",
     mark: string | undefined,
   ) {
     this.write(() => {
