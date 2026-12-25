@@ -81,7 +81,7 @@ export function percentile(values: number[], p: number): number {
 
 const STAGES = ["embed", "words", "vectors", "freshness", "rows", "rerank"] as const;
 
-/** What a server's metrics say one search took on average, between two readings of them. */
+/** What a server's metrics say one search took on average, between two readings of them, in milliseconds. */
 export function perSearch(before: string, after: string) {
   const read = (text: string) =>
     new Map(
@@ -97,6 +97,17 @@ export function perSearch(before: string, after: string) {
   const mean = (sum: number) => (sum * 1000) / searches;
   return {
     server: mean(grew(`${request}_sum{operation="find"}`)),
+    /** Of the whole process, so more than one processor's worth where several work at once. */
+    processor: mean(grew("process_cpu_seconds_total")),
+    /** What each model took to embed the searches, by the name of its space. */
+    models: Object.fromEntries(
+      [...to.keys()].flatMap((name) => {
+        const space = /^groveindex_find_embed_duration_seconds_sum\{space="(.+)"\}$/.exec(
+          name,
+        )?.[1];
+        return space !== undefined && grew(name) > 0 ? [[space, mean(grew(name))]] : [];
+      }),
+    ) as Record<string, number>,
     stages: Object.fromEntries(
       STAGES.map((stage) => [
         stage,
@@ -104,6 +115,38 @@ export function perSearch(before: string, after: string) {
       ]),
     ) as Record<(typeof STAGES)[number], number>,
   };
+}
+
+type Spent = ReturnType<typeof perSearch>;
+
+/**
+ * The rows that say where a search's time went, alone and among several. What a search takes longer
+ * among several than alone, it waited.
+ */
+export function explanation(
+  what: string,
+  runs: { alone: Run; together: Run & { concurrency: number } },
+): string[] {
+  const { alone, together } = runs;
+  const row = ({ p50, spent }: Run, concurrency: number, waiting: string) => {
+    const models = Object.entries(spent.models).map(([space, ms]) => `${space} ${Math.round(ms)}`);
+    const cells = [
+      p50,
+      models.join(", ") || "none",
+      ...STAGES.map((stage) => Math.round(spent.stages[stage])),
+      Math.round(spent.server),
+      Math.round(spent.processor),
+      waiting,
+    ];
+    return `| ${what} | ${concurrency} | ${cells.join(" | ")} |`;
+  };
+  const waited = Math.round(together.spent.server - alone.spent.server);
+  return [row(together, together.concurrency, String(waited)), row(alone, 1, "")];
+}
+interface Run {
+  /** The median as the caller saw it. */
+  p50: number;
+  spent: Spent;
 }
 
 export interface Row {
@@ -116,6 +159,15 @@ export interface Row {
 /** The smallest size whose searches by words are within the ceiling, if one is. */
 export const smallest = (rows: Row[], image: Image): string | undefined =>
   rows.find((r) => r.image === image && r.words <= CEILING_MS)?.size;
+
+/** Says which of the sizes measured, smallest first, is the one to use. */
+export function verdictOn(rows: Row[], image: Image): string {
+  const size = smallest(rows, image);
+  const sizes = rows.filter((r) => r.image === image).map((r) => `\`${r.size}\``);
+  return size
+    ? `The ${image} image: 95% of the searches by words are within ${CEILING_MS} ms on \`${size}\`, the smallest such size of ${sizes.join(", ")}.`
+    : `The ${image} image: 95% of the searches by words are within ${CEILING_MS} ms on none of ${sizes.join(", ")}.`;
+}
 
 /** The template's settings with the bench's own over them. */
 export function serverConfig(
@@ -534,12 +586,9 @@ async function main() {
     return result;
   }
 
-  /**
-   * Where a search's time goes, with several at once and alone. What only several at once spend was
-   * mostly waiting for a processor.
-   */
+  /** Where a search's time goes, with several at once and alone. */
   async function explain(kind: "words" | "like", size: string) {
-    for (const concurrency of [CONCURRENCY, 1]) {
+    const measured = async (concurrency: number) => {
       const before = await call<string>("/metrics");
       const { ms, errors } = await call<Timings>("/find", {
         queries: queries(kind, count + 4 * BATCH, lines).slice(
@@ -551,11 +600,11 @@ async function main() {
       });
       if (errors[0] !== undefined) throw new Error(errors[0]);
       const spent = perSearch(before, await call<string>("/metrics"));
-      const cells = [...STAGES.map((s) => spent.stages[s]), spent.server];
-      explained(
-        `| \`${size}\` | ${kind} | ${concurrency} | ${percentile(ms, 50)} | ${cells.map((n) => (n === undefined ? "" : Math.round(n))).join(" | ")} |`,
-      );
-    }
+      return { concurrency, p50: percentile(ms, 50), spent };
+    };
+    const together = await measured(CONCURRENCY);
+    const alone = await measured(1);
+    for (const line of explanation(`\`${size}\` | ${kind}`, { alone, together })) explained(line);
   }
 
   /** Searches by words again, with other words, while one note after the other is put. */
@@ -772,10 +821,10 @@ async function main() {
   const puts: string[] = [];
   const details = [
     "",
-    "Mean milliseconds per search. Stages can overlap.",
+    "Mean milliseconds per search. Models and stages can overlap. `Processor` is what the server's process used, and `Waiting` what a search took longer in the server than one alone.",
     "",
-    `| Size | Search | At once | Caller p50 | ${STAGES.join(" | ")} | Server |`,
-    `|${" --- |".repeat(STAGES.length + 5)}`,
+    `| Size | Search | At once | Caller p50 | By model | ${STAGES.join(" | ")} | Server | Processor | Waiting |`,
+    `|${" --- |".repeat(STAGES.length + 8)}`,
   ];
   /** Printed at once too: a later size that fails must not take it along. */
   const explained = (line: string) => {
@@ -1078,6 +1127,7 @@ async function main() {
       }
     }
     say("");
+    for (const kind of images) say(verdictOn(rows, kind));
     for (const line of [
       ...puts,
       ...placed,

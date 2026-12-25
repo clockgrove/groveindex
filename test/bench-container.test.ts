@@ -19,12 +19,14 @@ import {
 import { ServerHere } from "../bench/container/here.ts";
 import { lookups } from "../bench/container/lookups.ts";
 import {
+  explanation,
   percentile,
   perSearch,
   redacted,
   remove,
   serverConfig,
   smallest,
+  verdictOn,
 } from "../bench/container/run.ts";
 import { inNumbers, sizeOf } from "../bench/container/size.ts";
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
@@ -106,6 +108,42 @@ it("names the smallest size that meets the ceiling", () => {
   ];
   assert.equal(smallest(rows, "full"), "standard-3");
   assert.equal(smallest(rows, "slim"), undefined);
+  assert.equal(
+    verdictOn(rows, "full"),
+    "The full image: 95% of the searches by words are within 500 ms on `standard-3`, the smallest such size of `standard-2`, `standard-3`.",
+  );
+  assert.equal(
+    verdictOn(rows.slice(0, 1), "full"),
+    "The full image: 95% of the searches by words are within 500 ms on none of `standard-2`.",
+  );
+});
+
+it("says where a search's time went by model, stage, processor and waiting", () => {
+  const metrics = (n: number, s: { find: number; text: number; pictures: number; cpu: number }) =>
+    [
+      `groveindex_request_duration_seconds_count{operation="find"} ${n}`,
+      `groveindex_request_duration_seconds_sum{operation="find"} ${s.find}`,
+      `groveindex_find_stage_duration_seconds_sum{stage="words"} ${s.find / 2}`,
+      `groveindex_find_embed_duration_seconds_sum{space="text-model"} ${s.text}`,
+      `groveindex_find_embed_duration_seconds_sum{space="picture-model"} ${s.pictures}`,
+      'groveindex_find_embed_duration_seconds_sum{space="sound-model"} 3',
+      `process_cpu_seconds_total ${s.cpu}`,
+    ].join("\n");
+  const start = metrics(10, { find: 1, text: 1, pictures: 1, cpu: 50 });
+  const together = perSearch(start, metrics(20, { find: 5, text: 1.5, pictures: 2, cpu: 51 }));
+  const alone = perSearch(start, metrics(20, { find: 2, text: 1.2, pictures: 1.3, cpu: 50.9 }));
+  // A model that embedded nothing in between is left out.
+  assert.deepEqual(Object.keys(alone.models), ["text-model", "picture-model"]);
+  assert.deepEqual(
+    explanation("`standard-2` | words", {
+      together: { concurrency: 4, p50: 420, spent: together },
+      alone: { p50: 130, spent: alone },
+    }),
+    [
+      "| `standard-2` | words | 4 | 420 | text-model 50, picture-model 100 | 0 | 200 | 0 | 0 | 0 | 0 | 400 | 100 | 300 |",
+      "| `standard-2` | words | 1 | 130 | text-model 20, picture-model 30 | 0 | 50 | 0 | 0 | 0 | 0 | 100 | 90 |  |",
+    ],
+  );
 });
 
 it("deploys the template with its own name, size, bucket and settings", async () => {
@@ -306,9 +344,20 @@ it("times searches of a server through the caller's Worker", async (t) => {
     assert.deepEqual(errors, [], name);
     for (const [i, found] of ids.entries()) assert.equal(wrong(found, i), undefined, name);
   }
-  const { server, stages } = perSearch(before, await (await call("/metrics")).text());
+  const { server, processor, models, stages } = perSearch(
+    before,
+    await (await call("/metrics")).text(),
+  );
   assert.ok(server > 0 && stages.embed > 0 && stages.words > 0 && stages.vectors > 0);
   assert.ok(stages.rows <= server);
+  assert.ok(processor > 0);
+  // The searches are of words alone, and each scripted space embeds them.
+  assert.deepEqual(Object.keys(models).sort(), spaces.map(({ id }) => id).sort());
+  assert.ok(Object.values(models).every((ms) => ms > 0 && ms <= server));
+  const pictures = await (await call("/metrics")).text();
+  await call("/find", { queries: queries("like", 2, lines), concurrency: 1, retries: 0 });
+  const like = perSearch(pictures, await (await call("/metrics")).text());
+  assert.deepEqual(Object.keys(like.models), [spaces[0]!.id]);
   const put = (await (await call("/put")).json()) as Record<string, string>;
   assert.match(put.Markdown!, /^\d+ ms$/);
   // Only a machine that can start the sandbox reads files.
