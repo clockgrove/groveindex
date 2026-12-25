@@ -168,6 +168,10 @@ test("a slim server without a hosted embedder refuses to start", async (t) => {
   const local = await refused(t, { ...slim, GROVEINDEX_EMBEDDER: "siglip2" });
   assert.equal(local.code, "model_missing");
   assert.equal(local.details.image, FULL_IMAGE);
+  const next = { GROVEINDEX_EMBEDDER: hosted, GROVEINDEX_EMBEDDER_KEY: "secret" };
+  const later = await refused(t, { ...slim, ...next, GROVEINDEX_NEXT_EMBEDDER: "siglip2" });
+  assert.equal(later.code, "model_missing");
+  assert.match(later.hint, /GROVEINDEX_NEXT_EMBEDDER/);
 });
 
 test("the command line wins over the environment, and a bad setting is named", async (t) => {
@@ -178,6 +182,8 @@ test("the command line wins over the environment, and a bad setting is named", a
   const retention = await refused(t, { ...scripted, GROVEINDEX_ALLOW_RETENTION: "yes" });
   assert.match(retention.message, /GROVEINDEX_ALLOW_RETENTION/);
   assert.match((await refused(t, { GROVEINDEX_EMBEDDER: "scripted" })).message, /--config-json/);
+  const keyless = await refused(t, { ...scripted, GROVEINDEX_NEXT_EMBEDDER: hosted });
+  assert.match(keyless.message, /--next-embedder-key-env/);
 });
 
 test("serve declares the configuration's fields, and tokens are limited by them", async (t) => {

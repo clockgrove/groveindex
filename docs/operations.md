@@ -15,7 +15,7 @@ The server works within the memory the process may use: the container's memory l
 | `--cache-limit <bytes>` | `GROVEINDEX_CACHE_LIMIT` | A quarter of that memory | The LanceDB caches, shared by every store in the process.                                                        |
 | `--body-budget <bytes>` | `GROVEINDEX_BODY_BUDGET` | An eighth of that memory | The request bodies held at once. In code: `cacheLimit` and `bodyBudget` of [`startServer`](server.md#from-code). |
 
-One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size. Pictures, sound and video that reach a job [in parts](server.md#media-in-parts), or that an index in the same process reads a view at a time, do not count: they are kept in files beside the job, and one part may be as large as one document.
+One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. So may the text of a file that the server reads. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size. Pictures, sound and video that reach a job [in parts](server.md#media-in-parts), or that an index in the same process reads a view at a time, do not count: they are kept in files beside the job, and one part may be as large as one document.
 
 The local models need room beside that. In a 6 GiB container with a small index, a server with all the default local models peaked at 3.4 GiB while it took files, four at once, and answered searches. That includes the separate process that parses the files, about 0.6 GiB. After it had transcribed recordings too, it peaked at 4.2 GiB. Give such a server 6 GiB, and more for a large index.
 
@@ -116,7 +116,7 @@ gidx restore latest --server https://index.example.com
 - **Removed documents stay removed.** What was removed since the snapshot is taken out of it again. Ingest work that waited in the snapshot and does not wait now is cancelled. With `--bring-back` both come back.
 - **Saves since the snapshot are not in the index.** `copy.restored` in the status counts them in `notInIt` and names the first 100, and does the same for the `cancelled` saves: send those documents again. `removedAgain` counts the documents that were taken out. A document that was removed since is counted and not named. All names go once one of those documents is removed.
 
-The server needs the embedders and fields the index had then: else the restore is refused with `embedder_changed`.
+The server needs the embedders and fields the index had then: else the restore is refused with `embedder_changed`. After a [change of embedder](#change-the-embedder), `gidx reindex --back` goes back to the ones before while their table is kept. A change that was being built then comes back paused, and `gidx job <id> --resume` goes on with it: `gidx reindex` names the job.
 
 **When the index and its bucket are lost,** make an empty place in a bucket the copy of a new index with the state of a snapshot:
 
@@ -197,6 +197,19 @@ When a read, a save or the upkeep fails on a file of a table, the server looks a
 
 The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.
 
+## Change the embedder
+
+An index only answers with the embedders it was built with. A server can build it for another embedder beside the one in use, while searches and saves go on:
+
+1. **Name the next embedder.** Set `--next-embedder` and its key, in the environment `GROVEINDEX_NEXT_EMBEDDER` and `GROVEINDEX_NEXT_EMBEDDER_KEY`, and [update the server](deploy.md#change-the-embedder). Other spaces stay as they are.
+2. **Look first.** `gidx reindex --server <url>` prints how many documents there are, which ones are missing, what each embedder has to embed, the price, and the disk it needs beside what is free. It spends nothing. The price is `unknown` where a hosted model charges by the token and the server has no tokenizer for it, as with every one that `gidx serve` opens: the number of texts then says how much it is.
+3. **Start it** with `gidx reindex --start`. A job builds a second table, and later saves, patches and removals reach that table too. Text is embedded from the index, and media from vectors already made or from the [blob source](server.md#read-media-by-hash). A passage too long for the next embedder is cut shorter. `gidx job <id>` pauses, resumes or cancels it; cancelling drops the new table. A cancelled way back keeps its table. It does not start, and it pauses, while the disk is short of room.
+4. **Send what is missing.** The index does not hold original media, so a document whose media is nowhere to be read is listed as `missing`. A [`sync`](server.md#sync-modes) sends them again; put again what you put.
+5. **It switches by itself** once no document is missing and the new table's indexes are built. Saves wait for a moment while it does, and searches then use the next embedder. `gidx reindex --switch` switches with documents still missing: they stay in the index, but searches do not find their media until they are sent.
+6. **Finish or go back.** The old table stays as it was at the switch. `gidx reindex --finish` drops it, and there is no way back after that. `gidx reindex --back` brings it up to date and switches to it, so no save is lost. It is refused when neither setting names the embedder the old table was built with.
+
+`status` has the state in `reindex`. A follower that does not name the new embedder is not ready after the switch. The disk holds both tables until `--finish`. The server uses whichever of its two embedders the index is on, also after a restart. After `--finish`, name the new one as `--embedder` and take `--next-embedder` out with the next update.
+
 ## Two releases on one index
 
 From 1.0, a release opens, writes and hands back what the release before it wrote: the index folder, its [copy in a bucket](#a-copy-in-a-bucket) and the work that waits in it. So both can run on an index during an update, and going back one release loses nothing. That holds from one release to the next, not across several.
@@ -228,27 +241,27 @@ A line never holds query text, a document's id or content, a file name, or a cre
 }
 ```
 
-| Field               | On               | What it is                                                                                                                                                                               |
-| ------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `event`             | both             | `request`, `step`, `elsewhere`, `unready` or `damaged`.                                                                                                                                  |
-| `requestId`         | request          | A new id, also returned in the `X-Request-Id` response header.                                                                                                                           |
-| `tenant`            | both             | Always `default`.                                                                                                                                                                        |
-| `keyId`             | request          | The API key's id.                                                                                                                                                                        |
-| `kid`, `sub`, `jti` | request          | A [signed token](access.md#signed-tokens)'s signing key and claims.                                                                                                                      |
-| `job`               | step             | The job's id.                                                                                                                                                                            |
-| `operation`         | request          | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`.                                         |
-| `collection`        | both             | The collection, when the path names one.                                                                                                                                                 |
-| `collections`       | request          | The collections a find over several named.                                                                                                                                               |
-| `hits`              | request          | Hits returned, for a find.                                                                                                                                                               |
-| `latencyMs`         | both             | Time taken.                                                                                                                                                                              |
-| `computeS`          | step             | Time spent converting, transcribing and embedding.                                                                                                                                       |
-| `status`            | request          | The HTTP status.                                                                                                                                                                         |
-| `outcome`           | both             | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                                                                                 |
-| `failure`           | both             | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
-| `reason`            | unready          | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md).                     |
-| `table`, `repair`   | damaged          | The damaged table, and whether the server ends to be started again and repaired.                                                                                                         |
-| `message`           | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code.                                                                                              |
-| `usage`             | both             | The units used, below.                                                                                                                                                                   |
+| Field               | On               | What it is                                                                                                                                                                                                                       |
+| ------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event`             | both             | `request`, `step`, `elsewhere`, `unready` or `damaged`.                                                                                                                                                                          |
+| `requestId`         | request          | A new id, also returned in the `X-Request-Id` response header.                                                                                                                                                                   |
+| `tenant`            | both             | Always `default`.                                                                                                                                                                                                                |
+| `keyId`             | request          | The API key's id.                                                                                                                                                                                                                |
+| `kid`, `sub`, `jti` | request          | A [signed token](access.md#signed-tokens)'s signing key and claims.                                                                                                                                                              |
+| `job`               | step             | The job's id.                                                                                                                                                                                                                    |
+| `operation`         | request          | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `reindex`, `reindex-start`, `reindex-switch`, `reindex-back`, `reindex-finish`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`. |
+| `collection`        | both             | The collection, when the path names one.                                                                                                                                                                                         |
+| `collections`       | request          | The collections a find over several named.                                                                                                                                                                                       |
+| `hits`              | request          | Hits returned, for a find.                                                                                                                                                                                                       |
+| `latencyMs`         | both             | Time taken.                                                                                                                                                                                                                      |
+| `computeS`          | step             | Time spent converting, transcribing and embedding.                                                                                                                                                                               |
+| `status`            | request          | The HTTP status.                                                                                                                                                                                                                 |
+| `outcome`           | both             | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                                                                                                                         |
+| `failure`           | both             | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out.                                         |
+| `reason`            | unready          | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md).                                                             |
+| `table`, `repair`   | damaged          | The damaged table, and whether the server ends to be started again and repaired.                                                                                                                                                 |
+| `message`           | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code.                                                                                                                                      |
+| `usage`             | both             | The units used, below.                                                                                                                                                                                                           |
 
 Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search or a save each of its stages. Stages can overlap. Those of a search are in the [metrics](#metrics). Those of a save:
 

@@ -37,6 +37,13 @@ export const COPIED = {
  */
 export const LEDGERS_READ: readonly Readonly<Record<string, string>>[] = [COPIED];
 
+/** How far the work of the ledger was settled at one moment. */
+export interface Mark {
+  last: number;
+  resets: number;
+  waiting: number[];
+}
+
 /** This folder's own book-keeping, which no copy carries. */
 export const LOCAL = {
   /** The changes of each transaction since the folder had a copy, until they are published. */
@@ -633,6 +640,39 @@ export class Ledger {
     return Number(this.get("SELECT value FROM resets WHERE name = 'resets'")?.value ?? 0);
   }
 
+  /**
+   * Which documents were written since `mark` was made, by collection, and the mark for the next
+   * time. Nothing is said of them without a mark, or when the ledger cannot tell: a write outside
+   * the queue has a number that no row has, and rows are forgotten and lose their ids. The caller
+   * holds the step lock, so that no commit is without its note here.
+   */
+  since(mark?: Mark): { mark: Mark; written?: Map<string, string[]> } {
+    return this.write(() => {
+      const last = this.last();
+      const resets = this.resets();
+      const waiting = this.all(
+        "SELECT seq FROM documents WHERE state = 'waiting' ORDER BY seq",
+      ).map(({ seq }) => Number(seq));
+      const now = { last, resets, waiting };
+      if (!mark || mark.resets !== resets) return { mark: now };
+      const waited = new Set(mark.waiting);
+      const settled = this.all(
+        "SELECT seq, collection, id FROM documents WHERE state <> 'waiting' AND seq >= ?",
+        mark.waiting[0] ?? mark.last + 1,
+      ).filter(({ seq }) => Number(seq) > mark.last || waited.has(Number(seq)));
+      const wait = waiting.filter((seq) => seq > mark.last || waited.has(seq)).length;
+      const all = mark.waiting.length + last - mark.last;
+      if (settled.length + wait !== all || settled.some(({ id }) => id === ""))
+        return { mark: now };
+      const written = new Map<string, Set<string>>();
+      for (const { collection, id } of settled) {
+        const ids = written.get(String(collection)) ?? new Set();
+        written.set(String(collection), ids.add(String(id)));
+      }
+      return { mark: now, written: new Map([...written].map(([tree, ids]) => [tree, [...ids]])) };
+    });
+  }
+
   /** Counts a reset or a rebuild that drops tables. */
   dropping() {
     this.write(() =>
@@ -960,10 +1000,31 @@ export class Ledger {
     });
   }
 
+  /** The last job that changes the folder's embedders. It has no documents of its own. */
+  reindexing<T>():
+    | { job: string; collection: string; control?: "paused" | "cancelled"; details: T }
+    | undefined {
+    const row = this.get(
+      "SELECT * FROM jobs WHERE details ->> '$.reindex' IS NOT NULL ORDER BY created DESC, rowid DESC",
+    );
+    if (!row) return undefined;
+    return {
+      job: String(row.job),
+      collection: String(row.collection),
+      ...(row.control != null && { control: row.control as "paused" | "cancelled" }),
+      details: parsed(row.details) as T,
+    };
+  }
+
+  /** Pauses that job, lets it go on, or ends it. */
+  steer(job: string, control: "paused" | "cancelled" | null) {
+    this.write(() => this.all("UPDATE jobs SET control = ? WHERE job = ?", control, job));
+  }
+
   /** Drops the jobs queued before `cutoff` that have nothing waiting, with their documents. */
   forget(cutoff: number) {
     this.write(() => {
-      const ended = `created < ? AND NOT EXISTS
+      const ended = `created < ? AND ifnull(details ->> '$.reindex.open', 0) = 0 AND NOT EXISTS
         (SELECT 1 FROM documents d WHERE d.job = jobs.job AND d.state = 'waiting')`;
       this.all(`DELETE FROM documents WHERE job IN (SELECT job FROM jobs WHERE ${ended})`, cutoff);
       this.all(`DELETE FROM jobs WHERE ${ended}`, cutoff);
