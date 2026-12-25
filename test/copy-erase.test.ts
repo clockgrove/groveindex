@@ -76,6 +76,8 @@ async function place(t: TestContext) {
       embedder: by,
       fields: { owner: "string" },
     })) as LocalIndex;
+    // An index that a failed test leaves open keeps the process alive.
+    t.after(() => index.close());
     const { store } = index as unknown as { store: LanceStore };
     return { index, store, published: () => store.copy!.reach(true) };
   };
@@ -765,7 +767,9 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
   await lost.index.put([...ordinary.slice(0, 3), { id: "gone", markdown: `${WORD} gone` }]);
   // The removal is in the copy, and the files that held the document are too: the disk is lost
   // before the erase.
-  assert.equal((await lost.index.remove(["gone"])).job, undefined);
+  const { job } = await lost.index.remove(["gone"]);
+  // One that met a failed request to the bucket names its job, which is done once the copy has it.
+  if (job) await (await lost.index.jobs()).wait(job);
   await lost.index.close();
   const holding = async () =>
     (await objects()).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
