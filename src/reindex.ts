@@ -187,7 +187,12 @@ async function mediaOf(blobs: BlobSource, sha256: string): Promise<Uint8Array> {
   });
 }
 
-const locked = async <T>(store: LanceStore, work: () => Promise<T>, signal?: AbortSignal) => {
+/** Does the work with the step lock of the store held. */
+export const locked = async <T>(
+  store: LanceStore,
+  work: () => Promise<T>,
+  signal?: AbortSignal,
+) => {
   const held = await store.hold(signal ? { signal } : {});
   try {
     return await work();
@@ -196,7 +201,7 @@ const locked = async <T>(store: LanceStore, work: () => Promise<T>, signal?: Abo
   }
 };
 
-/** A view of the store for work without the step lock. Only a vendor job's record is written through it. */
+/** A view of the store for work without the step lock. Only what a vendor job made is written through it. */
 const aheadOf = (store: LanceStore) => stagedStore(store, (write) => locked(store, write));
 
 /** Documents of the index as the next embedders take them: text is cut again only where it is too long for them. */

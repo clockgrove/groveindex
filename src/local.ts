@@ -42,7 +42,7 @@ import type {
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import { damaged, GroveIndexError } from "./errors.ts";
 import { builtByOthers, outliers, SearchIndex } from "./find.ts";
-import type { CopySettings } from "./folder-copy.ts";
+import type { Confirmed, CopySettings } from "./folder-copy.ts";
 import { LanceStore, retired } from "./lance-store.ts";
 import type { FolderSaves, StepOptions } from "./step.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
@@ -51,7 +51,7 @@ import type { Embedder } from "./embedder.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import type { LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
-import { readFormat, warm, ready, unready } from "./local/ready.ts";
+import { readFormat, warm, warmMedia, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
 import { syncNow } from "./local/sync.ts";
 import { readHeldDocuments } from "./local/held-documents.ts";
@@ -154,10 +154,13 @@ export class LocalIndex implements Index {
    * Makes an index that only read a follower's folder the one that writes it and publishes its
    * copy, once the folder has taken the copy over.
    */
-  /** Waits until the folder's copy in a bucket has every save made here, where saves wait for it. */
-  async confirmed(): Promise<void> {
+  /**
+   * Waits until the folder's copy in a bucket has every save made here, where saves wait for it,
+   * and with `deleted` until it has let go of what they removed.
+   */
+  async confirmed(until?: Confirmed): Promise<void> {
     if (this.lanceStore?.retired) throw retired();
-    await this.state.folderStore?.copy?.confirmed();
+    await this.state.folderStore?.copy?.confirmed(undefined, until);
   }
 
   /** Whether another server has taken over the folder's copy in a bucket: this one takes no saves. */
@@ -283,6 +286,11 @@ export class LocalIndex implements Index {
 
   warm(options?: ReadOptions): Promise<Record<string, never>> {
     return warm(this.state, options);
+  }
+
+  /** @internal Loads the models that `warm` leaves out: a search by words needs none of them. */
+  warmMedia(): Promise<void> {
+    return warmMedia(this.state);
   }
 
   ready(options?: ReadOptions): Promise<boolean> {

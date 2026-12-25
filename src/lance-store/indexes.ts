@@ -41,9 +41,13 @@ const UNINDEXED_ROWS = 500;
  */
 const UNINDEXED_SHARE = 0.005;
 
+/** The index of a space's vectors. */
+export const vectorIndexOf = ({ Index }: typeof Lance): Lance.Index =>
+  Index.ivfRq({ distanceType: "cosine", numBits: 5 });
+
 export abstract class LanceIndexes extends LanceReads {
   protected vectorIndex(): Lance.Index {
-    return this.m.lancedb.Index.ivfRq({ distanceType: "cosine", numBits: 5 });
+    return vectorIndexOf(this.m.lancedb);
   }
 
   /** The vector columns of the rows that are due an index: a first one, or one built again. */

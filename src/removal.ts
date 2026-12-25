@@ -36,7 +36,10 @@ export const REPLACED_KEEP_MS = 24 * 60 * 60_000;
 /** Whether every copy of removed documents is gone. */
 export interface RemovalStatus {
   complete: boolean;
-  /** When the oldest removal with a copy left was made. Every earlier one is complete. */
+  /**
+   * When the oldest removal with a copy left was made. Every earlier one is complete. Absent while
+   * that is not known, as when the index's copy in a bucket still has files to delete.
+   */
   since?: string;
   /**
    * Collections with documents in the tables of earlier embedders and none in the current one.

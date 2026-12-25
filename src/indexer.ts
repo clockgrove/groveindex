@@ -139,7 +139,7 @@ export interface RefreshOptions {
 }
 
 // Listing can check the first digest alone. A version change lets us compare loaded context too.
-function metaSuffix(views: LoadedView[], o: Listening): string {
+export function metaSuffix(views: LoadedView[], o: Listening): string {
   const labels = views.flatMap((v) => (v.context === undefined ? [] : [[v.view, v.context]]));
   const context = labels.length ? `:${sha256Hex(JSON.stringify(labels))}` : "";
   const recording = !ownsTranscript(views) && views.some((v) => viewKind(v) === "audio");

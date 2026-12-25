@@ -41,7 +41,7 @@ export interface Index {
   readonly passageModel?: PassageModel | undefined;
   /** @internal Whether `sync` takes a view's `read` in place of its base64, as an index in the same process can. */
   readonly readsViews?: boolean;
-  /** Open existing tables and load the collection's query models. */
+  /** Open existing tables and load the models that embed a search's words. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   /** Probe live store and model state without starting a load. */
   ready?(options?: ReadOptions): Promise<boolean>;
