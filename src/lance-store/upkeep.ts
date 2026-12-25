@@ -97,10 +97,11 @@ export abstract class LanceUpkeep extends LanceErasure {
 
   /**
    * The tables whose replaced files take more than a quarter of what the table does, and can go.
-   * A deletion also takes new rows into the indexes, so it waits for that much.
+   * A deletion also takes new rows into the indexes, so it waits for that much. Each with whether
+   * its last version has been in place that long.
    */
-  private async outgrown(): Promise<string[]> {
-    const found: string[] = [];
+  private async outgrown(): Promise<Map<string, boolean>> {
+    const found = new Map<string, boolean>();
     for (const name of await this.tablesHeld()) {
       const t = (await this.table(name, "read"))!;
       const { versions, first, before } = await this.staying(
@@ -108,15 +109,28 @@ export abstract class LanceUpkeep extends LanceErasure {
         t,
         Date.now() - KEEP_VERSIONS_MS,
       );
-      const goes = versions.some(({ at }) => at < before);
       const waits = first < (versions.at(-1)?.version ?? 0);
+      const goes = versions.some(({ version, at }) => (waits ? at < before : version < first));
       if (!goes && !waits) continue;
       if (!((await folderBytes(this.folderOf(name))) > REPLACED * (await t.stats()).totalBytes))
         continue;
-      if (goes) found.push(name);
+      if (goes) found.set(name, !waits);
       if (waits) this.lookLater();
     }
     return found;
+  }
+
+  /**
+   * Deletes all that a table's last version replaced, once that one has been in place since
+   * `cutoff`. `staying` keeps what was made within a second of it, which would never go when nothing
+   * changes any more. The caller holds the step lock, so no save replaces that version meanwhile:
+   * LanceDB always keeps the last.
+   */
+  private async pruneQuiet(name: string, cutoff: number): Promise<void> {
+    const t = await this.table(name, "read");
+    if (!t) return;
+    const { versions, first } = await this.staying(name, t, cutoff);
+    if (first === versions.at(-1)?.version) await pruneTable(t, cutoff);
   }
 
   /** Runs a folder's upkeep now, due or not, unless another program is at it. */
@@ -156,21 +170,26 @@ export abstract class LanceUpkeep extends LanceErasure {
     this.copy?.forgetAhead();
     const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
     const erasing = await this.eraseDue();
-    const outgrown = this.lookDue ? await this.outgrown() : [];
+    const outgrown = this.lookDue ? await this.outgrown() : new Map<string, boolean>();
     this.lookDue = false;
-    if (!behind && !erasing && !this.short && !outgrown.length) return;
+    if (!behind && !erasing && !this.short && !outgrown.size) return;
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
     // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
     let alone: { release(): Promise<void> } | undefined;
-    if (this.lostUpkeep || this.untidy)
+    const quiet = [...outgrown].filter(([, still]) => still).map(([name]) => name);
+    if (this.lostUpkeep || this.untidy || quiet.length)
       try {
         alone = await this.stepLock();
       } catch {
+        if (quiet.length) this.lookLater();
         if (this.lostUpkeep) return;
       }
     const held = tryLock(this.dir, "upkeep");
-    // Another call does it.
-    if (!held) return alone?.release();
+    // Another call does it, but may not look for replaced files.
+    if (!held) {
+      if (outgrown.size) this.lookLater();
+      return alone?.release();
+    }
     const turn: Turn = { held };
     this.worked.since = performance.now();
     try {
@@ -188,11 +207,12 @@ export abstract class LanceUpkeep extends LanceErasure {
         if (cache)
           await pruneTable(cache, (await this.staying("vectors", cache, cutoff)).before, true);
         this.untidy = false;
-        // Only a call that lost to a save keeps the saves waiting for all of its work.
-        if (!this.lostUpkeep) {
-          await alone.release();
-          alone = undefined;
-        }
+      }
+      if (alone) for (const name of quiet) await this.pruneQuiet(name, cutoff);
+      // Only a call that lost to a save keeps the saves waiting for all of its work.
+      if (alone && !this.lostUpkeep) {
+        await alone.release();
+        alone = undefined;
       }
       const t = behind ?? (this.short ? await this.table(rowsName, "read") : undefined);
       if (t) {
@@ -211,14 +231,15 @@ export abstract class LanceUpkeep extends LanceErasure {
         else if (cache) await compact(cache, this.folderOf("vectors"), cached!, !now);
         this.usage = undefined;
       }
-      for (const name of outgrown) {
+      for (const [name, still] of outgrown) {
+        if (still) continue;
         // The merge above deleted these.
         if (t && (name === rowsName || name === "vectors")) continue;
         const own = await this.table(name, "read");
         if (own) await pruneTable(own, (await this.staying(name, own, cutoff)).before);
       }
       // The copy takes the new files now, so that the files they replace can go.
-      if ((t || outgrown.length) && this.copy?.savedInCopy) this.copy.soon();
+      if ((t || outgrown.size) && this.copy?.savedInCopy) this.copy.soon();
       if (erasing) await this.eraseNow(turn, {}, alone);
       this.lostUpkeep = false;
     } catch (error) {

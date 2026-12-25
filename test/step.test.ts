@@ -539,6 +539,45 @@ test("replaced files go once they have waited, also when nothing changes any mor
   assert.equal((await ids(index)).length, notes.length);
 });
 
+test("replaced files go also when the versions that replaced them were made in the same second", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const notes = Array.from({ length: 300 }, (_, i) => note(`n${i}`));
+  await index.put(notes);
+  await store.idle();
+  const { rowsName } = store["layout"];
+  const table = (await store["table"](rowsName, "read"))!;
+  const data = join(dir, `${rowsName}.lance`, "data");
+  // Each writes every row again. A busy machine can take longer than a second between the two.
+  let replaced: string[];
+  let apart: number;
+  do {
+    await table.update({ where: "true", valuesSql: { key: "key" } });
+    replaced = await readdir(data);
+    await table.update({ where: "true", valuesSql: { key: "key" } });
+    const [last, before] = (await table.listVersions())
+      .map(({ timestamp }) => timestamp.getTime())
+      .sort((a, b) => b - a);
+    apart = last! - before!;
+  } while (apart >= 900);
+  // The versions are dated by LanceDB's own clock, which the mocked one must have passed.
+  t.mock.timers.tick(30 * 60_000);
+  for (let n = 0; n < 3; n++) {
+    await store.idle();
+    t.mock.timers.tick(121_000);
+  }
+  await store.idle();
+  const left = await readdir(data);
+  assert.deepEqual(
+    replaced.filter((file) => left.includes(file)),
+    [],
+  );
+  assert.equal((await ids(index)).length, notes.length);
+});
+
 test("the files of single saves are merged also when removals keep the indexes complete", {
   timeout,
 }, async (t) => {
