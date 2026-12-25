@@ -13,9 +13,8 @@ import {
 } from "@clockgrove/grovestore";
 import { type BlobSourceSettings, openBlobSource, openBlobSourceOver } from "../src/blob-source.ts";
 import { GroveIndexError } from "../src/errors.ts";
+import { noBucket, realBucket } from "./helpers/bucket.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
-
-import { startS3 } from "./helpers/s3.ts";
 
 const hashOf = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
 const PRESENT = Buffer.from("present bytes");
@@ -240,11 +239,13 @@ describe("s3 source", () => {
     assert.ok(e.message.includes(install));
   });
 
-  it("reads the exact bytes under an S3 bucket prefix through GroveStore", async (t) => {
-    const { endpoint, region, bucket, credentials, put } = await startS3(t);
+  it("reads the exact bytes under an S3 bucket prefix through GroveStore", {
+    skip: noBucket,
+  }, async (t) => {
+    const { endpoint, region, root, credentials, put } = realBucket(t);
     await put(`media/sha256/${PRESENT_HASH}`, PRESENT);
     const source = await openBlobSource({
-      uri: `s3://${bucket}/media`,
+      uri: `${root}/media`,
       options: { endpoint, region },
       ...CREDS_ENV,
       env: { ID: credentials.accessKeyId, SECRET: credentials.secretAccessKey },

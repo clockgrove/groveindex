@@ -9,8 +9,7 @@ import { createSigningKeyPair } from "../src/keys.ts";
 import { FULL_IMAGE } from "../src/serve-settings.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
-import { startS3 } from "./helpers/s3.ts";
+import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { serveEnv } from "./helpers/serve.ts";
 
 const config = JSON.stringify({ keys });
@@ -80,8 +79,10 @@ test("serve takes every setting from the environment, and loads its models at on
   assert.equal(status, 200);
 });
 
-test("serve reads media from a second bucket with the store's credentials", async (t) => {
-  const { bucket, endpoint, region, credentials, put } = await startS3(t);
+test("serve reads media from a second bucket with the store's credentials", {
+  skip: noBucket,
+}, async (t) => {
+  const { root, endpoint, region, credentials, put } = realBucket(t);
   const body = "A red lantern.";
   const sha256 = createHash("sha256").update(body).digest("hex");
   await put(`media/sha256/${sha256}`, Buffer.from(body));
@@ -89,7 +90,7 @@ test("serve reads media from a second bucket with the store's credentials", asyn
     GROVEINDEX_CONFIG_JSON: config,
     GROVEINDEX_INDEX: await folder(t),
     GROVEINDEX_EMBEDDER: "scripted",
-    GROVEINDEX_BLOB_SOURCE: `s3://${bucket}/media`,
+    GROVEINDEX_BLOB_SOURCE: `${root}/media`,
     GROVEINDEX_BLOB_ENDPOINT: endpoint,
     GROVEINDEX_BLOB_REGION: region,
     GROVEINDEX_PORT: "0",
@@ -101,8 +102,10 @@ test("serve reads media from a second bucket with the store's credentials", asyn
   assert.equal((await client.find({ words: "lantern" })).hits[0]?.id, "a");
 });
 
-test("a server starts with the Cloudflare template's settings, with and without a media bucket", async (t) => {
-  const { bucket, endpoint, credentials } = await startConditionalS3(t);
+test("a server starts with the Cloudflare template's settings, with and without a media bucket", {
+  skip: noBucket,
+}, async (t) => {
+  const { root, endpoint, credentials } = await throughBucket(t);
   const template = await readFile("deploy/cloudflare/wrangler.jsonc", "utf8");
   const { vars } = JSON.parse(template.replace(/^\s*\/\/.*$/gm, "")) as {
     vars: Record<string, string>;
@@ -110,7 +113,7 @@ test("a server starts with the Cloudflare template's settings, with and without 
   const filled = {
     ...vars,
     GROVEINDEX_CONFIG_JSON: config,
-    GROVEINDEX_COPY: `s3://${bucket}/index`,
+    GROVEINDEX_COPY: `${root}/index`,
     GROVEINDEX_COPY_ENDPOINT: endpoint,
     GROVEINDEX_EMBEDDER: "scripted",
     GROVEINDEX_PORT: "0",
@@ -119,7 +122,7 @@ test("a server starts with the Cloudflare template's settings, with and without 
   };
   assert.equal(vars.GROVEINDEX_SAVED_IN_COPY, "true");
   const media = {
-    GROVEINDEX_BLOB_SOURCE: `s3://${bucket}/media`,
+    GROVEINDEX_BLOB_SOURCE: `${root}/media`,
     GROVEINDEX_BLOB_ENDPOINT: endpoint,
     GROVEINDEX_BLOB_REGION: "auto",
   };
