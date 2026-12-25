@@ -39,7 +39,6 @@ export const HOSTED_RERANKERS = {
     zeroRetention: false,
     contextTokens: 32_000,
   },
-  "cloudflare/@cf/baai/bge-reranker-base": { kind: "reranking", zeroRetention: true },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
 const KEY_ENV = {

@@ -43,10 +43,11 @@ import {
 import { GroveIndexError } from "./errors.ts";
 import { readsFormat } from "./index-format.ts";
 import { manifestFiles, newest, versionOf } from "./lance-files.ts";
-import { COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./ledger.ts";
+import { BESIDE, COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
 import { PartsAhead } from "./parts-copy.ts";
+import type { Restored } from "./contract/backup.ts";
 import type { Removal } from "./removal.ts";
 import { slots } from "./several.ts";
 
@@ -92,7 +93,16 @@ export interface Current {
    * vectors by fingerprint, as the ledger does.
    */
   erasures?: Removal[];
+  /** The last restore of a snapshot. Every table is another one than before it. */
+  restored?: Restored;
 }
+
+/** An erasure cuts a new base for the ledger, and no name of a document stays beside that. */
+const withoutIds = ({ notInIt, cancelled, ...restored }: Restored): Restored => ({
+  ...restored,
+  notInIt: { count: notInIt.count },
+  cancelled: { count: cancelled.count },
+});
 
 /** A record of `current` and the tag it was read or written under. */
 export interface Applied {
@@ -686,6 +696,8 @@ export interface BucketCopyOptions {
   retryMs?: number;
   /** Told why, each time a publish or a delete failed and is tried again. */
   onFailure?: (error: unknown) => void;
+  /** The restore that this folder publishes. */
+  restored?: Restored;
   /** Set where a second server takes over by itself. */
   takeOver?: Writing;
   /** For tests: awaited by a publish once its ledger is cut, before it reads the tables. */
@@ -1079,6 +1091,11 @@ export class BucketCopy {
     };
   }
 
+  /** As `beating`, for a caller that holds the publish lock itself. */
+  signs(): { lost: AbortSignal; stop(): Promise<void> } {
+    return this.beating();
+  }
+
   /**
    * The sign of life of a writer, for a timer: changes the mark of `current` when nothing has for
    * `PULSE_MS`. One that is not `able` to save, or whose publishes fail, sends none and only looks
@@ -1208,6 +1225,7 @@ export class BucketCopy {
     // The last write of an erasure when the ledger of this publish is cut, or a moment before its
     // base is.
     let erased = 0;
+    const beside = ledger.facts(BESIDE).join();
     const changes = ledger.write(() => {
       erased = ledger.lastErasing();
       const { bytes } = ledger.unpublished();
@@ -1327,8 +1345,8 @@ export class BucketCopy {
     // A removal is recorded before its rows go. One that was recorded since the ledger was cut
     // may be in the tables just read, so the record carries it.
     const erasures = ledger.erasuresSince(erased);
-    if (!erasures) {
-      // One went a step on meanwhile. Nothing was sent yet: cut the ledger again.
+    if (!erasures || ledger.facts(BESIDE).join() !== beside) {
+      // One went a step on meanwhile, or the tables of a change of embedders did. Nothing was sent yet: cut the ledger again.
       this.tried = !check;
       return true;
     }
@@ -1404,6 +1422,8 @@ export class BucketCopy {
     );
     if (erasures.length) record.erasures = erasures;
     else delete record.erasures;
+    if (this.options.restored) record.restored = this.options.restored;
+    else if (base && record.restored) record.restored = withoutIds(record.restored);
     this.atHome();
     const { landed, now } = await swap(bucket, JSON.stringify(record), from?.etag, {
       closed,
@@ -1853,7 +1873,7 @@ async function unnamed(dir: string, record: Current, { wanted, manifests }: Tabl
   return found;
 }
 
-async function fill(
+export async function fill(
   bucket: Bucket,
   dir: string,
   record: Current,
@@ -2001,7 +2021,9 @@ export async function follow(
         const had = manifest
           ? manifestFiles(manifest).files.map(({ path }) => `${table}.lance/${path}`)
           : [];
-        const back = published.get(table)! < held!.get(table)!;
+        const back =
+          published.get(table)! < held!.get(table)! ||
+          now.record.restored?.id !== from!.record.restored?.id;
         if (!now.record.tables[table] || back || !had.some((path) => tables.wanted.has(path)))
           dropped.push(table);
       }
@@ -2053,10 +2075,11 @@ export async function claim(
   bucket: Bucket,
   from: Applied,
   as?: Writing,
+  mark: string = randomUUID(),
 ): Promise<Applied | undefined> {
   // The changes after the base came from another folder, so this one cuts its own base first.
   const { through: _, ...ledger } = from.record.ledger;
-  const record = written({ ...from.record, mark: randomUUID(), ledger }, as);
+  const record = written({ ...from.record, mark, ledger }, as);
   const { landed, now } = await swap(bucket, JSON.stringify(record), from.etag);
   return landed ? now : undefined;
 }
@@ -2072,12 +2095,17 @@ export async function claim(
 export async function adopt(
   bucket: Bucket,
   dir: string,
-  { format, fresh, owned }: { format: number; fresh?: boolean; owned?: boolean },
+  {
+    format,
+    fresh,
+    owned,
+    mark,
+  }: { format: number; fresh?: boolean; owned?: boolean; mark?: string },
 ): Promise<Applied | undefined> {
   await mkdir(dir, { recursive: true });
   const held = owned ? undefined : await ownFolder(dir);
   try {
-    const now = await claim(bucket, readable(await readCurrent(bucket), format));
+    const now = await claim(bucket, readable(await readCurrent(bucket), format), undefined, mark);
     return now && (await restoreOwned(bucket, dir, { format, mark: now.record.mark, fresh }));
   } finally {
     held?.release();

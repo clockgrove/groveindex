@@ -18,6 +18,21 @@ class GroveIndexClient implements Index {
    * `snapshots` lists it once it is whole. It is kept `keepDays`, or as long as the server says.
    */
   takeSnapshot(options?: { keepDays?: number }): Promise<string>;
+  /**
+   * Has the server set its index back to a snapshot, by its id or `latest`, and answers once that
+   * has begun. What was removed since stays removed, unless `bringBack` is set. The server starts
+   * again when it is made; `copy.restored` of the status then has this id and lists what is not in
+   * the index. When it failed, nothing was changed and `snapshots` has the error.
+   */
+  restoreSnapshot(
+    id: string,
+    options?: {
+      bringBack?: boolean;
+    },
+  ): Promise<{
+    id: string;
+    snapshot: string;
+  }>;
   /** Deletes a snapshot. */
   deleteSnapshot(id: string): Promise<void>;
   describe(options?: ReadOptions): Promise<IndexDescription>;
@@ -787,6 +802,8 @@ interface IndexStatus {
       code: string;
       message: string;
     };
+    /** The last time the index went back to a snapshot, and what is not in it since. */
+    restored?: Restored;
   };
   /** The index's snapshots, on the server that takes them. */
   backup?: BackupStatus;
@@ -2711,10 +2728,6 @@ const HOSTED_RERANKERS: {
         readonly zeroRetention: false;
         readonly contextTokens: 32000;
     };
-    readonly "cloudflare/@cf/baai/bge-reranker-base": {
-        readonly kind: "reranking";
-        readonly zeroRetention: true;
-    };
 };
 ```
 
@@ -4137,6 +4150,12 @@ interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"> {
    * it again, and the start restores every file. Without this the server goes on with the damage.
    */
   onDamaged?: () => void;
+  /**
+   * Told when the index went back to a snapshot. The server answers `unavailable` from then on:
+   * close it and start it again, and the start makes the folder what was restored. Without this a
+   * restore is refused.
+   */
+  onRestored?: () => void;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;
 }

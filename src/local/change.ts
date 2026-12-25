@@ -37,6 +37,11 @@ export async function patch(
 export async function remove(index: IndexState, selector: RemoveSelector): Promise<RemoveResult> {
   if (index.o.readOnly) throw invalid("This index is read-only and never writes.");
   const { changed, queued, job } = await mutateDocuments(index, selector);
+  if (!isFilter(selector) || isAll(selector))
+    await index.folderStore?.copy?.forget(
+      index.collection,
+      isAll(selector) ? undefined : [selector as string[]].flat(),
+    );
   return { removed: changed, queued, at: new Date().toISOString(), ...(job && { job }) };
 }
 

@@ -35,7 +35,7 @@ import {
 } from "./documents-table.ts";
 import type { IndexStatus } from "./contract/status.ts";
 import type { CopySettings, FolderCopy } from "./folder-copy.ts";
-import { Ledger } from "./ledger.ts";
+import { BESIDE, Ledger } from "./ledger.ts";
 import { type Held, isServed, lock, tryLock } from "./ledger-lock.ts";
 import { checkDeadline, endSignal, finishChanges } from "./deadline.ts";
 import { fingerprint, REPLACED_KEEP_MS, type Removal, type RemovalStatus } from "./removal.ts";
@@ -457,11 +457,6 @@ const isConflict = (error: unknown) =>
 /** The ledger's facts of a folder: the tables it has, and the ones a reset is dropping. */
 const HAS = "has:";
 const DROPPING = "dropping:";
-/**
- * The documents tables beside the one that counts: the one a reindex fills, and the one it left,
- * until that is dropped. They are no table of earlier embedders that a rebuild left.
- */
-const BESIDE = "beside:";
 
 /** A refresh met a removal made after it began: it cannot tell what that removed, so it begins again. */
 class Overtaken extends Error {}
@@ -540,6 +535,7 @@ export class LanceStore implements Store {
    */
   readonly settled = new Set<string>();
   private readonly options: Pick<LanceStoreOptions, "lockTimeoutMs" | "freeBytes">;
+  private readonly given: LanceStoreOptions;
 
   /** The folder's copy in a bucket, when this program publishes it. */
   copy?: FolderCopy;
@@ -870,6 +866,31 @@ export class LanceStore implements Store {
     return this.numbering.run({ seq: Math.max(0, ...seqs.values()), seqs, strict: false }, work);
   }
 
+  /** The store of another folder, with the embedders and fields of this one. */
+  like(dir: string): LanceStore {
+    return new LanceStore(dir, this.m, this.given);
+  }
+
+  /** The name of the table that holds the documents. */
+  get documentsTable(): string {
+    return this.layout.rowsName;
+  }
+
+  /** Whether searches of this folder read this store's table, and not one of other embedders. */
+  async counts(): Promise<boolean> {
+    return ((await this.recorded())?.table ?? this.documentsTable) === this.documentsTable;
+  }
+
+  /** Every document of every collection, with the number of the save that wrote it. */
+  async *everyDocument(): AsyncGenerator<{ collection: string; id: string; seq: number }> {
+    const t = await this.table(this.layout.rowsName, "read");
+    if (!t) return;
+    const rows = t.query().where("_row = 'document'").select(["tree", "path", "_seq"]);
+    for await (const batch of rows)
+      for (const { tree, path, _seq } of batch)
+        yield { collection: tree, id: path, seq: _seq ?? 0 };
+  }
+
   /** The number of the save that wrote each of these documents, for those the index holds. */
   async storedSeqs(tree: string, paths: string[]): Promise<Map<string, number>> {
     const stored = new Map<string, number>();
@@ -984,6 +1005,7 @@ export class LanceStore implements Store {
       fields: options.fields,
     };
     this.layout = tableLayout(origin);
+    this.given = options;
     this.options = { lockTimeoutMs: options.lockTimeoutMs, freeBytes: options.freeBytes };
   }
 
@@ -2170,8 +2192,11 @@ export class LanceStore implements Store {
       if (!whole.length) continue;
       const records = whole.flatMap((document) => document.records);
       await this.room(sizeOfAll(records));
+      const ledger = await this.ledger(true);
+      // The state that a server went on from can have the job that fills the table, and not its mark.
+      if (!ledger.facts(BESIDE).includes(layout.rowsName)) await this.markBeside(layout);
       const t = (await this.table(layout.rowsName, "write", layout))!;
-      await this.beforeRows(t, await this.ledger(true), layout);
+      await this.beforeRows(t, ledger, layout);
       await this.sameColumns(t);
       const where = pathsWhere(
         tree,

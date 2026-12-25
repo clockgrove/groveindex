@@ -456,7 +456,7 @@ The image's FFmpeg is built from the [FFmpeg release](https://ffmpeg.org/release
 
 ## Back up
 
-The index is all there is to back up: the `index` volume on a Docker host, or the folder `GROVEINDEX_INDEX` names. On Cloudflare it is the copy under `GROVEINDEX_COPY`. [Back up and restore](operations.md#back-up-and-restore) has the steps for a server you can stop.
+The index is all there is to back up: the `index` volume on a Docker host, or the folder `GROVEINDEX_INDEX` names. On Cloudflare it is the copy under `GROVEINDEX_COPY`. A server with a copy in a bucket can keep [snapshots](operations.md#snapshots) by itself. [Back up and restore](operations.md#back-up-and-restore) has the steps for a server you can stop.
 
 The server on Cloudflare always runs, so copy the bucket while nothing is written:
 
