@@ -160,7 +160,7 @@ jobs:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="Server image: rebuild needed"
-          open=$(gh issue list --state open --author "app/github-actions" --limit 1000 --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          open=$(gh issue list --state open --limit 1000 --json number,title,author --jq "map(select(.title == \"$title\" and .author.login == \"app/github-actions\")) | .[0].number // empty")
           if [ "$CLEAN" = true ]; then
             if [ -n "$open" ]; then gh issue close "$open" --comment "The published images are clean as of $RUN."; fi
             exit 0
