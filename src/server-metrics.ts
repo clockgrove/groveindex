@@ -12,6 +12,7 @@ export class ServerMetrics {
   private readonly embed = new Histogram(seconds);
   private readonly retries = new Counter();
   private readonly stages = new Histogram(seconds);
+  private readonly spaces = new Histogram(seconds);
   private readonly steps = new Counter();
   private readonly commitLag = new Histogram([...seconds, 300, 1800]);
   private readonly pauses = new Counter();
@@ -30,8 +31,10 @@ export class ServerMetrics {
     this.requests.add({ operation, outcome: op.outcome });
     this.latency.observe({ operation }, op.ms / 1000);
     this.embedded(op);
-    if (operation === "find" && op.outcome === "ok")
+    if (operation === "find" && op.outcome === "ok") {
       for (const { stage, seconds } of op.stages) this.stages.observe({ stage }, seconds);
+      for (const { space, seconds } of op.spaces) this.spaces.observe({ space }, seconds);
+    }
   }
 
   step(op: Operation) {
@@ -113,6 +116,12 @@ export class ServerMetrics {
         type: "histogram",
         help: "Time of one stage of a find. Stages can overlap.",
         samples: this.stages.samples(),
+      },
+      {
+        name: "groveindex_find_embed_duration_seconds",
+        type: "histogram",
+        help: "Time a space took to embed a find's words or an example. Spaces can overlap.",
+        samples: this.spaces.samples(),
       },
       {
         name: "groveindex_write_queue_depth",
