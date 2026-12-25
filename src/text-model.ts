@@ -10,12 +10,14 @@ import { assertSupportedPlatform } from "./platform.ts";
 import { assertModelFiles, requireDimension } from "./siglip2.ts";
 import { type Reranker, rerankerOf } from "./rerank.ts";
 
+const THREADS = Math.min(4, availableParallelism());
+
 const options = {
   local_files_only: true,
   dtype: "q8" as const,
   session_options: {
     ...SESSION_OPTIONS,
-    intraOpNumThreads: Math.min(4, availableParallelism()),
+    intraOpNumThreads: THREADS,
     interOpNumThreads: 1,
   },
 };
@@ -52,12 +54,17 @@ export async function loadTextModel(
   const dimension = requireDimension(manifest);
   const { id, revision } = manifest;
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "text");
-  const session = modelSession(modelsDir, "text", (device) =>
-    tjs.AutoModel.from_pretrained(dir, {
-      ...options,
-      ...(manifest.dtype && { dtype: manifest.dtype as Record<string, "fp32"> }),
-      device,
-    }),
+  const session = modelSession(
+    modelsDir,
+    "text",
+    (device) =>
+      tjs.AutoModel.from_pretrained(dir, {
+        ...options,
+        ...(manifest.dtype && { dtype: manifest.dtype as Record<string, "fp32"> }),
+        device,
+      }),
+    undefined,
+    THREADS,
   );
   await session.ready();
   const bge = id.startsWith("bge-");
@@ -157,8 +164,12 @@ export async function loadReranker(
   manifest: ModelManifest = RERANKER_MANIFEST,
 ): Promise<Reranker> {
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "reranker");
-  const session = modelSession(modelsDir, "reranker", (device) =>
-    tjs.AutoModelForSequenceClassification.from_pretrained(dir, { ...options, device }),
+  const session = modelSession(
+    modelsDir,
+    "reranker",
+    (device) => tjs.AutoModelForSequenceClassification.from_pretrained(dir, { ...options, device }),
+    undefined,
+    THREADS,
   );
   await session.ready();
   const score = inBatches(async (query, texts) => {

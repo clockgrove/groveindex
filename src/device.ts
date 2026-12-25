@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { processors } from "./gate.ts";
 
 export type Device = "auto" | "cpu";
 export type Provider = "cuda" | "coreml" | "dml" | "cpu";
@@ -135,6 +137,8 @@ export function modelSession<T>(
   key: ModelKey,
   load: (provider: Provider) => Promise<T>,
   host: { platform: NodeJS.Platform; arch: string; cudaLacks?: () => string | undefined } = here,
+  /** The threads its session has: by default one for each processor. */
+  threads = availableParallelism(),
 ) {
   let selected = provider(currentDevice(), host.platform, host.arch);
   if (selected === "cuda" && host.cudaLacks?.() !== undefined) selected = "cpu";
@@ -159,7 +163,10 @@ export function modelSession<T>(
     try {
       const model = await session;
       if (!eager) await (recorded ??= record(modelsDir, key, attempted, false));
-      return await use(model);
+      // On a processor it takes its turn there. An eager call only opens the model.
+      return await (attempted === "cpu" && !eager
+        ? processors(threads, () => use(model))
+        : use(model));
     } catch (error) {
       if (attempted === "cpu") throw error;
       // Concurrent failures of the same session share one CPU replacement.

@@ -23,6 +23,7 @@ import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sy
 import { syncFolders } from "./durable.ts";
 import { patchIndexed } from "./edits.ts";
 import { embedderKey } from "./embedder.ts";
+import { asSave } from "./gate.ts";
 import { GroveIndexError, isDamage } from "./errors.ts";
 import {
   checkOwner,
@@ -1250,7 +1251,10 @@ export class FolderSaves {
             // Replaced or taken back since it was taken: nothing is spent on it.
             if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
             try {
-              made.set(row.seq, await outside(() => this.make(row, files, taken.known, false)));
+              made.set(
+                row.seq,
+                await asSave(() => outside(() => this.make(row, files, taken.known, false))),
+              );
             } catch (error) {
               // Ended with the index or by its caller, which is no fault of the document.
               if (this.stopping.signal.aborted || endSignal()?.aborted) throw error;
