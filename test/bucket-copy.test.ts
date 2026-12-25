@@ -36,6 +36,7 @@ import {
   adopt,
   type Bucket,
   BucketCopy,
+  claim,
   type Current,
   Replaced,
   restore,
@@ -394,13 +395,14 @@ test("a planned handover from a record that is behind is refused, and lands afte
   const follower = await restored();
   await work();
   await copy.publish();
-  assert.equal(await adopt(bucket, follower.dir, { format, applied: follower.applied }), undefined);
+  assert.equal(await claim(bucket, follower.applied), undefined);
   // A folder that a program has open is not restored.
   const open = new Ledger(follower.dir);
   await assert.rejects(restore(bucket, follower.dir, { format }), { code: "store_locked" });
   open.close();
   const applied = await restore(bucket, follower.dir, { format });
-  const taken = await adopt(bucket, follower.dir, { format, applied });
+  const taken = await claim(bucket, applied);
+  await restore(bucket, follower.dir, { format, mark: taken!.record.mark, keep: true });
   assert.deepEqual(await stateOf(follower.dir), await stateOf(dir));
   const ledger = new Ledger(follower.dir);
   t.after(() => ledger.close());

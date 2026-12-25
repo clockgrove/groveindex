@@ -43,7 +43,7 @@ import {
   type RemovalStatus,
   removalStatus,
 } from "./removal.ts";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -66,6 +66,9 @@ import { plainWords, queryText } from "./portable.ts";
 import {
   checkFormat,
   ADOPTING,
+  FOLLOWING,
+  notWriter,
+  PUBLISHED,
   FOLDER_FORMAT_VERSION,
   FORMAT_TABLE,
   type IndexFormat,
@@ -495,6 +498,7 @@ export class LanceStore implements Store {
 
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
+    if (!this.copy) this.showOthers();
     if (!this.pins) return work();
     const read = this.showing.run(true, work);
     const over = read.then(
@@ -505,6 +509,22 @@ export class LanceStore implements Store {
     void over.then(() => this.reads.delete(over));
     return read;
   }
+
+  /**
+   * On a folder whose writer another program is, where a second server takes over by itself: a
+   * search shows what that program has published.
+   */
+  private showOthers() {
+    const file = join(this.dir, PUBLISHED);
+    if (existsSync(file)) {
+      this.pins = new Map(JSON.parse(readFileSync(file, "utf8")));
+      this.others = true;
+    } else if (this.others) {
+      this.pins = undefined;
+      this.others = false;
+    }
+  }
+  private others = false;
 
   /** The reads of callers that are running and see what the folder's copy holds, each with what it held as they began. */
   private readonly reads = new Map<Promise<void>, Map<string, number>>();
@@ -594,6 +614,9 @@ export class LanceStore implements Store {
       await mkdir(this.dir, { recursive: true });
       await refuseNetworkDrive(this.dir);
       if (this.closed) throw new GroveIndexError("unavailable", "The index was closed.");
+      // It would be an index of its own in the folder of a server that stands by.
+      if (!existsSync(join(this.dir, "ledger.db")) && existsSync(join(this.dir, FOLLOWING)))
+        throw notWriter();
       return (this.open = new Ledger(this.dir));
     })();
     this.opened.catch(() => {
@@ -840,6 +863,11 @@ export class LanceStore implements Store {
     this.upkeepSoon();
     this.tendLater();
     throw fullDisk(this.dir, free, needed);
+  }
+
+  /** Whether the disk has room for a small save. */
+  async hasRoom(): Promise<boolean> {
+    return (await this.free()) >= LEDGER_ROOM + (await this.measured()).indexes;
   }
 
   /** The disk's free bytes, and whether they are fewer than one upkeep of the table can need. */

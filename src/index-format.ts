@@ -123,3 +123,18 @@ export async function checkFormat(
 
 /** In an index folder from the start of an adopt of a bucket's copy until the adopt is complete. */
 export const ADOPTING = "adopting";
+/** In the folder of a server that stands by to take an index over, for as long as it does. */
+export const FOLLOWING = "following";
+/**
+ * In the folder of a server whose index a second one can take over: the version of each table that
+ * the copy holds. Another program on the folder shows no more than that, and makes no save.
+ */
+export const PUBLISHED = "published.json";
+
+/** What a program gets that would save in the folder of such a server, or of the second one. */
+export const notWriter = () =>
+  new GroveIndexError(
+    "store_locked",
+    "A second server can take this index over, so only the server that writes it saves here.",
+    { hint: "Send the save to the server." },
+  );

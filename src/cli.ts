@@ -273,6 +273,8 @@ interface SetupFlags {
 
 interface ServeFlags extends BlobFlags, CopyFlags {
   follow?: boolean;
+  takeOver?: boolean;
+  ownUrl?: string;
   config?: string;
   configJson?: string;
   host?: string | true;
@@ -300,6 +302,9 @@ function ownRun(o: ServeFlags, env: NodeJS.ProcessEnv = process.env): ServerRun 
   };
   return Object.keys(run).length ? run : undefined;
 }
+
+/** The exit code of a server that another one took the index over from. It is to be started again. */
+const REPLACED = 75;
 
 /** The entries of the server's configuration. */
 const SERVER_CONFIG = [
@@ -353,6 +358,9 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     throw invalid("--follow needs the copy to follow.", "Add --copy <s3 url>.");
   if (o.savedInCopy && !copy)
     throw invalid("--saved-in-copy needs the copy.", "Add --copy <s3 url>.");
+  if (o.takeOver && !copy) throw invalid("--take-over needs the copy.", "Add --copy <s3 url>.");
+  if (o.ownUrl !== undefined && !o.takeOver)
+    throw invalid("--own-url is for a server with --take-over.", "Add --take-over.");
   // A server is ready on an empty folder, so it makes its own. A follower's is made as it follows.
   if (!o.follow)
     try {
@@ -377,22 +385,27 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   const told = () =>
     void started.promise
       .then((server) => server.takeOver())
-      .then(() => o.follow && io.stdout("This server now writes the index's copy.\n"))
       .catch((error: Error) => io.stderr(`The copy was not taken over: ${error.message}\n`));
-  if (o.savedInCopy && process.platform !== "win32") process.on("SIGUSR2", told);
+  if ((o.savedInCopy || o.takeOver) && process.platform !== "win32") process.on("SIGUSR2", told);
   const server = await startServer({
     log: (line) => (early ? early.push(line) : io.stdout(`${line}\n`)),
     store: copy
       ? { ...store, copy: { ...copy, ...(o.savedInCopy && { savedInCopy: true }) } }
       : store,
-    ...(o.follow && {
-      follow: true,
-      onFollowEnd: (error) => {
-        io.stderr(`The copy can no longer be followed: ${(error as Error).message}\n`);
-        process.exitCode = 1;
-        ended.resolve();
-      },
-    }),
+    ...(o.follow && { follow: true }),
+    ...(o.takeOver && { takeOver: { ...(o.ownUrl && { url: o.ownUrl }) } }),
+    onWriting: () => io.stdout("This server now writes the index's copy.\n"),
+    onFollowEnd: (error) => {
+      const { code, message } = error as GroveIndexError;
+      const replaced = o.takeOver && code === "store_locked";
+      io.stderr(
+        replaced
+          ? "Another server took the index over. This one ends, and its next start stands by.\n"
+          : `The copy can no longer be followed: ${message}\n`,
+      );
+      process.exitCode = replaced ? REPLACED : 1;
+      ended.resolve();
+    },
     collection: o.collection,
     embedder: o.embedder,
     spaces: o.textEndpoint ? [await localTextEmbedder(o.textEndpoint)] : o.spaces,
@@ -1666,6 +1679,14 @@ export function build(io: Io): Command {
     .option(
       "--follow",
       "follow the copy and only read: download it into the empty folder --index names, and answer searches from it",
+    )
+    .option(
+      "--take-over",
+      "run two servers of one index, each with this flag: one writes, the other answers searches and takes over by itself when the first is lost. A save is answered once the copy has it",
+    )
+    .option(
+      "--own-url <url>",
+      "with --take-over: where the other server reaches this one, to pass on the requests that only the writer answers",
     )
     .action((_: ServeFlags, cmd: Command) => {
       readSettings(cmd);

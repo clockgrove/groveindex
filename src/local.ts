@@ -162,11 +162,17 @@ export class LocalIndex implements Index {
     this.state.takingOver = value;
   }
 
+  /** Has the status say what this answers of the copy, on a server that stands by to take it over. */
+  standBy(says: IndexState["standby"]): void {
+    this.state.standby = says;
+  }
+
   async becomeWriter(copy: CopySettings): Promise<void> {
     const { store } = this;
     if (!(store instanceof LanceStore))
       throw invalid("Only an index in a folder publishes a copy.");
     await store.publishTo(copy);
+    this.state.standby = undefined;
     this.state.o.readOnly = false;
     this.state.engine.becomeWriter();
   }

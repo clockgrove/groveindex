@@ -114,6 +114,8 @@ export type StoreSpec =
       copy?: ObjectStoreSettings & {
         env?: Record<string, string | undefined>;
         savedInCopy?: boolean;
+        /** @internal */
+        takeOver?: import("./folder-copy.ts").CopySettings["takeOver"];
       };
     };
 
@@ -137,7 +139,8 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
   if ("memory" in spec) return new MemoryStore();
   const { dir } = spec;
   const copied = o.readOnly ? undefined : spec.copy;
-  if (copied?.savedInCopy) await (await import("./folder-copy.ts")).takeOver(dir, copied);
+  if (copied?.savedInCopy && !copied.takeOver)
+    await (await import("./folder-copy.ts")).takeOver(dir, copied);
   const store = await LanceStore.open(dir, {
     embedders: [o.embedder, ...(o.spaces ?? [])],
     fields: o.fields,
