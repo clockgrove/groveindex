@@ -245,7 +245,7 @@ export function urlCache(
       });
     } catch (error) {
       // It may be opening the file still, which would then be made after the delete.
-      if (!out.closed) await new Promise((resolve) => out.once("close", resolve).destroy());
+      if (!out.closed) await new Promise<void>((done) => out.once("close", done).destroy());
       await rm(temp, { force: true });
       throw error;
     }
