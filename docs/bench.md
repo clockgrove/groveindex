@@ -615,16 +615,18 @@ The machine was busy with other work, which slows every sync call. A disk that i
 
 ### Patches of declared fields
 
-A patch embeds nothing, and writes the rows of its documents again with their vectors. Measured on 2026-12-24 in a folder of 10,000 documents (30,000 rows, 768 numbers per vector) on a local disk, on a machine shared with other work, with 4 threads for each library. Each patch changed one field of 10 documents. `Visible` counts from the start of the patch to the end of the first search with a filter on the new value, which found all of them. Two runs of 60 patches:
+A patch embeds nothing, and writes the rows of its documents again with their vectors. Measured on 2026-12-25 in a folder of 10,000 documents of three passages (768 numbers per vector) on a local disk, on a machine with 4 processors. A field of 1% of the documents was changed each minute, in ten patches of 10 documents a minute, for six minutes. `Visible` counts from the start of the patch to the end of the first search with a filter on the new value that found all of them.
 
-| | Median | 95th percentile |
-| --- | ---: | ---: |
-| Answered | 299 and 385 ms | 418 and 606 ms |
-| Visible | 335 and 429 ms | 466 and 678 ms |
+| 60 patches | Median | 95% within | Longest |
+| --- | ---: | ---: | ---: |
+| Answered | 137 ms | 180 ms | 226 ms |
+| Visible | 165 ms | 217 ms | 262 ms |
 
-A patch wrote 201 KB of new files (median). In a run of 340 patches it was 230 KB each (mean), and the upkeep after them, which took their rows into the indexes, wrote 262 MB, about 770 KB more for each patch.
+To measure yours, set `TMPDIR` to a folder on the disk and run `node scripts/measure-patches.ts 10000 6` from the repository root, with the number of documents and of minutes. The vectors are made from a hash of the words, as a patch embeds nothing. A deployed server is timed the same way, under "While fields change" [below](#cloudflare-container).
 
-Writing only the changed column is not cheaper in general. LanceDB 0.42.1 then writes that column again for every row of each fragment the patch touches. Measured with LanceDB alone, on tables without vectors and with the fragment size of a folder's upkeep, for a patch of 10 documents spread over the library (median of 11):
+On 2026-12-24 a patch of 10 documents wrote 201 KB of new files (median). In a run of 340 patches it was 230 KB each (mean), and the upkeep after them, which took their rows into the indexes, wrote 262 MB, about 770 KB more for each patch.
+
+LanceDB 0.42.1 cannot write one field of a few rows alone. It either writes the whole rows again, with their vectors, or leaves the vectors out and writes the changed column again for every row of each fragment the patch touches. A patch writes whole rows, since the column alone is not cheaper in general: its cost grows with the values of documents that did not change. Measured with LanceDB alone, on tables without vectors and with the fragment size of a folder's upkeep, for a patch of 10 documents spread over the library (median of 11):
 
 | Documents | Few distinct values | A different text of 40 characters in each document |
 | ---: | ---: | ---: |
