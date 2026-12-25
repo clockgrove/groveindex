@@ -26,6 +26,13 @@ export function documents(req: SyncRequest): SourceDocument[] {
     checkId(d.id);
     if (seen.has(d.id)) throw invalid(`Document id "${d.id}" is listed twice.`, { id: d.id });
     seen.add(d.id);
+    // A search reads its hits by their keys, which hold the names of their views.
+    const odd = d.content?.views.find(({ view }) => view.includes("\0"));
+    if (odd)
+      throw invalid(`A view's name in "${d.id}" holds a NUL character, which no filter can name.`, {
+        id: d.id,
+        view: odd.view,
+      });
   }
   return req.documents.map(sourceDocument);
 }

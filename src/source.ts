@@ -249,7 +249,9 @@ export function isSidecarValue(value: unknown): value is FieldValue | boolean {
 export function matchesFieldType(value: unknown, type: FieldType | undefined): value is FieldValue {
   if (type === "number") return typeof value === "number" && Number.isFinite(value);
   if (type === "strings") return Array.isArray(value) && value.every((v) => typeof v === "string");
-  return (type === "string" || type === "version") && typeof value === "string";
+  // A filter that orders versions names those it allows, which it cannot of one with a NUL character.
+  if (type === "version") return typeof value === "string" && !value.includes("\0");
+  return type === "string" && typeof value === "string";
 }
 
 /** Throws `invalid_input` for a field the collection did not declare or a value of the wrong type. */

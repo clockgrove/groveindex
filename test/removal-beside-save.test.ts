@@ -8,7 +8,7 @@ import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
-import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 const timeout = 300_000;
 
@@ -204,13 +204,43 @@ test("an erasure says nothing of a removal whose rows are still there", { timeou
 test("an id that is no text is refused, and nothing of its document stays", async (t) => {
   const { dir, index, ledger } = await program(t);
   const jobs = await index.jobs();
-  const odd = note("half\ud83d");
-  await assert.rejects(index.put(odd), { code: "invalid_input" });
-  await assert.rejects(jobs.submit({ documents: [odd] }), { code: "invalid_input" });
-  await assert.rejects(jobs.sync(listing(odd.id)), { code: "invalid_input" });
+  for (const odd of [note("half\ud83d"), note("nul\0")]) {
+    await assert.rejects(index.put(odd), { code: "invalid_input" });
+    await assert.rejects(jobs.submit({ documents: [odd] }), { code: "invalid_input" });
+    await assert.rejects(jobs.sync(listing(odd.id)), { code: "invalid_input" });
+  }
   // Neither does a file stay of a request that the ledger refuses.
   t.mock.method(ledger, "queue", () => assert.fail("refused"));
   await assert.rejects(index.put(note("a")), /refused/);
   await assert.rejects(jobs.submit({ documents: [note("a")] }), /refused/);
   assert.deepEqual(await readdir(join(dir, "queue")), []);
+});
+
+test("a name that a search filters by holds no NUL character", async (t) => {
+  const dir = await tempDir("nul");
+  const open = (collection: string) =>
+    LocalIndex.open({
+      dir,
+      collection,
+      fields: { edition: "version" },
+      embedder: new ScriptedEmbedder(),
+    });
+  await assert.rejects(open("nul\0"), { code: "invalid_input" });
+  const index = await open("notes");
+  t.after(async () => {
+    await index.close();
+    await cleanup(dir);
+  });
+  const jobs = await index.jobs();
+  const [doc] = listing("a").documents;
+  const views = doc!.content.views.map((view) => ({ ...view, view: "nul\0" }));
+  const named = { documents: [{ ...doc!, content: { ...doc!.content, views } }] };
+  await assert.rejects(index.sync(named), { code: "invalid_input" });
+  await assert.rejects(jobs.sync(named), { code: "invalid_input" });
+  await index.put({ id: "b", markdown: "a page", fields: { edition: "2" } });
+  const fields = { edition: "nul\0" };
+  await assert.rejects(index.put({ id: "b", markdown: "a page", fields }), {
+    code: "invalid_input",
+  });
+  await assert.rejects(index.patch("b", fields), { code: "invalid_input" });
 });

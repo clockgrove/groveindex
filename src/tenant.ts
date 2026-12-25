@@ -8,6 +8,7 @@ import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob
 import {
   checkedQuery,
   checkFilter,
+  checkHeld,
   checkOrder,
   checkLike,
   checkOutliers,
@@ -975,6 +976,7 @@ export class Tenant {
       heldDocuments: (request) =>
         read(() => {
           checkFilter(this.caps, request);
+          checkHeld(this.caps, request.ids);
           return at().heldDocuments(request);
         }),
       get: (request) =>

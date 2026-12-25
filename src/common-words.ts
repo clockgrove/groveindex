@@ -234,11 +234,15 @@ function commonIn(words: string[]): Set<string> {
   return common;
 }
 
+/** The words of a text, each a run of letters and digits. An apostrophe stays in an English word. */
+const splitWords = (text: string): string[] =>
+  (
+    text.replaceAll("\u2019", "'").match(/[\p{L}\p{M}\p{N}\u200c\u200d]+(?:'\p{L}+)*/gu) ?? []
+  ).flatMap((word) => (ENGLISH.has(word.toLowerCase()) ? word : word.split("'")));
+
 /** The words of a query that tell documents apart, or all of them when every one is common. */
 export function tellingWords(query: string): string {
-  const words = (
-    query.replaceAll("\u2019", "'").match(/[\p{L}\p{M}\p{N}\u200c\u200d]+(?:'\p{L}+)*/gu) ?? []
-  ).flatMap((word) => (ENGLISH.has(word.toLowerCase()) ? word : word.split("'")));
+  const words = splitWords(query);
   const plain = words.map((word) =>
     word.includes("'") ? word.toLowerCase() : plainWords(word).toLowerCase(),
   );
@@ -246,3 +250,6 @@ export function tellingWords(query: string): string {
   const telling = words.filter((_, i) => !common.has(plain[i] as string));
   return plainWords((telling.length ? telling : words).join(" "));
 }
+
+/** The words of a quoted phrase, which looks for its common ones too. */
+export const phraseWords = (phrase: string): string => plainWords(splitWords(phrase).join(" "));

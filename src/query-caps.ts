@@ -1,10 +1,12 @@
 import type { Example, FindQuery, FindResult } from "./contract/find.ts";
 import { GroveIndexError } from "./errors.ts";
+import { countWords } from "./find.ts";
+import { HELD_IDS } from "./portable.ts";
 import { pageLimit } from "./search-page.ts";
 
 export interface QueryCaps {
   maxLimit: number;
-  /** Words in one query. The text models read the first few hundred. */
+  /** Words a keyword search looks for in one query. The text models read the first few hundred. */
   maxWords: number;
   maxLike: number;
   maxLikeBytes: number;
@@ -14,6 +16,8 @@ export interface QueryCaps {
   maxFilterValues: number;
   /** Ids one `outliers` compares. */
   maxOutlierIds: number;
+  /** Ids one `held-documents` asks for. */
+  maxHeldIds: number;
   maxConcurrentReads: number;
 }
 
@@ -27,6 +31,7 @@ export function queryCaps(options?: Partial<QueryCaps>): QueryCaps {
     maxFilterTerms: 64,
     maxFilterValues: 10_000,
     maxOutlierIds: 1_000,
+    maxHeldIds: HELD_IDS,
     maxConcurrentReads: 16,
     ...options,
   };
@@ -53,21 +58,20 @@ function bytes(example: Example): number {
   return Buffer.from("image" in example ? example.image : example.audio, "base64").length;
 }
 
+const over = (caps: QueryCaps, key: keyof QueryCaps, why: string) =>
+  new GroveIndexError("invalid_input", `Query exceeds ${key}: ${why}.`, {
+    details: { cap: key, maximum: caps[key] },
+  });
+
 function check(caps: QueryCaps, key: keyof QueryCaps, count: number) {
-  if (count > caps[key])
-    throw new GroveIndexError("invalid_input", `Query exceeds ${key}.`, {
-      details: { cap: key, maximum: caps[key] },
-    });
+  if (count > caps[key]) throw over(caps, key, `${count} is over the limit of ${caps[key]}`);
 }
 
-/** The words of a query, counted no further than one past `most`. */
-function wordsIn(text: string, most: number): number {
+function checkWords(caps: QueryCaps, words: string) {
   // Longer than that many words are in any language, so not worth splitting.
-  if (text.length > 100 * most) return most + 1;
-  let count = 0;
-  for (const { isWordLike } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text))
-    if (isWordLike && ++count > most) break;
-  return count;
+  if (words.length > 100 * caps.maxWords)
+    throw over(caps, "maxWords", `${words.length} characters are more than ${caps.maxWords} words`);
+  check(caps, "maxWords", countWords(words));
 }
 
 export function checkLike(caps: QueryCaps, like: Example | Example[]) {
@@ -83,7 +87,7 @@ export function checkLike(caps: QueryCaps, like: Example | Example[]) {
 export function checkedQuery(caps: QueryCaps, query: FindQuery, collections = 1): FindQuery {
   const limit = query.limit ?? Math.min(pageLimit(query), caps.maxLimit);
   check(caps, "maxLimit", limit);
-  if (query.words) check(caps, "maxWords", wordsIn(query.words, caps.maxWords));
+  if (query.words) checkWords(caps, query.words);
   if (query.merge) {
     check(caps, "maxLimit", query.merge.limit ?? limit);
     check(caps, "maxLike", query.merge.examples.length);
@@ -119,6 +123,8 @@ export function checkOrder({ where = [], filter = [] }: Pick<FindQuery, "where" 
 
 export const checkOutliers = (caps: QueryCaps, ids: string[]) =>
   check(caps, "maxOutlierIds", ids.length);
+
+export const checkHeld = (caps: QueryCaps, ids: string[]) => check(caps, "maxHeldIds", ids.length);
 
 export interface ExampleSearch {
   findWithExamples<T>(

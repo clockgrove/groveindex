@@ -8,7 +8,7 @@ A document is one searchable thing: a photo, a sound file, a note. It has:
 
 | Part | What it is |
 | --- | --- |
-| `id` | Your key for it, unique in its collection. A folder file's id is its `/`-separated path. |
+| `id` | Your key for it, unique in its collection: any text without a NUL character. A folder file's id is its `/`-separated path. |
 | `uri` | Where it lives. Hits return it. |
 | `version` | An opaque string that changes whenever the content changes. A sync compares it to skip work. |
 | `text` | Full-text indexed and embedded. When absent, the values of its non-number fields are used. |
@@ -51,7 +51,7 @@ A collection declares its fields up front, each with a type:
 | `string` | one string | `=`, `!=`, `<`, `>`, `in` |
 | `number` | one finite number | `=`, `!=`, `<`, `>`, `<=`, `>=`, `in` |
 | `strings` | a list of strings | `=` in a `where` expression (`has` as a term): the list holds the value |
-| `version` | one string | as `string`, but `<` and `>` compare as versions, so `"2"` < `"10"` |
+| `version` | one string | as `string`, but `<` and `>` compare as versions, so `"2"` < `"10"`. It holds no NUL character. |
 
 A field name starts with a letter and holds only letters, digits and `_`. It cannot start with `vec_` or reuse a fixed column (`key`, `tree`, `id`, `uri`, `path`, `sha256`, `view`, `viewKind`, `viewAnchor`, `text`, `fields`, `provenance`, `metadata`). Besides your fields, a filter can name `id`, `uri`, `path` and `view`. The `in` operator exists only in structured terms, not in `where` expressions.
 

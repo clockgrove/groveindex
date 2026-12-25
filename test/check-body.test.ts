@@ -37,3 +37,15 @@ test("long valid lists and records pass", () => {
     assert.deepEqual(data, body);
   }
 });
+
+test("the check stops at the first bad entry of short lists too, and names a few unknown keys", () => {
+  const lists = many(many(0, 50), 50);
+  const { issues } = checkBody(z.array(z.array(z.string())), lists);
+  assert.deepEqual(
+    issues?.map(({ path }) => path),
+    [[0, 0]],
+  );
+  const keys = Object.fromEntries(many(0).map((value, i) => [`k${i}`, value]));
+  const { issues: unknown } = checkBody(z.strictObject({}), keys);
+  assert.ok(JSON.stringify(unknown).length < 500);
+});
