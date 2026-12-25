@@ -136,6 +136,8 @@ export interface RefreshOptions {
   partly?: UnreadDocument[];
   /** Whether to record built-from (default true). */
   recordBuiltFrom?: boolean;
+  /** Given what each request to a hosted model was answered, by cache key, before the next one. */
+  kept?: (embedder: string, vectors: CachedVector[]) => Promise<void>;
 }
 
 // Listing can check the first digest alone. A version change lets us compare loaded context too.
@@ -165,6 +167,7 @@ export const embedderRecord = (e: Embedder): EmbedderRecord => ({
 
 export { embedderKey } from "./embedder.ts";
 import { modalityOf } from "./portable.ts";
+import { keepingAnswers } from "./hosted/answers.ts";
 
 export { modalityOf };
 /** The `view` an input's vector is cached under. Every reader and writer of the vector cache keys by it. */
@@ -703,7 +706,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
       if (widened) await store.recordEmbedders(widened);
     }
   });
-  stats.embeddedTexts += await storeCanaries(store, o.embedders);
+  stats.embeddedTexts += await storeCanaries(store, o.embedders, o.kept);
   return stats;
 }
 
@@ -1008,8 +1011,22 @@ export function fitted(model: PassageModel, piece: Piece, labelled: () => string
   });
 }
 
+/** The pieces a refresh makes of a document whose views are all text. */
+export const textPieces = (
+  spaces: Embedder[],
+  item: SourceDocument,
+  views: LoadedView[],
+  fields: Fields,
+): Promise<Piece[]> => {
+  const model = passageModelOf(spaces);
+  return preparePassages(model, item, piecesOf(views, item, fields, model));
+};
+
 const pagesOf = (views: LoadedView[]) =>
   new Set(views.flatMap(({ anchor }) => (anchor && "page" in anchor ? [anchor.page] : []))).size;
+
+/** Embeds this content, and has what each request is answered kept at once. */
+type KeepAll = (some: Wanted[], embed: () => Promise<Float32Array[]>) => Promise<Float32Array[]>;
 
 /** The vectors of a batch's pieces. */
 interface Embedded {
@@ -1025,7 +1042,7 @@ interface Embedded {
  * them. With `damaged`, media that cannot be read goes there by its hash in place of failing.
  */
 export async function embedPieces(
-  { store, tree, embedders }: Pick<RefreshOptions, "store" | "tree" | "embedders">,
+  { store, tree, embedders, kept }: Pick<RefreshOptions, "store" | "tree" | "embedders" | "kept">,
   pieces: Piece[],
   stats: Pick<RefreshStats, "embeddedImages" | "embeddedTexts" | "embeddedAudio" | "embeddedVideo">,
   damaged?: Map<string, GroveIndexError>,
@@ -1049,13 +1066,29 @@ export async function embedPieces(
     return (["image", "text", "audio", "video"] as const).flatMap((modality) => {
       const todo = missing.filter((w) => w.modality === modality);
       if (todo.length === 0) return [];
+      /** Has `kept` told of each answer that `embed` gets for these. */
+      const keepAll: KeepAll = (some, embed) => {
+        if (!kept || !isHosted(space)) return embed();
+        const by = new Map(some.map((w) => [w.content, w]));
+        return keepingAnswers(
+          (items, vectors) =>
+            kept(
+              cacheKey(tree, space),
+              items.map((item, i) => {
+                const { sha256, view } = by.get(item)!;
+                return { sha256, view, vec: vectors[i]! };
+              }),
+            ),
+          embed,
+        );
+      };
       const call: () => Promise<(Float32Array | JobSegment[])[]> = space.jobs?.inputs.includes(
         modality,
       )
         ? () => runJobs(store, tree, serial, space, modality, todo, damaged)
         : modality === "text"
-          ? () => space.embedTexts(todo.map((w) => w.content as string))
-          : () => mediaVectors(space, modality, todo, damaged);
+          ? () => keepAll(todo, () => space.embedTexts(todo.map((w) => w.content as string)))
+          : () => mediaVectors(space, modality, todo, damaged, keepAll);
       return [{ space, modality, todo, result: embedding(modality, todo, call) }];
     });
   });
@@ -1333,7 +1366,7 @@ async function refreshBatch(
  * built with them. What cannot be read has no vector there.
  */
 export async function cacheMedia(
-  o: Pick<RefreshOptions, "store" | "tree" | "embedders">,
+  o: Pick<RefreshOptions, "store" | "tree" | "embedders" | "kept">,
   views: LoadedView[],
 ): Promise<void> {
   const pieces = views.flatMap((v): Piece[] => {
@@ -1394,7 +1427,8 @@ async function mediaVectors(
   space: Embedder,
   modality: "image" | "audio" | "video",
   todo: Wanted[],
-  damaged?: Map<string, GroveIndexError>,
+  damaged: Map<string, GroveIndexError> | undefined,
+  keepAll: KeepAll,
 ): Promise<Float32Array[]> {
   const vectors: Float32Array[] = [];
   const done: Wanted[] = [];
@@ -1404,11 +1438,13 @@ async function mediaVectors(
     if (group.length === 0) return;
     const bytes = () => group.map((w) => w.content as Uint8Array);
     vectors.push(
-      ...(modality === "image"
-        ? await imageVectors(space, group, damaged)
-        : modality === "audio"
-          ? await space.embedAudio!(bytes())
-          : await space.embedVideo!(bytes())),
+      ...(await keepAll(group, () =>
+        modality === "image"
+          ? imageVectors(space, group, damaged)
+          : modality === "audio"
+            ? space.embedAudio!(bytes())
+            : space.embedVideo!(bytes()),
+      )),
     );
     done.push(...group.map(({ content: _embedded, ...w }) => w));
     group = [];

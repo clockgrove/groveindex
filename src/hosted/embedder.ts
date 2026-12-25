@@ -9,6 +9,7 @@ import { checkDeadline, readFetch } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
 import { CHARACTERS } from "../passages.ts";
 import { operation } from "../telemetry.ts";
+import { answered } from "./answers.ts";
 import {
   catalogModel,
   defaultBaseURL,
@@ -89,8 +90,8 @@ export interface HostedUsage {
 
 const USAGE_KEPT = 1000;
 
-/** Carries an error `onUsage` threw past the route's error handling, so the caller gets it as thrown. */
-class UsageCallbackFailure {
+/** Carries an error the caller's own code threw past the route's error handling, so the caller gets it as thrown. */
+class CallbackFailure {
   readonly cause: unknown;
   constructor(cause: unknown) {
     this.cause = cause;
@@ -491,19 +492,37 @@ class Hosted implements HostedEmbedder {
     }
   }
 
+  /** How many of these items the next request takes, within the model's limits: at least one. */
+  #first(items: Iterable<string | Uint8Array>): number {
+    const most = REQUEST_TOKENS[this.hosted.vendor];
+    let count = 0;
+    let tokens = 0;
+    for (const item of items) {
+      if (count === this.#limit) break;
+      if (most !== undefined) tokens += this.#mostTokens(item);
+      if (count > 0 && tokens > (most ?? Infinity)) break;
+      count++;
+    }
+    return count;
+  }
+
+  /** The tokens of an item by the caller's counter, or its bytes, which are never fewer. */
+  #mostTokens(item: string | Uint8Array): number {
+    const bytes = Buffer.byteLength(item);
+    if (typeof item !== "string" || !this.countTokens) return bytes;
+    const count = this.countTokens(item);
+    return Number.isSafeInteger(count) && count >= 0 ? count : bytes;
+  }
+
+  /** What `textRequests` answers for this embedder. */
+  textRequests(): TextRequests {
+    return { atOnce: this.#concurrency, first: (texts) => this.#first(texts) };
+  }
+
   async #embed(kind: HostedInput, items: (string | Uint8Array)[]): Promise<Float32Array[]> {
     const batches: (string | Uint8Array)[][] = [];
-    const most = REQUEST_TOKENS[this.hosted.vendor] ?? Infinity;
-    let bytes = 0;
-    for (const item of items) {
-      const size = Buffer.byteLength(item);
-      const batch = batches.at(-1);
-      if (batch === undefined || batch.length === this.#limit || bytes + size > most) {
-        batches.push([item]);
-        bytes = 0;
-      } else batch.push(item);
-      bytes += size;
-    }
+    for (let at = 0; at < items.length; at += batches.at(-1)!.length)
+      batches.push(items.slice(at, at + this.#first(items.slice(at, at + this.#limit))));
     const results: Float32Array[][] = new Array(batches.length);
     let next = 0;
     let failed = false;
@@ -512,7 +531,12 @@ class Hosted implements HostedEmbedder {
       while (!failed && next < batches.length) {
         const at = next++;
         try {
-          results[at] = await this.#one(kind, batches[at] as (string | Uint8Array)[]);
+          const batch = batches[at]!;
+          const vectors = await this.#one(kind, batch);
+          results[at] = vectors;
+          await answered(batch, vectors).catch((err) => {
+            throw new CallbackFailure(err);
+          });
         } catch (err) {
           if (!failed) first = err;
           failed = true;
@@ -522,7 +546,7 @@ class Hosted implements HostedEmbedder {
     const workers = Math.min(this.#concurrency, batches.length);
     await Promise.all(Array.from({ length: workers }, worker));
     if (failed) {
-      if (first instanceof UsageCallbackFailure) throw first.cause;
+      if (first instanceof CallbackFailure) throw first.cause;
       const limited = rateLimitedFrom(first);
       throw this.#scrubbed(limited ?? first);
     }
@@ -559,7 +583,7 @@ class Hosted implements HostedEmbedder {
       o.onUsage?.({ ...entry });
     } catch (err) {
       // The caller's own error reaches the caller as thrown, and no further batch is sent.
-      throw new UsageCallbackFailure(err);
+      throw new CallbackFailure(err);
     }
   }
 
@@ -597,6 +621,17 @@ class Hosted implements HostedEmbedder {
         : { requestHandler: this.#seam.requestHandler }),
     });
   }
+}
+
+/** How a hosted embedder sends texts: how many requests at once, and how many texts in the next one. */
+export interface TextRequests {
+  atOnce: number;
+  first(texts: Iterable<string>): number;
+}
+
+/** How this embedder sends texts, when it is a hosted one: `embedTexts` sends what `first` counts in one request. */
+export function textRequests(embedder: Embedder): TextRequests | undefined {
+  return embedder instanceof Hosted ? embedder.textRequests() : undefined;
 }
 
 /** Has a search's words embedded by a local copy of the hosted model, loaded on `warm` or first use. */

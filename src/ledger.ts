@@ -579,7 +579,7 @@ export class Ledger {
       let seq = Number(count?.value) - documents.length;
       const first = seq + 1;
       const replaced: number[] = [];
-      const resaved: number[] = [];
+      const removed: number[] = [];
       for (const { id, kind, fields, details, beside } of documents) {
         if (kind !== "patch" && !beside) {
           const older = this.all(
@@ -587,9 +587,7 @@ export class Ledger {
             collection,
             id,
           );
-          replaced.push(...older.map((row) => Number(row.seq)));
-          // A removal records what it leaves itself.
-          if (kind === "put") resaved.push(...older.map((row) => Number(row.seq)));
+          (kind === "put" ? replaced : removed).push(...older.map((row) => Number(row.seq)));
         }
         this.all(
           "INSERT INTO documents VALUES (?, ?, ?, ?, ?, 'waiting', 0, ?, ?, NULL, ?)",
@@ -606,8 +604,9 @@ export class Ledger {
       if (file !== undefined)
         for (const part of new Set(request.parts))
           this.all("INSERT OR IGNORE INTO parts VALUES (?, ?)", file, part);
-      const { files } = this.settle("replaced", replaced);
-      this.outdated(resaved);
+      const { files } = this.settle("replaced", [...replaced, ...removed]);
+      this.outdated(replaced);
+      this.outdated(removed, false);
       return { seqs: documents.map((_, i) => first + i), files, known: false };
     });
   }
@@ -862,18 +861,21 @@ export class Ledger {
         ids ? 1 : null,
         JSON.stringify(ids ?? []),
       );
-      return this.settle(
-        "replaced",
-        rows.map((row) => Number(row.seq)),
-      );
+      const seqs = rows.map((row) => Number(row.seq));
+      this.outdated(seqs, false);
+      return this.settle("replaced", seqs);
     });
   }
 
-  /** Counts a try that failed. The work stays waiting when it is to be tried `again`. */
-  fail(seq: number, error: Failure, again = false): Change {
+  /**
+   * Notes a try that failed, which is `counted` unless it says nothing of the document. The work
+   * stays waiting when it is to be tried `again`.
+   */
+  fail(seq: number, error: Failure, again = false, counted = true): Change {
     return this.write(() => {
       this.all(
-        "UPDATE documents SET tries = tries + 1, error = ? WHERE seq = ? AND state = 'waiting'",
+        "UPDATE documents SET tries = tries + ?, error = ? WHERE seq = ? AND state = 'waiting'",
+        Number(counted),
         error.code,
         seq,
       );
@@ -917,9 +919,11 @@ export class Ledger {
 
   /**
    * Records that queue files and a copy can hold earlier values of these documents, which waited
-   * to be saved. They go as the earlier version of a document that was saved again does.
+   * to be saved, and the vector cache what was embedded of them. They go as the earlier version of
+   * a document that was saved again does. The record of a removal has the ids itself: they are not
+   * `named` here then.
    */
-  private outdated(seqs: number[]) {
+  private outdated(seqs: number[], named = true) {
     const ids: Record<string, string[]> = {};
     for (const { collection, id } of this.all(
       `SELECT DISTINCT collection, id FROM documents WHERE seq IN ${IN}`,
@@ -934,8 +938,9 @@ export class Ledger {
       rewrittenAt: 0,
       vectors: [],
       media: [],
-      unused: false,
-      ids,
+      unused: true,
+      unusedIn: Object.keys(ids),
+      ...(named && { ids }),
       replaced: true,
     } satisfies Removal);
   }

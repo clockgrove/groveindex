@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { inspect } from "node:util";
 import { GroveIndexError } from "../src/errors.ts";
-import { hostedEmbedder } from "../src/hosted/embedder.ts";
+import { hostedEmbedder, textRequests } from "../src/hosted/embedder.ts";
 import { operate, Operation } from "../src/telemetry.ts";
 import {
   HttpStatusError,
@@ -392,4 +392,31 @@ describe("retention", () => {
         e.message.includes('retention must be "zero" or "provider-terms"'),
     );
   });
+});
+
+it("a request takes as many texts as the model's token limit by the caller's counter, and by their bytes without one", async () => {
+  const texts = Array.from({ length: 1000 }, (_, i) => `passage ${i} ${"harbour ".repeat(48)}`);
+  const words = (text: string) => text.trim().split(" ").length;
+  const bytes = texts.reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+  assert.ok(bytes > 300_000);
+  const requests = async (countTokens?: (text: string) => number) => {
+    const sizes: number[] = [];
+    const factory: RouteFactory = (ctx) => ({
+      async embed(_kind, items) {
+        sizes.push(items.length);
+        return items.map(() => new Array<number>(ctx.dimension).fill(1));
+      },
+    });
+    const embedder = hostedEmbedder({ ...base, ...(countTokens && { countTokens }) }, { factory });
+    await embedder.embedTexts(texts);
+    // What a job sends together goes by the same rule.
+    assert.equal(textRequests(embedder)!.first(texts), sizes[0]);
+    return sizes;
+  };
+  assert.deepEqual(await requests(words), [1000]);
+  assert.equal((await requests()).length, 2);
+  // The limit holds by the counter too: 300 texts of 1,000 tokens each.
+  assert.deepEqual(await requests(() => 1000), [300, 300, 300, 100]);
+  // One that cannot count leaves it to the bytes.
+  assert.equal((await requests(() => Number.NaN)).length, 2);
 });

@@ -2,7 +2,7 @@ import { checkDeadline } from "./deadline.ts";
 import type { SpaceDrift } from "./contract/status.ts";
 import { cosine, type Embedder, embedderKey, hostedOf } from "./embedder.ts";
 import { sha256Hex } from "./source.ts";
-import type { Store } from "./store.ts";
+import type { CachedVector, Store } from "./store.ts";
 
 /** The fixed text each hosted space embeds once, so a later re-embedding can be compared with it. */
 export const CANARY_TEXT =
@@ -27,15 +27,23 @@ export async function storedCanary(
 
 /**
  * Embeds the canary in each hosted space that lacks one and stores it; never rewrites a stored one.
- * Returns how many canaries it embedded, the texts `pending()` counted for them.
+ * Returns how many canaries it embedded, the texts `pending()` counted for them. `kept` is given
+ * each one before the next is asked for.
  */
-export async function storeCanaries(store: Store, spaces: Embedder[]): Promise<number> {
+export async function storeCanaries(
+  store: Store,
+  spaces: Embedder[],
+  kept?: (embedder: string, vectors: CachedVector[]) => Promise<void>,
+): Promise<number> {
   let embedded = 0;
   for (const space of spaces) {
     if (!isHosted(space) || (await storedCanary(store, space))) continue;
     const [vec] = await space.embedTexts([CANARY_TEXT]);
     embedded++;
-    if (vec) await store.cacheVectors(embedderKey(space), [{ ...key(), vec }]);
+    if (!vec) continue;
+    const made = [{ ...key(), vec }];
+    await store.cacheVectors(embedderKey(space), made);
+    await kept?.(embedderKey(space), made);
   }
   return embedded;
 }

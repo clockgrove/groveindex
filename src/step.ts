@@ -9,6 +9,7 @@
  * One program at a time prepares the documents of jobs, under the folder's prepare lock. A save
  * that a caller waits for is prepared by the caller's program, which claims it in the ledger.
  */
+import { askTogether, type AskedText } from "./ask-together.ts";
 import { endedBy, endSignal, finishChanges, outside } from "./deadline.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
@@ -22,15 +23,20 @@ import type { IngestJobStatus, IngestRequest, SourceReference } from "./contract
 import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sync.ts";
 import { syncFolders } from "./durable.ts";
 import { patchIndexed } from "./edits.ts";
-import { embedderKey } from "./embedder.ts";
+import { cacheKey, type Embedder, embedderKey, hostedOf } from "./embedder.ts";
 import { GroveIndexError, isDamage } from "./errors.ts";
+import { textRequests } from "./hosted/embedder.ts";
 import {
   cacheMedia,
   checkOwner,
   embedderRecord,
   missingPaths,
+  type RefreshOptions,
   refreshTree,
   type RefreshStats,
+  textPieces,
+  vecKey,
+  wantedBy,
   widenedRecords,
 } from "./indexer.ts";
 import { notWriter, PUBLISHED } from "./index-format.ts";
@@ -43,12 +49,13 @@ import { queueFormat, readsQueueFormat } from "./index-format.ts";
 import { QUEUE_FOLDER, retired } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Queued, Waiting, Work } from "./ledger.ts";
 import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-lock.ts";
-import { settled } from "./portable.ts";
+import { modalityOf, settled } from "./portable.ts";
 import { slots } from "./several.ts";
 import { canonicalizePut, checkId, readPut } from "./push.ts";
 import { locked } from "./reindex.ts";
 import type { Removal } from "./removal.ts";
 import {
+  checkDocument,
   documentMeta,
   type LoadedDocument,
   PUSH_ORIGIN,
@@ -56,6 +63,7 @@ import {
   sha256Hex,
   type SourceDocument,
   type UnreadDocument,
+  viewKind,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, EmbedderRecord, FieldValue, Row, SourceRow, Store } from "./store.ts";
@@ -70,6 +78,8 @@ const STEP_DOCUMENTS = 64;
  * leaves to be made again. A step makes two such groups at most, and commits.
  */
 const CACHE_WORK_MS = 2000;
+/** The most characters that were sent of a document whose texts go to a hosted model with others'. */
+const SHORT = 64 * 1024;
 /** How often a document of a job is tried before it has failed. */
 const TRIES = 3;
 const RETRY_MS = 60_000;
@@ -133,6 +143,39 @@ type QueueFile = {
   documents: Record<string, PutDocument | SyncDocument | SourceReference>;
 };
 
+/** The queue files that were read last, as many as take `most` bytes, and at least one. */
+class ReadFiles {
+  private readonly most: number;
+  private bytes = 0;
+  private readonly files = new Map<string, { file: QueueFile; bytes: number }>();
+
+  constructor(most: number) {
+    this.most = most;
+  }
+
+  get(name: string): QueueFile | undefined {
+    const found = this.files.get(name);
+    if (!found) return;
+    this.files.delete(name);
+    this.files.set(name, found);
+    return found.file;
+  }
+
+  /** Makes room for a file of this many bytes, before it is parsed. */
+  room(bytes: number) {
+    for (const [name, one] of this.files) {
+      if (this.bytes + bytes <= this.most) break;
+      this.files.delete(name);
+      this.bytes -= one.bytes;
+    }
+  }
+
+  add(name: string, file: QueueFile, bytes: number) {
+    this.files.set(name, { file, bytes });
+    this.bytes += bytes;
+  }
+}
+
 /** What a job records of itself in the ledger: names, numbers and codes. */
 interface Details {
   /** Set by a sync that lists the whole origin: what the collection is then built from. */
@@ -148,6 +191,38 @@ type Prepared = {
   seed?: SyncRequest;
   warnings?: ReadProblem[];
 };
+
+/** A waiting save as it was sent, before anything is spent on it. */
+interface Opened {
+  prepared: Prepared;
+  /** The document with the fields that patches set while it waited. */
+  doc: SourceDocument;
+  options: QueueFile["options"];
+  unread: UnreadDocument[];
+  /** Whether the index holds it as sent. */
+  same: boolean;
+}
+
+/** A document of a job whose texts the step sent to the hosted models with those of others. */
+interface Ahead {
+  opened: Opened;
+  /** The vectors of its texts by cache key and content. They are in the vector cache. */
+  vectors: StagedWrites["vectors"];
+  /** How many of them were made for it, and not found. */
+  embedded: number;
+  /** About the bytes that it and its vectors take. */
+  bytes: number;
+  /** Why one of its texts has no vector, and since when. */
+  failed?: { error: unknown; at: number };
+}
+
+/** Vectors of the waiting save `seq` that are not in the vector cache yet. */
+interface Uncached {
+  seq: number;
+  /** The ledger's count of resets when they were made. */
+  resets: number;
+  vectors: StagedWrites["vectors"];
+}
 
 /** What a step made of one waiting document, before the commit. */
 type Made = {
@@ -280,6 +355,37 @@ const preparedBytes = ({ loaded }: Prepared) =>
     loaded.bytes.length,
   );
 
+/** The characters of a value's strings, or more than `most` once they pass it. */
+function lettersOf(value: unknown, most: number): number {
+  if (typeof value === "string") return value.length;
+  if (typeof value !== "object" || value === null) return 0;
+  let sum = 0;
+  for (const part of Object.values(value)) {
+    sum += lettersOf(part, most - sum);
+    if (sum > most) break;
+  }
+  return sum;
+}
+
+/** Whether what was sent of a document is text alone, and brings no vectors. */
+function isText(sent: PutDocument | SyncDocument | SourceReference): boolean {
+  if ("version" in sent && "uri" in sent) {
+    const { content } = sent as SyncDocument;
+    return (
+      !!content &&
+      !content.textVectors &&
+      content.views.every((view) => modalityOf(view.kind) === "text" && !view.vectors)
+    );
+  }
+  const { markdown, document, assetBytes, screenshot } = sent as PutDocument;
+  return (markdown !== undefined || document !== undefined) && !assetBytes && !screenshot;
+}
+
+/** Whether a hosted space made any of these vectors, its canary included. */
+const paidIn = (space: Embedder, tree: string, vectors: StagedWrites["vectors"]) =>
+  hostedOf(space) !== undefined &&
+  [cacheKey(tree, space), embedderKey(space)].some((key) => vectors.get(key)?.size);
+
 const factsOf = (row: Waiting) => (row.details ?? { origin: PUSH_ORIGIN }) as Facts;
 
 /** What the waiting writes make of their documents, in the order they were queued. */
@@ -318,7 +424,9 @@ export class FolderSaves {
   private readonly waited = new Set<number>();
   private readonly canaries: StagedWrites["vectors"] = new Map();
   /** The vectors of the jobs' documents that are made and not yet in the vector cache. */
-  private uncached: { seq: number; resets: number; vectors: StagedWrites["vectors"] }[] = [];
+  private uncached: Uncached[] = [];
+  /** One answer of a hosted model at a time is written to the vector cache. */
+  private readonly keeping = slots(1);
   /** How long the documents of `uncached` took to make together, by this clock. */
   private uncachedMs = 0;
   /**
@@ -888,7 +996,7 @@ export class FolderSaves {
   }
 
   /** The queue file of a waiting document. */
-  private async load(row: Waiting, cache: Map<string, QueueFile>): Promise<QueueFile> {
+  private async load(row: Waiting, cache: ReadFiles): Promise<QueueFile> {
     let name = row.file!;
     let file = cache.get(name);
     if (!file) {
@@ -909,8 +1017,9 @@ export class FolderSaves {
           `The submitted document waits in format ${format}, which this version does not read.`,
           { hint: "It stays waiting for a version of GroveIndex that reads it." },
         );
+      cache.room(bytes.length);
       file = JSON.parse(bytes.toString()) as QueueFile;
-      cache.set(row.file!, file);
+      cache.add(row.file!, file, bytes.length);
     }
     return file;
   }
@@ -1272,18 +1381,43 @@ export class FolderSaves {
           await this.priced(ledger, rows);
           const prepare = async () => {
             const began = performance.now();
-            const files = new Map<string, QueueFile>();
+            const files = new ReadFiles(this.documentLimit);
             let bytes = 0;
+            const ahead = new Map<number, Ahead>();
+            const held = () => [...ahead.values()].reduce((sum, one) => sum + one.bytes, bytes);
             this.group = { written: false, last: false, longestMs: 0 };
-            for (const row of rows) {
+            for (const [i, row] of rows.entries()) {
               // The rest is made in the next steps: what is made stays in memory for the commit.
-              if (bytes > this.documentLimit || this.group.last) break;
+              if (held() > this.documentLimit || this.group.last) break;
               if (this.stopping.signal.aborted || (this.resting && !o.only)) break;
               // Paused, cancelled or replaced since it was taken: nothing is spent on it.
-              if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
+              if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) {
+                ahead.delete(row.seq);
+                continue;
+              }
+              /** When the request that this one's texts were in failed. */
+              let failedAt: number | undefined;
               try {
                 const result = await staged("make", () =>
-                  outside(() => this.make(row, files, taken.known, true)),
+                  outside(async () => {
+                    if (!ahead.has(row.seq)) {
+                      const room = this.documentLimit - held();
+                      try {
+                        await this.askAhead(ledger, rows.slice(i), files, taken.known, ahead, room);
+                      } catch (error) {
+                        ahead.clear();
+                        throw error;
+                      }
+                    }
+                    const ready = ahead.get(row.seq);
+                    // From here on it counts as what is made of it.
+                    ahead.delete(row.seq);
+                    if (ready?.failed) {
+                      failedAt = ready.failed.at;
+                      throw ready.failed.error;
+                    }
+                    return this.make(row, files, taken.known, true, ready);
+                  }),
                 );
                 // A long one goes on in the next step.
                 if (!result) break;
@@ -1296,7 +1430,7 @@ export class FolderSaves {
                 if (ledger.resets() !== taken.resets) continue;
                 // The index is damaged, which is no fault of the document either.
                 if (await store.suspect(error)) throw error;
-                await this.failed(ledger, row, error);
+                await this.failed(ledger, row, error, failedAt);
               }
             }
             // What is left goes to the cache before the commit, which may leave a save waiting.
@@ -1418,7 +1552,7 @@ export class FolderSaves {
         // models hold the work of two steps at most.
         await this.turn(this.callers, async () => {
           const began = performance.now();
-          const files = new Map<string, QueueFile>();
+          const files = new ReadFiles(this.documentLimit);
           for (const { row, taken } of puts) {
             this.stopping.signal.throwIfAborted();
             // Replaced or taken back since it was taken: nothing is spent on it.
@@ -1575,7 +1709,7 @@ export class FolderSaves {
     jobs: for (const job of new Set(rows.map((row) => row.job))) {
       const details = (ledger.job(job)?.details ?? {}) as Details;
       if (details.price !== undefined) continue;
-      const files = new Map<string, QueueFile>();
+      const files = new ReadFiles(this.documentLimit);
       let price: Price = { usd: 0 };
       for (const row of ledger.waiting(this.collection)) {
         if (row.job !== job || row.kind !== "put" || price === "unknown") continue;
@@ -1617,11 +1751,15 @@ export class FolderSaves {
     } satisfies Removal);
   }
 
-  /** Counts a try that failed. A document of a waiting caller fails at once; a job's is tried again. */
-  private async failed(ledger: Ledger, row: Waiting, error: unknown) {
+  /**
+   * Counts a try that failed, unless the service was busy or down. A document of a waiting caller
+   * fails at once; a job's is tried again. Those that failed together `at` once are tried again
+   * together.
+   */
+  private async failed(ledger: Ledger, row: Waiting, error: unknown, at = Date.now()) {
     if (lacking(error) && !this.waited.has(row.seq)) {
       // Another program has what this one lacks. No try is counted.
-      this.pauses.set(row.seq, Date.now() + RETRY_MS);
+      this.pauses.set(row.seq, at + RETRY_MS);
       return;
     }
     const direct = this.waited.has(row.seq);
@@ -1631,10 +1769,10 @@ export class FolderSaves {
     await this.drop(
       ledger.write(() => {
         if (!again) this.leftBehind(ledger);
-        return ledger.fail(row.seq, failureFor(error), again).files;
+        return ledger.fail(row.seq, failureFor(error), again, busy === undefined).files;
       }),
     );
-    if (again) this.pauses.set(row.seq, Date.now() + (busy ?? 1000 * 2 ** row.tries));
+    if (again) this.pauses.set(row.seq, at + (busy ?? 1000 * 2 ** row.tries));
     const op = operation();
     if (op) {
       op.outcome = typed(error).code;
@@ -1643,11 +1781,11 @@ export class FolderSaves {
   }
 
   /** A waiting put as a document to convert: from this program's memory, or from its queue file. */
-  private async read(row: Waiting, files: Map<string, QueueFile>): Promise<Prepared> {
+  private async read(row: Waiting, files: ReadFiles): Promise<Prepared> {
     return this.prepared.get(row.seq) ?? staged("convert", () => this.convert(row, files));
   }
 
-  private async convert(row: Waiting, files: Map<string, QueueFile>): Promise<Prepared> {
+  private async convert(row: Waiting, files: ReadFiles): Promise<Prepared> {
     const { host } = this;
     const facts = factsOf(row);
     if (!row.file) throw new GroveIndexError("unavailable", "The submitted document is missing.");
@@ -1685,20 +1823,181 @@ export class FolderSaves {
     return canonical(sent as PutDocument);
   }
 
+  /** Converts a waiting save, unless it is `prepared`, and compares it with what the index holds. */
+  private async open(
+    row: Waiting,
+    files: ReadFiles,
+    known: Known,
+    prepared?: Prepared,
+  ): Promise<Opened> {
+    const { host } = this;
+    prepared ??= await this.read(row, files);
+    const { doc: sent, warnings = [] } = prepared;
+    const facts = factsOf(row);
+    const { patched } = facts as Patched;
+    const doc = patched ? { ...sent, fields: { ...sent.fields, ...patched } } : sent;
+    const options = row.file ? (await this.load(row, files)).options : undefined;
+    const held = known.held.get(doc.path);
+    checkOwner(doc.id, held, facts.origin);
+    const same =
+      held?.version === doc.version &&
+      !host.store.reindex?.wanted(this.collection).has(doc.path) &&
+      held.meta.split(":", 1)[0] === documentMeta(doc, host.fields) &&
+      !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language));
+    return { prepared, doc, options, unread: warnings.map((w) => ({ id: doc.id, ...w })), same };
+  }
+
+  /** The parts of a long source, which are embedded one after the other. */
+  private spansOf(loaded: LoadedDocument) {
+    const { transcriber, spaces } = this.host;
+    return ingestSpans(
+      { ...loaded, bytes: Buffer.from(loaded.sha256 ?? sha256Hex(loaded.bytes)) },
+      {
+        format: transcriber ? `1+${transcriber.id}@${transcriber.revision}` : "1",
+        embedder: spaces.map(embedderKey).join(","),
+      },
+    );
+  }
+
+  /**
+   * A waiting save whose content is text in one span, with what is to be embedded of it, or nothing
+   * for another one. Of a `short` one only: a longer one is not converted. Says whether it is `long`.
+   */
+  private async textOf(row: Waiting, files: ReadFiles, known: Known, short: boolean) {
+    const { spaces, fields } = this.host;
+    const sent = row.file && (await this.load(row, files)).documents[row.id];
+    if (!sent || !isText(sent)) return;
+    const long = lettersOf(sent, SHORT) > SHORT;
+    if (short && long) return;
+    const opened = await this.open(row, files, known);
+    const { doc, same } = opened;
+    if (same) return { opened, pieces: [], long };
+    checkDocument(doc, fields);
+    const { loaded } = opened.prepared;
+    if (loaded.views.some((view) => modalityOf(viewKind(view)) !== "text")) return;
+    if (this.spansOf(loaded).length > 1) return;
+    return { opened, pieces: await textPieces(spaces, doc, loaded.views, fields), long };
+  }
+
+  /**
+   * Sends the texts of the first of these documents and of the short ones after it to the hosted
+   * models together, and writes each answer to the vector cache before the next request. A first one
+   * that is long goes alone. `ahead` then has the documents, to be made from their vectors. Those
+   * that are not text, or that are cut into spans, are left out, and each is made on its own.
+   * `room` is how many bytes the documents may take; the first one may take more, as it does when
+   * it is made on its own.
+   */
+  private async askAhead(
+    ledger: Ledger,
+    [first, ...after]: Waiting[],
+    files: ReadFiles,
+    known: Known,
+    ahead: Map<number, Ahead>,
+    room: number,
+  ): Promise<void> {
+    const { store, spaces } = this.host;
+    const asked = spaces.flatMap((space) => {
+      const requests = space.jobs?.inputs.includes("text") ? undefined : textRequests(space);
+      const texts = new Map<string, AskedText>();
+      return requests ? [{ space, key: cacheKey(this.collection, space), requests, texts }] : [];
+    });
+    if (!asked.length || !first || this.halfway?.seq === first.seq) return;
+    const stopped = () =>
+      this.stopping.signal.aborted || this.resting || endSignal()?.aborted === true;
+
+    let left = room;
+    const tries = new Map<number, number>();
+    for (const row of [first, ...after]) {
+      const others = row !== first;
+      if (stopped()) return;
+      if (row.kind !== "put" || ahead.has(row.seq)) continue;
+      // One that cannot be read fails with that in its own turn.
+      const text = await this.textOf(row, files, known, others).catch(() => undefined);
+      if (!text) {
+        if (others) continue;
+        return;
+      }
+      const { opened, pieces, long } = text;
+      const wanted = asked.map(({ space }) => wantedBy(space, spaces, pieces));
+      const bytes = wanted.reduce(
+        (sum, { size }, i) => sum + size * asked[i]!.space.dimension * 4,
+        preparedBytes(opened.prepared),
+      );
+      if (others && bytes > left) break;
+      left -= bytes;
+      tries.set(row.seq, row.tries);
+      ahead.set(row.seq, { opened, vectors: new Map(), embedded: 0, bytes });
+      for (const [i, { texts }] of asked.entries())
+        for (const [name, { sha256, view, content }] of wanted[i]!) {
+          const text = texts.get(name);
+          if (text) text.seqs.push(row.seq);
+          else texts.set(name, { sha256, view, content: content as string, seqs: [row.seq] });
+        }
+      if (long) break;
+    }
+
+    const give = (key: string, { seqs }: AskedText, vector: CachedVector) => {
+      for (const seq of seqs) {
+        const { vectors } = ahead.get(seq)!;
+        const own = vectors.get(key) ?? new Map<string, CachedVector>();
+        vectors.set(key, own.set(vecKey(vector.sha256, vector.view), vector));
+      }
+    };
+    await Promise.all(
+      asked.map(async ({ space, key, requests, texts }) => {
+        if (!texts.size) return;
+        for (const vector of await store.cachedVectors(key, [...texts.values()])) {
+          const name = vecKey(vector.sha256, vector.view);
+          give(key, texts.get(name)!, vector);
+          texts.delete(name);
+        }
+        await askTogether(space, requests, [...texts.values()], {
+          live: (seqs) =>
+            new Set(
+              ledger.take(seqs.length, { only: seqs, holder: this.holder }).map(({ seq }) => seq),
+            ),
+          stopped,
+          general: (error) => busyFor(error) !== undefined || lacking(error),
+          last: (seqs) => seqs.some((seq) => tries.get(seq)! + 1 >= TRIES),
+          failed: (seqs, error) => {
+            const at = Date.now();
+            for (const seq of seqs) ahead.get(seq)!.failed ??= { error, at };
+          },
+          keep: async (some, made) => {
+            const resets = ledger.resets();
+            const answered: Uncached[] = [];
+            for (const [i, text] of some.entries()) {
+              const { sha256, view, seqs } = text;
+              const vector: CachedVector = { sha256, view, vec: made[i]! };
+              give(key, text, vector);
+              ahead.get(seqs[0]!)!.embedded++;
+              const vectors = new Map([[key, new Map([[vecKey(sha256, view), vector]])]]);
+              // One that is removed or replaced meanwhile keeps only its own vectors out.
+              for (const seq of seqs) answered.push({ seq, resets, vectors });
+            }
+            await this.keep(answered);
+          },
+        });
+      }),
+    );
+  }
+
   /**
    * Converts and embeds one waiting document in memory. A removal and a patch have nothing to make.
-   * Answers nothing for a job's long document that the next step goes on with.
+   * Answers nothing for a job's long document that the next step goes on with. `ahead` is what the
+   * step already asked for.
    */
   private async make(
     row: Waiting,
-    files: Map<string, QueueFile>,
+    files: ReadFiles,
     known: Known,
     job: boolean,
+    ahead?: Ahead,
   ): Promise<Made | "unchanged" | undefined> {
     const none: Made = { counts: {}, unread: [] };
     if (row.kind !== "put") return none;
-    const kept = this.kept.get(row.seq);
-    if (kept) return kept;
+    const before = this.kept.get(row.seq);
+    if (before) return before;
     const { host } = this;
     const { fields } = host;
     // What every document of the step asks of the index is read once.
@@ -1712,34 +2011,34 @@ export class FolderSaves {
     const tree = this.collection;
     const facts = factsOf(row);
     const resets = (await this.ledger()).resets();
-    const before = job ? this.halfway : undefined;
+    const halfway = job ? this.halfway : undefined;
     if (job) this.halfway = undefined;
-    const begun = before?.seq === row.seq && before.resets === resets ? before : undefined;
-    const prepared = begun?.prepared ?? (await this.read(row, files));
-    const { doc: sent, loaded, seed, warnings = [] } = prepared;
-    const { patched, patchedBy } = facts as Patched;
-    const doc = patched ? { ...sent, fields: { ...sent.fields, ...patched } } : sent;
-    const options = row.file ? (await this.load(row, files)).options : undefined;
-    const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
-    const held = known.held.get(doc.path);
-    checkOwner(doc.id, held, facts.origin);
-    const { reindex } = host.store;
-    if (
-      held?.version === doc.version &&
-      !reindex?.wanted(tree).has(doc.path) &&
-      held.meta.split(":", 1)[0] === documentMeta(doc, fields) &&
-      !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language))
-    )
-      return unread.length ? { ...none, unread } : "unchanged";
+    const begun = halfway?.seq === row.seq && halfway.resets === resets ? halfway : undefined;
+    const { prepared, doc, options, unread, same } =
+      ahead?.opened ?? (await this.open(row, files, known, begun?.prepared));
+    const { loaded, seed } = prepared;
+    const { patchedBy } = facts as Patched;
+    if (same) return unread.length ? { ...none, unread } : "unchanged";
 
     const { store, staged } = stagedStore(base, (write) => locked(host.store, write));
-    for (const [embedder, vectors] of this.canaries)
-      await store.cacheVectors(embedder, [...vectors.values()]);
+    /** The vectors that went to the vector cache already. */
+    const cached = new Set<Float32Array>();
+    /** Writes what a hosted model answered at once: the rest of the document may fail. */
+    const kept: RefreshOptions["kept"] = async (embedder, made) => {
+      const own = new Map(made.map((vector) => [vecKey(vector.sha256, vector.view), vector]));
+      await this.keep([{ seq: row.seq, resets, vectors: new Map([[embedder, own]]) }]);
+      for (const { vec } of made) cached.add(vec);
+    };
+    for (const given of [this.canaries, ahead?.vectors ?? []])
+      for (const [embedder, vectors] of given) {
+        for (const { vec } of vectors.values()) cached.add(vec);
+        await store.cacheVectors(embedder, [...vectors.values()]);
+      }
     if (seed) {
       await host.cacheSent(seed, store);
       await host.checkSent({ ...seed, transcriber: options?.transcriber }, [doc], store);
     }
-    const counts: Counts = begun?.counts ?? {};
+    const counts: Counts = begun?.counts ?? (ahead ? { embeddedTexts: ahead.embedded } : {});
     const refresh = async (into: Store, content: LoadedDocument, whole: boolean) => {
       const stats: RefreshStats = await refreshTree({
         store: into,
@@ -1757,25 +2056,26 @@ export class FolderSaves {
         partial: true,
         span: !whole,
         recordBuiltFrom: false,
+        ...(job && { kept }),
         ...(whole && { partly: unread }),
       });
       for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];
     };
     // A long source is embedded span by span. The vectors of those that ended go to the vector
     // cache in groups too, so a step that is cut off repeats about one group at most.
-    const versions = {
-      format: host.transcriber ? `1+${host.transcriber.id}@${host.transcriber.revision}` : "1",
-      embedder: host.spaces.map(embedderKey).join(","),
-    };
-    const spans = ingestSpans(
-      { ...loaded, bytes: Buffer.from(loaded.sha256 ?? sha256Hex(loaded.bytes)) },
-      versions,
-    );
+    const spans = this.spansOf(loaded);
     let began = this.now();
     /** Hands what was made since the last call to the vector cache's next write. */
     const done = async (vectors: StagedWrites["vectors"]) => {
       const ms = this.now() - began;
-      if (job) await this.cache(row.seq, vectors, ms);
+      const fresh = new Map(
+        [...vectors].map(([key, all]) => [
+          key,
+          new Map([...all].filter(([, vector]) => !cached.has(vector.vec))),
+        ]),
+      );
+      const bought = !ahead || this.host.spaces.some((space) => paidIn(space, tree, fresh));
+      if (job) await this.cache(row.seq, fresh, ms, bought);
       began = this.now();
     };
     if (spans.length > 1)
@@ -1794,7 +2094,7 @@ export class FolderSaves {
         }
       }
     await refresh(store, loaded, true);
-    const whole = await this.forNext(store, loaded);
+    const whole = await this.forNext(store, loaded, job ? kept : undefined);
     // The canary is embedded once, not once for each document of a step.
     for (const [embedder, cached] of staged.vectors)
       for (const [key, vector] of cached)
@@ -1815,14 +2115,18 @@ export class FolderSaves {
    * While a reindex goes on, embeds the document's media with the next embedders as well: the
    * index does not keep it. The save stands also when they fail. Answers whether they have it.
    */
-  private async forNext(store: Store, { views }: LoadedDocument): Promise<boolean> {
+  private async forNext(
+    store: Store,
+    { views }: LoadedDocument,
+    kept: RefreshOptions["kept"],
+  ): Promise<boolean> {
     const { reindex } = this.host.store;
     const embedders = reindex?.forSaves();
     if (!embedders) return !reindex?.building;
     const late = new AbortController();
     try {
       await Promise.race([
-        cacheMedia({ store, tree: this.collection, embedders }, views),
+        cacheMedia({ store, tree: this.collection, embedders, ...(kept && { kept }) }, views),
         sleep(NEXT_MS, undefined, { signal: late.signal }).then(() => {
           throw new Error("The next embedders did not answer.");
         }),
@@ -1841,22 +2145,32 @@ export class FolderSaves {
    * Keeps the vectors that `ms` of work made of the waiting save `seq` for the folder's vector
    * cache. Those that wait are written before the work on one more, as long as the step's longest,
    * could pass the limit. The second time that is so in a step, the step ends instead, and writes
-   * them before its commit.
+   * them before its commit. What was `bought` from a hosted model is written at once.
    */
-  private async cache(seq: number, vectors: StagedWrites["vectors"], ms: number) {
+  private async cache(seq: number, vectors: StagedWrites["vectors"], ms: number, bought: boolean) {
     if (![...vectors.values()].some((cached) => cached.size)) return;
     this.uncached.push({ seq, resets: (await this.ledger()).resets(), vectors });
     this.uncachedMs += ms;
     // What a hosted model made was paid for, however short the work.
-    if (this.host.hosted) return this.cacheMade();
+    if (this.host.hosted && bought) return this.cacheMade();
     this.group.longestMs = Math.max(this.group.longestMs, ms);
     // The next one can take as long, and a kill in it would lose it with those that wait.
     if (this.uncachedMs + this.group.longestMs <= CACHE_WORK_MS) return;
+    // Its texts went out for a whole step, which goes on for them.
+    if (this.host.hosted) return this.cacheMade();
     if (this.group.written) this.group.last = true;
     else {
       this.group.written = true;
       await this.cacheMade();
     }
+  }
+
+  /** Writes what one request to a hosted model was answered, in a write of its own. */
+  private keep(answered: Uncached[]): Promise<void> {
+    return this.keeping(() => {
+      this.uncached.push(...answered);
+      return this.cacheMade();
+    });
   }
 
   /**
