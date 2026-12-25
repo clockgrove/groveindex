@@ -312,6 +312,8 @@ A field with no value is left out.
 
 ### What ran beside a slow save
 
+Once about a tenth of the documents have changed, the upkeep writes the documents table again. With `--saved-in-copy`, saves then wait until the copy has those files. In a large index that takes longer than the 45 seconds a save waits, so a save gets `unavailable`: with 100,000 documents, for a minute or two. Nothing that was answered is lost, and sending the save again is safe. Searches go on.
+
 Saves go on beside the folder's upkeep and the publishes of its copy, and share the processor, the disk and the network with them. Where saves wait for the copy, a slow publish makes them slow by itself. Such work began `latencyMs` before the `time` of its line:
 
 ```json
