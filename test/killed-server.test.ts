@@ -7,7 +7,7 @@ import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
-import { killedAgainAndAgain, killedAt } from "./helpers/killed-server.ts";
+import { killedAgainAndAgain, killedAt, killedInJob } from "./helpers/killed-server.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
@@ -15,6 +15,21 @@ test("a killed server on a folder loses nothing it answered", { timeout: 600_000
   const dir = await tempDir("killed");
   cleanupLast(t, dir);
   await killedAgainAndAgain(t, 12, [0, 1_500], ["--index", dir], {});
+});
+
+test("a server killed inside a job it accepted loses none of its documents", {
+  timeout: 300_000,
+}, async (t) => {
+  const dir = await tempDir("killed-in-job");
+  cleanupLast(t, dir);
+  await killedInJob(async () => {
+    const { url, child, closed } = await serveProcess(t, ["--index", dir], {});
+    const kill = async () => {
+      child.kill("SIGKILL");
+      await closed;
+    };
+    return { client: new GroveIndexClient({ url, key: bearer }), kill };
+  });
 });
 
 test("a server on a folder killed in an index build or a removal recovers", {
