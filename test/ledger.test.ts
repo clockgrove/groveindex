@@ -397,3 +397,41 @@ test("a publish learns which erasures were written since its cut, and when one w
   assert.ok(ledger.lastErasing() > last);
   assert.deepEqual(since(last), ["three"]);
 });
+
+test("a commit and a look at the backlog read no job of the month that has ended", (t) => {
+  const { open, dir } = folder(t);
+  const ledger = open();
+  ledger.queue({ job: "old", collection: "c", documents: [put("a"), put("b")] });
+  ledger.done([1]);
+  ledger.fail(2, { code: "decode_failed" });
+  assert.deepEqual(ledger.backlog(), { waiting: 0, failed: 1 });
+  const before = Date.now();
+  ledger.queue({ job: "new", collection: "c", documents: [put("c"), put("d")] });
+  const { oldest, ...counts } = ledger.backlog();
+  assert.deepEqual(counts, { waiting: 2, failed: 1 });
+  assert.ok(oldest! >= before);
+
+  // What SQLite says that it reads for each statement: rows by an index, and no whole table.
+  const db = new DatabaseSync(join(dir, "ledger.db"));
+  t.after(() => db.close());
+  const plans: string[] = [];
+  const prepare = DatabaseSync.prototype.prepare;
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (/^\s*(SELECT|DELETE)/.test(sql))
+      for (const { detail } of prepare.call(db, `EXPLAIN QUERY PLAN ${sql}`).all())
+        plans.push(String(detail));
+    return prepare.call(this, sql);
+  });
+  ledger.backlog();
+  ledger.reindexing();
+  ledger.forget(Date.now() + 1);
+  assert.ok(plans.length > 5);
+  const waits =
+    /^SCAN \w+ USING (COVERING )?INDEX (documents_(waiting|order|file|failed)|jobs_reindex)\b/;
+  assert.deepEqual(
+    plans.filter((plan) => /^SCAN (documents|jobs|d)\b/.test(plan) && !waits.test(plan)),
+    [],
+  );
+  assert.equal(ledger.job("old"), undefined);
+  assert.equal(ledger.job("new")?.waiting, 2);
+});
