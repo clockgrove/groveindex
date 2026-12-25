@@ -51,6 +51,7 @@ class GroveIndexClient implements Index {
   remove(selector: RemoveSelector): Promise<RemoveResult>;
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
   list(request?: ListRequest): Promise<ListResult>;
   find(query: FindQuery): Promise<FindResult>;
@@ -611,6 +612,27 @@ type GroveIndexErrorCode =
   | "internal";
 ```
 
+### HeldDocumentsRequest
+
+```ts
+/** Document ids to look for, any number of them. Only documents that pass `where` and `filter` are told of. */
+interface HeldDocumentsRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
+  ids: string[];
+}
+```
+
+### HeldDocumentsResult
+
+```ts
+/** Which of the requested ids the index knows, each list in request order. An id in neither is unknown to it. */
+interface HeldDocumentsResult {
+  /** Those in the index now. */
+  ids: string[];
+  /** Those that are not, and were sent: they wait to be indexed. */
+  queued: string[];
+}
+```
+
 ### HeldViewsRequest
 
 ```ts
@@ -649,6 +671,8 @@ interface Index {
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  /** Which of the given document ids are indexed, and which wait to be. Its cost follows the number of ids, not the size of the index. */
+  heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
   list(request?: ListRequest): Promise<ListResult>;
   hasMedia?(

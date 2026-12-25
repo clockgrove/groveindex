@@ -10,6 +10,8 @@ import type { IndexDescription } from "./contract/description.ts";
 import type {
   DocumentSelector,
   GetRequest,
+  HeldDocumentsRequest,
+  HeldDocumentsResult,
   ListRequest,
   ListResult,
   PatchResult,
@@ -516,6 +518,10 @@ export class GroveIndexClient implements Index {
 
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult> {
     return this.read("held-views", request);
+  }
+
+  heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult> {
+    return this.read("held-documents", request);
   }
 
   get(request: GetRequest): Promise<StoredDocument | null> {

@@ -582,6 +582,11 @@ export class LanceStore implements Store {
     this.pins = versions;
   }
 
+  /** Whether the callers' reads see only what the folder's copy holds. */
+  get showsCopy(): boolean {
+    return this.pins !== undefined;
+  }
+
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
     // One that was switched away from shows what it did, until the other has its place.
@@ -1756,14 +1761,16 @@ export class LanceStore implements Store {
     return r as unknown as StoredRow;
   }
 
-  async sidecars(tree: string): Promise<Map<string, SidecarFields>> {
+  async sidecars(tree: string, ids?: string[]): Promise<Map<string, SidecarFields>> {
     const byId = new Map<string, SidecarFields>();
     const table = await this.table(this.layout.rowsName, "read");
     if (!table) return byId;
     const rows = await table
       .query()
       .select(["id", "metadata"])
-      .where(`tree = ${sqlString(tree)} AND metadata IS NOT NULL`)
+      .where(
+        `tree = ${sqlString(tree)} AND metadata IS NOT NULL${ids ? ` AND id IN (${sqlList(ids)})` : ""}`,
+      )
       .toArray();
     for (const row of rows) {
       if (byId.has(row.id)) continue;

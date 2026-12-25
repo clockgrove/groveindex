@@ -191,6 +191,7 @@ const rules = {
   sync: "write",
   pending: "write",
   "held-views": "write",
+  "held-documents": "row",
   put: "write",
   patch: "write",
   remove: "write",
@@ -694,7 +695,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     const passes =
       tenant.standsBy &&
       (isOperation(op)
-        ? rules[op] === "write"
+        ? rules[op] === "write" || op === "held-documents"
         : /^(job|(put-)?part$|mcp$|((take|delete|restore)-)?snapshots?$|reindex)/.test(op));
     return passes ? passOn(c.req.raw, tenant.writer, tenant.peers) : next();
   });
@@ -833,6 +834,8 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
           return c.json(await index.pending(request));
         case "held-views":
           return c.json(await index.heldViews(request));
+        case "held-documents":
+          return c.json(await index.heldDocuments(request));
         case "find": {
           const result = await tenant.findCollections(names, request);
           // A collection's head and freshness reflect writes outside the visible set.

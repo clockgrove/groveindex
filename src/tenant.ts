@@ -940,6 +940,11 @@ export class Tenant {
       status: (options) => read(() => at().status(options)),
       pending: (request) => read(() => at().pending(request)),
       heldViews: (request) => read(() => at().heldViews(request)),
+      heldDocuments: (request) =>
+        read(() => {
+          checkFilter(this.caps, request);
+          return at().heldDocuments(request);
+        }),
       get: (request) =>
         read(async () => {
           checkFilter(this.caps, request);

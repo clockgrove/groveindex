@@ -287,8 +287,8 @@ export interface Store {
   scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors" | "searchText">): AsyncIterable<Hit[]>;
   /** Visit the names of matching rows once, in storage order, reading nothing else of them. */
   names?(filter: FilterTerm[]): AsyncIterable<RowName[]>;
-  /** When supported, look up sidecars without reading vectors or text. */
-  sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
+  /** When supported, look up sidecars without reading vectors or text: every one, or those of `ids`. */
+  sidecars?(tree: string, ids?: string[]): Promise<Map<string, SidecarFields>>;
   /** Invalidate the old head before publishing changed rows and source versions. */
   clearBuiltFrom?(tree: string): Promise<void>;
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;

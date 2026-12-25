@@ -111,7 +111,7 @@ Write includes read. A `sync` with `rebuild: true` that starts other collections
 
 | Operations                                                                    | Minimum access         |
 | ----------------------------------------------------------------------------- | ---------------------- |
-| `find`, `outliers`, `get`, `list`, `media` by hash                            | Read within the filter |
+| `find`, `outliers`, `get`, `list`, `held-documents`, `media` by hash          | Read within the filter |
 | `warm`, `status`, `describe`, `collections`, `capabilities`, `example-vector` | Unfiltered read        |
 | `put`, `patch`, `remove`, `sync`, `pending`, `held-views`, all jobs routes    | Unfiltered write       |
 | `/mcp`                                                                        | Unrestricted write     |

@@ -79,6 +79,7 @@ test("generated configuration authorizes by route and collection before parsing"
     "get",
     "list",
     "media",
+    "held-documents",
     "describe",
     "status",
     "warm",
@@ -92,7 +93,7 @@ test("generated configuration authorizes by route and collection before parsing"
     "jobs/status",
   ]) {
     const path = "/v1/collections/one/" + op;
-    const row = ["find", "outliers", "get", "list", "media"].includes(op);
+    const row = ["find", "outliers", "get", "list", "media", "held-documents"].includes(op);
     const metadata = ["describe", "status", "warm", "example-vector"].includes(op);
     const valid = op.startsWith("jobs") ? 404 : 400;
     assert.equal(await request(filtered.secret, path, "{"), row ? 400 : 403, op);
