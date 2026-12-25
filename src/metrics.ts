@@ -27,6 +27,9 @@ export class Counter {
   }
 }
 
+/** Requests sent to the bucket of a folder's copy and of its snapshots, each try counted, by S3 operation. */
+export const copyRequests = new Counter();
+
 export class Histogram {
   private readonly bounds: number[];
   private readonly values = new Map<

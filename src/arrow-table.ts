@@ -70,3 +70,15 @@ export async function arrowTable(
   const fields = schema.fields.filter(({ name }) => name in columns);
   return new arrow.Table(new arrow.Schema(fields, schema.metadata), columns);
 }
+
+/** The records as whole rows of a table: a column that a record leaves out is null. */
+export async function rowsFor(
+  lancedb: typeof Lance,
+  table: Lance.Table,
+  records: Record<string, unknown>[],
+): Promise<Arrow.Table> {
+  const schema = await table.schema();
+  const blank = Object.fromEntries(schema.fields.map(({ name }) => [name, null]));
+  const whole = records.map((record) => ({ ...blank, ...record }));
+  return arrowTable(lancedb, whole, schema);
+}
