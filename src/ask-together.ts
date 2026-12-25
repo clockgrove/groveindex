@@ -22,6 +22,8 @@ export interface Answers {
   keep(texts: AskedText[], vectors: Float32Array[]): Promise<void>;
   /** Whether a failure is the service's or this program's, so that another request would meet it too. */
   general(error: unknown): boolean;
+  /** Whether one of these documents has failed for good once this try has. */
+  last(seqs: number[]): boolean;
   /** Told of the documents whose text has no vector, and why. */
   failed(seqs: number[], error: unknown): void;
 }
@@ -36,7 +38,8 @@ function refused(error: unknown): boolean {
 
 /**
  * Embeds the texts request by request. A refused request is sent again in halves, until a text that
- * is refused is alone. After a failure that is no text's, or an answer that could not be kept,
+ * is refused is alone. So is one that fails for another reason on the last try of a document, which
+ * then fails for no text but its own. After a failure that is no text's, or an answer that could not be kept,
  * nothing more is sent, and every document that lacks an answer has that error.
  */
 export async function askTogether(
@@ -68,7 +71,8 @@ export async function askTogether(
     } catch (error) {
       if (o.stopped()) return;
       if (o.general(error)) return halt(batch, error);
-      if (batch.length === 1 || !refused(error)) return fail(batch, error);
+      const apart = refused(error) || o.last(batch.flatMap(({ seqs }) => seqs));
+      if (batch.length === 1 || !apart) return fail(batch, error);
       const half = Math.ceil(batch.length / 2);
       await ask(batch.slice(0, half));
       return ask(batch.slice(half));

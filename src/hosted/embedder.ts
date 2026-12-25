@@ -9,6 +9,7 @@ import { checkDeadline, readFetch } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
 import { CHARACTERS } from "../passages.ts";
 import { operation } from "../telemetry.ts";
+import { answered } from "./answers.ts";
 import {
   catalogModel,
   defaultBaseURL,
@@ -89,8 +90,8 @@ export interface HostedUsage {
 
 const USAGE_KEPT = 1000;
 
-/** Carries an error `onUsage` threw past the route's error handling, so the caller gets it as thrown. */
-class UsageCallbackFailure {
+/** Carries an error the caller's own code threw past the route's error handling, so the caller gets it as thrown. */
+class CallbackFailure {
   readonly cause: unknown;
   constructor(cause: unknown) {
     this.cause = cause;
@@ -493,15 +494,24 @@ class Hosted implements HostedEmbedder {
 
   /** How many of these items the next request takes, within the model's limits: at least one. */
   #first(items: Iterable<string | Uint8Array>): number {
-    const most = REQUEST_TOKENS[this.hosted.vendor] ?? Infinity;
+    const most = REQUEST_TOKENS[this.hosted.vendor];
     let count = 0;
-    let bytes = 0;
+    let tokens = 0;
     for (const item of items) {
-      bytes += Buffer.byteLength(item);
-      if (count === this.#limit || (count > 0 && bytes > most)) break;
+      if (count === this.#limit) break;
+      if (most !== undefined) tokens += this.#mostTokens(item);
+      if (count > 0 && tokens > (most ?? Infinity)) break;
       count++;
     }
     return count;
+  }
+
+  /** The tokens of an item by the caller's counter, or its bytes, which are never fewer. */
+  #mostTokens(item: string | Uint8Array): number {
+    const bytes = Buffer.byteLength(item);
+    if (typeof item !== "string" || !this.countTokens) return bytes;
+    const count = this.countTokens(item);
+    return Number.isSafeInteger(count) && count >= 0 ? count : bytes;
   }
 
   /** What `textRequests` answers for this embedder. */
@@ -521,7 +531,12 @@ class Hosted implements HostedEmbedder {
       while (!failed && next < batches.length) {
         const at = next++;
         try {
-          results[at] = await this.#one(kind, batches[at] as (string | Uint8Array)[]);
+          const batch = batches[at]!;
+          const vectors = await this.#one(kind, batch);
+          results[at] = vectors;
+          await answered(batch, vectors).catch((err) => {
+            throw new CallbackFailure(err);
+          });
         } catch (err) {
           if (!failed) first = err;
           failed = true;
@@ -531,7 +546,7 @@ class Hosted implements HostedEmbedder {
     const workers = Math.min(this.#concurrency, batches.length);
     await Promise.all(Array.from({ length: workers }, worker));
     if (failed) {
-      if (first instanceof UsageCallbackFailure) throw first.cause;
+      if (first instanceof CallbackFailure) throw first.cause;
       const limited = rateLimitedFrom(first);
       throw this.#scrubbed(limited ?? first);
     }
@@ -568,7 +583,7 @@ class Hosted implements HostedEmbedder {
       o.onUsage?.({ ...entry });
     } catch (err) {
       // The caller's own error reaches the caller as thrown, and no further batch is sent.
-      throw new UsageCallbackFailure(err);
+      throw new CallbackFailure(err);
     }
   }
 

@@ -31,6 +31,7 @@ import {
   checkOwner,
   embedderRecord,
   missingPaths,
+  type RefreshOptions,
   refreshTree,
   type RefreshStats,
   textPieces,
@@ -142,6 +143,39 @@ type QueueFile = {
   documents: Record<string, PutDocument | SyncDocument | SourceReference>;
 };
 
+/** The queue files that were read last, as many as take `most` bytes, and at least one. */
+class ReadFiles {
+  private readonly most: number;
+  private bytes = 0;
+  private readonly files = new Map<string, { file: QueueFile; bytes: number }>();
+
+  constructor(most: number) {
+    this.most = most;
+  }
+
+  get(name: string): QueueFile | undefined {
+    const found = this.files.get(name);
+    if (!found) return;
+    this.files.delete(name);
+    this.files.set(name, found);
+    return found.file;
+  }
+
+  /** Makes room for a file of this many bytes, before it is parsed. */
+  room(bytes: number) {
+    for (const [name, one] of this.files) {
+      if (this.bytes + bytes <= this.most) break;
+      this.files.delete(name);
+      this.bytes -= one.bytes;
+    }
+  }
+
+  add(name: string, file: QueueFile, bytes: number) {
+    this.files.set(name, { file, bytes });
+    this.bytes += bytes;
+  }
+}
+
 /** What a job records of itself in the ledger: names, numbers and codes. */
 interface Details {
   /** Set by a sync that lists the whole origin: what the collection is then built from. */
@@ -180,6 +214,14 @@ interface Ahead {
   bytes: number;
   /** Why one of its texts has no vector, and since when. */
   failed?: { error: unknown; at: number };
+}
+
+/** Vectors of the waiting save `seq` that are not in the vector cache yet. */
+interface Uncached {
+  seq: number;
+  /** The ledger's count of resets when they were made. */
+  resets: number;
+  vectors: StagedWrites["vectors"];
 }
 
 /** What a step made of one waiting document, before the commit. */
@@ -382,7 +424,9 @@ export class FolderSaves {
   private readonly waited = new Set<number>();
   private readonly canaries: StagedWrites["vectors"] = new Map();
   /** The vectors of the jobs' documents that are made and not yet in the vector cache. */
-  private uncached: { seq: number; resets: number; vectors: StagedWrites["vectors"] }[] = [];
+  private uncached: Uncached[] = [];
+  /** One answer of a hosted model at a time is written to the vector cache. */
+  private readonly keeping = slots(1);
   /** How long the documents of `uncached` took to make together, by this clock. */
   private uncachedMs = 0;
   /**
@@ -952,7 +996,7 @@ export class FolderSaves {
   }
 
   /** The queue file of a waiting document. */
-  private async load(row: Waiting, cache: Map<string, QueueFile>): Promise<QueueFile> {
+  private async load(row: Waiting, cache: ReadFiles): Promise<QueueFile> {
     let name = row.file!;
     let file = cache.get(name);
     if (!file) {
@@ -973,8 +1017,9 @@ export class FolderSaves {
           `The submitted document waits in format ${format}, which this version does not read.`,
           { hint: "It stays waiting for a version of GroveIndex that reads it." },
         );
+      cache.room(bytes.length);
       file = JSON.parse(bytes.toString()) as QueueFile;
-      cache.set(row.file!, file);
+      cache.add(row.file!, file, bytes.length);
     }
     return file;
   }
@@ -1336,7 +1381,7 @@ export class FolderSaves {
           await this.priced(ledger, rows);
           const prepare = async () => {
             const began = performance.now();
-            const files = new Map<string, QueueFile>();
+            const files = new ReadFiles(this.documentLimit);
             let bytes = 0;
             const ahead = new Map<number, Ahead>();
             const held = () => [...ahead.values()].reduce((sum, one) => sum + one.bytes, bytes);
@@ -1507,7 +1552,7 @@ export class FolderSaves {
         // models hold the work of two steps at most.
         await this.turn(this.callers, async () => {
           const began = performance.now();
-          const files = new Map<string, QueueFile>();
+          const files = new ReadFiles(this.documentLimit);
           for (const { row, taken } of puts) {
             this.stopping.signal.throwIfAborted();
             // Replaced or taken back since it was taken: nothing is spent on it.
@@ -1664,7 +1709,7 @@ export class FolderSaves {
     jobs: for (const job of new Set(rows.map((row) => row.job))) {
       const details = (ledger.job(job)?.details ?? {}) as Details;
       if (details.price !== undefined) continue;
-      const files = new Map<string, QueueFile>();
+      const files = new ReadFiles(this.documentLimit);
       let price: Price = { usd: 0 };
       for (const row of ledger.waiting(this.collection)) {
         if (row.job !== job || row.kind !== "put" || price === "unknown") continue;
@@ -1736,11 +1781,11 @@ export class FolderSaves {
   }
 
   /** A waiting put as a document to convert: from this program's memory, or from its queue file. */
-  private async read(row: Waiting, files: Map<string, QueueFile>): Promise<Prepared> {
+  private async read(row: Waiting, files: ReadFiles): Promise<Prepared> {
     return this.prepared.get(row.seq) ?? staged("convert", () => this.convert(row, files));
   }
 
-  private async convert(row: Waiting, files: Map<string, QueueFile>): Promise<Prepared> {
+  private async convert(row: Waiting, files: ReadFiles): Promise<Prepared> {
     const { host } = this;
     const facts = factsOf(row);
     if (!row.file) throw new GroveIndexError("unavailable", "The submitted document is missing.");
@@ -1781,7 +1826,7 @@ export class FolderSaves {
   /** Converts a waiting save, unless it is `prepared`, and compares it with what the index holds. */
   private async open(
     row: Waiting,
-    files: Map<string, QueueFile>,
+    files: ReadFiles,
     known: Known,
     prepared?: Prepared,
   ): Promise<Opened> {
@@ -1816,34 +1861,36 @@ export class FolderSaves {
 
   /**
    * A waiting save whose content is text in one span, with what is to be embedded of it, or nothing
-   * for another one. Of a `short` one only: a longer one is not converted.
+   * for another one. Of a `short` one only: a longer one is not converted. Says whether it is `long`.
    */
-  private async textOf(row: Waiting, files: Map<string, QueueFile>, known: Known, short: boolean) {
+  private async textOf(row: Waiting, files: ReadFiles, known: Known, short: boolean) {
     const { spaces, fields } = this.host;
     const sent = row.file && (await this.load(row, files)).documents[row.id];
-    if (!sent || !isText(sent) || (short && lettersOf(sent, SHORT) > SHORT)) return;
+    if (!sent || !isText(sent)) return;
+    const long = lettersOf(sent, SHORT) > SHORT;
+    if (short && long) return;
     const opened = await this.open(row, files, known);
     const { doc, same } = opened;
-    if (same) return { opened, pieces: [] };
+    if (same) return { opened, pieces: [], long };
     checkDocument(doc, fields);
     const { loaded } = opened.prepared;
     if (loaded.views.some((view) => modalityOf(viewKind(view)) !== "text")) return;
     if (this.spansOf(loaded).length > 1) return;
-    return { opened, pieces: await textPieces(spaces, doc, loaded.views, fields) };
+    return { opened, pieces: await textPieces(spaces, doc, loaded.views, fields), long };
   }
 
   /**
    * Sends the texts of the first of these documents and of the short ones after it to the hosted
-   * models together, and writes each answer to the vector cache before the next request. `ahead`
-   * then has the documents, to be made from their vectors. Those that are not text, or that are cut
-   * into spans, are left out, and each is made on its own. So is one that failed before: what is
-   * wrong with it then fails no other. `room` is how many bytes the documents may take; the first
-   * one may take more, as it does when it is made on its own.
+   * models together, and writes each answer to the vector cache before the next request. A first one
+   * that is long goes alone. `ahead` then has the documents, to be made from their vectors. Those
+   * that are not text, or that are cut into spans, are left out, and each is made on its own.
+   * `room` is how many bytes the documents may take; the first one may take more, as it does when
+   * it is made on its own.
    */
   private async askAhead(
     ledger: Ledger,
     [first, ...after]: Waiting[],
-    files: Map<string, QueueFile>,
+    files: ReadFiles,
     known: Known,
     ahead: Map<number, Ahead>,
     room: number,
@@ -1859,17 +1906,18 @@ export class FolderSaves {
       this.stopping.signal.aborted || this.resting || endSignal()?.aborted === true;
 
     let left = room;
-    for (const row of first.tries ? [first] : [first, ...after]) {
+    const tries = new Map<number, number>();
+    for (const row of [first, ...after]) {
       const others = row !== first;
       if (stopped()) return;
-      if (row.kind !== "put" || ahead.has(row.seq) || (others && row.tries)) continue;
+      if (row.kind !== "put" || ahead.has(row.seq)) continue;
       // One that cannot be read fails with that in its own turn.
       const text = await this.textOf(row, files, known, others).catch(() => undefined);
       if (!text) {
         if (others) continue;
         return;
       }
-      const { opened, pieces } = text;
+      const { opened, pieces, long } = text;
       const wanted = asked.map(({ space }) => wantedBy(space, spaces, pieces));
       const bytes = wanted.reduce(
         (sum, { size }, i) => sum + size * asked[i]!.space.dimension * 4,
@@ -1877,6 +1925,7 @@ export class FolderSaves {
       );
       if (others && bytes > left) break;
       left -= bytes;
+      tries.set(row.seq, row.tries);
       ahead.set(row.seq, { opened, vectors: new Map(), embedded: 0, bytes });
       for (const [i, { texts }] of asked.entries())
         for (const [name, { sha256, view, content }] of wanted[i]!) {
@@ -1884,6 +1933,7 @@ export class FolderSaves {
           if (text) text.seqs.push(row.seq);
           else texts.set(name, { sha256, view, content: content as string, seqs: [row.seq] });
         }
+      if (long) break;
     }
 
     const give = (key: string, { seqs }: AskedText, vector: CachedVector) => {
@@ -1893,8 +1943,6 @@ export class FolderSaves {
         vectors.set(key, own.set(vecKey(vector.sha256, vector.view), vector));
       }
     };
-    // The spaces are asked side by side, and their answers written one after the other.
-    const writing = slots(1);
     await Promise.all(
       asked.map(async ({ space, key, requests, texts }) => {
         if (!texts.size) return;
@@ -1910,12 +1958,14 @@ export class FolderSaves {
             ),
           stopped,
           general: (error) => busyFor(error) !== undefined || lacking(error),
+          last: (seqs) => seqs.some((seq) => tries.get(seq)! + 1 >= TRIES),
           failed: (seqs, error) => {
             const at = Date.now();
             for (const seq of seqs) ahead.get(seq)!.failed ??= { error, at };
           },
           keep: async (some, made) => {
             const resets = ledger.resets();
+            const answered: Uncached[] = [];
             for (const [i, text] of some.entries()) {
               const { sha256, view, seqs } = text;
               const vector: CachedVector = { sha256, view, vec: made[i]! };
@@ -1923,9 +1973,9 @@ export class FolderSaves {
               ahead.get(seqs[0]!)!.embedded++;
               const vectors = new Map([[key, new Map([[vecKey(sha256, view), vector]])]]);
               // One that is removed or replaced meanwhile keeps only its own vectors out.
-              for (const seq of seqs) this.uncached.push({ seq, resets, vectors });
+              for (const seq of seqs) answered.push({ seq, resets, vectors });
             }
-            await writing(() => this.cacheMade());
+            await this.keep(answered);
           },
         });
       }),
@@ -1939,15 +1989,15 @@ export class FolderSaves {
    */
   private async make(
     row: Waiting,
-    files: Map<string, QueueFile>,
+    files: ReadFiles,
     known: Known,
     job: boolean,
     ahead?: Ahead,
   ): Promise<Made | "unchanged" | undefined> {
     const none: Made = { counts: {}, unread: [] };
     if (row.kind !== "put") return none;
-    const kept = this.kept.get(row.seq);
-    if (kept) return kept;
+    const before = this.kept.get(row.seq);
+    if (before) return before;
     const { host } = this;
     const { fields } = host;
     // What every document of the step asks of the index is read once.
@@ -1961,9 +2011,9 @@ export class FolderSaves {
     const tree = this.collection;
     const facts = factsOf(row);
     const resets = (await this.ledger()).resets();
-    const before = job ? this.halfway : undefined;
+    const halfway = job ? this.halfway : undefined;
     if (job) this.halfway = undefined;
-    const begun = before?.seq === row.seq && before.resets === resets ? before : undefined;
+    const begun = halfway?.seq === row.seq && halfway.resets === resets ? halfway : undefined;
     const { prepared, doc, options, unread, same } =
       ahead?.opened ?? (await this.open(row, files, known, begun?.prepared));
     const { loaded, seed } = prepared;
@@ -1971,11 +2021,17 @@ export class FolderSaves {
     if (same) return unread.length ? { ...none, unread } : "unchanged";
 
     const { store, staged } = stagedStore(base, (write) => locked(host.store, write));
-    /** The vectors that are in the vector cache already. */
-    const cached = new Set<CachedVector>();
+    /** The vectors that went to the vector cache already. */
+    const cached = new Set<Float32Array>();
+    /** Writes what a hosted model answered at once: the rest of the document may fail. */
+    const kept: RefreshOptions["kept"] = async (embedder, made) => {
+      const own = new Map(made.map((vector) => [vecKey(vector.sha256, vector.view), vector]));
+      await this.keep([{ seq: row.seq, resets, vectors: new Map([[embedder, own]]) }]);
+      for (const { vec } of made) cached.add(vec);
+    };
     for (const given of [this.canaries, ahead?.vectors ?? []])
       for (const [embedder, vectors] of given) {
-        for (const vector of vectors.values()) cached.add(vector);
+        for (const { vec } of vectors.values()) cached.add(vec);
         await store.cacheVectors(embedder, [...vectors.values()]);
       }
     if (seed) {
@@ -2000,6 +2056,7 @@ export class FolderSaves {
         partial: true,
         span: !whole,
         recordBuiltFrom: false,
+        ...(job && { kept }),
         ...(whole && { partly: unread }),
       });
       for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];
@@ -2014,7 +2071,7 @@ export class FolderSaves {
       const fresh = new Map(
         [...vectors].map(([key, all]) => [
           key,
-          new Map([...all].filter(([, vector]) => !cached.has(vector))),
+          new Map([...all].filter(([, vector]) => !cached.has(vector.vec))),
         ]),
       );
       const bought = !ahead || this.host.spaces.some((space) => paidIn(space, tree, fresh));
@@ -2037,7 +2094,7 @@ export class FolderSaves {
         }
       }
     await refresh(store, loaded, true);
-    const whole = await this.forNext(store, loaded);
+    const whole = await this.forNext(store, loaded, job ? kept : undefined);
     // The canary is embedded once, not once for each document of a step.
     for (const [embedder, cached] of staged.vectors)
       for (const [key, vector] of cached)
@@ -2058,14 +2115,18 @@ export class FolderSaves {
    * While a reindex goes on, embeds the document's media with the next embedders as well: the
    * index does not keep it. The save stands also when they fail. Answers whether they have it.
    */
-  private async forNext(store: Store, { views }: LoadedDocument): Promise<boolean> {
+  private async forNext(
+    store: Store,
+    { views }: LoadedDocument,
+    kept: RefreshOptions["kept"],
+  ): Promise<boolean> {
     const { reindex } = this.host.store;
     const embedders = reindex?.forSaves();
     if (!embedders) return !reindex?.building;
     const late = new AbortController();
     try {
       await Promise.race([
-        cacheMedia({ store, tree: this.collection, embedders }, views),
+        cacheMedia({ store, tree: this.collection, embedders, ...(kept && { kept }) }, views),
         sleep(NEXT_MS, undefined, { signal: late.signal }).then(() => {
           throw new Error("The next embedders did not answer.");
         }),
@@ -2102,6 +2163,14 @@ export class FolderSaves {
       this.group.written = true;
       await this.cacheMade();
     }
+  }
+
+  /** Writes what one request to a hosted model was answered, in a write of its own. */
+  private keep(answered: Uncached[]): Promise<void> {
+    return this.keeping(() => {
+      this.uncached.push(...answered);
+      return this.cacheMade();
+    });
   }
 
   /**
