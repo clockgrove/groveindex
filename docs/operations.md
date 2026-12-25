@@ -152,7 +152,7 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 
 **A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy did not confirm; the last of them may be in it. It still answers searches. Stop it, and send the writes to the new server. Files it was uploading at that moment can stay in the bucket until the new server next completes a removal.
 
-**A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. It deletes a replaced file 2 minutes after the copy names it no more, and leaves [`removal`](privacy.md#removed-documents) out of its status: ask the writer. Only when it could not delete such a file does its status have `removal`, with `complete: false` and an `error`. Each start needs an empty folder. After the writer resets its index, a follower answers from the new index as soon as the copy holds it.
+**A follower** is a server started with `--follow` on a folder that holds no index of its own. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. It deletes a replaced file 2 minutes after the copy names it no more, and leaves [`removal`](privacy.md#removed-documents) out of its status: ask the writer. Only when it could not delete such a file does its status have `removal`, with `complete: false` and an `error`. It can start again on the folder it had. When the copy can no longer be followed, it ends with code 1 and says why. After the writer resets its index, a follower answers from the new index as soon as the copy holds it.
 
 ### A disk that does not outlive the server
 
@@ -175,7 +175,7 @@ gidx serve --config server.json --index /data --copy s3://bucket/index --copy-en
   --take-over --own-url https://a.internal.example.com --peer https://b.internal.example.com
 ```
 
-- **Send requests to either server.** The one that stands by answers searches from its own disk, a moment behind the writer. It passes saves, jobs, parts, snapshots, `held-documents` and `/mcp` on to the writer, with the caller's own credential, at the address the writer gave as `--own-url`. It does so only when that is one of its own `--peer` addresses. Use https: plain http is fine only on a private network, where nobody else can read what the servers send each other. Without these addresses, or while there is no writer, such a request gets 409 `store_locked` with `Retry-After`, and nothing was done: the client library sends it again.
+- **Send requests to either server.** The one that stands by answers searches from its own disk, a moment behind the writer. It passes saves, jobs, parts, snapshots, `held-documents`, a [change of embedders](#change-the-embedder) and `/mcp` on to the writer, with the caller's own credential, at the address the writer gave as `--own-url`. It does so only when that is one of its own `--peer` addresses. Use https: plain http is fine only on a private network, where nobody else can read what the servers send each other. Without these addresses, or while there is no writer, such a request gets 409 `store_locked` with `Retry-After`, and nothing was done: the client library sends it again.
 - **A save** is answered once the copy has it, as with [`--saved-in-copy`](#a-disk-that-does-not-outlive-the-server). So a takeover loses no save that was answered. One that was on its way may be kept, and sending it again is safe.
 - **The writer shows that it lives** by changing one small record in the bucket at least every 5 seconds. When that record has not changed for 30 seconds, the other server takes the index over, and saves go on once it has. A writer sends no such sign while its models are not loaded, its disk is full or it cannot publish, so it is replaced then too. A server that cannot reach the bucket replaces nobody.
 - **A server that was replaced**, as after a pause or while it was cut off, confirms nothing more. It ends with exit code 75. Have a supervisor start it again after any exit, as Docker's `restart: unless-stopped` does.
@@ -228,7 +228,7 @@ A release opens, writes and hands back what the release before it wrote: the ind
 
 ## Logs
 
-The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, one, `damaged`, when the server finds [its index damaged](#a-damaged-index), and one, `undeleted`, when it [could not delete a replaced file](privacy.md#removed-documents), with the error's kind in `failure`. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
+The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. An `elsewhere` line comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, one, `damaged`, when the server finds [its index damaged](#a-damaged-index), and one, `undeleted`, when it [could not delete a replaced file](privacy.md#removed-documents), with the error's kind in `failure`. A [restore of a snapshot](#restore-a-snapshot) ends with one, `restored` or `restore-failed`. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first, as plain text, and a plain line when it takes a copy over: "This server now writes the index's copy." From the library, pass `log` to `startServer` to take the lines yourself.
 
 A line never holds query text, a document's id or content, a file name, or a credential. An `unready` line holds the error's message, which can name the index folder, an embedder or a bucket. A collection the server does not have is left out, because its name is the caller's text.
 
@@ -251,13 +251,13 @@ A line never holds query text, a document's id or content, a file name, or a cre
 
 | Field | On | What it is |
 | --- | --- | --- |
-| `event` | both | `request`, `step`, `elsewhere`, `unready`, `damaged` or `undeleted`. |
+| `event` | both | `request`, `step`, `elsewhere`, `unready`, `damaged`, `undeleted`, `restored` or `restore-failed`. |
 | `requestId` | request | A new id, also returned in the `X-Request-Id` response header. |
 | `tenant` | both | Always `default`. |
 | `keyId` | request | The API key's id. |
 | `kid`, `sub`, `jti` | request | A [signed token](access.md#signed-tokens)'s signing key and claims. |
 | `job` | step | The job's id. |
-| `operation` | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `reindex`, `reindex-start`, `reindex-switch`, `reindex-back`, `reindex-finish`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`. |
+| `operation` | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `reindex`, `reindex-start`, `reindex-switch`, `reindex-back`, `reindex-finish`, `snapshots`, `take-snapshot`, `delete-snapshot`, `restore-snapshot`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`. |
 | `collection` | both | The collection, when the path names one. |
 | `collections` | request | The collections a find over several named. |
 | `hits` | request | Hits returned, for a find. |
@@ -265,10 +265,12 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `computeS` | step | Time spent converting, transcribing and embedding. |
 | `status` | request | The HTTP status. |
 | `outcome` | both | `ok`, or an [error code](errors.md). A step reports the last document that failed in it. |
-| `failure` | both, undeleted | What broke, when the server answers `internal`, a step could not write the index or a file could not be deleted: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
+| `failure` | both, undeleted, restore-failed | What broke, when the server answers `internal`, a step could not write the index, a file could not be deleted or a restore failed: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
 | `reason` | unready | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md). |
 | `table`, `repair` | damaged | The damaged table, and whether the server ends to be started again and repaired. |
-| `message` | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code. |
+| `restore`, `snapshot` | restored, restore-failed | The id of the restore and, once it is made, of its snapshot. |
+| `region`, `location`, `wantedRegion`, `restarts` | elsewhere | As in `server` of the status. |
+| `message` | unready, damaged, restored | The same in words: for `unready`, the error's own message when the reason is an error code. |
 | `usage` | both | The units used, below. |
 
 Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search or a save each of its stages. Stages can overlap. Those of a search are in the [metrics](#metrics). Those of a save:

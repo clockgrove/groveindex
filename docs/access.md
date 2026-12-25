@@ -1,6 +1,6 @@
 # Access
 
-Every HTTP request needs `Authorization: Bearer <credential>`. Use an API key or a [signed token](#signed-tokens). An API key looks like `gidx_<tenantId>_<keyId>_<secret>`. The server selects the tenant from the key. The tenant is `default`, and its id is public. An unknown tenant, an unknown key id and an incorrect secret all return the same 401 `unauthorized`. A valid key outside its permissions gets 403 `forbidden`. `/metrics` takes [its own credential](operations.md#metrics) and no other.
+Every HTTP request but the three [health probes](server.md#warm-up-and-health) needs `Authorization: Bearer <credential>`. Use an API key or a [signed token](#signed-tokens). An API key looks like `gidx_<tenantId>_<keyId>_<secret>`. The server selects the tenant from the key. The tenant is `default`, and its id is public. An unknown tenant, an unknown key id and an incorrect secret all return the same 401 `unauthorized`. A valid key outside its permissions gets 403 `forbidden`. `/metrics` takes [its own credential](operations.md#metrics) and no other.
 
 ## Configure keys
 
@@ -66,7 +66,7 @@ credential=$(gidx token --private-key signing.pem --key-id "$(jq -r '.signingKey
 
 Send only the token to the user over a secure connection. Anyone holding it can use it as a bearer credential until expiry or revocation. Its claims are readable. The server ANDs the signer's `state` term, the token's `groupId` term and all request filters in each queried collection. Dropping the request filter still returns only published documents in group `g7`.
 
-Tokens allow only `find`, `outliers`, `get`, `list` and media by hash, even with no filters. A backend can omit `--filter` on a signer without a base filter for all rows in the allowed collections. Tokens never grant metadata, write, job or MCP access.
+Tokens allow only `find`, `outliers`, `get`, `list`, `held-documents` and media by hash, even with no filters. A backend can omit `--filter` on a signer without a base filter for all rows in the allowed collections. Tokens never grant metadata, write, job or MCP access.
 
 ### Mint from code
 
@@ -113,8 +113,8 @@ Write includes read. A `sync` with `rebuild: true` that starts other collections
 | --- | --- |
 | `find`, `outliers`, `get`, `list`, `held-documents`, `media` by hash | Read within the filter |
 | `warm`, `status`, `describe`, `collections`, `capabilities`, `example-vector` | Unfiltered read |
-| `put`, `patch`, `remove`, `sync`, `pending`, `held-views`, all jobs routes | Unfiltered write |
-| `/mcp` | Unrestricted write |
+| `put`, `patch`, `remove`, `sync`, `pending`, `held-views`, a collection's [parts](server.md#media-in-parts) and jobs routes | Unfiltered write |
+| `/mcp`, `/v1/jobs`, `/v1/reindex`, `/v1/snapshots` | Write with no filter and no list of collections |
 
 `POST /v1/find` needs the permission of `find` in every collection it names. Any valid credential reads `/v1/openapi.json`. With a filtered credential, a find's answer also names the `spaces` searched, so [`findAcross`](library.md#search-across-indexes) can check them.
 

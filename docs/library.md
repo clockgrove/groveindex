@@ -344,7 +344,7 @@ A server goes on with its jobs [by itself](server.md#warm-up-and-health).
 | `folderStatus(index, folder, options?)` | The index's `IndexStatus`, whose `conversion` lists the `converters` that can run here, those `missing` (with their install command), `warnings` and `stale` conversions (`converter_revised`). |
 | `feedSource({ feeds?, opml?, cacheDir, publicOnly?, ffmpeg?, env?, sceneThreshold?, frameEveryS? })` | Podcast feeds (URLs, or the path of an OPML file) as a `Source`, as [`gidx index --feed`](cli.md#podcast-feeds) reads them. Enclosures and transcripts are cached under `cacheDir`; `publicOnly` fetches only public `https` addresses. |
 | `FEED_FIELDS` | The feed source's fields: `feed`, `published`, `duration`, `enclosureType`, `media` |
-| `FOLDER_FIELDS` | The folder's fields: `folder`, `name`, `ext`, `size`, `media`, and from a saved public hit's sidecar `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator`, and `FORMAT_FIELDS` |
+| `FOLDER_FIELDS` | The folder's fields: `folder`, `name`, `ext`, `size`, `media`, and from a saved public hit's sidecar `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator`, `mediaUrl`, and `FORMAT_FIELDS` |
 | `sha256Hex(data)` | The lower-case hex sha256 of bytes or a string |
 
 `folderSource` reads [JSON sidecars](cli.md#gidx-index) beside files. Extra fields travel in `SourceDocument.sidecar` and appear in a hit's `fields`. `syncSource(index, folderSource(root))` reports malformed JSON, invalid fields and clashes with built-in fields in the result’s `leftOut` array and still indexes the file. When listing directly, pass `onLeftOut` to `folderSource` or call `list(undefined, onLeftOut)` to collect sidecar diagnostics. Without either callback, `folderSource(root).list()` throws `invalid_input` for malformed sidecar JSON.
@@ -579,7 +579,7 @@ Pass your own `download` (a `Download`: `(file: PinnedDownload) => Promise<strin
 | --- | --- |
 | `checkFields(fields)` | Returns the declaration, or `invalid_input` for a bad name or type |
 
-A store is a folder, `{ dir, copy?, diskLimit? }`, or `{ memory: true }`. `diskLimit` is [the most bytes the folder may take](operations.md#a-limit-for-the-folder), and the whole disk when absent. The folder's `copy` is `{ uri, options?, credentialsEnv?, env? }`, with an `s3://bucket/prefix` address as `uri`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field is `store_settings_invalid`, and an unset variable `credential_missing`. A copy is never opened with credentials it finds on the machine by itself.
+A store is a folder, `{ dir, copy?, diskLimit? }`, or `{ memory: true }`. `diskLimit` is [the most bytes the folder may take](operations.md#a-limit-for-the-folder), and the whole disk when absent. The folder's `copy` is `{ uri, options?, credentialsEnv?, env?, savedInCopy?, backup? }`, with an `s3://bucket/prefix` address as `uri`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field is `store_settings_invalid`, and an unset variable `credential_missing`. A copy is never opened with credentials it finds on the machine by itself. `savedInCopy: true` is [`--saved-in-copy`](operations.md#a-disk-that-does-not-outlive-the-server), and `backup` the place of a server's [snapshots](operations.md#snapshots): `{ uri, options?, credentialsEnv?, env?, everyMs?, keepMs? }`.
 
 ### List collections
 
@@ -612,7 +612,7 @@ const server = await startServer({
 });
 ```
 
-`store.dir` corresponds to `gidx serve --index`, its `diskLimit` to `--disk-limit`, and its `copy` to `--copy`: `options.endpoint` and `options.region` match `--copy-endpoint` and `--copy-region`. For this server, omitting `credentialsEnv` on a copy selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--copy-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
+`store.dir` corresponds to `gidx serve --index`, its `diskLimit` to `--disk-limit`, and its `copy` to `--copy`, with `copy.backup` for `--backup`: `options.endpoint` and `options.region` match `--copy-endpoint` and `--copy-region`. For this server, omitting `credentialsEnv` on a copy selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--copy-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
 
 `host: "0.0.0.0"` matches bare `--host`. The default is loopback. Server `bodyLimit` (`--body-limit`) applies to the entire HTTP request body. It accepts 1 to 268435456 bytes, default 256 MiB. Larger requests fail with [`payload_too_large`](errors.md) (413).
 
