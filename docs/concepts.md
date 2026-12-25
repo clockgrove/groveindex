@@ -250,9 +250,7 @@ An empty store has no record until its first write. An existing index with a mis
 
 ## Versions
 
-GroveIndex follows [semantic versioning](https://semver.org). Before 1.0 a minor release can change any part of it, and a patch release keeps a program that uses it working.
-
-From 1.0, what works keeps working until the next major version, for:
+GroveIndex follows [semantic versioning](https://semver.org). What works keeps working until the next major version, for:
 
 - the methods, options, results and error codes of the index and the client, as [Library](library.md) describes them;
 - the [HTTP API](server.md#the-v1-contract) under `/v1`;
@@ -263,8 +261,8 @@ A minor release may add fields, options and error codes, so accept the ones you 
 
 The promise leaves out the helper functions and constants: model manifests, vector maths, hashing, downloads and rank fusion.
 
-A client and a server of the same major version work together whatever their minor versions, from 1.0 on. Before 1.0 they need the same minor version. See [the v1 contract](server.md#the-v1-contract).
+A client and a server of the same major version work together whatever their minor versions. See [the v1 contract](server.md#the-v1-contract).
 
 A release never shows an index it cannot read as empty. It stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
 
-From 1.0, a release opens every index written by an earlier release of the same major version. When a release changes how an index is stored, it raises the format version, and the release before it already reads that format. So [two releases in a row can share an index](operations.md#two-releases-on-one-index), and an older one refuses it, even in a server that is already running.
+A release opens every index written by an earlier release of the same major version, with the same models. A default model can change in a minor release: the release's notes then say so, and the index must be rebuilt. When a release changes how an index is stored, it raises the format version, and the release before it already reads that format. So [two releases in a row can share an index](operations.md#two-releases-on-one-index), and an older one refuses it, even in a server that is already running.

@@ -660,7 +660,7 @@ interface HeldViewsResult {
 interface Index {
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
-  /** Open existing tables and load the collection's query models. */
+  /** Open existing tables and load the models that embed a search's words. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   /** Probe live store and model state without starting a load. */
   ready?(options?: ReadOptions): Promise<boolean>;
@@ -924,7 +924,7 @@ interface IngestJobStatus {
   total: number;
   /** Processed, and waiting for the writer to publish them. */
   embedded: number;
-  /** Published. `removed` of them were removals. */
+  /** Published: where a save waits for the index's copy in a bucket, those the copy has. `removed` of them were removals. */
   committed: number;
   removed: number;
   failed: number;
@@ -2267,6 +2267,8 @@ interface AudioSamples {
 interface Embedder {
   /** Load a deferred model without embedding a query. */
   warm?(): Promise<void>;
+  /** Load the part of a deferred model that embeds pictures or sound, where `warm` loads only the part for words. */
+  warmMedia?(): Promise<void>;
   /** Whether the model has loaded. Supplied instances default to ready. */
   ready?(): boolean;
   /** Stable name, e.g. `siglip2-base`. */
@@ -2528,6 +2530,12 @@ function loadSpeech(id: string, modelsDir: string): Promise<Transcriber>;
 function loadTextModel(
   modelsDir: string,
   manifest?: ModelManifest,
+  /** With `later`, answers once the tokenizer is read: `warm` or the first text loads the weights. */
+  {
+    later,
+  }?: {
+    later?: boolean;
+  },
 ): Promise<
   Embedder & {
     passageModel: PassageModel;
@@ -3286,7 +3294,11 @@ interface Provenance {
 /** Whether every copy of removed documents is gone. */
 interface RemovalStatus {
   complete: boolean;
-  /** When the oldest removal with a copy left was made. Every earlier one is complete. */
+  /**
+   * When the oldest removal with a copy left was made. Every earlier one is complete. Absent while
+   * that is not known, as when the index's copy in a bucket still has files to delete, or for some
+   * minutes on a server that took the index over, while its disk can hold copies from before.
+   */
   since?: string;
   /**
    * Collections with documents in the tables of earlier embedders and none in the current one.
@@ -3300,6 +3312,12 @@ interface RemovalStatus {
   backups?: SnapshotRef[];
   /** Set when the place of the snapshots could not be read, so any of them may hold some. */
   backupsUnread?: true;
+  /** Why a file that can hold removed documents was not deleted. It is tried again after a start. */
+  error?: {
+    code: string;
+    message: string;
+    hint?: string;
+  };
 }
 ```
 
@@ -3325,6 +3343,11 @@ type StoreSpec =
     }
   | {
       dir: string;
+      /**
+       * The most bytes the folder may take; as many as its disk has room for when absent. A save
+       * that would pass it fails with `disk_full`, while searches and removals go on.
+       */
+      diskLimit?: number;
       /**
        * Where the folder keeps a copy of itself: an `s3://bucket/prefix` address. The program
        * publishes what is saved there after each answer; a removal waits for it. With
@@ -4160,7 +4183,8 @@ interface RunningServer {
 ### ServerOptions
 
 ```ts
-interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"> {
+interface ServerOptions
+  extends Omit<TenantOptions, "onStep" | "onDamage" | "onUndeleted" | "onBeside"> {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */
@@ -4227,6 +4251,8 @@ interface TenantOptions
   /** How long the sandbox may take to read one file or pushed document and cut it into passages, in
    * milliseconds; 600,000 when absent. */
   documentTimeoutMs?: number;
+  /** Told when each upkeep of the folder and each publish of its copy begins and is over, on its writer. */
+  onBeside?: OnBeside;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */

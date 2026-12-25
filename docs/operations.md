@@ -220,7 +220,7 @@ An index only answers with the embedders it was built with. A server can build i
 
 ## Two releases on one index
 
-From 1.0, a release opens, writes and hands back what the release before it wrote: the index folder, its [copy in a bucket](#a-copy-in-a-bucket) and the work that waits in it. So both can run on an index during an update, and going back one release loses nothing. That holds from one release to the next, not across several.
+A release opens, writes and hands back what the release before it wrote: the index folder, its [copy in a bucket](#a-copy-in-a-bucket) and the work that waits in it. So both can run on an index during an update, and going back one release loses nothing. That holds from one release to the next, not across several.
 
 - **A change of format ships in two releases.** The first reads the new format and goes on writing the old one. The next writes the new one. An index or a copy that holds the new format keeps its number when the first of them writes to it.
 - **A format this release does not read** is refused with [`index_format_unsupported`](errors.md), and nothing is changed or taken over.

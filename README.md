@@ -9,9 +9,9 @@
 
 Type "dog barking" and get the moment it barks. Hand it a photo and get the photos that look like it. Ask "the quarterly budget" and get page 4 of the PDF. GroveIndex ranks every kind of media in one list, and each hit lands on the moment that matched: a video frame, a spoken sentence, a page or a section.
 
-It runs entirely on your machine: use the `gidx` command line, give an agent its MCP tools, or call the TypeScript library. Hosted models come in only when you name them. To share one index between machines, there is also an [HTTP server](docs/server.md), which is a preview.
+It runs entirely on your machine: use the `gidx` command line, give an agent its MCP tools, or call the TypeScript library. Hosted models come in only when you name them. To share one index between machines, there is also an [HTTP server](docs/server.md).
 
-GroveIndex is before 1.0, so a minor release can change any part of it. See [versions](docs/concepts.md#versions).
+What works keeps working until the next major version: see [versions](docs/concepts.md#versions).
 
 ## Quick start
 
