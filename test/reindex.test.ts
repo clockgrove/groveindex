@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { cp, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { LanceStore, TableLayout } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
+import { settle } from "../src/restore.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
@@ -83,4 +84,49 @@ test("the tables of a reindex keep their documents, and a removal takes its own 
   await last.release();
   assert.equal(existsSync(join(dir, `${old}.lance`)), false);
   assert.deepEqual(await after.finishRemoval({ now: true }), { complete: true });
+});
+
+test("a state from the middle of a build goes on as that, without what was removed since", async (t) => {
+  const root = await tempDir("reindex-restored");
+  cleanupLast(t, root);
+  const open = async (name: string, id?: string) => {
+    const embedder = Object.assign(new ScriptedEmbedder(4), id && { id }) as never;
+    const index = await LocalIndex.open({ dir: join(root, name), embedder, fields: {} });
+    t.after(() => index.close());
+    return { index, store: index.lanceStore! };
+  };
+  const first = await open("now");
+  await first.index.put(["heron", "zebrafish"].map((id) => ({ id, markdown: `a ${id} here` })));
+  const layout = first.store.layoutOf([next]);
+  // The job that fills the table can be in a copy without the mark of the table.
+  await fill(first.store, layout);
+  assert.deepEqual(await first.store.aside(), [layout.rowsName]);
+  await first.index.close();
+  await cp(join(root, "now"), join(root, "then"), { recursive: true });
+
+  const now = await open("now");
+  await now.index.remove(["zebrafish"]);
+  const then = await open("then");
+  const ledgers = { now: (await now.store.ledger())!, then: (await then.store.ledger())! };
+  await settle(
+    { store: now.store, ledger: ledgers.now },
+    { store: then.store, ledger: ledgers.then },
+    join(root, "lists.db"),
+    false,
+  );
+  assert.deepEqual(await then.store.aside(), [layout.rowsName]);
+  assert.equal((await then.store.removal()).complete, false);
+  assert.deepEqual(await then.index.finishRemoval({ now: true }), { complete: true });
+  for (const table of [then.store.documentsTable, layout.rowsName])
+    assert.equal(await holds(then.store.dir, table, "zebrafish"), false);
+  const same = { total: 1, lacking: [], over: [] };
+  assert.deepEqual(await then.store.differences(layout.rowsName), same);
+
+  // The table is there from the first rows on, and counts from the switch on.
+  const other = await open("then", "next");
+  assert.deepEqual([await then.store.counts(), await other.store.counts()], [true, false]);
+  const held = await then.store.hold();
+  await then.store.switchTo(layout, [next]);
+  await held.release();
+  assert.deepEqual([await then.store.counts(), await other.store.counts()], [false, true]);
 });
