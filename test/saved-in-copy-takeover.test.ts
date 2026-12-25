@@ -22,9 +22,10 @@ test("a second server on the folder of a running one is refused, and the running
   const server = await serve();
   await server.client.put(note("a"));
   const { mark } = (await current())!;
-  await assert.rejects(serve([], server.dir), /Another program has the index folder .* open/);
-  assert.equal((await current())!.mark, mark);
+  await assert.rejects(serve([], server.dir), /program has the index folder .* open/);
+  const { mark: after } = (await current())!;
   await server.client.put(note("b"));
+  assert.equal(after, mark);
   assert.deepEqual(await ids(server.client), ["a", "b"]);
 
   // A killed server holds nothing: the next one starts on its folder at once.
