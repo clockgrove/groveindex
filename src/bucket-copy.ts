@@ -1624,6 +1624,17 @@ async function fill(
   await rename(part, join(dir, "ledger.db"));
 }
 
+/**
+ * Applies the change files in one transaction: one for each would put the ledger on the disk as
+ * often. Answers which file does not fit, and then none was applied.
+ */
+export function applyChanges(db: DatabaseSync, files: Uint8Array[]): number | undefined {
+  db.exec("BEGIN");
+  const wrong = files.findIndex((file) => !db.applyChangeset(file));
+  db.exec(wrong < 0 ? "COMMIT" : "ROLLBACK");
+  return wrong < 0 ? undefined : wrong;
+}
+
 /** Builds the ledger that a record names in the file `part`, and answers the queue files it names. */
 async function buildLedger(
   bucket: Bucket,
@@ -1662,8 +1673,8 @@ async function buildLedger(
     ]);
     if (JSON.stringify(Object.entries(held).sort()) !== JSON.stringify(copied.sort()))
       throw unfit("its base does not hold this version's tables");
-    for (const [i, file] of files.entries())
-      if (!db.applyChangeset(file)) throw unfit(`change file ${i + 1} does not fit its base`);
+    const wrong = applyChanges(db, files);
+    if (wrong !== undefined) throw unfit(`change file ${wrong + 1} does not fit its base`);
     // With the ledger, in one file: no kill leaves a folder that has the rows' files and not this.
     const erasure = db.prepare("INSERT OR REPLACE INTO erasures VALUES (?, ?)");
     for (const removal of record.erasures ?? []) erasure.run(removal.id, JSON.stringify(removal));
