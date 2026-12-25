@@ -791,8 +791,8 @@ export class Tenant {
    */
   private async saved<T>(work: () => Promise<T>, index: Index): Promise<T> {
     const save = async () => {
-      const result = await this.write(index, () => confirmedLater(work));
-      if (index instanceof LocalIndex) await index.reported(() => index.confirmed());
+      const { result, until } = await this.write(index, () => confirmedLater(work));
+      if (index instanceof LocalIndex) await index.reported(() => index.confirmed(until));
       return result;
     };
     const store = index instanceof LocalIndex ? index.lanceStore : undefined;

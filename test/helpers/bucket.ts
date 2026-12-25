@@ -231,8 +231,8 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
     const dropped = cuts.find((cut) => cut.times > 0 && of(cut));
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
-    if (req.method === "DELETE") await deleting?.(`/${key}`);
     if (req.method !== "PUT") {
+      if (req.method === "DELETE") await deleting?.(`/${key}`);
       const held = req.method === "GET" && late?.lost && key.endsWith(late.key) && late;
       await forward(req, res, key, !!dropped);
       if (held) held.read();
