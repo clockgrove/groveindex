@@ -84,7 +84,7 @@ const keyPart = (s: string): string =>
  * A row's key: its tree, path and view part. Tree and path are escaped; `view` is a part already
  * built from escaped names, so a synthetic row's `#` suffix never equals a source view's name.
  */
-const rowKey = (tree: string, path: string, view: string): string =>
+export const rowKey = (tree: string, path: string, view: string): string =>
   `${keyPart(tree)}:${keyPart(path)}#${view}`;
 
 /** The key of a view that a source loaded, by the name its rows have. */
@@ -375,7 +375,7 @@ export interface Wanted {
 }
 
 /** The distinct content one space embeds or reads from its cache for these pieces, by cache key. */
-function wantedBy(
+export function wantedBy(
   space: Embedder,
   spaces: Embedder[],
   pieces: Piece[],

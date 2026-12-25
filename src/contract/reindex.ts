@@ -25,9 +25,12 @@ export interface ReindexStatus {
   blocked?: { code: string; message: string };
 }
 
-/** What a build would do. Asking spends nothing. */
+/**
+ * How it stands and, unless a job builds, what a build would do. Asking spends nothing. The
+ * documents are read for it, while the state of a job is known at once.
+ */
 export interface ReindexPlan extends ReindexStatus {
-  spaces: PendingResult["spaces"];
-  price: Price;
-  disk: { neededBytes: number; freeBytes: number };
+  spaces?: PendingResult["spaces"];
+  price?: Price;
+  disk?: { neededBytes: number; freeBytes: number };
 }

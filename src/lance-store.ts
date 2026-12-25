@@ -2298,7 +2298,8 @@ export class LanceStore implements Store {
     const vectors = ({ spaces }: TableLayout) =>
       4 * parts * spaces.reduce((sum, { dimension }) => sum + dimension, 0);
     const rest = Math.max(0, (await this.measured()).table - vectors(this.layout));
-    return 2 * (rest + vectors(layout));
+    // The table can be written again once, and the cache keeps what was embedded.
+    return 2 * (rest + vectors(layout)) + vectors(layout);
   }
 
   /** Marks a table as one that a reindex fills, before it has rows. The caller holds the step lock. */
@@ -2314,7 +2315,8 @@ export class LanceStore implements Store {
   async putBeside(
     layout: TableLayout,
     documents: { of: Stamped; records: Record<string, unknown>[] }[],
-  ): Promise<void> {
+  ): Promise<Stamped[]> {
+    const written: Stamped[] = [];
     for (const [tree, group] of Map.groupBy(documents, ({ of }) => of.tree)) {
       const paths = group.map(({ of }) => of.path);
       const now = await this.stamps(this.layout.rowsName, { tree, paths });
@@ -2356,7 +2358,9 @@ export class LanceStore implements Store {
       await this.surely(t, async () =>
         merge(t, "key", takesOut ? where : undefined).execute(await this.wholeRows(t, records)),
       );
+      written.push(...whole.map(({ of }) => of));
     }
+    return written;
   }
 
   /** Commits again what lost to the upkeep. */

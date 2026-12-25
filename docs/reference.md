@@ -1157,11 +1157,14 @@ type ReindexAction = "start" | "switch" | "back" | "finish";
 ### ReindexPlan
 
 ```ts
-/** What a build would do. Asking spends nothing. */
+/**
+ * How it stands and, unless a job builds, what a build would do. Asking spends nothing. The
+ * documents are read for it, while the state of a job is known at once.
+ */
 interface ReindexPlan extends ReindexStatus {
-  spaces: PendingResult["spaces"];
-  price: Price;
-  disk: {
+  spaces?: PendingResult["spaces"];
+  price?: Price;
+  disk?: {
     neededBytes: number;
     freeBytes: number;
   };

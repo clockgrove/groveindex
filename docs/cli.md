@@ -453,7 +453,7 @@ gidx reindex --server <url>            # what it takes, and how far it is
 gidx reindex --server <url> --start
 ```
 
-Builds a server's index for the embedder its `--next-embedder` names, beside the one in use, and switches to it. [Change the embedder](operations.md#change-the-embedder) describes the steps. Without an option it prints the documents, those that are missing, the price and the disk space, and changes nothing. `gidx job <id>` pauses, resumes or cancels the build. `gidx status` shows it too.
+Builds a server's index for the embedder its `--next-embedder` names, beside the one in use, and switches to it. [Change the embedder](operations.md#change-the-embedder) describes the steps. Without an option it prints the documents, those that are missing, the price and the disk space, and changes nothing. While a build goes on, it prints how far that is. `gidx job <id>` pauses, resumes or cancels the build. `gidx status` shows it too.
 
 | Option     | What it does                                                                            |
 | ---------- | --------------------------------------------------------------------------------------- |

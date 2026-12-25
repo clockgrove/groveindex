@@ -150,16 +150,16 @@ function reindexLines(r: ReindexStatus): string[] {
 
 function planLines(r: ReindexPlan): string[] {
   const mib = (bytes: number) => `${Math.ceil(bytes / 2 ** 20)} MiB`;
-  const work = (s: ReindexPlan["spaces"][number]) =>
+  const work = (s: NonNullable<ReindexPlan["spaces"]>[number]) =>
     (["texts", "images", "audio", "video"] as const)
       .filter((kind) => s[kind] > 0)
       .map((kind) => `${s[kind]} ${kind}`)
       .join(", ") || "nothing";
   return [
     ...reindexLines(r),
-    ...r.spaces.map((s) => `to embed with ${s.space}: ${work(s)}`),
-    `price: ${r.price === "unknown" ? "unknown" : `$${r.price.usd}`}`,
-    `disk: needs ${mib(r.disk.neededBytes)}, ${mib(r.disk.freeBytes)} free`,
+    ...(r.spaces ?? []).map((s) => `to embed with ${s.space}: ${work(s)}`),
+    ...(r.price ? [`price: ${r.price === "unknown" ? "unknown" : `$${r.price.usd}`}`] : []),
+    ...(r.disk ? [`disk: needs ${mib(r.disk.neededBytes)}, ${mib(r.disk.freeBytes)} free`] : []),
   ];
 }
 

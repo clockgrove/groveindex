@@ -436,9 +436,11 @@ export const ANSWERS = {
 export const JOB_ANSWER = job;
 export const REINDEX_ANSWER: z.ZodType<ReindexStatus> = reindex;
 export const REINDEX_PLAN_ANSWER = reindex.extend({
-  spaces: spacesWork.describe("What each embedder still has to embed."),
-  price,
-  disk: z.object({ neededBytes: count, freeBytes: count }),
+  spaces: spacesWork
+    .describe("What each embedder still has to embed. Absent, with `price` and `disk`, in a build.")
+    .optional(),
+  price: price.optional(),
+  disk: z.object({ neededBytes: count, freeBytes: count }).optional(),
 }) as unknown as z.ZodType<ReindexPlan>;
 export const CAPABILITIES_ANSWER: z.ZodType<Capabilities> = z.object({
   version: z.string().describe("The server's GroveIndex version."),
