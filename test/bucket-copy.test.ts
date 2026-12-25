@@ -43,7 +43,7 @@ import {
   restore,
 } from "../src/bucket-copy.ts";
 import { versionOf } from "../src/lance-files.ts";
-import { COPIED, Ledger } from "../src/ledger.ts";
+import { BESIDE, COPIED, Ledger } from "../src/ledger.ts";
 import type { Removal } from "../src/removal.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
@@ -212,6 +212,21 @@ test("a writer that shows that it lives goes on writing while it deletes from it
   await work();
   await copy.publish();
   assert.deepEqual(failures, []);
+});
+
+test("the marks of a change of embedders in a copy are those of its tables", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy, ledger } = await folderWithCopy(t);
+  const { options } = copy as unknown as { options: { afterCut?: () => Promise<void> } };
+  options.afterCut = async () => ledger.fact(`${BESIDE}documents_old`);
+  await copy.publish();
+  const dir = await tempDir("taken");
+  cleanupLast(t, dir);
+  await adopt(bucket, dir, { format });
+  const own = new Ledger(dir);
+  t.after(() => own.close());
+  assert.deepEqual(own.facts(BESIDE), ["documents_old"]);
 });
 
 test("an erasure recorded while a publish reads the tables is in the ledger of whoever takes the copy", {

@@ -74,6 +74,11 @@ export class Uncertain extends GroveIndexError {
   }
 }
 
+const otherEmbedders = () =>
+  new GroveIndexError("embedder_changed", "The snapshot is of other embedders or fields.", {
+    hint: "Start the server with the embedders and fields the index had then, and restore it there.",
+  });
+
 /**
  * Makes a snapshot the state of the index. A failure has changed nothing, but for `Uncertain`.
  * After an answer, or that error, the folder is no longer the index's.
@@ -84,10 +89,7 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
   // One that a later version took can be of a form that this one does not read.
   readable({ record: manifest.record, etag: "" }, FOLDER_FORMAT_VERSION);
   const documents = Object.keys(manifest.record.tables).filter((t) => t.startsWith("documents_"));
-  if (documents.length && !documents.includes(store.documentsTable))
-    throw new GroveIndexError("embedder_changed", "The snapshot is of other embedders or fields.", {
-      hint: "Start the server with the embedders and fields the index had then, and restore it there.",
-    });
+  if (documents.length && !documents.includes(store.documentsTable)) throw otherEmbedders();
   const beside = join(dir, RESTORING);
   const note = join(dir, RESTORED);
   if (!(await clearRestoring(dir)))
@@ -115,15 +117,19 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
     await linked(dir, beside, here);
     await fill(backups.view(manifest), beside, manifest.record, { mark: token });
     signal.throwIfAborted();
+    // It can hold the table of a change of embedders beside the one that counted then.
+    target = store.like(beside);
+    if (!(await target.counts())) throw otherEmbedders();
 
     // What is saved after the present state was kept would be in neither.
     o.refuse();
     held.push(await store.hold({ signal }));
+    if (!(await store.counts()))
+      throw new GroveIndexError("conflict", "The server changed its embedders meanwhile.");
     const now = await keptNow(o, note, held);
     // A second server must not take this one for lost, however long the next steps take.
     ledger.restoring = true;
     signs = o.signs();
-    target = store.like(beside);
     own = new Ledger(beside);
     const left = await settle(
       { store, ledger },
@@ -349,7 +355,11 @@ export async function settle(
           ids.set(collection, [...(ids.get(collection) ?? []), id]);
           drop.run(collection, id);
         }
-        for (const [collection, paths] of ids) await then.store.removePaths(collection, paths);
+        for (const [collection, paths] of ids)
+          await then.store.batch(async () => {
+            await then.store.removePaths(collection, paths);
+            await then.store.removeSources(collection, paths);
+          });
         removedAgain += found.length;
       }
     }

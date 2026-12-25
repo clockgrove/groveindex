@@ -832,6 +832,8 @@ interface IndexStatus {
     freeBytes: number;
     low: boolean;
   };
+  /** A change of embedders that is being built, or that `finish` has not ended yet. */
+  reindex?: ReindexStatus;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**
@@ -1133,6 +1135,43 @@ interface Queued {
 interface ReadOptions {
   deadlineMs?: number;
   signal?: AbortSignal;
+}
+```
+
+### ReindexStatus
+
+```ts
+interface ReindexStatus {
+  /**
+   * `none`: nothing was built. `building`: the job fills the new table. `paused`: by hand, or
+   * `blocked` says why. `missing`: everything is there but the documents `missing` counts.
+   * `switched`: searches read the new table, and the one before is kept for `back`.
+   */
+  state: "none" | "building" | "paused" | "missing" | "switched";
+  /** The embedders searches use now. */
+  from: {
+    id: string;
+    revision: string;
+  }[];
+  /** The other set, as the server's settings name it. Absent when they name none. */
+  to?: {
+    id: string;
+    revision: string;
+  }[];
+  /** The job that builds. */
+  job?: string;
+  /** The documents of the index, and those the new table has as they are now. */
+  documents: number;
+  done: number;
+  /** Documents that a sync has to send again, of which `ids` names the first 100. */
+  missing?: {
+    documents: number;
+    ids: string[];
+  };
+  blocked?: {
+    code: string;
+    message: string;
+  };
 }
 ```
 
