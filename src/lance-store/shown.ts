@@ -115,9 +115,9 @@ export abstract class LanceShown extends LanceFolder {
       .sort((a, b) => a.version - b.version);
     const inPlace = versions.findLast(({ at }) => at <= cutoff)?.version ?? 0;
     const first = Math.min(inPlace, ...read);
-    // The clock may have been set back between two versions, and a second less keeps those made in
-    // the same moment.
+    // The clock may have been set back between two versions. LanceDB deletes those made before this
+    // time, and keeps one made at it.
     const times = versions.filter(({ version }) => version >= first).map(({ at }) => at);
-    return { versions, first, before: Math.max(0, Math.min(...times) - 1000) };
+    return { versions, first, before: Math.max(0, Math.min(...times)) };
   }
 }

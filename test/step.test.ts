@@ -2,20 +2,22 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Table } from "@lancedb/lancedb";
 import * as lancedb from "@lancedb/lancedb";
+import { Field, FixedSizeList, Float32, Schema, Utf8 } from "apache-arrow";
 import { refuseNetworkDrive } from "../src/durable.ts";
 import { LanceStore, type LanceStoreOptions } from "../src/lance-store.ts";
+import { pruneTable } from "../src/lance-store/compact.ts";
 import { lock, tryLock } from "../src/ledger-lock.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
-import type { Row } from "../src/store.ts";
+import { VECTOR_COLUMN_PREFIX, type Row } from "../src/store.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
@@ -519,9 +521,6 @@ test("replaced files go once they have waited, also when nothing changes any mor
   const files = async () =>
     (await readdir(root, { recursive: true })).filter((file) => /^(data|_indices)\b/.test(file));
   const built = await files();
-  // LanceDB dates its versions by its own clock, and the upkeep keeps those of the same second.
-  await sleep(1100);
-  t.mock.timers.tick(1100);
   // Too few rows for the text index to be behind, so no upkeep is due.
   await index.put(notes.map(({ id }) => note(id, `${id} is another note`)));
   await store.idle();
@@ -578,6 +577,157 @@ test("replaced files go also when the versions that replaced them were made in t
   assert.equal((await ids(index)).length, notes.length);
 });
 
+/** The bytes of the files in a folder. */
+async function sizes(root: string) {
+  const files = await readdir(root, { recursive: true, withFileTypes: true });
+  const found = await Promise.all(
+    files.filter((f) => f.isFile()).map((f) => stat(join(f.parentPath, f.name))),
+  );
+  return found.reduce((sum, { size }) => sum + size, 0);
+}
+
+test("few replaced files go too once changes stop, and the look for them ends", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const looks = async (count: number) => {
+    for (let n = 0; n < count; n++) {
+      t.mock.timers.tick(121_000);
+      await store.idle();
+    }
+  };
+  await index.put(Array.from({ length: 300 }, (_, i) => note(`n${i}`)));
+  await store.idle();
+  await looks(4);
+  const { rowsName } = store["layout"];
+  const table = (await store["table"](rowsName, "read"))!;
+  // LanceDB dates its versions by its own clock, which these looks have left behind.
+  t.mock.timers.setTime(Date.now());
+  const before = await table.version();
+  await index.put(note("n0", "n0 is another note"));
+  await store.idle();
+  assert.ok((await table.listVersions()).some(({ version }) => version <= before));
+  const used = (await table.stats()).totalBytes;
+  assert.ok((await sizes(join(dir, `${rowsName}.lance`))) < 1.25 * used, "a small part of it");
+  await looks(4);
+  for (const name of [rowsName, "vectors"]) {
+    const versions = await (await store["table"](name, "read"))!.listVersions();
+    assert.equal(versions.length, 1, name);
+  }
+  assert.equal(store["lookTimer"], undefined);
+  assert.equal((await ids(index)).length, 300);
+});
+
+test("a file that is replaced after the next look was set goes two minutes after that", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const notes = Array.from({ length: 300 }, (_, i) => note(`n${i}`));
+  await index.put(notes);
+  await store.idle();
+  const data = join(dir, `${store["layout"].rowsName}.lance`, "data");
+  const built = await readdir(data);
+  // The first look is two minutes after the save above. Only then come these changes.
+  await sleep(2000);
+  t.mock.timers.tick(2000);
+  await index.put(notes.map(({ id }) => note(id, `${id} is another note`)));
+  await store.idle();
+  const kept = async () => (await readdir(data)).filter((file) => built.includes(file));
+  t.mock.timers.tick(119_000);
+  await store.idle();
+  assert.ok((await kept()).length > 0, "it was replaced less than two minutes ago");
+  // Two looks are half a minute apart at least.
+  t.mock.timers.tick(35_000);
+  await store.idle();
+  assert.deepEqual(await kept(), []);
+});
+
+test("what a lost upkeep left in a table beside goes with the next upkeep", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  await index.put(note("a"));
+  await store["tend"](true);
+  const layout = store.layoutOf([{ id: "next", revision: "1", dimension: 4 }]);
+  await store.markBeside(layout);
+  const { lacking } = await store.differences(layout.rowsName);
+  const held = await store.hold();
+  await store.putBeside(
+    layout,
+    await Promise.all(
+      lacking.map(async (of) => ({ of, records: await store.rowsOf(of.tree, [of.path]) })),
+    ),
+  );
+  await held.release();
+  const table = (await store["table"](layout.rowsName, "read", layout))!;
+  const stray = join(dir, `${layout.rowsName}.lance`, "data", `${"0".repeat(50)}.lance`);
+  const lost = t.mock.method(table, "optimize", async () => {
+    lost.mock.restore();
+    await writeFile(stray, "merged");
+    throw new Error("Retryable commit conflict for version 9");
+  });
+  assert.equal(await store.indexBeside(layout), false);
+  assert.ok(existsSync(stray));
+  await store["tend"](true);
+  assert.ok(!existsSync(stray));
+});
+
+test("a save needs room for the indexes as a deletion of replaced files left them", {
+  timeout,
+}, async (t) => {
+  const { index, store } = await program(t, await folder(t));
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  await index.put(Array.from({ length: 45 }, (_, i) => note(`n${i}`)));
+  await store.optimize();
+  const before = (await store["measured"]()).indexes;
+  await index.put(Array.from({ length: 15 }, (_, i) => note(`more${i}`)));
+  await store.idle();
+  // The deletion also takes the new rows into the indexes.
+  t.mock.timers.tick(125_000);
+  await store.idle();
+  const { indexes } = await store["inUse"]();
+  assert.ok(indexes > before);
+  assert.equal((await store["measured"]()).indexes, indexes);
+});
+
+test("a deletion that writes a row for a vector index keeps the version that searches read", {
+  timeout,
+}, async (t) => {
+  const db = await lancedb.connect(await folder(t));
+  const vector = `${VECTOR_COLUMN_PREFIX}s`;
+  const schema = new Schema([
+    new Field("key", new Utf8(), false),
+    new Field(vector, new FixedSizeList(8, new Field("item", new Float32(), true)), true),
+  ]);
+  const rows = (from: number, to: number, has: boolean) =>
+    lancedb.makeArrowTable(
+      Array.from({ length: to - from }, (_, i) => ({
+        key: `k${from + i}`,
+        [vector]: has ? [1, 2, 3, 4, 5, 6, 7, 8] : null,
+      })),
+      { schema },
+    );
+  const table = await db.createTable("rows", rows(0, 1000, true));
+  const config = lancedb.Index.ivfRq({ distanceType: "cosine", numBits: 5, numPartitions: 4 });
+  await table.createIndex(vector, { config });
+  // LanceDB fails on these: none has a vector, and equal vectors leave a group of the index empty.
+  await table.add(rows(1000, 1010, false));
+  const read = await table.version();
+  const searched = await db.openTable("rows");
+  await searched.checkout(read);
+  // As for a last version that has been in place long enough: all before it goes.
+  await pruneTable(table, Date.now() + 1000);
+  const left = (await table.listVersions()).map(({ version }) => version).sort((a, b) => a - b);
+  assert.ok((await table.version()) > read + 1, "a row was written");
+  assert.equal(left[0], read);
+  assert.equal((await searched.query().toArray()).length, 1010);
+});
+
 test("the files of single saves are merged also when removals keep the indexes complete", {
   timeout,
 }, async (t) => {
@@ -608,6 +758,7 @@ test("a version replaced less than two minutes ago stays for its readers, and a 
   const { index, store } = await program(t, dir);
   await index.put([note("a"), note("removed")]);
   await index.remove("removed");
+  const removed = Date.now();
   await store.erase({ removed: true });
   const reader = await documents(dir);
   await reader.checkout(await reader.version());
@@ -617,12 +768,16 @@ test("a version replaced less than two minutes ago stays for its readers, and a 
   await sleep(10);
   await index.put(note("b"));
   await store.idle();
-  t.mock.timers.enable({ apis: ["Date"], now: replaced + 120_000 });
+  t.mock.timers.enable({ apis: ["Date"], now: removed + 120_000 });
   await store.optimize();
   assert.equal((await store.erase()).complete, false);
+  // The files with the removed document were replaced before those the reader has.
+  t.mock.timers.setTime(replaced + 120_000);
+  await store.optimize();
+  assert.equal((await store.erase()).complete, true);
   assert.ok((await reader.query().toArray()).length > 0);
   t.mock.timers.setTime(replaced + 60 * 60_000);
-  assert.equal((await store.erase()).complete, true);
+  await store.optimize();
   await assert.rejects(reader.query().toArray());
 
   // A clock that was set back: the third version was replaced after the cutoff, not before it.
@@ -632,7 +787,7 @@ test("a version replaced less than two minutes ago stays for its readers, and a 
   }));
   const table = { listVersions: async () => versions } as unknown as Table;
   const { first, before } = await store["staying"]("any", table, 300_000);
-  assert.deepEqual([first, before], [3, 199_000]);
+  assert.deepEqual([first, before], [3, 200_000]);
 });
 
 test("the upkeep waits for a program that writes while a long write of its own pauses", {

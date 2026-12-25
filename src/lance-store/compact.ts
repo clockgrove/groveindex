@@ -46,9 +46,9 @@ export async function compact(
       return;
     }
   }
-  await pastNoVectors(t, () =>
+  await pastNoVectors(t, replacedBefore, (before) =>
     t.optimize({
-      cleanupOlderThan: new Date(replacedBefore),
+      cleanupOlderThan: new Date(before),
       compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
     }),
   );
@@ -56,16 +56,23 @@ export async function compact(
 
 /**
  * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
- * temporary file it did not write. The upkeep then runs again with one such row among them.
+ * temporary file it did not write. The upkeep then runs again with one such row among them. That
+ * write replaces the last version, which LanceDB keeps by itself only while it is the last. Reads
+ * may be at it, so the second run deletes what was made before it at most.
  */
-async function pastNoVectors(t: Lance.Table, upkeep: () => Promise<unknown>): Promise<void> {
+async function pastNoVectors(
+  t: Lance.Table,
+  cutoff: number,
+  upkeep: (before: number) => Promise<unknown>,
+): Promise<void> {
   try {
-    await upkeep();
+    await upkeep(cutoff);
   } catch (error) {
     if (!foundNoVectors(error)) throw error;
+    const last = (await t.listVersions()).reduce((a, b) => (a.version > b.version ? a : b));
     for (const { columns } of await t.listIndices())
       if (columns[0]!.startsWith(VECTOR_COLUMN_PREFIX)) await touchVector(t, columns[0]!);
-    await upkeep();
+    await upkeep(Math.min(cutoff, last.timestamp.getTime()));
   }
 }
 
@@ -101,9 +108,9 @@ export interface Turn {
  * no version names, which a write that was cut off leaves: the caller is then the only writer.
  */
 export async function pruneTable(t: Lance.Table, cutoff: number, alone = false): Promise<void> {
-  await pastNoVectors(t, () =>
+  await pastNoVectors(t, cutoff, (before) =>
     t.optimize({
-      cleanupOlderThan: new Date(cutoff),
+      cleanupOlderThan: new Date(before),
       deleteUnverified: alone,
       // No fragment is this small, so none is merged.
       compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },

@@ -136,6 +136,7 @@ export abstract class LanceRewrite extends LanceSearch {
       steps.push({ settle: true });
       for (const step of steps) await this.rework(t, step);
     }
+    this.usage = undefined;
   }
 
   private async rework(t: Lance.Table, step: Rework): Promise<void> {
@@ -156,6 +157,21 @@ export abstract class LanceRewrite extends LanceSearch {
       // A version records the change that made it, and a deletion's names what it deleted.
       await t.delete("false");
     }
+  }
+
+  /** As `pruneTable`, which also takes new rows into the indexes: their size is measured again. */
+  private async pruned(t: Lance.Table, cutoff: number, alone: boolean): Promise<void> {
+    try {
+      await pruneTable(t, cutoff, alone);
+    } finally {
+      this.usage = undefined;
+    }
+  }
+
+  /** Deletes the versions of a table that were replaced before `cutoff` and that no search reads. */
+  protected async pruneHeld(name: string, cutoff: number, alone = false): Promise<void> {
+    const t = await this.table(name, "read");
+    if (t) await this.pruned(t, (await this.staying(name, t, cutoff)).before, alone);
   }
 
   /**
@@ -187,7 +203,7 @@ export abstract class LanceRewrite extends LanceSearch {
           cutoffs.set(t, at);
         }
         if (left) continue;
-        for (const [t, at] of cutoffs) await pruneTable(t, at, true);
+        for (const [t, at] of cutoffs) await this.pruned(t, at, true);
         return true;
       } finally {
         await alone.release();
