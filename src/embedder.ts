@@ -47,6 +47,8 @@ export interface LocalEndpoint {
 export interface Embedder {
   /** Load a deferred model without embedding a query. */
   warm?(): Promise<void>;
+  /** Load the part of a deferred model that embeds pictures or sound, where `warm` loads only the part for words. */
+  warmMedia?(): Promise<void>;
   /** Whether the model has loaded. Supplied instances default to ready. */
   ready?(): boolean;
   /** Stable name, e.g. `siglip2-base`. */
@@ -93,6 +95,10 @@ export function indexedInputs(space: Embedder, spaces: Embedder[]): readonly Emb
 
 export const passageModelOf = (spaces: Embedder[]) =>
   spaces.find((e) => e.passageModel)?.passageModel;
+
+/** The spaces in the order their models load: that of the text first, as most searches wait for it. */
+export const textFirst = (spaces: Embedder[]): Embedder[] =>
+  [...spaces].sort((a, b) => Number(!a.passageModel) - Number(!b.passageModel));
 
 /** Normalise to unit length in place-safe fashion (zero vectors stay zero). */
 export function normalize(v: Float32Array): Float32Array {
