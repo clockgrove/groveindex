@@ -124,7 +124,7 @@ export function watched(inner: typeof fetch, log: (line: string) => void = conso
       requestId: response.headers.get("x-request-id"),
       timing: response.headers.get("server-timing"),
     };
-    if (!response.ok) note({ ...server, body: (await response.clone().text()).slice(0, 200) });
+    if (!response.ok) note({ ...server, body: (await response.clone().text()).slice(0, 2_000) });
     else if (performance.now() - start > SLOW[kind]) note(server);
     return response;
   };
@@ -138,6 +138,7 @@ const total = (text: string, name: string) =>
     0,
   );
 
+/** Hours of mixed work. It fails at the first answer that says the index is damaged. */
 export async function soak(o: Soak): Promise<Sample[]> {
   const { client, minutes, documents, every = 60, pause = 500, log = console.log } = o;
   // The server answers a put of many documents with a job.
@@ -159,7 +160,7 @@ export async function soak(o: Soak): Promise<Sample[]> {
     log(`Loaded ${from + LOAD} after ${((Date.now() - start) / 1000).toFixed(0)} s for the last.`);
     if (outcome !== "committed") throw new Error(`Loading the documents ended ${outcome}.`);
   }
-  const until = Date.now() + minutes * 60_000;
+  let until = Date.now() + minutes * 60_000;
   const began = Date.now();
   let finds: number[] = [];
   let writes: number[] = [];
@@ -173,6 +174,10 @@ export async function soak(o: Soak): Promise<Sample[]> {
     } catch (error) {
       errors++;
       log(`An error at minute ${((start - began) / 60_000).toFixed(1)}: ${error}`);
+      if ((error as { code?: unknown }).code === "store_corrupt") {
+        until = 0;
+        throw error;
+      }
       await sleep(1_000);
     }
   };
