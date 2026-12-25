@@ -151,6 +151,7 @@ Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: {
 | Setting              | Default | Counts                                                                  |
 | -------------------- | ------: | ----------------------------------------------------------------------- |
 | `maxLimit`           |     100 | Hits per page                                                           |
+| `maxWords`           |     500 | Words in `words`                                                        |
 | `maxLike`            |      16 | Examples in `like`                                                      |
 | `maxLikeBytes`       | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
 | `maxCollections`     |       8 | Collections per `find`                                                  |
@@ -187,7 +188,7 @@ Each operation is `POST /v1/collections/{collection}/{operation}` with a JSON bo
 
 `GET /v1/capabilities` answers `{ "version": string, "resolvesHashes": boolean }`: the server's GroveIndex version, and whether it has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
-An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit`, or over the [body budget](operations.md#memory) when that is smaller, is 413 with `payload_too_large`, naming the smaller of the two. A body that would take the server past its [body budget](operations.md#memory) is 429 with `quota_exceeded`, `details.retryAfterMs` and a `Retry-After` header.
+An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit`, or over the [body budget](operations.md#memory) when that is smaller, is 413 with `payload_too_large`, naming the smaller of the two. A caller that only reads, by a read key, a key with a base filter or a signed token, may send twice `maxLikeBytes` and 4 MiB, 20 MiB by default. A body that would take the server past its [body budget](operations.md#memory) is 429 with `quota_exceeded`, `details.retryAfterMs` and a `Retry-After` header.
 
 Writes to an index folder (`sync`, `put`, `patch`, `remove` and the queueing of a job) start as they arrive, over HTTP and over `/mcp` alike, and the folder [orders them](concepts.md#backends-and-stores): those that arrive at the same time share a commit, each request gets its own result, and a patch, a removal or the queueing of a job does not wait while another request's document is converted or embedded. Two saves of one document, the second sent after the first was answered, end in that order. The folder's upkeep, the writes to a store that keeps no ledger, and the requests of an `mcp` handler that the server did not build over its own collection run one at a time within the tenant. Reads run alongside writes and keep checking table versions.
 

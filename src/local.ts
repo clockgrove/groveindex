@@ -39,7 +39,7 @@ import type {
 } from "./contract/sync.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import { damaged, GroveIndexError } from "./errors.ts";
-import { outliers, SearchIndex } from "./find.ts";
+import { builtByOthers, outliers, SearchIndex } from "./find.ts";
 import type { CopySettings } from "./folder-copy.ts";
 import { LanceStore, retired } from "./lance-store.ts";
 import type { FolderSaves, StepOptions } from "./step.ts";
@@ -296,6 +296,15 @@ export class LocalIndex implements Index {
 
   async describe(options?: ReadOptions): Promise<IndexDescription> {
     return withDeadline(options, () => readDescribe(this.state));
+  }
+
+  /** @internal Whether a rebuild of this collection takes collections that `own` does not name. */
+  async rebuildTakes(own: string[]): Promise<boolean> {
+    const { store, spaces } = this.state;
+    // Damaged tables go whole, whoever's rows they hold.
+    if (this.lanceStore?.damage !== undefined) return true;
+    if (!(await builtByOthers(store, spaces))) return false;
+    return (await store.collections()).some(({ name }) => !own.includes(name));
   }
 
   async sync(req: SyncRequest): Promise<SyncWritten> {

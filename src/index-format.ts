@@ -120,12 +120,14 @@ export async function checkFormat(
   db: Connection,
   writing: boolean,
   handles?: Map<string, Table>,
+  /** Called with the open table before its record is read. */
+  reading?: (table: Table) => Promise<void>,
 ): Promise<IndexFormat> {
   let table: Table | undefined;
   try {
     let rows;
     try {
-      // Reuse the handle only. Every guard still reads and validates the live record.
+      // Reuse the handle only. The record is read and validated at every call.
       table = handles?.get(FORMAT_TABLE);
       if (!table) {
         const opened = await db.openTable(FORMAT_TABLE);
@@ -137,6 +139,7 @@ export async function checkFormat(
           handles?.set(FORMAT_TABLE, table);
         }
       }
+      await reading?.(table);
       rows = await table.query().limit(2).toArray();
     } catch (cause) {
       throw unsupportedFormat(cause);

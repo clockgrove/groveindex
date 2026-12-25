@@ -4095,6 +4095,8 @@ type MetricsKeyEntry = z.infer<typeof metricsKeyEntry>;
 ```ts
 interface QueryCaps {
   maxLimit: number;
+  /** Words in one query. The text models read the first few hundred. */
+  maxWords: number;
   maxLike: number;
   maxLikeBytes: number;
   maxCollections: number;
