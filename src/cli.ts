@@ -1327,7 +1327,7 @@ export function build(io: Io): Command {
     start:
       "build the index for the next embedder beside the one in use, and switch once it is whole",
     switch:
-      "switch although documents are missing; searches do not find those until a sync sends them",
+      "switch although documents are missing; searches do not find their media until it is sent",
     back: "go back to the embedder from before the switch",
     finish: "drop the table that searches no longer read; there is no way back after it",
   };

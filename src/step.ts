@@ -1787,6 +1787,8 @@ export class FolderSaves {
   ) {
     if (!rows.length) return;
     const { store, spaces } = this.host;
+    // The work stays in the ledger, for the index with the other embedders.
+    if (store.retired) throw retired();
     const tree = this.collection;
     const ids = rows.map(({ id }) => id);
     const found = [...(read?.held ?? (await store.heldDocuments(tree, ids)))];

@@ -455,12 +455,12 @@ gidx reindex --server <url> --start
 
 Builds a server's index for the embedder its `--next-embedder` names, beside the one in use, and switches to it. [Change the embedder](operations.md#change-the-embedder) describes the steps. Without an option it prints the documents, those that are missing, the price and the disk space, and changes nothing. `gidx job <id>` pauses, resumes or cancels the build. `gidx status` shows it too.
 
-| Option     | What it does                                                                             |
-| ---------- | ---------------------------------------------------------------------------------------- |
-| `--start`  | Build the new table, and switch to it once it is whole.                                  |
-| `--switch` | Switch with documents still missing. Searches do not find those until a sync sends them. |
-| `--back`   | Go back to the embedder from before the switch.                                          |
-| `--finish` | Drop the table that searches no longer read. There is no way back after it.              |
+| Option     | What it does                                                                            |
+| ---------- | --------------------------------------------------------------------------------------- |
+| `--start`  | Build the new table, and switch to it once it is whole.                                 |
+| `--switch` | Switch with documents still missing. Searches do not find their media until it is sent. |
+| `--back`   | Go back to the embedder from before the switch.                                         |
+| `--finish` | Drop the table that searches no longer read. There is no way back after it.             |
 
 It works with `--server` only. For a local index, run `gidx index --rebuild` with the new embedder.
 

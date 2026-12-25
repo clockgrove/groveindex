@@ -666,6 +666,8 @@ export class Tenant {
         return await work();
       } catch (error) {
         if (!this.other || !(error instanceof GroveIndexError)) throw error;
+        // It has switched, and the other index is about to take this one's place.
+        if (before instanceof LocalIndex && before.lanceStore?.retired) await this.ready();
         if (this.owned !== before && ["embedder_changed", "unavailable"].includes(error.code))
           continue;
         if (error.code !== "embedder_changed") throw error;

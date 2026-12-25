@@ -753,6 +753,8 @@ export class Reindex {
     const switched = await locked(store, async () => {
       if (!(await this.goes()) || (await store.written()) !== seen) return false;
       await store.switchTo(layout, next.map(embedderRecord));
+      // In the same hold, so that no step that waits for the lock writes to this table any more.
+      store.retired = true;
       this.note(await store.ledger(true), { open: false });
       return true;
     });
