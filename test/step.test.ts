@@ -310,11 +310,11 @@ test("upkeep that fails blocks no later write", { timeout }, async (t) => {
   const upkeep = store as unknown as {
     lostUpkeep: boolean;
     eraseDue(): Promise<boolean>;
-    erase(): Promise<void>;
+    eraseNow(): Promise<void>;
   };
   let failed = 0;
   upkeep.eraseDue = async () => true;
-  upkeep.erase = async () => {
+  upkeep.eraseNow = async () => {
     failed++;
     throw new Error("the upkeep failed");
   };

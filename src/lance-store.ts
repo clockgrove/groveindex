@@ -2421,7 +2421,8 @@ export class LanceStore implements Store {
     const held = await this.removals();
     const free = options.now ? held : await this.notRebuilding(held);
     const due = free.filter((r) => !r.rewrittenAt);
-    const rebuilt = options.built && due.some((r) => r.rebuilding !== undefined);
+    // Also what an upkeep that came first has written again.
+    const rebuilt = options.built && free.some((r) => r.rebuilding !== undefined);
     const o = { ...options, now: options.now || rebuilt };
     // A sync that removed documents rewrites its files at once.
     const atOnce = o.removed;
