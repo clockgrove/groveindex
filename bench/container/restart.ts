@@ -39,8 +39,11 @@ export async function load(
   return `Load: ${documents} notes of one sentence in ${(took / 60_000).toFixed(1)} min, ${Math.round(took / loaded)} ms for each.`;
 }
 
+/** How long a start may take that downloads an index of this size: 10 MB a second is a slow one. */
+export const startMs = (bytes: number) => 15 * 60_000 + bytes / 10_000;
+
 /** Asks until an answer comes, and gives when it came after `from`. */
-async function first(from: number, ask: () => Promise<unknown>, limitMs = 15 * 60_000) {
+async function first(from: number, ask: () => Promise<unknown>, limitMs: number) {
   for (;;) {
     const asked = Date.now();
     try {
@@ -76,12 +79,16 @@ export async function restarted(o: {
   const before = await o.files();
   const whole = before.reduce((sum, { bytes }) => sum + bytes, 0);
   const names = new Set(before.map(({ path }) => path));
+  const limitMs = startMs(whole);
   const from = Date.now();
   await o.kill();
   const [search, save] = await Promise.all([
-    first(from, () => client.find({ words: "a short line", limit: 3 })),
-    first(from, () =>
-      client.put({ id: "bench-restart", markdown: "# Back\n\nA short line after a restart." }),
+    first(from, () => client.find({ words: "a short line", limit: 3 }), limitMs),
+    first(
+      from,
+      () =>
+        client.put({ id: "bench-restart", markdown: "# Back\n\nA short line after a restart." }),
+      limitMs,
     ),
   ]);
   const used = Number(/^process_cpu_seconds_total (\S+)$/m.exec(await o.metrics())?.[1]);

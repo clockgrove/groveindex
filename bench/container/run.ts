@@ -32,11 +32,12 @@ import { loadSiglip2 } from "../../src/siglip2.ts";
 import { loadTextModel } from "../../src/text-model.ts";
 import { prepare } from "./account.ts";
 import { awake, type Route, type State, started } from "./awake.ts";
-import { load, restarted } from "./restart.ts";
+import { load, restarted, startMs } from "./restart.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { BESIDE, idOf, queries, sentences } from "./collection.ts";
 import { ServerHere } from "./here.ts";
+import { indexes } from "./indexes.ts";
 import { besideLookup, type Lookup, lookups } from "./lookups.ts";
 import { changing, filtered, guarded, killed, loaded, removal, repaired } from "./proof.ts";
 import { restore } from "../../src/bucket-copy.ts";
@@ -61,6 +62,8 @@ const CALLER_BESIDE: Record<string, string | undefined> = {
 };
 /** Warm searches by words: 95 of 100 end to end, at `CONCURRENCY` at a time. */
 export const CEILING_MS = 500;
+/** What a person waits for at most: 95 of 100 searches of either kind, at 1,000,000 documents too. */
+export const INTERACTIVE_MS = 1_000;
 const CONCURRENCY = 4;
 // Runs of different kinds go side by side, and each removes only what it deployed.
 const NAME = process.env.BENCH_NAME || "groveindex-bench";
@@ -81,16 +84,30 @@ export function percentile(values: number[], p: number): number {
 
 const STAGES = ["embed", "words", "vectors", "freshness", "rows", "rerank"] as const;
 
+/** The samples of a server's metrics, by name and labels. */
+const samplesOf = (text: string) =>
+  new Map(
+    text.split("\n").map((line): [string, number] => {
+      const at = line.lastIndexOf(" ");
+      return [line.slice(0, at), Number(line.slice(at + 1))];
+    }),
+  );
+
+/** The requests a server sent to its bucket between two readings of its metrics, by S3 operation. */
+export function toBucket(before: string, after: string): Map<string, number> {
+  const from = samplesOf(before);
+  return new Map(
+    [...samplesOf(after)].flatMap(([name, value]) => {
+      const operation = /^groveindex_copy_requests_total\{operation="(\w+)"\}$/.exec(name)?.[1];
+      const sent = value - (from.get(name) ?? 0);
+      return operation && sent > 0 ? [[operation, sent]] : [];
+    }),
+  );
+}
+
 /** What a server's metrics say one search took on average, between two readings of them. */
 export function perSearch(before: string, after: string) {
-  const read = (text: string) =>
-    new Map(
-      text.split("\n").map((line): [string, number] => {
-        const at = line.lastIndexOf(" ");
-        return [line.slice(0, at), Number(line.slice(at + 1))];
-      }),
-    );
-  const [from, to] = [read(before), read(after)];
+  const [from, to] = [samplesOf(before), samplesOf(after)];
   const grew = (name: string) => (to.get(name) ?? 0) - (from.get(name) ?? 0);
   const request = "groveindex_request_duration_seconds";
   const searches = grew(`${request}_count{operation="find"}`);
@@ -116,6 +133,43 @@ export interface Row {
 /** The smallest size whose searches by words are within the ceiling, if one is. */
 export const smallest = (rows: Row[], image: Image): string | undefined =>
   rows.find((r) => r.image === image && r.words <= CEILING_MS)?.size;
+
+/** Whether 95 of 100 searches of a kind are within a ceiling, on which size, and what is missing. */
+export function nearestSize(
+  rows: Row[],
+  kind: "words" | "like",
+  ceiling: number,
+): { size: string; over: number } | undefined {
+  const all = rows.flatMap((row) => {
+    const ms = row[kind];
+    return ms === undefined ? [] : [{ size: row.size, over: Math.max(0, ms - ceiling) }];
+  });
+  // The sizes go up, so of equals the first is the smallest.
+  return all.reduce<(typeof all)[0] | undefined>(
+    (best, one) => (best && best.over <= one.over ? best : one),
+    undefined,
+  );
+}
+
+const SAID = { words: "Words", like: "One image `like`" };
+/** The sentences for docs/bench.md on what an image's sizes reach. */
+export function verdicts(rows: Row[], image: Image, documents: number): string[] {
+  const own = rows.filter((row) => row.image === image);
+  return (
+    [
+      ["words", CEILING_MS],
+      ["words", INTERACTIVE_MS],
+      ["like", INTERACTIVE_MS],
+    ] as const
+  ).flatMap(([kind, ceiling]) => {
+    const found = nearestSize(own, kind, ceiling);
+    if (!found) return [];
+    const what = `${SAID[kind]}, ${documents.toLocaleString("en-US")} documents, the ${image} image:`;
+    return found.over
+      ? `${what} no size measured has a p95 within ${ceiling} ms. The nearest, \`${found.size}\`, is ${found.over} ms over.`
+      : `${what} \`${found.size}\` is the smallest size measured with a p95 within ${ceiling} ms.`;
+  });
+}
 
 /** The template's settings with the bench's own over them. */
 export function serverConfig(
@@ -491,13 +545,14 @@ async function main() {
   }
 
   /** The caller answers a little after its first deploy, and a new size replaces the old container. */
-  async function ready() {
+  async function ready(bytes = 0) {
+    const until = Date.now() + startMs(bytes);
     for (let attempt = 1; ; attempt++) {
       try {
         return await call("/warm");
       } catch (error) {
         if (attempt === 1 || attempt % 5 === 0) console.log(`Not ready yet. ${error}`);
-        if (attempt === 20) throw error;
+        if (attempt >= 20 && (!bytes || Date.now() > until)) throw error;
         await sleep(15_000);
       }
     }
@@ -706,6 +761,43 @@ async function main() {
     console.log(changes.at(-1));
   }
 
+  /** How long the server's own requests to the bucket are counted without a search. */
+  const REST_MS = values.short ? 5_000 : 30_000;
+  /**
+   * Times a kind of search, and counts what the server asks of the bucket meanwhile. It looks at
+   * the bucket without a search too, so the same is counted at rest first.
+   */
+  async function asked(kind: "words" | "like", size: string) {
+    const [idle, atRest] = [await call<string>("/metrics"), performance.now()];
+    await sleep(REST_MS);
+    const before = await call<string>("/metrics");
+    const start = performance.now();
+    const timings = await timed(kind);
+    const after = await call<string>("/metrics");
+    const share = (performance.now() - start) / (start - atRest);
+    const rest = toBucket(idle, before);
+    const during = toBucket(before, after);
+    const cells = [...new Set([...rest.keys(), ...during.keys()])]
+      .sort()
+      .map(
+        (name) =>
+          `${name} ${during.get(name) ?? 0} (${Math.round((rest.get(name) ?? 0) * share)} at rest)`,
+      );
+    const held = samplesOf(after).get("process_resident_memory_bytes") ?? Number.NaN;
+    requests.push(
+      `| \`${size}\` | ${documents} | ${kind} | ${count + BATCH} | ${cells.join(", ") || "none"} | ${Math.round(held / 1e6)} |`,
+    );
+    console.log(requests.at(-1));
+    return timings;
+  }
+
+  const requests = [
+    "",
+    "Requests that the server sent to the bucket while it answered the searches, by kind. In brackets what it sends in the same time without a search. The memory is the server's right after them, in MB.",
+    "",
+    "| Size | Documents | Search | Searches | Requests to the bucket | Memory |",
+    "| --- | --- | --- | --- | --- | --- |",
+  ];
   const looked = [
     "",
     "Lookups and narrowed searches, in milliseconds from the call to the answer.",
@@ -895,8 +987,13 @@ async function main() {
         const vectors = vectorsOf(folder, "default", { ...one, ...(kind && { kind }) });
         say(await quality({ ...one, vectors, find, lines, log: say }));
       }
+      // Last, as it drops and builds the indexes of this download.
+      indexed.push("", ...(await indexes(folder, { documents })));
     });
   }
+
+  /** What the indexes save and cost, measured on the machine of this process. */
+  const indexed: string[] = [];
 
   /** Writes down what a damaged index's folder and its copy hold, before both are removed. */
   async function keepFiles(copy: ReturnType<typeof bucketAt>) {
@@ -1031,8 +1128,9 @@ async function main() {
         await copy.empty();
         if (!(await copy.fill(prefixOf(kind, documents))))
           throw new Error(`The ${kind} image's collection is not in the bucket: run build.ts.`);
+        const bytes = (await copy.list()).reduce((sum, object) => sum + object.bytes, 0);
         await deploy(kind, size);
-        await ready();
+        await ready(bytes);
         console.log(`The ${kind} image on ${size}: ${await call<string>("/machine")}`);
         // Before the rest: a kill waits until no removal is open.
         await whenKilled(size, copy);
@@ -1042,9 +1140,9 @@ async function main() {
           puts.push(line);
           console.log(line);
         }
-        const words = await timed("words");
+        const words = await asked("words", size);
         // The slim image's hosted embedder takes words alone.
-        const like = kind === "full" ? await timed("like") : undefined;
+        const like = kind === "full" ? await asked("like", size) : undefined;
         const [w50, w95] = [50, 95].map((p) => percentile(words.ms, p)) as [number, number];
         const [l50, l95] = [50, 95].map((p) => like && percentile(like.ms, p));
         rows.push({ image: kind, size, words: w95, ...(l95 !== undefined && { like: l95 }) });
@@ -1073,13 +1171,16 @@ async function main() {
         // A server serves one collection, so the other needs a server of its own on the same index.
         await removeAll();
         await deploy(kind, size, BESIDE);
-        await ready();
+        await ready(bytes);
         await lookUp(size, [besideLookup(documents, count, lines)]);
       }
     }
     say("");
     for (const line of [
+      ...images.flatMap((image) => verdicts(rows, image, documents)),
       ...puts,
+      ...requests,
+      ...indexed,
       ...placed,
       ...details,
       ...looked,

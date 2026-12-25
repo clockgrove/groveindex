@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
-import { connect } from "@lancedb/lancedb";
+import { connect, type Table } from "@lancedb/lancedb";
 import { BENCH_FIELDS, build } from "../bench/container/build.ts";
 import {
   BESIDE,
@@ -17,6 +17,7 @@ import {
   sentences,
 } from "../bench/container/collection.ts";
 import { ServerHere } from "../bench/container/here.ts";
+import { indexes } from "../bench/container/indexes.ts";
 import { lookups } from "../bench/container/lookups.ts";
 import {
   percentile,
@@ -25,6 +26,8 @@ import {
   remove,
   serverConfig,
   smallest,
+  toBucket,
+  verdicts,
 } from "../bench/container/run.ts";
 import { inNumbers, sizeOf } from "../bench/container/size.ts";
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
@@ -73,6 +76,81 @@ it("builds the collection and the one beside it once, with their rows", {
   db.close();
 });
 
+/** What a folder's tables hold, without the number and the origin of the save that wrote it. */
+async function held(dir: string) {
+  const db = await connect(dir);
+  try {
+    const name = (await db.tableNames()).find((table) => table.startsWith("documents_"))!;
+    const [rows, vectors] = [await db.openTable(name), await db.openTable("vectors")];
+    const all = async (table: Table, where: string) =>
+      (await table.query().where(where).toArray())
+        .map((row) => JSON.stringify({ ...row, _seq: 0, _origin: "", provenance: "" }))
+        .sort();
+    const outside: number[] = [];
+    for (const table of [rows, vectors])
+      for (const { name } of await table.listIndices())
+        outside.push((await table.indexStats(name))!.numUnindexedRows);
+    return {
+      rows: await all(rows, "_row <> 'built' AND _row <> 'embedders'"),
+      records: await rows.countRows("_row IN ('built', 'embedders')"),
+      vectors: await all(vectors, "sha256 IS NOT NULL"),
+      outside,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+it("appends the rows the indexer makes in small folders as it would write them itself", {
+  timeout: 120_000,
+}, async () => {
+  const [whole, parts] = [join(dir, "whole"), join(dir, "parts")];
+  const spaces = [new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
+  await build({ store: { dir: whole }, spaces, documents: 200 });
+  await build({ store: { dir: parts }, spaces, documents: 200, part: 40 });
+  const [own, appended] = [await held(whole), await held(parts)];
+  // Each document has a record beside its rows.
+  assert.equal(own.rows.length, 200 * 5.05 + 10 * 5);
+  assert.deepEqual(appended.rows, own.rows);
+  assert.deepEqual(appended.vectors, own.vectors);
+  assert.equal(appended.records, own.records);
+  assert.ok(appended.outside.length > 0 && appended.outside.every((rows) => rows === 0));
+});
+
+it("times lookups with and without their indexes, and puts the indexes back", {
+  timeout: 120_000,
+}, async () => {
+  const store = { dir: join(dir, "indexed") };
+  const spaces = [new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
+  await build({ store, spaces, documents: 60 });
+  const names = async () => {
+    const db = await connect(store.dir);
+    const all: string[] = [];
+    for (const table of await db.tableNames())
+      for (const index of await (await db.openTable(table)).listIndices())
+        all.push(`${table} ${index.columns} ${index.indexType}`);
+    db.close();
+    return all.sort();
+  };
+  const before = await names();
+  const lines = await indexes(store.dir, { documents: 60, searches: 5, log: () => {} });
+  assert.deepEqual(await names(), before);
+  const rows = lines.filter((line) => /^\| (Rows|Sources|Cached)/.test(line));
+  assert.deepEqual(
+    rows.map((row) => row.split(" | ")[0]),
+    [
+      "| Rows by `key`",
+      "| Rows by `id`",
+      "| Rows by `uri`",
+      "| Rows by `sha256`",
+      "| Sources by (`tree`, `path`)",
+      "| Cached vectors by (`embedder`, `sha256`)",
+    ],
+  );
+  for (const row of rows) assert.match(row, /( \| \d+\.\d){4} \|$/);
+  assert.match(lines.at(-1)!, /^Built again: .*documents `key` .*vectors `sha256` \d/);
+});
+
 it("blends the embeddings of a passage's own sentences", async () => {
   const inner = new ScriptedEmbedder();
   const space = blended(inner);
@@ -106,6 +184,36 @@ it("names the smallest size that meets the ceiling", () => {
   ];
   assert.equal(smallest(rows, "full"), "standard-3");
   assert.equal(smallest(rows, "slim"), undefined);
+});
+
+it("says which size reaches a ceiling, and by how much the nearest misses it", () => {
+  const rows = [
+    { image: "full" as const, size: "standard-2", words: 900, like: 2_400 },
+    { image: "full" as const, size: "standard-4", words: 450, like: 1_250 },
+  ];
+  assert.deepEqual(verdicts(rows, "full", 1_000_000), [
+    "Words, 1,000,000 documents, the full image: `standard-4` is the smallest size measured with a p95 within 500 ms.",
+    "Words, 1,000,000 documents, the full image: `standard-2` is the smallest size measured with a p95 within 1000 ms.",
+    "One image `like`, 1,000,000 documents, the full image: no size measured has a p95 within 1000 ms. The nearest, `standard-4`, is 250 ms over.",
+  ]);
+  assert.deepEqual(verdicts(rows, "slim", 1_000_000), []);
+});
+
+it("counts a server's requests to its bucket between two readings of its metrics", () => {
+  const read = (get: number, list?: number) =>
+    [
+      `groveindex_copy_requests_total{operation="GetObject"} ${get}`,
+      ...(list ? [`groveindex_copy_requests_total{operation="ListObjectsV2"} ${list}`] : []),
+      'groveindex_requests_total{operation="find",outcome="ok"} 9',
+    ].join("\n");
+  assert.deepEqual(
+    [...toBucket(read(4), read(6, 1))],
+    [
+      ["GetObject", 2],
+      ["ListObjectsV2", 1],
+    ],
+  );
+  assert.deepEqual([...toBucket(read(4), read(4))], []);
 });
 
 it("deploys the template with its own name, size, bucket and settings", async () => {
