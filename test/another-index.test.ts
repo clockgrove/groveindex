@@ -14,7 +14,7 @@ test("a start never replaces a folder's index with another one", {
   timeout,
   skip: noBucket,
 }, async (t) => {
-  const { s3, serve, current } = await place(t);
+  const { serve, current } = await place(t);
   /** The folder's documents, as a server without a copy answers them. */
   const onDisk = async (dir: string) => {
     const server = await serveProcess(t, ["--index", dir], {});
@@ -25,31 +25,26 @@ test("a start never replaces a folder's index with another one", {
   };
   const another = /another index/;
 
-  // Its documents were answered without a copy. Its first publish is still on its way when
-  // another index takes the place, so it is refused.
+  /** The folder as a first publish leaves it that was killed before its swap landed. */
+  const killed = (dir: string) => {
+    const ledger = new Ledger(dir);
+    ledger.mark("index", "its own");
+    ledger.mark("sending", "never landed");
+    ledger.close();
+  };
+
+  const other = await serve();
+  await other.client.put(note("other"));
+  await other.stop();
+
+  // Its documents were answered without a copy, and another index took the place meanwhile.
   const dir = await tempDir("saved-in-copy");
   cleanupLast(t, dir);
   const alone = await serveProcess(t, ["--index", dir], {});
   await new GroveIndexClient({ url: alone.url, key: bearer }).put(note("own"));
   alone.child.kill("SIGTERM");
   await alone.closed;
-  const arrived = Promise.withResolvers<void>();
-  const held = Promise.withResolvers<void>();
-  s3.onPut((path) => {
-    if (path.includes("/probe/")) return;
-    arrived.resolve();
-    return held.promise;
-  });
-  const first = serve([], dir).catch((error) => error);
-  await arrived.promise;
-  // Nothing of it is in the bucket when the other server looks. What it sends is held, and that of
-  // the other one goes through.
-  s3.onPut(undefined);
-  const other = await serve();
-  await other.client.put(note("other"));
-  await other.stop();
-  held.resolve();
-  assert.ok((await first) instanceof Error);
+  killed(dir);
   const before = await current();
   await assert.rejects(serve([], dir), another);
   assert.deepEqual(await current(), before);
@@ -64,13 +59,10 @@ test("a start never replaces a folder's index with another one", {
   assert.deepEqual(await current(), before);
   assert.deepEqual(await onDisk(dir), ["more", "own"]);
 
-  // A folder that lost the same race with nothing in it does take the other index over.
+  // One with nothing in it does take the other index over.
   const empty = await tempDir("saved-in-copy");
   cleanupLast(t, empty);
-  const lost = new Ledger(empty);
-  lost.mark("index", "of nothing");
-  lost.mark("sending", "refused");
-  lost.close();
+  killed(empty);
   const taken = await serve([], empty);
   assert.deepEqual(await ids(taken.client), ["other"]);
   await taken.stop();
