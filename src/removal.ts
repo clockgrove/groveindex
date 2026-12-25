@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { SnapshotRef } from "./contract/backup.ts";
 
 /**
  * What removing documents still has to do. It is written with the removal and dropped once no copy
@@ -42,6 +43,13 @@ export interface RemovalStatus {
    * Those tables can hold removed documents too, until each collection is rebuilt.
    */
   rebuild?: string[];
+  /**
+   * The snapshots that can still hold removed documents, on a server that takes them. Each goes at
+   * its `until`. `complete` is about the index and its copy alone.
+   */
+  backups?: SnapshotRef[];
+  /** Set when the place of the snapshots could not be read, so any of them may hold some. */
+  backupsUnread?: true;
 }
 
 /** Names a vector without holding it. */

@@ -106,6 +106,21 @@ A new version that does not get ready gets no request. The script shows its last
 - **With `GROVEINDEX_SAVED_IN_COPY`** two servers cannot share the index, as each start takes it over. The script then says that the new version did not get ready, and the first server goes on. Update with `docker compose up --detach groveindex`: nothing is answered until the new server is ready.
 - **The proxy's settings**, the domain and the ports, need `docker compose up --detach --wait`. That command also applies a new image, but nothing answers until the new server is ready.
 
+### Two hosts
+
+A second host, in another zone, goes on when the first is lost. Set up both hosts as above, each with its own `.env`, and add to both the [copy in a bucket](operations.md#a-copy-in-a-bucket) and these:
+
+```sh
+GROVEINDEX_TAKE_OVER=true
+# Each host's own address, and the other one's.
+GROVEINDEX_OWN_URL=https://a.index.example.com
+GROVEINDEX_PEER=https://b.index.example.com
+```
+
+Put a load balancer before them that asks each one's `/readyz`. Either host takes every request. [Two servers](operations.md#two-servers-one-that-takes-over) says what happens when one is lost.
+
+To update, run `docker compose up --detach` on the host whose `/writez` answers 503, wait until its `/readyz` answers 200, then do the same on the other. `update.sh` refuses with this setting: it would run two servers on one folder.
+
 ### Change the embedder
 
 An index holds the vectors of the embedders it was built with. A server with another embedder, or with one more space, is not ready, so `update.sh` refuses it. A release that changes a default model does the same; its notes say so. To change it on purpose, set it in `.env` and start the server without waiting for it to be ready:
@@ -182,6 +197,12 @@ The server runs until you delete it. The Durable Object looks after it with an a
 No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again since the last update, and in `region` and `location`, where it runs.
 
 The Container uses Cloudflare's [`durable_object` scheduling policy](https://developers.cloudflare.com/containers/configuration/scheduling-policy/), which is in public beta. The other policy, `default`, is deprecated. For you that means: Cloudflare may still change how it works, and then the server needs a newer version of the template. The index in the bucket does not depend on it.
+
+### A second server
+
+Without one, a lost Container is started again and downloads the index first, and searches wait meanwhile. With `"GROVEINDEX_TAKE_OVER": "true"` in `wrangler.jsonc`, a second Container runs all the time, answers searches when the first cannot, and [takes the index over](operations.md#two-servers-one-that-takes-over) by itself. It costs as much as the first one. `GROVEINDEX_OWN_URL` is not needed: the Worker sends each request to the server that can answer it.
+
+To turn it off, set it to `"false"` and deploy: the new server takes the index over as in any update, and the second one stops. Keep the value until that is done. A server without any value does not take such an index over.
 
 ### Updates
 

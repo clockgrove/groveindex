@@ -63,6 +63,8 @@ export class IndexState {
 
   /** Set while the folder takes the copy over, which its status shows as publishing. */
   takingOver = false;
+  /** What the status says of the copy on a server that stands by to take it over. */
+  standby?: () => NonNullable<import("../contract/status.ts").IndexStatus["copy"]>;
 
   opened?: Promise<FolderSaves>;
 

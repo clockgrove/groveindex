@@ -752,7 +752,7 @@ test("the copy deletes no object that is not its own, and starts in no place tha
   await bucket.client.send(
     new PutObjectCommand({ ...bucket.target("current"), Body: "not a copy" }),
   );
-  await assert.rejects(open(), /no record of an index's copy/);
+  await assert.rejects(open(), /that GroveIndex did not write/);
 
   // Put there after the folder's first publish, they stay when the copy lets go of its own files.
   const dir = await tempDir("copy-erase");
