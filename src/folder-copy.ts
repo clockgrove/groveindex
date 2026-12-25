@@ -99,6 +99,15 @@ const CATCH_UP_MS = 10_000;
 export type CopyWait = { until?: number };
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
+/** How long the first searches after a takeover have the processor and the bucket for themselves. */
+const FIRST_MS = 10_000;
+/** How long after a round of deletes that did not end well the next one comes. */
+const TIDY_MS = 60_000;
+/**
+ * How far a publish has to be for its caller: the copy holds the work, or has also let go of the
+ * files it no longer names, or of every file that nothing names.
+ */
+type Until = "landed" | "deleted" | "tidied";
 
 /** The client reports a failed upload through its error. Its own lines on the console say it twice. */
 const quiet = { trace() {}, debug() {}, info() {}, warn() {}, error() {} };
@@ -235,8 +244,10 @@ export class FolderCopy {
    * that nothing names. A folder that has published starts also while the bucket cannot be
    * reached, and catches up later.
    *
-   * With `savedInCopy` the bucket must answer: the folder is published before the start is over,
-   * and `shows` is told what the copy holds then and after every publish.
+   * With `savedInCopy` the bucket must answer, and `shows` is told what the copy holds then and
+   * after every publish. The folder is published before the start is over, unless it was just made
+   * what the copy holds: its own base of the ledger then comes with the first save, or after a
+   * while without one, and the deletes after it beside the searches.
    */
   static async open(
     dir: string,
@@ -307,7 +318,12 @@ export class FolderCopy {
     } else rmSync(join(dir, PUBLISHED), { force: true });
     if (own.savedInCopy) {
       try {
-        await own.confirmed();
+        const { taken, sending } = ledger.marks();
+        const same = taken !== undefined && sending === undefined && !ledger.lacking();
+        if (same && !own.replaced && own.copy?.record) {
+          own.show(own.copy);
+          own.tidyAt = performance.now() + FIRST_MS;
+        } else await own.confirmed(undefined, "deleted");
       } catch (error) {
         own.close();
         throw error;
@@ -411,7 +427,7 @@ export class FolderCopy {
     return {
       writer: !this.replaced,
       lacking: this.ledger.lacking(),
-      publishing: this.reaching > 0,
+      publishing: this.reaching > 0 || this.tidying !== undefined,
       ...(!this.replaced && this.failure !== undefined && { error: shown(this.failure) }),
       ...(this.copy?.record?.restored && { restored: this.copy.record.restored }),
     };
@@ -486,7 +502,7 @@ export class FolderCopy {
       this.ledger.mark("forget", randomUUID());
       this.ledger.rebase();
     });
-    if (this.savedInCopy) await this.confirmed();
+    if (this.savedInCopy) await this.confirmed(undefined, "deleted");
     else await this.reach();
   }
 
@@ -516,19 +532,20 @@ export class FolderCopy {
    * published, and for a publish of another program that searches here do not show yet.
    */
   private behind(): boolean {
-    const { sending, base, dropped, landed } = this.ledger.marks();
+    const { sending, base, dropped, landed, taken } = this.ledger.marks();
     return (
       (this.savedInCopy
         ? this.ledger.lacking() > 0 || landed !== this.shown
         : this.ledger.unpublished().through > 0) ||
       [sending, base, dropped].some((mark) => mark !== undefined) ||
+      this.untidy(taken) ||
       this.ledger.deletes().length > 0
     );
   }
 
   /** On the timer: what another program of the folder committed, and what a failed try left. */
   private look() {
-    if (this.reaching || this.replaced) return;
+    if (this.reaching || this.tidying || this.replaced) return;
     try {
       if (this.behind()) this.soon();
     } catch {
@@ -545,8 +562,11 @@ export class FolderCopy {
       );
   }
 
-  /** Answers whether the copy has let go of all that nothing names, where that was asked for. */
-  private async publish(thorough: boolean): Promise<boolean> {
+  /**
+   * Answers whether the copy has let go of all that nothing names, where that was asked for. A
+   * caller that waits only until it `landed` leaves the deletes to go on beside it.
+   */
+  private async publish(until: Until): Promise<boolean> {
     const copy = await this.connect();
     if (this.replaced) throw new Replaced();
     // After an erasure the copy gets a new base, and lets go of every file nothing names. So it
@@ -560,14 +580,56 @@ export class FolderCopy {
     }
     await this.notFirst();
     this.show(copy);
-    if (!thorough && base === undefined && taken === undefined) return true;
+    if (until === "tidied") return this.tidied(copy);
+    if (base === undefined && !this.untidy(taken)) return true;
+    if (until === "landed") this.tidySoon(copy, base !== undefined);
+    else await this.tidied(copy);
+    return true;
+  }
+
+  /** When the deletes are due again: set as a round begins, until one has let go of everything. */
+  private tidyAt?: number;
+
+  /** Whether the bucket can hold files that nothing names, and it is time to delete them. */
+  private untidy(taken: string | undefined): boolean {
+    return (
+      (taken !== undefined || this.tidyAt !== undefined) && performance.now() >= (this.tidyAt ?? 0)
+    );
+  }
+
+  /** The deletes that go on beside the saves that asked for them. */
+  private tidying?: Promise<void>;
+  private tidyAgain = false;
+
+  /** Has the deletes go on beside the caller. With `anew`, those that run do not count for it. */
+  private tidySoon(copy: BucketCopy, anew: boolean) {
+    this.tidyAgain ||= anew;
+    this.tidying ??= (async () => {
+      do {
+        this.tidyAgain = false;
+        await this.tidied(copy);
+      } while (this.tidyAgain);
+    })()
+      .catch((error) => this.failed(error))
+      .finally(() => {
+        this.tidying = undefined;
+      });
+  }
+
+  /** Has the copy let go of every file that nothing names, and answers whether it could. */
+  private async tidied(copy: BucketCopy): Promise<boolean> {
+    this.tidyAt = performance.now() + TIDY_MS;
+    const { taken } = this.ledger.marks();
     await copy.deleted();
-    // Nothing is deleted while another swap may hold: the next publish asks again.
+    // Nothing is deleted while another swap may hold: the next round asks again.
     const tidied = await copy.tidy();
-    if (tidied && taken !== undefined) this.ledger.mark("taken", undefined);
+    if (tidied) {
+      this.tidyAt = undefined;
+      if (taken !== undefined) this.ledger.mark("taken", undefined);
+    }
     // The published changes leave the file beside the ledger with this.
     this.ledger.checkpoint();
-    return tidied || !thorough;
+    return tidied;
   }
 
   /**
@@ -586,7 +648,7 @@ export class FolderCopy {
     if (ended?.aborted) told();
     ended?.addEventListener("abort", told, { once: true });
     this.reaching++;
-    const landed = this.publish(thorough).then(
+    const landed = this.publish(thorough ? "tidied" : "deleted").then(
       (done) => {
         this.failure = undefined;
         return done;
@@ -634,14 +696,15 @@ export class FolderCopy {
    * Where a save waits for the copy: answers once the copy holds everything committed before the
    * call. While the bucket cannot be reached this waits, and the publish is tried again. Fails
    * with `store_locked` when another server has taken the copy over: nothing is then confirmed.
+   * With `until`, it also waits for the deletes that follow.
    */
-  async confirmed(wait?: CopyWait): Promise<void> {
+  async confirmed(wait?: CopyWait, until: Until = "landed"): Promise<void> {
     if (!this.savedInCopy || later.getStore()) return;
     this.admit();
     this.reaching++;
     const sent = (async () => {
       try {
-        await this.publish(false);
+        await this.publish(until);
         this.failure = undefined;
       } catch (error) {
         this.failed(error);
