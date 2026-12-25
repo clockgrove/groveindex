@@ -15,6 +15,11 @@ import { type Embedder, normalize } from "../../src/embedder.ts";
 import type { FindQuery } from "../../src/contract/find.ts";
 import type { LoadedView, Source } from "../../src/source.ts";
 
+/**
+ * Names what the documents and their vectors are made of. Change it with either: a kept copy of an
+ * earlier recipe is then built again, and sizes of one recipe alone are compared.
+ */
+export const RECIPE = 2;
 const SENTENCES = 6;
 const PASSAGES = 3;
 /** The pictures, and the sounds, that vectors are blended from. */
@@ -153,9 +158,9 @@ export const besideId = (documents: number, n: number) =>
   `text-${Math.ceil(documents / 5) * 5 + textNumber(n)}`;
 
 /** The documents with these ids. */
-export function collection(ids: string[], lines: string[], origin = "bench"): Source {
+export function collection(ids: string[], lines: string[]): Source {
   return {
-    origin,
+    origin: "bench",
     list: async () =>
       ids.map((id) => ({
         id,
@@ -184,7 +189,8 @@ export function collection(ids: string[], lines: string[], origin = "bench"): So
           const anchor = { page: i + 1 };
           return { view: `p${i}`, kind: "text", anchor, text: passage(), context: "" };
         });
-        return { bytes: new Uint8Array(), views };
+        // Of its own, so that a hash names one document.
+        return { bytes: new Uint8Array(), sha256: sha256(id), views };
       }
       const span = (i: number, seconds: number) => ({
         anchor: { startS: i * seconds, endS: (i + 1) * seconds },

@@ -258,6 +258,26 @@ async function captions(): Promise<{
   return { of, count: numbers.length / DIMENSION, topic: 600 };
 }
 
+test("a setting has searches compare every vector in place of the index", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered } = await setUp(t);
+  await store.batch(async () => {
+    await store.upsert(rows(0, 12_000));
+  });
+  await store.optimize();
+  assert.equal(await covered(SPACE), 12_000);
+  const bypass = t.mock.method(VectorQuery.prototype, "bypassVectorIndex");
+  const ask = () => store.query({ vector: { space: SPACE, value: question(0) }, limit: 10 });
+  const keys = (hits: Hit[]) => hits.map(({ row }) => row.key);
+  const through = await ask();
+  assert.equal(bypass.mock.callCount(), 0);
+  process.env.GROVEINDEX_EXACT_VECTORS = "true";
+  t.after(() => delete process.env.GROVEINDEX_EXACT_VECTORS);
+  assert.deepEqual(keys(await ask()), keys(through));
+  assert.equal(bypass.mock.callCount(), 1);
+});
+
 test("a filter whose matches lie together finds the first ten of them among real vectors", {
   timeout: 120_000,
 }, async (t) => {

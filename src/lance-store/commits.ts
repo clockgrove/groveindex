@@ -9,11 +9,10 @@ import { join, resolve } from "node:path";
 import { arrowTable } from "../arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
 import { damaged, isDamage } from "../errors.ts";
-import { plainWords } from "../portable.ts";
 import { VECTOR_COLUMN_PREFIX } from "../store.ts";
 import { staged } from "../telemetry.ts";
 import type { Row } from "../store.ts";
-import { cacheOwner, merge, pathsWhere, sizeOfAll, sqlList } from "./rows.ts";
+import { cacheOwner, merge, partRecord, pathsWhere, sizeOfAll, sqlList } from "./rows.ts";
 import { isConflict } from "./compact.ts";
 import { HAS } from "./layout.ts";
 import { LanceIndexes } from "./indexes.ts";
@@ -336,36 +335,8 @@ export abstract class LanceCommits extends LanceIndexes {
   }
 
   private async putRows(rows: Row[]): Promise<void> {
-    const records = rows.map((r) => {
-      const o: Record<string, unknown> = {
-        key: r.key,
-        tree: r.tree,
-        id: r.id,
-        uri: r.uri,
-        path: r.path,
-        sha256: r.sha256,
-        view: r.view,
-        viewKind: r.viewKind,
-        viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
-        text: r.text ?? null,
-        _searchText: plainWords(r.searchText ?? r.text ?? "") || null,
-        provenance: r.provenance ? JSON.stringify(r.provenance) : null,
-        // Plain metadata is always an object. A tuple keeps sidecars distinct without a table migration.
-        metadata: r.sidecar
-          ? JSON.stringify([r.metadata ?? null, r.sidecar])
-          : r.metadata
-            ? JSON.stringify(r.metadata)
-            : null,
-      };
-      for (const n of Object.keys(this.layout.fields)) o[n] = r.fields[n] ?? null;
-      for (const s of this.layout.spaces) {
-        const v = r.vectors[s.id];
-        o[s.column] = v ?? null;
-      }
-      return o;
-    });
+    const records = rows.map((row) => partRecord(row, this.layout));
     return this.change(async (changes) => {
-      for (const record of records) record._row = "part";
       changes.put(records);
       await this.kept(rows);
     });

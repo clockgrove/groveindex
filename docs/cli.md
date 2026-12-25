@@ -743,6 +743,7 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 | `GROVEINDEX_EMBEDDER_KEY`, `GROVEINDEX_NEXT_EMBEDDER_KEY`, `GROVEINDEX_SPACE_KEY`, `GROVEINDEX_TEXT_KEY`, `GROVEINDEX_RERANKER_KEY` | `serve` | The key of each hosted service, when no `--…-key-env` names a variable |
 | `GROVEINDEX_MODELS` | every command | The model folder, when `--models` is not given |
 | `GROVEINDEX_DEVICE` | local inference | Device mode when `--device` is absent (`auto` or `cpu`) |
+| `GROVEINDEX_EXACT_VECTORS` | every search | `true` compares every vector in place of using the [vector index](bench.md#vector-index), to measure what the index saves. Slow on a large collection |
 | `GROVEINDEX_STATE` | every command | The state directory, when `--state` is not given |
 | `GROVEINDEX_FFMPEG` | commands that decode audio | The FFmpeg binary, when `--ffmpeg` is not given |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | `find-public`, `mcp --public` | Openverse app credentials, for higher rate limits |

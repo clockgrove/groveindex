@@ -15,6 +15,7 @@ import { vectorIndexOf } from "../../src/lance-store/indexes.ts";
 import { sqlString } from "../../src/lance-store/rows.ts";
 import { VECTOR_COLUMN_PREFIX } from "../../src/store.ts";
 import { random } from "./collection.ts";
+import { percentile } from "./percentile.ts";
 
 type Row = Record<string, string>;
 
@@ -44,8 +45,6 @@ const COLUMNS = {
   vectors: ["embedder", "sha256"],
 };
 
-const percentile = (ms: number[], p: number) =>
-  [...ms].sort((a, b) => a - b)[Math.max(0, Math.ceil((p / 100) * ms.length) - 1)]!;
 const shown = (ms: number) => ms.toFixed(1);
 const elapsed = async (work: () => Promise<unknown>) => {
   const start = performance.now();
@@ -103,13 +102,19 @@ export async function indexes(
       const all: number[][] = [];
       for (const { name, table, where } of LOOKUPS) {
         const times: number[] = [];
-        for (const row of samples[table].slice(0, count))
+        for (const row of samples[table].slice(0, count)) {
+          let found: Row[] = [];
           times.push(
             await elapsed(async () => {
               const query = tables[table].query().where(where(row)).select(COLUMNS[table]);
-              assert.ok((await query.toArray()).length > 0, `${name}: nothing was found`);
+              found = await query.toArray();
             }),
           );
+          assert.ok(found.length > 0, `${name}: nothing was found`);
+          // Rows that many documents share would make it a read of them all.
+          const one = new Set(found.map(({ id, path, sha256 }) => id ?? path ?? sha256));
+          assert.equal(one.size, 1, `${name}: ${one.size} documents were found`);
+        }
         assert.ok(times.length > 0, `${name}: the table has no rows to look up`);
         all.push(times);
       }

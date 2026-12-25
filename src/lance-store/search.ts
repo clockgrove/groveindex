@@ -57,6 +57,9 @@ const named = (filter: FilterTerm[] = []) =>
     ({ field, op }) => ["id", "key", "sha256"].includes(field) && (op === "=" || op === "in"),
   );
 
+/** Whether searches leave the vector indexes out, which measures what the indexes save. */
+const exact = () => process.env.GROVEINDEX_EXACT_VECTORS === "true";
+
 export abstract class LanceSearch extends LanceCache {
   // Defined by the subjects that build on this one.
   protected abstract prove(): Promise<void>;
@@ -134,7 +137,7 @@ export abstract class LanceSearch extends LanceCache {
         .distanceType("cosine")
         .select([...columns, "_distance"])
         .limit(q.limit);
-      if (named(q.filter)) vq = vq.bypassVectorIndex();
+      if (exact() || named(q.filter)) vq = vq.bypassVectorIndex();
       // Every group of the index, so a filter whose matches lie together loses none of them.
       else
         vq = vq
