@@ -49,6 +49,7 @@ import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openStore } from "./open-store.ts";
 import type { Embedder } from "./embedder.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
+import { operate, Operation, operation } from "./telemetry.ts";
 import type { LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
 import { readFormat, warm, ready, unready } from "./local/ready.ts";
@@ -448,9 +449,11 @@ export class LocalIndex implements Index {
     const { signal } = this.closing;
     if (signal.aborted) throw wasClosed();
     const mark = {};
+    // What a save waits for the folder's copy counts from here, or from the request it came with.
+    const timed = operation() ? work : () => operate(new Operation(), work);
     // A refresh of a store that cannot take its record of the last one back is not cut short.
     const running = within.run(mark, () =>
-      this.store.clearBuiltFrom ? endedBy(signal, work) : uncut(work),
+      this.store.clearBuiltFrom ? endedBy(signal, timed) : uncut(timed),
     );
     this.calls.set(mark, running);
     try {

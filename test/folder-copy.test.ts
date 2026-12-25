@@ -1,7 +1,51 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { FolderCopy } from "../src/folder-copy.ts";
+import { lock } from "../src/ledger-lock.ts";
+import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { copiedFolder } from "./helpers/copied-folder.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+
+test("what a save waited for its turn counts toward its wait for a bucket that does not answer", async (t) => {
+  const dir = await tempDir("folder-copy");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields: {} });
+  const silence = Promise.withResolvers<void>();
+  t.after(async () => {
+    // The close waits for the last publish.
+    silence.reject(new Error("the test is over"));
+    await index.close();
+  });
+  await index.put({ id: "a", markdown: "a lantern" });
+  const store = index.lanceStore!;
+  const Copy = FolderCopy as unknown as new (...args: unknown[]) => FolderCopy;
+  const copy = new Copy(dir, await store.ledger(), {
+    uri: "s3://b/index",
+    options: {},
+    credentialsEnv: { accessKeyId: "ID", secretAccessKey: "SECRET" },
+    env: { ID: "id", SECRET: "secret" },
+    savedInCopy: true,
+  });
+  const none = async () => {};
+  const silent = { publish: () => silence.promise, close: none };
+  Object.assign(copy, { opened: Promise.resolve(silent), first: false });
+  store.copy = copy;
+
+  const turn = await lock(dir, "step");
+  t.after(() => turn.release());
+  const now = performance.now.bind(performance);
+  const saved = assert.rejects(index.put({ id: "b", markdown: "a lantern" }), {
+    code: "unavailable",
+  });
+  // The save waits 43 seconds for its turn.
+  t.mock.method(performance, "now", () => now() + 43_000);
+  turn.release();
+  const began = now();
+  await saved;
+  assert.ok(now() - began < 20_000, "it does not wait 45 seconds more");
+});
 
 test("a save is confirmed once the copy has it, and does not wait for the deletes after it", async (t) => {
   const { dir, ledger } = await copiedFolder(t);
@@ -13,20 +57,32 @@ test("a save is confirmed once the copy has it, and does not wait for the delete
     env: { ID: "id", SECRET: "secret" },
     savedInCopy: true,
   });
-  t.after(() => copy.close());
   const listing = Promise.withResolvers<boolean>();
-  t.after(() => listing.resolve(true));
+  t.after(() => {
+    // The close waits for the deletes.
+    listing.resolve(true);
+    return copy.close();
+  });
   const none = async () => {};
   const opened = { publish: none, deleted: none, close: none, tidy: () => listing.promise };
   Object.assign(copy, { opened: Promise.resolve(opened), first: false });
   ledger.mark("taken", "a takeover");
   await copy.confirmed({ until: performance.now() + 5_000 });
   assert.equal(ledger.marks().taken, "a takeover");
+  assert.equal(copy.status().publishing, true);
   // What says that a removal is complete still waits for them.
-  const reached = copy.reach(true);
+  let answered = false;
+  const reached = copy.reach(true).finally(() => {
+    answered = true;
+  });
+  await sleep(100);
+  assert.equal(answered, false);
+  assert.equal(ledger.marks().taken, "a takeover");
   listing.resolve(true);
   assert.equal(await reached, true);
   assert.equal(ledger.marks().taken, undefined);
+  await sleep(0);
+  assert.equal(copy.status().publishing, false);
 });
 
 test("the copy has not let go of removed files when its tidy could not tell which they are", async (t) => {

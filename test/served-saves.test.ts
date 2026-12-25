@@ -2,20 +2,21 @@ import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { lock } from "../src/ledger-lock.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { noBucket, throughBucket } from "./helpers/bucket.ts";
-import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
-import { serveProcess } from "./helpers/serve.ts";
+import { noBucket } from "./helpers/bucket.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { note, place } from "./helpers/saved-in-copy.ts";
 import { until } from "./helpers/until.ts";
 
 const timeout = 300_000;
-const note = (id: string) => ({ id, markdown: `${id} is a note about a lantern` });
 
 /** An embedder whose call for a text with `held` in it waits until the test lets it go. */
 class Held extends ScriptedEmbedder {
@@ -60,31 +61,6 @@ async function agent(t: TestContext, url: string) {
     assert.notEqual(reply.isError, true, JSON.stringify(reply.content));
   };
   return { ask, call };
-}
-
-/** A server of its own process whose saves wait for the copy in a bucket. */
-async function copied(t: TestContext) {
-  const s3 = await throughBucket(t);
-  const dir = await tempDir("served-saves");
-  cleanupLast(t, dir);
-  const { url } = await serveProcess(
-    t,
-    [
-      "--index",
-      dir,
-      "--copy",
-      `${s3.root}/copy`,
-      "--copy-endpoint",
-      s3.endpoint,
-      "--saved-in-copy",
-    ],
-    {
-      AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
-      AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
-      AWS_SESSION_TOKEN: undefined,
-    },
-  );
-  return { s3, url };
 }
 
 test("saves that a server gets at once share commits, and two of one document end in the order they were answered", {
@@ -144,15 +120,13 @@ test("saves over /mcp and the saves of a job share one change of the copy", {
   timeout,
   skip: noBucket,
 }, async (t) => {
-  const { s3, url } = await copied(t);
-  const client = new GroveIndexClient({ url, key: bearer, retries: 0 });
+  const { s3, serve, swaps } = await place(t);
+  const { url, client } = await serve();
   const { call } = await agent(t, url);
   const put = (id: string) => call("put", { documents: [note(id)] });
   await put("a");
 
   // While one change of `current` is under way, three saves over /mcp and a job of two wait for the next.
-  const swaps = () =>
-    s3.puts.filter(({ key, status }) => key === "copy/current" && status === 200).length;
   const before = swaps();
   const arrived = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
@@ -184,16 +158,23 @@ test("a save over /mcp is told that the bucket did not confirm it before the cli
   timeout,
   skip: noBucket,
 }, async (t) => {
-  const { s3, url } = await copied(t);
+  const { s3, serve } = await place(t);
+  const { url, dir, client } = await serve();
   const { ask, call } = await agent(t, url);
   await call("put", { documents: [note("a")] });
   s3.silent(true);
+  // The save first waits for its turn behind another program, which counts too.
+  const turn = await lock(dir, "step");
+  t.after(() => turn.release());
   // The client ends a request after 60 seconds by itself, and would fail with its own error.
-  const reply = await ask("put", { documents: [note("b")] });
+  const asked = ask("put", { documents: [note("b")] });
+  await sleep(20_000);
+  turn.release();
+  const reply = await asked;
   assert.equal(reply.isError, true);
-  assert.match(JSON.stringify(reply), /"?unavailable/);
+  const [said] = reply.content as { text: string }[];
+  assert.equal(JSON.parse(said!.text).error.code, "unavailable");
   s3.silent(false);
   await call("put", { documents: [note("b")] });
-  const client = new GroveIndexClient({ url, key: bearer, retries: 0 });
   assert.equal((await client.list({ limit: 10 })).documents.length, 2);
 });

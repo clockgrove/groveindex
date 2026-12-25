@@ -55,7 +55,7 @@ import {
   TRIED,
 } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
-import { staged } from "./telemetry.ts";
+import { operation, staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
@@ -89,11 +89,15 @@ export type CopySettings = PlaceSettings & {
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
+/** How long many callers wait for an answer: MCP clients and proxies give up then. */
+const CALLER_MS = 60_000;
 /**
- * How long a save waits for the copy: with its other work, less than its caller waits for an answer.
- * MCP clients and many proxies give up after 60 seconds.
+ * How long a save waits for the copy, counted from when its call began: with its other work, less
+ * than its caller waits for an answer.
  */
 const CONFIRM_MS = 45_000;
+/** What a save whose other work took all of that still waits. */
+const LEAST_MS = 5_000;
 /** How long a start waits for its first publish. */
 const START_MS = 60_000;
 /** How often a takeover tries to swap `current` before a writer that keeps changing it. */
@@ -102,6 +106,16 @@ const CLAIMS = 20;
 const CATCH_UP_MS = 10_000;
 /** One save's wait for the copy: when it ends, set as it begins. All that the save waits for shares it. */
 export type CopyWait = { until?: number };
+/**
+ * When a save that waits for the copy from now on gives up. One whose call has run for longer than
+ * many callers wait has a caller that waits longer, and gets the whole time from now.
+ */
+function giveUpAt(): number {
+  const now = performance.now();
+  const began = operation()?.startedAt ?? now;
+  if (now - began >= CALLER_MS) return now + CONFIRM_MS;
+  return Math.max(began + CONFIRM_MS, now + LEAST_MS);
+}
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -416,7 +430,7 @@ export class FolderCopy {
     return {
       writer: !this.replaced,
       lacking: this.ledger.lacking(),
-      publishing: this.reaching > 0,
+      publishing: this.reaching > 0 || this.tidying !== undefined,
       ...(!this.replaced && this.failure !== undefined && { error: shown(this.failure) }),
       ...(this.copy?.record?.restored && { restored: this.copy.record.restored }),
     };
@@ -698,7 +712,7 @@ export class FolderCopy {
     late: () => GroveIndexError,
     wait: CopyWait = {},
   ): Promise<void> {
-    wait.until ??= performance.now() + CONFIRM_MS;
+    wait.until ??= giveUpAt();
     const limit = AbortSignal.timeout(Math.max(0, Math.ceil(wait.until - performance.now())));
     const over = Promise.withResolvers<never>();
     const stop = () => over.reject(late());

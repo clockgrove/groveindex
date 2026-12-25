@@ -860,6 +860,37 @@ test("tidy does not delete a part that is sent ahead again while it runs", {
   assert.ok((await bucket.keys()).includes(key));
 });
 
+test("tidy leaves the upload of a part that is being sent ahead", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, dir, ledger, copy: first } = await folderWithCopy(t);
+  await first.publish();
+  const name = createHash("sha256").update("a large part").digest("hex");
+  const key = `queue/${name}.${"0".repeat(16)}.${ledger.home()}`;
+  const from = join(dir, "large-part");
+  await writeFile(from, "a large part");
+  // Large enough to go up in parts of its own.
+  await truncate(from, 70 * 2 ** 20);
+  const began = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  t.after(() => go.resolve());
+  const gated = failing(bucket, async (command) => {
+    if (command !== "UploadPartCommand") return false;
+    began.resolve();
+    await go.promise;
+    return false;
+  });
+  const copy = await BucketCopy.open({ dir, ledger, bucket: gated, format });
+  t.after(() => copy.close());
+  const sent = copy.ahead.send([{ key, from }]);
+  await began.promise;
+  assert.equal(await first.tidy(), true);
+  assert.equal((await bucket.unfinished()).length, 1);
+  go.resolve();
+  await sent;
+  assert.ok((await bucket.keys()).includes(key));
+});
+
 test("publishes land while tidy lists the bucket and while it deletes, and lose no file to it", {
   skip: noBucket,
 }, async (t) => {
@@ -868,6 +899,8 @@ test("publishes land while tidy lists the bucket and while it deletes, and lose 
   await first.deleted();
   const stray = "documents.lance/data/stray.lance";
   await bucket.client.send(new PutObjectCommand({ ...bucket.target(stray), Body: "x" }));
+  // What a server that was killed in a large upload leaves.
+  await bucket.client.send(new CreateMultipartUploadCommand(bucket.target(stray)));
   let landed = 0;
   const publishing = async () => {
     await work();
@@ -876,8 +909,8 @@ test("publishes land while tidy lists the bucket and while it deletes, and lose 
   };
   const during = new Set<string>();
   const gated = failing(bucket, async (command, key) => {
-    const listing = command === "ListObjectsV2Command";
-    if (!listing && !(command === "DeleteObjectCommand" && key.endsWith(stray))) return false;
+    const beside = command.startsWith("List") || command === "AbortMultipartUploadCommand";
+    if (!beside && !(command === "DeleteObjectCommand" && key.endsWith(stray))) return false;
     if (during.has(command)) return false;
     during.add(command);
     await publishing();
@@ -886,8 +919,14 @@ test("publishes land while tidy lists the bucket and while it deletes, and lose 
   const copy = await BucketCopy.open({ dir, ledger, bucket: gated, format });
   t.after(() => copy.close());
   assert.equal(await copy.tidy(), true);
-  assert.deepEqual([...during], ["ListObjectsV2Command", "DeleteObjectCommand"]);
-  assert.equal(landed, 2);
+  assert.deepEqual([...during].sort(), [
+    "AbortMultipartUploadCommand",
+    "DeleteObjectCommand",
+    "ListMultipartUploadsCommand",
+    "ListObjectsV2Command",
+  ]);
+  assert.equal(landed, 4);
+  assert.deepEqual(await bucket.unfinished(), []);
   await copy.deleted();
   assert.equal((await bucket.keys()).includes(stray), false);
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
