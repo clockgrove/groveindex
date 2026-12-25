@@ -22,6 +22,7 @@ const next = () =>
     model: "text-embedding-3-large",
     key: { keyEnv: "NEXT_KEY" },
     env: { NEXT_KEY: "unused" },
+    countTokens: (text) => text.length,
   });
 
 async function served(t: TestContext) {
