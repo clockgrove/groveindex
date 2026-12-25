@@ -1695,7 +1695,14 @@ export class FolderSaves {
     )
       return unread.length ? { ...none, unread } : "unchanged";
 
-    const { store, staged } = stagedStore(base, (write) => write());
+    const { store, staged } = stagedStore(base, async (write) => {
+      const lock = await host.store.hold();
+      try {
+        await write();
+      } finally {
+        await lock.release();
+      }
+    });
     for (const [embedder, vectors] of this.canaries)
       await store.cacheVectors(embedder, [...vectors.values()]);
     if (seed) {
@@ -1743,6 +1750,7 @@ export class FolderSaves {
     };
     if (spans.length > 1)
       for (const { views } of spans) {
+        // It writes to the document's staged store, which takes the lock itself.
         const span = stagedStore(store, (write) => write());
         await refresh(span.store, { ...loaded, views }, false);
         await done(span.staged.vectors);
