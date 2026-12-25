@@ -4,6 +4,8 @@ import { pageLimit } from "./search-page.ts";
 
 export interface QueryCaps {
   maxLimit: number;
+  /** Words in one query. The text models read the first few hundred. */
+  maxWords: number;
   maxLike: number;
   maxLikeBytes: number;
   maxCollections: number;
@@ -18,6 +20,7 @@ export interface QueryCaps {
 export function queryCaps(options?: Partial<QueryCaps>): QueryCaps {
   const caps = {
     maxLimit: 100,
+    maxWords: 500,
     maxLike: 16,
     maxLikeBytes: 8 * 1024 * 1024,
     maxCollections: 8,
@@ -53,6 +56,16 @@ function check(caps: QueryCaps, key: keyof QueryCaps, count: number) {
     });
 }
 
+/** The words of a query, counted no further than one past `most`. */
+function wordsIn(text: string, most: number): number {
+  // Longer than that many words are in any language, so not worth splitting.
+  if (text.length > 100 * most) return most + 1;
+  let count = 0;
+  for (const { isWordLike } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text))
+    if (isWordLike && ++count > most) break;
+  return count;
+}
+
 export function checkLike(caps: QueryCaps, like: Example | Example[]) {
   const examples = Array.isArray(like) ? like : [like];
   check(caps, "maxLike", examples.length);
@@ -66,6 +79,7 @@ export function checkLike(caps: QueryCaps, like: Example | Example[]) {
 export function checkedQuery(caps: QueryCaps, query: FindQuery, collections = 1): FindQuery {
   const limit = query.limit ?? Math.min(pageLimit(query), caps.maxLimit);
   check(caps, "maxLimit", limit);
+  if (query.words) check(caps, "maxWords", wordsIn(query.words, caps.maxWords));
   if (query.merge) {
     check(caps, "maxLimit", query.merge.limit ?? limit);
     check(caps, "maxLike", query.merge.examples.length);

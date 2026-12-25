@@ -237,6 +237,13 @@ function placeOf({ anchor }: StoredRow): string | undefined {
   return JSON.stringify(anchor);
 }
 
+/** A text up to its last space, or all of it when it has none. */
+function withoutLastWord(text: string): string {
+  let end = text.length;
+  while (end > 0 && !/\s/.test(text[end - 1]!)) end--;
+  return end > 0 ? text.slice(0, end).trimEnd() : text;
+}
+
 /**
  * The text around a document's matching passages, `matched` best first: as many of them as fit in
  * `limit` characters, then each widened to its page, slide, sheet or section, or to its neighbours
@@ -301,7 +308,7 @@ export function contextOf(
     const part = passage.slice(start, end);
     // Whole words, unless it is all one word.
     const from = start === 0 || !/\s/.test(part) ? 0 : /^\S*\s*/.exec(part)![0].length;
-    const whole = end === passage.length ? part : part.replace(/\s+\S*$/, "");
+    const whole = end === passage.length ? part : withoutLastWord(part);
     return [
       {
         text: whole.slice(from) || part,
