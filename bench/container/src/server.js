@@ -38,6 +38,22 @@ export class GroveIndexServer extends Server {
     return new TextDecoder().decode((await process.output()).stdout).trim();
   }
 
+  /** The index folder's files, newest first, and those the newest version of a table names in vain. */
+  async files() {
+    const script = `cd /data
+      find . -name '*.lance' -type d | while read -r table; do
+        newest=$(ls -t "$table"/_versions/*.manifest 2>/dev/null | head -1)
+        [ -n "$newest" ] || continue
+        echo "newest $newest"
+        grep -aoE '[01]{24}[0-9a-f]{26}\\.lance' "$newest" | sort -u | while read -r file; do
+          [ -e "$table/data/$file" ] || echo "missing $table/data/$file"
+        done
+      done
+      find . -type f -printf '%TY-%Tm-%TdT%TT %s %p\\n' | sort -r`;
+    const process = await this.ctx.container.exec(["sh", "-c", script], { stderr: "ignore" });
+    return new TextDecoder().decode((await process.output()).stdout).trim();
+  }
+
   /** Ends the server's process at once, as when it crashes. */
   kill() {
     this.ctx.container.signal(9);
