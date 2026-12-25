@@ -547,7 +547,9 @@ export class FolderCopy {
   /**
    * Whether the copy lacks something this folder has, or holds files it is to delete. Where a save
    * waits for the copy, it publishes its own work: the timer then looks for what is done and not
-   * published, and for a publish of another program that searches here do not show yet.
+   * published, and for a publish of another program that searches here do not show yet. Deletes
+   * that go on already need no publish: one would send what a save has written so far, and the
+   * save would then wait for a second one.
    */
   private behind(): boolean {
     const { sending, base, dropped, landed, taken } = this.ledger.marks();
@@ -557,7 +559,7 @@ export class FolderCopy {
         : this.ledger.unpublished().through > 0) ||
       [sending, base, dropped].some((mark) => mark !== undefined) ||
       this.untidy(taken) ||
-      this.ledger.deletes().length > 0
+      (!this.copy?.deleting && this.ledger.deletes().length > 0)
     );
   }
 
