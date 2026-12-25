@@ -9,6 +9,7 @@ import {
 import { Agent, request } from "node:https";
 import type { TestContext } from "node:test";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   AbortMultipartUploadCommand,
   DeleteObjectsCommand,
@@ -272,6 +273,10 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
     puts,
     /** Every request so far: its method, key and query. */
     requests,
+    /** Resolves once no request has come for a second: the deletes that follow a publish are done. */
+    async quiet() {
+      for (let seen = -1; seen !== requests.length; await sleep(1_000)) seen = requests.length;
+    },
     /** How many of the drops asked for are still to happen. */
     drops: () => cuts.reduce((sum, c) => sum + c.times, 0),
     /** Drops the connection of the next `times` requests of this method for keys that end in `key`. */

@@ -327,13 +327,15 @@ export class Backups {
       begun.resolve(id);
       const kept = await this.make(id, token, record.snapshots, { keepMs, scheduled }, signal);
       this.failure = undefined;
+      // The next one can be asked for: it waits for what follows here.
+      this.taking = undefined;
       // The snapshot is whole, whatever becomes of the older ones: the timer looks again.
       await this.clean(signal).catch(() => {});
       return shown(kept);
     });
     this.taking = done;
     const over = () => {
-      this.taking = undefined;
+      if (this.taking === done) this.taking = undefined;
     };
     done.then(over, (error) => {
       over();

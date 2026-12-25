@@ -191,11 +191,16 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
       assert.deepEqual([sent.length, uploaded().length, jobs()], [3, 3, 1]);
     }),
     t.test("from the client, while its parts are on their way", async (t) => {
-      const { client, syncs, uploaded, hold, jobs } = await place(t);
+      const { dir, client, syncs, uploaded, hold, jobs } = await place(t);
+      // A save waits 60 seconds, and a transfer may stand still for as long. So the parts first
+      // wait for a delete, and then are held on their way.
+      const deleting = await lock(dir, "delete", { timeoutMs: 60_000 });
       const parts = hold();
       const syncing = syncSource(client(undefined, 3), recording());
+      await until(async () => syncs.length === 2);
+      setTimeout(() => deleting.release(), 40_000);
       await parts.arrived;
-      setTimeout(parts.release, 65_000);
+      setTimeout(parts.release, 35_000);
       const done = await syncing;
       assert.equal(done.written, 1);
       assert.equal(done.errors, undefined);
