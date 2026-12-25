@@ -771,7 +771,8 @@ test("a refresh that began before a save or a removal does not undo it", { timeo
   began = first.ledger.last();
   const again = first.index.sync(listing("again"));
   await until(async () => first.ledger.last() > began);
-  assert.equal((await second.index.remove({ all: true })).removed, 1);
+  // It takes what is there then: the first batch, and the document from before.
+  assert.equal((await second.index.sync({ documents: [] })).removed, 65);
   await again;
   assert.deepEqual(await texts(), ["again"]);
   assert.equal((await ids(first.index)).length, 65);
@@ -814,6 +815,19 @@ test("a full disk refuses saves, and searches and removals go on", { timeout }, 
   await assert.rejects(jobs.submit({ documents: [note("d")] }), { code: "disk_full" });
   assert.equal((await index.find({ words: "lantern" })).hits.length, 2);
   assert.equal((await index.remove("a")).removed, 1);
+  assert.deepEqual(await ids(index), ["b"]);
+  // So does a sync that only removes, with its record of what the collection is built from.
+  free = 1 << 30;
+  const text = "a lantern from a source";
+  const sha256 = sha256Hex(text);
+  const views = [{ kind: "text" as const, view: "main", sha256, text }];
+  const sent = { id: "s", uri: "doc:s", version: "1", content: { sha256, views } };
+  const { job } = (await jobs.sync({ documents: [sent], head: "1" })) as { job: string };
+  await jobs.wait(job);
+  assert.deepEqual(await ids(index), ["b", "s"]);
+  free = 4096;
+  const emptied = (await jobs.sync({ documents: [], head: "2" })) as { job: string };
+  await until(async () => (await jobs.status(emptied.job)).outcome === "committed");
   assert.deepEqual(await ids(index), ["b"]);
   // What was refused is not done later, and the folder opens as before.
   await index.close();

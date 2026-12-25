@@ -57,55 +57,79 @@ async function mutateDocuments(
     const saves = await folderSaves(index);
     const remove = !fields;
     const byFilter = isFilter(selector) && !isAll(selector);
-    for (;;) {
-      const { at, documents } = await saves.pending();
-      const chosen: Chosen[] = [];
-      let queued = 0;
-      const indexed = new Set(
-        (await saves.steady(() => selectDocuments(index, selector, remove))).map(
-          ({ path }) => path,
-        ),
-      );
-      for (const id of indexed) {
-        const pending = documents.get(id);
-        if (!pending?.put && !pending?.patch)
-          chosen.push({ id, ...(pending?.gone && { counted: true }) });
-      }
-      const named = isFilter(selector) ? undefined : new Set([selector as string[]].flat());
-      for (const [id, pending] of documents) {
-        if (pending.gone || (named && !isAll(selector) && !named.has(id))) continue;
-        if (pending.put) {
-          const { put, seq: over, origin } = pending;
-          // A removal that is not of all leaves what another origin keeps.
-          const waiting =
-            !(remove && !isAll(selector) && origin !== PUSH_ORIGIN) &&
-            (!byFilter || meets(put, selector.filter, index.o.fields));
-          const held = indexed.has(id);
-          if (!waiting && !held) continue;
-          if (waiting) queued++;
-          // Only the one that was chosen is changed: the indexed document, or the save.
-          const part = waiting && held ? undefined : held ? "held" : "waiting";
-          chosen.push(remove && !part ? { id } : { id, over, ...(part && { part }) });
+    // The step lock. While a commit writes a document for the first time, the index does not have
+    // it yet, and the ledger may not say that it comes: a later save has replaced this one, and
+    // was then given up. With the lock held no commit is halfway. Ids that the index holds, and
+    // that no save waits for, are chosen without.
+    let held: { release(): Promise<void> } | undefined;
+    const release = async () => {
+      const lock = held;
+      held = undefined;
+      await lock?.release();
+    };
+    // `steady` waits for that lock itself.
+    const read = <T>(work: () => Promise<T>) => (held ? work() : saves.steady(work));
+    const named =
+      isFilter(selector) || isAll(selector) ? undefined : new Set([selector as string[]].flat());
+    try {
+      if (!named) held = await index.folderStore.hold();
+      for (;;) {
+        const { at, documents } = await saves.pending();
+        const chosen: Chosen[] = [];
+        let queued = 0;
+        const indexed = new Set(
+          (await read(() => selectDocuments(index, selector, remove))).map(({ path }) => path),
+        );
+        for (const id of indexed) {
+          const pending = documents.get(id);
+          if (!pending?.put && !pending?.patch)
+            chosen.push({ id, ...(pending?.gone && { counted: true }) });
+        }
+        for (const [id, pending] of documents) {
+          if (pending.gone || (named && !named.has(id))) continue;
+          if (pending.put) {
+            const { put, seq: over, origin } = pending;
+            // A removal that is not of all leaves what another origin keeps.
+            const waiting =
+              !(remove && !isAll(selector) && origin !== PUSH_ORIGIN) &&
+              (!byFilter || meets(put, selector.filter, index.o.fields));
+            const inIndex = indexed.has(id);
+            if (!waiting && !inIndex) continue;
+            if (waiting) queued++;
+            // Only the one that was chosen is changed: the indexed document, or the save.
+            const part = waiting && inIndex ? undefined : inIndex ? "held" : "waiting";
+            chosen.push(remove && !part ? { id } : { id, over, ...(part && { part }) });
+            continue;
+          }
+          const stored = await read(() => readGet(index, { id }));
+          if (!stored) continue;
+          const now = { ...stored.fields, ...pending.patch } as Record<string, FieldValue>;
+          if (byFilter && !meets(now, selector.filter, index.o.fields)) continue;
+          if (
+            remove &&
+            !isAll(selector) &&
+            !(await read(() => selectDocuments(index, [id], true))).length
+          )
+            continue;
+          chosen.push({ id });
+        }
+        const sure =
+          named &&
+          [...named].every((id) => indexed.has(id)) &&
+          chosen.every(({ over }) => over === undefined);
+        if (!held && !sure) {
+          held = await index.folderStore.hold();
           continue;
         }
-        const held = await saves.steady(() => readGet(index, { id }));
-        if (!held) continue;
-        const now = { ...held.fields, ...pending.patch } as Record<string, FieldValue>;
-        if (byFilter && !meets(now, selector.filter, index.o.fields)) continue;
-        if (
-          remove &&
-          !isAll(selector) &&
-          !(await saves.steady(() => selectDocuments(index, [id], true))).length
-        )
-          continue;
-        chosen.push({ id });
+        if (!chosen.length) {
+          await index.engine.assertNotElsewhere();
+          return { changed: 0, queued: 0 };
+        }
+        const made = await saves.change(chosen, at, fields, remove && isAll(selector), release);
+        if (made) return { ...made, queued };
       }
-      if (!chosen.length) {
-        await index.engine.assertNotElsewhere();
-        return { changed: 0, queued: 0 };
-      }
-      const made = await saves.change(chosen, at, fields, remove && isAll(selector));
-      if (made) return { ...made, queued };
+    } finally {
+      await release();
     }
   }
   const lock = await index.engine.acquireWriter();

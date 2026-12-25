@@ -1479,7 +1479,9 @@ export class LanceStore implements Store {
     const { records, where, bounded, written } = changes.gathered();
     const name = this.layout.rowsName;
     const cached = [...changes.vectors];
-    if (records.length) await this.room(sizeOfAll(records) + sizeOfAll(cached));
+    // What a removal writes, such as the record that a sync ends with, goes through on a full disk.
+    if (cached.length || records.some(({ _row }) => _row === "part" || _row === "document"))
+      await this.room(sizeOfAll(records) + sizeOfAll(cached));
     const t = await this.table(name, records.length ? "write" : "modify");
     if (!t) return written();
     if (records.length) await this.beforeRows(t, ledger);
@@ -2417,29 +2419,37 @@ export class LanceStore implements Store {
 
   /**
    * Takes out of the tables of a reindex what this one no longer holds the same, so that an
-   * erasure leaves no removed document and no replaced text there. Answers the records it made,
-   * or nothing when another upkeep came between.
+   * erasure leaves no removed document and no replaced text there. Answers whether it did. The
+   * caller holds the step lock.
    */
-  private async clearAside(
+  private async clearAside(): Promise<boolean> {
+    const names = await this.aside();
+    // A program that has not turned to the table that counts leaves this to one that has.
+    if (names.includes(this.layout.rowsName)) return false;
+    for (const name of names) {
+      const { lacking, over } = await this.differences(name);
+      await this.takeBeside(name, [...lacking, ...over]);
+    }
+    return true;
+  }
+
+  /**
+   * What an erasure may say is done once it has written the files again: each record whose rows
+   * are gone from every table. A save records what its rows leave behind before it takes them
+   * out, both in one hold of the step lock, so the records are read with that lock held. Nothing
+   * when another upkeep came between.
+   */
+  private async erasable(
     turn: Turn,
     alone?: { release(): Promise<void> },
   ): Promise<Removal[] | undefined> {
-    const names = await this.aside();
-    if (!names.length) return [];
-    // A program that has not turned to the table that counts leaves this to one that has.
-    if (names.includes(this.layout.rowsName)) return undefined;
-    const before = new Set((await this.removals()).map(({ id }) => id));
     const held = alone ?? (await this.alone(turn));
     if (!held) return undefined;
     try {
-      for (const name of names) {
-        const { lacking, over } = await this.differences(name);
-        await this.takeBeside(name, [...lacking, ...over]);
-      }
+      return (await this.clearAside()) ? await this.removals() : undefined;
     } finally {
       if (!alone) await held.release();
     }
-    return (await this.removals()).filter(({ id }) => !before.has(id));
   }
 
   /**
@@ -3250,10 +3260,14 @@ export class LanceStore implements Store {
     if (free) return free;
     turn.held?.release();
     turn.held = undefined;
-    const alone = await this.stepLock();
-    turn.held = tryLock(this.dir, "upkeep");
-    if (turn.held) return alone;
-    await alone.release();
+    const alone = await this.stepLock().catch((error) => {
+      // A drop of tables or the program's end comes first. A caller that has gone is told.
+      if (!endSignal()?.aborted && (this.quieting || this.resting.signal.aborted)) return undefined;
+      throw error;
+    });
+    if (alone) turn.held = tryLock(this.dir, "upkeep");
+    if (alone && turn.held) return alone;
+    await alone?.release();
     this.tendLater();
     return false;
   }
@@ -3266,21 +3280,26 @@ export class LanceStore implements Store {
   ): Promise<RemovalStatus> {
     await this.commit();
     await this.leaveEarlier(await this.leftover());
-    const held = await this.removals();
-    const free = options.now ? held : await this.notRebuilding(held);
-    const due = free.filter((r) => !r.rewrittenAt);
+    let held = await this.removals();
+    const freeOf = async (all: Removal[]) => (options.now ? all : await this.notRebuilding(all));
+    const unwritten = (all: Removal[]) => all.filter((r) => !r.rewrittenAt);
+    const free = await freeOf(held);
     // Also what an upkeep that came first has written again.
     const rebuilt = options.built && free.some((r) => r.rebuilding !== undefined);
     const o = { ...options, now: options.now || rebuilt };
     // A sync that removed documents rewrites its files at once.
     const atOnce = o.removed;
-    // Work that only a later release can read may hold a removed document. Then nothing here says
-    // that the document is erased, until that work is done or cancelled.
-    if (due.length > 0 && (o.now || atOnce || due.some(this.ripe)) && (await this.trimQueue())) {
-      const cleared = await this.clearAside(turn, alone);
-      if (!cleared) return this.removal();
-      held.push(...cleared);
-      due.push(...cleared);
+    let due = unwritten(free);
+    if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
+      const found = await this.erasable(turn, alone);
+      if (!found) return this.removal();
+      held = found;
+      due = unwritten(await freeOf(held));
+    } else due = [];
+    // After the records are read, so that it covers each. Work that only a later release can read
+    // may hold a removed document. Then nothing here says that the document is erased, until that
+    // work is done or cancelled.
+    if (due.length > 0 && (await this.trimQueue())) {
       await this.forget(due);
       await this.settleLedger(due);
       await this.rewrite();
