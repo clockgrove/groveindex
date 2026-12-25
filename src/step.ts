@@ -1954,6 +1954,16 @@ export class FolderSaves {
       for (const [seq, error] of failures)
         dropped.push(...ledger.fail(seq, failureFor(error)).files);
       dropped.push(...ledger.done(rows.map(({ seq }) => seq)).files);
+      // A save that an earlier commit wrote and did not note may have made its document.
+      ledger.made(
+        rows.flatMap(({ seq, kind, id }) =>
+          kind === "put" &&
+          states.get(seq) === "waiting" &&
+          (applied.has(seq) ? !held.has(id) : (stored.get(id) ?? 0) >= seq)
+            ? [seq]
+            : [],
+        ),
+      );
       // Only of what this commit made: another program's commit has noted its own.
       ledger.missed(
         live.flatMap(({ seq, kind }) =>

@@ -33,8 +33,6 @@ import {
   CreateMultipartUploadCommand,
   GetObjectCommand,
   HeadObjectCommand,
-  ListMultipartUploadsCommand,
-  type ListMultipartUploadsCommandOutput,
   PutObjectCommand,
   type S3Client,
   S3ServiceException,
@@ -45,7 +43,15 @@ import { readsFormat } from "./index-format.ts";
 import { manifestFiles, newest, versionOf } from "./lance-files.ts";
 import { BESIDE, COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
-import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
+import {
+  dropS3Object,
+  dropS3Upload,
+  listS3Objects,
+  listS3Uploads,
+  readS3Object,
+  repeatable,
+  type S3Upload,
+} from "./s3-request.ts";
 import { PartsAhead } from "./parts-copy.ts";
 import type { Restored } from "./contract/backup.ts";
 import type { Removal } from "./removal.ts";
@@ -150,6 +156,12 @@ const CURRENT = "current";
 const REPAIR = "repair";
 /** The names a copy gives its objects: table files, the ledger's files, queue files and probes. */
 export const OWN = /^(?:[^/]+\.lance|ledger|queue|probe)\//;
+/**
+ * In a place that held nothing, from before the first publish until it has landed. The files there
+ * are then of first publishes alone. It goes with the first landed publish of any program after it,
+ * so a copy whose record was lost is not taken for one.
+ */
+export const FIRST = "probe/first";
 /** The folder inside the index folder that holds a running publish's links. */
 const STAGING = "publishing";
 const layoutOf = (tables: Readonly<Record<string, string>>) =>
@@ -397,6 +409,12 @@ export async function askRepair(bucket: Bucket, table: string, closed?: AbortSig
   await repeatable((abortSignal) => bucket.client.send(put, { abortSignal }), closed);
 }
 
+/** Says that no publish has landed in this place, which holds nothing. */
+export async function putFirst(bucket: Bucket) {
+  const put = new PutObjectCommand({ ...bucket.target(FIRST), Body: "" });
+  await repeatable((abortSignal) => bucket.client.send(put, { abortSignal }));
+}
+
 /** Whether a repair was asked for and is not done. */
 export async function repairAsked(bucket: Bucket): Promise<boolean> {
   const head = new HeadObjectCommand(bucket.target(REPAIR));
@@ -609,7 +627,11 @@ export async function swapRecord<T>(
 export async function probe(bucket: Bucket) {
   const key = `probe/${randomUUID()}`;
   const put = (Body: string, condition: { IfMatch?: string; IfNoneMatch?: string }) =>
-    bucket.client.send(new PutObjectCommand({ ...bucket.target(key), Body, ...condition }));
+    repeatable((abortSignal) =>
+      bucket.client.send(new PutObjectCommand({ ...bucket.target(key), Body, ...condition }), {
+        abortSignal,
+      }),
+    );
   const accepted = async (condition: { IfMatch?: string; IfNoneMatch?: string }) => {
     try {
       await put("2", condition);
@@ -619,7 +641,10 @@ export async function probe(bucket: Bucket) {
       throw error;
     }
   };
-  await put("1", { IfNoneMatch: "*" });
+  await put("1", { IfNoneMatch: "*" }).catch((error) => {
+    // A create sent again after its answer was lost is refused: the name is this call's own.
+    if (!refused(error)) throw error;
+  });
   const ignored =
     (await accepted({ IfMatch: `"${"0".repeat(32)}"` })) || (await accepted({ IfNoneMatch: "*" }));
   await dropS3Object(bucket, key);
@@ -885,7 +910,10 @@ export class BucketCopy {
         this.closed.signal.throwIfAborted();
         // Before the lock's file and the uploads' folder: nothing is made where no disk is mounted.
         this.assertThere();
-        const held = await lock(this.options.dir, "publish", { signal: this.closed.signal });
+        // Its holder keeps the copy's sign of life. A wait for it is no failure, which would end that.
+        const timeoutMs = Number.POSITIVE_INFINITY;
+        const { signal } = this.closed;
+        const held = await lock(this.options.dir, "publish", { signal, timeoutMs });
         try {
           while (await this.attempt());
         } finally {
@@ -978,9 +1006,13 @@ export class BucketCopy {
     return this.during(
       (async () => {
         const held = await lock(this.options.dir, "publish", { signal: this.closed.signal });
+        let beating: ReturnType<BucketCopy["beating"]> | undefined;
         try {
-          return await this.strayed(table, await this.load());
+          const last = await this.load();
+          beating = this.beating();
+          return await this.strayed(table, last);
         } finally {
+          await beating?.stop();
           held.release();
         }
       })(),
@@ -1561,11 +1593,13 @@ export class BucketCopy {
     const signal = this.closed.signal;
     // No swap comes between, and only files that `current` does not name are deleted meanwhile.
     const held = await lock(dir, "publish", { signal });
+    let beating: ReturnType<BucketCopy["beating"]> | undefined;
     try {
       const now = await readCurrent(bucket, signal);
       const marks = ledger.marks();
       const own = [marks.landed, marks.sending, marks.pulse];
       if (!now || !own.includes(now.record.mark)) throw new Replaced();
+      beating = this.beating();
       const { wanted } = await tablesOf(bucket, now.record, this.uploads, signal);
       const { base, size, changes } = now.record.ledger;
       wanted.set(base, size);
@@ -1575,6 +1609,7 @@ export class BucketCopy {
         for (const file of JSON.parse(marks.queue ?? "[]") as string[]) wanted.set(file, undefined);
       const sizes = new Map<string, number>();
       for await (const { key, size } of listS3Objects(bucket, "", signal)) sizes.set(key, size);
+      beating.lost.throwIfAborted();
       return [...wanted].every(
         ([name, size]) => sizes.has(name) && (size ?? sizes.get(name)) === sizes.get(name),
       );
@@ -1582,6 +1617,7 @@ export class BucketCopy {
       if (error instanceof Gone) return false;
       throw error;
     } finally {
+      await beating?.stop();
       held.release();
     }
   }
@@ -1607,20 +1643,9 @@ export class BucketCopy {
       const listed: string[] = [];
       for await (const { key, at } of listS3Objects(bucket, "", signal))
         if (!key.startsWith("probe/") || at < Date.now() - PROBE_MS) listed.push(key);
-      const { Bucket, Key: Prefix } = bucket.target("");
-      const uploads: { Key: string; UploadId: string }[] = [];
-      for (let at: { KeyMarker?: string; UploadIdMarker?: string } | undefined = {}; at; ) {
-        const page: ListMultipartUploadsCommandOutput = await bucket.client.send(
-          new ListMultipartUploadsCommand({ Bucket, Prefix, ...at }),
-          { abortSignal: signal },
-        );
-        for (const { Key, UploadId } of page.Uploads ?? [])
-          if (Key && UploadId && OWN.test(Key.slice(Prefix.length)))
-            uploads.push({ Key, UploadId });
-        at = page.IsTruncated
-          ? { KeyMarker: page.NextKeyMarker, UploadIdMarker: page.NextUploadIdMarker }
-          : undefined;
-      }
+      const uploads: S3Upload[] = [];
+      for await (const upload of listS3Uploads(bucket, signal))
+        if (OWN.test(upload.key)) uploads.push(upload);
       // No pulse is on its way while the record is compared.
       await beating.stop();
       const marks = ledger.marks();
@@ -1641,13 +1666,8 @@ export class BucketCopy {
         // Uploads and tidy share the publish lock, so no upload of this folder is running but
         // that of a part sent ahead, which is named.
         await each(
-          uploads.filter(({ Key }) => !named.has(Key.slice(Prefix.length))),
-          (upload) =>
-            this.deletes(() =>
-              bucket.client.send(new AbortMultipartUploadCommand({ Bucket, ...upload }), {
-                abortSignal: signal,
-              }),
-            ),
+          uploads.filter(({ key }) => !named.has(key)),
+          (upload) => this.deletes(() => dropS3Upload(bucket, upload, signal)),
           signal,
         );
         ledger.deleted(unnamed);
