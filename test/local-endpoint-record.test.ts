@@ -55,7 +55,7 @@ test("Lance records the text endpoint that built the index and refuses a changed
   }
 });
 
-test("Lance refuses stale endpoint status and search after rebuilding with another model", async (t) => {
+test("a stale endpoint's status names the model of the rebuild, and its search is refused", async (t) => {
   const dir = await tempDir("endpoint-rebuild");
   t.after(() => cleanup(dir));
   const open = endpointIndex(dir);
@@ -85,7 +85,10 @@ test("Lance refuses stale endpoint status and search after rebuilding with anoth
   }
   const stale = await open("first");
   try {
-    await assert.rejects(stale.status(), { code: "embedder_changed" });
+    // The rebuild took the documents out of the first model's table.
+    const status = await stale.status();
+    assert.equal(status.documents, 0);
+    assert.equal(status.localEndpoint?.model, "second");
     await assert.rejects(stale.find({ words: "deleted" }), { code: "embedder_changed" });
   } finally {
     await stale.close();
