@@ -162,6 +162,22 @@ it("blends the embeddings of a passage's own sentences", async () => {
   assert.ok(Math.abs(cosine(passage!, passage!) - 1) < 1e-6);
 });
 
+it("embeds no document's name, of which there are as many as documents", async () => {
+  const inner = new ScriptedEmbedder();
+  const embedded: string[] = [];
+  const embedTexts = inner.embedTexts.bind(inner);
+  inner.embedTexts = (texts) => {
+    embedded.push(...texts);
+    return embedTexts(texts);
+  };
+  const [one, other] = await blended(inner).embedTexts([
+    `text-1\n${lines[0]}`,
+    `text-2\n${lines[0]}`,
+  ]);
+  assert.deepEqual(embedded, [lines[0]]);
+  assert.ok(cosine(one!, other!) > 0.9 && cosine(one!, other!) < 1 - 1e-6);
+});
+
 it("asks no query twice", () => {
   for (const kind of ["words", "like"] as const) {
     const all = queries(kind, 60, lines).map((q) => JSON.stringify(q));

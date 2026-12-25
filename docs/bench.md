@@ -678,14 +678,14 @@ A document has a row for each view and one for its own title and fields. All 5,3
 
 Each passage is six sentences of these docs. Its vector is the mean of those sentences' own embeddings with a little noise. One document of ten is about a single topic: its sentences are neighbours in the docs, so its vectors lie near others. An image's or a frame's vector lies between those of two of 64 drawn pictures, and a sound's between those of two of 64 made sounds. The rankings mean nothing; the sizes and the work are those of a real collection.
 
-The build has the indexer make the rows of 2,500 documents at a time in a small folder, appends them to the large tables with LanceDB, and builds the search indexes once at the end. Measured on 2026-12-25 with random vectors of the full image's sizes in place of its models, on a shared machine with 4 processors and without a bucket: 40,000 documents took 4.6 minutes and 2.7 GB. At that rate 1,000,000 take about two hours and 70 GB, and then the upload of the copy.
+The build has the indexer make the rows of 2,500 documents at a time in a small folder, appends them to the large tables with LanceDB, and builds the search indexes once at the end. Measured on 2026-12-25 with random vectors of the full image's sizes in place of its models, on a shared machine with 4 processors and without a bucket: 40,000 documents took 3.5 minutes and 2.7 GB. At that rate 1,000,000 take about an hour and a half and 70 GB, and then the upload of the copy. The memory of the process rose by about 26 MB for each 1,000 documents, to 2.1 GB, so 1,000,000 can take 30 GB.
 
 ### Reproduce the numbers
 
 Run `container-bench.yml` by hand:
 
 1. **10,000 and 100,000 documents:** once for each, with `documents` and `size: every`. `candidate.yml` runs both on `standard-2`.
-2. **1,000,000 documents, the build:** `documents: 1000000`, `build_only`, and a `runner` with 4 processors and 250 GB of free disk.
+2. **1,000,000 documents, the build:** `documents: 1000000`, `build_only`, and a `runner` with at least 4 processors, 64 GB of memory and 250 GB of free disk.
 3. **1,000,000 documents, the run:** the same `documents` and `runner`, `server: runner`, and `size` in numbers, once for each size. The runner needs more processors and memory than that size.
 
 The rows are in the run's summary and its artifact. The sentences after the first table say which size is within 500 and 1000 ms, or what is missing. `standard-1` is too small for the full image and its models. The numbers for 1,000,000 documents are not measured yet.

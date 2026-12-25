@@ -212,6 +212,16 @@ export function collection(ids: string[], lines: string[], origin = "bench"): So
   };
 }
 
+/**
+ * The lines of a text that are embedded. A document's own text holds its name too, which no other
+ * has: a model would embed as many names as there are documents, and each would stay in memory.
+ */
+const sentencesOf = (text: string) => {
+  const lines = text.split("\n");
+  const others = lines.filter((line) => !/^[a-z]+-\d+$/.test(line));
+  return others.length ? others : lines;
+};
+
 /** Stands in for `inner` while indexing: the same space, with vectors blended from a few real ones. */
 export function blended(inner: Embedder): Embedder {
   const known = new Map<string, Float32Array>();
@@ -246,7 +256,7 @@ export function blended(inner: Embedder): Embedder {
     ...(inner.match && { match: inner.match }),
     ...(inner.passageModel && { passageModel: inner.passageModel }),
     async embedTexts(texts) {
-      const lines = [...new Set(texts.flatMap((text) => text.split("\n")))];
+      const lines = [...new Set(texts.flatMap(sentencesOf))];
       const fresh = lines.filter((line) => !known.has(line));
       for (let i = 0; i < fresh.length; i += 32) {
         const some = fresh.slice(i, i + 32);
@@ -254,7 +264,7 @@ export function blended(inner: Embedder): Embedder {
       }
       return texts.map((text) =>
         blend(
-          text.split("\n").map((line) => known.get(line)!),
+          sentencesOf(text).map((line) => known.get(line)!),
           text,
         ),
       );
