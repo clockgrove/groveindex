@@ -103,12 +103,12 @@ export async function readS3Object(
 
 type Root = { client: S3Client; target: (key: string) => Target };
 
-/** The objects whose keys start with `prefix`, named below the root, and when each was written. */
+/** The objects whose keys start with `prefix`, named below the root, with their sizes and when each was written. */
 export async function* listS3Objects(
   { client, target }: Root,
   prefix: string,
   closed?: AbortSignal,
-): AsyncIterable<{ key: string; at: number }> {
+): AsyncIterable<{ key: string; at: number; size: number }> {
   const { Bucket, Key } = target(prefix);
   const above = Key.length - prefix.length;
   let ContinuationToken: string | undefined;
@@ -120,8 +120,9 @@ export async function* listS3Objects(
         }),
       closed,
     );
-    for (const { Key: key, LastModified } of page.Contents ?? [])
-      if (key && LastModified) yield { key: key.slice(above), at: LastModified.getTime() };
+    for (const { Key: key, LastModified, Size = 0 } of page.Contents ?? [])
+      if (key && LastModified)
+        yield { key: key.slice(above), at: LastModified.getTime(), size: Size };
     ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
   } while (ContinuationToken);
 }
