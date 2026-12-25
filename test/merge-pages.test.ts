@@ -55,6 +55,33 @@ it("pages unranked collections beyond the ranked pool over HTTP", async (t) => {
   assert.deepEqual(seen.sort(), ids.sort());
 });
 
+it("pages ranked collections beyond the ranked pool, each document once", async (t) => {
+  const { notes, logs, collections, remote } = await open(t, 50);
+  const put = (index: LocalIndex, count: number) =>
+    index.put(
+      Array.from({ length: count }, (_, i) => ({
+        id: `${index.collection}${i}`,
+        markdown: `lantern ${"porch ".repeat(i % 9)}${i}`,
+      })),
+    );
+  await put(notes, 230);
+  await put(logs, 120);
+  for (const indexes of [[notes, logs], await Promise.all(collections.map(remote))]) {
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await findAcross(indexes, { words: "lantern porch", limit: 50, cursor });
+      for (const hit of page.hits) {
+        seen.push(hit.id);
+        assert.equal(hit.rank, seen.length);
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+    assert.equal(seen.length, 350);
+    assert.equal(new Set(seen).size, 350);
+  }
+});
+
 it("uses the server default limit when merging remote indexes", async (t) => {
   const { notes, logs, collections, remote } = await open(t, 2);
   await notes.put(["a", "b", "c"].map((id) => ({ id, markdown: "lantern" })));

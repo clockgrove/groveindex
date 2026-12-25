@@ -28,7 +28,6 @@ import { loadClap } from "../../src/clap.ts";
 import { setupModel } from "../../src/setup.ts";
 import { loadSiglip2 } from "../../src/siglip2.ts";
 import { loadTextModel } from "../../src/text-model.ts";
-import { packageVersion } from "../../src/version.ts";
 import { prepare } from "./account.ts";
 import { awake, type Route, type State, started } from "./awake.ts";
 import { load, restarted } from "./restart.ts";
@@ -985,7 +984,7 @@ async function main() {
   let own: ReturnType<typeof bucketAt> | undefined;
   try {
     if (!Number(values.awake)) await bucketPlace();
-    const image = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
+    const image = "groveindex:built";
     await writeFile(
       join(dir, "Dockerfile"),
       `FROM ${image} AS full\nFROM ${image}-slim AS slim\nFROM full\n`,

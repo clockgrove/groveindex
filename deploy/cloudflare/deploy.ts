@@ -3,8 +3,10 @@
  * bucket if it is missing, reads where Cloudflare put it, and asks for the server in the same area.
  */
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { unstable_readConfig } from "wrangler";
 import { bucketArea } from "./bucket.ts";
+import { imageProblem } from "./image.ts";
 import { sizeProblem } from "./size.ts";
 import { values } from "./src/plan.ts";
 
@@ -27,7 +29,7 @@ const { vars, r2_buckets } = unstable_readConfig(
   { config: "wrangler.jsonc" },
   { hideWarnings: true },
 );
-const problem = sizeProblem(vars.SERVER_SIZE);
+const problem = imageProblem(readFileSync("Dockerfile", "utf8")) ?? sizeProblem(vars.SERVER_SIZE);
 if (problem) stop(problem);
 const bucket = r2_buckets.find(({ binding }) => binding === "INDEX")?.bucket_name;
 if (!bucket) throw new Error("wrangler.jsonc has no bucket with the binding INDEX.");

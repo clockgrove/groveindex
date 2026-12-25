@@ -209,6 +209,58 @@ for (const hosted of [false, true])
     else assert.ok(writes.length <= count / 8 + 2 * commits, `${writes.length}, ${commits}`);
   });
 
+test("a commit takes the documents that are made until they pass the size of one document", {
+  timeout,
+}, async (t) => {
+  const { index, store } = await program(t, await folder(t));
+  const commits: number[] = [];
+  const stamped = store.stamped.bind(store);
+  store.stamped = async (seqs, work) => {
+    commits.push(seqs.size);
+    return stamped(seqs, work);
+  };
+  const jobs = await index.jobs();
+  Object.assign((jobs as unknown as { host: object }).host, { bodyLimit: 10_000 });
+  const documents = Array.from({ length: 6 }, (_, i) => ({
+    id: `n${i}`,
+    markdown: `Note ${i} of a long day. `.repeat(200),
+  }));
+  const { job } = await jobs.submit({ documents });
+  assert.equal((await jobs.wait(job)).committed, documents.length);
+  const more = documents.map((doc) => ({ ...doc, id: `more-${doc.id}` }));
+  await Promise.all(more.map((doc) => index.put(doc)));
+  assert.ok(Math.max(...commits) <= 2, `${commits}`);
+  assert.equal((await index.status()).documents, 12);
+});
+
+test("saves that wait keep the converted text of one document, and the others are converted again", {
+  timeout,
+}, async (t) => {
+  const embedder = new ScriptedEmbedder();
+  const { index } = await program(t, await folder(t), { embedder });
+  const jobs = await index.jobs();
+  Object.assign((jobs as unknown as { host: object }).host, { bodyLimit: 5_000 });
+  const { prepared, waited } = jobs as unknown as {
+    prepared: Map<number, unknown>;
+    waited: Set<number>;
+  };
+  const go = Promise.withResolvers<void>();
+  const embed = embedder.embedTexts.bind(embedder);
+  embedder.embedTexts = async (texts) => {
+    await go.promise;
+    return embed(texts);
+  };
+  const saves = Array.from({ length: 4 }, (_, i) =>
+    index.put({ id: `n${i}`, markdown: `Note ${i} of a long day. `.repeat(200) }),
+  );
+  await until(async () => waited.size === 4);
+  assert.equal(prepared.size, 1);
+  go.resolve();
+  const written = (await Promise.all(saves)).flatMap(({ writtenIds }) => writtenIds);
+  assert.deepEqual(written, ["n0", "n1", "n2", "n3"]);
+  assert.equal(prepared.size, 0);
+});
+
 test("vectors of a job's document that is removed before they are written do not reach the vector cache", {
   timeout,
 }, async (t) => {
@@ -633,10 +685,15 @@ test("a save needs room for the indexes in use, not for the replaced ones", {
 
 /** An embedder that stops at one text until it is let go. */
 class Gated extends ScriptedEmbedder {
+  private readonly gated: string;
+  constructor(gated = "older") {
+    super();
+    this.gated = gated;
+  }
   readonly reached = Promise.withResolvers<void>();
   readonly open = Promise.withResolvers<void>();
   override async embedTexts(texts: string[]) {
-    if (texts.some((text) => text.includes("older"))) {
+    if (texts.some((text) => text.includes(this.gated))) {
       this.reached.resolve();
       await this.open.promise;
     }
@@ -675,6 +732,27 @@ for (const newer of ["save", "removal"])
     const rows = (id: string) => table.countRows(`path = '${id}'`);
     assert.equal(await rows("a"), newer === "save" ? await rows("same") : 0);
   });
+
+test("what a killed program had begun is finished beside later writes, and never over a newer one", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const killed = saver(t, dir, "group", "before");
+  assert.deepEqual(await killed.ended, KILLED);
+  // The next program prepares the three saves that got no answer, and answers others meanwhile.
+  const embedder = new Gated("g0 is a note");
+  const { index, ledger } = await program(t, dir, { embedder });
+  await index.jobs();
+  await embedder.reached.promise;
+  assert.deepEqual((await index.put(note("other"))).writtenIds, ["other"]);
+  assert.deepEqual(await ids(index), ["kept", "other"]);
+  await index.put(note("g1", "the newer text"));
+  await index.remove("g2");
+  embedder.open.resolve();
+  await until(async () => ledger.waiting().length === 0);
+  assert.deepEqual(await ids(index), ["g0", "g1", "kept", "other"]);
+  assert.match(JSON.stringify(await index.get({ id: "g1", text: {} })), /the newer text/);
+});
 
 const listing = (word: string, reversed = false) => {
   const documents = Array.from({ length: 65 }, (_, i) => {
@@ -719,7 +797,8 @@ test("a refresh that began before a save or a removal does not undo it", { timeo
   began = first.ledger.last();
   const again = first.index.sync(listing("again"));
   await until(async () => first.ledger.last() > began);
-  assert.equal((await second.index.remove({ all: true })).removed, 1);
+  // It takes what is there then: the first batch, and the document from before.
+  assert.equal((await second.index.sync({ documents: [] })).removed, 65);
   await again;
   assert.deepEqual(await texts(), ["again"]);
   assert.equal((await ids(first.index)).length, 65);
@@ -762,6 +841,19 @@ test("a full disk refuses saves, and searches and removals go on", { timeout }, 
   await assert.rejects(jobs.submit({ documents: [note("d")] }), { code: "disk_full" });
   assert.equal((await index.find({ words: "lantern" })).hits.length, 2);
   assert.equal((await index.remove("a")).removed, 1);
+  assert.deepEqual(await ids(index), ["b"]);
+  // So does a sync that only removes, with its record of what the collection is built from.
+  free = 1 << 30;
+  const text = "a lantern from a source";
+  const sha256 = sha256Hex(text);
+  const views = [{ kind: "text" as const, view: "main", sha256, text }];
+  const sent = { id: "s", uri: "doc:s", version: "1", content: { sha256, views } };
+  const { job } = (await jobs.sync({ documents: [sent], head: "1" })) as { job: string };
+  await jobs.wait(job);
+  assert.deepEqual(await ids(index), ["b", "s"]);
+  free = 4096;
+  const emptied = (await jobs.sync({ documents: [], head: "2" })) as { job: string };
+  await until(async () => (await jobs.status(emptied.job)).outcome === "committed");
   assert.deepEqual(await ids(index), ["b"]);
   // What was refused is not done later, and the folder opens as before.
   await index.close();

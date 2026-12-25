@@ -34,6 +34,7 @@ import {
   MAX_TILES,
   fetchedPage,
   type FetchedPage,
+  PageUnreachable,
   pageTiles,
   serverCapture,
   type ProcessedPage,
@@ -79,7 +80,8 @@ export interface WebSourceOptions {
   maxTiles?: number;
   /**
    * Called for each URL left out or not captured this run, with why: "robots.txt" or "HTTP <status>"
-   * when it is left out; "robots.txt unavailable" or "HTTP <5xx>" when the host failed, and then
+   * when it is left out; "robots.txt unavailable", "unreachable" or "HTTP <status>" (5xx, 408, 425
+   * or 429) when the host failed or was busy, and then
    * ", stored capture kept" when an earlier capture stays listed in its place. What `captureWith`
    * says of a page is "<service>: <reason>".
    */
@@ -157,6 +159,9 @@ async function readPrev(dir: string): Promise<{ meta: PageMeta; markdown: string
   }
 }
 
+/** What a site answers a page it may give later: too slow, too early, too many requests. */
+const BUSY = [408, 425, 429];
+
 /** Whether a site refuses GroveIndex's own request, which says nothing of what a service gets. 404 and 410 say the page is gone. */
 const refuses = (status: number): boolean =>
   status >= 400 && status < 500 && status !== 404 && status !== 410;
@@ -173,13 +178,19 @@ export function webSource(o: WebSourceOptions): Source {
   const doFetch = readFetch(o.fetch);
 
   const get = async (url: string, headers: Record<string, string>): Promise<FetchedPage> => {
-    const response = await doFetch(url, {
-      headers: { "User-Agent": WEB_USER_AGENT, ...headers },
-      redirect: "follow",
-    });
-    const page = await fetchedPage(url, response);
-    checkDeadline();
-    return page;
+    try {
+      const response = await doFetch(url, {
+        headers: { "User-Agent": WEB_USER_AGENT, ...headers },
+        redirect: "follow",
+      });
+      return await fetchedPage(url, response);
+    } catch (error) {
+      if (error instanceof GroveIndexError) throw error;
+      throw new PageUnreachable(url, error);
+    } finally {
+      // A call that was ended must not pass for a page that cannot be reached.
+      checkDeadline();
+    }
   };
 
   /** `get`, or undefined when the site does not answer GroveIndex but may answer the named service. */
@@ -225,8 +236,8 @@ export function webSource(o: WebSourceOptions): Source {
           if (meta.unsynced) unsynced.set(dir, meta);
           docs.push(documentOf(meta, markdown));
         };
-        // A host that fails (robots.txt unreachable or 5xx, the page 5xx) leaves an earlier
-        // capture listed, so one server error never removes the page from the index.
+        // A host that fails or is busy (robots.txt or the page unreachable or 5xx, the page 408,
+        // 425 or 429) leaves an earlier capture listed, so it never removes the page from the index.
         const hostFailed = (reason: string) => {
           if (prev === undefined) {
             o.onSkip?.(url, reason);
@@ -236,192 +247,198 @@ export function webSource(o: WebSourceOptions): Source {
           keep(prev.meta, prev.markdown);
         };
         const refused = (status: number) => {
-          if (status >= 500) hostFailed(`HTTP ${status}`);
+          if (status >= 500 || BUSY.includes(status)) hostFailed(`HTTP ${status}`);
           else o.onSkip?.(url, `HTTP ${status}`);
         };
         if (verdict === "unavailable") {
           hostFailed("robots.txt unavailable");
           continue;
         }
-        let fetched: FetchedPage | undefined;
-        let asked = false;
-        let unchanged = false;
-        let decided = false;
+        try {
+          let fetched: FetchedPage | undefined;
+          let asked = false;
+          let unchanged = false;
+          let decided = false;
 
-        if (o.force !== true) {
-          const conditional: Record<string, string> = {};
-          if (prev?.meta.etag) conditional["If-None-Match"] = prev.meta.etag;
-          if (prev?.meta.lastModified) conditional["If-Modified-Since"] = prev.meta.lastModified;
-          if (Object.keys(conditional).length > 0) {
-            const answer = await look(url, conditional);
-            asked = true;
-            if (answer?.status === 304) {
-              unchanged = true;
-              decided = true;
-            } else fetched = answer;
-          }
-          if (!decided) {
-            if (fetched !== undefined && fetched.status >= 400) {
-              refused(fetched.status);
-              continue;
+          if (o.force !== true) {
+            const conditional: Record<string, string> = {};
+            if (prev?.meta.etag) conditional["If-None-Match"] = prev.meta.etag;
+            if (prev?.meta.lastModified) conditional["If-Modified-Since"] = prev.meta.lastModified;
+            if (Object.keys(conditional).length > 0) {
+              const answer = await look(url, conditional);
+              asked = true;
+              if (answer?.status === 304) {
+                unchanged = true;
+                decided = true;
+              } else fetched = answer;
             }
-            if (lastmod !== undefined) {
-              unchanged = prev !== undefined && prev.meta.lastmod === lastmod;
-            } else {
-              if (!asked) fetched = await look(url, {});
+            if (!decided) {
               if (fetched !== undefined && fetched.status >= 400) {
                 refused(fetched.status);
                 continue;
               }
-              unchanged =
-                prev !== undefined &&
-                (fetched === undefined
-                  ? prev.meta.unsynced === true
-                  : prev.meta.textHash === (await textHash(fetched.body)));
+              if (lastmod !== undefined) {
+                unchanged = prev !== undefined && prev.meta.lastmod === lastmod;
+              } else {
+                if (!asked) fetched = await look(url, {});
+                if (fetched !== undefined && fetched.status >= 400) {
+                  refused(fetched.status);
+                  continue;
+                }
+                unchanged =
+                  prev !== undefined &&
+                  (fetched === undefined
+                    ? prev.meta.unsynced === true
+                    : prev.meta.textHash === (await textHash(fetched.body)));
+              }
+            }
+          } else if (lastmod === undefined) {
+            // A forced run still records the page's text hash, so the next run can compare.
+            fetched = await look(url, {});
+            if (fetched !== undefined && fetched.status >= 400) {
+              refused(fetched.status);
+              continue;
             }
           }
-        } else if (lastmod === undefined) {
-          // A forced run still records the page's text hash, so the next run can compare.
-          fetched = await look(url, {});
-          if (fetched !== undefined && fetched.status >= 400) {
-            refused(fetched.status);
-            continue;
-          }
-        }
 
-        if (unchanged && prev !== undefined) {
-          let meta = prev.meta;
-          const etag = fetched?.headers.etag;
-          const lastModified = fetched?.headers["last-modified"];
-          if (
-            (etag !== undefined && etag !== meta.etag) ||
-            (lastModified !== undefined && lastModified !== meta.lastModified)
-          ) {
-            meta = {
-              ...meta,
-              ...(etag !== undefined && { etag }),
-              ...(lastModified !== undefined && { lastModified }),
-            };
-            await writeFile(join(dir, "page.json"), JSON.stringify(meta, null, 2));
-          }
-          keep(meta, prev.markdown);
-          continue;
-        }
-
-        const type = fetched?.headers["content-type"];
-        if (service !== undefined && type !== undefined && !isHtml(type)) {
-          hostFailed(`not a web page: ${type}`);
-          continue;
-        }
-        if (forecast !== undefined) {
-          forecast.ids.push(url);
-          continue;
-        }
-
-        checkDeadline();
-        if (service !== undefined && started === undefined) {
-          await recordService(o.stateDir, service);
-        }
-        capture ??= makeCapture();
-        started ??= await capture;
-        checkDeadline();
-        let processed: ProcessedPage | undefined;
-        let page: CapturedPage;
-        const maxTiles = o.maxTiles ?? MAX_TILES;
-        if (inServer() && started[serverCapture]) {
-          fetched ??= await get(url, {});
-          if (fetched.status >= 400) {
-            refused(fetched.status);
-            continue;
-          }
-          processed = await started[serverCapture](fetched, viewport, maxTiles);
-          page = processed.page;
-        } else {
-          try {
-            page = await started.capture(url, { viewport });
-          } catch (e) {
-            checkDeadline();
-            if (service === undefined || !(e instanceof ConvertError)) throw e;
-            const { reason, status, option } = e.details;
-            const why = `${service.id}: ${String(reason ?? e.code).replaceAll("_", " ")}`;
-            if (e.code === "page_failed") {
-              if (typeof status === "number" && status >= 400) refused(status);
-              else if (reason === "not_found" || reason === "blocked") o.onSkip?.(url, why);
-              else hostFailed(why);
-            } else if (e.code === "invalid_input" && option === "url") {
-              hostFailed(`not sent to ${service.id}: ${e.message}`);
-            } else if (
-              reason === "timeout" &&
-              (prev !== undefined || (await o.isIndexed?.(url)) === false)
+          if (unchanged && prev !== undefined) {
+            let meta = prev.meta;
+            const etag = fetched?.headers.etag;
+            const lastModified = fetched?.headers["last-modified"];
+            if (
+              (etag !== undefined && etag !== meta.etag) ||
+              (lastModified !== undefined && lastModified !== meta.lastModified)
             ) {
-              hostFailed(why);
-            } else throw serviceFailure(service, url, e);
+              meta = {
+                ...meta,
+                ...(etag !== undefined && { etag }),
+                ...(lastModified !== undefined && { lastModified }),
+              };
+              await writeFile(join(dir, "page.json"), JSON.stringify(meta, null, 2));
+            }
+            keep(meta, prev.markdown);
             continue;
           }
-        }
-        checkDeadline();
-        if (page.status >= 400) {
-          refused(page.status);
-          continue;
-        }
-        const { document } = await convertFile(Buffer.from(page.html), {
-          name: PAGE,
-          converter: articleConverter,
-          // The browser gives the page as text, whatever charset its markup declares.
-          hints: { url: page.finalUrl, encoding: "utf-8" },
-        });
-        const markdown = document.markdown.trim();
-        checkDeadline();
-        const title = page.title || document.metadata.title || url;
-        const tiles = processed
-          ? processed.tiles
-          : page.fullPage
-            ? pageTiles(page.fullPage, viewport.height, maxTiles)
-            : [];
-        const screen =
-          page.viewport ?? (page.fullPage && pageTiles(page.fullPage, viewport.height, 1)[0]);
-        const version = sha256Hex(
-          JSON.stringify({
-            markdown,
+
+          const type = fetched?.headers["content-type"];
+          if (service !== undefined && type !== undefined && !isHtml(type)) {
+            hostFailed(`not a web page: ${type}`);
+            continue;
+          }
+          if (forecast !== undefined) {
+            forecast.ids.push(url);
+            continue;
+          }
+
+          checkDeadline();
+          if (service !== undefined && started === undefined) {
+            await recordService(o.stateDir, service);
+          }
+          capture ??= makeCapture();
+          started ??= await capture;
+          checkDeadline();
+          let processed: ProcessedPage | undefined;
+          let page: CapturedPage;
+          const maxTiles = o.maxTiles ?? MAX_TILES;
+          if (inServer() && started[serverCapture]) {
+            fetched ??= await get(url, {});
+            if (fetched.status >= 400) {
+              refused(fetched.status);
+              continue;
+            }
+            processed = await started[serverCapture](fetched, viewport, maxTiles);
+            page = processed.page;
+          } else {
+            try {
+              page = await started.capture(url, { viewport });
+            } catch (e) {
+              checkDeadline();
+              if (service === undefined || !(e instanceof ConvertError)) throw e;
+              const { reason, status, option } = e.details;
+              const why = `${service.id}: ${String(reason ?? e.code).replaceAll("_", " ")}`;
+              if (e.code === "page_failed") {
+                if (typeof status === "number" && status >= 400) refused(status);
+                else if (reason === "not_found" || reason === "blocked") o.onSkip?.(url, why);
+                else hostFailed(why);
+              } else if (e.code === "invalid_input" && option === "url") {
+                hostFailed(`not sent to ${service.id}: ${e.message}`);
+              } else if (
+                reason === "timeout" &&
+                (prev !== undefined || (await o.isIndexed?.(url)) === false)
+              ) {
+                hostFailed(why);
+              } else throw serviceFailure(service, url, e);
+              continue;
+            }
+          }
+          checkDeadline();
+          if (page.status >= 400) {
+            refused(page.status);
+            continue;
+          }
+          const { document } = await convertFile(Buffer.from(page.html), {
+            name: PAGE,
+            converter: articleConverter,
+            // The browser gives the page as text, whatever charset its markup declares.
+            hints: { url: page.finalUrl, encoding: "utf-8" },
+          });
+          const markdown = document.markdown.trim();
+          checkDeadline();
+          const title = page.title || document.metadata.title || url;
+          const tiles = processed
+            ? processed.tiles
+            : page.fullPage
+              ? pageTiles(page.fullPage, viewport.height, maxTiles)
+              : [];
+          const screen =
+            page.viewport ?? (page.fullPage && pageTiles(page.fullPage, viewport.height, 1)[0]);
+          const version = sha256Hex(
+            JSON.stringify({
+              markdown,
+              title,
+              finalUrl: page.finalUrl,
+              viewport: screen && sha256Hex(screen),
+              tiles: tiles.map((t) => sha256Hex(t)),
+            }),
+          );
+          checkDeadline();
+          await mkdir(dir, { recursive: true });
+          await writeFile(join(dir, "page.md"), markdown);
+          if (screen) await writeFile(join(dir, "viewport.png"), screen);
+          else await rm(join(dir, "viewport.png"), { force: true });
+          for (const [i, tile] of tiles.entries()) {
+            checkDeadline();
+            await writeFile(join(dir, `tile${i + 1}.png`), tile);
+          }
+          for (const name of await readdir(dir)) {
+            checkDeadline();
+            const n = /^tile(\d+)\.png$/.exec(name)?.[1];
+            if (n !== undefined && Number(n) > tiles.length) await rm(join(dir, name));
+          }
+          const etag = page.headers.etag ?? fetched?.headers.etag;
+          const lastModified = page.headers["last-modified"] ?? fetched?.headers["last-modified"];
+          const meta: PageMeta = {
+            url,
+            version,
             title,
             finalUrl: page.finalUrl,
-            viewport: screen && sha256Hex(screen),
-            tiles: tiles.map((t) => sha256Hex(t)),
-          }),
-        );
-        checkDeadline();
-        await mkdir(dir, { recursive: true });
-        await writeFile(join(dir, "page.md"), markdown);
-        if (screen) await writeFile(join(dir, "viewport.png"), screen);
-        else await rm(join(dir, "viewport.png"), { force: true });
-        for (const [i, tile] of tiles.entries()) {
+            capturedAt: new Date().toISOString(),
+            ...(screen === undefined && { viewport: false }),
+            tiles: tiles.length,
+            ...(service !== undefined && { unsynced: true }),
+            ...(etag !== undefined && { etag }),
+            ...(lastModified !== undefined && { lastModified }),
+            ...(lastmod !== undefined && { lastmod }),
+            ...(fetched !== undefined && { textHash: await textHash(fetched.body) }),
+            via: started.id,
+          };
+          await writeFile(join(dir, "page.json"), JSON.stringify(meta, null, 2));
+          keep(meta, markdown);
+        } catch (error) {
           checkDeadline();
-          await writeFile(join(dir, `tile${i + 1}.png`), tile);
+          if (!(error instanceof PageUnreachable)) throw error;
+          hostFailed("unreachable");
         }
-        for (const name of await readdir(dir)) {
-          checkDeadline();
-          const n = /^tile(\d+)\.png$/.exec(name)?.[1];
-          if (n !== undefined && Number(n) > tiles.length) await rm(join(dir, name));
-        }
-        const etag = page.headers.etag ?? fetched?.headers.etag;
-        const lastModified = page.headers["last-modified"] ?? fetched?.headers["last-modified"];
-        const meta: PageMeta = {
-          url,
-          version,
-          title,
-          finalUrl: page.finalUrl,
-          capturedAt: new Date().toISOString(),
-          ...(screen === undefined && { viewport: false }),
-          tiles: tiles.length,
-          ...(service !== undefined && { unsynced: true }),
-          ...(etag !== undefined && { etag }),
-          ...(lastModified !== undefined && { lastModified }),
-          ...(lastmod !== undefined && { lastmod }),
-          ...(fetched !== undefined && { textHash: await textHash(fetched.body) }),
-          via: started.id,
-        };
-        await writeFile(join(dir, "page.json"), JSON.stringify(meta, null, 2));
-        keep(meta, markdown);
       }
     } finally {
       await started?.close?.();

@@ -16,6 +16,7 @@ export type * from "./contract/documents.ts";
 export type * from "./contract/find.ts";
 export type * from "./contract/index-interface.ts";
 export type * from "./contract/jobs.ts";
+export type * from "./contract/reindex.ts";
 export type * from "./contract/removal.ts";
 export type * from "./contract/status.ts";
 export type * from "./contract/sync.ts";
@@ -27,8 +28,8 @@ export {
   type Embedder,
   type EmbedderInput,
   type JobEmbedding,
+  type JobEmbeddingStatus,
   type JobSegment,
-  type JobStatus,
   type LocalEndpoint,
   cosine,
   normalize,
@@ -75,6 +76,7 @@ export {
 } from "./keys.ts";
 export { type LocalTextOptions, localTextEmbedder } from "./local-endpoint.ts";
 export type { LocalIndexOptions } from "./local.ts";
+export type { RecordedDocument } from "./local/options.ts";
 export { type FfmpegLookup, resolveFfmpeg } from "./media.ts";
 export {
   CLAP_MANIFEST,
@@ -85,7 +87,6 @@ export {
   TEXT_MANIFEST,
 } from "./model-manifest.ts";
 export {
-  type IngestJobs,
   type LocalIndex,
   type OpenIndexOptions,
   openIndex,
@@ -172,7 +173,6 @@ export {
   type Provenance,
   type Scalar,
   type SidecarFields,
-  type SourceRow,
   checkFields,
 } from "./store.ts";
 export {

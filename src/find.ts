@@ -21,6 +21,7 @@ import {
   type PendingWork,
   type RefreshStats,
   isDocumentTextRow,
+  viewKey,
 } from "./indexer.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
 import { findOutliers, type Member, type RankedMember } from "./outliers.ts";
@@ -160,14 +161,18 @@ export async function hitRows(
   fields: Fields,
   o: { searchText?: boolean } = {},
 ): Promise<(StoredRow | undefined)[]> {
-  const [read, kinds] = await Promise.all([
-    readRows(asked, rows, fields, o),
-    firstViews(
-      asked.map((s) => s.store),
-      rows,
-    ),
-  ]);
-  return read.map((row) => {
+  // A document's first view is read with the rows, by the key it nearly always has.
+  const texts = rows.filter(isDocumentTextRow);
+  const views = texts.map(({ sha256: _, ...row }) => ({ ...row, key: viewKey(row) }) as StoredRow);
+  const all = await readRows(asked, [...rows, ...views], fields, o);
+  const kinds = new Map<string, Row["viewKind"]>();
+  for (const row of all.splice(rows.length))
+    if (row && !isDocumentTextRow(row)) kinds.set(viewOf(row), row.viewKind);
+  // It has another key, or the filter leaves it out.
+  const unknown = texts.filter((row) => !kinds.has(viewOf(row)));
+  const stores = asked.map((s) => s.store);
+  for (const [view, kind] of await firstViews(stores, unknown)) kinds.set(view, kind);
+  return all.map((row) => {
     const viewKind = row && isDocumentTextRow(row) ? kinds.get(viewOf(row)) : undefined;
     return viewKind ? { ...(row as StoredRow), viewKind } : row;
   });
@@ -445,22 +450,33 @@ export async function firstRead(
 ): Promise<{ from: { lists: Hit[][]; depths: number[]; fetched: number[] }; tops: number[] }> {
   const mixes = rankings.length > 1 && rankings.some((r) => r.signal === "words-fulltext");
   const scored = mixes ? scoredWords(words) : [];
-  const lists = await rankedLists(
-    asked,
-    [
-      ...rankings,
-      ...scored.map((text): Ranking => ({ query: { text, limit: 1 }, signal: "words-fulltext" })),
-    ],
-    fields,
+  // A store that cannot tell a score alone ranks the words in the same pass over the rows.
+  const alone = asked.every(
+    (s) => s.store.topScore && !s.filter.some((t) => versionOrder(t, fields)),
   );
+  const ranked = alone
+    ? []
+    : scored.map((text): Ranking => ({ query: { text, limit: 1 }, signal: "words-fulltext" }));
+  const [lists, scores] = await Promise.all([
+    rankedLists(asked, [...rankings, ...ranked], fields),
+    alone ? Promise.all(scored.map((text) => topScore(asked, text))) : undefined,
+  ]);
   return {
     from: {
       lists: lists.slice(0, rankings.length),
       depths: rankings.map(() => pool),
       fetched: rankings.map((r) => r.query.limit),
     },
-    tops: lists.slice(rankings.length).map((list) => list[0]?.score ?? 0),
+    tops: scores ?? lists.slice(rankings.length).map((list) => list[0]?.score ?? 0),
   };
+}
+
+/** The best keyword score of these words in any of the stores. */
+async function topScore(asked: Searched[], text: string): Promise<number> {
+  const best = await Promise.all(
+    asked.map(({ store, filter }) => staged("words", () => store.topScore!(text, filter))),
+  );
+  return Math.max(0, ...best);
 }
 
 /**
@@ -813,6 +829,12 @@ export async function rankAcross(
   return fused;
 }
 
+/** Whether other embedders built the store, so that a rebuild starts all of it over. */
+export async function builtByOthers(store: Store, embedders: Embedder[]): Promise<boolean> {
+  const built = await store.embedders();
+  return built.length > 0 && !sameEmbedders(built, embedders.map(embedderRecord));
+}
+
 /**
  * A rebuild's reset: the whole store when other embedders built it, else only this tree (other
  * trees sharing the store keep their rows); a paid space keeps the vector cache. Then the
@@ -1000,6 +1022,10 @@ export class SearchIndex {
     this.o.readOnly = false;
   }
 
+  becomeReader() {
+    this.o.readOnly = true;
+  }
+
   private constructor(o: SearchIndexOptions, store: Store) {
     this.o = o;
     this.dir = o.dir;
@@ -1149,8 +1175,12 @@ export class SearchIndex {
    */
   async assertSameEmbedder(o: { sameTablesOnly?: boolean } = {}): Promise<EmbedderRecord[]> {
     const built = await this.store.embedders();
-    if (o.sameTablesOnly && this.store instanceof LanceStore && !this.hasEndpoint(built))
+    if (o.sameTablesOnly && this.store instanceof LanceStore && !this.hasEndpoint(built)) {
+      // Nor does a search read the table that a reindex has left: nothing is written there.
+      const same = sameEmbedders(built, this.embedders.map(embedderRecord));
+      if (built.length && !same && (await this.store.left())) this.checkEmbedders(built);
       return built;
+    }
     this.checkEmbedders(built);
     if (!o.sameTablesOnly) await this.assertNotElsewhere();
     return built;

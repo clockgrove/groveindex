@@ -1,4 +1,4 @@
-/** The parts an app takes from GroveIndex and never writes itself: an index, a reranker, a blob source. */
+/** The parts an app takes from GroveIndex and never writes itself: an index, a reranker. */
 import { GroveIndexError } from "./errors.ts";
 
 /**
@@ -10,7 +10,6 @@ export const OWN: unique symbol = Symbol.for("@clockgrove/groveindex/own");
 const FROM = {
   index: "`openIndex` or `GroveIndexClient`",
   reranker: "`loadReranker` or `hostedReranker`",
-  "blob source": "`openBlobSource`",
 };
 
 export type OwnPart = keyof typeof FROM;

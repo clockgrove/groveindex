@@ -121,6 +121,154 @@
         }
       }
     },
+    "/v1/snapshots": {
+      "get": {
+        "operationId": "snapshots",
+        "summary": "The snapshots of the index",
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Snapshots"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "takeSnapshot",
+        "summary": "Take a snapshot of the index",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "It is being taken; the list of snapshots has it once it is whole",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotTaken"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/snapshots/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteSnapshot",
+        "summary": "Delete a snapshot",
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotTaken"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/snapshots/{id}/restore": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restoreSnapshot",
+        "summary": "Set the index back to a snapshot, or to the newest one with the id `latest`",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The restore has begun. The server starts again when it is made, and its status then has it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreBegun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/find": {
       "post": {
         "operationId": "findCollections",
@@ -440,6 +588,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HeldViewsAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/collections/{collection}/held-documents": {
+      "parameters": [
+        {
+          "name": "collection",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "held-documents",
+        "summary": "Which document ids are indexed, and which wait to be",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeldDocumentsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldDocumentsAnswer"
                 }
               }
             }
@@ -1243,6 +1439,157 @@
         }
       }
     },
+    "/v1/reindex": {
+      "get": {
+        "operationId": "reindex",
+        "summary": "What a change of embedders takes, or how far it is",
+        "parameters": [
+          {
+            "name": "deadlineMs",
+            "in": "query",
+            "description": "How long the server may take, in milliseconds.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReindexPlan"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reindex/start": {
+      "post": {
+        "operationId": "startReindex",
+        "summary": "Build the index for the next embedders beside the one that searches read",
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reindex"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reindex/switch": {
+      "post": {
+        "operationId": "switchReindex",
+        "summary": "Search the new table although some documents are missing from it",
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reindex"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reindex/back": {
+      "post": {
+        "operationId": "backReindex",
+        "summary": "Go back to the embedders from before the switch",
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reindex"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reindex/finish": {
+      "post": {
+        "operationId": "finishReindex",
+        "summary": "Drop the table that searches no longer read",
+        "responses": {
+          "200": {
+            "description": "The answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reindex"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/collections/{collection}/parts/{part}": {
       "parameters": [
         {
@@ -1459,6 +1806,110 @@
           }
         },
         "required": ["collections"]
+      },
+      "Snapshots": {
+        "type": "object",
+        "properties": {
+          "snapshots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "description": "When the state it holds was read."
+                },
+                "until": {
+                  "type": "string",
+                  "description": "When it is deleted. The newest stays until there is another."
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "scheduled": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["id", "at", "until", "bytes", "scheduled"]
+            },
+            "description": "The newest first."
+          },
+          "making": {
+            "description": "The one that is being taken.",
+            "type": "string"
+          },
+          "restoring": {
+            "description": "The id of the restore that is being made.",
+            "type": "string"
+          },
+          "error": {
+            "description": "Why the last try to take, delete or restore one failed.",
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Stable. A later server may send a code this version does not define; accept it."
+              },
+              "message": {
+                "type": "string"
+              },
+              "hint": {
+                "type": "string"
+              }
+            },
+            "required": ["code", "message"]
+          }
+        },
+        "required": ["snapshots"]
+      },
+      "SnapshotRequest": {
+        "type": "object",
+        "properties": {
+          "keepDays": {
+            "description": "How many days it is kept. The server's own setting when absent.",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 36500
+          }
+        },
+        "additionalProperties": false
+      },
+      "SnapshotTaken": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": ["id"]
+      },
+      "RestoreRequest": {
+        "type": "object",
+        "properties": {
+          "bringBack": {
+            "description": "Whether documents that were removed since the snapshot come back. False when absent.",
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RestoreBegun": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of the restore, for `copy.restored` of the status."
+          },
+          "snapshot": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "snapshot"]
       },
       "FindAnswer": {
         "type": "object",
@@ -2569,13 +3020,98 @@
             "type": "object",
             "properties": {
               "complete": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Whether the index and its copy are free of them."
               },
               "since": {
                 "type": "string"
+              },
+              "backups": {
+                "description": "The snapshots that can still hold removed documents, until each is deleted.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "until": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "at"]
+                }
+              },
+              "backupsUnread": {
+                "description": "The place of the snapshots could not be read, so any may hold some.",
+                "type": "boolean",
+                "const": true
               }
             },
             "required": ["complete"]
+          },
+          "backup": {
+            "description": "The index's snapshots, on a server that takes them.",
+            "type": "object",
+            "properties": {
+              "last": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "When the state it holds was read."
+                  },
+                  "until": {
+                    "type": "string",
+                    "description": "When it is deleted. The newest stays until there is another."
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "scheduled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["id", "at", "until", "bytes", "scheduled"]
+              },
+              "next": {
+                "description": "When the server takes the next one.",
+                "type": "string"
+              },
+              "making": {
+                "description": "The one that is being taken.",
+                "type": "string"
+              },
+              "restoring": {
+                "description": "The id of the restore that is being made.",
+                "type": "string"
+              },
+              "error": {
+                "description": "Why the last try to take, delete or restore one failed.",
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "Stable. A later server may send a code this version does not define; accept it."
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "hint": {
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "message"]
+              }
+            }
           },
           "copy": {
             "description": "The index's copy in a bucket, when it keeps one.",
@@ -2611,9 +3147,106 @@
                   }
                 },
                 "required": ["code", "message"]
+              },
+              "restored": {
+                "description": "The last time the index went back to a snapshot.",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The id of the restore."
+                  },
+                  "snapshot": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "notInIt": {
+                    "type": "object",
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "collection": {
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["collection", "id"]
+                        }
+                      }
+                    },
+                    "required": ["count"],
+                    "description": "The documents saved since the snapshot was taken, whose last save is not in the index, and the first 100 of them."
+                  },
+                  "removedAgain": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many documents of the snapshot were taken out again, as they had been removed since."
+                  },
+                  "cancelled": {
+                    "type": "object",
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "collection": {
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["collection", "id"]
+                        }
+                      }
+                    },
+                    "required": ["count"],
+                    "description": "The saves that waited in the snapshot's ingest jobs and were not taken up again."
+                  }
+                },
+                "required": ["id", "snapshot", "at", "notInIt", "removedAgain", "cancelled"]
               }
             },
             "required": ["writer", "lacking", "publishing"]
+          },
+          "newerWork": {
+            "description": "Waiting documents that a later version queued in a format this server does not read. They stay waiting for a version that does.",
+            "type": "object",
+            "properties": {
+              "documents": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "formats": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            },
+            "required": ["documents", "formats"]
           },
           "disk": {
             "type": "object",
@@ -2626,6 +3259,98 @@
               }
             },
             "required": ["freeBytes", "low"]
+          },
+          "reindex": {
+            "description": "A change of embedders, once one was started.",
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": ["none", "building", "paused", "missing", "switched"],
+                "description": "Where the change is. A later server may send a new state; accept it."
+              },
+              "from": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "revision"]
+                },
+                "description": "The embedders that searches use now."
+              },
+              "to": {
+                "description": "The other set, when the server's settings name one.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "revision"]
+                }
+              },
+              "job": {
+                "description": "The job that builds.",
+                "type": "string"
+              },
+              "documents": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "The documents of the index."
+              },
+              "done": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Those the new table has as they are now."
+              },
+              "missing": {
+                "description": "The documents a sync has to send again. `ids` holds the first 100.",
+                "type": "object",
+                "properties": {
+                  "documents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": ["documents", "ids"]
+              },
+              "blocked": {
+                "description": "Why it does not go on right now.",
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "Stable. A later server may send a code this version does not define; accept it."
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "message"]
+              }
+            },
+            "required": ["state", "from", "documents", "done"]
           },
           "builtFrom": {
             "anyOf": [
@@ -3926,6 +4651,101 @@
           }
         },
         "required": ["views"],
+        "additionalProperties": false
+      },
+      "HeldDocumentsAnswer": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those in the index now."
+          },
+          "queued": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those that are not, and wait to be indexed."
+          }
+        },
+        "required": ["ids", "queued"]
+      },
+      "HeldDocumentsRequest": {
+        "type": "object",
+        "properties": {
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "filter": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "op": {
+                      "type": "string",
+                      "enum": ["=", "!=", "<", ">", "<=", ">=", "has"]
+                    },
+                    "value": {
+                      "type": ["string", "number", "boolean"]
+                    }
+                  },
+                  "required": ["field", "op", "value"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "op": {
+                      "type": "string",
+                      "const": "in"
+                    },
+                    "value": {
+                      "type": "array",
+                      "items": {
+                        "type": ["string", "number", "boolean"]
+                      }
+                    }
+                  },
+                  "required": ["field", "op", "value"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "deadlineMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["ids"],
         "additionalProperties": false
       },
       "FindRequest": {
@@ -5765,6 +6585,278 @@
           "transcribedS",
           "errors"
         ]
+      },
+      "ReindexPlan": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["none", "building", "paused", "missing", "switched"],
+            "description": "Where the change is. A later server may send a new state; accept it."
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "revision"]
+            },
+            "description": "The embedders that searches use now."
+          },
+          "to": {
+            "description": "The other set, when the server's settings name one.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "revision"]
+            }
+          },
+          "job": {
+            "description": "The job that builds.",
+            "type": "string"
+          },
+          "documents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The documents of the index."
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Those the new table has as they are now."
+          },
+          "missing": {
+            "description": "The documents a sync has to send again. `ids` holds the first 100.",
+            "type": "object",
+            "properties": {
+              "documents": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["documents", "ids"]
+          },
+          "blocked": {
+            "description": "Why it does not go on right now.",
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Stable. A later server may send a code this version does not define; accept it."
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["code", "message"]
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "space": {
+                  "type": "string"
+                },
+                "images": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "texts": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "audio": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "video": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "units": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "price": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "usd": {
+                          "type": "number"
+                        }
+                      },
+                      "required": ["usd"]
+                    },
+                    {
+                      "type": "string",
+                      "const": "unknown"
+                    }
+                  ]
+                }
+              },
+              "required": ["space", "images", "texts", "audio", "video"]
+            },
+            "description": "What each embedder still has to embed. Empty while a job builds."
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "usd": {
+                    "type": "number"
+                  }
+                },
+                "required": ["usd"]
+              },
+              {
+                "type": "string",
+                "const": "unknown"
+              }
+            ]
+          },
+          "disk": {
+            "type": "object",
+            "properties": {
+              "neededBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "freeBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["neededBytes", "freeBytes"]
+          }
+        },
+        "required": ["state", "from", "documents", "done", "spaces", "price", "disk"]
+      },
+      "Reindex": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["none", "building", "paused", "missing", "switched"],
+            "description": "Where the change is. A later server may send a new state; accept it."
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "revision"]
+            },
+            "description": "The embedders that searches use now."
+          },
+          "to": {
+            "description": "The other set, when the server's settings name one.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "revision"]
+            }
+          },
+          "job": {
+            "description": "The job that builds.",
+            "type": "string"
+          },
+          "documents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The documents of the index."
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Those the new table has as they are now."
+          },
+          "missing": {
+            "description": "The documents a sync has to send again. `ids` holds the first 100.",
+            "type": "object",
+            "properties": {
+              "documents": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["documents", "ids"]
+          },
+          "blocked": {
+            "description": "Why it does not go on right now.",
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Stable. A later server may send a code this version does not define; accept it."
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["code", "message"]
+          }
+        },
+        "required": ["state", "from", "documents", "done"]
       }
     }
   }

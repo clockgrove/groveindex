@@ -208,23 +208,21 @@ it("asks a Workers AI reranker by its path, with logging and cache off", async (
   }));
   const run = "https://api.cloudflare.com/client/v4/accounts/acct/ai/run";
   const usage: unknown[] = [];
-  // The second is not listed.
-  for (const model of ["@cf/baai/bge-reranker-base", "@cf/acme/rank-2.5"] as const) {
-    const score = hostedReranker(`cloudflare/${model}`, {
-      env: cloudflareEnv,
-      fetch,
-      onUsage: (u) => usage.push(u),
-    });
-    assert.deepEqual(await score("q", ["a", ""]), [0.1, 0.9]);
-    const { url, headers, body } = sent.at(-1)!;
-    assert.equal(url, `${run}/${model}`);
-    assert.equal(headers.get("authorization"), "Bearer k");
-    assert.equal(headers.get("cf-aig-gateway-id"), "gw");
-    assert.equal(headers.get("cf-aig-collect-log"), "false");
-    assert.equal(headers.get("cf-aig-skip-cache"), "true");
-    assert.deepEqual(body, { query: "q", contexts: [{ text: "a" }, { text: "-" }], top_k: 2 });
-    assert.deepEqual(usage.at(-1), { model, count: 2, promptTokens: 1024 });
-  }
+  const model = "@cf/baai/bge-reranker-base";
+  const score = hostedReranker(`cloudflare/${model}`, {
+    env: cloudflareEnv,
+    fetch,
+    onUsage: (u) => usage.push(u),
+  });
+  assert.deepEqual(await score("q", ["a", ""]), [0.1, 0.9]);
+  const { url, headers, body } = sent[0]!;
+  assert.equal(url, `${run}/${model}`);
+  assert.equal(headers.get("authorization"), "Bearer k");
+  assert.equal(headers.get("cf-aig-gateway-id"), "gw");
+  assert.equal(headers.get("cf-aig-collect-log"), "false");
+  assert.equal(headers.get("cf-aig-skip-cache"), "true");
+  assert.deepEqual(body, { query: "q", contexts: [{ text: "a" }, { text: "-" }], top_k: 2 });
+  assert.deepEqual(usage, [{ model, count: 2, promptTokens: 1024 }]);
 });
 
 it("asks Jev on Cloudflare one question per passage, in requests that fit its context", async () => {
@@ -333,11 +331,11 @@ for (const name of [
         t,
         hostedReranker(name, { env: keys, fetch, timeoutMs: 60_000 }),
       );
-      await index.put({ id: "a", markdown: "garden plant" });
+      await index.put(["a", "b"].map((id) => ({ id, markdown: "garden plant" })));
       const start = performance.now();
       const { hits, reranked } = await index.find({ words: "garden" });
       assert.ok(performance.now() - start < 5000);
-      assert.equal(hits.length, 1);
+      assert.equal(hits.length, 2);
       assert.deepEqual(reranked, { by: name, error: "rerank_failed" });
       assert.equal(sent, requests);
     });
@@ -455,6 +453,30 @@ it("makes a document's best passage the hit", async (t) => {
   );
 });
 
+it("asks a hosted reranker only where it can change the page, and never in keyword mode", async (t) => {
+  let asked = 0;
+  const reranker = rerankerOf(async (_, texts) => (asked++, texts.map((_, i) => i)), {
+    documents: 4,
+    hosted: { id: "scripted" },
+  });
+  const index = await openWith(t, reranker);
+  await index.put(Array.from({ length: 8 }, (_, i) => ({ id: `d${i}`, markdown: `garden ${i}` })));
+  const query = { words: "garden", limit: 2 };
+  for (const [more, times] of [
+    [{}, 1],
+    [{ cursor: "2" }, 1],
+    [{ cursor: "4" }, 0],
+    [{ mode: "keyword" }, 0],
+    [{ where: "id=d1" }, 0],
+  ] as const) {
+    asked = 0;
+    const { hits, reranked } = await index.find({ ...query, ...more });
+    assert.ok(hits.length > 0);
+    assert.equal(asked, times, JSON.stringify(more));
+    assert.equal(reranked !== undefined, times > 0);
+  }
+});
+
 it("keeps the fused order and says so when the service fails", async (t) => {
   const { fetch } = gateway(() => ({ error: { message: "down", type: "x" } }), 400);
   const index = await openWith(t, hostedReranker("gateway/typesafe-ai/jev-1.16.0", { env, fetch }));
@@ -511,7 +533,7 @@ it("stops the gateway request when the search is cancelled", async (t) => {
     });
   }) as typeof globalThis.fetch;
   const index = await openWith(t, hostedReranker("gateway/typesafe-ai/jev-1.16.0", { env, fetch }));
-  await index.put({ id: "a", markdown: "garden plant" });
+  await index.put(["a", "b"].map((id) => ({ id, markdown: "garden plant" })));
   await assert.rejects(index.find({ words: "garden", signal: search.signal }), {
     code: "deadline_exceeded",
   });

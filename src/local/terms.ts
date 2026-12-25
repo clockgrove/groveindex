@@ -8,12 +8,15 @@ import type { IndexState } from "./state.ts";
 export async function filterTerms(
   index: IndexState,
   q: Pick<FindQuery, "filter" | "where">,
+  /** The documents that are asked after, when the terms need not hold for others. */
+  ids?: string[],
 ): Promise<FilterTerm[]> {
   const fields = index.o.fields;
   return [
     ...(q.where === undefined
       ? []
-      : await resolveWhere(q.where, fields, index.store, index.collection)),
+      : await resolveWhere(q.where, fields, index.store, index.collection, ids)),
+    ...(ids ? [{ field: "id", op: "in" as const, value: ids }] : []),
     ...checkTerms(q.filter ?? [], fields),
     { field: "tree", op: "=" as const, value: index.collection },
   ];

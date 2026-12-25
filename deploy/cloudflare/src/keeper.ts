@@ -19,6 +19,16 @@ const STEADY_MS = 10 * 60_000;
 /** What the server may take to close its store once its requests are over. */
 const CLOSE_MS = 10_000;
 const SIGTERM = 15;
+/**
+ * The exit code of a server that is to be started again: another one took the index over from it,
+ * or the next start repairs the index. That start failed at nothing.
+ */
+const START_AGAIN = 75;
+/** The exit code in what a Container's end is reported with: a field, or the last word of the message. */
+const exitCode = (error: unknown) =>
+  Number(
+    (error as { exitCode?: unknown }).exitCode ?? /\bexit code:? (\d+)$/.exec(String(error))?.[1],
+  );
 
 /** What this uses of a Durable Object's Container and storage. */
 export interface Machine<Options> {
@@ -192,11 +202,14 @@ export class Keeper<Options> {
     const end = this.#machine.container
       .monitor()
       .then(
-        () => "exit code 0",
-        (error) => String(error),
+        () => ({ why: "exit code 0", code: 0 }),
+        (error) => ({ why: String(error), code: exitCode(error) }),
       )
-      .then((why) => {
+      .then(({ why, code }) => {
         console.error(`The server stopped: ${why}`);
+        const { last } = this;
+        if (last && code === START_AGAIN)
+          this.#machine.storage.kv.put("start", { ...last, quick: 0 } satisfies Start);
         return this.wake();
       });
     this.#watched = { at, end };
