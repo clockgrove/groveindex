@@ -39,7 +39,7 @@ env:
   PENDULUM_NOTIFY: kirkmarple-clockgrove#318831919 # login#id: the id pins the account (setup writes it)
   PENDULUM_SETUP: corepack enable
   PENDULUM_INSTALL: auto # auto (from the lockfile), none, or your own command
-  PENDULUM_VALIDATION: pnpm check, pnpm test --no-bucket
+  PENDULUM_VALIDATION: pnpm check # the whole suite runs in the required check `ci`, not on the machine that the local loops share
   PENDULUM_BUDGET_COMMAND: ""
   PENDULUM_REGENERATE: "" # writes the paths .gitattributes marks pendulum-generated, in place (docs/INSTALL.md, Generated files); empty: none
   PENDULUM_PROTECTED_PATHS: ""
