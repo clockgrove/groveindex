@@ -41,11 +41,11 @@ import { ingestSpans } from "./ingest-spans.ts";
 import type { CopyWait } from "./folder-copy.ts";
 import { queueFormat, readsQueueFormat } from "./index-format.ts";
 import { QUEUE_FOLDER, retired } from "./lance-store.ts";
-import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
+import type { Failure, JobCounts, Ledger, Queued, Waiting, Work } from "./ledger.ts";
 import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-lock.ts";
 import { settled } from "./portable.ts";
 import { slots } from "./several.ts";
-import { canonicalizePut, readPut } from "./push.ts";
+import { canonicalizePut, checkId, readPut } from "./push.ts";
 import type { Removal } from "./removal.ts";
 import {
   documentMeta,
@@ -552,8 +552,7 @@ export class FolderSaves {
           { id: doc.id, collection: doc.collection },
         );
       if ("url" in doc || "sha256" in doc) {
-        if (typeof doc.id !== "string" || !doc.id)
-          throw invalid("A document needs a non-empty id.");
+        checkId(doc.id);
         if (!doc.mediaType)
           throw invalid(`Document "${doc.id}" needs a mediaType.`, { id: doc.id });
         if ("sha256" in doc && !this.o.blobs)
@@ -777,18 +776,23 @@ export class FolderSaves {
       const name = named ? await this.host.store.queueFile(bytes) : undefined;
       await this.parts.name(parts);
       // A job that ends deletes its parts where the ledger stops naming them: so they are here.
-      const queued = ledger.write(() => {
-        // Refused since it was admitted: what is recorded from then on would be lost.
-        this.admit();
-        this.parts.present(parts);
-        return ledger.queue({
-          job,
-          collection,
-          documents: works,
-          ...(name && { file: name, parts }),
-          details,
+      let queued: Queued | undefined;
+      try {
+        queued = ledger.write(() => {
+          // Refused since it was admitted: what is recorded from then on would be lost.
+          this.admit();
+          this.parts.present(parts);
+          return ledger.queue({
+            job,
+            collection,
+            documents: works,
+            ...(name && { file: name, parts }),
+            details,
+          });
         });
-      });
+      } finally {
+        if (!queued && name) await this.drop([name]);
+      }
       // Another program queued the same request in between.
       await this.drop(queued.known && name ? [name] : queued.files);
       // The job keeps its parts now: as they arrived they are no longer needed.
@@ -905,12 +909,17 @@ export class FolderSaves {
    *
    * A removal waits for the folder's copy in a bucket, where it has one. When the copy does not
    * have the removal yet, the answer names its job, which is done once the copy has it.
+   *
+   * What is chosen of a waiting save is chosen and queued with the step lock held, which `release`
+   * then lets go: while a commit writes a save, neither the index nor the ledger says that the
+   * document is there.
    */
   async change(
     chosen: Chosen[],
     at: number,
     fields?: Record<string, FieldValue>,
     whoever = false,
+    release?: () => Promise<void>,
   ): Promise<{ changed: number; job?: string } | undefined> {
     this.admit();
     const works = chosen.map(
@@ -929,6 +938,7 @@ export class FolderSaves {
     );
     const queued = await this.queue(works, undefined, undefined, at);
     if (!queued) return;
+    await release?.();
     const made = await this.settle(queued.job, queued.seqs, false);
     await this.confirmed();
     const changed = made.filter((result, i) => result !== "unchanged" || chosen[i]?.counted).length;
@@ -982,23 +992,25 @@ export class FolderSaves {
     // A save is this program's to prepare while it lives: no other program takes it.
     if (name && !this.stopping.signal.aborted)
       this.alive ??= holderLock(this.host.store.dir, this.holder);
-    const added = ledger.write(() => {
-      this.admit();
-      if (at !== undefined && ledger.last() !== at) return;
-      const queued = ledger.queue({
-        job,
-        collection: this.collection,
-        documents: works,
-        ...(name && { file: name }),
+    let added: Queued | undefined;
+    try {
+      added = ledger.write(() => {
+        this.admit();
+        if (at !== undefined && ledger.last() !== at) return;
+        const queued = ledger.queue({
+          job,
+          collection: this.collection,
+          documents: works,
+          ...(name && { file: name }),
+        });
+        if (this.alive) ledger.claim(queued.seqs, this.holder);
+        return queued;
       });
-      if (this.alive) ledger.claim(queued.seqs, this.holder);
-      return queued;
-    });
-    if (!added) {
-      // No row names the file.
-      if (name) await this.drop([name]);
-      return;
+    } finally {
+      // Refused, or chosen again: no row names the file.
+      if (!added && name) await this.drop([name]);
     }
+    if (!added) return;
     const { seqs, files } = added;
     for (const seq of seqs) this.waited.add(seq);
     queued?.(seqs);
@@ -1857,14 +1869,11 @@ export class FolderSaves {
       const others = facts.origin !== PUSH_ORIGIN || "whoever" in facts;
       if (row.kind === "put") applied.add(row.seq);
       else {
-        // The save that waited when the document was chosen: it still waits, it has landed, or
-        // it never will.
+        // The save that waited when the document was chosen. No commit was halfway then, and none
+        // writes that save before this row: so the index holds what it held when this was chosen.
         const { over, part } = factsOf(row) as Pick<Chosen, "over" | "part">;
         const save = over === undefined ? undefined : saves.get(over);
-        const landed = over !== undefined && save === "done";
-        // The indexed document is the one chosen, unless the save has landed in its place.
-        const indexed = part === "waiting" ? landed : !(part === "held" && landed);
-        if (indexed && held.has(row.id)) {
+        if (part !== "waiting" && held.has(row.id)) {
           applied.add(row.seq);
           if (row.kind === "remove") {
             gone.push(row.id);
