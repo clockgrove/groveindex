@@ -232,7 +232,7 @@ A page with a stored `ETag` or `Last-Modified` gets a conditional request, and a
 
 Captures are kept in `<state>/web/pages/<sha256 of the URL>/`: `page.md`, `page.json`, `viewport.png` and `tileN.png`. Screenshots go nowhere else, except to a hosted embedder you pass and, with `--server`, to your server like any media.
 
-A page that is not indexed or not captured this run is printed as `skipped: <url> (<reason>)`, with reason `robots.txt` or `HTTP <status>`. When the host fails (robots.txt answers `5xx` or cannot be reached, or the page answers `5xx`), the reason is `robots.txt unavailable` or `HTTP <5xx>`, and a page captured before stays indexed from its stored capture, with `, stored capture kept` added:
+A page that is not indexed or not captured this run is printed as `skipped: <url> (<reason>)`, with reason `robots.txt` or `HTTP <status>`. When the host fails or is busy, a page captured before stays indexed from its stored capture, with `, stored capture kept` added. The reason is then `robots.txt unavailable` (it answers `5xx` or cannot be reached), `unreachable` (the page cannot be reached or does not load in time) or `HTTP <status>` with `5xx`, `408`, `425` or `429`. The other pages go on:
 
 ```text
 skipped: https://example.com/private (robots.txt)
