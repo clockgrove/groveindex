@@ -23,7 +23,7 @@ import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sy
 import { syncFolders } from "./durable.ts";
 import { patchIndexed } from "./edits.ts";
 import { embedderKey } from "./embedder.ts";
-import { GroveIndexError } from "./errors.ts";
+import { GroveIndexError, isDamage } from "./errors.ts";
 import {
   checkOwner,
   embedderRecord,
@@ -1208,7 +1208,8 @@ export class FolderSaves {
         try {
           await commit([...mine, ...others].slice(0, STEP_DOCUMENTS));
         } catch (error) {
-          if (!others.length) throw error;
+          // Damage is told to this caller: the rows may be written, and then the next try would pass.
+          if (!others.length || isDamage(error)) throw error;
           // Each caller gets its own error: this one commits its own, and the others theirs.
           await commit(mine);
         }

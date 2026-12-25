@@ -93,12 +93,20 @@ test("a save writes its two tables at once, and a kill between them loses nothin
     await again.index.close();
   }
 
-  // The documents hold their vectors: a cache that cannot be written fails no save.
+  // The documents hold their vectors: a cache that cannot be written fails no save, and is told
+  // without a name or a word of the document. Damage fails the save.
+  const warn = t.mock.method(console, "warn", () => {});
+  let failure = Object.assign(new Error("No write of uncached."), { code: "GenericFailure" });
   act = async (table, write) => {
-    if (table === "vectors") throw new Error("The cache failed.");
+    if (table === "vectors") throw failure;
     return write();
   };
   assert.deepEqual((await index.put(note("uncached"))).writtenIds, ["uncached"]);
+  const told = () => warn.mock.calls.map(({ arguments: [line] }) => line);
+  assert.deepEqual(told(), ["vectors: could not write 1 cached vectors (GenericFailure)"]);
+  failure = Object.assign(new Error("Not found: vectors.lance/data/a.lance"), { code: "" });
+  await assert.rejects(index.put(note("damaged")), { code: "store_corrupt" });
+  assert.equal(told().length, 1);
 
   // A vector that the save's own record of an erasure names is in the cache before the record is.
   const ledger = (await store.ledger())!;

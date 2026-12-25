@@ -60,7 +60,7 @@ import { join, resolve } from "node:path";
 import type * as Arrow from "apache-arrow";
 import { arrowTable } from "./arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
-import { GroveIndexError, isDamage } from "./errors.ts";
+import { damaged, GroveIndexError, isDamage } from "./errors.ts";
 import { defaultCacheLimit } from "./memory.ts";
 import { tellingWords } from "./common-words.ts";
 import { plainWords, queryText } from "./portable.ts";
@@ -284,9 +284,15 @@ const sizeOf = (record: Record<string, unknown>) =>
   Object.values(record).reduce<number>(
     (sum, value) =>
       sum +
-      (typeof value === "string" ? 2 * value.length : Array.isArray(value) ? 4 * value.length : 8),
+      (typeof value === "string"
+        ? 2 * value.length
+        : value instanceof Float32Array || Array.isArray(value)
+          ? 4 * value.length
+          : 8),
     0,
   );
+const sizeOfAll = (records: Record<string, unknown>[]) =>
+  records.reduce((sum, record) => sum + sizeOf(record), 0);
 
 const pathsWhere = (tree: string, paths: string[]) =>
   `tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`;
@@ -1253,8 +1259,10 @@ export class LanceStore implements Store {
     };
     // The erasure of a removal looks once for what its record names. So a vector that this save's
     // own record names is in the cache before the record is, or it could come after that look.
-    if (changes.empty || namesOne(removals, changes.vectors))
+    if (changes.vectors.length && (changes.empty || namesOne(removals, changes.vectors))) {
+      await this.room(sizeOfAll(changes.vectors));
       await this.mergeInto("vectors", changes.vectors.splice(0));
+    }
     if (changes.empty && !removals.length) return;
     const ledger = await this.ledger(true);
     const numbers = this.numbering.getStore();
@@ -1281,7 +1289,8 @@ export class LanceStore implements Store {
     if (changes.empty) return;
     const { records, where, bounded, written } = changes.gathered();
     const name = this.layout.rowsName;
-    if (records.length) await this.room(records.reduce((sum, record) => sum + sizeOf(record), 0));
+    const cached = [...changes.vectors];
+    if (records.length) await this.room(sizeOfAll(records) + sizeOfAll(cached));
     const t = await this.table(name, records.length ? "write" : "modify");
     if (!t) return written();
     if (records.length) {
@@ -1324,16 +1333,26 @@ export class LanceStore implements Store {
       }
     };
     // Both tables are open before either is written: making one connects to the folder again.
-    const cached = [...changes.vectors];
     const cache = cached.length ? await this.table("vectors", "write") : undefined;
     // Both have ended when this answers, also when one fails: nothing is written without the lock.
-    const [saved] = await Promise.allSettled([
+    const [saved, kept] = await Promise.allSettled([
       save(),
-      // The documents have their vectors themselves. A cache that lacks some costs a rebuild time,
-      // so a failure here fails no save whose documents are written.
       cache && this.mergeRows(cache, "vectors", cached),
     ]);
-    if (saved.status === "rejected") throw saved.reason;
+    // Damage fails the save, or nobody would hear of it. Any other failure of the cache does not:
+    // the documents have their vectors themselves, and a cache that lacks some costs a rebuild time.
+    const hidden =
+      kept.status === "rejected" && (saved.status === "rejected" || !isDamage(kept.reason));
+    if (hidden) {
+      const error = damaged(kept.reason) as { code?: unknown } | undefined;
+      const code = typeof error?.code === "string" ? error.code : "unknown";
+      console.warn(`vectors: could not write ${cached.length} cached vectors (${code})`);
+    }
+    if (saved.status === "rejected") {
+      this.untidy = true;
+      throw saved.reason;
+    }
+    if (kept.status === "rejected" && !hidden) throw kept.reason;
     // Only now: a merge that failed leaves its changes with the save.
     changes.vectors.splice(0, cached.length);
     written();
@@ -1407,7 +1426,12 @@ export class LanceStore implements Store {
     records: Record<string, unknown>[],
   ): Promise<void> {
     const data = await arrowTable(this.m.lancedb, records, this.schemas(name));
-    await merge(t, ["sha256", "view", "embedder"]).execute(data);
+    try {
+      await merge(t, ["sha256", "view", "embedder"]).execute(data);
+    } catch (error) {
+      this.untidy = true;
+      throw error;
+    }
     // Train on the first write. A cache write can outlive an interrupted indexing batch.
     const columns = this.scalarColumns(name);
     if (columns.length === 0) return;
@@ -2071,8 +2095,8 @@ export class LanceStore implements Store {
   /** The last upkeep lost a commit to a save. The next one runs alone. */
   private lostUpkeep = false;
   /**
-   * An upkeep that failed, or a program that was killed, may have left files that no version names.
-   * The next upkeep deletes them first. So does a program's first one.
+   * An upkeep or a write that failed, or a program that was killed, may have left files that no
+   * version names. The next upkeep deletes them first. So does a program's first one.
    */
   private untidy = true;
   /** A save was refused for want of room: the upkeep deletes what it can, due or not. */
