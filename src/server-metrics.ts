@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { cacheUse } from "./lance-store.ts";
 import { copyRequests, Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
-import type { Operation } from "./telemetry.ts";
+import type { Beside, Operation, Stage } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
 
 const seconds = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
@@ -14,6 +14,11 @@ export class ServerMetrics {
   private readonly stages = new Histogram(seconds);
   private readonly spaces = new Histogram(seconds);
   private readonly steps = new Counter();
+  private readonly ingest = new Histogram(seconds);
+  /** The steps whose stages are counted: one with documents of several jobs is told once for each. */
+  private readonly staged = new WeakSet<Operation>();
+  /** How many upkeeps and publishes of the folder are at work or wait to be. */
+  private readonly running: Record<Beside, number> = { upkeep: 0, copy: 0 };
   private readonly commitLag = new Histogram([...seconds, 300, 1800]);
   private readonly pauses = new Counter();
 
@@ -42,6 +47,24 @@ export class ServerMetrics {
     this.embedded(op);
     for (const lag of op.commitLag) this.commitLag.observe({}, lag);
     this.pauses.add({}, op.pauses);
+    if (this.staged.has(op)) return;
+    this.staged.add(op);
+    for (const { stage, seconds } of op.stages) this.ingestStage(stage, seconds);
+    for (const { seconds } of op.embedding) this.ingestStage("embed", seconds);
+  }
+
+  /** One stage of a job's step. */
+  private ingestStage(stage: Stage, seconds: number) {
+    this.ingest.observe({ stage }, seconds);
+  }
+
+  /** An upkeep or a publish of the folder began. The answer is called once it is over. */
+  beside(stage: Beside): (seconds?: number) => void {
+    this.running[stage]++;
+    return (seconds) => {
+      this.running[stage]--;
+      if (seconds !== undefined) this.ingestStage(stage, seconds);
+    };
   }
 
   async text(tenant: Tenant): Promise<string> {
@@ -140,6 +163,18 @@ export class ServerMetrics {
         type: "counter",
         help: "Ingest job steps, by outcome.",
         samples: this.steps.samples(),
+      },
+      {
+        name: "groveindex_ingest_stage_duration_seconds",
+        type: "histogram",
+        help: "Time of one stage of an ingest job's step, and of the folder's work beside it. Stages can overlap.",
+        samples: this.ingest.samples(),
+      },
+      {
+        name: "groveindex_ingest_stage_running",
+        type: "gauge",
+        help: "Upkeeps and publishes of the folder that are not over. Their time is counted once they are.",
+        samples: labelled(this.running, "stage"),
       },
       {
         name: "groveindex_ingest_commit_lag_seconds",

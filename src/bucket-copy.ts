@@ -722,6 +722,11 @@ export interface BucketCopyOptions {
   retryMs?: number;
   /** Told why, each time a publish or a delete failed and is tried again. */
   onFailure?: (error: unknown) => void;
+  /**
+   * Told when a try of a publish begins. What it answers is called once that is over, with the
+   * seconds it took, its wait for another one's lock left out: none when it did not get that far.
+   */
+  onPublish?: () => (seconds?: number) => void;
   /** The restore that this folder publishes. */
   restored?: Restored;
   /** Set where a second server takes over by itself. */
@@ -912,6 +917,8 @@ export class BucketCopy {
     for (let pause = first; this.waiting; ) {
       const callers = this.waiting;
       this.waiting = undefined;
+      const over = this.options.onPublish?.();
+      let took: number | undefined;
       try {
         this.closed.signal.throwIfAborted();
         // Before the lock's file and the uploads' folder: nothing is made where no disk is mounted.
@@ -920,9 +927,11 @@ export class BucketCopy {
         const timeoutMs = Number.POSITIVE_INFINITY;
         const { signal } = this.closed;
         const held = await lock(this.options.dir, "publish", { signal, timeoutMs });
+        const began = performance.now();
         try {
           while (await this.attempt());
         } finally {
+          took = (performance.now() - began) / 1000;
           held.release();
         }
         this.publishFailure = undefined;
@@ -950,6 +959,9 @@ export class BucketCopy {
         await sleep(pause, undefined, { signal }).catch(() => {});
         this.pause = undefined;
         pause = Math.min(pause * 2, RETRY_MAX_MS);
+      } finally {
+        // After the pause of one that failed: until its next try it is not over.
+        over?.(took);
       }
     }
     this.running = false;

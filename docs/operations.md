@@ -334,6 +334,8 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_ingest_staging_bytes` | gauge | | Size of the processed documents waiting to be committed. |
 | `groveindex_ingest_commit_lag_seconds` | histogram | | Time each document waited between being processed and committed. |
 | `groveindex_ingest_steps_total` | counter | `outcome` | Job steps run. |
+| `groveindex_ingest_stage_duration_seconds` | histogram | `stage` | Time of one stage of a job's step, and of the folder's work beside it, [below](#where-the-time-of-a-job-goes). |
+| `groveindex_ingest_stage_running` | gauge | `stage` | Upkeeps (`upkeep`) and publishes (`copy`) of the folder that are not over. Their time is counted once they are. |
 | `groveindex_ingest_backpressure_pauses_total` | counter | | Times a job paused because the store could not be written or an embedder limited its rate. |
 | `process_cpu_seconds_total` | counter | | Processor time the server's process has used, in seconds. |
 | `process_resident_memory_bytes` | gauge | | Memory the server's process holds. Processes it starts to convert files are not counted. |
@@ -344,6 +346,26 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_store_up` | gauge | | 0 when the store did not answer this scrape. The ledger metrics are then missing. |
 
 The ledger metrics cover every collection in the store and are read from it on each scrape.
+
+### Where the time of a job goes
+
+The stages of `groveindex_ingest_stage_duration_seconds`. Some hold others, and `upkeep` and `copy` run beside the rest, so they do not add up to the time of the job:
+
+| Stage | What it is |
+| --- | --- |
+| `queue` | Took documents from the queue, and read what the index holds of them. |
+| `make` | Made one document ready to be written: `convert`, `embed` and the writes of the vector cache between documents included. |
+| `convert` | Read one document from the queue and converted it. |
+| `embed` | One embedder call. |
+| `cache` | Wrote finished vectors to the vector cache. |
+| `lock` | Waited for the folder's lock, which saves and other programs also take. |
+| `commit` | One commit, with the stages below and its `cache` write included. |
+| `read` | Read again what the index holds of the documents to commit. |
+| `room` | Checked the room on the disk. |
+| `documents` | Wrote the documents table. |
+| `ledger` | Wrote the folder's ledger, which holds the queue. |
+| `upkeep` | One upkeep of the folder: it merges files, writes the indexes and erases what was removed. Saves start it too. |
+| `copy` | One publish of the folder's copy in a bucket. Saves start it too. |
 
 What to watch:
 

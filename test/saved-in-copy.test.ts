@@ -11,6 +11,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer, configFile, keys } from "./helpers/access.ts";
 import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { killedInJob } from "./helpers/killed-server.ts";
 import { ids, note, place, refused } from "./helpers/saved-in-copy.ts";
 import { serveEnv } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
@@ -143,6 +144,17 @@ test("a job makes at most two requests to the bucket for each short document, an
     assert.equal((await server.client.find({ words: "lantern", limit: 5 })).hits.length, 5);
   assert.equal(s3.requests.length, after);
   await server.stop();
+});
+
+test("a server lost with its disk inside a job loses none of its documents", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { serve } = await place(t);
+  await killedInJob(async () => {
+    const { client, lose } = await serve();
+    return { client, kill: lose };
+  });
 });
 
 test("searches go on while the first save with a new field waits for its copy", {

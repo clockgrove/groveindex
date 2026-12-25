@@ -25,8 +25,12 @@ export abstract class LanceShown extends LanceFolder {
     const { FolderCopy } = await import("../folder-copy.ts");
     // A copy that is damaged itself does not end the start: `warm` then says so.
     const ledger = await (this.unproven ? this.bare() : this.ledger(true));
-    this.copy = await FolderCopy.open(this.dir, ledger, settings, (versions) =>
-      this.show(versions),
+    this.copy = await FolderCopy.open(
+      this.dir,
+      ledger,
+      settings,
+      (versions) => this.show(versions),
+      () => this.onBeside?.("copy") ?? (() => {}),
     );
   }
 

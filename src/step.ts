@@ -447,9 +447,14 @@ export class FolderSaves {
 
   /**
    * A job with a removal is not done before the folder's copy in a bucket has the removal: until
-   * then a restore of the copy would bring the document back.
+   * then a restore of the copy would bring the document back. `lacking` of its documents are done
+   * here and not in the copy that a save waits for: a lost disk would take them back.
    */
-  private statusOf(counts: JobCounts, behind: boolean): IngestJobStatus {
+  private statusOf(
+    counts: JobCounts,
+    behind: boolean,
+    lacking: { documents: number; removals: number },
+  ): IngestJobStatus {
     const details = (counts.details ?? {}) as Details;
     // A paused job with nothing left to do has ended, as what it is.
     const control = counts.control === "paused" && !counts.waiting ? undefined : counts.control;
@@ -463,8 +468,9 @@ export class FolderSaves {
       outcome,
       total: counts.total,
       embedded: 0,
-      committed: counts.done,
-      removed: details.counts?.removed ?? 0,
+      // Another program can commit or publish between the two counts.
+      committed: Math.max(0, counts.done - lacking.documents),
+      removed: Math.max(0, (details.counts?.removed ?? 0) - lacking.removals),
       failed: counts.failed,
       superseded: counts.replaced,
       cancelled: counts.cancelled,
@@ -496,10 +502,12 @@ export class FolderSaves {
     // Where a save waits for the folder's copy, a job is done once the copy has all of its work
     // and a search here shows it.
     const copy = this.host.store.copy;
-    const behind = copy?.savedInCopy
-      ? ledger!.unpublishedOf(job) || copy.lags()
-      : ledger!.unpublishedRemovals(job).length > 0;
-    return counts && this.statusOf(counts, behind);
+    const removals = ledger?.unpublishedRemovals(job).length ?? 0;
+    if (!counts) return undefined;
+    if (!copy?.savedInCopy)
+      return this.statusOf(counts, removals > 0, { documents: 0, removals: 0 });
+    const documents = ledger!.unpublishedOf(job);
+    return this.statusOf(counts, documents > 0 || copy.lags(), { documents, removals });
   }
 
   /** Where a save waits for the folder's copy: answers once the copy holds what was written. */
@@ -1244,7 +1252,7 @@ export class FolderSaves {
       return await operate(op, async () => {
         const ledger = await this.ledger();
         held = await store.hold({ signal: this.stopping.signal });
-        const taken = await this.take(ledger, asked);
+        const taken = await staged("queue", () => this.take(ledger, asked));
         if (!taken) return false;
         const { rows } = taken;
         for (const { job } of rows) jobs.add(job);
@@ -1265,7 +1273,9 @@ export class FolderSaves {
               // Paused, cancelled or replaced since it was taken: nothing is spent on it.
               if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
               try {
-                const result = await outside(() => this.make(row, files, taken.known, true));
+                const result = await staged("make", () =>
+                  outside(() => this.make(row, files, taken.known, true)),
+                );
                 made.set(row.seq, result);
                 bytes += madeBytes(result);
               } catch (error) {
@@ -1286,7 +1296,7 @@ export class FolderSaves {
           await prepare();
           held = await store.hold();
         } else for (const row of rows) made.set(row.seq, { counts: {}, unread: [] });
-        await this.committed(ledger, taken, made);
+        await staged("commit", () => this.committed(ledger, taken, made));
         this.blocked = undefined;
         return true;
       });
@@ -1623,8 +1633,10 @@ export class FolderSaves {
 
   /** A waiting put as a document to convert: from this program's memory, or from its queue file. */
   private async read(row: Waiting, files: Map<string, QueueFile>): Promise<Prepared> {
-    const prepared = this.prepared.get(row.seq);
-    if (prepared) return prepared;
+    return this.prepared.get(row.seq) ?? staged("convert", () => this.convert(row, files));
+  }
+
+  private async convert(row: Waiting, files: Map<string, QueueFile>): Promise<Prepared> {
     const { host } = this;
     const facts = factsOf(row);
     if (!row.file) throw new GroveIndexError("unavailable", "The submitted document is missing.");
@@ -1841,7 +1853,10 @@ export class FolderSaves {
         }
       }
       for (const [embedder, together] of all)
-        if (together.size) await this.host.store.cacheVectors(embedder, [...together.values()]);
+        if (together.size)
+          await staged("cache", () =>
+            this.host.store.cacheVectors(embedder, [...together.values()]),
+          );
     } finally {
       await held.release();
     }
