@@ -38,7 +38,7 @@ export abstract class LanceFolder {
 
   /** The folder's copy in a bucket, when this program publishes it. */
   copy?: FolderCopy;
-  /** Told how long each upkeep of the folder and each publish of its copy took. */
+  /** Told when each upkeep of the folder and each publish of its copy begins and is over. */
   onBeside?: OnBeside;
 
   /**

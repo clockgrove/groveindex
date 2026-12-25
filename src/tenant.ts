@@ -102,7 +102,7 @@ export interface TenantOptions
    * whether the copy is fit for one.
    */
   onDamage?: (table: string, repair?: () => Promise<boolean>) => void;
-  /** Told how long each upkeep of the folder and each publish of its copy took, on its writer. */
+  /** Told when each upkeep of the folder and each publish of its copy begins and is over, on its writer. */
   onBeside?: OnBeside;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];

@@ -30,7 +30,7 @@ export abstract class LanceShown extends LanceFolder {
       ledger,
       settings,
       (versions) => this.show(versions),
-      (seconds) => this.onBeside?.("copy", seconds),
+      () => this.onBeside?.("copy") ?? (() => {}),
     );
   }
 

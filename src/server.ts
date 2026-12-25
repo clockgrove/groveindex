@@ -472,7 +472,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       log({ event: "damaged", table, repair: repairing, message });
       if (repairing) o.onDamaged!();
     },
-    onBeside: (stage, seconds) => metrics.ingestStage(stage, seconds),
+    onBeside: (stage) => metrics.beside(stage),
     onStep: (collection, job, op) => {
       metrics.step(op);
       log({

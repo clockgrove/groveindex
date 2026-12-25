@@ -268,6 +268,11 @@ it("counts where the time of a job goes, by stage, and its upkeep", async (t) =>
       stage(samples, "upkeep") > 0
     );
   });
+  // Its upkeep is over once its time is counted.
+  assert.equal(samples.get('groveindex_ingest_stage_running{stage="copy"}'), 0);
+  await until(
+    async () => (await scrape()).get('groveindex_ingest_stage_running{stage="upkeep"}') === 0,
+  );
   assert.equal(stage(samples, "convert"), documents.length);
   assert.equal(stage(samples, "make"), documents.length);
   const steps = samples.get('groveindex_ingest_steps_total{outcome="ok"}');

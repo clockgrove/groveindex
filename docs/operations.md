@@ -324,6 +324,7 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_ingest_commit_lag_seconds` | histogram | | Time each document waited between being processed and committed. |
 | `groveindex_ingest_steps_total` | counter | `outcome` | Job steps run. |
 | `groveindex_ingest_stage_duration_seconds` | histogram | `stage` | Time of one stage of a job's step, and of the folder's work beside it, [below](#where-the-time-of-a-job-goes). |
+| `groveindex_ingest_stage_running` | gauge | `stage` | Upkeeps (`upkeep`) and publishes (`copy`) of the folder that are not over. Their time is counted once they are. |
 | `groveindex_ingest_backpressure_pauses_total` | counter | | Times a job paused because the store could not be written or an embedder limited its rate. |
 | `process_cpu_seconds_total` | counter | | Processor time the server's process has used, in seconds. |
 | `process_resident_memory_bytes` | gauge | | Memory the server's process holds. Processes it starts to convert files are not counted. |

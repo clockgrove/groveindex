@@ -31,8 +31,13 @@ export type Stage =
       | "commit"
     );
 
-/** What a folder does beside its jobs and saves, in no operation of theirs: told once each is over. */
-export type OnBeside = (stage: "upkeep" | "copy", seconds: number) => void;
+/** What a folder does beside its jobs and saves, in no operation of theirs. */
+export type Beside = "upkeep" | "copy";
+/**
+ * Told when such work begins. What it answers is called once that is over, with the seconds it
+ * worked, or with none when there was nothing to do.
+ */
+export type OnBeside = (stage: Beside) => (seconds?: number) => void;
 
 const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
 

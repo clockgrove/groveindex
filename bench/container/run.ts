@@ -1031,7 +1031,7 @@ async function main() {
           call<string>("/machine"),
         );
         say(line);
-        slow = tooSlow(notes, tookMs);
+        slow = tooSlow({ documents: notes, size, image }, tookMs);
       }
       if (values.proof) {
         const deployed = {

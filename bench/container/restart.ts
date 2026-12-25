@@ -7,16 +7,19 @@ import type { GroveIndexClient } from "../../src/client.ts";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
-/** The time agreed for 10,000 short documents on the default size: 10 minutes. */
-const AGREED_MS = 10 * 60_000;
-const AGREED_DOCUMENTS = 10_000;
+/** The time agreed for a load, and the one load it is agreed for: on the size the docs recommend. */
+const AGREED = { documents: 10_000, size: "standard-2", image: "full", ms: 10 * 60_000 };
 
-/** What is wrong with the time a load took, if anything. Fewer documents have no limit: the start weighs more there. */
-export function tooSlow(documents: number, tookMs: number): string | undefined {
-  const agreed = (AGREED_MS * documents) / AGREED_DOCUMENTS;
-  if (documents < AGREED_DOCUMENTS || tookMs <= agreed) return undefined;
+/** What is wrong with the time a load took, if anything. Any other load than the agreed one has no limit. */
+export function tooSlow(
+  load: { documents: number; size: string; image: string },
+  tookMs: number,
+): string | undefined {
+  const agreed =
+    load.documents === AGREED.documents && load.size === AGREED.size && load.image === AGREED.image;
+  if (!agreed || tookMs <= AGREED.ms) return undefined;
   const minutes = (ms: number) => (ms / 60_000).toFixed(1);
-  return `The load of ${documents} documents took ${minutes(tookMs)} min, over the agreed ${minutes(agreed)}.`;
+  return `The load of ${load.documents} documents took ${minutes(tookMs)} min, over the agreed ${minutes(AGREED.ms)}.`;
 }
 
 /** Loads short notes in jobs of 200, one job after the other. */
