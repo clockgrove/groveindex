@@ -20,6 +20,9 @@ if grep -q '^GROVEINDEX_TAKE_OVER=true' .env 2>/dev/null; then
   exit 1
 fi
 compose() { docker compose --profile update "$@"; }
+# Before anything is changed.
+images=$(compose config --images)
+for image in $images; do ./image.sh "$image"; done
 in_proxy() { compose exec -T proxy "$@"; }
 container() { compose ps --all --quiet "$1" | head -n 1; }
 healthy() {

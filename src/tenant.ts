@@ -488,6 +488,20 @@ export class Tenant {
       tenant.work = work;
       await work();
       const { follower } = tenant;
+      const followed = () =>
+        [...tenant.indexes.values(), tenant.other].flatMap(
+          (index) => (index instanceof LocalIndex && index.lanceStore) || [],
+        );
+      if (follower) {
+        for (const store of followed()) {
+          store.follows = follower;
+          if (o.onDamage)
+            store.onDamage = (table) => o.onDamage!(table, () => follower.askRepair());
+        }
+        // It is ready once all of the folder was read.
+        if (tenant.owned instanceof LocalIndex)
+          tenant.owned.lanceStore!.unproven = follower.unproven;
+      }
       if (follower?.standsBy)
         for (const index of [...tenant.indexes.values(), ...(tenant.other ? [tenant.other] : [])])
           (index as LocalIndex).standBy(() => ({
@@ -503,6 +517,10 @@ export class Tenant {
           for (const index of indexes) index.takingOver = true;
           try {
             if (!(await tenant.follower!.takeOver(silent))) return;
+            // From here on it looks after its files as a writer does.
+            for (const store of followed()) {
+              store.follows = store.onDamage = store.damage = undefined;
+            }
             try {
               // The writer before may have changed its embedders last.
               await tenant.follow();

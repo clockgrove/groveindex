@@ -241,7 +241,7 @@ test("a server that finds its files damaged leaves the index to the other one, a
   timeout,
   skip: noBucket,
 }, async (t) => {
-  const { a, b, first, second } = await pair(t);
+  const { a, b, first, second: standing } = await pair(t);
   const search = (of: typeof a) => of.client.find({ words: "lantern" }).catch(() => {});
   const missed = (of: typeof a, server: typeof first) =>
     until(async () => {
@@ -249,6 +249,16 @@ test("a server that finds its files damaged leaves the index to the other one, a
       return server.child.exitCode !== null;
     });
   const repair = async () => (await fetch(`${a.s3.url}/copy/repair`)).status;
+
+  // One that stands by gets its files again, and the writer goes on.
+  for (const { path, size } of await dataFiles(b.dir))
+    await writeFile(path, Buffer.alloc(size, "junk"));
+  await missed(b, standing);
+  assert.equal(standing.child.exitCode, 75);
+  const second = await b.start();
+  await b.ready();
+  assert.deepEqual([await a.writes(), await ids(b.client)], [true, ["first"]]);
+  assert.equal(existsSync(join(b.dir, "repairing")), false);
 
   for (const { path } of await dataFiles(a.dir)) await rm(path);
   await missed(a, first);

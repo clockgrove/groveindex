@@ -3,12 +3,14 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { connect } from "@lancedb/lancedb";
-import { FOLLOWING, PUBLISHED } from "../src/index-format.ts";
+import { FOLLOWING, PUBLISHED, REPAIRING, TRIED } from "../src/index-format.ts";
+import type { LocalIndex } from "../src/local.ts";
 import { passOn, serverUrl } from "../src/pass-on.ts";
-import { Silence, SILENT_MS } from "../src/take-over.ts";
+import { dropNoted, Silence, SILENT_MS } from "../src/take-over.ts";
 import { serveFolder } from "../src/ledger-lock.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -128,4 +130,71 @@ test("another program on the folder shows what is published, and saves nothing",
     fields: {},
   });
   await assert.rejects(other.put(note("late")), { code: "store_locked" });
+});
+
+test("a server without the index's ledger finds a damaged file, and downloads the folder again once", async (t) => {
+  const dir = await tempDir("standby");
+  cleanupLast(t, dir);
+  const open = (readOnly: boolean) =>
+    openIndex({
+      backend: "local",
+      dir,
+      store: { dir },
+      embedder: new ScriptedEmbedder(),
+      fields: {},
+      readOnly,
+    }) as Promise<LocalIndex>;
+  const writes = await open(false);
+  await writes.put(note("one"));
+  await writes.close();
+  for (const name of await readdir(dir))
+    if (name.startsWith("ledger.db")) await rm(join(dir, name));
+
+  const tables = Object.fromEntries(
+    (await readdir(dir)).filter((n) => n.endsWith(".lance")).map((n) => [n.slice(0, -6), ""]),
+  );
+  const told: string[] = [];
+  const following = async (unproven: boolean) => {
+    const index = await open(true);
+    t.after(() => index.close());
+    const store = index.lanceStore!;
+    store.follows = {
+      tables,
+      repaired: async () => void told.push("whole"),
+      unrepaired: async () => void told.push("still damaged"),
+    };
+    store.onDamage = (table) => void told.push(table);
+    store.unproven = unproven;
+    return index;
+  };
+  // As after a download: all of it is read before the server is ready.
+  const whole = await following(true);
+  await whole.warm();
+  assert.deepEqual([told, await whole.unready()], [["whole"], undefined]);
+
+  // The bytes are wrong, and the size is not.
+  const table = Object.keys(tables).find((name) => name.startsWith("documents_"))!;
+  const data = join(dir, `${table}.lance`, "data");
+  for (const name of await readdir(data)) {
+    const { length } = await readFile(join(data, name));
+    await writeFile(join(data, name), Buffer.alloc(length, "junk"));
+  }
+  const serving = await following(false);
+  await assert.rejects(serving.find({ words: "lantern" }), { code: "store_corrupt" });
+  await until(async () => told.length === 2);
+  assert.equal(told[1], table);
+  assert.equal(existsSync(join(dir, "ledger.db")), false);
+  // The copy had the same bytes: it says so, and is not ready.
+  const again = await following(true);
+  await assert.rejects(again.warm(), { code: "store_corrupt" });
+  assert.equal(told[2], "still damaged");
+  await assert.rejects(again.unready(), { code: "store_corrupt" });
+
+  const left = async () => (await readdir(dir)).filter((name) => name.endsWith(".lance")).length;
+  await writeFile(join(dir, REPAIRING), TRIED);
+  await dropNoted(dir);
+  assert.equal(await left(), Object.keys(tables).length);
+  await writeFile(join(dir, REPAIRING), "");
+  await dropNoted(dir);
+  assert.deepEqual([await left(), await readFile(join(dir, REPAIRING), "utf8")], [0, TRIED]);
 });

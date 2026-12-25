@@ -70,7 +70,7 @@ docker compose up --detach --wait
 
 On a host that already uses port 80 or 443, set `GROVEINDEX_HTTP_PORT` and `GROVEINDEX_HTTPS_PORT` in `.env`. The public ports 80 and 443 must still reach them, or Caddy cannot obtain the certificate.
 
-The command returns once the server has loaded its models. The index is kept in the `index` volume. To also keep a [copy of it in a bucket](operations.md#a-copy-in-a-bucket), set `GROVEINDEX_COPY`. To keep it [on another disk](#make-the-disk-or-the-machine-bigger), set `GROVEINDEX_DATA` to a folder there.
+The command returns once the server has loaded its models. A recipe whose image is older than it needs does not start: `docker compose logs groveindex` then says which version to name in `.env`, and `./update.sh` says so before it changes anything. The index is kept in the `index` volume. To also keep a [copy of it in a bucket](operations.md#a-copy-in-a-bucket), set `GROVEINDEX_COPY`. To keep it [on another disk](#make-the-disk-or-the-machine-bigger), set `GROVEINDEX_DATA` to a folder there.
 
 The server runs without root and without capabilities, on a read-only file system. It can write to the index and to `/tmp`, which is in memory. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
 
@@ -179,7 +179,14 @@ docker volume rm docker_index
 
 The template in [`deploy/cloudflare`](https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare) is a Worker in front of a Container that a Durable Object runs. The server is [always on](#always-on). The index is a folder on the Container's disk, and its [copy in R2](operations.md#a-disk-that-does-not-outlive-the-server) is what stays: a save is answered once R2 has it. It needs a Workers Paid plan, Docker on the machine that deploys, and an R2 API token with read and write access to the bucket.
 
-Every setting above is a variable in `wrangler.jsonc`, and every secret is listed in `.dev.vars.example`. Set `GROVEINDEX_COPY_ENDPOINT` to `https://<account id>.r2.cloudflarestorage.com`, then:
+Clone the repository and work in the template's folder:
+
+```sh
+git clone https://github.com/clockgrove/groveindex
+cd groveindex/deploy/cloudflare
+```
+
+Every setting above is a variable in its `wrangler.jsonc`, and every secret is listed in `.dev.vars.example`. Set `GROVEINDEX_COPY_ENDPOINT` to `https://<account id>.r2.cloudflarestorage.com`, then:
 
 ```sh
 npm install
@@ -188,7 +195,7 @@ cp .dev.vars.example secrets.env   # then fill it in
 npm run deploy -- --secrets-file secrets.env
 ```
 
-The deploy creates the bucket, the Durable Objects and the Container. It needs no dashboard, and running it again [updates them](#updates). The server then starts by itself, which can take 15 minutes, or at once with the first request that carries a key: [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
+The deploy first checks that the images in the `Dockerfile` are as new as the template needs, and stops with nothing changed when they are not. It creates the bucket, the Durable Objects and the Container. It needs no dashboard, and running it again [updates them](#updates). The server then starts by itself, which can take 15 minutes, or at once with the first request that carries a key: [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
 
 The Worker checks the key or token of every request before it passes it on. Without one the answer is 401.
 

@@ -85,6 +85,12 @@ export class IndexState {
     return store instanceof LanceStore && !this.o.readOnly ? store : undefined;
   }
 
+  /** The store whose files this program looks after: also that of a server that follows a copy. */
+  get keptStore(): LanceStore | undefined {
+    const { store } = this;
+    return this.folderStore ?? (store instanceof LanceStore && store.follows ? store : undefined);
+  }
+
   get language(): string | undefined {
     return this.o.language?.trim();
   }
