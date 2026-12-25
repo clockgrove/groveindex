@@ -1353,6 +1353,7 @@ export class LanceStore implements Store {
     const hidden =
       kept.status === "rejected" && (saved.status === "rejected" || !isDamage(kept.reason));
     if (hidden) {
+      this.untidy = true;
       const error = damaged(kept.reason) as { code?: unknown } | undefined;
       const code = typeof error?.code === "string" ? error.code : "unknown";
       console.warn(`vectors: could not write ${cached.length} cached vectors (${code})`);

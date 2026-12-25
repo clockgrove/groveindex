@@ -45,6 +45,7 @@ import { COPIED, Ledger, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
 import { PartsAhead } from "./parts-copy.ts";
+import type { Removal } from "./removal.ts";
 import { slots } from "./several.ts";
 
 /** A bucket, or a place below a prefix in one. */
@@ -81,11 +82,12 @@ export interface Current {
     through?: number;
   };
   /**
-   * Whether the tables may hold a removal that the ledger here does not record: a publish cuts the
-   * ledger first and reads the tables after. A folder that takes such a copy over erases
-   * everything that no document uses. A record without the field counts as one that says so.
+   * The erasures recorded between the cut of the ledger here and the last read of the tables: the
+   * tables may lack their rows, and the ledger does not know of them. A folder restored from the
+   * copy gets them in its ledger. Absent when there are none. They name documents by id and
+   * vectors by fingerprint, as the ledger does.
    */
-  ahead?: boolean;
+  erasures?: Removal[];
 }
 
 /** A record of `current` and the tag it was read or written under. */
@@ -918,6 +920,7 @@ export class BucketCopy {
       again?: string[];
       base?: string;
       dropped?: string[];
+      erased?: number;
     } = {},
   ) {
     const { ledger } = this.options;
@@ -932,6 +935,7 @@ export class BucketCopy {
       // An erase since the base was cut keeps its request.
       if (by.base && ledger.marks().base === by.base) ledger.mark("base", undefined);
       if (by.dropped?.length) this.undropped(by.dropped);
+      if (by.erased) ledger.dropErasing(by.erased);
       ledger.published(record.ledger.through ?? 0);
       ledger.deleted(by.again ?? []);
       ledger.toDelete(by.garbage ?? []);
@@ -1020,11 +1024,11 @@ export class BucketCopy {
     // A queue file is deleted only after the transaction that stops naming it, so inside one
     // transaction every file the ledger names is there to link.
     const old = last?.record.ledger;
-    // How often an erasure was written when the ledger of this publish is cut, or a moment before
-    // its base is.
-    let erasures = 0;
+    // The last write of an erasure when the ledger of this publish is cut, or a moment before its
+    // base is.
+    let erased = 0;
     const changes = ledger.write(() => {
-      erasures = ledger.erasureWrites();
+      erased = ledger.lastErasing();
       const { bytes } = ledger.unpublished();
       if (
         old?.through === undefined ||
@@ -1140,8 +1144,13 @@ export class BucketCopy {
       }
     }
     // A removal is recorded before its rows go. One that was recorded since the ledger was cut
-    // may be in the tables just read.
-    const ahead = ledger.erasureWrites() !== erasures;
+    // may be in the tables just read, so the record carries it.
+    const erasures = ledger.erasuresSince(erased);
+    if (!erasures) {
+      // One went a step on meanwhile. Nothing was sent yet: cut the ledger again.
+      this.tried = !check;
+      return true;
+    }
     // A folder that is missing for a moment, as when its disk is not mounted, has no tables and
     // no ledger file.
     this.atHome();
@@ -1194,7 +1203,9 @@ export class BucketCopy {
       for (const key of own) this.sent.delete(key);
       throw error;
     }
-    const record: Current = { ...last?.record, format, mark, index, tables, ledger: copy, ahead };
+    const record: Current = { ...last?.record, format, mark, index, tables, ledger: copy };
+    if (erasures.length) record.erasures = erasures;
+    else delete record.erasures;
     this.atHome();
     const { landed, now } = await swap(bucket, JSON.stringify(record), last?.etag, {
       closed,
@@ -1213,7 +1224,7 @@ export class BucketCopy {
     // Only now is the reply certain: what the old record named and the new one does not can
     // never be named again.
     const garbage = [...(last?.names ?? []), ...queue].filter((name) => !names.has(name));
-    this.landed(record, { queue: files, garbage, again, base, dropped });
+    this.landed(record, { queue: files, garbage, again, base, dropped, erased });
     this.last = { record, etag: now!.etag, names, queue: files, manifests };
     this.sent.clear();
     return false;
@@ -1663,10 +1674,15 @@ async function buildLedger(
       throw unfit("its base does not hold this version's tables");
     for (const [i, file] of files.entries())
       if (!db.applyChangeset(file)) throw unfit(`change file ${i + 1} does not fit its base`);
+    // With the ledger, in one file: no kill leaves a folder that has the rows' files and not this.
+    const erasure = db.prepare("INSERT OR REPLACE INTO erasures VALUES (?, ?)");
+    for (const removal of record.erasures ?? []) erasure.run(removal.id, JSON.stringify(removal));
     const queue = db.prepare(WAITING_FILES).all();
     if (mark) {
       db.exec(`CREATE TABLE marks(${LOCAL.marks})`);
-      db.prepare("INSERT INTO marks VALUES ('landed', ?), ('queue', ?)").run(
+      // The writer before kept its list of the copy's files to delete on its own disk. With
+      // 'taken', the first publish of this folder deletes what the record does not name.
+      db.prepare("INSERT INTO marks VALUES ('landed', ?1), ('taken', ?1), ('queue', ?2)").run(
         mark,
         JSON.stringify(queue.map(({ file }) => file)),
       );
@@ -1800,7 +1816,9 @@ export async function adopt(
     ledger.write(() => {
       ledger.mark("index", from.record.index);
       ledger.mark("landed", mark);
+      ledger.mark("taken", mark);
       ledger.mark("queue", JSON.stringify(ledger.files()));
+      for (const removal of from.record.erasures ?? []) ledger.erasure(removal.id, removal);
     });
   } finally {
     ledger.close();
