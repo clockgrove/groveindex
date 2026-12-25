@@ -223,6 +223,8 @@ The answer names the `job`. These routes need an unfiltered write key:
 
 Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/collections/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `not_found`.
 
+The jobs of several collections take turns: each commits up to 64 documents, then the next one goes on.
+
 A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plus `needed` while content is still wanted); a written answer is 200. Sending the same `runId` and documents again returns the same job while its result stands; a new `runId` runs again, and fetches URLs again. `runId` is not an idempotency key. `requestId` is only the id in the request log and the `X-Request-Id` header. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
 
 These routes [change the embedder](operations.md#change-the-embedder) of the whole index, and need a write key with no filter and no collections:

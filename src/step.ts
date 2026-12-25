@@ -79,6 +79,8 @@ const ASK_MS = 15;
 const PREPARE_ASK_MS = 1000;
 /** How long a save waits for the embedders that a reindex changes to. */
 const NEXT_MS = 20_000;
+/** By folder, the collections of this program whose jobs wait: each makes one step in its turn. */
+const queues = new Map<string, FolderSaves[]>();
 /** The most bytes of one document sent to a job. */
 const DOCUMENT_LIMIT = 64 * 1024 * 1024;
 /** How long a `sync` that the copy did not confirm is known when it is sent again. */
@@ -1100,9 +1102,28 @@ export class FolderSaves {
     this.running ??= finishChanges(() => endedBy(this.cutting.signal, () => this.run())).finally(
       () => {
         this.running = undefined;
+        this.leave();
         if (this.woken) this.drive();
       },
     );
+  }
+
+  /** Whether the jobs of this collection are the next of the folder's. They wait in line if not. */
+  private next(): boolean {
+    const { dir } = this.host.store;
+    const queue = queues.get(dir) ?? [];
+    queues.set(dir, queue);
+    if (!queue.includes(this)) queue.push(this);
+    return queue[0] === this;
+  }
+
+  /** Lets the next collection's jobs go on. */
+  private leave() {
+    const { dir } = this.host.store;
+    const queue = queues.get(dir)?.filter((saves) => saves !== this);
+    if (queue?.length) queues.set(dir, queue);
+    else queues.delete(dir);
+    queue?.[0]?.wakeup.resolve();
   }
 
   /** One step at a time while documents wait. A step that fails is tried again later. */
@@ -1119,7 +1140,7 @@ export class FolderSaves {
           continue;
         }
         const next = Math.min(...this.pauses.values());
-        // Another program prepares the jobs. It may end before it has done these.
+        // Another collection or program prepares its jobs. It may end before it has done these.
         if (worked === "busy") wait = PREPARE_ASK_MS;
         else if (!Number.isFinite(next)) return;
         else wait = Math.max(1, next - Date.now());
@@ -1144,7 +1165,7 @@ export class FolderSaves {
   /**
    * One step: takes waiting documents in the ledger's order under the step lock, makes their rows
    * in memory without it, and commits them under it. Answers whether there was anything to take,
-   * or `busy` when another program is preparing the jobs.
+   * or `busy` when another collection or program is preparing its jobs.
    */
   private async step(o: { only?: number[] } = {}): Promise<boolean | "busy"> {
     const { store } = this.host;
@@ -1164,7 +1185,11 @@ export class FolderSaves {
       // The saves of a program that was killed are everybody's again.
       for (const holder of ledger.claimers())
         if (holder !== this.holder && holderEnded(store.dir, holder)) ledger.unclaim(holder);
-      if (!ledger.take(1, asked).length) return false;
+      if (!ledger.take(1, asked).length) {
+        this.leave();
+        return false;
+      }
+      if (!this.next()) return "busy";
       preparing = tryLock(store.dir, "prepare");
       if (!preparing) return "busy";
     }
@@ -1224,6 +1249,7 @@ export class FolderSaves {
     } finally {
       await held?.release();
       preparing?.release();
+      this.leave();
       for (const job of jobs) this.o.onStep?.(job, op);
       // Beside the saves, and only when some is due.
       await store.tendWhenDue().catch(() => {});
