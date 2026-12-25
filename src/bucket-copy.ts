@@ -117,6 +117,8 @@ const chained = (chain: string, changes: Uint8Array) =>
 const PARALLEL = 16;
 /** A larger file goes up in parts of this size, each read from disk as it is sent. */
 const PART = 64 * 2 ** 20;
+/** A download is written to disk in pieces of this size: one call for each 16 KB of the network costs more. */
+const PIECE = 2 ** 20;
 /** How long a request for `current` may take before its reply counts as lost. */
 const REQUEST_MS = 5_000;
 /** How long a transfer may go without moving a byte before it is ended. */
@@ -268,11 +270,23 @@ async function download(
       const asked = new GetObjectCommand({ ...bucket.target(key), ChecksumMode: "ENABLED" });
       const sent = await bucket.client.send(asked, { abortSignal });
       const parts = partsChecksum();
+      let [held, bytes]: [Buffer[], number] = [[], 0];
+      const piece = () => {
+        const whole = Buffer.concat(held, bytes);
+        [held, bytes] = [[], 0];
+        parts.add(whole);
+        return whole;
+      };
       const counted = new Transform({
-        transform(chunk, _encoding, done) {
+        transform(chunk: Buffer, _encoding, done) {
           moved();
-          parts.add(chunk);
-          done(null, chunk);
+          held.push(chunk);
+          bytes += chunk.length;
+          if (bytes < PIECE) done();
+          else done(null, piece());
+        },
+        flush(done) {
+          done(null, bytes ? piece() : undefined);
         },
       });
       const part = createWriteStream(`${path}.part`, { flush: true });
@@ -280,8 +294,8 @@ async function download(
       const got = (await stat(`${path}.part`)).size;
       if (got !== sent.ContentLength || (size !== undefined && got !== size)) throw cut(key);
       // Parts of another size give another count, and then only the length is checked.
-      const [held, found] = [sent.ChecksumCRC32 ?? "", parts.done()];
-      if (held.slice(held.indexOf("-")) === found.slice(found.indexOf("-")) && held !== found)
+      const [sum, found] = [sent.ChecksumCRC32 ?? "", parts.done()];
+      if (sum.slice(sum.indexOf("-")) === found.slice(found.indexOf("-")) && sum !== found)
         throw new GroveIndexError(
           "unavailable",
           `The download of ${key} does not match the bucket's checksum.`,
@@ -1365,11 +1379,13 @@ async function tablesOf(bucket: Bucket, record: Current, slot: Slot, closed?: Ab
   return { wanted, manifests };
 }
 
-/** Downloads the wanted files the folder lacks, then puts each manifest under its LanceDB name. */
-async function place(
+type Tables = Awaited<ReturnType<typeof tablesOf>>;
+
+/** Downloads the wanted files the folder lacks. */
+async function fetched(
   bucket: Bucket,
   dir: string,
-  { wanted, manifests }: Awaited<ReturnType<typeof tablesOf>>,
+  { wanted }: Tables,
   slot: Slot,
   closed?: AbortSignal,
 ) {
@@ -1386,6 +1402,18 @@ async function place(
     },
     closed,
   );
+}
+
+/** Downloads the wanted files the folder lacks, then puts each manifest under its LanceDB name. */
+async function place(
+  bucket: Bucket,
+  dir: string,
+  tables: Tables,
+  slot: Slot,
+  closed?: AbortSignal,
+) {
+  await fetched(bucket, dir, tables, slot, closed);
+  const { manifests } = tables;
   for (const [path, bytes] of manifests) {
     const versions = dirname(join(dir, path));
     if (existsSync(versions)) {
@@ -1407,11 +1435,7 @@ async function place(
  * The table folders a record does not name, the files of the others that it does not name, and
  * the queue files its ledger does not name.
  */
-async function unnamed(
-  dir: string,
-  record: Current,
-  { wanted, manifests }: Awaited<ReturnType<typeof tablesOf>>,
-) {
+async function unnamed(dir: string, record: Current, { wanted, manifests }: Tables) {
   const found = { folders: [] as string[], files: [] as string[] };
   for (const folder of (await readdir(dir)).filter((name) => name.endsWith(".lance"))) {
     if (!record.tables[folder.slice(0, -".lance".length)]) {
@@ -1444,19 +1468,48 @@ async function fill(
 ) {
   const slot = slots(PARALLEL);
   const tables = await tablesOf(bucket, record, slot);
-  const { wanted } = tables;
+  const part = join(dir, "ledger.db.part");
+  // The tables are most of the copy, so their files come beside the ledger. No program sees them
+  // before the manifests, which wait until the ledger is known to be whole.
+  let queue: string[] = [];
+  const works = [
+    (stop: AbortSignal) => fetched(bucket, dir, tables, slot, stop),
+    async (stop: AbortSignal) => {
+      queue = await buildLedger(bucket, part, record, mark, slot, stop);
+    },
+  ];
+  await each(works, (work, stop) => work(stop));
+  for (const file of queue) tables.wanted.set(file, undefined);
 
+  await place(bucket, dir, tables, slot);
+  if (!keep) {
+    const left = await unnamed(dir, record, tables);
+    for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
+    for (const path of left.files) await rm(join(dir, path));
+  }
+  await rename(part, join(dir, "ledger.db"));
+}
+
+/** Builds the ledger that a record names in the file `part`, and answers the queue files it names. */
+async function buildLedger(
+  bucket: Bucket,
+  part: string,
+  record: Current,
+  mark: string | undefined,
+  slot: Slot,
+  stop: AbortSignal,
+): Promise<string[]> {
   const { base, size, hash, changes, layout, chain } = record.ledger;
   const unfit = (why: string) =>
     new GroveIndexError("store_corrupt", `The ledger's copy in the bucket cannot be used: ${why}.`);
-  const part = join(dir, "ledger.db.part");
   await rm(part, { force: true });
   await rm(`${part}.part`, { force: true });
-  await download(bucket, base, part, { size });
+  await download(bucket, base, part, { size, closed: stop });
   const files: Buffer[] = [];
-  await each(Array(changes).keys(), async (i, closed) => {
+  const change = async (i: number, closed: AbortSignal) => {
     files[i] = await slot(() => get(bucket, `${base}.${i + 1}`, closed));
-  });
+  };
+  await each(Array(changes).keys(), change, stop);
   if ((await hashOf(part)) !== hash) throw unfit("its base is not the one that was published");
   // Applying a change file answers true also when its table is missing, or the file before it
   // was left out. So the base's tables, and the number, order and bytes of the files, are checked.
@@ -1478,7 +1531,6 @@ async function fill(
     for (const [i, file] of files.entries())
       if (!db.applyChangeset(file)) throw unfit(`change file ${i + 1} does not fit its base`);
     const queue = db.prepare(WAITING_FILES).all();
-    for (const { file } of queue) wanted.set(String(file), undefined);
     if (mark) {
       db.exec(`CREATE TABLE marks(${LOCAL.marks})`);
       db.prepare("INSERT INTO marks VALUES ('landed', ?), ('queue', ?)").run(
@@ -1486,17 +1538,10 @@ async function fill(
         JSON.stringify(queue.map(({ file }) => file)),
       );
     }
+    return queue.map(({ file }) => String(file));
   } finally {
     db.close();
   }
-
-  await place(bucket, dir, tables, slot);
-  if (!keep) {
-    const left = await unnamed(dir, record, tables);
-    for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
-    for (const path of left.files) await rm(join(dir, path));
-  }
-  await rename(part, join(dir, "ledger.db"));
 }
 
 /** What `follow` answers: the record it applied, and the table files and folders it does not name. */
