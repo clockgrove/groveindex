@@ -434,6 +434,29 @@ test("the next upkeep deletes the files of one that failed or was killed", {
   assert.deepEqual(await ids(next.index), ["a", "b", "c"]);
 });
 
+test("the files of single saves are merged also when removals keep the indexes complete", {
+  timeout,
+}, async (t) => {
+  const { index, store } = await program(t, await folder(t));
+  await index.put([note("a"), note("b")]);
+  const files = async () => {
+    const counts: number[] = [];
+    for (const name of [store["layout"].rowsName, "vectors"]) {
+      const { fragmentStats } = await (await store["table"](name, "read"))!.stats();
+      counts.push(fragmentStats.numFragments);
+    }
+    return counts;
+  };
+  // Each save leaves a file. An erasure builds the indexes again, so no row ever waits for the upkeep.
+  for (let n = 0; n < 34; n++) await index.put(note(`own-${n}`));
+  assert.ok(Math.min(...(await files())) > 32);
+  await index.remove("own-0");
+  await store.erase({ removed: true });
+  const left = await files();
+  assert.ok(Math.max(...left) <= 2, `${left} files`);
+  assert.equal((await ids(index)).length, 35);
+});
+
 test("a version replaced less than two minutes ago stays for its readers, and a removal is not complete before it goes", {
   timeout,
 }, async (t) => {

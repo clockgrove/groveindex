@@ -265,7 +265,8 @@ const FORGET_BATCH = 256;
 /** The files with removed rows that one step of a removal writes again. */
 const REWRITE_FILES = 32;
 /** One step of taking removed rows out of a table's files. */
-type Rework = { files: string[] } | { index: string; column: string } | { settle: true };
+type Rework =
+  { files: string[] } | { merge: true } | { index: string; column: string } | { settle: true };
 /** How long the vectors a rebuild needs again are kept for one that never ends. */
 const REBUILD_MS = 24 * 60 * 60_000;
 /** Where a folder keeps the documents of requests that wait in its ledger, as they were sent. */
@@ -2651,6 +2652,7 @@ export class LanceStore implements Store {
       for (let i = 0; i < files.length; i += REWRITE_FILES)
         steps.push({ files: files.slice(i, i + REWRITE_FILES) });
       const t = (await this.table(table, "read"))!;
+      steps.push({ merge: true });
       for (const { name, columns } of await t.listIndices())
         steps.push({ index: name, column: columns[0]! });
       steps.push({ settle: true });
@@ -2668,6 +2670,14 @@ export class LanceStore implements Store {
       const column = (await t.schema()).fields[0]!.name;
       if (!(await t.countRows(where))) return;
       await t.update({ where, valuesSql: { [column]: column } });
+    } else if ("merge" in step) {
+      // The indexes are built again next, so no row waits outside them after this, and the upkeep
+      // that merges files when some do is not due. Each save leaves a file, and a search opens all.
+      const { numRows, fragmentStats } = await t.stats();
+      if (fragmentStats.numFragments - numRows / FRAGMENT_ROWS <= REWRITE_FILES) return;
+      // Merging can write files again that are large, and a removal goes through on a full disk.
+      if ((await this.disk())?.low) return;
+      await compact(t, this.folderOf(t.name), 0);
     } else if ("index" in step) {
       const empty = (await t.countRows()) === 0;
       if (empty) await t.dropIndex(step.index);
