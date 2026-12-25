@@ -59,7 +59,7 @@ export interface Timings {
 /** Logs an error in the Worker, and names it for the runner. */
 function describe(error: unknown): string {
   console.error(error);
-  return error instanceof GroveIndexError ? `${error.code}: ${error.message}` : "internal";
+  return error instanceof GroveIndexError ? `${error.code}: ${error.message}` : String(error);
 }
 
 const URL_BASE = "https://groveindex.internal";
