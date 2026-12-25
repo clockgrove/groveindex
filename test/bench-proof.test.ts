@@ -134,6 +134,8 @@ describe("proved through a server", { concurrency: true, timeout: 900_000, skip 
     const o = { ...(await deployed(t)), log: (line: string) => lines.push(line) };
     assert.match(await loaded(o, 70), /^Load: 70 notes/);
     assert.ok(lines.some((line) => line.includes("embed_duration_seconds")));
+    const published = lines.find((line) => line.startsWith("| Publishing to the bucket"));
+    assert.ok(Number(published?.split("|")[2]) > 0, published);
     for (const line of lines) t.diagnostic(line);
   });
   test("a kill loses no answered write", async (t) => {
@@ -209,7 +211,9 @@ test("a long run keeps the number of documents and samples the server", {
   });
   assert.ok(samples.length >= 2);
   for (const s of samples) {
-    assert.ok(s.memory > 0 && s.parts.native > 0);
+    assert.ok(s.memory > 0);
+    // Only Linux tells what a process holds outside JavaScript.
+    if (process.platform === "linux") assert.ok(s.parts.native > 0);
     assert.equal(s.errors, 0);
     assert.equal(s.restarts, 0);
     const tables = Object.values(s.tables);

@@ -54,7 +54,7 @@ On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does 
 
 An index folder checks the free space of its disk before each batch of saves. `status()` and `gidx status` say when the disk is almost full: fewer bytes are free than the documents table takes, which its upkeep can need for a time. Until there is room again, the upkeep only deletes what was replaced and merges nothing. With still fewer, a save is refused with [`disk_full`](errors.md) before anything of it is written, while searches go on. A removal always goes through, and room is kept for writing the files again without what was removed. Make room, then send the refused saves again.
 
-The disk needs more room than the index takes. Changes write new files, and the ones they replace stay for 2 minutes, for the searches that read them; where [searches show what the copy holds](#a-disk-that-does-not-outlive-the-server), also until the copy has the new ones. Once a tenth of the rows have changed, the upkeep can write the whole documents table again, so for a time the disk holds two of it, and three when a save came between.
+**Give the index three times its size.** Changes write new files, and the ones they replace stay for 2 minutes, for the searches that read them; where [searches show what the copy holds](#a-disk-that-does-not-outlive-the-server), also until the copy has the new ones. Once a tenth of the rows have changed, the upkeep can write the whole documents table again, so for a time the disk holds two of it, and three when a save came between. While a table changes, its replaced files can stay longer, until they take a quarter of its size. Two minutes after its last change the upkeep deletes them all.
 
 The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine. On Windows its full path can have 134 characters at most, as the files in it have long names.
 
@@ -325,6 +325,8 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_ingest_staging_bytes` | gauge | | Size of the processed documents waiting to be committed. |
 | `groveindex_ingest_commit_lag_seconds` | histogram | | Time each document waited between being processed and committed. |
 | `groveindex_ingest_steps_total` | counter | `outcome` | Job steps run. |
+| `groveindex_ingest_stage_duration_seconds` | histogram | `stage` | Time of one stage of a job's step, and of the folder's work beside it, [below](#where-the-time-of-a-job-goes). |
+| `groveindex_ingest_stage_running` | gauge | `stage` | Upkeeps (`upkeep`) and publishes (`copy`) of the folder that are not over. Their time is counted once they are. |
 | `groveindex_ingest_backpressure_pauses_total` | counter | | Times a job paused because the store could not be written or an embedder limited its rate. |
 | `process_cpu_seconds_total` | counter | | Processor time the server's process has used, in seconds. |
 | `process_resident_memory_bytes` | gauge | | Memory the server's process holds. Processes it starts to convert files are not counted. |
@@ -335,6 +337,26 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_store_up` | gauge | | 0 when the store did not answer this scrape. The ledger metrics are then missing. |
 
 The ledger metrics cover every collection in the store and are read from it on each scrape.
+
+### Where the time of a job goes
+
+The stages of `groveindex_ingest_stage_duration_seconds`. Some hold others, and `upkeep` and `copy` run beside the rest, so they do not add up to the time of the job:
+
+| Stage | What it is |
+| --- | --- |
+| `queue` | Took documents from the queue, and read what the index holds of them. |
+| `make` | Made one document ready to be written: `convert`, `embed` and the writes of the vector cache between documents included. |
+| `convert` | Read one document from the queue and converted it. |
+| `embed` | One embedder call. |
+| `cache` | Wrote finished vectors to the vector cache. |
+| `lock` | Waited for the folder's lock, which saves and other programs also take. |
+| `commit` | One commit, with the stages below and its `cache` write included. |
+| `read` | Read again what the index holds of the documents to commit. |
+| `room` | Checked the room on the disk. |
+| `documents` | Wrote the documents table. |
+| `ledger` | Wrote the folder's ledger, which holds the queue. |
+| `upkeep` | One upkeep of the folder: it merges files, writes the indexes and erases what was removed. Saves start it too. |
+| `copy` | One publish of the folder's copy in a bucket. Saves start it too. |
 
 What to watch:
 

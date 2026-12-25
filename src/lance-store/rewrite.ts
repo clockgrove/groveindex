@@ -129,24 +129,29 @@ export abstract class LanceRewrite extends LanceSearch {
    * false when another upkeep came between.
    */
   protected async rewrite(turn?: Turn): Promise<false | void> {
-    for (const table of await this.tablesHeld()) {
-      const t = (await this.table(table, "read"))!;
-      const files = [...new Set([...(await this.marked(table)), ...(await this.small(t))])];
-      const steps: Rework[] = [];
-      for (let i = 0; i < files.length; i += REWRITE_FILES)
-        steps.push({ files: files.slice(i, i + REWRITE_FILES) });
-      for (const { name, columns } of await t.listIndices())
-        steps.push({ index: name, column: columns[0]! });
-      steps.push({ settle: true });
-      for (const step of steps) {
-        const held = turn && "files" in step ? await this.alone(turn) : undefined;
-        if (held === false) return false;
-        try {
-          await this.rework(t, step);
-        } finally {
-          await held?.release();
+    try {
+      for (const table of await this.tablesHeld()) {
+        const t = (await this.table(table, "read"))!;
+        const files = [...new Set([...(await this.marked(table)), ...(await this.small(t))])];
+        const steps: Rework[] = [];
+        for (let i = 0; i < files.length; i += REWRITE_FILES)
+          steps.push({ files: files.slice(i, i + REWRITE_FILES) });
+        for (const { name, columns } of await t.listIndices())
+          steps.push({ index: name, column: columns[0]! });
+        steps.push({ settle: true });
+        for (const step of steps) {
+          const held = turn && "files" in step ? await this.alone(turn) : undefined;
+          if (held === false) return false;
+          try {
+            await this.rework(t, step);
+          } finally {
+            await held?.release();
+          }
         }
       }
+    } finally {
+      // Each step commits by itself, so one that fails leaves those before it in place.
+      this.usage = undefined;
     }
   }
 
@@ -170,6 +175,26 @@ export abstract class LanceRewrite extends LanceSearch {
     }
   }
 
+  /** As `pruneTable`, which also takes new rows into the indexes: their size is measured again. */
+  private async pruned(t: Lance.Table, cutoff: number, alone: boolean): Promise<void> {
+    try {
+      await pruneTable(t, cutoff, alone);
+    } finally {
+      this.usage = undefined;
+    }
+  }
+
+  /**
+   * Deletes the versions of a table that were replaced before `cutoff` and that no search reads.
+   * With `alone`, the caller holds the step lock.
+   */
+  protected async pruneHeld(name: string, cutoff: number, alone = false): Promise<void> {
+    const t = await this.table(name, "read");
+    if (!t) return;
+    const staying = await this.staying(name, t, cutoff);
+    await this.pruned(t, alone ? staying.alone : staying.before, alone);
+  }
+
   /**
    * Deletes every table version replaced before `cutoff`, and the files only they used. Answers
    * whether every version from before `rewritten` is gone, and deletes nothing while one has to
@@ -189,17 +214,14 @@ export abstract class LanceRewrite extends LanceSearch {
         let left = false;
         for (const name of await this.tablesHeld()) {
           const t = (await this.table(name, "read"))!;
-          const { versions, first, before } = await this.staying(name, t, cutoff);
-          const newest = versions.at(-1)!.version;
-          // No save commits meanwhile, and LanceDB always keeps the newest version.
-          const at = first >= newest ? cutoff : before;
+          const { versions, alone: at } = await this.staying(name, t, cutoff);
           // The rewrite's last version, or a later one: those before it can hold what was removed.
           const clean = versions.findLast((v) => v.at <= rewritten)?.version ?? 0;
           left ||= versions.some((v) => v.version < clean && v.at >= at);
           cutoffs.set(t, at);
         }
         if (left) continue;
-        for (const [t, at] of cutoffs) await pruneTable(t, at, true);
+        for (const [t, at] of cutoffs) await this.pruned(t, at, true);
         return true;
       } finally {
         await alone.release();

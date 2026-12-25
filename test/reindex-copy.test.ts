@@ -45,6 +45,9 @@ test("the copy turns to the next embedders in one change, and a follower that ha
     await writer.index.put({ id, markdown: `Saved as number ${saved.length}.` });
     saved.push(id);
   }
+  // The table before gets no save from here on.
+  await writer.index.put({ id: "after", markdown: "Saved after the switch." });
+  saved.push("after");
   // Both tables are in the copy until the change is finished.
   const current = (await (await fetch(`${s3.url}/copy/current`)).json()) as Current;
   const tables = Object.keys(current.tables).filter((name) => name.startsWith("documents_"));

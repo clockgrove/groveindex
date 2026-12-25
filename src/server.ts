@@ -104,7 +104,7 @@ function invalidBodyMessage(issues: Issue[]): string {
   return `Unknown key "${found.key}"${where ? where : " in the request body"}.`;
 }
 
-export interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"> {
+export interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage" | "onBeside"> {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */
@@ -369,7 +369,6 @@ async function notReady(
   });
   if (tenant.indexes.size === 0) return waiting("starting");
   try {
-    await tenant.follow();
     return await tenant.turned(async () => {
       for (const index of tenant.indexes.values()) {
         const reason =
@@ -472,6 +471,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       log({ event: "damaged", table, repair: repairing, message });
       if (repairing) o.onDamaged!();
     },
+    onBeside: (stage) => metrics.beside(stage),
     onStep: (collection, job, op) => {
       metrics.step(op);
       log({

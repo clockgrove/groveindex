@@ -2,10 +2,11 @@ name: Release
 
 # Builds @clockgrove/groveindex to JavaScript with type declarations, packs one tarball, attests it, and verifies on
 # Linux, macOS and Windows that it installs and runs (`pnpm check` and `pnpm test`, whose test/package.test.ts installs
-# that very tarball into a fresh project). A pushed `v*` tag matching package.json's version, which must be x.y.z, then
-# publishes it to npm with provenance through npm trusted publishing (OIDC, no npm token), only after the owner approves
-# in the `npm-release` environment, and pushes and attests the server images made from it. A server image with a
-# high or critical vulnerability that is not accepted stops the release. A run by hand packs, attests, verifies and scans, and publishes
+# that very tarball into a fresh project). A pushed `v*` tag matching package.json's version then publishes it to npm
+# with provenance through npm trusted publishing (OIDC, no npm token), only after the owner approves in the
+# `npm-release` environment, and pushes and attests the server images made from it. The version is x.y.z, published as
+# `latest`, or x.y.z-rc.n for a release candidate, published as `rc`. A server image with a high or critical
+# vulnerability that is not accepted stops the release. A run by hand packs, attests, verifies and scans, and publishes
 # nothing.
 on:
   push:
@@ -45,11 +46,11 @@ jobs:
           node-version: 26.15.0
           package-manager-cache: false
 
-      - name: Refuse a version that is not x.y.z
+      - name: Refuse a version that is not x.y.z or x.y.z-rc.n
         run: |
           version=$(node -p 'require("./package.json").version')
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::package.json version $version is not x.y.z"; exit 1
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::package.json version $version is not x.y.z or x.y.z-rc.n"; exit 1
           fi
 
       - name: Match the tag to package.json's version
@@ -98,12 +99,13 @@ jobs:
           retention-days: 30
 
   verify:
-    name: verify the tarball (${{ matrix.os }})
+    name: verify the tarball (${{ matrix.os }}, ${{ matrix.part }})
     needs: pack
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-26.04, macos-26, windows-2025]
+        part: [1/3, 2/3, 3/3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -137,13 +139,13 @@ jobs:
       - name: Test, installing the downloaded tarball
         env:
           GROVEINDEX_TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
-        run: corepack pnpm test --no-bucket
+        run: corepack pnpm test --no-bucket --test-shard=${{ matrix.part }}
 
       - name: Test with a real bucket
         env:
           BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
           BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
-        run: corepack pnpm test --bucket
+        run: corepack pnpm test --bucket --test-shard=${{ matrix.part }}
 
   # Before anything is published. The full image adds only models to the slim one.
   scan:
@@ -219,10 +221,12 @@ jobs:
       - name: Publish with provenance
         env:
           TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
+          # Who installs without a version gets no release candidate.
+          NPM_TAG: ${{ contains(github.ref_name, '-rc.') && 'rc' || 'latest' }}
         run: |
           (cd "$(dirname "$TARBALL")" && sha256sum -c "$(basename "$TARBALL").sha256")
           node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) { console.error(`npm ${process.argv[1]} is older than 11.5.1, which trusted publishing needs`); process.exit(1); }' "$(npm --version)"
-          npm publish "$TARBALL" --provenance --access public --tag latest
+          npm publish "$TARBALL" --provenance --access public --tag "$NPM_TAG"
 
   # A GitHub release for each version npm publishes, so the repository's Releases list matches npm.
   github-release:
@@ -237,9 +241,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          KIND: ${{ contains(github.ref_name, '-rc.') && '--prerelease' || '--latest' }}
         run: |
-          if ! gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "${TAG#v}" --generate-notes --latest; then
-            echo "::error::GitHub refuses this job's token (403) a release at a commit that changes a workflow file. Create it with your own sign-in: gh release create $TAG --repo $GITHUB_REPOSITORY --verify-tag --title ${TAG#v} --generate-notes --latest"
+          if ! gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "${TAG#v}" --generate-notes "$KIND"; then
+            echo "::error::GitHub refuses this job's token (403) a release at a commit that changes a workflow file. Create it with your own sign-in: gh release create $TAG --repo $GITHUB_REPOSITORY --verify-tag --title ${TAG#v} --generate-notes $KIND"
             exit 1
           fi
 

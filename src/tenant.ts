@@ -36,7 +36,7 @@ import { reindexPlan } from "./local/reindex-plan.ts";
 import { Reindex } from "./reindex.ts";
 import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
-import { carried, operate, Operation, operation } from "./telemetry.ts";
+import { carried, type OnBeside, operate, Operation, operation } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 import { checkOwn, own } from "./own.ts";
 
@@ -102,6 +102,8 @@ export interface TenantOptions
    * whether the copy is fit for one.
    */
   onDamage?: (table: string, repair?: () => Promise<boolean>) => void;
+  /** Told when each upkeep of the folder and each publish of its copy begins and is over, on its writer. */
+  onBeside?: OnBeside;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
@@ -471,6 +473,7 @@ export class Tenant {
               });
               tenant.working.set(index, jobs);
               const store = index.lanceStore!;
+              store.onBeside = o.onBeside;
               if (o.onDamage)
                 store.onDamage = (table) => {
                   const { copy } = store;
@@ -684,6 +687,8 @@ export class Tenant {
   /** Runs a call again when the index was changed to other embedders meanwhile. */
   async turned<T>(work: () => Promise<T>): Promise<T> {
     for (;;) {
+      // The table before still answers a list or a get, without the saves since the change.
+      await this.follow();
       const before = this.owned;
       try {
         return await work();

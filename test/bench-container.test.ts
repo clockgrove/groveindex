@@ -27,6 +27,7 @@ import { lookups } from "../bench/container/lookups.ts";
 import { percentile } from "../bench/container/percentile.ts";
 import { startMs, woken } from "../bench/container/restart.ts";
 import {
+  diskRow,
   explanation,
   interactive,
   longest,
@@ -332,6 +333,14 @@ it("names the smallest size that meets the ceiling", () => {
   ];
   assert.equal(smallest(rows, "full"), "standard-3");
   assert.equal(smallest(rows, "slim"), undefined);
+});
+
+it("gives the most the index folder took as a multiple of the index", () => {
+  const disk = { size: 12_000, before: 5_000, most: 9_600, folder: 3_000, folderMost: 5_400 };
+  assert.equal(
+    diskRow("full", "standard-2", 100_000, 2_831_200_000, disk),
+    "| full | `standard-2` | 100000 | 12000 | 5000 | 9600 | 2700 | 3000 | 5400 | 2.0 |",
+  );
 });
 
 it("says where a search's time went by model, stage, processor and waiting", () => {

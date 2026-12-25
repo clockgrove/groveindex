@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { randomInt } from "node:crypto";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Expected, note, untilUnlocked } from "../../bench/container/expected.ts";
+import { Expected, note, untilUnlocked, word } from "../../bench/container/expected.ts";
 import { GroveIndexClient } from "../../src/client.ts";
 import { bearer, configFile } from "./access.ts";
 import { serveProcess } from "./serve.ts";
+import { until } from "./until.ts";
 
 const IDS = 8;
 /** Calls back at each new file of the store whose path holds one of the watched names. */
@@ -79,10 +80,49 @@ export async function killedAt(
     second,
     () => expected.write(["note-0"], 0, () => second.remote.remove(["note-0"])),
     () => put(second.remote),
+    2_000,
   );
   const third = await start();
   await expected.write(["note-0"], 0, () => untilUnlocked(() => third.remote.remove(["note-0"])));
   await expected.check(third.remote);
+}
+
+/**
+ * Kills a server as soon as it has accepted a job, and the next one between two commits of it. The
+ * third must end the job with every document, each once.
+ */
+export async function killedInJob(
+  start: () => Promise<{ client: GroveIndexClient; kill: () => Promise<unknown> }>,
+) {
+  // Some steps of a job, so that much is left after its first commit.
+  const documents = Array.from({ length: 300 }, (_, i) => note(`note-${i}`, 1));
+  const first = await start();
+  const { job } = await first.client.submit({ documents });
+  await first.kill();
+
+  const second = await start();
+  // Where a save waits for a copy in a bucket, only what the copy has counts: the kill can take the disk.
+  const begun = async () => (await second.client.job(job)).committed > 0;
+  await until(begun, 120_000);
+  await second.kill();
+
+  const { client } = await start();
+  // The kill fell inside the job: some of it was committed, and the rest was not.
+  const { outcome, committed } = await client.job(job);
+  assert.equal(outcome, "running");
+  assert.ok(committed > 0 && committed < documents.length, `${committed} committed`);
+  await until(async () => (await client.job(job)).outcome !== "running", 120_000);
+  const done = await client.job(job);
+  assert.deepEqual([done.outcome, done.committed], ["committed", documents.length]);
+  const listed = (await client.list({ limit: 1000 })).documents.map(({ id }) => id);
+  assert.deepEqual(listed.sort(), documents.map(({ id }) => id).sort());
+  for (const id of ["note-0", "note-150", "note-299"]) {
+    const { hits } = await client.find({ words: word(id, 1), mode: "keyword" });
+    assert.deepEqual(
+      hits.map((hit) => hit.id),
+      [id],
+    );
+  }
 }
 
 export async function killedAgainAndAgain(

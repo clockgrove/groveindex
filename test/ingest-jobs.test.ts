@@ -8,9 +8,10 @@ import type { SyncDocument } from "../src/contract/sync.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { sha256Hex } from "../src/source.ts";
 import { pausedJob } from "./helpers/jobs.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { hostedSpace, scriptedRoute } from "./helpers/hosted.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
+import { until } from "./helpers/until.ts";
 
 const fields = { shelf: "string" } as const;
 const note = (id: string, markdown: string) => ({ id, markdown, fields: { shelf: "a" } });
@@ -19,9 +20,9 @@ async function setup(t: TestContext) {
   const dir = await tempDir("jobs");
   const embedder = new CountingEmbedder();
   const indexes: LocalIndex[] = [];
+  cleanupLast(t, dir);
   t.after(async () => {
     for (const index of indexes) await index.close();
-    await cleanup(dir);
   });
   const open = async (o: Partial<LocalIndexOptions> = {}) => {
     const index = await LocalIndex.open({ dir, embedder, fields, ...o });
@@ -78,6 +79,37 @@ it("indexes a job's documents, isolates a poison one and makes a resend a no-op"
   assert.equal(ended.errors[0]?.id, "bad");
   assert.equal(ended.errors[0]?.error.code, "invalid_input");
   assert.equal((await index.status()).documents, 3);
+});
+
+it("counts a document as committed only once the copy that a save waits for has it", async (t) => {
+  const { open } = await setup(t);
+  const index = await open();
+  const jobs = await index.jobs();
+  const store = index.lanceStore!;
+  const ledger = await store.ledger(true);
+  // A copy that takes nothing by itself. The mark is what a first publish leaves.
+  ledger.mark("sending", "m1");
+  store.copy = {
+    savedInCopy: true,
+    lags: () => false,
+    status: () => ({}),
+    admitSave() {},
+    soon() {},
+    forgetAhead() {},
+    ahead: async () => {},
+    confirmed: async () => {},
+    reach: async () => true,
+    close: async () => {},
+  } as unknown as NonNullable<typeof store.copy>;
+  const documents = Array.from({ length: 3 }, (_, i) => note(`n-${i}`, `lantern ${i}`));
+  const { job } = await jobs.submit({ documents });
+  await until(async () => ledger.job(job)?.done === documents.length);
+  // The disk has them all, and a lost disk would take them back.
+  const before = await jobs.status(job);
+  assert.deepEqual([before.outcome, before.committed], ["running", 0]);
+  ledger.published(ledger.unpublished().through);
+  const after = await jobs.status(job);
+  assert.deepEqual([after.outcome, after.committed], ["committed", documents.length]);
 });
 
 it("takes the jobs of several collections in turns, a step of each", async (t) => {
