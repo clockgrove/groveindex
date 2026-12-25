@@ -685,10 +685,15 @@ test("a save needs room for the indexes in use, not for the replaced ones", {
 
 /** An embedder that stops at one text until it is let go. */
 class Gated extends ScriptedEmbedder {
+  private readonly gated: string;
+  constructor(gated = "older") {
+    super();
+    this.gated = gated;
+  }
   readonly reached = Promise.withResolvers<void>();
   readonly open = Promise.withResolvers<void>();
   override async embedTexts(texts: string[]) {
-    if (texts.some((text) => text.includes("older"))) {
+    if (texts.some((text) => text.includes(this.gated))) {
       this.reached.resolve();
       await this.open.promise;
     }
@@ -727,6 +732,27 @@ for (const newer of ["save", "removal"])
     const rows = (id: string) => table.countRows(`path = '${id}'`);
     assert.equal(await rows("a"), newer === "save" ? await rows("same") : 0);
   });
+
+test("what a killed program had begun is finished beside later writes, and never over a newer one", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const killed = saver(t, dir, "group", "before");
+  assert.deepEqual(await killed.ended, KILLED);
+  // The next program prepares the three saves that got no answer, and answers others meanwhile.
+  const embedder = new Gated("g0 is a note");
+  const { index, ledger } = await program(t, dir, { embedder });
+  await index.jobs();
+  await embedder.reached.promise;
+  assert.deepEqual((await index.put(note("other"))).writtenIds, ["other"]);
+  assert.deepEqual(await ids(index), ["kept", "other"]);
+  await index.put(note("g1", "the newer text"));
+  await index.remove("g2");
+  embedder.open.resolve();
+  await until(async () => ledger.waiting().length === 0);
+  assert.deepEqual(await ids(index), ["g0", "g1", "kept", "other"]);
+  assert.match(JSON.stringify(await index.get({ id: "g1", text: {} })), /the newer text/);
+});
 
 const listing = (word: string, reversed = false) => {
   const documents = Array.from({ length: 65 }, (_, i) => {
