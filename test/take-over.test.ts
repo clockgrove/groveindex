@@ -285,3 +285,44 @@ test("a server that finds its files damaged leaves the index to the other one, a
   const error = await refused(b.client.status());
   assert.match(error.hint!, /copy in the bucket is damaged too/);
 });
+
+test("an index with two servers goes back to a snapshot, and the second one takes over no half of it", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { a, b, first } = await pair(t);
+  await a.client.put(note("kept"));
+  await a.client.takeSnapshot();
+  await until(async () => (await a.client.snapshots()).snapshots.length === 1, TAKEN);
+  await a.client.put(note("new"));
+  await a.client.remove(["first"]);
+
+  // The restored state is on its way for longer than a writer may be silent.
+  const held = Promise.withResolvers<boolean>();
+  let holds = false;
+  a.s3.onPut(async (path) => {
+    if (holds || !/\/copy\/ledger\/.*\.base$/.test(path)) return;
+    holds = true;
+    await sleep(SILENT);
+    held.resolve(await b.writes());
+  });
+  // Through the second server, as every request that only the writer can do.
+  const begun = await b.client.restoreSnapshot("latest");
+  assert.equal(await held.promise, false);
+  await first.closed;
+  assert.equal(first.child.exitCode, 75);
+
+  await a.start();
+  await until(async () => (await a.writes()) || (await b.writes()), TAKEN);
+  for (const { client, ready } of [a, b]) {
+    await ready();
+    assert.deepEqual(await ids(client), ["kept"]);
+  }
+  const { client } = (await a.writes()) ? a : b;
+  const { restored } = (await client.status()).copy!;
+  assert.equal(restored!.id, begun.id);
+  assert.deepEqual(
+    restored!.notInIt.ids!.map(({ id }) => id),
+    ["new"],
+  );
+});

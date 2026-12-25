@@ -171,7 +171,7 @@ export function serverStore<
 }
 
 /** A copy and the place of its snapshots, which takes the copy's credentials when it has none. */
-function copyOf(settings: CopySettings): CopySettings {
+export function copyOf(settings: CopySettings): CopySettings {
   const copy = serverStore(settings);
   const { backup, credentialsEnv } = copy;
   return { ...copy, ...(backup && { backup: { credentialsEnv, env: copy.env, ...backup } }) };
@@ -226,6 +226,14 @@ export class Tenant {
     throw new GroveIndexError("invalid_input", "This server keeps no snapshots.", {
       hint: "Start it with --copy and --backup.",
     });
+  }
+
+  /** Begins to set the index back to a snapshot; see `FolderCopy.restore`. */
+  restore(id: string, options: { bringBack?: boolean }) {
+    // Refuses where there are no snapshots.
+    void this.backups;
+    const store = [...this.stores].find(({ copy }) => copy?.backups)!;
+    return store.copy!.restore(store, id, options);
   }
 
   /** The addresses this server passes requests on to. */

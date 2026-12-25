@@ -31,6 +31,8 @@ import {
   PUBLISHED,
   REPAIRING,
   repairNoted,
+  RESTORED,
+  RESTORING,
   TRIED,
 } from "./index-format.ts";
 import { Ledger } from "./ledger.ts";
@@ -105,6 +107,8 @@ export async function partAtStart(
       const { index, landed, sending, pulse } = ledger.marks();
       if (ledger.last() > 0 && (!index || index !== record.index)) throw anotherIndex(dir, landed);
       const own = [landed, sending, pulse].includes(record.mark);
+      // With a mark of the folder, the restore that the note is of was not made.
+      if (own) await rm(join(dir, RESTORED), { force: true });
       if (own && !existsSync(join(dir, ADOPTING))) {
         // Once every file was downloaded again and that did not help, it is not done again.
         if (noted === TRIED) return "writer";
@@ -139,7 +143,7 @@ async function dropped(dir: string, o: { ledgered: boolean; damaged: boolean }) 
   for (const suffix of ["", "-wal", "-shm"])
     await rm(join(dir, `ledger.db${suffix}`), { force: true });
   if (ledgered) await syncFolders(dir, dir);
-  for (const name of [ADOPTING, PUBLISHED, "queue", "parts"])
+  for (const name of [ADOPTING, PUBLISHED, RESTORED, RESTORING, "queue", "parts"])
     await rm(join(dir, name), { recursive: true, force: true });
   if (damaged) {
     for (const name of await readdir(dir))

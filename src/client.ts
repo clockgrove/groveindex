@@ -72,7 +72,14 @@ import { failureOf, isDocumentFailure, sendInParts, withBase64 } from "./client-
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 import { OWN } from "./own.ts";
 
-export type { BackupStatus, Snapshot, SnapshotRef, Snapshots } from "./contract/backup.ts";
+export type {
+  BackupStatus,
+  Restored,
+  Snapshot,
+  SnapshotRef,
+  Snapshots,
+  SomeDocuments,
+} from "./contract/backup.ts";
 export type { CollectionInfo } from "./collections.ts";
 export type * from "./contract/baseline.ts";
 export type * from "./contract/conversion.ts";
@@ -340,6 +347,19 @@ export class GroveIndexClient implements Index {
    */
   async takeSnapshot(options: { keepDays?: number } = {}): Promise<string> {
     return (await this.request<{ id: string }>("POST", SNAPSHOTS_PATH, options)).id;
+  }
+
+  /**
+   * Has the server set its index back to a snapshot, by its id or `latest`, and answers once that
+   * has begun. What was removed since stays removed, unless `bringBack` is set. The server starts
+   * again when it is made; `copy.restored` of the status then has this id and lists what is not in
+   * the index. When it failed, nothing was changed and `snapshots` has the error.
+   */
+  async restoreSnapshot(
+    id: string,
+    options: { bringBack?: boolean } = {},
+  ): Promise<{ id: string; snapshot: string }> {
+    return this.request("POST", `${SNAPSHOTS_PATH}/${encodeURIComponent(id)}/restore`, options);
   }
 
   /** Deletes a snapshot. */

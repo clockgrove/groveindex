@@ -222,6 +222,53 @@
         }
       }
     },
+    "/v1/snapshots/{id}/restore": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restoreSnapshot",
+        "summary": "Set the index back to a snapshot, or to the newest one with the id `latest`",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The restore has begun. The server starts again when it is made, and its status then has it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreBegun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/find": {
       "post": {
         "operationId": "findCollections",
@@ -1748,8 +1795,12 @@
             "description": "The one that is being taken.",
             "type": "string"
           },
+          "restoring": {
+            "description": "The id of the restore that is being made.",
+            "type": "string"
+          },
           "error": {
-            "description": "Why the last try to take or delete one failed.",
+            "description": "Why the last try to take, delete or restore one failed.",
             "type": "object",
             "properties": {
               "code": {
@@ -1788,6 +1839,29 @@
           }
         },
         "required": ["id"]
+      },
+      "RestoreRequest": {
+        "type": "object",
+        "properties": {
+          "bringBack": {
+            "description": "Whether documents that were removed since the snapshot come back. False when absent.",
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RestoreBegun": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of the restore, for `copy.restored` of the status."
+          },
+          "snapshot": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "snapshot"]
       },
       "FindAnswer": {
         "type": "object",
@@ -2968,8 +3042,12 @@
                 "description": "The one that is being taken.",
                 "type": "string"
               },
+              "restoring": {
+                "description": "The id of the restore that is being made.",
+                "type": "string"
+              },
               "error": {
-                "description": "Why the last try to take or delete one failed.",
+                "description": "Why the last try to take, delete or restore one failed.",
                 "type": "object",
                 "properties": {
                   "code": {
@@ -3021,6 +3099,83 @@
                   }
                 },
                 "required": ["code", "message"]
+              },
+              "restored": {
+                "description": "The last time the index went back to a snapshot.",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The id of the restore."
+                  },
+                  "snapshot": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "notInIt": {
+                    "type": "object",
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "collection": {
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["collection", "id"]
+                        }
+                      }
+                    },
+                    "required": ["count"],
+                    "description": "The documents saved since the snapshot was taken, whose last save is not in the index, and the first 100 of them."
+                  },
+                  "removedAgain": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "How many documents of the snapshot were taken out again, as they had been removed since."
+                  },
+                  "cancelled": {
+                    "type": "object",
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "collection": {
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["collection", "id"]
+                        }
+                      }
+                    },
+                    "required": ["count"],
+                    "description": "The saves that waited in the snapshot's ingest jobs and were not taken up again."
+                  }
+                },
+                "required": ["id", "snapshot", "at", "notInIt", "removedAgain", "cancelled"]
               }
             },
             "required": ["writer", "lacking", "publishing"]

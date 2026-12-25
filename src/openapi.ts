@@ -1,5 +1,5 @@
 /** The OpenAPI document of the `/v1` contract, generated from the schemas the server checks. */
-import { SNAPSHOT_SCHEMA } from "./backup-routes.ts";
+import { RESTORE_SCHEMA, SNAPSHOT_SCHEMA } from "./backup-routes.ts";
 import { z } from "zod";
 import {
   ANSWERS,
@@ -10,6 +10,7 @@ import {
   QUEUED_ANSWERS,
   REINDEX_ANSWER,
   REINDEX_PLAN_ANSWER,
+  RESTORE_ANSWER,
   SNAPSHOT_ANSWER,
   SNAPSHOTS_ANSWER,
   WRITTEN_ANSWERS,
@@ -142,6 +143,22 @@ export function openApi(): Json {
         "Delete a snapshot",
         json(ref("SnapshotTaken", SNAPSHOT_ANSWER)),
       ),
+    },
+    [`${SNAPSHOTS_PATH}/{id}/restore`]: {
+      parameters: [inPath("id")],
+      post: {
+        operationId: "restoreSnapshot",
+        summary: "Set the index back to a snapshot, or to the newest one with the id `latest`",
+        requestBody: { content: json(ref("RestoreRequest", RESTORE_SCHEMA)) },
+        responses: {
+          "202": {
+            description:
+              "The restore has begun. The server starts again when it is made, and its status then has it",
+            content: json(ref("RestoreBegun", RESTORE_ANSWER)),
+          },
+          default: error,
+        },
+      },
     },
     [FIND_PATH]: {
       post: operation(
