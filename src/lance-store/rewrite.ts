@@ -123,8 +123,12 @@ export abstract class LanceRewrite extends LanceSearch {
    * Takes what was deleted out of every table's files: writes the rows left in files with deleted
    * ones to new files, and builds the indexes again, which hold the words, vectors and names of
    * deleted rows too. The replaced files stay until `prune`.
+   *
+   * With `turn`, each step that writes rows again holds the step lock, as only such a step loses a
+   * commit to a save. Building the indexes takes the longest, and saves go on beside it. Answers
+   * false when another upkeep came between.
    */
-  protected async rewrite(): Promise<void> {
+  protected async rewrite(turn?: Turn): Promise<boolean> {
     for (const table of await this.tablesHeld()) {
       const t = (await this.table(table, "read"))!;
       const files = [...new Set([...(await this.marked(table)), ...(await this.small(t))])];
@@ -134,8 +138,17 @@ export abstract class LanceRewrite extends LanceSearch {
       for (const { name, columns } of await t.listIndices())
         steps.push({ index: name, column: columns[0]! });
       steps.push({ settle: true });
-      for (const step of steps) await this.rework(t, step);
+      for (const step of steps) {
+        const held = turn && "files" in step ? await this.alone(turn) : undefined;
+        if (held === false) return false;
+        try {
+          await this.rework(t, step);
+        } finally {
+          await held?.release();
+        }
+      }
     }
+    return true;
   }
 
   private async rework(t: Lance.Table, step: Rework): Promise<void> {

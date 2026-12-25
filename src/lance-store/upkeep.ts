@@ -19,6 +19,8 @@ export abstract class LanceUpkeep extends LanceErasure {
   protected tendTimer?: NodeJS.Timeout;
   /** The last upkeep lost a commit to a save. The next one runs alone. */
   private lostUpkeep = false;
+  /** That one lost a commit too, though it held the saves off while it wrote rows again. */
+  private lostAgain = false;
 
   /**
    * Starts a folder's upkeep beside its saves and searches when some is due. Nothing waits for it:
@@ -162,12 +164,22 @@ export abstract class LanceUpkeep extends LanceErasure {
         // The copy takes the merged files now, so that the files they replace can go.
         if (this.copy?.savedInCopy) this.copy.soon();
       }
-      if (erasing) await this.eraseNow(turn, {}, alone);
-      this.lostUpkeep = false;
+      if (erasing) {
+        // An erasure builds every index again, which takes long in a large index: the saves wait
+        // for its short steps only, unless that was not enough.
+        const briefly = alone !== undefined && !this.lostAgain;
+        if (briefly) {
+          await alone!.release();
+          alone = undefined;
+        }
+        await this.eraseNow(turn, {}, alone, briefly);
+      }
+      this.lostUpkeep = this.lostAgain = false;
     } catch (error) {
       // Whatever ended it, it may have left files that no version names.
       this.untidy = true;
       if (!isConflict(error)) throw error;
+      this.lostAgain = this.lostUpkeep;
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
