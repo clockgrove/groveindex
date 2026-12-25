@@ -30,6 +30,14 @@ const SIGUSR2 = 12;
 const WAIT_MS = 30_000;
 /** Names the slot that serves, on an answer that came through the other one. */
 const SERVING = "x-groveindex-serving";
+/** On a request that one slot hands to the other, whose own server answers it. */
+const HANDED = "x-groveindex-handed";
+/** The requests that only the server that writes the index answers. */
+const WRITERS =
+  /^\/mcp$|^\/v1\/snapshots(\/|$)|\/(sync|put|patch|remove|pending|held-views)$|\/collections\/[^/]+\/parts\/|\/jobs\//;
+
+/** Whether a plan's servers take the index over by themselves, so that two of them run. */
+const isPair = (plan: Plan | undefined) => plan?.settings.GROVEINDEX_TAKE_OVER === "true";
 
 const location = (env: Calls) => {
   const { SERVER_LOCATION } = withSettings(env);
@@ -138,7 +146,32 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
     if (this.#plan) await this.#keeper.wake();
     else await this.run();
     const { version } = await deployed(this.env, this.#container.images.server!);
-    return { version, deploy: this.env.GROVEINDEX_DEPLOY.id };
+    return { version, deploy: this.env.GROVEINDEX_DEPLOY.id, pair: isPair(this.#plan) };
+  }
+
+  async writes(): Promise<boolean> {
+    return this.#container.running && (await this.#ok("/writez"));
+  }
+
+  async yields(): Promise<void> {
+    this.ctx.storage.kv.delete("serves");
+  }
+
+  /** The other slot, when this one's server cannot answer the request and that one's can. */
+  async #abler(request: Request): Promise<Slot | undefined> {
+    const plan = this.#plan!;
+    const name: Slot = this.env.GROVEINDEX_SERVER.idFromName("a").equals(this.ctx.id) ? "b" : "a";
+    const second = slot(this.env, name);
+    const writer = WRITERS.test(new URL(request.url).pathname);
+    if (writer ? await this.writes() : await this.#answers()) return undefined;
+    const abler = writer ? second.writes() : second.ready(plan.version);
+    return (await abler.catch(() => false)) ? name : undefined;
+  }
+
+  /** Whether the server is known to take requests. */
+  async #answers(): Promise<boolean> {
+    if (!this.#container.running) return false;
+    return this.#up === this.#keeper.last?.at || (await this.#ok("/readyz"));
   }
 
   async ready(version: string): Promise<boolean> {
@@ -166,9 +199,10 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
 
   override async fetch(request: Request): Promise<Response> {
     const { kv } = this.ctx.storage;
+    const handed = request.headers.has(HANDED);
     // Having a plan is not enough: during an update, the slot that is getting ready has one too. And
     // the router's answer can be from before this slot was stopped, so it is asked again.
-    while (!this.#plan || !kv.get("serves")) {
+    while (!handed && (!this.#plan || !kv.get("serves"))) {
       const serving = await router(this.env).serving();
       if (!this.env.GROVEINDEX_SERVER.idFromName(serving).equals(this.ctx.id)) {
         const answer = await slot(this.env, serving).fetch(request);
@@ -177,6 +211,12 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
         return told;
       }
       if (this.#plan) kv.put("serves", true);
+    }
+    const abler = !handed && isPair(this.#plan) && (await this.#abler(request));
+    if (abler) {
+      const headers = new Headers(request.headers);
+      headers.set(HANDED, "1");
+      return slot(this.env, abler).fetch(new Request(request, { headers }));
     }
     if (!this.#container.running || this.#up !== this.#keeper.last?.at)
       await (this.#waiting ??= this.#wait().finally(() => {
@@ -233,7 +273,14 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
 /** The slot that served when it was last asked. The other one passes a request on, and names the right one. */
 let serving: Slot = "a";
 
-async function ask(request: Request, env: Calls): Promise<Response> {
+async function ask(given: Request, env: Calls): Promise<Response> {
+  let request = given;
+  if (given.headers.has(HANDED)) {
+    // Only a slot says this.
+    const headers = new Headers(given.headers);
+    headers.delete(HANDED);
+    request = new Request(given, { headers });
+  }
   const answer = await slot(env, serving).fetch(request);
   const now = answer.headers.get(SERVING);
   if (!now) return answer;

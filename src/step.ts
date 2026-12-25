@@ -11,7 +11,7 @@
  */
 import { endedBy, endSignal, finishChanges, outside } from "./deadline.ts";
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -32,6 +32,7 @@ import {
   type RefreshStats,
   widenedRecords,
 } from "./indexer.ts";
+import { notWriter, PUBLISHED } from "./index-format.ts";
 import type { JobHost } from "./ingest-jobs.ts";
 import { resolveIngestSource } from "./ingest-source.ts";
 import { Parts, partWent, queuedDocument } from "./parts.ts";
@@ -39,7 +40,7 @@ import { ingestSpans } from "./ingest-spans.ts";
 import type { CopyWait } from "./folder-copy.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
-import { type Held, holderEnded, holderLock, tryLock } from "./ledger-lock.ts";
+import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-lock.ts";
 import { settled } from "./portable.ts";
 import { slots } from "./several.ts";
 import { canonicalizePut, readPut } from "./push.ts";
@@ -446,7 +447,10 @@ export class FolderSaves {
 
   /** Refuses a write once another server has taken over the folder's copy in a bucket. */
   private admit() {
-    this.host.store.copy?.admitSave();
+    const { copy, dir } = this.host.store;
+    if (copy) copy.admitSave();
+    // This program's save would be answered before the copy has it.
+    else if (existsSync(join(dir, PUBLISHED)) && isServed(dir)) throw notWriter();
   }
 
   /**
@@ -739,6 +743,8 @@ export class FolderSaves {
       await this.parts.name(parts);
       // A job that ends deletes its parts where the ledger stops naming them: so they are here.
       const queued = ledger.write(() => {
+        // Refused since it was admitted: what is recorded from then on would be lost.
+        this.admit();
         this.parts.present(parts);
         return ledger.queue({
           job,
@@ -933,6 +939,7 @@ export class FolderSaves {
     if (name && !this.stopping.signal.aborted)
       this.alive ??= holderLock(this.host.store.dir, this.holder);
     const added = ledger.write(() => {
+      this.admit();
       if (at !== undefined && ledger.last() !== at) return;
       const queued = ledger.queue({
         job,

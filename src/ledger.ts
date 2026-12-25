@@ -248,7 +248,10 @@ export class Ledger {
 
   /** The note of a restore that replaces this folder: nothing is written beside it. */
   private readonly restored?: string;
-  /** Set by the program that is restoring, for what it writes itself. */
+  /**
+   * Set by the program that is restoring, for the marks it writes itself. It refuses its own saves
+   * inside their transaction.
+   */
   restoring = false;
 
   private all(sql: string, ...values: SQLInputValue[]) {
@@ -1057,10 +1060,11 @@ export class Ledger {
    * `base` is set, to a new value each time, when the copy needs a new base; `queue` is the
    * publisher's list of the queue files in the copy; `dropped` lists the tables a reset dropped
    * that the copy still holds. `index` is the index's own id, set by its first publish and kept by
-   * every folder that takes the copy over.
+   * every folder that takes the copy over. `pulse` is the mark of a swap that changes nothing else.
    */
   marks(): {
     index?: string;
+    pulse?: string;
     landed?: string;
     sending?: string;
     base?: string;
@@ -1075,7 +1079,7 @@ export class Ledger {
 
   /** Sets a mark, or clears it. */
   mark(
-    name: "index" | "landed" | "sending" | "base" | "queue" | "dropped" | "taken",
+    name: "index" | "pulse" | "landed" | "sending" | "base" | "queue" | "dropped" | "taken",
     mark: string | undefined,
   ) {
     this.write(() => {

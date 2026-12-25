@@ -35,7 +35,7 @@ import {
 } from "./documents-table.ts";
 import type { CopySettings, FolderCopy } from "./folder-copy.ts";
 import { Ledger } from "./ledger.ts";
-import { type Held, lock, tryLock } from "./ledger-lock.ts";
+import { type Held, isServed, lock, tryLock } from "./ledger-lock.ts";
 import { checkDeadline, endSignal, finishChanges } from "./deadline.ts";
 import {
   fingerprint,
@@ -44,7 +44,7 @@ import {
   type RemovalStatus,
   removalStatus,
 } from "./removal.ts";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -68,6 +68,9 @@ import { plainWords, queryText } from "./portable.ts";
 import {
   checkFormat,
   ADOPTING,
+  FOLLOWING,
+  notWriter,
+  PUBLISHED,
   FOLDER_FORMAT_VERSION,
   FORMAT_TABLE,
   type IndexFormat,
@@ -444,6 +447,17 @@ interface Turn {
   held: Held | undefined;
 }
 
+/** How often a program looks whether a server publishes its folder. */
+const OTHERS_MS = 1_000;
+/** What a small file holds, or nothing when it is gone. */
+const textOf = (path: string) => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
 const fullDisk = (dir: string, free: number, needed: number) =>
   new GroveIndexError("disk_full", `The disk of the index folder ${dir} is almost full.`, {
     hint: "Free some space or grow the disk, then send the documents again. Searches and removals go on.",
@@ -528,6 +542,7 @@ export class LanceStore implements Store {
 
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
+    if (!this.copy) this.showOthers();
     if (!this.pins) return work();
     const read = this.showing.run(true, work);
     const over = read.then(
@@ -538,6 +553,21 @@ export class LanceStore implements Store {
     void over.then(() => this.reads.delete(over));
     return read;
   }
+
+  /**
+   * On a folder that a server publishes, where a second one takes over by itself: a search shows
+   * what that server has published, as it was within the last second. What one left that no longer
+   * runs does not count.
+   */
+  private showOthers() {
+    const now = performance.now();
+    if (now - this.lookedAt < OTHERS_MS) return;
+    this.lookedAt = now;
+    const file = join(this.dir, PUBLISHED);
+    const said = existsSync(file) && isServed(this.dir) ? textOf(file) : undefined;
+    this.pins = said === undefined ? undefined : new Map(JSON.parse(said));
+  }
+  private lookedAt = Number.NEGATIVE_INFINITY;
 
   /** The reads of callers that are running and see what the folder's copy holds, each with what it held as they began. */
   private readonly reads = new Map<Promise<void>, Map<string, number>>();
@@ -627,6 +657,9 @@ export class LanceStore implements Store {
       await mkdir(this.dir, { recursive: true });
       await refuseNetworkDrive(this.dir);
       if (this.closed) throw new GroveIndexError("unavailable", "The index was closed.");
+      // It would be an index of its own in the folder of a server that stands by.
+      if (!existsSync(join(this.dir, "ledger.db")) && existsSync(join(this.dir, FOLLOWING)))
+        throw notWriter();
       return (this.open = new Ledger(this.dir));
     })();
     this.opened.catch(() => {
@@ -914,6 +947,11 @@ export class LanceStore implements Store {
     this.upkeepSoon();
     this.tendLater();
     throw fullDisk(this.dir, free, needed);
+  }
+
+  /** Whether the disk has room for a small save. */
+  async hasRoom(): Promise<boolean> {
+    return (await this.free()) >= LEDGER_ROOM + (await this.measured()).indexes;
   }
 
   /** The disk's free bytes, and whether they are fewer than one upkeep of the table can need. */

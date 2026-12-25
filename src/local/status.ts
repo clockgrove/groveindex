@@ -36,7 +36,10 @@ export async function readStatus(index: IndexState, options?: StatusOptions): Pr
   const damage = index.folderStore?.damage;
   const copy =
     index.folderStore?.copy?.status() ??
+    index.standby?.() ??
     (index.takingOver ? { writer: false, lacking: 0, publishing: true } : undefined);
+  // A server that stands by lacks the ledger, which knows what is left to erase.
+  const removed = index.standby ? undefined : await removal(index);
   const backup = index.folderStore?.copy?.backups?.status();
   return {
     collection: index.collection,
@@ -51,7 +54,7 @@ export async function readStatus(index: IndexState, options?: StatusOptions): Pr
         ? null
         : { id: recorded.id, revision: recorded.revision, dimension: recorded.dimension },
     documents: engine.files,
-    removal: await removal(index),
+    ...(removed && { removal: removed }),
     ...(disk?.low && { disk }),
     ...(copy && { copy }),
     ...(backup && { backup }),

@@ -31,6 +31,7 @@ import type { SyncRequest, SyncView } from "./contract/sync.ts";
 import { toBase64 } from "./portable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
+import { passOn } from "./pass-on.ts";
 import { openForTexts } from "./parser.ts";
 import { serverScope } from "./sandbox.ts";
 import { ServerMetrics } from "./server-metrics.ts";
@@ -660,6 +661,16 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       },
     }),
   );
+  // A server that stands by answers searches. What only the writer knows or does goes to it.
+  app.use("*", async (c, next) => {
+    const { operation: op } = asked(c.req.path, c.req.method);
+    const passes =
+      tenant.standsBy &&
+      (isOperation(op)
+        ? rules[op] === "write"
+        : /^(job|(put-)?part$|mcp$|((take|delete|restore)-)?snapshots?$)/.test(op));
+    return passes ? passOn(c.req.raw, tenant.writer, tenant.peers) : next();
+  });
   app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
     const value = c.req.query("deadlineMs");
     if (value !== undefined && !/^\d+$/.test(value)) {
@@ -761,10 +772,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         case "warm":
           return c.json(await index.warm(options));
         case "describe": {
-          const held = await partsOf(raw, Math.min(limit, budget));
+          const most = Math.min(limit, budget);
+          const partLimit = tenant.standsBy
+            ? Math.min(documentLimit(raw), most)
+            : (await partsOf(raw, most))?.partLimit;
           return c.json({
             ...(await index.describe(options)),
-            ...(held && { partLimit: held.partLimit }),
+            ...(partLimit !== undefined && { partLimit }),
           });
         }
         case "status":

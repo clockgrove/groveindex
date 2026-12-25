@@ -1,0 +1,188 @@
+/**
+ * What a server needs to take an index over by itself, where every server of the index has that
+ * setting: which part it has at its start, how long the writer has been silent, and the sign of
+ * life it sends itself while its folder becomes the writer's.
+ *
+ * What is safe never depends on a clock: a server writes only what it lands under the tag of the
+ * record it read. The count only says when to try.
+ */
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  type Applied,
+  type Bucket,
+  otherSetting,
+  PULSE_MS,
+  readable,
+  readCurrent,
+  repairAsked,
+  Replaced,
+  swap,
+  takesOver,
+} from "./bucket-copy.ts";
+import { syncFolders } from "./durable.ts";
+import { GroveIndexError } from "./errors.ts";
+import {
+  ADOPTING,
+  FOLDER_FORMAT_VERSION,
+  PUBLISHED,
+  REPAIRING,
+  repairNoted,
+  RESTORED,
+  RESTORING,
+  TRIED,
+} from "./index-format.ts";
+import { Ledger } from "./ledger.ts";
+import { ownFolder } from "./ledger-lock.ts";
+
+/** How long `current` stands still before the second server takes the index over. */
+export const SILENT_MS = 30_000;
+/** The longest time between two reads over which the count goes on. */
+const GAP_MS = 5_000;
+
+/**
+ * How long this server has seen the record it holds unchanged. Only reads that succeed count, and
+ * only while they follow each other closely: after an outage of the bucket, a pause of this process
+ * or a long download, it counts from the start, and the writer has the whole time to show itself.
+ */
+export class Silence {
+  private since?: number;
+  private last?: number;
+
+  /** A read that was sent and answered at these times showed the record that is held. */
+  unchanged(sent: number, answered: number): boolean {
+    if (this.last !== undefined && sent - this.last > GAP_MS) this.since = undefined;
+    this.last = answered;
+    this.since ??= answered;
+    return sent - this.since >= SILENT_MS;
+  }
+
+  broken(): void {
+    this.since = undefined;
+    this.last = undefined;
+  }
+}
+
+/** What a folder with documents of its own gets where the bucket holds another index. */
+export const anotherIndex = (dir: string, landed?: string) =>
+  new GroveIndexError(
+    "store_settings_invalid",
+    `The bucket holds another index than the folder ${dir}. Nothing was changed.`,
+    {
+      hint: `To keep the folder's index, give --copy ${landed ? "the place it had before: its copy is there" : "a prefix that holds nothing"}. To use the bucket's index, give --index an empty folder.`,
+    },
+  );
+
+/**
+ * Which part a server has at its start. It goes on as the writer when the bucket's record carries a
+ * mark of its folder and the folder is complete, or when the bucket holds no index yet. Else it is
+ * the second one: what its folder held as a writer is dropped, as another server has what was
+ * answered. So is all of a folder that was found damaged: it downloads the index again, and the
+ * server that is whole can take the index over meanwhile. `follow` says that it was told to follow,
+ * which it may beside a writer without the setting.
+ */
+export async function partAtStart(
+  bucket: Bucket,
+  dir: string,
+  follow: boolean,
+): Promise<"writer" | "second"> {
+  const now = await readCurrent(bucket);
+  const ledgered = existsSync(join(dir, "ledger.db"));
+  if (!now) {
+    const names = existsSync(dir) ? await readdir(dir) : [];
+    // A second server's folder is no index of its own: its tables lack what the ledger holds.
+    const second = !ledgered && names.some((name) => name.endsWith(".lance"));
+    if (follow || second) readable(now, FOLDER_FORMAT_VERSION);
+    return "writer";
+  }
+  const { record } = readable(now, FOLDER_FORMAT_VERSION);
+  const noted = await repairNoted(dir);
+  let damaged = noted !== undefined;
+  if (ledgered) {
+    const ledger = new Ledger(dir);
+    try {
+      const { index, landed, sending, pulse } = ledger.marks();
+      if (ledger.last() > 0 && (!index || index !== record.index)) throw anotherIndex(dir, landed);
+      const own = [landed, sending, pulse].includes(record.mark);
+      // With a mark of the folder, the restore that the note is of was not made.
+      if (own) await rm(join(dir, RESTORED), { force: true });
+      if (own && !existsSync(join(dir, ADOPTING))) {
+        // Once every file was downloaded again and that did not help, it is not done again.
+        if (noted === TRIED) return "writer";
+        // The folder may not have taken the note.
+        damaged ||= takesOver(record) && (await repairAsked(bucket));
+        if (!damaged) return "writer";
+        if (!takesOver(record))
+          throw new GroveIndexError("store_corrupt", `The index in ${dir} is damaged.`, {
+            hint: "Start this server once with --saved-in-copy and without --take-over: that repairs the index from its copy.",
+          });
+      }
+    } finally {
+      ledger.close();
+    }
+  }
+  if (!takesOver(record) && !follow) throw otherSetting(false);
+  await mkdir(dir, { recursive: true });
+  const held = await ownFolder(dir);
+  try {
+    await dropped(dir, { ledgered, damaged });
+  } finally {
+    held.release();
+  }
+  return "second";
+}
+
+/** Drops what a folder that is held alone has of the writer it was, or all of it when it is damaged. */
+async function dropped(dir: string, o: { ledgered: boolean; damaged: boolean }) {
+  const { ledgered, damaged } = o;
+  if (damaged) await writeFile(join(dir, REPAIRING), "");
+  // The ledger first: without it the folder is a second server's, however far this gets.
+  for (const suffix of ["", "-wal", "-shm"])
+    await rm(join(dir, `ledger.db${suffix}`), { force: true });
+  if (ledgered) await syncFolders(dir, dir);
+  for (const name of [ADOPTING, PUBLISHED, RESTORED, RESTORING, "queue", "parts"])
+    await rm(join(dir, name), { recursive: true, force: true });
+  if (damaged) {
+    for (const name of await readdir(dir))
+      if (name.endsWith(".lance")) await rm(join(dir, name), { recursive: true });
+    await syncFolders(dir, dir);
+    await rm(join(dir, REPAIRING));
+  }
+}
+
+/**
+ * Sends the sign of life for a server whose swap has landed and whose folder is not the writer's
+ * yet. `stop` answers with the record as the last pulse left it, or fails when another server has
+ * taken the index over meanwhile.
+ */
+export function pulsing(bucket: Bucket, claimed: Applied, closed: AbortSignal) {
+  let now = claimed;
+  let lost: Replaced | undefined;
+  const over = new AbortController();
+  const signal = AbortSignal.any([over.signal, closed]);
+  const running = (async () => {
+    for (;;) {
+      await sleep(PULSE_MS, undefined, { signal }).catch(() => {});
+      if (signal.aborted) return;
+      const record = { ...now.record, mark: randomUUID() };
+      const sent = await swap(bucket, JSON.stringify(record), now.etag, { closed });
+      if (!sent.landed) {
+        lost = new Replaced();
+        return;
+      }
+      now = sent.now!;
+    }
+  })();
+  running.catch(() => {});
+  return {
+    async stop(): Promise<Applied> {
+      over.abort();
+      await running;
+      if (lost) throw lost;
+      return now;
+    },
+  };
+}

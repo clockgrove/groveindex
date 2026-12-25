@@ -10,6 +10,7 @@ const REPEATABLE = new Set([
   "--blob-credential",
   "--copy-credential",
   "--backup-credential",
+  "--peer",
 ]);
 
 /** Where a hosted service's key is read when no `--*-key-env` names a variable. */

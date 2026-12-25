@@ -114,6 +114,8 @@ export type StoreSpec =
       copy?: ObjectStoreSettings & {
         env?: Record<string, string | undefined>;
         savedInCopy?: boolean;
+        /** @internal */
+        takeOver?: import("./folder-copy.ts").CopySettings["takeOver"];
         /**
          * Another place in a bucket, for snapshots of the index: one every `everyMs`, each kept
          * for `keepMs`, 30 days when absent.
@@ -148,8 +150,9 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
   const copied = o.readOnly ? undefined : spec.copy;
   let repaired = false;
   if (copied) {
-    const { takeOver, wasRestored } = await import("./folder-copy.ts");
-    if (copied.savedInCopy || (await wasRestored(dir, copied)))
+    const { takeOver, toRepair, wasRestored } = await import("./folder-copy.ts");
+    if (copied.takeOver) repaired = await toRepair(dir, copied);
+    else if (copied.savedInCopy || (await wasRestored(dir, copied)))
       repaired = await takeOver(dir, copied);
   }
   const store = await LanceStore.open(dir, {

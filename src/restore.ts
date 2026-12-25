@@ -22,6 +22,7 @@ import {
   probe,
   readCurrent,
   swapRecord,
+  type Writing,
 } from "./bucket-copy.ts";
 import type { Restored, SomeDocuments } from "./contract/backup.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -58,6 +59,10 @@ export interface RestoreOptions {
   refuse: () => void;
   /** Publishes the folder as it is, and answers whether that landed. */
   publish: () => Promise<boolean>;
+  /** Sends the folder's sign of life while its publish lock is held here. */
+  signs: () => { lost: AbortSignal; stop(): Promise<void> };
+  /** Set where a second server takes over by itself. */
+  takeOver?: Writing;
   signal: AbortSignal;
 }
 
@@ -99,6 +104,7 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
   let target: LanceStore | undefined;
   let own: Ledger | undefined;
   let copy: BucketCopy | undefined;
+  let signs: ReturnType<RestoreOptions["signs"]> | undefined;
   let sent = false;
   try {
     // Saves go on while the files come.
@@ -111,6 +117,9 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
     o.refuse();
     held.push(await store.hold({ signal }));
     const now = await keptNow(o, note, held);
+    // A second server must not take this one for lost, however long the next steps take.
+    ledger.restoring = true;
+    signs = o.signs();
     target = store.like(beside);
     own = new Ledger(beside);
     const left = await settle(
@@ -121,11 +130,14 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
     );
     target.close();
     target = undefined;
-    const { queue } = ledger.marks();
+    await signs.stop();
+    signs.lost.throwIfAborted();
+    const { landed, pulse, queue } = ledger.marks();
     own.write(() => {
       // Every snapshot that was taken so far can hold what the index holds no more.
       own!.completed();
-      own!.mark("landed", now.mark);
+      own!.mark("landed", landed);
+      own!.mark("pulse", pulse);
       own!.mark("sending", token);
       own!.mark("queue", queue);
       // Each table is another one than the copy's of its name.
@@ -139,6 +151,7 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
       ledger: own,
       bucket,
       format: FOLDER_FORMAT_VERSION,
+      ...(o.takeOver && { takeOver: o.takeOver }),
       restored: { id: token, snapshot: kept.id, at: new Date().toISOString(), ...left },
       onFailure: failed.reject,
     });
@@ -146,18 +159,19 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
     sent = true;
     await Promise.race([copy.publish(), failed.promise]);
   } catch (error) {
+    await signs?.stop();
     await copy?.close();
     if (sent) {
+      const { landed, pulse } = own!.marks();
+      if (landed === token) return;
       // The change may have landed with its answer lost, or land still. A later change of the
-      // copy by this folder lands only when it has not, and then it never will.
+      // copy by this folder lands only when it has not, and then it never will. The signs of life
+      // sent meanwhile are this folder's.
+      ledger.mark("landed", landed);
+      ledger.mark("pulse", pulse);
+      ledger.rebase();
       await letGo();
-      ledger.restoring = true;
-      try {
-        ledger.rebase();
-        if (!(await o.publish())) throw new Uncertain(error);
-      } finally {
-        ledger.restoring = false;
-      }
+      if (!(await o.publish())) throw new Uncertain(error);
     }
     await rm(note, { force: true });
     throw error;
@@ -165,6 +179,7 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
     target?.close();
     await copy?.close();
     own?.close();
+    ledger.restoring = false;
     await letGo();
     await rm(beside, { recursive: true, force: true }).catch(() => {});
     alone.release();
