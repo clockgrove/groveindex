@@ -114,7 +114,7 @@ gidx restore latest --server https://index.example.com
 - **The present state** is kept as a snapshot first, so you can go back to it too.
 - **The server ends** with code 75 when the restore is made, and its next start has the restored index. Docker and Cloudflare start it again. A follower goes on with the restored index by itself. With [`--take-over`](#two-servers-one-that-takes-over) the second server does too, and one of the two writes the index once the writer has been silent for 30 seconds. The second one takes nothing over while the restore is being made: when the writer is lost before that, the index is as it was.
 - **Removed documents stay removed.** What was removed since the snapshot is taken out of it again. Ingest work that waited in the snapshot and does not wait now is cancelled. With `--bring-back` both come back.
-- **Saves since the snapshot are not in the index.** `copy.restored` in the status counts them in `notInIt` and names the first 100, and does the same for the `cancelled` saves: send those documents again. `removedAgain` counts the documents that were taken out. The names go once one of those documents is removed, or with any later removal.
+- **Saves since the snapshot are not in the index.** `copy.restored` in the status counts them in `notInIt` and names the first 100, and does the same for the `cancelled` saves: send those documents again. `removedAgain` counts the documents that were taken out. A document that was removed since is counted and not named. All names go once one of those documents is removed.
 
 The server needs the embedders and fields the index had then: else the restore is refused with `embedder_changed`.
 
