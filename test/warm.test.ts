@@ -127,6 +127,48 @@ test("aborting a remote read disconnects the HTTP request and cancels work on th
   await stopped.promise;
 });
 
+test("a server is ready before what embeds pictures and sound is loaded, and loads the text model first", async (t) => {
+  const dir = await tempDir("warm-words");
+  const order: string[] = [];
+  const media = Promise.withResolvers<void>();
+  const model = (name: string) => {
+    let loaded = false;
+    return {
+      id: name,
+      ready: () => loaded,
+      warm: async () => {
+        order.push(name);
+        loaded = true;
+      },
+      warmMedia: async () => {
+        order.push(`${name} media`);
+        media.resolve();
+        await new Promise(() => {});
+      },
+    };
+  };
+  const text = {
+    ...model("text"),
+    passageModel: { window: 100, count: (words: string) => words.length },
+  };
+  const index = await LocalIndex.open({
+    dir,
+    fields: {},
+    embedder: Object.assign(new ScriptedEmbedder(), model("pictures")),
+    spaces: [Object.assign(new ScriptedEmbedder(), text)],
+  });
+  const server = await startServer({ indexes: [index], keys });
+  t.after(async () => {
+    await server.close();
+    await index.close();
+    await cleanup(dir);
+  });
+  await server.warm();
+  assert.equal((await fetch(server.url + "/readyz")).status, 200);
+  await media.promise;
+  assert.deepEqual(order, ["text", "pictures", "pictures media"]);
+});
+
 test("a server with no store is live but unready", async (t) => {
   const server = await startServer({ indexes: [], keys });
   t.after(() => server.close());

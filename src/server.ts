@@ -1084,10 +1084,15 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         await index.ready?.();
       }
       tenant.begin();
-      // Beside the first searches: only a save needs it.
+      // Beside the first searches: only a save, or a search by a picture or a sound, needs it. What
+      // fails here fails again for the one that does.
       serverScope(() => {
         for (const index of tenant.indexes.values())
-          if (index instanceof LocalIndex) void openForTexts(index.passageModel);
+          if (index instanceof LocalIndex)
+            void openForTexts(index.passageModel)
+              .catch(() => {})
+              .then(() => index.warmMedia())
+              .catch(() => {});
       });
     });
   let closing: Promise<void> | undefined;

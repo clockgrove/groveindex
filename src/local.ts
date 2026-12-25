@@ -51,7 +51,7 @@ import type { Embedder } from "./embedder.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import type { LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
-import { readFormat, warm, ready, unready } from "./local/ready.ts";
+import { readFormat, warm, warmMedia, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
 import { syncNow } from "./local/sync.ts";
 import { readHeldDocuments } from "./local/held-documents.ts";
@@ -283,6 +283,11 @@ export class LocalIndex implements Index {
 
   warm(options?: ReadOptions): Promise<Record<string, never>> {
     return warm(this.state, options);
+  }
+
+  /** @internal Loads the models that `warm` leaves out: a search by words needs none of them. */
+  warmMedia(): Promise<void> {
+    return warmMedia(this.state);
   }
 
   ready(options?: ReadOptions): Promise<boolean> {

@@ -27,23 +27,24 @@ export async function loadClap(
   const opts = { local_files_only: true };
   const tokenizer = await tjs.AutoTokenizer.from_pretrained(name, opts);
   const processor = await tjs.AutoProcessor.from_pretrained(name, opts);
-  const session = modelSession(modelsDir, "clap", async (device) => {
-    const textModel = await tjs.ClapTextModelWithProjection.from_pretrained(name, {
+  const words = modelSession<Tjs[string]>(modelsDir, "clap", (device) =>
+    tjs.ClapTextModelWithProjection.from_pretrained(name, {
       ...opts,
       device,
       session_options: SESSION_OPTIONS,
       dtype: "q8",
-    });
-    const audioModel = await tjs.ClapAudioModelWithProjection.from_pretrained(name, {
+    }),
+  );
+  // Most of the model, and a search by words does without it: loaded for the first sound.
+  const sounds = modelSession<Tjs[string]>(modelsDir, "clap", (device) =>
+    tjs.ClapAudioModelWithProjection.from_pretrained(name, {
       ...opts,
       device,
       session_options: SESSION_OPTIONS,
       dtype: options.audioDtype ?? "fp32",
-    });
-
-    return { textModel, audioModel };
-  });
-  await session.ready();
+    }),
+  );
+  await words.ready();
 
   const rows = (t: { data: Float32Array; dims: number[] }): Float32Array[] => {
     const dim = t.dims[t.dims.length - 1] as number;
@@ -56,9 +57,10 @@ export async function loadClap(
     revision: manifest.revision,
     dimension,
     inputs: ["text", "audio"],
+    warmMedia: () => sounds.ready(),
     async embedTexts(texts) {
       const inputs = tokenizer(texts, { padding: true, truncation: true });
-      const out = await session.run(({ textModel }) => textModel(inputs));
+      const out = await words.run((model) => model(inputs));
       return rows(out.text_embeds);
     },
     async embedAudio(clips) {
@@ -67,7 +69,7 @@ export async function loadClap(
         // The model hears this much. Of more, its processor would take a random part each time.
         const { samples } = await viewSamples(bytes, WINDOW_S);
         const inputs = await processor(samples);
-        const res = await session.run(({ audioModel }) => audioModel(inputs));
+        const res = await sounds.run((model) => model(inputs));
         out.push(...rows(res.audio_embeds));
       }
       return out;
