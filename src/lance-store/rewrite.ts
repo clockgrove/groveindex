@@ -5,8 +5,10 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Lance from "@lancedb/lancedb";
 import { newest } from "../lance-files.ts";
+import type { UpkeepWork } from "../telemetry.ts";
 import { FRAGMENT_ROWS, type Turn, pruneTable } from "./compact.ts";
 import { LanceSearch } from "./search.ts";
+import { noted } from "./work.ts";
 
 /** The files with removed rows that one step of a removal writes again. */
 const REWRITE_FILES = 32;
@@ -126,28 +128,35 @@ export abstract class LanceRewrite extends LanceSearch {
    *
    * With `turn`, each step that writes rows again holds the step lock, as only such a step loses a
    * commit to a save. Building the indexes takes the longest, and saves go on beside it. Answers
-   * false when another upkeep came between.
+   * false when another upkeep came between. Notes in `did` what it did.
    */
-  protected async rewrite(turn?: Turn): Promise<false | void> {
+  protected async rewrite(turn?: Turn, did: UpkeepWork[] = []): Promise<false | void> {
     try {
       for (const table of await this.tablesHeld()) {
         const t = (await this.table(table, "read"))!;
-        const files = [...new Set([...(await this.marked(table)), ...(await this.small(t))])];
-        const steps: Rework[] = [];
-        for (let i = 0; i < files.length; i += REWRITE_FILES)
-          steps.push({ files: files.slice(i, i + REWRITE_FILES) });
-        for (const { name, columns } of await t.listIndices())
-          steps.push({ index: name, column: columns[0]! });
-        steps.push({ settle: true });
-        for (const step of steps) {
-          const held = turn && "files" in step ? await this.alone(turn) : undefined;
-          if (held === false) return false;
-          try {
-            await this.rework(t, step);
-          } finally {
-            await held?.release();
+        let yielded = false;
+        await noted(did, { kind: "erasure", table, t }, async () => {
+          const files = [...new Set([...(await this.marked(table)), ...(await this.small(t))])];
+          const steps: Rework[] = [];
+          for (let i = 0; i < files.length; i += REWRITE_FILES)
+            steps.push({ files: files.slice(i, i + REWRITE_FILES) });
+          for (const { name, columns } of await t.listIndices())
+            steps.push({ index: name, column: columns[0]! });
+          steps.push({ settle: true });
+          for (const [i, step] of steps.entries()) {
+            const held = turn && "files" in step ? await this.alone(turn) : undefined;
+            if (held === false) {
+              yielded = true;
+              return i > 0;
+            }
+            try {
+              await this.rework(t, step);
+            } finally {
+              await held?.release();
+            }
           }
-        }
+        });
+        if (yielded) return false;
       }
     } finally {
       // Each step commits by itself, so one that fails leaves those before it in place.
@@ -176,9 +185,9 @@ export abstract class LanceRewrite extends LanceSearch {
   }
 
   /** As `pruneTable`, which also takes new rows into the indexes: their size is measured again. */
-  private async pruned(t: Lance.Table, cutoff: number, alone: boolean): Promise<void> {
+  private async pruned(t: Lance.Table, cutoff: number, alone: boolean) {
     try {
-      await pruneTable(t, cutoff, alone);
+      return await pruneTable(t, cutoff, alone);
     } finally {
       this.usage = undefined;
     }
@@ -188,11 +197,18 @@ export abstract class LanceRewrite extends LanceSearch {
    * Deletes the versions of a table that were replaced before `cutoff` and that no search reads.
    * With `alone`, the caller holds the step lock.
    */
-  protected async pruneHeld(name: string, cutoff: number, alone = false): Promise<void> {
+  protected async pruneHeld(
+    did: UpkeepWork[],
+    name: string,
+    cutoff: number,
+    alone = false,
+  ): Promise<void> {
     const t = await this.table(name, "read");
     if (!t) return;
     const staying = await this.staying(name, t, cutoff);
-    await this.pruned(t, alone ? staying.alone : staying.before, alone);
+    await noted(did, { kind: "versions", table: name, t }, () =>
+      this.pruned(t, alone ? staying.alone : staying.before, alone),
+    );
   }
 
   /**
@@ -210,7 +226,7 @@ export abstract class LanceRewrite extends LanceSearch {
       const alone = await this.alone(turn);
       if (alone === false) return false;
       try {
-        const cutoffs = new Map<Lance.Table, number>();
+        const cutoffs = new Map<string, { t: Lance.Table; at: number }>();
         let left = false;
         for (const name of await this.tablesHeld()) {
           const t = (await this.table(name, "read"))!;
@@ -218,10 +234,11 @@ export abstract class LanceRewrite extends LanceSearch {
           // The rewrite's last version, or a later one: those before it can hold what was removed.
           const clean = versions.findLast((v) => v.at <= rewritten)?.version ?? 0;
           left ||= versions.some((v) => v.version < clean && v.at >= at);
-          cutoffs.set(t, at);
+          cutoffs.set(name, { t, at });
         }
         if (left) continue;
-        for (const [t, at] of cutoffs) await this.pruned(t, at, true);
+        for (const [table, { t, at }] of cutoffs)
+          await noted(turn.did, { kind: "versions", table, t }, () => this.pruned(t, at, true));
         return true;
       } finally {
         await alone.release();

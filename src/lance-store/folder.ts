@@ -12,7 +12,7 @@ import type * as Lance from "@lancedb/lancedb";
 import { GroveIndexError } from "../errors.ts";
 import { TableReads } from "../table-reads.ts";
 import { FOLLOWING, notWriter } from "../index-format.ts";
-import { type OnBeside, staged } from "../telemetry.ts";
+import { type OnBeside, type OnUpkeep, staged, type UpkeepWork } from "../telemetry.ts";
 import type { SourceRow, Store } from "../store.ts";
 import { DROPPING, HAS, type LanceModules, type LanceStoreOptions, tableLayout } from "./layout.ts";
 import { sharedSession } from "./session.ts";
@@ -40,6 +40,12 @@ export abstract class LanceFolder {
   copy?: FolderCopy;
   /** Told when each upkeep of the folder and each publish of its copy begins and is over. */
   onBeside?: OnBeside;
+  /** Told what each upkeep of the folder did. */
+  onUpkeep?: OnUpkeep;
+  /** Called when an upkeep that `began` then is over. */
+  protected tended(began: number, did: UpkeepWork[]): void {
+    if (did.length) this.onUpkeep?.(performance.now() - began, did);
+  }
 
   /**
    * Where a save waits for the folder's copy: the version of each table that the copy holds. A

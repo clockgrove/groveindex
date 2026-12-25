@@ -43,12 +43,13 @@ import { ServerHere } from "./here.ts";
 import { indexes } from "./indexes.ts";
 import { besideLookup, type Lookup, lookups } from "./lookups.ts";
 import { percentile } from "./percentile.ts";
-import { changing, filtered, guarded, killed, loaded, removal, repaired } from "./proof.ts";
+import { changing, filtered, guarded, killed, loaded, removal, repaired, still } from "./proof.ts";
 import { restore } from "../../src/bucket-copy.ts";
 import { copyBucket } from "../../src/folder-copy.ts";
 import { FOLDER_FORMAT_VERSION } from "../../src/index-format.ts";
 import { type Quality, quality, vectorsOf } from "./quality.ts";
 import { inNumbers, type SizeInNumbers, sizeOf } from "./size.ts";
+import { type Save, slowest } from "./slow.ts";
 import { values as settingsOf } from "../../deploy/cloudflare/src/plan.ts";
 import { THROUGH, type Timings } from "./src/index.ts";
 
@@ -929,11 +930,16 @@ async function main() {
     let searching = true;
     const ids: string[] = [];
     const added: Added[] = [];
+    const saves: Save[] = [];
     const adding = (async () => {
       while (searching) {
         const id = `bench-added-${ids.length}`;
         ids.push(id);
-        added.push(await call<Added>("/add", { id }));
+        const from = Date.now();
+        const one = await call<Added>("/add", { id });
+        added.push(one);
+        // It answers once the note is found: the save itself was over before that.
+        saves.push({ what: `Put (${one.timing})`, at: from + one.put, ms: one.put });
       }
     })();
     try {
@@ -965,6 +971,10 @@ async function main() {
       );
       for (const { put, timing } of added.toSorted((a, b) => b.put - a.put))
         console.log(`Put in ${put} ms: ${timing}`);
+      // The line of what ran beside the last ones comes once that is over.
+      await still(() => call<string>("/metrics"), 2_000, 5 * 60_000);
+      console.log("The slowest puts, and what the server's log says ran beside each:");
+      for (const line of slowest(saves, await call<string>("/work"))) console.log(redacted(line));
     } finally {
       searching = false;
       if (ids.length) await call("/remove", { ids });
@@ -1457,8 +1467,12 @@ async function main() {
       if (Number(values.load)) {
         const notes = Number(values.load);
         say(await loaded({ client, metrics: () => call<string>("/metrics"), log: say }));
-        const { line, tookMs } = await load(client, notes, console.log, () =>
-          call<string>("/machine"),
+        const { line, tookMs } = await load(
+          client,
+          notes,
+          (line) => console.log(redacted(line)),
+          () => call<string>("/machine"),
+          { metrics: () => call<string>("/metrics"), work: () => call<string>("/work") },
         );
         say(line);
         slow = tooSlow({ documents: notes, size, image }, tookMs);

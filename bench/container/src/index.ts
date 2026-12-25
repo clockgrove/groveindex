@@ -23,6 +23,7 @@ export interface DriverEnv {
       state(): Promise<object>;
       machine(): Promise<string>;
       failures(): Promise<string>;
+      work(): Promise<string>;
       files(): Promise<string>;
       kill(): Promise<void>;
       damage(): Promise<string>;
@@ -267,6 +268,8 @@ export default {
           return Response.json(await (await serverOf(env)).machine());
         case "/failures":
           return Response.json(await (await serverOf(env)).failures());
+        case "/work":
+          return Response.json(await (await serverOf(env)).work());
         case "/files":
           return Response.json(await (await serverOf(env)).files());
         case "/warm":

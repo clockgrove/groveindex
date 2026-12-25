@@ -3,6 +3,8 @@ import { folderBytes } from "../durable.ts";
 import { type Held } from "../ledger-lock.ts";
 import type * as Lance from "@lancedb/lancedb";
 import { VECTOR_COLUMN_PREFIX } from "../store.ts";
+import type { UpkeepWork } from "../telemetry.ts";
+import type { Optimized } from "./work.ts";
 
 /** The rows a compacted fragment aims for. A small write rewrites fragments below it, not the table. */
 export const FRAGMENT_ROWS = 8192;
@@ -28,25 +30,26 @@ export const behind = (
  * Compacts the table in `folder`, brings its indexes up to date and deletes the versions made before
  * `replacedBefore`. With `lazily`, only once the rows outside the first index pass a quarter of
  * those in it, so many small writes rewrite an amount of data proportional to the table; until then
- * the versions go when they take a quarter of what the table does.
+ * the versions go when they take a quarter of what the table does. Answers what it did, if anything.
  */
 export async function compact(
   t: Lance.Table,
   folder: string,
   replacedBefore: number,
   lazily = false,
-): Promise<void> {
+): Promise<Optimized | undefined> {
   if (lazily) {
     const [index] = await t.listIndices();
     const stats = index && (await t.indexStats(index.name));
     if (stats && !behind(stats)) {
       // Each deletion also takes the new rows into the indexes, so it waits for enough to delete.
       const { totalBytes } = await t.stats();
-      if ((await folderBytes(folder)) > REPLACED * totalBytes) await pruneTable(t, replacedBefore);
-      return;
+      return (await folderBytes(folder)) > REPLACED * totalBytes
+        ? pruneTable(t, replacedBefore)
+        : undefined;
     }
   }
-  await pastNoVectors(t, replacedBefore, (before) =>
+  return pastNoVectors(t, replacedBefore, (before) =>
     t.optimize({
       cleanupOlderThan: new Date(before),
       compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
@@ -63,18 +66,23 @@ export async function compact(
 async function pastNoVectors(
   t: Lance.Table,
   cutoff: number,
-  upkeep: (before: number) => Promise<unknown>,
-): Promise<void> {
+  upkeep: (before: number) => Promise<Lance.OptimizeStats>,
+): Promise<Optimized> {
   try {
-    await upkeep(cutoff);
+    return optimized(await upkeep(cutoff));
   } catch (error) {
     if (!foundNoVectors(error)) throw error;
     const last = (await t.listVersions()).reduce((a, b) => (a.version > b.version ? a : b));
     for (const { columns } of await t.listIndices())
       if (columns[0]!.startsWith(VECTOR_COLUMN_PREFIX)) await touchVector(t, columns[0]!);
-    await upkeep(Math.min(cutoff, last.timestamp.getTime()));
+    return optimized(await upkeep(Math.min(cutoff, last.timestamp.getTime())));
   }
 }
+
+const optimized = ({ compaction, prune }: Lance.OptimizeStats): Optimized => ({
+  merged: compaction.fragmentsRemoved > 0,
+  deleted: prune.oldVersionsRemoved > 0 || prune.bytesRemoved > 0,
+});
 
 const foundNoVectors = (error: unknown) =>
   error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
@@ -101,14 +109,16 @@ export const isConflict = (error: unknown) =>
  */
 export interface Turn {
   held: Held | undefined;
+  /** What the call has done so far. */
+  did: UpkeepWork[];
 }
 
 /**
  * Deletes the versions made before `cutoff`, and merges no files. With `alone`, also the files that
  * no version names, which a write that was cut off leaves: the caller is then the only writer.
  */
-export async function pruneTable(t: Lance.Table, cutoff: number, alone = false): Promise<void> {
-  await pastNoVectors(t, cutoff, (before) =>
+export async function pruneTable(t: Lance.Table, cutoff: number, alone = false) {
+  return pastNoVectors(t, cutoff, (before) =>
     t.optimize({
       cleanupOlderThan: new Date(before),
       deleteUnverified: alone,

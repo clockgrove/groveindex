@@ -1,5 +1,5 @@
 /** A Worker that runs the server as it is, with a server the bench can also kill and ask about. */
-import { FILES, MACHINE } from "./ask.ts";
+import { FILES, MACHINE, WORK } from "./ask.ts";
 import worker, { GroveIndexRouter as Router, GroveIndexServer as Server } from "./index.ts";
 
 export default worker;
@@ -35,6 +35,13 @@ export class GroveIndexServer extends Server {
   /** The last requests that failed, as the server logged them: request, id and reason. */
   async failures() {
     const command = ["sh", "-c", "grep '\"failure\":' /tmp/server.log | tail -n 5"];
+    const process = await this.ctx.container.exec(command, { stderr: "ignore" });
+    return new TextDecoder().decode((await process.output()).stdout).trim();
+  }
+
+  /** What the server logged of its upkeeps and of its publishes that took long. */
+  async work() {
+    const command = ["sh", "-c", `${WORK} /tmp/server.log | tail -n 5000`];
     const process = await this.ctx.container.exec(command, { stderr: "ignore" });
     return new TextDecoder().decode((await process.output()).stdout).trim();
   }

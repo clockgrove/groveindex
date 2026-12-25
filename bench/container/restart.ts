@@ -3,6 +3,8 @@
  * costs, and how soon a stopped server answers. Everything is seen from outside, by the caller and in the bucket.
  */
 import type { GroveIndexClient } from "../../src/client.ts";
+import { stepsOf, still } from "./proof.ts";
+import { type Save, slowest } from "./slow.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -22,19 +24,41 @@ export function tooSlow(
   return `The load of ${load.documents} documents took ${minutes(tookMs)} min, over the agreed ${minutes(AGREED.ms)}.`;
 }
 
-/** Loads short notes in jobs of 200, one job after the other. */
+/** The documents at the end of a load whose steps are told by themselves. */
+const LAST = 1_000;
+
+/**
+ * Loads short notes in jobs of 200, one job after the other. With `server`, says from the server's
+ * metrics where the time of the last 1,000 went, and from its log what ran beside the slowest jobs.
+ */
 export async function load(
   client: GroveIndexClient,
   documents: number,
   log: (line: string) => void,
   machine: () => Promise<string>,
+  server?: {
+    metrics: () => Promise<string>;
+    /** The log's lines of upkeeps and slow publishes. */
+    work: () => Promise<string>;
+    /** How long no upkeep and no publish must have run before the metrics are read. */
+    stillMs?: number;
+    /** How many documents at the end; 1,000 when absent. */
+    last?: number;
+  },
   limitMs = 100 * 60_000,
 ): Promise<{ line: string; tookMs: number }> {
   const start = Date.now();
   let loaded = 0;
+  const saves: Save[] = [];
+  const last = Math.max(0, documents - (server?.last ?? LAST));
+  let before: string | undefined;
   while (loaded < documents && Date.now() - start < limitMs) {
+    if (loaded === last) before = await server?.metrics();
+    // A job ends where the last documents begin.
+    const size = Math.min(200, (loaded < last ? last : documents) - loaded);
+    const began = Date.now();
     const { job } = await client.submit({
-      documents: Array.from({ length: Math.min(200, documents - loaded) }, (_, i) => ({
+      documents: Array.from({ length: size }, (_, i) => ({
         id: `short-${loaded + i}`,
         markdown: `# Note ${loaded + i}\n\nA short note about a lantern, number ${loaded + i}.`,
       })),
@@ -45,12 +69,27 @@ export async function load(
       status = await client.job(job);
     }
     if (status.outcome !== "committed") throw new Error(`A job ended ${status.outcome}.`);
-    loaded = Math.min(documents, loaded + 200);
-    if (loaded % 1000 === 0)
+    const at = Date.now();
+    saves.push({
+      what: `Documents ${loaded + 1} to ${loaded + size}`,
+      at,
+      ms: at - began,
+    });
+    loaded += size;
+    if (Math.floor(loaded / 1000) > Math.floor((loaded - size) / 1000))
       log(`Loaded ${loaded} after ${seconds(Date.now() - start)}. ${await machine()}.`);
   }
   const took = Date.now() - start;
   if (loaded < documents) throw new Error(`Only ${loaded} of ${documents} were loaded.`);
+  if (server) {
+    // Before the job's work is over, neither its time nor its line is there.
+    const after = await still(server.metrics, server.stillMs ?? 20_000, 15 * 60_000);
+    const told = documents - last;
+    log(`\nWhere the time of the last ${told} documents went. The steps overlap:\n`);
+    for (const line of stepsOf(before!, after, told)) log(line);
+    log("\nThe slowest jobs, and what the server's log says ran beside each:\n");
+    for (const line of slowest(saves, await server.work())) log(line);
+  }
   return {
     line: `Load: ${documents} notes of one sentence in ${(took / 60_000).toFixed(1)} min, ${Math.round(took / loaded)} ms for each.`,
     tookMs: took,

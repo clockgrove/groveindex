@@ -182,7 +182,7 @@ export function stepsOf(before: string, after: string, documents: number): strin
  * The metrics once no upkeep and no publish has run for `stillMs`: both go on after the job. After
  * `limitMs` they are given as they are.
  */
-async function still(
+export async function still(
   metrics: () => Promise<string>,
   stillMs: number,
   limitMs: number,

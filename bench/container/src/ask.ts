@@ -1,5 +1,8 @@
 /** Shell scripts that ask the machine of a running server about it. */
 
+/** Picks the log's lines of upkeeps and slow publishes. */
+export const WORK = `grep -E '"event":"(upkeep|publish)"'`;
+
 /** The index folder's files, newest first, how many data files each table has, and those its newest version names in vain. */
 export const FILES = `cd /data
   find . -name '*.lance' -type d | while read -r table; do

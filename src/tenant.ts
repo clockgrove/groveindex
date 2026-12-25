@@ -37,7 +37,15 @@ import { reindexPlan } from "./local/reindex-plan.ts";
 import { Reindex } from "./reindex.ts";
 import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
-import { carried, type OnBeside, operate, Operation, operation } from "./telemetry.ts";
+import {
+  carried,
+  type OnBeside,
+  type OnPublished,
+  type OnUpkeep,
+  operate,
+  Operation,
+  operation,
+} from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 import { checkOwn, own } from "./own.ts";
 
@@ -107,6 +115,10 @@ export interface TenantOptions
   onUndeleted?: (error: unknown) => void;
   /** Told when each upkeep of the folder and each publish of its copy begins and is over, on its writer. */
   onBeside?: OnBeside;
+  /** @internal Told what each upkeep of the folder did, on its writer. */
+  onUpkeep?: OnUpkeep;
+  /** @internal Told what each publish of the folder's copy sent, on its writer. */
+  onPublished?: OnPublished;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
@@ -364,6 +376,7 @@ export class Tenant {
                   ...copyOf(given.copy),
                   ...(takeOver && { savedInCopy: true, takeOver }),
                   ...(o.takeOver === false && { endsTakeOver: true }),
+                  ...(o.onPublished && { onPublished: o.onPublished }),
                 },
               }
             : given;
@@ -479,6 +492,7 @@ export class Tenant {
               tenant.working.set(index, jobs);
               const store = index.lanceStore!;
               store.onBeside = o.onBeside;
+              store.onUpkeep = o.onUpkeep;
               store.onUndeleted = o.onUndeleted;
               if (o.onDamage)
                 store.onDamage = (table) => {

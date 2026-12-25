@@ -39,6 +39,36 @@ export type Beside = "upkeep" | "copy";
  */
 export type OnBeside = (stage: Beside) => (seconds?: number) => void;
 
+/**
+ * What an upkeep does to a table: writes its indexes, merges its files, writes it again without
+ * what was removed, or deletes its old versions.
+ */
+export type WorkKind = "indexes" | "merge" | "erasure" | "versions";
+export interface UpkeepWork {
+  kind: WorkKind;
+  table: string;
+  ms: number;
+  /** The rows outside the table's index before it. Absent when the table could not say. */
+  behind?: number;
+  /** It broke off, or lost its commit to a save. Part of it may be done. */
+  failed?: true;
+}
+/** What a file of a folder's copy is. `queue` is the media of waiting jobs. */
+export type CopiedKind = "data" | "index" | "manifest" | "ledger" | "queue";
+/** What one publish sent to the bucket, over all of its tries. */
+export interface Published {
+  ms: number;
+  tries: number;
+  files: number;
+  bytes: number;
+  largest?: { kind: CopiedKind; bytes: number };
+  /** It was given up. */
+  failed?: true;
+}
+/** Told what each upkeep that changed something did, once it is over, and how long it took. */
+export type OnUpkeep = (ms: number, work: UpkeepWork[]) => void;
+export type OnPublished = (sent: Published) => void;
+
 const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /** An unexpected error as a log may hold it: its message can quote a document or its id. */
