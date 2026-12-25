@@ -122,11 +122,16 @@ export abstract class LanceShown extends LanceFolder {
     const first = Math.min(inPlace, ...read);
     // The clock may have been set back between two versions. LanceDB deletes those made before this
     // time, and keeps one made at it.
-    const times = versions.filter(({ version }) => version >= first).map(({ at }) => at);
-    const before = Math.max(0, Math.min(...times));
+    const kept = versions.filter(({ version }) => version >= first);
+    // A folder can have more versions than a call takes arguments.
+    const before = Math.max(
+      0,
+      kept.reduce((least, { at }) => Math.min(least, at), Number.POSITIVE_INFINITY),
+    );
     // Where only the newest version stays, an older one can have a later date. LanceDB always keeps
     // the newest, so every date may go, as long as no save commits a newer one meanwhile.
-    const alone = times.length === 1 ? Math.max(...versions.map(({ at }) => at)) + 1 : before;
+    const alone =
+      kept.length === 1 ? versions.reduce((most, { at }) => Math.max(most, at), 0) + 1 : before;
     return { versions, first, before, alone };
   }
 }

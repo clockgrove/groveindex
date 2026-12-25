@@ -10,10 +10,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Table } from "@lancedb/lancedb";
 import * as lancedb from "@lancedb/lancedb";
 import { Field, FixedSizeList, Float32, Schema, Utf8 } from "apache-arrow";
+import protobuf from "protobufjs";
 import { refuseNetworkDrive } from "../src/durable.ts";
+import { versionOf } from "../src/lance-files.ts";
 import { LanceStore, type LanceStoreOptions } from "../src/lance-store.ts";
 import { pruneTable } from "../src/lance-store/compact.ts";
-import { lock, tryLock } from "../src/ledger-lock.ts";
+import { lock, lockPath, tryLock } from "../src/ledger-lock.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -763,31 +765,29 @@ test("a save needs room for the indexes as a deletion of replaced files left the
   assert.equal((await store["measured"]()).indexes, indexes);
 });
 
+const Timestamp = protobuf.Root.fromJSON(
+  protobuf.common.get("google/protobuf/timestamp.proto")!,
+).lookupType("google.protobuf.Timestamp");
+/** The tag of the field `timestamp`, number 7, in the manifest of Lance's `table.proto`. */
+const TIMESTAMP = (7 << 3) | 2;
+
 /** Has a version of a table say that it was made this many seconds later than it was. */
 async function postdate(root: string, version: number, seconds: number) {
-  const table = await lancedb.connect(join(root, ".."), { readConsistencyInterval: 0 });
-  const name = root.replace(/^.*[\\/]/, "").replace(/\.lance$/, "");
-  const versions = await (await table.openTable(name)).listVersions();
-  const at = versions.find((v) => v.version === version)!.timestamp.getTime();
-  const varint = (n: number) => {
-    const bytes: number[] = [];
-    for (let left = n; left > 0; left = Math.floor(left / 128))
-      bytes.push((left % 128) + (left >= 128 ? 128 : 0));
-    return Buffer.from(bytes);
-  };
-  const [from, to] = [Math.floor(at / 1000), Math.floor(at / 1000) + seconds].map(varint);
   const folder = join(root, "_versions");
-  let found = 0;
-  for (const file of (await readdir(folder)).filter((name) => /^\d+\.manifest$/.test(name))) {
-    // LanceDB names a manifest after its version, or after how far that is from the highest number.
-    const number = BigInt(file.split(".")[0]!);
-    if (number !== BigInt(version) && number !== 2n ** 64n - 1n - BigInt(version)) continue;
-    const bytes = await readFile(join(folder, file));
-    for (let i = bytes.indexOf(from!); i >= 0; i = bytes.indexOf(from!, i + 1), found++)
-      to!.copy(bytes, i);
-    await writeFile(join(folder, file), bytes);
-  }
-  assert.ok(found > 0, "the manifest has the time");
+  const names = (await readdir(folder)).filter((name) => /^\d+\.manifest$/.test(name));
+  const file = join(folder, names.find((name) => versionOf(name) === BigInt(version))!);
+  const bytes = await readFile(file);
+  // The file's end says where the manifest is: four bytes of length, then the message.
+  const at = Number(bytes.readBigUInt64LE(bytes.length - 16));
+  const reader = protobuf.Reader.create(bytes.subarray(at + 4, at + 4 + bytes.readUInt32LE(at)));
+  let tag = reader.uint32();
+  for (; tag !== TIMESTAMP; tag = reader.uint32()) reader.skipType(tag & 7);
+  const old = reader.bytes();
+  const made = Timestamp.toObject(Timestamp.decode(old), { longs: Number });
+  const later = Timestamp.encode({ ...made, seconds: made.seconds + seconds }).finish();
+  assert.equal(later.length, old.length, "it fits in the place of the old one");
+  bytes.set(later, at + 4 + reader.pos - old.length);
+  await writeFile(file, bytes);
 }
 
 test("replaced files go also when the clock was set back before the last version was made", {
@@ -842,22 +842,79 @@ test("an upkeep that cannot run alone leaves its work, and the next one deletes 
   const { index, store } = await program(t, dir, { lockTimeoutMs: 200 });
   await index.put(note("a"));
   await store["tend"](true);
+  // Rows that an upkeep takes into the indexes.
+  await index.put([note("b"), note("c")]);
+  await store.idle();
   const stray = join(dir, `${store["layout"].rowsName}.lance`, "data", `${"0".repeat(50)}.lance`);
   await writeFile(stray, "merged");
   // As a reindex does that lost its commit to a save.
   store["untidy"] = true;
   mockClock(t);
   const saving = await lock(dir, "step");
-  const table = (await store["table"](store["layout"].rowsName, "read"))!;
-  const optimize = t.mock.method(table, "optimize");
+  const files = async () =>
+    (await readdir(dir, { recursive: true })).filter((file) => /\.lance\b/.test(file)).sort();
+  const before = await files();
   await store["tend"](true);
-  assert.equal(optimize.mock.callCount(), 0, "no upkeep runs beside the save");
-  assert.ok(existsSync(stray));
+  assert.deepEqual(await files(), before, "no upkeep writes or deletes beside the save");
   saving.release();
   // It comes by itself, with nothing else due.
   t.mock.timers.tick(32_000);
   await store.idle();
   assert.ok(!existsSync(stray));
+});
+
+test("an upkeep that must run alone fails when the lock file cannot be used, and comes again", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  await index.put(note("a"));
+  await store["tend"](true);
+  const stray = join(dir, `${store["layout"].rowsName}.lance`, "data", `${"0".repeat(50)}.lance`);
+  await writeFile(stray, "merged");
+  store["untidy"] = true;
+  mockClock(t);
+  await writeFile(lockPath(dir, "step"), "damaged ".repeat(1024));
+  await assert.rejects(store.optimize(), /file is not a database/);
+  assert.ok(existsSync(stray));
+  await rm(lockPath(dir, "step"));
+  t.mock.timers.tick(32_000);
+  await store.idle();
+  assert.ok(!existsSync(stray));
+});
+
+test("replaced files go also from a table with a very long history", { timeout }, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  mockClock(t);
+  await index.put(Array.from({ length: 30 }, (_, i) => note(`n${i}`)));
+  await store.optimize();
+  const { rowsName } = store["layout"];
+  const table = (await store["table"](rowsName, "read"))!;
+  const data = join(dir, `${rowsName}.lance`, "data");
+  const replaced = await readdir(data);
+  await table.update({ where: "true", valuesSql: { key: "key" } });
+  // As a server of an earlier version leaves it, which deleted none.
+  const past = 150_000;
+  const old = Array.from({ length: past }, (_, i) => ({
+    version: i + 1,
+    timestamp: new Date(Date.now() - 86_400_000 + i),
+    metadata: {},
+  }));
+  const listVersions = table.listVersions.bind(table);
+  t.mock.method(table, "listVersions", async () => [
+    ...old,
+    ...(await listVersions()).map((v) => ({ ...v, version: v.version + past })),
+  ]);
+  t.mock.timers.tick(125_000);
+  await store.idle();
+  store["lookDue"] = true;
+  await store["tend"]();
+  const left = await readdir(data);
+  assert.deepEqual(
+    replaced.filter((file) => left.includes(file)),
+    [],
+  );
 });
 
 test("a save needs room for the indexes in use also after one of them could not be built again", {

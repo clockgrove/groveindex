@@ -1,7 +1,8 @@
 /** When the upkeep runs, and what it does then. */
 import { folderBytes } from "../durable.ts";
 import { tryLock } from "../ledger-lock.ts";
-import { finishChanges } from "../deadline.ts";
+import { endSignal, finishChanges } from "../deadline.ts";
+import { GroveIndexError } from "../errors.ts";
 import { operate, Operation, spent } from "../telemetry.ts";
 import { KEEP_VERSIONS_MS, REPLACED, type Turn, compact, isConflict } from "./compact.ts";
 import { LanceErasure } from "./erasure.ts";
@@ -195,12 +196,17 @@ export abstract class LanceUpkeep extends LanceErasure {
     if (this.lostUpkeep || this.untidy)
       try {
         alone = await this.stepLock();
-      } catch {
-        // A long save has it, or a drop of tables comes first. What a lost upkeep left goes with
-        // the next one that runs, so none runs without the lock.
+      } catch (error) {
+        // What a lost upkeep left goes with the next one that runs, so none runs without the lock.
         this.putOff = true;
         this.lookLater(Date.now() + LOOK_GAP_MS);
-        return;
+        // A long save has it, or a drop of tables or the program's end comes first. A caller that
+        // has gone is told, and so is one whose lock file cannot be used.
+        const waits =
+          (error instanceof GroveIndexError && error.code === "store_locked") ||
+          (error instanceof Error && error.name === "AbortError");
+        if (waits && !endSignal()?.aborted) return;
+        throw error;
       }
     const held = tryLock(this.dir, "upkeep");
     // Another call does it, but may not look for replaced files.
