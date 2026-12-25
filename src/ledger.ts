@@ -29,6 +29,12 @@ export const COPIED = {
   parts: "file TEXT NOT NULL, part TEXT NOT NULL, PRIMARY KEY (file, part)",
 } as const;
 
+/**
+ * The copied tables of every ledger this release reads: its own, and those that the next release
+ * will make. They change only with the format of the index, in two releases as that does.
+ */
+export const LEDGERS_READ: readonly Readonly<Record<string, string>>[] = [COPIED];
+
 /** This folder's own book-keeping, which no copy carries. */
 export const LOCAL = {
   /** The changes of each transaction since the folder had a copy, until they are published. */
@@ -765,6 +771,15 @@ export class Ledger {
   /** Whether waiting work names this queue file, or names it as a part of its own. */
   named(file: string): boolean {
     return !!this.get(`SELECT 1 FROM (${WAITING_FILES}) WHERE file = ?`, file);
+  }
+
+  /** The queue files of a collection's waiting documents, and how many each has. */
+  waitingFiles(collection: string): { file: string; documents: number }[] {
+    return this.all(
+      `SELECT file, count(*) AS n FROM documents
+       WHERE state = 'waiting' AND collection = ? AND file IS NOT NULL GROUP BY file`,
+      collection,
+    ).map(({ file, n }) => ({ file: String(file), documents: Number(n) }));
   }
 
   /** The queue files that waiting work names, and their parts. */
