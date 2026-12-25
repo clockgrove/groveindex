@@ -963,6 +963,12 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       case "sync": {
         const { blobs } = tenant;
         const sync = body as RequestBodies["sync"];
+        const { collections: own } = c.var.key;
+        if (sync.rebuild && own && raw instanceof LocalIndex && (await raw.rebuildTakes(own)))
+          throw new GroveIndexError(
+            "forbidden",
+            "This rebuild starts other collections over as well: it needs a write key for all of them.",
+          );
         const request =
           blobs === undefined ? sync : await resolveViews(sync, index, blobs, documentLimit(raw));
         const result = await index.sync(request);

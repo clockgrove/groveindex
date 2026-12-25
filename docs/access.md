@@ -107,7 +107,7 @@ Generate a new pair, add its public entry alongside the old one and restart the 
 
 ## Route permissions
 
-Write includes read. Collection restrictions apply to either scope. A base filter limits either scope to the first row.
+Write includes read. A `sync` with `rebuild: true` that starts other collections over as well, as after a return to earlier embedders, needs a key for all of them. Collection restrictions apply to either scope. A base filter limits either scope to the first row.
 
 | Operations                                                                    | Minimum access         |
 | ----------------------------------------------------------------------------- | ---------------------- |
