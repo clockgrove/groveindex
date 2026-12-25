@@ -13,7 +13,8 @@ export type Stage =
   // Of a save in a folder: its documents converted, and made with the models; what the index holds
   // of them, the room on the disk, the turn
   // among the callers' saves, the step lock, the ledger's transactions, the two tables' writes,
-  // the copy in a bucket, and how long an upkeep of the folder ran beside it.
+  // the copy in a bucket, and how long an upkeep of the folder ran beside it. Of a job's step also:
+  // its documents taken from the queue, and all of its commit.
   | (
       | "convert"
       | "make"
@@ -26,7 +27,12 @@ export type Stage =
       | "cache"
       | "copy"
       | "upkeep"
+      | "queue"
+      | "commit"
     );
+
+/** What a folder does beside its jobs and saves, in no operation of theirs: told once each is over. */
+export type OnBeside = (stage: "upkeep" | "copy", seconds: number) => void;
 
 const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
 

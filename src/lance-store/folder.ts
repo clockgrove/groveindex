@@ -12,7 +12,7 @@ import type * as Lance from "@lancedb/lancedb";
 import { GroveIndexError } from "../errors.ts";
 import { TableReads } from "../table-reads.ts";
 import { FOLLOWING, notWriter } from "../index-format.ts";
-import { staged } from "../telemetry.ts";
+import { type OnBeside, staged } from "../telemetry.ts";
 import type { SourceRow, Store } from "../store.ts";
 import { DROPPING, HAS, type LanceModules, type LanceStoreOptions, tableLayout } from "./layout.ts";
 import { sharedSession } from "./session.ts";
@@ -38,6 +38,8 @@ export abstract class LanceFolder {
 
   /** The folder's copy in a bucket, when this program publishes it. */
   copy?: FolderCopy;
+  /** Told how long each upkeep of the folder and each publish of its copy took. */
+  onBeside?: OnBeside;
 
   /**
    * Where a save waits for the folder's copy: the version of each table that the copy holds. A

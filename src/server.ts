@@ -104,7 +104,7 @@ function invalidBodyMessage(issues: Issue[]): string {
   return `Unknown key "${found.key}"${where ? where : " in the request body"}.`;
 }
 
-export interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"> {
+export interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage" | "onBeside"> {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */
@@ -472,6 +472,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       log({ event: "damaged", table, repair: repairing, message });
       if (repairing) o.onDamaged!();
     },
+    onBeside: (stage, seconds) => metrics.ingestStage(stage, seconds),
     onStep: (collection, job, op) => {
       metrics.step(op);
       log({

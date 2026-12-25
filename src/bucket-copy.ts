@@ -721,6 +721,8 @@ export interface BucketCopyOptions {
   retryMs?: number;
   /** Told why, each time a publish or a delete failed and is tried again. */
   onFailure?: (error: unknown) => void;
+  /** Told how many seconds each try of a publish took, its wait for another one's lock left out. */
+  onPublish?: (seconds: number) => void;
   /** The restore that this folder publishes. */
   restored?: Restored;
   /** Set where a second server takes over by itself. */
@@ -914,9 +916,11 @@ export class BucketCopy {
         const timeoutMs = Number.POSITIVE_INFINITY;
         const { signal } = this.closed;
         const held = await lock(this.options.dir, "publish", { signal, timeoutMs });
+        const began = performance.now();
         try {
           while (await this.attempt());
         } finally {
+          this.options.onPublish?.((performance.now() - began) / 1000);
           held.release();
         }
         this.publishFailure = undefined;

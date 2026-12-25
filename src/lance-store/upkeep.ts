@@ -121,7 +121,8 @@ export abstract class LanceUpkeep extends LanceErasure {
     // Another call does it.
     if (!held) return alone?.release();
     const turn: Turn = { held };
-    this.worked.since = performance.now();
+    const began = performance.now();
+    this.worked.since = began;
     try {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
@@ -171,6 +172,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
+      this.onBeside?.("upkeep", (performance.now() - began) / 1000);
       this.worked.ms = this.workedMs;
       this.worked.since = undefined;
       turn.held?.release();
