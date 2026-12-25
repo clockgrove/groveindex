@@ -122,6 +122,12 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"
    * it again, and the start restores every file. Without this the server goes on with the damage.
    */
   onDamaged?: () => void;
+  /**
+   * Told when the index went back to a snapshot. The server answers `unavailable` from then on:
+   * close it and start it again, and the start makes the folder what was restored. Without this a
+   * restore is refused.
+   */
+  onRestored?: () => void;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;
 }
@@ -308,7 +314,9 @@ function asked(path: string, method = "POST") {
   if (name === undefined && op === "snapshots")
     return {
       operation:
-        method === "GET" ? "snapshots" : `${method === "POST" ? "take" : "delete"}-snapshot`,
+        method === "GET"
+          ? "snapshots"
+          : `${rest.endsWith("/restore") ? "restore" : method === "POST" ? "take" : "delete"}-snapshot`,
     };
   if (op === "jobs")
     return {
@@ -428,10 +436,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   setCacheLimit(o.cacheLimit);
   /** Set once the server only waits for its end, to be started again. */
   let repairing = false;
+  let restored = false;
   const restarts = () =>
     new GroveIndexError(
       "unavailable",
-      "The index was found damaged. The server starts again and restores it from its copy.",
+      restored
+        ? "The index goes back to a snapshot. The server starts again with it."
+        : "The index was found damaged. The server starts again and restores it from its copy.",
       { hint: "Send the request again in a moment." },
     );
   const tenant = await Tenant.open({
@@ -468,10 +479,11 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   let stopping = false;
   let idle: (() => void) | undefined;
   app.use("*", async (c, next) => {
-    if (stopping || repairing) {
-      const why = repairing
-        ? restarts()
-        : new GroveIndexError("unavailable", "The server is stopping.");
+    if (stopping || repairing || restored) {
+      const why =
+        repairing || restored
+          ? restarts()
+          : new GroveIndexError("unavailable", "The server is stopping.");
       return c.json(errorBody(why), 503, { Connection: "close" });
     }
     inProgress++;
@@ -656,7 +668,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       tenant.standsBy &&
       (isOperation(op)
         ? rules[op] === "write"
-        : /^(job|(put-)?part$|mcp$|((take|delete)-)?snapshots?$)/.test(op));
+        : /^(job|(put-)?part$|mcp$|((take|delete|restore)-)?snapshots?$)/.test(op));
     return passes ? passOn(c.req.raw, tenant.writer, tenant.peers) : next();
   });
   app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
@@ -852,7 +864,27 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     (c, error) => c.json(errorBody(error), 400),
     Math.min(limit, budget),
   );
-  backupRoutes(app, () => tenant.backups);
+  backupRoutes(
+    app,
+    () => tenant.backups,
+    async (id, bringBack) => {
+      if (!o.onRestored)
+        throw new GroveIndexError("invalid_input", "This server cannot restore a snapshot.", {
+          hint: "Its program does not start it again. `gidx serve` does, under what restarts it.",
+        });
+      const { ended, ...begun } = await tenant.restore(id, { bringBack });
+      void ended.then(
+        () => {
+          restored = true;
+          const message = "The server ends, and its next start has the index as it was restored.";
+          log({ event: "restored", restore: begun.id, snapshot: begun.snapshot, message });
+          o.onRestored!();
+        },
+        (error) => log({ event: "restore-failed", restore: begun.id, failure: failureOf(error) }),
+      );
+      return begun;
+    },
+  );
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
     const read = await parsed(c);
@@ -978,7 +1010,9 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
           hint: "Send it again.",
           cause: thrown,
         })
-      : repairing && thrown instanceof GroveIndexError && thrown.code === "store_corrupt"
+      : (repairing || restored) &&
+          thrown instanceof GroveIndexError &&
+          thrown.code === "store_corrupt"
         ? restarts()
         : thrown;
     if (e instanceof GroveIndexError) {

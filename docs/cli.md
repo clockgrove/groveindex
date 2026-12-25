@@ -83,6 +83,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx adopt`                  | After a lost disk, take over an index's copy in a bucket            |
 | `gidx snapshot`               | Have a server keep the present state of its index                   |
 | `gidx snapshots`              | List a server's snapshots, or delete one                            |
+| `gidx restore`                | Set a server's index back to a snapshot                             |
 | `gidx mcp`                    | Run the MCP server over stdio                                       |
 
 ### gidx setup
@@ -687,6 +688,18 @@ gidx snapshots --server https://index.example.com --delete 2026-01-05T09-30-00-1
 ```
 
 Lists the snapshots, the newest first: the id, when it was taken, how long it is kept and its size. `--delete` deletes one before its time.
+
+### gidx restore
+
+```sh
+gidx restore latest --server https://index.example.com
+gidx restore 2026-01-05T09-30-00-1a2b3c --server https://index.example.com --bring-back
+gidx restore latest --backup s3://other-bucket/snapshots --copy s3://new-bucket/index --bring-back
+```
+
+With `--server`, sets the server's index back to a [snapshot](operations.md#restore-a-snapshot), by its id or `latest`, and waits until the server has started again with it. Prints the saves since then that are not in it. What was removed since stays removed; `--bring-back` brings it back. Needs what `gidx snapshot` needs, and a server that is started again when it ends.
+
+Without `--server`, makes the empty place `--copy` names the copy of a new index with the state of the snapshot. Everything in the snapshot comes back, so it needs `--bring-back`. Takes `--copy`, `--copy-endpoint`, `--copy-region`, `--copy-credential`, `--backup`, `--backup-endpoint`, `--backup-region` and `--backup-credential`, as [`gidx serve`](#gidx-serve) does.
 
 ### gidx mcp
 

@@ -457,7 +457,7 @@ export class FolderSaves {
   /** Refuses a write once another server has taken over the folder's copy in a bucket. */
   private admit() {
     const { copy, dir } = this.host.store;
-    if (copy) copy.admit();
+    if (copy) copy.admitSave();
     // This program's save would be answered before the copy has it.
     else if (existsSync(join(dir, PUBLISHED)) && isServed(dir)) throw notWriter();
   }
@@ -752,6 +752,8 @@ export class FolderSaves {
       await this.parts.name(parts);
       // A job that ends deletes its parts where the ledger stops naming them: so they are here.
       const queued = ledger.write(() => {
+        // Refused since it was admitted: what is recorded from then on would be lost.
+        this.admit();
         this.parts.present(parts);
         return ledger.queue({
           job,
@@ -953,6 +955,7 @@ export class FolderSaves {
     if (name && !this.stopping.signal.aborted)
       this.alive ??= holderLock(this.host.store.dir, this.holder);
     const added = ledger.write(() => {
+      this.admit();
       if (at !== undefined && ledger.last() !== at) return;
       const queued = ledger.queue({
         job,
