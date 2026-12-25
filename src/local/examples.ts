@@ -8,6 +8,7 @@ import { type ExampleVector, storedVector } from "../find.ts";
 import { recordQueryTerms } from "../indexer.ts";
 import { sha256Hex } from "../source.ts";
 import type { FilterTerm } from "../store.ts";
+import { embedExample } from "../query-words.ts";
 import { type IndexState, invalid } from "./state.ts";
 import { storeTerms } from "./terms.ts";
 
@@ -65,7 +66,7 @@ async function vectorIn(
     const embed = modality === "image" ? space.embedImages : space.embedAudio;
     if (embed !== undefined) await recordTerms(index, [space]);
     checkDeadline();
-    return ((await embed?.call(space, [bytes])) ?? [])[0] ?? null;
+    return (await embedExample(space, modality, bytes))[0] ?? null;
   }
   const field = "id" in ex ? "id" : "uri" in ex ? "uri" : "sha256";
   const value = "id" in ex ? ex.id : "uri" in ex ? ex.uri : ex.sha256;
