@@ -745,7 +745,7 @@ async function main() {
       return { response, text: await response.text() };
     };
     const { response, text } = await reached(path, ask);
-    if (!response.ok) throw new Error(`${path}: ${response.status} ${text}`);
+    if (!response.ok) throw new Error(redacted(`${path}: ${response.status} ${text}`));
     return (path === "/metrics" ? text : JSON.parse(text)) as T;
   };
 

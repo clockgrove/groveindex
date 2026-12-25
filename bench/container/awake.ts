@@ -85,7 +85,9 @@ export async function started(state: Awake["state"], log: Awake["log"]): Promise
   for (;;) {
     // The bench's Worker answers a little after its deploy.
     const now = await state().catch((error: unknown) => {
-      last = `The last look failed: ${error}`;
+      const failed = `The last look failed: ${error}`;
+      if (failed !== last) log(failed);
+      last = failed;
     });
     if (now) last = `The last look: ${JSON.stringify(now)}`;
     if (now?.running) {
