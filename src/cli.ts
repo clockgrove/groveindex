@@ -2,6 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { access, constants, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
@@ -12,6 +13,8 @@ import type { CaptureForecast } from "./contract/conversion.ts";
 import type { PutDocument } from "./contract/documents.ts";
 import type { Example, FindQuery } from "./contract/find.ts";
 import type { Index } from "./contract/index-interface.ts";
+import type { Snapshot } from "./contract/backup.ts";
+import type { BackupSettings } from "./folder-copy.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
 import type { IndexStatus, ServerRun } from "./contract/status.ts";
 import { waitForJob } from "./portable.ts";
@@ -240,6 +243,57 @@ export interface CopyFlags {
   copyCredential?: string[];
 }
 
+export interface BackupFlags {
+  backup?: string;
+  backupEndpoint?: string;
+  backupRegion?: string;
+  backupCredential?: string[];
+  backupEvery?: string;
+  backupKeep?: string;
+}
+
+const UNITS = { m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 };
+function parseDuration(name: string, text: string): number {
+  const [, n, unit] = /^(\d+(?:\.\d+)?)([mhd])$/.exec(text) ?? [];
+  const ms = Number(n) * UNITS[unit as keyof typeof UNITS];
+  if (ms >= UNITS.m && ms <= 36_500 * UNITS.d) return ms;
+  throw invalid(`${name} takes a time such as 90m, 24h or 30d, of at least a minute.`);
+}
+
+/**
+ * Where the snapshots of a copy go. What the backup flags leave out of the endpoint, the region and
+ * the credentials is the copy's.
+ */
+export function backupOptions(
+  o: BackupFlags,
+  copy?: ObjectStoreSettings,
+): BackupSettings | undefined {
+  const credentials = o.backupCredential ?? [];
+  if (o.backup === undefined) {
+    if (Object.entries(o).some(([flag, value]) => flag.startsWith("backup") && value?.length))
+      throw invalid("The other --backup flags need --backup.", "Add --backup <s3 url>.");
+    return undefined;
+  }
+  if (!copy)
+    throw invalid("--backup needs the copy that snapshots are taken from.", "Add --copy <s3 url>.");
+  const options = {
+    ...copy.options,
+    ...(o.backupEndpoint !== undefined && { endpoint: o.backupEndpoint }),
+    ...(o.backupRegion !== undefined && { region: o.backupRegion }),
+  };
+  return {
+    uri: o.backup,
+    ...(Object.keys(options).length > 0 && { options }),
+    ...(credentials.length > 0 && {
+      credentialsEnv: parseCredentials("--backup-credential", credentials),
+    }),
+    ...(o.backupEvery !== undefined && {
+      everyMs: parseDuration("--backup-every", o.backupEvery),
+    }),
+    ...(o.backupKeep !== undefined && { keepMs: parseDuration("--backup-keep", o.backupKeep) }),
+  };
+}
+
 /** The bucket place the copy flags describe; credentials are names of environment variables. */
 export function copyOptions(o: CopyFlags): ObjectStoreSettings | undefined {
   const credentials = o.copyCredential ?? [];
@@ -271,7 +325,7 @@ interface SetupFlags {
   localModels: boolean;
 }
 
-interface ServeFlags extends BlobFlags, CopyFlags {
+interface ServeFlags extends BlobFlags, CopyFlags, BackupFlags {
   follow?: boolean;
   config?: string;
   configJson?: string;
@@ -352,6 +406,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     );
   const store = { dir: indexFolderOf(o) };
   const copy = copyOptions(o);
+  const backup = backupOptions(o, copy);
   if (o.follow && !copy)
     throw invalid("--follow needs the copy to follow.", "Add --copy <s3 url>.");
   if (o.savedInCopy && !copy)
@@ -386,7 +441,10 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   const server = await startServer({
     log: (line) => (early ? early.push(line) : io.stdout(`${line}\n`)),
     store: copy
-      ? { ...store, copy: { ...copy, ...(o.savedInCopy && { savedInCopy: true }) } }
+      ? {
+          ...store,
+          copy: { ...copy, ...(o.savedInCopy && { savedInCopy: true }), ...(backup && { backup }) },
+        }
       : store,
     ...(o.follow && {
       follow: true,
@@ -1504,6 +1562,15 @@ export function build(io: Io): Command {
             ...(s.removal?.since
               ? [`copies left of what was removed since ${s.removal.since}`]
               : []),
+            ...(s.removal?.backups ?? []).map(
+              ({ id, until }) =>
+                `snapshot ${id} can still hold removed documents${until ? ` until ${until}` : ""}`,
+            ),
+            ...(s.removal?.backupsUnread
+              ? ["the snapshots could not be read: any may hold removed documents"]
+              : []),
+            ...(s.backup?.last ? [`last snapshot: ${s.backup.last.at}`] : []),
+            ...(s.backup?.error ? [`the last snapshot failed: ${s.backup.error.message}`] : []),
             `fresh: ${s.fresh}`,
             ...(s.hidden
               ? [
@@ -1580,6 +1647,57 @@ export function build(io: Io): Command {
                   `${c.name}  ${c.documents} documents  spaces ${c.spaces.map((s) => `${s.id}@${s.revision}`).join(", ")}  builtFrom ${c.builtFrom === null ? "none" : JSON.stringify(c.builtFrom)}`,
               )
               .join("\n"),
+      );
+    });
+
+  const snapshotLine = (s: Snapshot) =>
+    `${s.id}  taken ${s.at}  kept until ${s.until}  ${s.bytes} bytes${s.scheduled ? "  scheduled" : ""}`;
+  const serverOf = (g: Globals) => {
+    if (g.server === undefined)
+      throw invalid("A server takes the snapshots of its index.", "Add --server <url>.");
+    return new GroveIndexClient({ url: g.server, key: serverKey(g.serverKeyEnv) });
+  };
+
+  sub("snapshot")
+    .description("have a server keep the present state of its index in its backup place")
+    .option("--keep <time>", "how long to keep it, such as 90d (default the server's setting)")
+    .action(async (o: { keep?: string }, cmd: Command) => {
+      const g = globals(cmd);
+      const client = serverOf(g);
+      const id = await client.takeSnapshot(
+        o.keep === undefined ? {} : { keepDays: parseDuration("--keep", o.keep) / UNITS.d },
+      );
+      for (;;) {
+        const { snapshots, making, error } = await client.snapshots();
+        const taken = snapshots.find((s) => s.id === id);
+        if (taken) return print(g, taken, snapshotLine(taken));
+        if (making !== id)
+          throw new GroveIndexError("unavailable", `Snapshot ${id} was not finished.`, {
+            ...(error && { hint: error.message }),
+          });
+        await sleep(1_000);
+      }
+    });
+
+  sub("snapshots")
+    .description("list the snapshots of a server's index, or delete one")
+    .option("--delete <id>", "delete this one before its time")
+    .action(async (o: { delete?: string }, cmd: Command) => {
+      const g = globals(cmd);
+      const client = serverOf(g);
+      if (o.delete !== undefined) {
+        await client.deleteSnapshot(o.delete);
+        return print(g, { id: o.delete }, `deleted: ${o.delete}`);
+      }
+      const all = await client.snapshots();
+      print(
+        g,
+        all,
+        [
+          ...(all.making ? [`being taken: ${all.making}`] : []),
+          ...(all.snapshots.length ? all.snapshots.map(snapshotLine) : ["no snapshots"]),
+          ...(all.error ? [`the last try failed: ${all.error.message}`] : []),
+        ].join("\n"),
       );
     });
 
@@ -1666,6 +1784,22 @@ export function build(io: Io): Command {
       [] as string[],
     );
   withCopy(serve)
+    .option(
+      "--backup <url>",
+      "keep snapshots of the index in another place in a bucket: an s3://bucket/prefix URL; needs --copy",
+    )
+    .option("--backup-endpoint <url>", "that place's endpoint (default the copy's)")
+    .option("--backup-region <region>", "that place's region (default the copy's)")
+    .option(
+      "--backup-credential <field=VARIABLE>",
+      "a credential of that place, as --copy-credential (repeatable; default the copy's)",
+      collect,
+    )
+    .option(
+      "--backup-every <time>",
+      "take a snapshot this often, such as 24h (default only when asked)",
+    )
+    .option("--backup-keep <time>", "how long to keep each snapshot, such as 90d (default 30d)")
     .option(
       "--saved-in-copy",
       "for a disk that does not outlive the server: answer a save once the copy has it, show it in searches only then, and start by taking the copy over and making the folder what it holds",

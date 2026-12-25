@@ -106,7 +106,7 @@ export class Replaced extends GroveIndexError {
 }
 
 /** A file that `current` named is gone: the writer published again and tidied. */
-class Gone extends Error {}
+export class Gone extends Error {}
 /** A file of the folder was deleted before the publish had linked it: the folder has moved on. */
 class Moved extends Error {}
 
@@ -134,7 +134,7 @@ const PIECE = 2 ** 20;
 /** How long a request for `current` may take before its reply counts as lost. */
 const REQUEST_MS = 5_000;
 /** How long a transfer may go without moving a byte before it is ended. */
-const STALL_MS = 60_000;
+export const STALL_MS = 60_000;
 /**
  * The same for an upload of at most `SMALL` bytes, which are all handed over at once. A larger one
  * can still be on its way, or the bucket be putting its parts together, when nothing moves here.
@@ -155,13 +155,13 @@ const status = (error: unknown) =>
 const refused = (error: unknown) => [409, 412].includes(status(error) ?? 0);
 const code = (error: unknown) => (error as { code?: unknown } | undefined)?.code;
 
-type Slot = ReturnType<typeof slots>;
+export type Slot = ReturnType<typeof slots>;
 
 /**
  * Does `work` for every item and answers when all of it has ended. The first failure stops the
  * rest through the signal each gets, and is the one thrown.
  */
-async function each<T>(
+export async function each<T>(
   items: Iterable<T>,
   work: (item: T, stop: AbortSignal) => Promise<unknown>,
   closed?: AbortSignal,
@@ -212,7 +212,7 @@ const cut = (key: string) =>
   new GroveIndexError("unavailable", `The download of ${key} was cut short.`);
 
 /** Reads a small file of the copy into memory. */
-async function get(bucket: Bucket, key: string, closed?: AbortSignal) {
+export async function get(bucket: Bucket, key: string, closed?: AbortSignal) {
   return transfer(closed, async (abortSignal, moved) => {
     try {
       const sent = await bucket.client.send(new GetObjectCommand(bucket.target(key)), {
@@ -270,7 +270,7 @@ function partsChecksum() {
  * Downloads a file beside its place, checks its length and, where the bucket has the checksum of
  * an upload in parts, that checksum, syncs it and moves it into place.
  */
-async function download(
+export async function download(
   bucket: Bucket,
   key: string,
   path: string,
@@ -320,20 +320,31 @@ async function download(
   await rename(`${path}.part`, path);
 }
 
+/** A record that is changed by a conditional write alone, and the tag it was read or written under. */
+export interface Tagged<T> {
+  record: T;
+  etag: string;
+}
+
 /** `current` as the bucket holds it now, or nothing when it holds no copy. */
-export async function readCurrent(
+export const readCurrent = (bucket: Bucket, closed?: AbortSignal): Promise<Applied | undefined> =>
+  readRecord<Current>(bucket, CURRENT, closed);
+
+/** The record under this name as the bucket holds it now, or nothing when it holds none. */
+export async function readRecord<T>(
   bucket: Bucket,
+  key: string,
   closed?: AbortSignal,
-): Promise<Applied | undefined> {
+): Promise<Tagged<T> | undefined> {
   try {
-    const { bytes, ETag } = await readS3Object(bucket, CURRENT, Number.MAX_SAFE_INTEGER, closed);
+    const { bytes, ETag } = await readS3Object(bucket, key, Number.MAX_SAFE_INTEGER, closed);
     return { record: JSON.parse(bytes.toString()), etag: ETag };
   } catch (error) {
     if (status(error) === 404) return undefined;
     if (error instanceof SyntaxError)
       throw new GroveIndexError(
         "store_settings_invalid",
-        "The bucket holds a `current` object at this place that is no record of an index's copy.",
+        `The bucket holds a \`${key}\` object at this place that GroveIndex did not write.`,
         { hint: "Give a prefix that holds nothing else." },
       );
     throw error;
@@ -420,7 +431,7 @@ async function send<T>(
  * Uploads under a name that must be new. A name that is taken must hold as many bytes. With
  * `check`, an earlier try may have uploaded the file, so the name is looked at first.
  */
-async function create(
+export async function create(
   bucket: Bucket,
   upload: Upload,
   { slot, closed, check }: { slot: Slot; closed?: AbortSignal; check?: boolean },
@@ -505,17 +516,27 @@ async function create(
  * to replace proves nothing, because the swap can still land, so it is sent again. `doubt` is told
  * why, each time.
  */
-async function swap(
+const swap = (bucket: Bucket, body: string, etag: string | undefined, o: Swapping = {}) =>
+  swapRecord<Current>(bucket, CURRENT, body, etag, o);
+
+interface Swapping {
+  closed?: AbortSignal;
+  doubt?: (error: unknown) => void;
+}
+
+/** The same for the record under another name. */
+export async function swapRecord<T>(
   bucket: Bucket,
+  key: string,
   body: string,
   etag: string | undefined,
-  { closed, doubt }: { closed?: AbortSignal; doubt?: (error: unknown) => void } = {},
-): Promise<{ landed: boolean; now?: Applied }> {
+  { closed, doubt }: Swapping = {},
+): Promise<{ landed: boolean; now?: Tagged<T> }> {
   for (let pause = 100; ; pause = Math.min(pause * 2, RETRY_MAX_MS)) {
     let why: unknown;
     try {
       // Always one plain PUT: a multipart upload gets another kind of tag.
-      const put = { ...bucket.target(CURRENT), Body: body, ContentType: "application/json" };
+      const put = { ...bucket.target(key), Body: body, ContentType: "application/json" };
       const condition = etag ? { IfMatch: etag } : { IfNoneMatch: "*" };
       const sent = await bucket.client.send(new PutObjectCommand({ ...put, ...condition }), {
         abortSignal: AbortSignal.any([
@@ -528,7 +549,7 @@ async function swap(
       closed?.throwIfAborted();
       why = error;
     }
-    const now = await readCurrent(bucket, closed);
+    const now = await readRecord<T>(bucket, key, closed);
     if (now && JSON.stringify(now.record) === body) return { landed: true, now };
     if (now?.etag !== etag) return { landed: false, now };
     doubt?.(why);
@@ -1254,6 +1275,12 @@ export class BucketCopy {
               this.deleteFailure = undefined;
               return;
             }
+            // Another server can have put a file back that is listed here, as a restore does.
+            if (!(await this.stillWrites(signal))) {
+              this.replaced = new Replaced();
+              this.options.onFailure?.(this.replaced);
+              return;
+            }
             await each(
               names,
               (name) => this.deletes(() => dropS3Object(bucket, name, signal)),
@@ -1275,6 +1302,20 @@ export class BucketCopy {
     } finally {
       this.sweeping = false;
       turn();
+    }
+  }
+
+  /** Whether `current` carries a mark of this folder. A publish beside this can change both. */
+  private async stillWrites(signal: AbortSignal): Promise<boolean> {
+    const { ledger, bucket } = this.options;
+    for (;;) {
+      const before = ledger.marks();
+      const now = await readCurrent(bucket, signal);
+      const after = ledger.marks();
+      const own = [before.landed, before.sending, after.landed, after.sending];
+      // Before a first publish has landed there is no record.
+      if (now ? own.includes(now.record.mark) : !own.some(Boolean)) return true;
+      if (before.landed === after.landed && before.sending === after.sending) return false;
     }
   }
 
@@ -1504,7 +1545,7 @@ export async function restore(
  * The files of the tables a record names, each with its size, and the manifests by their LanceDB
  * names.
  */
-async function tablesOf(bucket: Bucket, record: Current, slot: Slot, closed?: AbortSignal) {
+export async function tablesOf(bucket: Bucket, record: Current, slot: Slot, closed?: AbortSignal) {
   const wanted = new Map<string, number | undefined>();
   const manifests = new Map<string, Buffer>();
   await each(
@@ -1635,7 +1676,7 @@ async function fill(
 }
 
 /** Builds the ledger that a record names in the file `part`, and answers the queue files it names. */
-async function buildLedger(
+export async function buildLedger(
   bucket: Bucket,
   part: string,
   record: Current,
@@ -1732,15 +1773,21 @@ export async function follow(
       const tables = await tablesOf(bucket, now.record, slot, closed);
       // A table that is gone, or shares no file with the one the folder holds, was dropped by the
       // writer's reset. A table written again in full looks the same, and is opened again too.
+      // One of an earlier version was set back by a restore.
       const dropped: string[] = [];
+      const [held, published] = [
+        from ? versionsOf(from.record) : undefined,
+        versionsOf(now.record),
+      ];
       for (const [table, key] of Object.entries(from?.record.tables ?? {})) {
-        const held = await readFile(join(dir, key.slice(0, key.lastIndexOf(".")))).catch(
+        const manifest = await readFile(join(dir, key.slice(0, key.lastIndexOf(".")))).catch(
           () => undefined,
         );
-        const had = held
-          ? manifestFiles(held).files.map(({ path }) => `${table}.lance/${path}`)
+        const had = manifest
+          ? manifestFiles(manifest).files.map(({ path }) => `${table}.lance/${path}`)
           : [];
-        if (!now.record.tables[table] || !had.some((path) => tables.wanted.has(path)))
+        const back = published.get(table)! < held!.get(table)!;
+        if (!now.record.tables[table] || back || !had.some((path) => tables.wanted.has(path)))
           dropped.push(table);
       }
       await place(bucket, dir, tables, slot, closed);

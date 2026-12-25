@@ -114,6 +114,15 @@ export type StoreSpec =
       copy?: ObjectStoreSettings & {
         env?: Record<string, string | undefined>;
         savedInCopy?: boolean;
+        /**
+         * Another place in a bucket, for snapshots of the index: one every `everyMs`, each kept
+         * for `keepMs`, 30 days when absent.
+         */
+        backup?: ObjectStoreSettings & {
+          env?: Record<string, string | undefined>;
+          everyMs?: number;
+          keepMs?: number;
+        };
       };
     };
 

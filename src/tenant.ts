@@ -1,3 +1,4 @@
+import type { Backups } from "./backup.ts";
 import { AsyncResource } from "node:async_hooks";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,7 +22,7 @@ import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
 import type { RemoveSelector } from "./contract/removal.ts";
 import { findAcross } from "./find-across.ts";
 import type { FolderSaves } from "./step.ts";
-import { confirmedLater, type Follower } from "./folder-copy.ts";
+import { confirmedLater, type CopySettings, type Follower } from "./folder-copy.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
@@ -144,6 +145,13 @@ export function serverStore<
   };
 }
 
+/** A copy and the place of its snapshots, which takes the copy's credentials when it has none. */
+function copyOf(settings: CopySettings): CopySettings {
+  const copy = serverStore(settings);
+  const { backup, credentialsEnv } = copy;
+  return { ...copy, ...(backup && { backup: { credentialsEnv, env: copy.env, ...backup } }) };
+}
+
 /** How long a server that stops still waits for the upkeep and the last publish to the copy. */
 const LAST_MS = 5_000;
 
@@ -181,6 +189,18 @@ export class Tenant {
     for (const index of this.indexes.values())
       if (index instanceof LocalIndex && index.replaced) return false;
     return true;
+  }
+
+  /** The snapshots of the index, on the server that takes them. */
+  get backups(): Backups {
+    if (this.follows)
+      throw new GroveIndexError("store_locked", "This server only follows an index's copy.", {
+        hint: "Ask the server that writes the index.",
+      });
+    for (const store of this.stores) if (store.copy?.backups) return store.copy.backups;
+    throw new GroveIndexError("invalid_input", "This server keeps no snapshots.", {
+      hint: "Start it with --copy and --backup.",
+    });
   }
 
   private promote?: () => Promise<void>;
@@ -228,8 +248,7 @@ export class Tenant {
     try {
       if (o.store !== undefined) {
         const given = o.store;
-        const store =
-          "dir" in given && given.copy ? { ...given, copy: serverStore(given.copy) } : given;
+        const store = "dir" in given && given.copy ? { ...given, copy: copyOf(given.copy) } : given;
         if ("memory" in store) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
         const dir = "memory" in store ? tenant.scratch! : store.dir;
         if (o.follow) {
@@ -331,7 +350,7 @@ export class Tenant {
           { timeoutMs: o.documentTimeoutMs },
         );
       await work();
-      const copy = o.follow && "dir" in o.store! ? serverStore(o.store.copy!) : undefined;
+      const copy = o.follow && "dir" in o.store! ? copyOf(o.store.copy!) : undefined;
       if (copy?.savedInCopy)
         tenant.promote = async () => {
           const indexes = [...tenant.indexes.values()] as LocalIndex[];

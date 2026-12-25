@@ -66,6 +66,9 @@ const INDEXES = [
   "documents_job ON documents(job, state)",
 ];
 
+/** Reads what `completed` notes, also in a copy. */
+export const ERASED = "SELECT value FROM counter WHERE name = 'erased'";
+
 /** The queue files that waiting work names, and the parts of those. */
 export const WAITING_FILES = `SELECT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL
   UNION SELECT part FROM parts WHERE file IN
@@ -309,6 +312,25 @@ export class Ledger {
         `INSERT INTO counter VALUES ('removed', ?1)
          ON CONFLICT (name) DO UPDATE SET value = max(value, ?1)`,
         seq,
+      ),
+    );
+  }
+
+  /**
+   * The last erasure of removed documents that is complete here, as the time it was noted at. It
+   * only goes up, and a copy carries it, so a state of the index that has another can hold more.
+   */
+  erased(): number {
+    return Number(this.get(ERASED)?.value ?? 0);
+  }
+
+  /** Notes that an erasure of removed documents is complete. */
+  completed() {
+    this.write(() =>
+      this.all(
+        `INSERT INTO counter VALUES ('erased', ?1)
+         ON CONFLICT (name) DO UPDATE SET value = max(value + 1, ?1)`,
+        Date.now(),
       ),
     );
   }

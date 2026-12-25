@@ -78,6 +78,26 @@ Restore a folder's backup into a folder and a bucket's into a bucket. To make a 
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
 
+## Snapshots
+
+A server that keeps a [copy in a bucket](#a-copy-in-a-bucket) can also keep snapshots: earlier states of the index, each whole, in another place in a bucket.
+
+```sh
+gidx serve --config server.json --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com \
+  --backup s3://other-bucket/snapshots --backup-every 24h --backup-keep 30d
+```
+
+- **The place** needs a prefix of its own that holds nothing else, not inside the copy's nor around it. For the loss of a bucket or an account, use another one: `--backup-endpoint`, `--backup-region` and `--backup-credential` name it, and what they leave out is the copy's. One place holds the snapshots of one index. The bucket needs no versioning.
+- **When.** With `--backup-every` the server takes one that often, and a restart does not change when the next is due. [`gidx snapshot`](cli.md#gidx-snapshot) takes one at once.
+- **What is in it.** All tables, the ingest jobs and the documents they wait with, as they were at one moment. Everything answered before the snapshot began is in it. Searches and saves go on meanwhile.
+- **Its size.** The first snapshot sends the whole index. Each later one sends only the files that are new since, and shares the others.
+- **How long.** Each is deleted after `--backup-keep`, with the files that no other snapshot has. The newest one stays until there is another.
+- **When it fails,** as while a bucket cannot be reached, the server tries again after a minute, then after growing pauses of up to an hour. It goes on with the files already sent. A snapshot is listed only once every file of it is there.
+- **Status.** `backup` in the index's status holds `last`, the newest snapshot, `next`, when the server takes another, `making`, the id of one being taken, and `error` when the last try failed.
+- **Removed documents** stay in the snapshots taken before. [`removal`](privacy.md#removed-documents) names them.
+
+[`gidx snapshots`](cli.md#gidx-snapshots) lists them and deletes one. Over HTTP it is [`/v1/snapshots`](server.md#snapshots).
+
 ## A copy in a bucket
 
 A server on a host keeps its index in a folder on the host's disk. With [`--copy`](cli.md#gidx-serve) it also keeps a copy of the folder in a bucket, so that a lost disk loses nothing that was saved long enough ago to be copied.
