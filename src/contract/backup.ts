@@ -11,10 +11,10 @@ export interface Snapshot {
   scheduled: boolean;
 }
 
-/** Documents of the index: how many, and the first hundred of them. */
+/** Documents of the index: how many, and the first hundred of those that were not removed since. */
 export interface SomeDocuments {
   count: number;
-  /** Absent once a later removal was erased. */
+  /** Absent once one of the documents a restore names was removed. */
   ids?: { collection: string; id: string }[];
 }
 
