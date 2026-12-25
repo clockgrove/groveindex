@@ -147,6 +147,8 @@ const parsed = (text: unknown) => (text == null ? undefined : JSON.parse(String(
 const IN = "(SELECT value FROM json_each(?))";
 
 const SQLITE_BUSY = 5;
+/** SQLITE_CORRUPT and SQLITE_NOTADB. */
+const UNREADABLE = [11, 26];
 const isBusy = (error: unknown) => (error as { errcode?: number }).errcode === SQLITE_BUSY;
 /** `store_locked` for a transaction that another program's outlasted, else the error itself. */
 const locked = (error: unknown) =>
@@ -207,6 +209,11 @@ export class Ledger {
       for (const index of INDEXES) this.db.exec(`CREATE INDEX IF NOT EXISTS ${index}`);
     } catch (error) {
       this.db.close();
+      if (UNREADABLE.includes((error as { errcode?: number }).errcode ?? 0))
+        throw new GroveIndexError("store_corrupt", `The ledger in ${dir} is damaged.`, {
+          hint: "Nothing was changed. Where the index has a copy in a bucket, go back to it with a new, empty folder: give that to `gidx serve --saved-in-copy`, or to `gidx adopt` for a copy that follows in the background. Else restore a backup.",
+          cause: error,
+        });
       throw locked(error);
     }
   }

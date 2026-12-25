@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -27,6 +27,14 @@ const put = (id: string): Work => ({ id, kind: "put", fields: { title: id } });
 const seqs = (ledger: Ledger) => ledger.take(64).map(({ seq }) => seq);
 const dump = (db: DatabaseSync) =>
   JSON.stringify(Object.keys(COPIED).map((name) => db.prepare(`SELECT * FROM ${name}`).all()));
+
+test("a damaged ledger is refused, with what to do, and stays as it is", (t) => {
+  const { dir, open } = folder(t);
+  const path = join(dir, "ledger.db");
+  writeFileSync(path, "junk".repeat(2_000));
+  assert.throws(open, { code: "store_corrupt", hint: /new, empty folder/ });
+  assert.equal(readFileSync(path, "utf8"), "junk".repeat(2_000));
+});
 
 test("work for one id is taken in order, and a removal cancels its waiting saves", (t) => {
   const { dir, open } = folder(t);

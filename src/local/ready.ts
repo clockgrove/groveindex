@@ -1,6 +1,7 @@
 /** Whether an index can be searched, and in what format it is kept. */
 import { checkDeadline, type ReadOptions, withDeadline } from "../deadline.ts";
 import type { IndexStatus } from "../contract/status.ts";
+import { GroveIndexError } from "../errors.ts";
 import { unsupportedFormat } from "../index-format.ts";
 import type { IndexState } from "./state.ts";
 
@@ -29,8 +30,17 @@ export function warm(index: IndexState, options?: ReadOptions): Promise<Record<s
 export function unready(
   index: IndexState,
   options?: ReadOptions,
-): Promise<"models" | "store" | undefined> {
+): Promise<"models" | "store" | "restored" | undefined> {
   return withDeadline(options, async () => {
+    const { folderStore } = index;
+    if (folderStore?.unproven) {
+      if (folderStore.damage === undefined) return "restored";
+      throw new GroveIndexError(
+        "store_corrupt",
+        "The index was restored from its copy in the bucket and is still damaged.",
+        { hint: folderStore.remedy, details: { table: folderStore.damage } },
+      );
+    }
     if (!index.spaces.every((space) => space.ready?.() ?? true)) return "models";
     if (!((await index.store.ready?.()) ?? false)) return "store";
     await usable(index);

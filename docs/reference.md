@@ -787,6 +787,15 @@ interface IndexStatus {
     };
   };
   /**
+   * Set once a server has found a file of a table missing or unreadable: the table, and what to do.
+   * A server whose saves wait for the copy repairs the index itself, and has this only until then
+   * or when the copy is damaged too.
+   */
+  damaged?: {
+    table: string;
+    hint: string;
+  };
+  /**
    * Set when the disk of an index folder is almost full, with its free bytes. Make room: with
    * still fewer, saves fail with `disk_full`.
    */
@@ -4026,7 +4035,7 @@ interface RunningServer {
 ### ServerOptions
 
 ```ts
-interface ServerOptions extends Omit<TenantOptions, "onStep"> {
+interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"> {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */
@@ -4049,6 +4058,12 @@ interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   bodyBudget?: number;
   /** How long `close()` waits for the requests and the jobs' documents in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
+  /**
+   * Told when the server found its index damaged and the index's copy in a bucket, which has every
+   * answered save, can repair it. The server answers `unavailable` from then on: close it and start
+   * it again, and the start restores every file. Without this the server goes on with the damage.
+   */
+  onDamaged?: () => void;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;
 }
