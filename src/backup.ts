@@ -111,6 +111,47 @@ export interface Source {
   reach(): Promise<boolean>;
 }
 
+/** A place that holds snapshots, and a folder for what passes through on the way to another bucket. */
+export interface Place {
+  bucket: Bucket;
+  passing: string;
+}
+
+/** A bucket in which the files of a snapshot have the names they had in the copy. */
+export const viewOf = ({ client, target }: Bucket, { files }: Manifest): Bucket => ({
+  client,
+  target(name) {
+    const file = files[name];
+    if (!file) throw new Gone(name);
+    return target(file[0]);
+  },
+});
+
+const missing = (id: string) =>
+  new GroveIndexError(
+    "not_found",
+    id === "latest" ? "There is no snapshot." : `There is no snapshot ${id}.`,
+  );
+
+/** The snapshot of this id, or the newest one for `latest`. */
+const chosen = (record: BackupRecord | undefined, id: string): Kept => {
+  const all = record?.snapshots ?? [];
+  const found = id === "latest" ? newest(all) : all.find((kept) => kept.id === id);
+  if (!found) throw missing(id);
+  return found;
+};
+
+export interface Picked {
+  kept: { id: string; at: number };
+  manifest: Manifest;
+}
+
+/** A snapshot of a place that no server of its index has open. */
+export async function readSnapshot({ bucket }: Place, id: string): Promise<Picked> {
+  const kept = chosen((await readRecord<BackupRecord>(bucket, BACKUPS))?.record, id);
+  return { kept, manifest: JSON.parse((await get(bucket, kept.manifest)).toString()) };
+}
+
 export interface BackupOptions {
   source: Source;
   bucket: Bucket;
@@ -522,16 +563,53 @@ export class Backups {
     if (lost.length) throw new Again("unavailable", "The backup bucket lost files of a snapshot.");
   }
 
+  /** A snapshot to restore, by its id or `latest`. */
+  async pick(id: string, signal: AbortSignal): Promise<Picked> {
+    const kept = chosen((await this.read(signal))?.record, id);
+    return { kept, manifest: await this.manifest(kept, signal) };
+  }
+
+  view(manifest: Manifest): Bucket {
+    return viewOf(this.o.bucket, manifest);
+  }
+
+  /** Keeps the present state, after any snapshot that is being taken, and answers its manifest. */
+  async keepNow(signal: AbortSignal): Promise<Manifest> {
+    while (this.taking) await this.taking.catch(() => {});
+    const { id } = await (await this.take()).done;
+    return (await this.pick(id, signal)).manifest;
+  }
+
+  /** The restore that is being made. No snapshot is deleted meanwhile. */
+  private restoring?: string;
+
+  /** Runs a restore, one at a time. Its failure is told as that of a snapshot is. */
+  async during<T>(restore: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.restoring) throw conflict("A snapshot is being restored.", "Wait until that is done.");
+    this.restoring = restore;
+    try {
+      this.o.source.admit();
+      this.failure = undefined;
+      return await work(this.closed.signal);
+    } catch (error) {
+      this.failure = error;
+      throw error;
+    } finally {
+      this.restoring = undefined;
+    }
+  }
+
   /** Deletes a snapshot before its time. */
   async drop(id: string): Promise<void> {
     if (this.taking) throw conflict("A snapshot is being taken.", "Delete one when it is done.");
+    if (this.restoring)
+      throw conflict("A snapshot is being restored.", "Delete one when it is done.");
     const { signal } = this.closed;
     await this.next(async () => {
       this.o.source.admit();
       await this.change((now) => {
         const found = now.snapshots.filter((kept) => kept.id === id);
-        if (!found.length && now.making?.id !== id)
-          throw new GroveIndexError("not_found", `There is no snapshot ${id}.`);
+        if (!found.length && now.making?.id !== id) throw missing(id);
         return expire(now, found);
       }, signal);
     });
@@ -546,6 +624,7 @@ export class Backups {
    * changed since and no snapshot is being taken: one that is may name any file of the others.
    */
   private async clean(signal: AbortSignal): Promise<void> {
+    if (this.restoring) return;
     const { bucket } = this.o;
     const now = Date.now();
     let held = await this.change((record) => {
@@ -668,10 +747,11 @@ export class Backups {
     };
   }
 
-  private state(): Pick<BackupStatus, "making" | "error"> {
+  private state(): Pick<BackupStatus, "making" | "restoring" | "error"> {
     const { failure } = this;
     return {
       ...(this.taking && this.known?.making && { making: this.known.making.id }),
+      ...(this.restoring && { restoring: this.restoring }),
       ...(failure !== undefined && {
         error:
           failure instanceof GroveIndexError

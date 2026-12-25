@@ -11,12 +11,35 @@ export interface Snapshot {
   scheduled: boolean;
 }
 
+/** Documents of the index: how many, and the first hundred of them. */
+export interface SomeDocuments {
+  count: number;
+  /** Absent once a later removal was erased. */
+  ids?: { collection: string; id: string }[];
+}
+
+/** What the last restore of a snapshot did. */
+export interface Restored {
+  /** The id of the restore. */
+  id: string;
+  snapshot: string;
+  at: string;
+  /** The documents saved since the snapshot was taken, whose last save is not in the index. */
+  notInIt: SomeDocuments;
+  /** How many documents of the snapshot were removed from it, as they had been removed since. */
+  removedAgain: number;
+  /** The saves that waited in the snapshot, in ingest jobs, and were not taken up again. */
+  cancelled: SomeDocuments;
+}
+
 /** What a server tells of its snapshots, the newest first. */
 export interface Snapshots {
   snapshots: Snapshot[];
   /** The id of the one that is being taken. */
   making?: string;
-  /** Why the last try to take or delete one failed. */
+  /** The id of the restore that is being made. The server starts again once it is. */
+  restoring?: string;
+  /** Why the last try to take, delete or restore one failed. */
   error?: { code: string; message: string };
 }
 
@@ -36,6 +59,8 @@ export interface BackupStatus {
   next?: string;
   /** The id of the one that is being taken. */
   making?: string;
-  /** Why the last try to take or delete one failed. It is tried again. */
+  /** The id of the restore that is being made. The server starts again once it is. */
+  restoring?: string;
+  /** Why the last try to take, delete or restore one failed. It is tried again. */
   error?: { code: string; message: string };
 }

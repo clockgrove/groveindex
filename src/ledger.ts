@@ -4,9 +4,11 @@
  * counter: names, numbers and fields. It never holds text, media, vectors or a message that could
  * quote a document.
  */
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { GroveIndexError } from "./errors.ts";
+import { RESTORED } from "./index-format.ts";
 import { type Held, shareFolder } from "./ledger-lock.ts";
 import type { Removal } from "./removal.ts";
 import type { FieldValue, JobRecord } from "./store.ts";
@@ -211,7 +213,10 @@ export class Ledger {
    * the folder alone.
    */
   constructor(dir: string, { owned = false } = {}) {
-    if (!owned) this.shared = shareFolder(dir, BUSY_MS);
+    if (!owned) {
+      this.shared = shareFolder(dir, BUSY_MS);
+      this.restored = join(dir, RESTORED);
+    }
     try {
       this.db = new DatabaseSync(join(dir, "ledger.db"), { timeout: BUSY_MS });
     } catch (error) {
@@ -247,6 +252,14 @@ export class Ledger {
     this.shared?.release();
   }
 
+  /** The note of a restore that replaces this folder: nothing is written beside it. */
+  private readonly restored?: string;
+  /**
+   * Set by the program that is restoring, for the marks it writes itself. It refuses its own saves
+   * inside their transaction.
+   */
+  restoring = false;
+
   private all(sql: string, ...values: SQLInputValue[]) {
     return this.db.prepare(sql).all(...values) as Row[];
   }
@@ -267,6 +280,11 @@ export class Ledger {
     try {
       this.db.exec("BEGIN IMMEDIATE");
       this.open = true;
+      // Asked inside the transaction: the restore looks at the ledger in one of its own.
+      if (this.restored && !this.restoring && existsSync(this.restored))
+        throw new GroveIndexError("unavailable", "The index is going back to a snapshot.", {
+          hint: "Send it again once the server has started again. A command needs the server's --copy.",
+        });
       const result = work();
       const changes = Buffer.concat(sessions.map((session) => session.changeset()));
       if (changes.length && this.copied()) {

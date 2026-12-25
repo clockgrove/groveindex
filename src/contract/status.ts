@@ -5,7 +5,7 @@ import type { Retention } from "../hosted/route.ts";
 import type { IndexFormat } from "../index-format.ts";
 import type { RemovalStatus } from "../removal.ts";
 import type { BuiltFrom } from "../store.ts";
-import type { BackupStatus } from "./backup.ts";
+import type { BackupStatus, Restored } from "./backup.ts";
 import type { BaselineReadiness } from "./baseline.ts";
 import type { CaptureService, ConversionStatus } from "./conversion.ts";
 import type { EmbedderIdentity } from "./description.ts";
@@ -66,6 +66,8 @@ export interface IndexStatus {
     lacking: number;
     publishing: boolean;
     error?: { code: string; message: string };
+    /** The last time the index went back to a snapshot, and what is not in it since. */
+    restored?: Restored;
   };
   /** The index's snapshots, on the server that takes them. */
   backup?: BackupStatus;
