@@ -217,7 +217,7 @@ it("asks a Workers AI reranker by its path, with logging and cache off", async (
     assert.equal(headers.get("cf-aig-gateway-id"), "gw");
     assert.equal(headers.get("cf-aig-collect-log"), "false");
     assert.equal(headers.get("cf-aig-skip-cache"), "true");
-    assert.deepEqual(body, { query: "q", contexts: [{ text: "a" }, { text: " " }], top_k: 2 });
+    assert.deepEqual(body, { query: "q", contexts: [{ text: "a" }, { text: "-" }], top_k: 2 });
   }
 });
 

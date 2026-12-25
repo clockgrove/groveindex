@@ -257,7 +257,12 @@ const cloudflare: Score = async (call, query, texts) => {
     );
     body = { model: call.model, input: decision(query, passages) };
   } else {
-    body = { query, contexts: texts.map((text) => ({ text })), top_k: texts.length };
+    // Workers AI refuses a whole request for one blank text.
+    body = {
+      query,
+      contexts: texts.map((text) => ({ text: text.trim() ? text : "-" })),
+      top_k: texts.length,
+    };
   }
   const res = await call.fetch(deciding ? run : `${run}/${call.model}`, {
     method: "POST",

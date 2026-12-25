@@ -70,11 +70,21 @@ for (const { vendor, model, vendorPath, inputs } of CATALOG) {
 }
 
 // As many passages as a search sends, longer together than Jev takes; the last one answers.
-const prose = readFileSync(new URL("../docs/hosted.md", import.meta.url), "utf8").repeat(4);
-const passages = Array.from({ length: 79 }, (_, i) => prose.slice(i * 2000, (i + 1) * 2000));
-passages.push("The lease of the red bicycle ends on 4 May.");
+const prose = readFileSync(new URL("../docs/hosted.md", import.meta.url), "utf8").repeat(9);
+const english = Array.from({ length: 79 }, (_, i) => prose.slice(i * 2000, (i + 1) * 2000));
+const languages = [
+  "図書館は毎週月曜日に休館し、火曜日から金曜日までは午前九時に開きます。",
+  "تفتح المكتبة أبوابها كل يوم من الساعة التاسعة صباحا حتى الخامسة مساء.",
+  "Библиотека закрыта по понедельникам, а со вторника открыта с девяти утра.",
+  "पुस्तकालय सोमवार को बंद रहता है और मंगलवार से सुबह नौ बजे खुलता है।",
+  "Die Stadtbücherei öffnet dienstags um neun und schließt gegen siebzehn Uhr.",
+  "| 2026-03-14 | 0x7f3a9c | 1,204.55 | 98.7% | ok |",
+];
+const mixed = Array.from({ length: 79 }, (_, i) => languages[i % 6]!.repeat(20));
+const answer = "The lease of the red bicycle ends on 4 May.";
 for (const [name, info] of Object.entries(HOSTED_RERANKERS)) {
   if (!name.startsWith("cloudflare/") || only === "embedders") continue;
+  const passages = [...(name.endsWith("jev-1.14.0") ? mixed : english), answer];
   let sent = 0;
   let status = "no answer";
   let seen = "";
@@ -92,7 +102,15 @@ for (const [name, info] of Object.entries(HOSTED_RERANKERS)) {
       const res = await fetch(url, init);
       status = `HTTP ${res.status}`;
       const costs = [...res.headers].filter(([header]) => /cost|neuron|usage/i.test(header));
-      seen = `${JSON.stringify(costs)} ${(await res.clone().text()).slice(-300)}`;
+      seen = `${JSON.stringify(costs)} ${[...res.headers.keys()].filter((h) => h.startsWith("cf-")).join()} ${(await res.clone().text()).slice(0, 300)}`;
+      if (res.status === 400 && name.endsWith("-v2")) {
+        const model = name.slice("cloudflare/".length);
+        const again = await fetch(String(url).replace(`/${model}`, ""), {
+          ...init,
+          body: JSON.stringify({ model, input: JSON.parse(String(init?.body)) }),
+        });
+        seen += ` ENVELOPE ${again.status} ${(await again.text()).slice(0, 200)}`;
+      }
       return res;
     },
   });
