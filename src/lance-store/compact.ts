@@ -13,6 +13,15 @@ export const KEEP_VERSIONS_MS = 2 * 60_000;
 /** The size of a table's folder, as a multiple of what is in use, from which replaced files are deleted by themselves. */
 export const REPLACED = 1.25;
 
+/**
+ * The rows that may wait outside the indexes of a table that is compacted lazily: as many as may
+ * wait outside a folder's text index. A lookup compares them one by one.
+ */
+export const LOOKUP_ROWS = 500;
+const LOOKUP_SHARE = 0.005;
+/** The files more than a table needs from which they are merged. Each write leaves one, and each version lists all. */
+const EXTRA_FILES = 500;
+
 /** The rows that may always wait outside an index, however small it is. */
 const WAITING_ROWS = 1000;
 
@@ -26,11 +35,17 @@ export const behind = (
   share = 1 / 4,
 ) => stats.numUnindexedRows > Math.max(waiting, stats.numIndexedRows * share);
 
+/** Whether so many rows wait outside an index that a lookup of a few keys would notice them. */
+export const slowsLookups = (stats: { numIndexedRows: number; numUnindexedRows: number }) =>
+  behind(stats, LOOKUP_ROWS, LOOKUP_SHARE);
+
 /**
  * Compacts the table in `folder`, brings its indexes up to date and deletes the versions made before
- * `replacedBefore`. With `lazily`, only once the rows outside the first index pass a quarter of
- * those in it, so many small writes rewrite an amount of data proportional to the table; until then
- * the versions go when they take a quarter of what the table does. Answers what it did, if anything.
+ * `replacedBefore`. With `lazily`, files are merged only once the rows outside the first index pass
+ * a quarter of those in it, or many small files wait, so many small writes rewrite an amount of data
+ * proportional to the table. Until then the indexes alone take the new rows in, once a lookup would
+ * notice them, and the versions go when they take a quarter of what the table does. Answers what it
+ * did, if anything.
  */
 export async function compact(
   t: Lance.Table,
@@ -42,11 +57,12 @@ export async function compact(
     const [index] = await t.listIndices();
     const stats = index && (await t.indexStats(index.name));
     if (stats && !behind(stats)) {
-      // Each deletion also takes the new rows into the indexes, so it waits for enough to delete.
-      const { totalBytes } = await t.stats();
-      return (await folderBytes(folder)) > REPLACED * totalBytes
-        ? pruneTable(t, replacedBefore)
-        : undefined;
+      const { totalBytes, numRows, fragmentStats } = await t.stats();
+      if (fragmentStats.numFragments <= numRows / FRAGMENT_ROWS + EXTRA_FILES)
+        // Each deletion also takes the new rows into the indexes.
+        return slowsLookups(stats) || (await folderBytes(folder)) > REPLACED * totalBytes
+          ? pruneTable(t, replacedBefore)
+          : undefined;
     }
   }
   return pastNoVectors(t, replacedBefore, (before) =>

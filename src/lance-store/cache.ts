@@ -1,8 +1,7 @@
 /** The vector cache, and the jobs that a vendor works on. */
 import { type CacheRecord } from "../documents-table.ts";
-import { checkDeadline } from "../deadline.ts";
 import type { CachedVector, JobRecord } from "../store.ts";
-import { sqlList, sqlString } from "./rows.ts";
+import { LOOKUP_ROWS } from "./compact.ts";
 import { LanceQueueFiles } from "./queue-files.ts";
 
 const cacheRecords = (embedder: string, vectors: CachedVector[]): CacheRecord[] =>
@@ -13,37 +12,26 @@ export abstract class LanceCache extends LanceQueueFiles {
     embedder: string,
     keys: { sha256: string; view: string }[],
   ): Promise<CachedVector[]> {
-    if (keys.length === 0) return [];
-    const wanted = new Set(keys.map((k) => `${k.sha256}\0${k.view}`));
-    const shas = [...new Set(keys.map((k) => k.sha256))];
-    const t = await this.table("vectors", "read");
+    const t = keys.length ? await this.table("vectors", "read") : undefined;
     if (!t) return [];
-    checkDeadline();
-    const where = `embedder = ${sqlString(embedder)} AND sha256 IN (${sqlList(shas)})`;
-    const asked = (o: Record<string, unknown>) => wanted.has(`${o.sha256}\0${o.view}`);
-    // The names first: a filter reads every column it is asked for, for all rows outside an index.
-    const names = await t.query().where(where).select(["sha256", "view"]).withRowId().toArray();
-    const ids = names.filter(asked).map((o) => o._rowid as bigint);
-    if (!ids.length) return [];
-    checkDeadline();
-    const columns = ["sha256", "view", "vec"];
-    let found: Record<string, unknown>[] = await t.takeRowIds(ids).select(columns).toArray();
-    // A merge in between moves rows, and an id that no longer stands is left out.
-    if (found.length < ids.length) {
-      checkDeadline();
-      found = (await t.query().where(where).select(columns).toArray()).filter(asked);
-    }
-    return found.map((o) => ({
-      sha256: o.sha256 as string,
-      view: o.view as string,
-      vec: Float32Array.from(
-        (o.vec as { toArray(): ArrayLike<number> }).toArray() as ArrayLike<number>,
-      ),
-    }));
+    const rows = await this.cachedRows(
+      t,
+      keys.map(({ sha256, view }) => ({ sha256, view, embedder })),
+    );
+    return rows.map(({ sha256, view, vec }) => ({ sha256, view, vec }));
   }
 
   async cacheVectors(embedder: string, vectors: CachedVector[]): Promise<void> {
-    await this.mergeInto("vectors", cacheRecords(embedder, vectors));
+    await this.cacheTogether(new Map([[embedder, vectors]]));
+  }
+
+  /** As `cacheVectors` for several embedders, in one write. */
+  async cacheTogether(vectors: Map<string, CachedVector[]>): Promise<void> {
+    await this.writeCache([...vectors].flatMap(([embedder, made]) => cacheRecords(embedder, made)));
+    // A long document fills the cache long before a commit, and so does a change of embedders. An
+    // open save is followed by the upkeep anyway. A program's first upkeep deletes files that no
+    // version names, so none starts here beside a write that does not hold the step lock.
+    if (this.cacheAdded > LOOKUP_ROWS && this.slot && !this.pending) this.upkeepSoon();
   }
 
   /** As `cacheVectors`, at the same time as the commit of the open save, which writes their rows. */

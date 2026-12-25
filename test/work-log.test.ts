@@ -149,6 +149,34 @@ it("tells the kinds of an upkeep's work apart, and nothing of an upkeep that cha
   assert.ok(told.length > 1, "it ran again");
 });
 
+it("tells of an upkeep that only takes new vectors into the cache's indexes", async (t) => {
+  const dir = await tempDir("work-log-cache");
+  cleanupLast(t, dir);
+  const store = await LanceStore.open(dir, { embedders: [new ScriptedEmbedder()], fields: {} });
+  t.after(() => store.close());
+  const cache = (from: number, count: number) =>
+    store.cacheVectors(
+      "/c/e",
+      Array.from({ length: count }, (_, i) => ({
+        sha256: `h${from + i}`,
+        view: "",
+        vec: new Float32Array([1, from + i]),
+      })),
+    );
+  await cache(0, 1);
+  await store.optimize();
+  const told: UpkeepWork[] = [];
+  store.onUpkeep = (_ms, work) => told.push(...work);
+  // More than may wait outside the indexes, and fewer than make it merge files.
+  await cache(1, 600);
+  store.upkeepSoon();
+  await until(async () => told.length > 0);
+  assert.deepEqual(
+    told.map(({ kind, table, behind }) => ({ kind, table, behind })),
+    [{ kind: "indexes", table: "vectors", behind: 600 }],
+  );
+});
+
 it("gives no waiting rows for a table that is gone, and none at all when they cannot be counted", async (t) => {
   const dir = await tempDir("work-log-gone");
   cleanupLast(t, dir);

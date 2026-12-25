@@ -168,7 +168,7 @@ export abstract class LanceFolder {
   /** The step lock this store holds. Two while a long write breathes and the upkeep has it. */
   private readonly slots: { held: Held }[] = [];
 
-  private get slot(): { held: Held } | undefined {
+  protected get slot(): { held: Held } | undefined {
     return this.slots.at(-1);
   }
 
@@ -273,10 +273,14 @@ export abstract class LanceFolder {
     return db;
   }
 
-  /** What was read of each open table: documents by key, and the text of its records. */
+  /** What was read of each open table: documents by key, the text of its records, and the ids of cached vectors. */
   protected readonly tableReads = new WeakMap<
     Lance.Table,
-    { held: TableReads<{ source: SourceRow; seq: number }>; records: TableReads<string> }
+    {
+      held: TableReads<{ source: SourceRow; seq: number }>;
+      records: TableReads<string>;
+      cached: TableReads<bigint>;
+    }
   >();
 
   /** Set once the server writes the folder with other embedders, through another store. */
