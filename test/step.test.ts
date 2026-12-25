@@ -327,6 +327,22 @@ test("upkeep that fails blocks no later write", { timeout }, async (t) => {
   assert.equal((await index.list()).documents.length, 3);
 });
 
+test("more rows may wait outside the text index of a large table", { timeout }, async (t) => {
+  const { store } = await program(t, await folder(t));
+  const due = async (indexed: number, waiting: number) => {
+    const table = {
+      listIndices: async () => [{ name: "text", columns: ["_searchText"] }],
+      indexStats: async () => ({ numIndexedRows: indexed, numUnindexedRows: waiting }),
+    };
+    const mock = t.mock.method(store as never, "table" as never, async () => table);
+    const found = await store["behindIndex"]();
+    mock.mock.restore();
+    return found !== undefined;
+  };
+  assert.deepEqual([await due(1_000, 500), await due(1_000, 501)], [false, true]);
+  assert.deepEqual([await due(398_000, 2_000), await due(398_000, 2_100)], [false, true]);
+});
+
 test("saves go on beside the upkeep, in one program and across two", { timeout }, async (t) => {
   const dir = await folder(t);
   const { index, store, ledger } = await program(t, dir);

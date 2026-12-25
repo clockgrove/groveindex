@@ -392,6 +392,11 @@ const present = (v: unknown) => v !== null && v !== undefined;
  * three words about 0.12 ms of a processor, and taking 500 in costs what 2 to 7 such searches do.
  */
 const UNINDEXED_ROWS = 500;
+/**
+ * In a large table this share of its rows may wait: taking rows in writes the text index and those
+ * of the fields whole, so a fixed number would write them more often the larger they are.
+ */
+const UNINDEXED_SHARE = 0.005;
 /** What SQLite's file beside the ledger grows to before it is folded in: 1,000 pages of 4 KiB. */
 const LEDGER_ROOM = 4 * 1024 * 1024;
 /** How often the deletion of replaced files is tried again when a save comes between. */
@@ -2038,7 +2043,11 @@ export class LanceStore implements Store {
     const t = await this.table(this.layout.rowsName, "read");
     const text = t && (await t.listIndices()).find(({ columns }) => columns[0] === "_searchText");
     const stats = text && (await t.indexStats(text.name));
-    return stats && stats.numUnindexedRows > UNINDEXED_ROWS ? t : undefined;
+    if (!stats) return undefined;
+    const rows = stats.numIndexedRows + stats.numUnindexedRows;
+    return stats.numUnindexedRows > Math.max(UNINDEXED_ROWS, UNINDEXED_SHARE * rows)
+      ? t
+      : undefined;
   }
 
   /**
@@ -2230,25 +2239,31 @@ export class LanceStore implements Store {
   }
 
   async removal(): Promise<RemovalStatus> {
-    const status = removalStatus(await this.removals());
-    if (!status.complete) return status;
-    // A copy in a bucket still holds them until its new base has landed and its old files are deleted.
     const ledger = await this.ledger();
+    const since = ledger?.oldestRemoval();
+    if (since !== undefined) return { complete: false, since: new Date(since).toISOString() };
+    // A copy in a bucket still holds them until its new base has landed and its old files are deleted.
     const behind = ledger?.copied() && (ledger.marks().base || ledger.deletes().length);
-    return behind ? { complete: false } : status;
+    return { complete: !behind };
   }
 
   /**
    * Whether a removal has waited long enough for its next step. The earlier version of a document
    * that was saved again waits longer for its first, the rewrite, unless it goes with another's.
    */
-  private readonly ripe = ({ at, rewrittenAt, replaced }: Removal) =>
+  private readonly ripe = ({
+    at,
+    rewrittenAt,
+    replaced,
+  }: Pick<Removal, "at" | "rewrittenAt" | "replaced">) =>
     Math.max(at, rewrittenAt) <
     Date.now() - (replaced && !rewrittenAt ? REPLACED_KEEP_MS : KEEP_VERSIONS_MS);
 
   /** The removals that wait for no rebuild. */
-  private async notRebuilding(held: Removal[]): Promise<Removal[]> {
-    const ready: Removal[] = [];
+  private async notRebuilding<T extends Pick<Removal, "at" | "rebuilding">>(
+    held: T[],
+  ): Promise<T[]> {
+    const ready: T[] = [];
     for (const removal of held) {
       const { rebuilding, at } = removal;
       const waits =
@@ -2262,7 +2277,8 @@ export class LanceStore implements Store {
 
   async eraseDue(): Promise<boolean> {
     await this.commit();
-    return (await this.notRebuilding(await this.removals())).some(this.ripe);
+    const next = (await this.ledger())?.nextErasures() ?? [];
+    return (await this.notRebuilding(next)).some(this.ripe);
   }
 
   /**
