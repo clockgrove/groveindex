@@ -267,7 +267,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `computeS` | step | Time spent converting, transcribing and embedding. |
 | `status` | request | The HTTP status. |
 | `outcome` | both | `ok`, or an [error code](errors.md). A step reports the last document that failed in it. |
-| `failure` | both, undeleted, restore-failed | What broke, when the server answers `internal`, a step could not write the index, a file could not be deleted or a restore failed: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
+| `failure` | both, upkeep, undeleted, restore-failed | What broke, when the server answers `internal`, an upkeep could not count the rows that wait (below), a step could not write the index, a file could not be deleted or a restore failed: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
 | `reason` | unready | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md). |
 | `table`, `repair` | damaged | The damaged table, and whether the server ends to be started again and repaired. |
 | `restore`, `snapshot` | restored, restore-failed | The id of the restore and, once it is made, of its snapshot. |
@@ -314,7 +314,7 @@ A field with no value is left out.
 
 Once about a tenth of the documents have changed, the upkeep writes the documents table again. With `--saved-in-copy`, saves then wait until the copy has those files. In a large index that takes longer than the 45 seconds a save waits, so a save gets `unavailable`: with 100,000 documents, for a minute or two. Nothing that was answered is lost, and sending the save again is safe. Searches go on.
 
-Saves go on beside the folder's upkeep and the publishes of its copy, and share the processor, the disk and the network with them. Where saves wait for the copy, a slow publish makes them slow by itself. Such work began `latencyMs` before the `time` of its line:
+Saves go on beside the folder's upkeep and the publishes of its copy, and share the processor, the disk and the network with them. Where saves wait for the copy, a slow publish makes them slow by itself. Such work began `latencyMs` before the `time` of its line. The first upkeep after a start began earlier still when it waited for a save between its two parts, as `latencyMs` leaves that wait out:
 
 ```json
 {
@@ -337,6 +337,7 @@ One upkeep can do several things, each an entry of `work`:
 | `latencyMs` | The time this took. |
 | `behind` | The rows that waited outside the table's index before it: 0 for a table that is gone, whose last files it deleted. Left out when they could not be counted. |
 | `failed` | `true` when it broke off, most often because a save came between. Part of it may be done. The next upkeep does the rest. |
+| `failure` | On an entry of its own, after one that lost to a save: why the rows that still waited could not be counted. The work is then tried again as if they were many. It has the form of a request's `failure`. |
 
 ```json
 {

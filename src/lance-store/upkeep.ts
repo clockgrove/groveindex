@@ -3,7 +3,7 @@ import { folderBytes } from "../durable.ts";
 import { tryLock } from "../ledger-lock.ts";
 import { endSignal, finishChanges } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
-import { operate, Operation, spent } from "../telemetry.ts";
+import { failureOf, operate, Operation, spent, type UpkeepWork } from "../telemetry.ts";
 import type * as Lance from "@lancedb/lancedb";
 import {
   KEEP_VERSIONS_MS,
@@ -17,8 +17,20 @@ import {
 import { LanceErasure } from "./erasure.ts";
 import { noted } from "./work.ts";
 
+/** What one upkeep did, and how long it worked, when it had something to do. Its waits do not count. */
+interface Took {
+  seconds?: number;
+  did: UpkeepWork[];
+}
+
 /** The least time between two looks for replaced files when some wait for a reader or for more changes. */
 const LOOK_GAP_MS = 30_000;
+
+/** So few rows outside the indexes that taking them in under the step lock is no more than a save's. */
+const FEW_ROWS = 64;
+
+/** How often a first upkeep takes a table's rows in beside the saves when a save wins each time. */
+const BESIDE_TRIES = 3;
 
 export abstract class LanceUpkeep extends LanceErasure {
   // Defined by the subjects that build on this one.
@@ -41,6 +53,8 @@ export abstract class LanceUpkeep extends LanceErasure {
   private putOff = false;
   /** That one lost a commit too, though it held the saves off while it wrote rows again. */
   private lostAgain = false;
+  /** No upkeep of this program has yet deleted what an earlier program left. */
+  private starting = true;
 
   /**
    * Starts a folder's upkeep beside its saves and searches when some is due. Nothing waits for it:
@@ -165,6 +179,20 @@ export abstract class LanceUpkeep extends LanceErasure {
     return undefined;
   }
 
+  /** Whether more rows of any table wait outside an index than a save in between would bring. */
+  private async outsideIndexes(): Promise<boolean> {
+    for (const name of await this.tablesHeld()) if (await this.manyOutside(name)) return true;
+    return false;
+  }
+
+  /** As `outsideIndexes`, of one table. */
+  private async manyOutside(name: string): Promise<boolean> {
+    const t = (await this.table(name, "read"))!;
+    for (const index of await t.listIndices())
+      if (((await t.indexStats(index.name))?.numUnindexedRows ?? 0) > FEW_ROWS) return true;
+    return false;
+  }
+
   /** Runs a folder's upkeep now, due or not, unless another program is at it. */
   private async tendNow(): Promise<void> {
     await this.commit();
@@ -193,20 +221,22 @@ export abstract class LanceUpkeep extends LanceErasure {
    * One call of a folder's upkeep, when rows outside the text index are about to slow searches,
    * those outside the cache's indexes to slow lookups, or a removal is to be erased. It holds the
    * upkeep lock, so one call runs per folder, and not the step lock, so saves go on. LanceDB lets a
-   * save win a conflict; the call that lost runs again under the step lock.
+   * save win a conflict; the call that lost runs again under the step lock. A program's first call
+   * takes that lock too, to delete what no version names, once the indexes are up to date.
    */
   private async tend(now = false): Promise<void> {
     const over = this.onBeside?.("upkeep");
-    const took: { seconds?: number } = {};
+    const took: Took = { did: [] };
     try {
       await this.tendOnce(now, took);
     } finally {
+      this.tended(performance.now() - (took.seconds ?? 0) * 1000, took.did);
       over?.(took.seconds);
     }
   }
 
-  /** As `tend`. Notes in `took` how long it worked, when it had something to do. */
-  private async tendOnce(now: boolean, took: { seconds?: number }): Promise<void> {
+  /** As `tend`. Notes in `took` what it did. */
+  private async tendOnce(now: boolean, took: Took): Promise<void> {
     if (!(await this.ledger())) return;
     // Media that was sent and that no job came to name, here and in the folder's copy.
     await (await import("../parts.ts")).sweepParts(this.dir);
@@ -218,6 +248,16 @@ export abstract class LanceUpkeep extends LanceErasure {
     this.lookDue = false;
     if (!behind && !uncovered && !erasing && !this.short && !outgrown.length && !this.putOff)
       return;
+    // An upkeep that deletes also takes the rows that wait into the indexes, which can be long work.
+    // So the first one does that beside the saves, and leaves little for its hold of the step lock.
+    // After a save that was refused for want of room it deletes at once if hardly a row waits.
+    const first =
+      this.starting && !this.lostUpkeep && (!this.short || (await this.outsideIndexes()));
+    if (first) {
+      const held = tryLock(this.dir, "upkeep");
+      if (!held) return this.leaveLook(outgrown);
+      await this.atWork({ held, did: took.did }, took, () => this.indexFirst(took.did));
+    }
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
     // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
     let alone: { release(): Promise<void> } | undefined;
@@ -237,22 +277,24 @@ export abstract class LanceUpkeep extends LanceErasure {
         throw error;
       }
     const held = tryLock(this.dir, "upkeep");
-    // Another call does it, but may not look for replaced files.
     if (!held) {
-      if (outgrown.length) this.lookLater(Date.now() + LOOK_GAP_MS);
+      this.leaveLook(outgrown);
+      if (first) {
+        // Its deletion is still to come, though no row may wait any more that makes one due.
+        this.putOff = true;
+        this.lookLater(Date.now() + LOOK_GAP_MS);
+      }
       return alone?.release();
     }
-    const turn: Turn = { held, did: [] };
-    const began = performance.now();
-    this.worked.since = began;
-    try {
+    const turn: Turn = { held, did: took.did };
+    const work = async () => {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
       const cache = await this.table("vectors", "read");
       if (alone && this.untidy) {
         for (const name of await this.tablesHeld())
           await this.pruneHeld(turn.did, name, cutoff, true);
-        this.untidy = false;
+        this.untidy = this.starting = false;
       }
       this.putOff = false;
       // Only a call that lost to a save keeps the saves waiting for all of its work.
@@ -307,6 +349,9 @@ export abstract class LanceUpkeep extends LanceErasure {
         await this.eraseNow(turn, {}, alone, briefly);
       }
       this.lostUpkeep = this.lostAgain = false;
+    };
+    try {
+      await this.atWork(turn, took, work);
     } catch (error) {
       // Whatever ended it, it may have left files that no version names.
       this.untidy = true;
@@ -316,14 +361,65 @@ export abstract class LanceUpkeep extends LanceErasure {
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
-      took.seconds = (performance.now() - began) / 1000;
+      await alone?.release();
+    }
+  }
+
+  /**
+   * Takes the rows that wait into the indexes of every table, beside the saves. Where that loses to
+   * a save and many rows still wait, or they cannot be counted, it is done again, also beside the
+   * saves. A table where it fails, or loses each time, keeps no other from its turn, and does not
+   * end the upkeep: the deletion under the step lock comes next. It clears what the failure left,
+   * makes room on a full disk, and does the same work again. If it fails too, its error is the
+   * upkeep's.
+   */
+  private async indexFirst(did: UpkeepWork[]): Promise<void> {
+    const cutoff = Date.now() - KEEP_VERSIONS_MS;
+    for (const name of await this.tablesHeld())
+      for (let tries = 1; ; tries++)
+        try {
+          await this.pruneHeld(did, name, cutoff);
+          break;
+        } catch (error) {
+          // The log's entry for it says that it failed.
+          if (!isConflict(error) || tries === BESIDE_TRIES) break;
+          if (!(await this.manyLeft(did, name))) break;
+        }
+  }
+
+  /**
+   * As `manyOutside`, after a lost commit. Rows that cannot be counted may be many, so they are not
+   * left to the hold of the step lock. The log is told why they could not.
+   */
+  private async manyLeft(did: UpkeepWork[], table: string): Promise<boolean> {
+    const began = performance.now();
+    try {
+      return await this.manyOutside(table);
+    } catch (error) {
+      const ms = performance.now() - began;
+      did.push({ kind: "indexes", table, ms, failed: true, failure: failureOf(error) });
+      return true;
+    }
+  }
+
+  /** Another program's upkeep is at work, which may not look for replaced files. */
+  private leaveLook(outgrown: string[]): void {
+    if (outgrown.length) this.lookLater(Date.now() + LOOK_GAP_MS);
+  }
+
+  /** Runs and times the work of an upkeep that holds the upkeep lock, and lets go of that lock. */
+  private async atWork(turn: Turn, took: Took, work: () => Promise<void>): Promise<void> {
+    const began = performance.now();
+    this.worked.since = began;
+    try {
+      await work();
+    } finally {
+      took.seconds = (took.seconds ?? 0) + (performance.now() - began) / 1000;
       this.worked.ms = this.workedMs;
       this.worked.since = undefined;
       // What it replaced goes too, also when nothing changes any more.
       this.lookLater();
       turn.held?.release();
-      await alone?.release();
-      this.tended(began, turn.did);
     }
   }
 }
