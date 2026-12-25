@@ -48,28 +48,29 @@ console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option                  | Default                    | What it is                                                                                                   |
-| ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `store`                 | unless `indexes`           | The store to open. The server closes its index on shutdown.                                                  |
-| `collection`            | `default`                  | The collection to serve from `store`.                                                                        |
-| `fields`                | none                       | With `store`: [fields of your own](#declare-fields) that the collection declares.                            |
-| `indexes`               | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root.     |
-| `keys`                  | required                   | API key entries. May be empty with signing keys.                                                             |
-| `signingKeys`           | none                       | Public [signing-key entries](access.md#signed-tokens).                                                       |
-| `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                      |
-| `metricsKeys`           | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                          |
-| `log`                   | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                                |
-| `clockSkewS`            | 60                         | Tolerance for a token issued in the future, in seconds.                                                      |
-| `host`                  | `127.0.0.1`                | The address to listen on.                                                                                    |
-| `port`                  | `0` (any free port)        | The port.                                                                                                    |
-| `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                         |
-| `cacheLimit`            | a quarter of memory        | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory).          |
-| `bodyBudget`            | an eighth of memory        | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory).         |
-| `stopTimeoutMs`         | 20000                      | Milliseconds the work in progress may finish once `close()` or a signal stops the server (0 to 600000).      |
-| `documentTimeoutMs`     | 600000                     | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages. |
-| `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                    |
-| `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                         |
-| `mcpForIndex`           | none                       | Builds a handler from one queued index and its private state directory.                                      |
+| Option                  | Default                    | What it is                                                                                                                                       |
+| ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `store`                 | unless `indexes`           | The store to open. The server closes its index on shutdown.                                                                                      |
+| `collection`            | `default`                  | The collection to serve from `store`.                                                                                                            |
+| `fields`                | none                       | With `store`: [fields of your own](#declare-fields) that the collection declares.                                                                |
+| `indexes`               | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root.                                         |
+| `keys`                  | required                   | API key entries. May be empty with signing keys.                                                                                                 |
+| `signingKeys`           | none                       | Public [signing-key entries](access.md#signed-tokens).                                                                                           |
+| `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                                                          |
+| `metricsKeys`           | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                                                              |
+| `log`                   | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                                                                    |
+| `clockSkewS`            | 60                         | Tolerance for a token issued in the future, in seconds.                                                                                          |
+| `host`                  | `127.0.0.1`                | The address to listen on.                                                                                                                        |
+| `port`                  | `0` (any free port)        | The port.                                                                                                                                        |
+| `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                                                             |
+| `cacheLimit`            | a quarter of memory        | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory).                                              |
+| `bodyBudget`            | an eighth of memory        | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory).                                             |
+| `stopTimeoutMs`         | 20000                      | Milliseconds the work in progress may finish once `close()` or a signal stops the server (0 to 600000).                                          |
+| `documentTimeoutMs`     | 600000                     | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages.                                     |
+| `onDamaged`             | none                       | Called when the server found its index damaged and the copy can [repair it](operations.md#a-damaged-index): close the server and start it again. |
+| `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                                                        |
+| `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                                                             |
+| `mcpForIndex`           | none                       | Builds a handler from one queued index and its private state directory.                                                                          |
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP writes as HTTP requests do. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
@@ -134,7 +135,7 @@ Before sending traffic, call `POST /v1/collections/{collection}/warm` with the A
 The probes require no API key. They return an empty body, except that `/readyz` names the reason with its 503.
 
 - `GET /healthz` returns 200 while the process is up.
-- `GET /readyz` returns 200 when the store root is reachable, this version can read the [index format](concepts.md#index-format), the served collections were built by the same embedders, and their query models are loaded, or 503 otherwise, with an [error](#errors) body that holds only a code and a fixed sentence: `unavailable` while the index is not opened, the models are not loaded or the index cannot be read where it is kept, else the code a search would get, such as `embedder_changed`. It never holds that error's own message, hint or details. Those go to the [log](operations.md#logs), which gets one line when a reason begins. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
+- `GET /readyz` returns 200 when the store root is reachable, this version can read the [index format](concepts.md#index-format), the served collections were built by the same embedders, and their query models are loaded, or 503 otherwise, with an [error](#errors) body that holds only a code and a fixed sentence: `unavailable` while the index is not opened, the models are not loaded, the index cannot be read where it is kept or a [repaired index](operations.md#a-damaged-index) is still being read, else the code a search would get, such as `embedder_changed`. It never holds that error's own message, hint or details. Those go to the [log](operations.md#logs), which gets one line when a reason begins. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
 - `GET /writez` returns 200 from a server that takes saves, and 503 from one that [follows a copy or lost its own](operations.md#a-copy-in-a-bucket) to another server.
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.

@@ -3,6 +3,8 @@
  * call for this list, so the few fields it takes are read from the manifest's protobuf record here.
  * A manifest that could name a kind of file this reader does not know is refused.
  */
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 
 /** A file of a table, named below the table's folder. Its size is absent where the manifest has none. */
@@ -132,4 +134,44 @@ export function manifestFiles(file: Buffer): { version: number; files: TableFile
     }
   }
   return { version: Number(one(manifest, 3) ?? 0), files };
+}
+
+/** LanceDB names a manifest by its version, or by the largest 64-bit number less its version. */
+export const versionOf = (name: string) => {
+  const n = BigInt(name.slice(0, -".manifest".length));
+  return name.length === 29 ? 2n ** 64n - 1n - n : n;
+};
+
+/**
+ * The newest manifest file of a table folder. A folder without its first version is no table: it
+ * is being made, or was left by a program that was killed while it made one.
+ */
+export async function newest(tableDir: string): Promise<string | undefined> {
+  const names = await readdir(join(tableDir, "_versions")).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const found = names.filter((name) => /^\d+\.manifest$/.test(name));
+  return found.sort((a, b) => (versionOf(a) < versionOf(b) ? -1 : 1)).at(-1);
+}
+
+/**
+ * Whether a file of the table in `folder` is lost: its newest version is older than `least`, or
+ * names a file that is missing or not of its size. A manifest that cannot be read is not judged
+ * here: opening the table says what is wrong. The caller keeps the deletion of old versions out.
+ */
+export async function lacksFile(folder: string, least = 0): Promise<boolean> {
+  const manifest = await newest(folder);
+  if (!manifest || versionOf(manifest) < BigInt(least)) return true;
+  let files: TableFile[];
+  try {
+    files = manifestFiles(await readFile(join(folder, "_versions", manifest))).files;
+  } catch {
+    return false;
+  }
+  for (const { path, size } of files) {
+    const found = await stat(join(folder, path)).catch(() => undefined);
+    if (!found || (size && found.size !== size)) return true;
+  }
+  return false;
 }

@@ -112,11 +112,23 @@ Where the disk goes with the server, as in a container, start it with `--saved-i
 
 A copy that needs a feature this version does not know is refused with `index_format_unsupported`, and is not taken over. So is a bucket that holds an index LanceDB itself wrote there: build the index again under an empty prefix.
 
+### A damaged index
+
+When a read, a save or the upkeep fails on a file of a table, the server looks at the files themselves. When one of the newest version is missing or unreadable, it logs one line with `"event":"damaged"`. What follows depends on the copy:
+
+- **With `--saved-in-copy`** the copy holds every answered save, so the server repairs the index. It checks that the bucket has every file of the copy, leaves a note of the damage beside it and in the folder, answers `unavailable` from then on and exits with code 75. Docker and Cloudflare start it again. That start downloads every file, whatever the disk holds, and `/readyz` answers 200 once the whole index was read and is whole. Jobs that were accepted go on, and removals that were not finished are finished. A save that was not answered may be lost: send it again.
+- **When the copy is damaged too,** the server stays up and does not start again and again. If the copy lacks a file, nothing is replaced. If the index is still damaged after the repair, `/readyz` stays 503 and the log says `store_corrupt`. Another start on the same folder does not download everything again. Restore a [backup](#back-up-and-restore), or rebuild the index.
+- **With a copy that follows in the background,** nothing is replaced by itself, as the copy can lack the last saves. Stop the server and run [`gidx adopt`](cli.md#gidx-adopt) with a new, empty folder: the saves that `copy.lacking` counts are lost. Or rebuild the index.
+- **When the folder's `ledger.db` is damaged,** a start is refused with `store_corrupt`, and nothing is changed: without it the server cannot tell whose index the folder holds. With `--saved-in-copy`, start with a new, empty folder.
+- **Without a copy,** restore a backup or [rebuild the index](errors.md).
+
+`damaged` in the status holds the table and what to do. A table that lacks a file, or has one cut short, is not published: the copy keeps the last whole version.
+
 The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.
 
 ## Logs
 
-The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), and one, `unready`, when `/readyz` begins to answer 503 for a new reason. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
+The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, and one, `damaged`, when the server finds [its index damaged](#a-damaged-index). Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
 
 A line never holds query text, a document's id or content, a file name, or a credential. An `unready` line holds the error's message, which can name the index folder, an embedder or a bucket. A collection the server does not have is left out, because its name is the caller's text.
 
@@ -137,26 +149,27 @@ A line never holds query text, a document's id or content, a file name, or a cre
 }
 ```
 
-| Field               | On      | What it is                                                                                                                                                                               |
-| ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `event`             | both    | `request`, `step`, `elsewhere` or `unready`.                                                                                                                                             |
-| `requestId`         | request | A new id, also returned in the `X-Request-Id` response header.                                                                                                                           |
-| `tenant`            | both    | Always `default`.                                                                                                                                                                        |
-| `keyId`             | request | The API key's id.                                                                                                                                                                        |
-| `kid`, `sub`, `jti` | request | A [signed token](access.md#signed-tokens)'s signing key and claims.                                                                                                                      |
-| `job`               | step    | The job's id.                                                                                                                                                                            |
-| `operation`         | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`.                                         |
-| `collection`        | both    | The collection, when the path names one.                                                                                                                                                 |
-| `collections`       | request | The collections a find over several named.                                                                                                                                               |
-| `hits`              | request | Hits returned, for a find.                                                                                                                                                               |
-| `latencyMs`         | both    | Time taken.                                                                                                                                                                              |
-| `computeS`          | step    | Time spent converting, transcribing and embedding.                                                                                                                                       |
-| `status`            | request | The HTTP status.                                                                                                                                                                         |
-| `outcome`           | both    | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                                                                                 |
-| `failure`           | both    | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
-| `reason`            | unready | What keeps the server from being ready: `starting`, `models`, `store`, or an [error code](errors.md).                                                                                    |
-| `message`           | unready | The reason in words: the error's own message when the reason is an error code.                                                                                                           |
-| `usage`             | both    | The units used, below.                                                                                                                                                                   |
+| Field               | On               | What it is                                                                                                                                                                               |
+| ------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event`             | both             | `request`, `step`, `elsewhere`, `unready` or `damaged`.                                                                                                                                  |
+| `requestId`         | request          | A new id, also returned in the `X-Request-Id` response header.                                                                                                                           |
+| `tenant`            | both             | Always `default`.                                                                                                                                                                        |
+| `keyId`             | request          | The API key's id.                                                                                                                                                                        |
+| `kid`, `sub`, `jti` | request          | A [signed token](access.md#signed-tokens)'s signing key and claims.                                                                                                                      |
+| `job`               | step             | The job's id.                                                                                                                                                                            |
+| `operation`         | request          | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`.                                         |
+| `collection`        | both             | The collection, when the path names one.                                                                                                                                                 |
+| `collections`       | request          | The collections a find over several named.                                                                                                                                               |
+| `hits`              | request          | Hits returned, for a find.                                                                                                                                                               |
+| `latencyMs`         | both             | Time taken.                                                                                                                                                                              |
+| `computeS`          | step             | Time spent converting, transcribing and embedding.                                                                                                                                       |
+| `status`            | request          | The HTTP status.                                                                                                                                                                         |
+| `outcome`           | both             | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                                                                                 |
+| `failure`           | both             | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
+| `reason`            | unready          | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md).                     |
+| `table`, `repair`   | damaged          | The damaged table, and whether the server ends to be started again and repaired.                                                                                                         |
+| `message`           | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code.                                                                                              |
+| `usage`             | both             | The units used, below.                                                                                                                                                                   |
 
 Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search each of its stages. Stages can overlap.
 

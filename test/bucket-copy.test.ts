@@ -32,6 +32,7 @@ import {
   S3Client,
   S3ServiceException,
 } from "@aws-sdk/client-s3";
+import * as lancedb from "@lancedb/lancedb";
 import {
   adopt,
   type Bucket,
@@ -40,6 +41,7 @@ import {
   Replaced,
   restore,
 } from "../src/bucket-copy.ts";
+import { versionOf } from "../src/lance-files.ts";
 import { COPIED, Ledger } from "../src/ledger.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
@@ -872,6 +874,46 @@ test("a table folder that is missing or half there fails the publish, and nothin
       /not there/,
     );
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
+});
+
+test("a damaged version never replaces the good one of the copy", { skip: noBucket }, async (t) => {
+  const { bucket, copy, dir, work } = await folderWithCopy(t);
+  await copy.publish();
+  const good = (await bucket.current()).tables;
+  const files = () => readdir(join(dir, "documents.lance/data"));
+  const versions = () => readdir(join(dir, "documents.lance/_versions"));
+  const held = await files();
+  const oldest = (await versions())
+    .filter((name) => /^\d/.test(name))
+    .sort()
+    .at(-1)!;
+  await work();
+  const fresh = (await files()).find((name) => !held.includes(name))!;
+  const path = join(dir, "documents.lance/data", fresh);
+  const bytes = await readFile(path);
+  await truncate(path, bytes.length >> 1);
+  await assert.rejects(copy.publish(), { code: "store_corrupt", message: /not of its size/ });
+  await rm(path);
+  await assert.rejects(copy.publish(), { code: "store_corrupt", message: /lacks a file/ });
+  // LanceDB opens an older version when the newest are lost, and gives their numbers to other saves.
+  const published = Number(versionOf(good.documents!.match(/\d+\.manifest/)![0]));
+  const [last] = (await versions()).filter((name) => good.documents!.includes(name));
+  for (const name of await versions())
+    if (/^\d/.test(name) && name <= last!) await rm(join(dir, "documents.lance/_versions", name));
+  const db = await lancedb.connect(dir);
+  const older = await db.openTable("documents");
+  for (const more of [0, 1]) {
+    await older.delete(`id = 'd${20 + more}'`);
+    assert.equal(await older.version(), published + more);
+    await assert.rejects(copy.publish(), { code: "store_corrupt", message: /lost the version/ });
+    assert.equal(await copy.strays("documents"), true);
+  }
+  older.close();
+  for (const name of await versions())
+    if (name !== oldest) await rm(join(dir, "documents.lance/_versions", name));
+  await assert.rejects(copy.publish(), { code: "store_corrupt", message: /lost the version/ });
+  assert.deepEqual((await bucket.current()).tables, good);
+  assert.equal(await copy.complete(), true);
 });
 
 test("an erase, then a kill before the publish: the next program's publish leaves the id in no file", {
