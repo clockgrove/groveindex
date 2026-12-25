@@ -31,6 +31,7 @@ import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, operate, Operation, operation } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
+import { checkOwn, own } from "./own.ts";
 
 export type Mcp = {
   (request: Request): Promise<Response>;
@@ -213,6 +214,7 @@ export class Tenant {
     if (o.fields !== undefined && o.store === undefined) {
       throw new GroveIndexError("invalid_input", "An open index has declared its fields already.");
     }
+    for (const index of o.indexes ?? []) checkOwn("index", index);
     const tenant = new Tenant(
       queryCaps(o.queryCaps),
       o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
@@ -518,7 +520,7 @@ export class Tenant {
         await beforeRead?.();
         return work();
       });
-    return {
+    return own<Index & ExampleSearch>("index", {
       format: index.format?.bind(index),
       warm: (options) => read(() => index.warm(options)),
       describe: (options) => read(() => index.describe(options)),
@@ -604,7 +606,7 @@ export class Tenant {
         used(result.removed);
         return result;
       },
-    };
+    });
   }
 
   /** Ends the requests in progress. */

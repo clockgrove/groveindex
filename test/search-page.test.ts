@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import { readFile } from "node:fs/promises";
 import { findAcross } from "../src/find-across.ts";
 import { LocalIndex } from "../src/local.ts";
-import type { Reranker } from "../src/rerank.ts";
+import { type Reranker, rerankerOf } from "../src/rerank.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -150,10 +150,14 @@ test("find bounds text-only excerpts around the match", async (t) => {
 
 test("reranker receives full row text before passage selection", async (t) => {
   const calls: string[][] = [];
-  const index = await open(t, "books", async (_, texts) => {
-    calls.push(texts);
-    return texts.map(() => 1);
-  });
+  const index = await open(
+    t,
+    "books",
+    rerankerOf(async (_, texts) => {
+      calls.push(texts);
+      return texts.map(() => 1);
+    }),
+  );
   const text = "priority " + "plain ".repeat(200) + "zirconium";
   await syncText(index, text);
   const [hit] = (await index.find({ words: "zirconium", mode: "keyword" })).hits;

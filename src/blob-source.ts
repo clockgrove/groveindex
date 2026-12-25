@@ -14,6 +14,7 @@ import {
 import { readFetch, readOptions } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type CredentialsEnv, credentialValues, settingsInvalid } from "./open-store.ts";
+import { OWN, own } from "./own.ts";
 
 export interface BlobSourceSettings {
   /** A folder path, file:///root, https://host/base or s3://bucket[/prefix]. */
@@ -24,8 +25,6 @@ export interface BlobSourceSettings {
   credentialsEnv?: Pick<CredentialsEnv, "accessKeyId" | "secretAccessKey" | "sessionToken">;
   /** The environment credentials are read from; process.env when absent. */
   env?: Record<string, string | undefined>;
-  /** Store adapters registered after GroveStore's built-ins, so one replaces the built-in of its scheme. */
-  adapters?: StoreAdapter[];
   /** The fetch an https:// source reads with; the global fetch when absent. */
   fetch?: typeof fetch;
 }
@@ -35,7 +34,9 @@ export type BlobRead =
   | { found: false; reason: "missing" | "refused" }
   | { found: false; reason: "mismatch"; actual: string };
 
+/** Media by hash, from `openBlobSource`. */
 export interface BlobSource {
+  readonly [OWN]: "blob source";
   /** The source's URI, without credentials. */
   readonly uri: string;
   /** Reads `<root>/sha256/<hex>`, verified against its hash by the store. */
@@ -204,6 +205,14 @@ function cancellableS3(): StoreAdapter {
 }
 
 export async function openBlobSource(settings: BlobSourceSettings): Promise<BlobSource> {
+  return openBlobSourceOver(settings, cancellableS3());
+}
+
+/** `openBlobSource`, reading an `s3://` source through the given adapter. */
+export async function openBlobSourceOver(
+  settings: BlobSourceSettings,
+  s3: StoreAdapter,
+): Promise<BlobSource> {
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(settings.uri)?.[1]?.toLowerCase();
   let target: string;
   let credentialSources: CredentialSource[] = [];
@@ -225,8 +234,7 @@ export async function openBlobSource(settings: BlobSourceSettings): Promise<Blob
   let store: Awaited<ReturnType<typeof openBlobStore>>;
   try {
     store = await openBlobStore(target, {
-      adapters:
-        scheme === "s3" ? [cancellableS3(), ...(settings.adapters ?? [])] : settings.adapters,
+      adapters: [s3],
       credentialSources,
       fetch: readFetch(settings.fetch),
     });
@@ -235,7 +243,7 @@ export async function openBlobSource(settings: BlobSourceSettings): Promise<Blob
     throw cause;
   }
 
-  return {
+  return own<BlobSource>("blob source", {
     uri: settings.uri,
     async read(hex, limits) {
       checkHash(hex);
@@ -243,7 +251,6 @@ export async function openBlobSource(settings: BlobSourceSettings): Promise<Blob
         if (!limits) return { found: true, bytes: await store.get(hex) };
         if (scheme === "https") {
           const bounded = await openBlobStore(target, {
-            adapters: settings.adapters,
             fetch: limitedFetch(settings.fetch ?? fetch, limits),
           });
           return { found: true, bytes: await bounded.get(hex) };
@@ -270,5 +277,5 @@ export async function openBlobSource(settings: BlobSourceSettings): Promise<Blob
         });
       }
     },
-  };
+  });
 }

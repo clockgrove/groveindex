@@ -6,7 +6,7 @@ Start with the [README](../README.md) to install GroveIndex and run a first sear
 | ------------------------------------- | --------------------------------------------------------------------------------------- |
 | [Concepts](concepts.md)               | Understand documents, views, fields, collections, spaces, freshness and origins         |
 | [Command line](cli.md)                | Look up a `gidx` command, option, environment variable or output format                 |
-| [Library](library.md)                 | Use the `Index` contract, a query, a hit or a filter from TypeScript                    |
+| [Library](library.md)                 | Use the `Index` methods, a query, a hit or a filter from TypeScript                     |
 | [Library reference](reference.md)     | Look up the exact declaration of an export                                              |
 | [Agent push](agents.md)               | Put a web scrape, a crawl, a retrieve or a blob fetch, or a saved result by path        |
 | [Recipes](recipes.md)                 | Index your own catalog, push agent content, serve, store remotely, search public images |

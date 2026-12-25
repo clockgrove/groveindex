@@ -62,6 +62,7 @@ import { patch, remove } from "./local/change.ts";
 import { finishRemoval, tend } from "./local/upkeep.ts";
 import { readStatus } from "./local/status.ts";
 import { jobs, submit, job, controlJob, queue, stopJobs } from "./local/jobs.ts";
+import { OWN, checkOwn } from "./own.ts";
 
 export type { LocalIndexOptions } from "./local/options.ts";
 
@@ -107,6 +108,9 @@ function reportsDamage(index: LocalIndex): LocalIndex {
 
 export class LocalIndex implements Index {
   readonly backend = "local";
+  get [OWN]() {
+    return "index" as const;
+  }
   readonly collection: string;
   private readonly state: IndexState;
   readonly readsViews = true;
@@ -187,6 +191,7 @@ export class LocalIndex implements Index {
   }
 
   static async open(o: LocalOptions): Promise<LocalIndex> {
+    if (o.reranker) checkOwn("reranker", o.reranker);
     const encoders = [o.embedder, ...(o.spaces ?? [])].filter((space) => space.passageModel);
     if (new Set(encoders.map((space) => space.passageModel)).size > 1) {
       throw invalid("An index supports only one passage model.", {

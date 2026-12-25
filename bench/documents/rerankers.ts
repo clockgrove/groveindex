@@ -17,7 +17,7 @@ import {
   TEXT_MANIFEST,
 } from "../../src/model-manifest.ts";
 import { defaultModelsDir } from "../../src/paths.ts";
-import { type Reranker, RERANK_LIMIT } from "../../src/rerank.ts";
+import { RERANK_LIMIT, type Scorer, rerankerOf } from "../../src/rerank.ts";
 import { setupModel } from "../../src/setup.ts";
 import { sha256Hex } from "../../src/source.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
@@ -69,7 +69,7 @@ function halves(questions: Question[]) {
 }
 
 /** Any cross-encoder transformers.js runs, with the tokens its own tokenizer puts around a pair. */
-async function loadCandidate(modelsDir: string, manifest: ModelManifest): Promise<Reranker> {
+async function loadCandidate(modelsDir: string, manifest: ModelManifest): Promise<Scorer> {
   const tjs = await import("@huggingface/transformers");
   const dir = join(modelsDir, manifest.id);
   const tokenizer = await tjs.AutoTokenizer.from_pretrained(dir, { local_files_only: true });
@@ -95,7 +95,7 @@ async function loadCandidate(modelsDir: string, manifest: ModelManifest): Promis
 }
 
 /** The model's scores, each pair scored once and kept in `file`. */
-async function remembering(score: Reranker, file: string): Promise<Reranker> {
+async function remembering(score: Scorer, file: string): Promise<Scorer> {
   const known = new Map<string, number>();
   for (const line of (await readFile(file, "utf8").catch(() => "")).split("\n"))
     if (line) known.set(...(JSON.parse(line) as [string, number]));
@@ -140,15 +140,18 @@ const encoder = [TEXT_MANIFEST, BGE_MANIFEST, ...textModels.encoders].find(
 );
 if (!encoder) throw new Error(`There is no text model ${values.text}.`);
 const settings = values.read.split(",").map((read) => read.split("x").map(Number));
-let score: Reranker = async (_, texts) => texts.map((_, i) => -i);
+let score: Scorer = async (_, texts) => texts.map((_, i) => -i);
 let reads = RERANK_LIMIT;
 let passages = 1;
-const reranker = Object.defineProperties(((query, texts) => score(query, texts)) as Reranker, {
-  documents: { get: () => reads },
-  passages: { get: () => passages },
-  headings: { get: () => values.headings },
-  blend: { get: () => values.blend },
-});
+const reranker = Object.defineProperties(
+  rerankerOf((query, texts) => score(query, texts)),
+  {
+    documents: { get: () => reads },
+    passages: { get: () => passages },
+    headings: { get: () => values.headings },
+    blend: { get: () => values.blend },
+  },
+);
 try {
   let folder: string;
   let questions: Question[];
@@ -281,7 +284,7 @@ try {
     }
     if (!values["index-only"]) await measure("none");
     for (const id of values["index-only"] ? [] : values.reranker) {
-      let loaded: Reranker;
+      let loaded: Scorer;
       if (Object.hasOwn(HOSTED_RERANKERS, id)) {
         const name = id as keyof typeof HOSTED_RERANKERS;
         // Billed. The scores are kept in `--scores`, so a second run pays nothing.

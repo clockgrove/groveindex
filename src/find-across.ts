@@ -12,6 +12,7 @@ import { readOptions, withDeadline } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { RRF_K, type SignalName, fuseGroups, poolFor } from "./find.ts";
 import { searchPage } from "./search-page.ts";
+import { checkOwn } from "./own.ts";
 
 const signalKey = (s: Signal): string => `${s.signal}:${s.space ?? ""}:${s.example ?? ""}`;
 
@@ -98,8 +99,9 @@ async function searchable(index: Index): Promise<Searchable> {
   }
 }
 
-/** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
+/** One query across several indexes, local or served; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
+  for (const index of indexes) checkOwn("index", index);
   return withDeadline(query, () => searchIndexes(indexes, query));
 }
 

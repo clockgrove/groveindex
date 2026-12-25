@@ -1,5 +1,6 @@
 import type { Index } from "../../src/contract/index-interface.ts";
 import { GroveIndexError } from "../../src/errors.ts";
+import { own } from "../../src/own.ts";
 
 const roundTrip = <T>(value: T): T =>
   value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
@@ -33,7 +34,7 @@ export function jsonIndex(inner: Index): Index {
       });
     }
   };
-  return {
+  return own<Index>("index", {
     warm: (o) => call((x) => inner.warm(x), o),
     describe: (o) => call((x) => inner.describe(x), o),
     collections: (o) => call((x) => inner.collections(x), o),
@@ -48,7 +49,10 @@ export function jsonIndex(inner: Index): Index {
     outliers: (r) => call((x) => inner.outliers(x), r),
     status: (o) => call((x) => inner.status(x), o),
     put: (d, o) => call((x, y) => inner.put(x, y), d, o),
+    submit: (r) => call((x) => inner.submit(x), r),
+    job: (id) => call((x) => inner.job(x), id),
+    controlJob: (id, action) => call((x, y) => inner.controlJob(x, y), id, action),
     patch: (selector, fields) => call((x, y) => inner.patch(x, y), selector, fields),
     remove: (ids) => call((x) => inner.remove(x), ids),
-  };
+  });
 }

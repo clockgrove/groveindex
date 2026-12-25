@@ -65,6 +65,7 @@ import {
 } from "./routes.ts";
 import { failureOf, isDocumentFailure, sendInParts, withBase64 } from "./client-parts.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
+import { OWN } from "./own.ts";
 
 export type { CollectionInfo } from "./collections.ts";
 export type * from "./contract/baseline.ts";
@@ -206,6 +207,9 @@ async function bounded<T>(
 }
 
 export class GroveIndexClient implements Index {
+  get [OWN]() {
+    return "index" as const;
+  }
   private readonly url: string;
   private readonly key: string;
   private readonly collection: string;

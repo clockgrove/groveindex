@@ -18,6 +18,7 @@ import { type RunningServer, startServer } from "../src/server.ts";
 import { type Source, type SourceDocument, sha256Hex } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS, viewSource, withHead } from "./helpers/source.ts";
+import { own } from "../src/own.ts";
 
 const TEST_KEY = bearer;
 const KEY_VARIABLE = "GROVEINDEX_SERVER_TEST_KEY";
@@ -154,24 +155,27 @@ describe("a GroveIndex server over loopback HTTP", () => {
   it("refuses a missing or wrong key with unauthorized before any work", async () => {
     const inner = await local("project");
     const calls: string[] = [];
-    const spy = Object.fromEntries(
-      [
-        "describe",
-        "status",
-        "sync",
-        "pending",
-        "heldViews",
-        "find",
-        "exampleVector",
-        "outliers",
-      ].map((m) => [
-        m,
-        (...args: unknown[]) => {
-          calls.push(m);
-          return (inner as unknown as Record<string, (...a: unknown[]) => unknown>)[m]?.(...args);
-        },
-      ]),
-    ) as unknown as Index;
+    const spy = own<Index>(
+      "index",
+      Object.fromEntries(
+        [
+          "describe",
+          "status",
+          "sync",
+          "pending",
+          "heldViews",
+          "find",
+          "exampleVector",
+          "outliers",
+        ].map((m) => [
+          m,
+          (...args: unknown[]) => {
+            calls.push(m);
+            return (inner as unknown as Record<string, (...a: unknown[]) => unknown>)[m]?.(...args);
+          },
+        ]),
+      ) as unknown as Index,
+    );
     const { url } = await serve(spy);
     calls.length = 0;
 

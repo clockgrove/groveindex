@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { rerankerOf } from "../src/rerank.ts";
 
 it("reranks before limiting, keeping tied hits in fusion order and preserving signals", async (t) => {
   const dir = await tempDir("rerank");
@@ -11,11 +12,11 @@ it("reranks before limiting, keeping tied hits in fusion order and preserving si
     dir,
     fields: {},
     embedder: new ScriptedEmbedder(),
-    reranker: async (query, texts) => {
+    reranker: rerankerOf(async (query, texts) => {
       assert.equal(query, "garden");
       calls.push(texts);
       return texts.map((_, i) => Number(i === 9));
-    },
+    }),
   });
   t.after(async () => {
     await index.close();
@@ -44,7 +45,7 @@ it("keeps media-only and example searches out of the cross-encoder", async (t) =
     dir,
     fields: {},
     embedder: new ScriptedEmbedder(),
-    reranker: async () => assert.fail("unexpected rerank"),
+    reranker: rerankerOf(async () => assert.fail("unexpected rerank")),
   });
   t.after(async () => {
     await index.close();
@@ -70,10 +71,10 @@ it("reads passages only, and leaves a picture at the place the search gave it", 
     fields: {},
     embedder: new ScriptedEmbedder(),
     // It turns the order it is given around.
-    reranker: async (_, texts) => {
+    reranker: rerankerOf(async (_, texts) => {
       if (reranking) read.push(...texts);
       return texts.map((_, i) => (reranking ? i : -i));
-    },
+    }),
   });
   t.after(async () => {
     await index.close();

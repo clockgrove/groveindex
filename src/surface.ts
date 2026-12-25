@@ -67,6 +67,7 @@ import {
 } from "./baseline.ts";
 import { WEB_FIELDS, webSource } from "./web/source.ts";
 import { recordedServices } from "./web/service.ts";
+import { checkOwn } from "./own.ts";
 import type { PageCapture } from "@clockgrove/groveconvert/capture";
 
 export interface SurfaceOptions {
@@ -123,6 +124,7 @@ export type FolderOptions = Pick<
 };
 
 const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
+  checkOwn("index", index);
   const { fields, convertWith } = await index.describe(readOptions());
   return folderSource(folder, {
     sidecarFields: fields,
@@ -636,6 +638,7 @@ export async function folderStatus(
   folder: string,
   { checkDrift, ...o }: FolderOptions & { checkDrift?: boolean } & ReadOptions = {},
 ): Promise<IndexStatus> {
+  checkOwn("index", index);
   return withDeadline(o, async () => {
     const {
       decoders: _theirs,

@@ -11,7 +11,7 @@ import {
   StoreError,
   type StoreAdapter,
 } from "@clockgrove/grovestore";
-import { type BlobSourceSettings, openBlobSource } from "../src/blob-source.ts";
+import { type BlobSourceSettings, openBlobSource, openBlobSourceOver } from "../src/blob-source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -167,8 +167,8 @@ function s3Stub() {
 const CREDS_ENV = { credentialsEnv: { accessKeyId: "ID", secretAccessKey: "SECRET" } };
 const ENV = { ID: "AKID", SECRET: "shh" };
 
-async function readAll(settings: BlobSourceSettings) {
-  const source = await openBlobSource(settings);
+async function readAll(settings: BlobSourceSettings, adapter: StoreAdapter) {
+  const source = await openBlobSourceOver(settings, adapter);
   const got = await source.read(PRESENT_HASH);
   assert.ok(got.found);
   assert.deepEqual(Buffer.from(got.bytes), PRESENT);
@@ -179,13 +179,15 @@ async function readAll(settings: BlobSourceSettings) {
 describe("s3 source", () => {
   it("opens an AWS bucket with a region and the environment's key", async () => {
     const { opened, adapter } = s3Stub();
-    await readAll({
-      uri: "s3://bucket/pfx",
-      options: { region: "eu-west-1" },
-      ...CREDS_ENV,
-      env: { ...ENV, TOKEN: "tok" },
-      adapters: [adapter],
-    });
+    await readAll(
+      {
+        uri: "s3://bucket/pfx",
+        options: { region: "eu-west-1" },
+        ...CREDS_ENV,
+        env: { ...ENV, TOKEN: "tok" },
+      },
+      adapter,
+    );
     assert.equal(opened.length, 1);
     const { url, credential } = opened[0] as S3Opened;
     assert.equal(url.host, "bucket");
@@ -199,13 +201,15 @@ describe("s3 source", () => {
   it("passes a session token and reaches R2 by endpoint, path style", async () => {
     const { opened, adapter } = s3Stub();
     const endpoint = "https://acct.r2.cloudflarestorage.com";
-    await readAll({
-      uri: "s3://bucket/pfx",
-      options: { endpoint, region: "auto" },
-      credentialsEnv: { ...CREDS_ENV.credentialsEnv, sessionToken: "TOKEN" },
-      env: { ...ENV, TOKEN: "tok" },
-      adapters: [adapter],
-    });
+    await readAll(
+      {
+        uri: "s3://bucket/pfx",
+        options: { endpoint, region: "auto" },
+        credentialsEnv: { ...CREDS_ENV.credentialsEnv, sessionToken: "TOKEN" },
+        env: { ...ENV, TOKEN: "tok" },
+      },
+      adapter,
+    );
     const { url, credential } = opened[0] as S3Opened;
     assert.equal(url.host, "bucket");
     assert.equal(url.searchParams.get("endpoint"), endpoint);

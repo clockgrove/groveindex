@@ -9,7 +9,7 @@ import {
   hostedReranker,
 } from "../src/hosted/reranker.ts";
 import { LocalIndex } from "../src/local.ts";
-import type { Reranker } from "../src/rerank.ts";
+import { type Reranker, rerankerOf } from "../src/rerank.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -285,7 +285,7 @@ it("refuses an unknown name, a missing key, and a model without zero retention",
 
 it("makes a document's best passage the hit", async (t) => {
   const read: string[] = [];
-  const reranker: Reranker = Object.assign(
+  const reranker = rerankerOf(
     async (_: string, texts: string[]) => {
       read.push(...texts);
       return texts.map((text) => Number(text.includes("needle")));
@@ -336,7 +336,7 @@ it("ranks as without a reranker when the service fails, however deep it reads", 
         : `# Part\n\n${"plant ".repeat(60)}garden ${d}`,
     ).join("\n\n"),
   }));
-  const down: Reranker = Object.assign(
+  const down = rerankerOf(
     async () => {
       throw new Error("down");
     },

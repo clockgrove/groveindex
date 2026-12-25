@@ -8,6 +8,7 @@ import { type ModelManifest, RERANKER_MANIFEST, TEXT_MANIFEST } from "./model-ma
 import type { PassageModel } from "./passages.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { assertModelFiles, requireDimension } from "./siglip2.ts";
+import { type Reranker, rerankerOf } from "./rerank.ts";
 
 const options = {
   local_files_only: true,
@@ -151,7 +152,10 @@ export function inBatches(score: (query: string, texts: string[]) => Promise<num
   };
 }
 
-export async function loadReranker(modelsDir: string, manifest: ModelManifest = RERANKER_MANIFEST) {
+export async function loadReranker(
+  modelsDir: string,
+  manifest: ModelManifest = RERANKER_MANIFEST,
+): Promise<Reranker> {
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "reranker");
   const session = modelSession(modelsDir, "reranker", (device) =>
     tjs.AutoModelForSequenceClassification.from_pretrained(dir, { ...options, device }),
@@ -162,10 +166,5 @@ export async function loadReranker(modelsDir: string, manifest: ModelManifest = 
     const { logits } = await session.run((model) => model(inputs));
     return Array.from(logits.data as Float32Array);
   });
-  return Object.assign(score, {
-    documents: 10,
-    passages: 3,
-    headings: true,
-    blend: true,
-  } as const);
+  return rerankerOf(score, { documents: 10, passages: 3, headings: true, blend: true });
 }

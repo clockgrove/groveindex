@@ -736,7 +736,7 @@ export function build(io: Io): Command {
     return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
   };
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
-    const status = await (wait ? waitForJob(index, id) : index.job!(id));
+    const status = await (wait ? waitForJob(index, id) : index.job(id));
     print(g, status, jobLines(status).join("\n"));
     if (wait) refuseFailed(status.errors);
   };
@@ -1148,7 +1148,6 @@ export function build(io: Io): Command {
         const g = globals(cmd);
         const index = await openSurfaceIndex(g);
         try {
-          if (!index.job || !index.controlJob) throw invalid("This index has no ingest jobs.");
           if (actions[0]) await index.controlJob(id, actions[0]);
           if (o.wait && index instanceof LocalIndex) await index.jobs();
           await reportJob(g, index, id, o.wait === true);

@@ -1,7 +1,7 @@
 import type * as Ai from "ai";
 import { readFetch, withDeadline } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
-import type { Reranker } from "../rerank.ts";
+import { type Reranker, rerankerOf } from "../rerank.ts";
 import { ROUTES } from "./catalog.ts";
 import { loadPeer } from "./peer.ts";
 import type { Retention } from "./route.ts";
@@ -278,5 +278,5 @@ export function hostedReranker(
         texts.map((text) => text || " "),
       ),
     );
-  return Object.assign(score, { documents: 20, passages: 4, headings: true, hosted: { id: name } });
+  return rerankerOf(score, { documents: 20, passages: 4, headings: true, hosted: { id: name } });
 }

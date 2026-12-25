@@ -186,7 +186,10 @@ type OpenIndexOptions =
 ### Reranker
 
 ```ts
-/** Scores each text against the query; a higher score ranks first. */
+/**
+ * A reranker from `loadReranker` or `hostedReranker`. It scores each text against the query; a
+ * higher score ranks first.
+ */
 interface Reranker {
   (query: string, texts: string[]): Promise<number[]>;
   /** How many of the leading documents it reorders; 10 when absent. */
@@ -232,7 +235,7 @@ class GroveIndexError extends Error {
 ### findAcross
 
 ```ts
-/** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
+/** One query across several indexes, local or served; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult>;
 ```
 
@@ -615,6 +618,7 @@ interface HeldViewsResult {
 ### Index
 
 ```ts
+/** An index from `openIndex` or `GroveIndexClient`. */
 interface Index {
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
@@ -652,11 +656,11 @@ interface Index {
   status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
-  /** Records a durable job for documents given inline, by URL or by hash. Absent without a queue. */
-  submit?(request: IngestRequest): Promise<IngestJobStatus>;
+  /** Records a durable job for documents given inline, by URL or by hash. */
+  submit(request: IngestRequest): Promise<IngestJobStatus>;
   /** A job's state, or a `not_found` error for an unknown one. */
-  job?(id: string): Promise<IngestJobStatus>;
-  controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  job(id: string): Promise<IngestJobStatus>;
+  controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   /**
@@ -2359,17 +2363,7 @@ function loadClap(
 ### loadReranker
 
 ```ts
-function loadReranker(
-  modelsDir: string,
-  manifest?: ModelManifest,
-): Promise<
-  ((query: string, texts: string[]) => Promise<number[]>) & {
-    readonly documents: 10;
-    readonly passages: 3;
-    readonly headings: true;
-    readonly blend: true;
-  }
->;
+function loadReranker(modelsDir: string, manifest?: ModelManifest): Promise<Reranker>;
 ```
 
 ### loadSiglip2
@@ -2955,6 +2949,7 @@ type BlobRead =
 ### BlobSource
 
 ```ts
+/** Media by hash, from `openBlobSource`. */
 interface BlobSource {
   /** The source's URI, without credentials. */
   readonly uri: string;
@@ -2978,8 +2973,6 @@ interface BlobSourceSettings {
   credentialsEnv?: Pick<CredentialsEnv, "accessKeyId" | "secretAccessKey" | "sessionToken">;
   /** The environment credentials are read from; process.env when absent. */
   env?: Record<string, string | undefined>;
-  /** Store adapters registered after GroveStore's built-ins, so one replaces the built-in of its scheme. */
-  adapters?: StoreAdapter[];
   /** The fetch an https:// source reads with; the global fetch when absent. */
   fetch?: typeof fetch;
 }

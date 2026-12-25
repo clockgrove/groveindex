@@ -30,6 +30,7 @@ import {
   viewSha256,
 } from "./source.ts";
 import { transcriberNotNamed } from "./transcriber.ts";
+import { checkOwn } from "./own.ts";
 
 /** `syncSource` with `wait: false` against an index that queues: the jobs still to finish. */
 export interface SourceSyncQueued {
@@ -154,6 +155,7 @@ export async function syncSource(
   source: Source,
   o: SyncSourceOptions = {},
 ): Promise<SourceSyncResult> {
+  checkOwn("index", index);
   if ((await source.clean?.()) === false) {
     throw new GroveIndexError(
       "source_unclean",
@@ -343,6 +345,7 @@ export async function pendingSource(
   source: Source,
   o: ReadOptions & { rebuild?: boolean } = {},
 ): Promise<PendingResult> {
+  checkOwn("index", index);
   return withDeadline(o, async () => {
     if (!source.forecastCaptures) return pendingListing(index, source, await source.list(), o);
     const { docs, capture } = await source.forecastCaptures();

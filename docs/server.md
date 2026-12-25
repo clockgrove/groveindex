@@ -162,7 +162,7 @@ The filter caps hold for every read that takes a filter. A query over any size o
 
 ## Routes
 
-Each operation is `POST /v1/collections/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` contract](library.md#the-index-contract).
+Each operation is `POST /v1/collections/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` methods](library.md#index-methods).
 
 | Operation        | Body                                                 | Answer                                                                                       |
 | ---------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -351,7 +351,7 @@ await startServer({
 | `https://host[/path]`      | none; it never sends one                                  | Read only. Follows redirects. `fetch` in `blobSource` replaces the global fetch. |
 | `s3://bucket[/prefix]`     | `accessKeyId`, `secretAccessKey`, optional `sessionToken` | AWS, or any S3-compatible store (such as R2) through `endpoint`.                 |
 
-`credentialsEnv` and `--blob-credential` name environment variables, never values, and apply to `s3://` only. Credentials or options on a folder or `https://` source are `store_settings_invalid`, as are `az://`, `gs://` and any other scheme. `adapters` (GroveStore `StoreAdapter`s) replace the built-in adapter of the same scheme.
+`credentialsEnv` and `--blob-credential` name environment variables, never values, and apply to `s3://` only. Credentials or options on a folder or `https://` source are `store_settings_invalid`, as are `az://`, `gs://` and any other scheme.
 
 For `s3://`, GroveIndex supplies a `key` credential to GroveStore from the named variables. It does not use an AWS profile or platform identity.
 

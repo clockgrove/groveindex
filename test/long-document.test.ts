@@ -9,6 +9,7 @@ import { LocalIndex } from "../src/local.ts";
 import type { Store } from "../src/store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { rerankerOf } from "../src/rerank.ts";
 
 const SECTIONS = 300;
 const SHORT = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"];
@@ -173,7 +174,7 @@ describe("paging with a reranker past one long document", () => {
         // Favours a weak short document, which the window holds only once it reads past the pool.
         // Unless page 1 reranks the same window as the later pages, one page repeats a document
         // and s1 is never returned.
-        reranker: async (_, texts) => texts.map((t) => (/\bs1\b/.test(t) ? 1 : 0)),
+        reranker: rerankerOf(async (_, texts) => texts.map((t) => (/\bs1\b/.test(t) ? 1 : 0))),
       });
       locals.push(index);
       await putLong(index);

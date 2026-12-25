@@ -8,7 +8,7 @@ import type { AudioSamples, Transcriber } from "@clockgrove/groveconvert/media";
 import { loadClap } from "../src/clap.ts";
 import { modelSession, readProviders } from "../src/device.ts";
 import { sha256Hex } from "../src/source.ts";
-import type { Reranker } from "../src/rerank.ts";
+import { rerankerOf } from "../src/rerank.ts";
 import type { Embedder } from "../src/embedder.ts";
 import { defaultModelsDir } from "../src/paths.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
@@ -120,7 +120,7 @@ function offlineModels(dir: string) {
   const speech = graph("whisper");
   const transcriber = new ScriptedTranscriber({ segmentS: 2 });
   const scores = graph("reranker");
-  const reranker: Reranker = async (query, texts) =>
+  const reranker = rerankerOf(async (query, texts) =>
     Array.from(
       await scores(
         Float32Array.from(
@@ -128,7 +128,8 @@ function offlineModels(dir: string) {
           (text) => query.split(/\s+/).filter((word) => text.includes(word)).length,
         ),
       ),
-    );
+    ),
+  );
   return {
     image: encoder("siglip2", new ScriptedEmbedder()),
     audio: encoder("clap", new ScriptedAudioEmbedder()),

@@ -5,6 +5,7 @@ import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { rerankerOf } from "../src/rerank.ts";
 
 it("does not start reranking after cancellation during candidate lookup", async (t) => {
   const dir = await tempDir("rerank-deadline");
@@ -24,10 +25,10 @@ it("does not start reranking after cancellation during candidate lookup", async 
         views: [{ view: "main", kind: "text", text: "plant" }],
       }),
     },
-    reranker: async (_, texts) => {
+    reranker: rerankerOf(async (_, texts) => {
       calls++;
       return texts.map(() => 1);
-    },
+    }),
   });
   t.after(async () => {
     await index.close();
