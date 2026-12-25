@@ -27,6 +27,14 @@ const TAKEN = 90_000;
 const ended = ({ closed }: { closed: Promise<unknown> }) =>
   within(closed, "The server ends", TAKEN);
 
+/** Waits until a snapshot is whole, and fails with what the server says when it cannot be taken. */
+const taken = (client: GroveIndexClient, id: string) =>
+  until(async () => {
+    const { snapshots, error } = await client.snapshots();
+    assert.equal(error, undefined);
+    return snapshots.some((kept) => kept.id === id);
+  }, TAKEN);
+
 async function freePort() {
   const server = createServer().listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -144,7 +152,7 @@ test("the second server answers for a writer that lives, takes over from one tha
   await until(async () => (await ids(a.client)).includes("after"));
   // The one that writes now takes the snapshots, also when the other one is asked.
   const id = await a.client.takeSnapshot();
-  await until(async () => (await a.client.snapshots()).snapshots.some((kept) => kept.id === id));
+  await taken(a.client, id);
   assert.equal((await b.client.status()).backup?.last?.id, id);
   assert.deepEqual(await kept(a), [...answered, "after"].sort());
 });
@@ -310,8 +318,7 @@ test("an index with two servers goes back to a snapshot, and the second one take
   // The upload to hold: a small one is given up before a writer counts as silent.
   const markdown = randomBytes(400_000).toString("hex").replace(/.{8}/g, "$& ");
   await a.client.put({ id: "large", markdown });
-  await a.client.takeSnapshot();
-  await until(async () => (await a.client.snapshots()).snapshots.length === 1, TAKEN);
+  await taken(a.client, await a.client.takeSnapshot());
   await a.client.put(note("new"));
   await a.client.put(note("large"));
   await a.client.remove(["first"]);
