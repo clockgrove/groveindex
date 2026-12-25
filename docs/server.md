@@ -114,7 +114,7 @@ The results are ranked together, as [`findAcross`](library.md#search-across-inde
 
 ## Read deadlines
 
-For `find`, `outliers`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
+For `find`, `outliers`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `held-documents`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
 
 The budget is a nonnegative integer in milliseconds. Zero expires immediately. If time runs out, the server returns HTTP 504 with code `deadline_exceeded` and no partial result.
 
@@ -182,7 +182,10 @@ Each operation is `POST /v1/collections/{collection}/{operation}` with a JSON bo
 | `sync`           | a `SyncRequest`                                      | `SyncResult`: written (200), or `{ job, needed? }` (202) when it [queued](#ingest-jobs) work |
 | `pending`        | a `SyncRequest`                                      | `PendingResult`                                                                              |
 | `held-views`     | `{ views, kind? }`                                   | `{ views }`                                                                                  |
+| `held-documents` | `{ ids, where?, filter? }`                           | `{ ids, queued }`: which documents are indexed, and which wait to be                         |
 | `example-vector` | `{ example, space?, embedQuery? }`                   | `{ vector }`                                                                                 |
+
+To learn which of your documents to send, ask [`held-documents`](library.md#which-documents-are-indexed) with their ids in place of paging `list`: it reads those documents alone. A follower that cannot take the index over does not know what waits, so its `queued` is empty: ask the writer.
 
 `GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, limited to the permitted collection names. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
 

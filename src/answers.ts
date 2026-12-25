@@ -3,7 +3,13 @@ import { z } from "zod";
 import type { CollectionInfo } from "./collections.ts";
 import type { Restored, Snapshot, Snapshots } from "./contract/backup.ts";
 import type { IndexDescription } from "./contract/description.ts";
-import type { ListResult, PatchResult, PutResult, StoredDocument } from "./contract/documents.ts";
+import type {
+  HeldDocumentsResult,
+  ListResult,
+  PatchResult,
+  PutResult,
+  StoredDocument,
+} from "./contract/documents.ts";
 import type { FindResult, OutliersResult } from "./contract/find.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
 import type { ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
@@ -396,6 +402,10 @@ export const ANSWERS = {
     fingerprint: z.string(),
   }) as unknown as z.ZodType<PendingResult>,
   "held-views": z.object({ views: z.array(z.string()) }) as z.ZodType<HeldViewsResult>,
+  "held-documents": z.object({
+    ids: z.array(z.string()).describe("Those in the index now."),
+    queued: z.array(z.string()).describe("Those that are not, and wait to be indexed."),
+  }) as z.ZodType<HeldDocumentsResult>,
   find,
   "example-vector": z.object({ vector: z.array(z.number()).nullable() }),
   outliers: z.object({

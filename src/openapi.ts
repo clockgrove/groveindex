@@ -37,6 +37,7 @@ const SUMMARIES: Record<Operation, string> = {
   sync: "List a source's documents, and send the content the answer asks for",
   pending: "What a sync would do and cost",
   "held-views": "Which view hashes the collection already holds",
+  "held-documents": "Which document ids are indexed, and which wait to be",
   find: "Find documents by words, by examples or by filters",
   "example-vector": "The vector of an example in one space",
   outliers: "Order documents by distance from the rest",

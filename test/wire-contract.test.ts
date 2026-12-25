@@ -208,6 +208,7 @@ it("describes each answer in full", async (t) => {
     status: { checkDrift: true },
     pending: { documents: [{ ...listed, id: "new" }] },
     "held-views": { views: [sha256] },
+    "held-documents": { ids: ["one"] },
     find: { words: "red lantern" },
     "example-vector": { example: { id: "one-shown" } },
     outliers: { ids: ["one-shown", "one-hidden"] },

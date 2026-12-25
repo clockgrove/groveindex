@@ -124,10 +124,27 @@ A local index and the client have the same methods. Except for the library-only 
 | `sync(request)`                                   | `SyncResult`                    | One step of a sync. `syncSource` drives it.                                                                                                                                                                                                              |
 | `pending(request)`                                | `PendingResult`                 | Counts what a sync would embed, per space, without embedding                                                                                                                                                                                             |
 | `heldViews({ views, kind? })`                     | `{ views }`                     | Which view hashes of one kind (`image` default, or `audio`) already have vectors                                                                                                                                                                         |
+| `heldDocuments({ ids, where?, filter? })`         | `{ ids, queued }`               | Which of these documents are indexed, and which of the others [wait to be](#which-documents-are-indexed)                                                                                                                                                 |
 | `submit(request)`                                 | `IngestJobStatus`               | Records an [ingest job](#ingest-jobs) for documents given inline, by URL or by hash                                                                                                                                                                      |
 | `job(id)`, `controlJob(id, action)`               | `IngestJobStatus`               | Reads a job, or applies `"pause"`, `"resume"` or `"cancel"` to it. An unknown job is `not_found`.                                                                                                                                                        |
 | `reindex()`, `controlReindex(action)`             | `ReindexPlan`, `ReindexStatus`  | On a client: what [a change of the server's embedder](operations.md#change-the-embedder) takes, or `"start"`, `"switch"`, `"back"` and `"finish"`                                                                                                        |
 | `exampleVector(example, space?, { embedQuery? })` | `number[] \| null`              | The vector an example ranks by in one space, or `null` when there is none. A hosted space embeds an image or audio example only with `embedQuery: true`; otherwise it answers from stored vectors.                                                       |
+
+### Which documents are indexed
+
+A program that keeps an index in step with documents it holds elsewhere asks `heldDocuments` which of them it still has to send:
+
+```ts
+const { ids, queued } = await index.heldDocuments({ ids: mine });
+const known = new Set([...ids, ...queued]);
+const toSend = mine.filter((id) => !known.has(id));
+```
+
+`ids` are in the index now. `queued` are not, and wait in an [ingest job](#ingest-jobs) or for the index's copy in a bucket: they need not be sent again. The index does not know the rest. A document that is indexed and waits in a new version is in `ids` alone. Each list keeps the order of the request.
+
+Use it in place of `list` when you know the ids: it reads the documents you ask for, however large the index is, while each page of `list` reads the names of the whole collection. Use `list` to find documents whose ids you do not know.
+
+With `where` or `filter`, it tells only of documents that match. A queued document is matched by the fields it was sent with, and left out when those cannot tell.
 
 ### Read deadlines and cancellation
 

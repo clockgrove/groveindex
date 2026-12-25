@@ -11,6 +11,8 @@ import type { IndexDescription } from "./contract/description.ts";
 import type {
   DocumentSelector,
   GetRequest,
+  HeldDocumentsRequest,
+  HeldDocumentsResult,
   ListRequest,
   ListResult,
   PatchResult,
@@ -52,6 +54,7 @@ import { IndexState, invalid, isStore } from "./local/state.ts";
 import { readFormat, warm, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
 import { syncNow } from "./local/sync.ts";
+import { readHeldDocuments } from "./local/held-documents.ts";
 import { readHeldViews } from "./local/held-views.ts";
 import { readPending } from "./local/pending.ts";
 import { storeTerms } from "./local/terms.ts";
@@ -80,6 +83,7 @@ function reportsDamage(index: LocalIndex): LocalIndex {
     "collections",
     "sync",
     "heldViews",
+    "heldDocuments",
     "pending",
     "exampleVector",
     "get",
@@ -316,6 +320,12 @@ export class LocalIndex implements Index {
 
   async heldViews(req: HeldViewsRequest): Promise<HeldViewsResult> {
     return withDeadline(req, () => readHeldViews(this.state, req));
+  }
+
+  async heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult> {
+    return withDeadline(request, () =>
+      readHeldDocuments(this.state, request, (read) => this.shown(read)),
+    );
   }
 
   async pending(req: SyncRequest & ReadOptions): Promise<PendingResult> {

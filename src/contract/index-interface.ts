@@ -9,6 +9,8 @@ import type { IndexDescription } from "./description.ts";
 import type {
   DocumentSelector,
   GetRequest,
+  HeldDocumentsRequest,
+  HeldDocumentsResult,
   ListRequest,
   ListResult,
   PatchResult,
@@ -50,6 +52,8 @@ export interface Index {
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  /** Which of the given document ids are indexed, and which wait to be. Its cost follows the number of ids, not the size of the index. */
+  heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
   list(request?: ListRequest): Promise<ListResult>;
   hasMedia?(request: ReadOptions & { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;

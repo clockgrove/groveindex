@@ -10,6 +10,7 @@ export const OPERATIONS = [
   "sync",
   "pending",
   "held-views",
+  "held-documents",
   "find",
   "example-vector",
   "outliers",

@@ -615,6 +615,17 @@ export class Ledger {
     ).map(decode);
   }
 
+  /** The same of these documents alone, whatever else waits. */
+  waitingOf(collection: string, ids: string[]): Waiting[] {
+    return this.all(
+      `SELECT * FROM documents WHERE state = 'waiting' AND collection = ? AND id IN ${IN}`,
+      collection,
+      JSON.stringify(ids),
+    )
+      .map(decode)
+      .sort((a, b) => a.seq - b.seq);
+  }
+
   /**
    * The next batch, in order, of the jobs that are not paused. A save waits for the earlier
    * waiting work of its id, and for a patch or removal that was queued while it waited: it is
