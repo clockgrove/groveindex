@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { connect } from "@lancedb/lancedb";
+import { isDamage } from "../src/errors.ts";
 import { FOLLOWING, PUBLISHED, REPAIRING, TRIED } from "../src/index-format.ts";
 import { Ledger } from "../src/ledger.ts";
 import type { LocalIndex } from "../src/local.ts";
@@ -213,4 +214,14 @@ test("a server follows a copy in a folder whose ledger was never used, and in no
   ledger.close();
   assert.equal(await dropUnused(dir), false);
   assert.equal(existsSync(join(dir, "ledger.db")), true);
+});
+
+test("what the decoder says of wrong bytes is damage, and what the system refuses is not", () => {
+  const at = ".cargo/registry/src/index-1/lance-file-15.0.0/src/reader.rs:1988:35";
+  for (const [message, damage] of [
+    [`LanceError(IO): failed to decode Protobuf message: invalid wire type value: 6, ${at}`, true],
+    ['task 9 panicked with message "range end index 117 out of range"', true],
+    [`LanceError(IO): Too many open files (os error 24), ${at}`, false],
+  ] as const)
+    assert.equal(isDamage(new Error(message)), damage, message);
 });

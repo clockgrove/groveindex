@@ -307,7 +307,7 @@ test("an index with two servers goes back to a snapshot, and the second one take
 }, async (t) => {
   const { a, b, first } = await pair(t);
   await a.client.put(note("kept"));
-  // A small file may take less long than a writer may be silent.
+  // The upload to hold: a small one is given up before a writer counts as silent.
   const markdown = randomBytes(400_000).toString("hex").replace(/.{8}/g, "$& ");
   await a.client.put({ id: "large", markdown });
   await a.client.takeSnapshot();
