@@ -6,7 +6,7 @@ import { finishChanges } from "../deadline.ts";
 import { fingerprint, type Removal } from "../removal.ts";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { arrowTable, rowsFor } from "../arrow-table.ts";
+import { rowsFor } from "../arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
 import { damaged, isDamage } from "../errors.ts";
 import { VECTOR_COLUMN_PREFIX } from "../store.ts";
@@ -15,7 +15,7 @@ import type { Row } from "../store.ts";
 import { cacheOwner, merge, partRecord, pathsWhere, sizeOfAll, sqlList } from "./rows.ts";
 import { isConflict } from "./compact.ts";
 import { HAS } from "./layout.ts";
-import { LanceIndexes } from "./indexes.ts";
+import { LanceCached } from "./cached.ts";
 
 /** How often a save that lost a commit to the upkeep is committed again. LanceDB lets the save win. */
 const CONFLICT_TRIES = 5;
@@ -38,7 +38,7 @@ function namesOne(removals: Removal[], cached: CacheRecord[]): boolean {
   );
 }
 
-export abstract class LanceCommits extends LanceIndexes {
+export abstract class LanceCommits extends LanceCached {
   // Defined by the subjects that build on this one.
   protected abstract goodbye(where: string, replaced?: boolean, name?: string): Promise<void>;
   protected abstract kept(rows: Pick<Row, "tree" | "sha256" | "vectors">[]): Promise<void>;
@@ -142,7 +142,7 @@ export abstract class LanceCommits extends LanceIndexes {
     if (changes.vectors.length && (changes.empty || namesOne(removals, changes.vectors))) {
       await this.room(sizeOfAll(changes.vectors));
       const cached = changes.vectors.splice(0);
-      await staged("cache", () => this.mergeInto("vectors", cached));
+      await staged("cache", () => this.writeCache(cached));
     }
     if (changes.empty && !removals.length) return;
     const ledger = await this.ledger(true);
@@ -206,7 +206,7 @@ export abstract class LanceCommits extends LanceIndexes {
     // Both have ended when this answers, also when one fails: nothing is written without the lock.
     const [saved, kept] = await Promise.allSettled([
       staged("documents", save),
-      cache && staged("cache", () => this.mergeRows(cache, "vectors", cached)),
+      cache && staged("cache", () => this.intoCache(cache, cached)),
     ]);
     // Damage fails the save, or nobody would hear of it. Any other failure of the cache does not:
     // the documents have their vectors themselves, and a cache that lacks some costs a rebuild time.
@@ -281,29 +281,17 @@ export abstract class LanceCommits extends LanceIndexes {
     return stored.some((o) => !written.has(o.key));
   }
 
-  protected async mergeInto(name: string, records: Record<string, unknown>[]): Promise<void> {
-    if (records.length === 0) return;
-    await this.mergeRows((await this.table(name, "write")) as Lance.Table, name, records);
+  /** Writes vectors to the cache by themselves. The caller holds the step lock. */
+  protected async writeCache(records: CacheRecord[]): Promise<void> {
+    if (records.length) await this.intoCache((await this.table("vectors", "write"))!, records);
   }
 
-  private async mergeRows(
-    t: Lance.Table,
-    name: string,
-    records: Record<string, unknown>[],
-  ): Promise<void> {
-    const data = await arrowTable(this.m.lancedb, records, this.schemas(name));
+  private async intoCache(t: Lance.Table, records: CacheRecord[]): Promise<void> {
     try {
-      await merge(t, ["sha256", "view", "embedder"]).execute(data);
+      await this.addCached(t, records);
     } catch (error) {
       this.untidy = true;
       throw error;
-    }
-    // Train on the first write. A cache write can outlive an interrupted indexing batch.
-    const columns = this.scalarColumns(name);
-    if (columns.length === 0) return;
-    const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
-    for (const column of columns) {
-      if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
     }
   }
 

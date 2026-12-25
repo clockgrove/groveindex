@@ -65,11 +65,10 @@ import { heardOtherwise, hearing, markOf } from "./transcriber.ts";
 /** The documents one step takes. A save waits for at most one step of another's work. */
 const STEP_DOCUMENTS = 64;
 /**
- * A job's finished vectors go to the vector cache in groups: once this many documents wait for it,
- * or once those that wait took this long to make together, which is the most a killed program
- * leaves to be made again.
+ * A job's finished vectors go to the vector cache in groups: once those that wait took this long to
+ * make together, which is the most a killed program leaves to be made again. A step makes two such
+ * groups at most, and commits.
  */
-const CACHE_DOCUMENTS = 8;
 const CACHE_WORK_MS = 2000;
 /** How often a document of a job is tried before it has failed. */
 const TRIES = 3;
@@ -322,6 +321,16 @@ export class FolderSaves {
   private uncached: { seq: number; resets: number; vectors: StagedWrites["vectors"] }[] = [];
   /** How long the documents of `uncached` took to make together, by this clock. */
   private uncachedMs = 0;
+  /** Whether the step of the jobs has written a group of them, and whether it has made its last one. */
+  private group = { written: false, last: false };
+  /** The long document that such a step ended in, for the next one: its first `spans` are in the vector cache. */
+  private halfway?: {
+    seq: number;
+    resets: number;
+    prepared: Prepared;
+    counts: Counts;
+    spans: number;
+  };
   private now = () => performance.now();
   /** What this program made of its callers' saves whose commit has to wait, by number. */
   private readonly kept = new Map<number, Made>();
@@ -1232,6 +1241,7 @@ export class FolderSaves {
       for (const holder of ledger.claimers())
         if (holder !== this.holder && holderEnded(store.dir, holder)) ledger.unclaim(holder);
       if (!ledger.take(1, asked).length) {
+        this.halfway = undefined;
         this.leave();
         return false;
       }
@@ -1261,9 +1271,10 @@ export class FolderSaves {
             const began = performance.now();
             const files = new Map<string, QueueFile>();
             let bytes = 0;
+            this.group = { written: false, last: false };
             for (const row of rows) {
               // The rest is made in the next steps: what is made stays in memory for the commit.
-              if (bytes > this.documentLimit) break;
+              if (bytes > this.documentLimit || this.group.last) break;
               if (this.stopping.signal.aborted || (this.resting && !o.only)) break;
               // Paused, cancelled or replaced since it was taken: nothing is spent on it.
               if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
@@ -1271,6 +1282,8 @@ export class FolderSaves {
                 const result = await staged("make", () =>
                   outside(() => this.make(row, files, taken.known, true)),
                 );
+                // A long one goes on in the next step.
+                if (!result) break;
                 made.set(row.seq, result);
                 bytes += madeBytes(result);
               } catch (error) {
@@ -1285,7 +1298,9 @@ export class FolderSaves {
             }
             // What is left goes to the cache before the commit, which may leave a save waiting.
             // The commit writes the vectors of its rows itself, and says what a full disk refuses.
-            await this.cacheMade().catch(() => {});
+            await this.cacheMade().catch(() => {
+              this.halfway = undefined;
+            });
             op.computeMs += performance.now() - began;
           };
           await prepare();
@@ -1406,12 +1421,10 @@ export class FolderSaves {
             // Replaced or taken back since it was taken: nothing is spent on it.
             if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
             try {
-              made.set(
-                row.seq,
-                await staged("make", () =>
-                  outside(() => this.make(row, files, taken.known, false)),
-                ),
+              const result = await staged("make", () =>
+                outside(() => this.make(row, files, taken.known, false)),
               );
+              if (result) made.set(row.seq, result);
             } catch (error) {
               // Ended with the index or by its caller, which is no fault of the document.
               if (this.stopping.signal.aborted || endSignal()?.aborted) throw error;
@@ -1669,13 +1682,16 @@ export class FolderSaves {
     return canonical(sent as PutDocument);
   }
 
-  /** Converts and embeds one waiting document in memory. A removal and a patch have nothing to make. */
+  /**
+   * Converts and embeds one waiting document in memory. A removal and a patch have nothing to make.
+   * Answers nothing for a job's long document that the next step goes on with.
+   */
   private async make(
     row: Waiting,
     files: Map<string, QueueFile>,
     known: Known,
     job: boolean,
-  ): Promise<Made | "unchanged"> {
+  ): Promise<Made | "unchanged" | undefined> {
     const none: Made = { counts: {}, unread: [] };
     if (row.kind !== "put") return none;
     const kept = this.kept.get(row.seq);
@@ -1692,7 +1708,12 @@ export class FolderSaves {
     });
     const tree = this.collection;
     const facts = factsOf(row);
-    const { doc: sent, loaded, seed, warnings = [] } = await this.read(row, files);
+    const resets = (await this.ledger()).resets();
+    const before = job ? this.halfway : undefined;
+    if (job) this.halfway = undefined;
+    const begun = before?.seq === row.seq && before.resets === resets ? before : undefined;
+    const prepared = begun?.prepared ?? (await this.read(row, files));
+    const { doc: sent, loaded, seed, warnings = [] } = prepared;
     const { patched, patchedBy } = facts as Patched;
     const doc = patched ? { ...sent, fields: { ...sent.fields, ...patched } } : sent;
     const options = row.file ? (await this.load(row, files)).options : undefined;
@@ -1715,7 +1736,7 @@ export class FolderSaves {
       await host.cacheSent(seed, store);
       await host.checkSent({ ...seed, transcriber: options?.transcriber }, [doc], store);
     }
-    const counts: Counts = {};
+    const counts: Counts = begun?.counts ?? {};
     const refresh = async (into: Store, content: LoadedDocument, whole: boolean) => {
       const stats: RefreshStats = await refreshTree({
         store: into,
@@ -1737,8 +1758,8 @@ export class FolderSaves {
       });
       for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];
     };
-    // A long source is embedded span by span. Each span's vectors go to the vector cache as it
-    // ends, so a step that is cut off repeats one span at most.
+    // A long source is embedded span by span. The vectors of those that ended go to the vector
+    // cache in groups too, so a step that is cut off repeats one group and one span at most.
     const versions = {
       format: host.transcriber ? `1+${host.transcriber.id}@${host.transcriber.revision}` : "1",
       embedder: host.spaces.map(embedderKey).join(","),
@@ -1755,13 +1776,18 @@ export class FolderSaves {
       began = this.now();
     };
     if (spans.length > 1)
-      for (const { views } of spans) {
+      for (const [i, { views }] of spans.entries()) {
+        if (i < (begun?.spans ?? 0)) continue;
         // It writes to the document's staged store, which takes the lock itself.
         const span = stagedStore(store, (write) => write());
         await refresh(span.store, { ...loaded, views }, false);
         await done(span.staged.vectors);
         for (const [embedder, vectors] of span.staged.vectors)
           await store.cacheVectors(embedder, [...vectors.values()]);
+        if (job && this.group.last && i + 1 < spans.length) {
+          this.halfway = { seq: row.seq, resets, prepared, counts, spans: i + 1 };
+          return undefined;
+        }
       }
     await refresh(store, loaded, true);
     const whole = await this.forNext(store, loaded);
@@ -1809,17 +1835,21 @@ export class FolderSaves {
 
   /**
    * Keeps the vectors that `ms` of work made of the waiting save `seq` for the folder's vector
-   * cache, and writes those that wait once there are enough of them: a long recording at once,
-   * as every document that a hosted model embeds, and short documents in groups.
+   * cache. Those that wait are written once they took long enough to make. The second time that is
+   * so in a step, the step ends instead, and writes them before its commit.
    */
   private async cache(seq: number, vectors: StagedWrites["vectors"], ms: number) {
     if (![...vectors.values()].some((cached) => cached.size)) return;
     this.uncached.push({ seq, resets: (await this.ledger()).resets(), vectors });
     this.uncachedMs += ms;
-    const documents = new Set(this.uncached.map((made) => made.seq)).size;
     // What a hosted model made was paid for, however short the work.
-    if (this.host.hosted || documents >= CACHE_DOCUMENTS || this.uncachedMs > CACHE_WORK_MS)
+    if (this.host.hosted) return this.cacheMade();
+    if (this.uncachedMs <= CACHE_WORK_MS) return;
+    if (this.group.written) this.group.last = true;
+    else {
+      this.group.written = true;
       await this.cacheMade();
+    }
   }
 
   /**
@@ -1847,11 +1877,11 @@ export class FolderSaves {
           for (const [key, vector] of cached) together.set(key, vector);
         }
       }
-      for (const [embedder, together] of all)
-        if (together.size)
-          await staged("cache", () =>
-            this.host.store.cacheVectors(embedder, [...together.values()]),
-          );
+      const vectors = new Map(
+        [...all].map(([embedder, together]) => [embedder, [...together.values()]]),
+      );
+      if ([...vectors.values()].some(({ length }) => length))
+        await staged("cache", () => this.host.store.cacheTogether(vectors));
     } finally {
       await held.release();
     }

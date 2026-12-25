@@ -103,7 +103,10 @@ export abstract class LanceTables extends LanceShown {
   protected async readsOf(name: string, t: Lance.Table) {
     let kept = this.tableReads.get(t);
     if (!kept)
-      this.tableReads.set(t, (kept = { held: new TableReads(), records: new TableReads() }));
+      this.tableReads.set(
+        t,
+        (kept = { held: new TableReads(), records: new TableReads(), cached: new TableReads() }),
+      );
     // A table that searches see at the copy's version stands at it.
     const shown = this.shown.get(name)?.t === t;
     return { ...kept, version: await versionRead(t, shown ? undefined : this.folderOf(name)) };

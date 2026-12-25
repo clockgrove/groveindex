@@ -19,7 +19,7 @@ import { lock, lockPath, tryLock } from "../src/ledger-lock.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
-import { VECTOR_COLUMN_PREFIX, type Row } from "../src/store.ts";
+import { type CachedVector, VECTOR_COLUMN_PREFIX, type Row } from "../src/store.ts";
 import { cleanupLast, sizeOf, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
@@ -181,15 +181,21 @@ test("a program killed while it prepares a job loses none of it, and its finishe
 /** The vectors that go to the folder's vector cache, by write, without the canary. */
 function cacheWrites(store: LanceStore) {
   const writes: string[][] = [];
+  const note = (vectors: CachedVector[]) => {
+    const keys = vectors.filter(({ view }) => view !== "#canary").map(({ sha256 }) => sha256);
+    if (keys.length) writes.push(keys);
+  };
   // Alone, or at the same time as a commit.
-  for (const name of ["cacheVectors", "cacheWithSave"] as const) {
-    const write = store[name].bind(store);
-    store[name] = async (embedder, vectors) => {
-      const keys = vectors.filter(({ view }) => view !== "#canary").map(({ sha256 }) => sha256);
-      if (keys.length) writes.push(keys);
-      return write(embedder, vectors);
-    };
-  }
+  const together = store.cacheTogether.bind(store);
+  store.cacheTogether = async (vectors) => {
+    note([...vectors.values()].flat());
+    return together(vectors);
+  };
+  const withSave = store.cacheWithSave.bind(store);
+  store.cacheWithSave = async (embedder, vectors) => {
+    note(vectors);
+    return withSave(embedder, vectors);
+  };
   return writes;
 }
 
@@ -222,9 +228,9 @@ for (const hosted of [false, true])
     const { job } = await jobs.submit({ documents });
     assert.equal((await jobs.wait(job)).committed, count);
     // Beside each commit's own write: one for every document that a hosted model made, else one
-    // for every 8 documents and one for what is left of a step.
+    // for a step that takes no time.
     if (hosted) assert.equal(writes.length, count + commits);
-    else assert.ok(writes.length <= count / 8 + 2 * commits, `${writes.length}, ${commits}`);
+    else assert.ok(writes.length <= 2 * commits, `${writes.length}, ${commits}`);
   });
 
 test("a commit takes the documents that are made until they pass the size of one document", {

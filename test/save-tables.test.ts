@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { cp } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { connect, MergeInsertBuilder } from "@lancedb/lancedb";
+import { connect, MergeInsertBuilder, type Table as LanceTable } from "@lancedb/lancedb";
 
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -41,16 +41,21 @@ test("a save writes its two tables at once, and a kill between them loses nothin
   await index.put(note("first"));
 
   const { execute } = MergeInsertBuilder.prototype;
-  let act: (table: Table, write: () => ReturnType<typeof execute>) => ReturnType<typeof execute>;
+  let act: <T>(table: Table, write: () => Promise<T>) => Promise<T>;
   t.mock.method(
     MergeInsertBuilder.prototype,
     "execute",
     function (this: MergeInsertBuilder, ...args: Parameters<typeof execute>) {
-      const { schema } = args[0] as unknown as { schema: { fields: { name: string }[] } };
-      const table = schema.fields.some(({ name }) => name === "embedder") ? "vectors" : "documents";
-      return act(table, () => execute.apply(this, args));
+      return act("documents", () => execute.apply(this, args));
     },
   );
+  // New vectors are added, and not merged.
+  const cache = (await store["table"]("vectors", "write"))!;
+  const lance = Object.getPrototypeOf(cache) as LanceTable;
+  const { add } = lance;
+  t.mock.method(lance, "add", function (this: LanceTable, ...args: Parameters<typeof add>) {
+    return act("vectors", () => add.apply(this, args));
+  });
   /** Saves `id`, and copies the folder once `landed` is written and the other table is not. */
   const cut = async (id: string, landed: Table) => {
     const half = join(root, `without-${landed === "vectors" ? "documents" : "vectors"}`);
