@@ -91,12 +91,16 @@ function matchesSidecar(
   }
 }
 
-/** Resolve per-document field types before taking any ranking's candidate pool. */
+/**
+ * Resolve per-document field types before taking any ranking's candidate pool. With `ids`, the
+ * terms hold for those documents alone, and only they are read.
+ */
 export async function resolveWhere(
   filters: string | string[],
   fields: Fields,
   store: Store,
   tree: string,
+  ids?: string[],
 ): Promise<FilterTerm[]> {
   const parsed = [filters].flat().map((raw) => ({ ...parts(raw, fields), raw }));
   if (parsed.every(({ field }) => (FIXED_FILTER_FIELDS as readonly string[]).includes(field)))
@@ -104,14 +108,23 @@ export async function resolveWhere(
 
   const rows = () =>
     store.query({
-      filter: [{ field: "tree", op: "=", value: tree }],
+      filter: [
+        { field: "tree", op: "=", value: tree },
+        ...(ids ? [{ field: "id", op: "in" as const, value: ids }] : []),
+      ],
       limit: Number.MAX_SAFE_INTEGER,
     });
   const all = store.sidecars ? undefined : await rows();
-  const values = store.sidecars ? await store.sidecars(tree) : new Map<string, SidecarFields>();
+  const values = store.sidecars
+    ? await store.sidecars(tree, ids)
+    : new Map<string, SidecarFields>();
   for (const { row } of all ?? []) if (row.sidecar) values.set(row.id, row.sidecar);
   const names = new Set<string>();
   for (const fields of values.values()) for (const name of Object.keys(fields)) names.add(name);
+
+  // Whether another document has the field decides if it is one at all.
+  if (ids && parsed.some(({ field }) => !names.has(field) && typeOf(field, fields) === undefined))
+    return resolveWhere(filters, fields, store, tree);
 
   const terms: FilterTerm[] = [];
   const dynamic = [];
@@ -128,7 +141,7 @@ export async function resolveWhere(
     }
   }
 
-  const ids: string[] = [];
+  const matching: string[] = [];
   for (const [id, doc] of values) {
     const match = dynamic.every((part) => {
       const { field, op, value } = part;
@@ -140,9 +153,9 @@ export async function resolveWhere(
       }
       return matchesSidecar(actual, part);
     });
-    if (match) ids.push(id);
+    if (match) matching.push(id);
   }
-  return [...terms, { field: "id", op: "in", value: ids }];
+  return [...terms, { field: "id", op: "in", value: matching }];
 }
 
 /** Validates structured terms against the declaration; returns them unchanged. */

@@ -139,6 +139,26 @@ test("a server that ends is started again within seconds, and counted", async (t
   assert.equal(m.starts.at(-1)?.restarts, 2);
 });
 
+test("a server that asks to be started again did not fail, however often it does", async (t) => {
+  const m = machine(t);
+  await m.keeper.wake();
+  await m.pass(1_000);
+  const ends = async (error: Error) => {
+    const { length } = m.starts;
+    m.end(error);
+    await m.pass(2_000);
+    return m.starts.length - length;
+  };
+  for (let i = 0; i < 4; i++) {
+    const error = new Error("The container has ended.");
+    assert.equal(
+      await ends(i % 2 ? new Error("exit code 75") : Object.assign(error, { exitCode: 75 })),
+      1,
+    );
+  }
+  assert.equal(await ends(new Error("exit code 1, 75 lines were lost")), 0);
+});
+
 test("a server that fails at once is not started in a fast loop, whatever is asked of it", async (t) => {
   const m = machine(t);
   m.broken = true;

@@ -5,10 +5,13 @@
 import type { ReadOptions } from "./deadline.ts";
 import type { FieldValue, FilterTerm } from "./store.ts";
 import type { CollectionInfo } from "./collections.ts";
+import type { Snapshots } from "./contract/backup.ts";
 import type { IndexDescription } from "./contract/description.ts";
 import type {
   DocumentSelector,
   GetRequest,
+  HeldDocumentsRequest,
+  HeldDocumentsResult,
   ListRequest,
   ListResult,
   PatchResult,
@@ -32,6 +35,7 @@ import type {
   Queued,
   SourceReference,
 } from "./contract/jobs.ts";
+import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { RemoveResult, RemoveSelector } from "./contract/removal.ts";
 import type { IndexStatus, StatusOptions } from "./contract/status.ts";
 import type {
@@ -57,6 +61,9 @@ import {
 } from "./portable.ts";
 import {
   COLLECTIONS_PATH,
+  REINDEX_PATH,
+  reindexPath,
+  SNAPSHOTS_PATH,
   FIND_PATH,
   jobPath,
   type Operation,
@@ -67,6 +74,14 @@ import { failureOf, isDocumentFailure, sendInParts, withBase64 } from "./client-
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 import { OWN } from "./own.ts";
 
+export type {
+  BackupStatus,
+  Restored,
+  Snapshot,
+  SnapshotRef,
+  Snapshots,
+  SomeDocuments,
+} from "./contract/backup.ts";
 export type { CollectionInfo } from "./collections.ts";
 export type * from "./contract/baseline.ts";
 export type * from "./contract/conversion.ts";
@@ -75,6 +90,7 @@ export type * from "./contract/documents.ts";
 export type * from "./contract/find.ts";
 export type * from "./contract/index-interface.ts";
 export type * from "./contract/jobs.ts";
+export type * from "./contract/reindex.ts";
 export type * from "./contract/removal.ts";
 export type * from "./contract/status.ts";
 export type * from "./contract/sync.ts";
@@ -320,8 +336,41 @@ export class GroveIndexClient implements Index {
     });
   }
 
+  /** The snapshots of the server's index, the newest first. */
+  snapshots(options: ReadOptions = {}): Promise<Snapshots> {
+    return this.reading(options, (signal) =>
+      this.request<Snapshots>("GET", SNAPSHOTS_PATH, undefined, signal),
+    );
+  }
+
+  /**
+   * Has the server take a snapshot of its index, and answers the id once that has begun.
+   * `snapshots` lists it once it is whole. It is kept `keepDays`, or as long as the server says.
+   */
+  async takeSnapshot(options: { keepDays?: number } = {}): Promise<string> {
+    return (await this.request<{ id: string }>("POST", SNAPSHOTS_PATH, options)).id;
+  }
+
+  /**
+   * Has the server set its index back to a snapshot, by its id or `latest`, and answers once that
+   * has begun. What was removed since stays removed, unless `bringBack` is set. The server starts
+   * again when it is made; `copy.restored` of the status then has this id and lists what is not in
+   * the index. When it failed, nothing was changed and `snapshots` has the error.
+   */
+  async restoreSnapshot(
+    id: string,
+    options: { bringBack?: boolean } = {},
+  ): Promise<{ id: string; snapshot: string }> {
+    return this.request("POST", `${SNAPSHOTS_PATH}/${encodeURIComponent(id)}/restore`, options);
+  }
+
+  /** Deletes a snapshot. */
+  async deleteSnapshot(id: string): Promise<void> {
+    await this.request("DELETE", `${SNAPSHOTS_PATH}/${encodeURIComponent(id)}`);
+  }
+
   private async request<T>(
-    method: "GET" | "POST" | "PUT",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     body?: unknown,
     signal?: AbortSignal,
@@ -444,6 +493,17 @@ export class GroveIndexClient implements Index {
     );
   }
 
+  reindex(options: ReadOptions = {}): Promise<ReindexPlan> {
+    return this.reading(options, (signal, deadlineMs) => {
+      const path = REINDEX_PATH + (deadlineMs === undefined ? "" : `?deadlineMs=${deadlineMs}`);
+      return this.request("GET", path, undefined, signal);
+    });
+  }
+
+  controlReindex(action: ReindexAction): Promise<ReindexStatus> {
+    return this.retried(false, undefined, () => this.request("POST", reindexPath(action), {}));
+  }
+
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult> {
     return this.call("patch", { ...selection(selector), fields });
   }
@@ -458,6 +518,10 @@ export class GroveIndexClient implements Index {
 
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult> {
     return this.read("held-views", request);
+  }
+
+  heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult> {
+    return this.read("held-documents", request);
   }
 
   get(request: GetRequest): Promise<StoredDocument | null> {

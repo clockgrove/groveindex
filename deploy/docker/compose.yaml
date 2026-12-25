@@ -3,9 +3,13 @@
 # without a gap in search.
 x-server: &server
   image: ${GROVEINDEX_IMAGE:?Set GROVEINDEX_IMAGE in .env}
+  # Does not start an image that is older than this recipe needs.
+  entrypoint: [sh, /image.sh, "${GROVEINDEX_IMAGE}", gidx]
+  command: [serve]
   env_file: .env
   volumes:
     - ${GROVEINDEX_DATA:-index}:/data
+    - ./image.sh:/image.sh:ro
   # The server writes to the index and to /tmp only.
   read_only: true
   tmpfs:

@@ -11,6 +11,8 @@ import type { IndexDescription } from "./contract/description.ts";
 import type {
   DocumentSelector,
   GetRequest,
+  HeldDocumentsRequest,
+  HeldDocumentsResult,
   ListRequest,
   ListResult,
   PatchResult,
@@ -39,18 +41,20 @@ import type {
 } from "./contract/sync.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import { damaged, GroveIndexError } from "./errors.ts";
-import { outliers, SearchIndex } from "./find.ts";
+import { builtByOthers, outliers, SearchIndex } from "./find.ts";
 import type { CopySettings } from "./folder-copy.ts";
-import { LanceStore } from "./lance-store.ts";
+import { LanceStore, retired } from "./lance-store.ts";
 import type { FolderSaves, StepOptions } from "./step.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openStore } from "./open-store.ts";
+import type { Embedder } from "./embedder.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import type { LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
 import { readFormat, warm, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
 import { syncNow } from "./local/sync.ts";
+import { readHeldDocuments } from "./local/held-documents.ts";
 import { readHeldViews } from "./local/held-views.ts";
 import { readPending } from "./local/pending.ts";
 import { storeTerms } from "./local/terms.ts";
@@ -79,6 +83,7 @@ function reportsDamage(index: LocalIndex): LocalIndex {
     "collections",
     "sync",
     "heldViews",
+    "heldDocuments",
     "pending",
     "exampleVector",
     "get",
@@ -128,6 +133,11 @@ export class LocalIndex implements Index {
     return this.state.store;
   }
 
+  /** Its embedders, one for each space. */
+  get spaces(): Embedder[] {
+    return this.state.spaces;
+  }
+
   /** The store when it is LanceDB's. */
   get lanceStore(): LanceStore | undefined {
     return this.store instanceof LanceStore ? this.store : undefined;
@@ -146,6 +156,7 @@ export class LocalIndex implements Index {
    */
   /** Waits until the folder's copy in a bucket has every save made here, where saves wait for it. */
   async confirmed(): Promise<void> {
+    if (this.lanceStore?.retired) throw retired();
     await this.state.folderStore?.copy?.confirmed();
   }
 
@@ -162,13 +173,38 @@ export class LocalIndex implements Index {
     this.state.takingOver = value;
   }
 
-  async becomeWriter(copy: CopySettings): Promise<void> {
+  /** Has the status say what this answers of the copy, on a server that stands by to take it over. */
+  standBy(says: IndexState["standby"]): void {
+    this.state.standby = says;
+  }
+
+  async becomeWriter(copy?: CopySettings): Promise<void> {
     const { store } = this;
     if (!(store instanceof LanceStore))
       throw invalid("Only an index in a folder publishes a copy.");
-    await store.publishTo(copy);
+    store.retired = false;
+    if (copy) {
+      store.unproven = await (await import("./folder-copy.ts")).toRepair(store.dir, copy);
+      await store.publishTo(copy);
+    }
+    this.state.standby = undefined;
     this.state.o.readOnly = false;
     this.state.engine.becomeWriter();
+  }
+
+  /**
+   * Makes it one that only reads its folder, once the server writes that with other embedders. A
+   * save that still waits for the copy here is not confirmed: the new writer publishes it.
+   */
+  async becomeReader(): Promise<void> {
+    const { store } = this;
+    if (!(store instanceof LanceStore)) return;
+    store.retired = true;
+    await this.stopJobs();
+    await store.copy?.close();
+    store.copy = undefined;
+    this.state.o.readOnly = true;
+    this.state.engine.becomeReader();
   }
 
   /** The most bytes of one document it takes. */
@@ -203,6 +239,8 @@ export class LocalIndex implements Index {
     // A cached vector's key begins with "/" and its collection.
     const rooted = [o.embedder, ...(o.spaces ?? [])].find(({ id }) => id.startsWith("/"));
     if (rooted) throw invalid('An embedder id must not begin with "/".', { id: rooted.id });
+    const blobs =
+      o.blobSource && (await (await import("./blob-source.ts")).openBlobSource(o.blobSource));
     const spec = o.store ?? { dir: o.dir };
     const store = isStore(spec)
       ? spec
@@ -219,6 +257,7 @@ export class LocalIndex implements Index {
       throw invalid("The language must be a non-empty language code.", { language: o.language });
     }
     const index = new LocalIndex(o, store);
+    index.state.blobs = blobs;
     index.state.engine = await SearchIndex.open({
       dir: o.dir,
       embedder: o.embedder,
@@ -263,6 +302,15 @@ export class LocalIndex implements Index {
     return withDeadline(options, () => readDescribe(this.state));
   }
 
+  /** @internal Whether a rebuild of this collection takes collections that `own` does not name. */
+  async rebuildTakes(own: string[]): Promise<boolean> {
+    const { store, spaces } = this.state;
+    // Damaged tables go whole, whoever's rows they hold.
+    if (this.lanceStore?.damage !== undefined) return true;
+    if (!(await builtByOthers(store, spaces))) return false;
+    return (await store.collections()).some(({ name }) => !own.includes(name));
+  }
+
   async sync(req: SyncRequest): Promise<SyncWritten> {
     const written = await syncNow(this.state, req);
     // Where a save waits for the folder's copy, so does this.
@@ -272,6 +320,12 @@ export class LocalIndex implements Index {
 
   async heldViews(req: HeldViewsRequest): Promise<HeldViewsResult> {
     return withDeadline(req, () => readHeldViews(this.state, req));
+  }
+
+  async heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult> {
+    return withDeadline(request, () =>
+      readHeldDocuments(this.state, request, (read) => this.shown(read)),
+    );
   }
 
   async pending(req: SyncRequest & ReadOptions): Promise<PendingResult> {
@@ -356,10 +410,7 @@ export class LocalIndex implements Index {
     return localPaths(this.state, ids);
   }
 
-  /**
-   * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
-   * a folder has them. Closing the index stops them where they can resume.
-   */
+  /** @internal The engine of its jobs, started: unfinished ones continue at once. */
   jobs(options?: StepOptions): Promise<FolderSaves> {
     return jobs(this.state, options);
   }
@@ -368,9 +419,9 @@ export class LocalIndex implements Index {
     return submit(this.state, request);
   }
 
-  /** Reads a job without continuing any. */
-  job(id: string): Promise<IngestJobStatus> {
-    return job(this.state, id);
+  /** Reads a job. With `start: false`, one that waits is left waiting. */
+  job(id: string, options?: { start?: boolean }): Promise<IngestJobStatus> {
+    return job(this.state, id, options);
   }
 
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus> {
@@ -382,7 +433,7 @@ export class LocalIndex implements Index {
     return queue(this.state, options);
   }
 
-  /** Stops the jobs after the document in progress. The next `jobs()` continues them. */
+  /** Stops the jobs after the document in progress. The next save continues them. */
   stopJobs(): Promise<void> {
     return stopJobs(this.state);
   }

@@ -6,7 +6,11 @@ import { HttpStatusError, type RouteFactory, type RouteJobStatus } from "../rout
 function mean(vectors: number[][]): number[] {
   const out = new Array<number>(vectors[0]?.length ?? 0).fill(0);
   for (const v of vectors)
-    for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? 0) + (v[i] ?? 0);
+    for (let i = 0; i < out.length; i++) {
+      const n = v[i];
+      // Anything but a number stays visible to the check of every vector.
+      out[i] = (out[i] ?? 0) + (typeof n === "number" ? n : Number.NaN);
+    }
   return out.map((x) => x / vectors.length);
 }
 

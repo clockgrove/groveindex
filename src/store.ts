@@ -281,12 +281,14 @@ export interface Store {
   replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void>;
   /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
+  /** The best full-text score of these words in any matching row, 0 when none holds them. */
+  topScore?(text: string, filter: FilterTerm[]): Promise<number>;
   /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
   scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors" | "searchText">): AsyncIterable<Hit[]>;
   /** Visit the names of matching rows once, in storage order, reading nothing else of them. */
   names?(filter: FilterTerm[]): AsyncIterable<RowName[]>;
-  /** When supported, look up sidecars without reading vectors or text. */
-  sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
+  /** When supported, look up sidecars without reading vectors or text: every one, or those of `ids`. */
+  sidecars?(tree: string, ids?: string[]): Promise<Map<string, SidecarFields>>;
   /** Invalidate the old head before publishing changed rows and source versions. */
   clearBuiltFrom?(tree: string): Promise<void>;
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;

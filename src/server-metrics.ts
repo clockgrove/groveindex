@@ -6,16 +6,6 @@ import type { Operation } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
 
 const seconds = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
-const STATES = [
-  "queued",
-  "converting",
-  "embedded",
-  "committed",
-  "failed",
-  "superseded",
-  "cancelled",
-];
-
 export class ServerMetrics {
   private readonly requests = new Counter();
   private readonly latency = new Histogram(seconds);
@@ -158,8 +148,8 @@ export class ServerMetrics {
           {
             name: "groveindex_ingest_items",
             type: "gauge",
-            help: "Documents in the ingest ledger, by state.",
-            samples: STATES.map((state) => ["", { state }, states[state] ?? 0]),
+            help: "Documents that wait to be written, and those that failed in the last 30 days.",
+            samples: Object.entries(states).map(([state, n]) => ["", { state }, n]),
           },
           {
             name: "groveindex_ingest_oldest_item_age_seconds",

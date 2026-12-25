@@ -9,6 +9,8 @@ import type { IndexDescription } from "./description.ts";
 import type {
   DocumentSelector,
   GetRequest,
+  HeldDocumentsRequest,
+  HeldDocumentsResult,
   ListRequest,
   ListResult,
   PatchResult,
@@ -19,6 +21,7 @@ import type {
 } from "./documents.ts";
 import type { Example, FindQuery, FindResult, OutliersRequest, OutliersResult } from "./find.ts";
 import type { IngestJobAction, IngestJobStatus, IngestRequest } from "./jobs.ts";
+import type { ReindexAction, ReindexPlan, ReindexStatus } from "./reindex.ts";
 import type { RemoveResult, RemoveSelector } from "./removal.ts";
 import type { IndexStatus, StatusOptions } from "./status.ts";
 import type {
@@ -49,6 +52,8 @@ export interface Index {
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  /** Which of the given document ids are indexed, and which wait to be. Its cost follows the number of ids, not the size of the index. */
+  heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
   list(request?: ListRequest): Promise<ListResult>;
   hasMedia?(request: ReadOptions & { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
@@ -68,9 +73,19 @@ export interface Index {
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
   /** Records a durable job for documents given inline, by URL or by hash. */
   submit(request: IngestRequest): Promise<IngestJobStatus>;
-  /** A job's state, or a `not_found` error for an unknown one. */
+  /**
+   * A job's state, or a `not_found` error for one this collection does not have. On a local index, a
+   * job that still waits gets going with it.
+   */
   job(id: string): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  /**
+   * What building the index for the server's next embedders would take, or how far that is. Asking
+   * spends nothing. It covers every collection of the server's index.
+   */
+  reindex?(options?: ReadOptions): Promise<ReindexPlan>;
+  /** Starts a change of embedders, switches with documents missing, goes back, or drops the old table. */
+  controlReindex?(action: ReindexAction): Promise<ReindexStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   /**

@@ -5,7 +5,9 @@ import { findAcross } from "../src/find-across.ts";
 import { LocalIndex } from "../src/local.ts";
 import { type Reranker, rerankerOf } from "../src/rerank.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { contextOf } from "../src/search-page.ts";
 import { sha256Hex } from "../src/source.ts";
+import type { StoredRow } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 async function open(t: TestContext, collection: string, reranker?: Reranker) {
@@ -220,4 +222,15 @@ test("text excerpts preserve complete characters at both boundaries", async (t) 
     const [hit] = (await index.find({ words, mode: "keyword" })).hits;
     assert.equal(hit?.text, expected);
   }
+});
+
+test("a context cut from a longer passage ends with a whole word, whatever space it holds", () => {
+  const cut = (text: string, limit: number) => {
+    const row = { tree: "main", path: "a", id: "a", key: "a#p", view: "p", viewKind: "text", text };
+    return contextOf([row as StoredRow], [row as StoredRow], "alpha", limit, false);
+  };
+  assert.deepEqual(cut("alpha beta gamma", 13), [{ text: "alpha beta", offset: 0 }]);
+  assert.deepEqual(cut("alphabetagamma", 5), [{ text: "alpha", offset: 0 }]);
+  const spaced = `alpha${" ".repeat(150_000)}beta gamma delta`;
+  assert.deepEqual(cut(spaced, 150_010), [{ text: `alpha${" ".repeat(150_000)}beta`, offset: 0 }]);
 });

@@ -28,6 +28,7 @@ import {
   mediaHeadBytes,
   mediaKind,
   parseCaptions,
+  probeMedia,
   mediaRevision,
   videoFrames,
 } from "@clockgrove/groveconvert/media";
@@ -218,9 +219,23 @@ export async function mediaIn(
   return mediaKind(path, head.subarray(0, bytesRead));
 }
 
-/** The samples of an audio view, which holds a WAV. */
-export const viewSamples = (wav: Uint8Array): Promise<AudioSamples> =>
-  reading(() => decodeAudio({ bytes: wav }, { sampleRate: AUDIO_RATE })).catch((error) => {
+/** The lowest rate read of an audio view: a telephone's is 8,000. */
+const LOWEST_RATE = 4_000;
+
+/** The samples of an audio view, which holds a WAV, or of its first `maxS` seconds. */
+export const viewSamples = (wav: Uint8Array, maxS?: number): Promise<AudioSamples> =>
+  reading(async () => {
+    const { audio } = await probeMedia({ bytes: wav });
+    if (audio && audio.sampleRate < LOWEST_RATE)
+      throw new GroveIndexError(
+        "invalid_input",
+        `An audio view has at least ${LOWEST_RATE} samples a second, not ${audio.sampleRate}.`,
+      );
+    return decodeAudio(
+      { bytes: wav },
+      { sampleRate: AUDIO_RATE, ...(maxS !== undefined && { maxS }) },
+    );
+  }).catch((error) => {
     if (!(error instanceof GroveIndexError) || error.details.reason !== "ffmpeg_missing")
       throw error;
     throw new GroveIndexError("invalid_input", "An audio view must hold a WAV.", {

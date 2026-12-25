@@ -30,7 +30,6 @@ import { loadClap } from "../../src/clap.ts";
 import { setupModel } from "../../src/setup.ts";
 import { loadSiglip2 } from "../../src/siglip2.ts";
 import { loadTextModel } from "../../src/text-model.ts";
-import { packageVersion } from "../../src/version.ts";
 import { prepare } from "./account.ts";
 import { awake, type Route, type State, started } from "./awake.ts";
 import { load, restarted } from "./restart.ts";
@@ -72,8 +71,8 @@ export const PREFIX = `groveindex-bench/proof-${NAME}`;
 /** The always-on check's own bucket, beside the ones that keep the collections. */
 const AWAKE_BUCKET = `${NAME}-awake`;
 
-const imageOf = (image: Image) =>
-  `ghcr.io/clockgrove/groveindex:${packageVersion}${image === "slim" ? "-slim" : ""}`;
+/** What scripts/image.ts calls the images of this checkout. */
+const imageOf = (image: Image) => `groveindex:built${image === "slim" ? "-slim" : ""}`;
 
 export function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);

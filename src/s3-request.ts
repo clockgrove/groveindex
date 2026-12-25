@@ -1,8 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  AbortMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListMultipartUploadsCommand,
+  type ListMultipartUploadsCommandOutput,
   ListObjectsV2Command,
   PutObjectCommand,
   type S3Client,
@@ -134,4 +137,41 @@ export async function dropS3Object(
 ): Promise<void> {
   const command = new DeleteObjectCommand(target(key));
   await repeatable((abortSignal) => client.send(command, { abortSignal }), closed);
+}
+
+/** A multipart upload that was started and neither completed nor ended. */
+export type S3Upload = { key: string; id: string };
+
+/** The unfinished multipart uploads, with their keys named below the root. */
+export async function* listS3Uploads(
+  { client, target }: Root,
+  closed?: AbortSignal,
+): AsyncIterable<S3Upload> {
+  const { Bucket, Key: Prefix } = target("");
+  for (let at: { KeyMarker?: string; UploadIdMarker?: string } | undefined = {}; at; ) {
+    const command = new ListMultipartUploadsCommand({ Bucket, Prefix, ...at });
+    const page: ListMultipartUploadsCommandOutput = await repeatable(
+      (abortSignal) => client.send(command, { abortSignal }),
+      closed,
+    );
+    for (const { Key, UploadId } of page.Uploads ?? [])
+      if (Key && UploadId) yield { key: Key.slice(Prefix.length), id: UploadId };
+    at = page.IsTruncated
+      ? { KeyMarker: page.NextKeyMarker, UploadIdMarker: page.NextUploadIdMarker }
+      : undefined;
+  }
+}
+
+/** Ends an unfinished upload. One that is gone already is ended. */
+export async function dropS3Upload(
+  { client, target }: Root,
+  { key, id }: S3Upload,
+  closed?: AbortSignal,
+): Promise<void> {
+  const command = new AbortMultipartUploadCommand({ ...target(key), UploadId: id });
+  await repeatable((abortSignal) => client.send(command, { abortSignal }), closed).catch(
+    (error) => {
+      if ((error as { name?: unknown }).name !== "NoSuchUpload") throw error;
+    },
+  );
 }
