@@ -765,6 +765,27 @@ export class LanceStore implements Store {
     return stored;
   }
 
+  /** These documents as the index holds them, each with the number of the save that wrote it. */
+  async heldDocuments(
+    tree: string,
+    paths: string[],
+  ): Promise<Map<string, { source: SourceRow; seq: number }>> {
+    const held = new Map<string, { source: SourceRow; seq: number }>();
+    const t = paths.length ? await this.table(this.layout.rowsName, "read") : undefined;
+    for (let i = 0; t && i < paths.length; i += FORGET_BATCH) {
+      checkDeadline();
+      const keys = paths.slice(i, i + FORGET_BATCH).map((path) => documentKey(tree, path));
+      const rows = await t
+        .query()
+        .where(`key IN (${sqlList(keys)})`)
+        .select([...SOURCE_COLUMNS, "_seq"])
+        .toArray();
+      // A row without a number is older than any number.
+      for (const row of rows) held.set(row.path, { source: toSource(row), seq: row._seq ?? 0 });
+    }
+    return held;
+  }
+
   /** The bytes of the documents table and of its indexes, as last measured. */
   private usage?: { table: number; indexes: number };
 
