@@ -31,6 +31,7 @@ import type { SyncRequest, SyncView } from "./contract/sync.ts";
 import { toBase64 } from "./portable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
+import { openForTexts } from "./parser.ts";
 import { serverScope } from "./sandbox.ts";
 import { ServerMetrics } from "./server-metrics.ts";
 import { failureOf, operate, Operation as Usage, operation, serverTiming } from "./telemetry.ts";
@@ -960,6 +961,11 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         await index.ready?.();
       }
       tenant.begin();
+      // Beside the first searches: only a save needs it.
+      serverScope(() => {
+        for (const index of tenant.indexes.values())
+          if (index instanceof LocalIndex) void openForTexts(index.passageModel);
+      });
     });
   let closing: Promise<void> | undefined;
   /** Requests over the socket whose response has not yet been written out. */
