@@ -19,6 +19,7 @@ import {
   download,
   each,
   fill,
+  FIRST,
   probe,
   readable,
   readCurrent,
@@ -33,7 +34,7 @@ import { type Held, holderEnded, holderLock, lock } from "./ledger-lock.ts";
 import { Ledger } from "./ledger.ts";
 import type { ReindexDetails } from "./reindex.ts";
 import type { Removal } from "./removal.ts";
-import { listS3Objects } from "./s3-request.ts";
+import { dropS3Object, listS3Objects } from "./s3-request.ts";
 import { slots } from "./several.ts";
 
 /** How many ids a restore names. */
@@ -279,9 +280,15 @@ interface State {
 
 /**
  * Takes out of the state to go back to what must not come back, and lists what is not in it. A
- * document that was removed since is removed there too, with its traces. Work that waited then and
- * does not wait now is cancelled, as it was done or removed since. With `bringBack` both stay.
- * `path` is a file for the two lists of documents, which can be longer than memory should hold.
+ * document that was removed since is removed there too, with its traces, also when its id is in use
+ * again. Work that waited then and does not wait now is cancelled, as it was done or removed since.
+ * With `bringBack` both stay. `path` is a file for the two lists of documents, which can be longer
+ * than memory should hold.
+ *
+ * The ledger tells of an id in use again: by a removal of it that its rows still name, or by a save
+ * that found no document of that id. Where it cannot tell, because documents were saved outside the
+ * queue or the rows were forgotten, and anything was removed since, every document that was written
+ * since counts as removed.
  */
 export async function settle(
   now: State,
@@ -297,6 +304,9 @@ export async function settle(
         `CREATE TABLE ${name}(collection TEXT, id TEXT, seq INTEGER, PRIMARY KEY (collection, id)) WITHOUT ROWID`,
       );
     }
+    db.exec(
+      "CREATE TABLE again(collection TEXT, id TEXT, PRIMARY KEY (collection, id)) WITHOUT ROWID",
+    );
     const list = async (name: "now" | "old", store: LanceStore) => {
       const add = db.prepare(`INSERT OR REPLACE INTO ${name} VALUES (?, ?, ?)`);
       db.exec("BEGIN");
@@ -317,6 +327,25 @@ export async function settle(
     await list("now", now.store);
     ahead("now", accepted);
     await list("old", then.store);
+    const waited = then.ledger.waiting();
+    if (!bringBack) {
+      const again = db.prepare(
+        `INSERT OR IGNORE INTO again SELECT collection, id FROM old
+         WHERE collection = ? AND id = ? AND seq < ?`,
+      );
+      db.exec("BEGIN");
+      for (const { collection, id, seq, kind } of accepted)
+        if (kind === "remove") again.run(collection, id, seq);
+      for (const { collection, id, seq } of now.ledger.absences()) again.run(collection, id, seq);
+      db.exec("COMMIT");
+      // What waited then can have been written since, under its older number.
+      const since = waited[0]?.seq ?? then.ledger.last() + 1;
+      if (now.ledger.untold() >= since && now.ledger.removalMark() !== then.ledger.removalMark())
+        db.exec(
+          `INSERT OR IGNORE INTO again SELECT collection, id FROM old JOIN now USING (collection, id)
+           WHERE now.seq IS NOT old.seq`,
+        );
+    }
 
     // Its own removals get numbers after every one of the index's, and so does each later save.
     then.ledger.atLeast(now.ledger.last());
@@ -328,7 +357,6 @@ export async function settle(
     const build = then.ledger.reindexing<ReindexDetails>();
     if (build?.details.reindex.open) then.ledger.steer(build.job, "paused");
 
-    const waited = then.ledger.waiting();
     const waits = new Set(accepted.map(({ seq }) => seq));
     const cancelled = bringBack ? [] : waited.filter(({ seq }) => !waits.has(seq));
     if (cancelled.length) {
@@ -351,6 +379,8 @@ export async function settle(
       const gone = db.prepare(
         `SELECT collection, id FROM old WHERE NOT EXISTS
            (SELECT 1 FROM now WHERE now.collection = old.collection AND now.id = old.id)
+         OR EXISTS
+           (SELECT 1 FROM again WHERE again.collection = old.collection AND again.id = old.id)
          LIMIT ${BATCH}`,
       );
       const drop = db.prepare("DELETE FROM old WHERE collection = ? AND id = ?");
@@ -419,6 +449,8 @@ export async function restoreInto(
       );
     there.add(key);
   }
+  // What this leaves when it is cut off is not a first publish's.
+  await dropS3Object(bucket, FIRST);
   await probe(bucket);
   const from = viewOf(backup.bucket, manifest);
   const slot = slots(PARALLEL);

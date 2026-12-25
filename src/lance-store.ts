@@ -340,6 +340,9 @@ const VECTOR_INDEX_ROWS = 10_000;
  */
 const REFINE_FACTOR = 3;
 
+/** How many names are read at first of rows that score the same: what one ranking reads at most, and one. */
+const TIED_ROWS = 10_001;
+
 /** The columns of a `RowName`. */
 const NAME_COLUMNS = ["key", "tree", "id", "path", "view", "viewKind"] as const;
 
@@ -1446,6 +1449,9 @@ export class LanceStore implements Store {
     // Each commit outside the queue takes a number that no row has, which tells `since` of it.
     const next = changes.empty || (numbers && !numbers.strict) ? ledger.last() : ledger.next();
     const seq = numbers?.seq ?? next;
+    const queued = numbers && !numbers.strict;
+    if (!queued && [...changes.rows.values()].some(({ _row }) => _row === "document"))
+      ledger.unqueued(next);
     // Before the rows go: a kill after the commit must not leave their copies unrecorded.
     if (removals.length || changes.removesDocuments) {
       const files = ledger.write(() => {
@@ -1455,7 +1461,7 @@ export class LanceStore implements Store {
         // A step's removal has replaced the older waiting work already, when it was queued. One
         // made outside the queue does it here, or an older save that waits would bring back
         // what it removed.
-        if (numbers && !numbers.strict) return [];
+        if (queued) return [];
         return [...changes.removed()].flatMap(
           ([tree, paths]) => ledger.overtake(tree, paths && [...paths], seq).files,
         );
@@ -1925,7 +1931,7 @@ export class LanceStore implements Store {
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
     } else if (q.text !== undefined) {
-      const found = await this.matching(t, q.text, where, [...columns, "_score"], q.limit);
+      const found = await this.best(t, q.text, where, [...columns, "_score"], q.limit);
       hits = found.map((o) => ({ row: this.toRow(o), score: o._score as number }));
     } else {
       hits = [];
@@ -1944,7 +1950,38 @@ export class LanceStore implements Store {
     return hits.sort((a, b) => b.score - a.score || byKey(a.row, b.row));
   }
 
-  /** The rows that match the text best. */
+  /**
+   * The rows that match the text best, equal scores by key. LanceDB takes any of the rows that
+   * score the same at its limit, so when some are left there, they are read too: up to
+   * `TIED_ROWS`, and past that only those whose key can still be among the first.
+   */
+  private async best(
+    t: Lance.Table,
+    text: string,
+    where: string,
+    columns: string[],
+    limit: number,
+  ): Promise<Record<string, unknown>[]> {
+    type Found = Record<string, unknown> & { key: string; _score: number };
+    let above: Found[] = [];
+    let last: string | undefined;
+    for (let size = limit + 1; ; size = Math.max(TIED_ROWS, size * 4)) {
+      const near = last === undefined ? [] : [`key <= ${sqlString(last)}`];
+      const within = [...(where ? [`(${where})`] : []), ...near].join(" AND ");
+      const found = (await this.matching(t, text, within, columns, size)) as Found[];
+      const rows = new Map([...above, ...found].map((row) => [row.key, row]));
+      const best = [...rows.values()]
+        .sort((a, b) => b._score - a._score || byKey(a, b))
+        .slice(0, limit);
+      const cut = found.reduce((least, row) => Math.min(least, row._score), Infinity);
+      if (found.length < size || cut < best.at(-1)!._score) return best;
+      if (size < TIED_ROWS) continue;
+      above = best.filter((row) => row._score > cut);
+      last = best.at(-1)!.key;
+    }
+  }
+
+  /** The rows that match the text best, any of those that score the same at the limit. */
   private async matching(
     t: Lance.Table,
     text: string,
@@ -3266,6 +3303,7 @@ export class LanceStore implements Store {
     const strays = await this.sweepQueue(cutoff);
     // A copy in a bucket lets go of the files first: the record stays until it has.
     const swept = done.length === 0 || !this.copy || (await this.copy.reach(true));
+    if (!swept) this.tendLater();
     if (!swept || done.length === 0) return this.removal();
     // A queue file too new to tell from one being written may hold a removed document.
     if (strays) {
@@ -3372,6 +3410,7 @@ export class LanceStore implements Store {
    */
   private async settleLedger(removals: Removal[]): Promise<void> {
     const ledger = await this.ledger(true);
+    const through = ledger.last();
     for (const tree of new Set(removals.flatMap((removal) => Object.keys(removal.ids ?? {})))) {
       const ids = [...new Set(removals.flatMap((removal) => removal.ids?.[tree] ?? []))];
       const kept = new Set(ledger.waiting(tree).map(({ id }) => id));
@@ -3381,6 +3420,7 @@ export class LanceStore implements Store {
       ledger.erase(
         tree,
         ids.filter((id) => !kept.has(id)),
+        through,
       );
     }
     // Early, and it may be refused: the one that counts follows the erasure's record.

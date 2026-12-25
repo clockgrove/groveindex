@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { PNG } from "pngjs";
-import { type Capture, type CapturedPage, type CaptureOptions, MAX_TILES } from "./capture.ts";
+import {
+  type Capture,
+  type CapturedPage,
+  type CaptureOptions,
+  MAX_TILES,
+  PageUnreachable,
+} from "./capture.ts";
 
 const ENTITIES: Record<string, string> = {
   "&amp;": "&",
@@ -28,7 +34,9 @@ export class ScriptedCapture implements Capture {
 
   async capture(url: string, { viewport }: CaptureOptions): Promise<Required<CapturedPage>> {
     this.captured.push(url);
-    const response = await this.#fetch(url);
+    const response = await this.#fetch(url).catch((error) => {
+      throw new PageUnreachable(url, error);
+    });
     const html = await response.text();
     const headers: Record<string, string> = {};
     response.headers.forEach((value, name) => {

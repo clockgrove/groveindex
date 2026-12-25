@@ -550,7 +550,7 @@ interface FindQuery extends ReadOptions {
 interface FindResult {
   nextCursor?: string;
   hits: IndexHit[];
-  /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
+  /** Set when a hosted reranker was asked, which it is only where it can change the page; with `error`, it failed and the hits keep the order they had without it. */
   reranked?: {
     by: string;
     error?: string;
@@ -3524,7 +3524,8 @@ interface WebSourceOptions {
   maxTiles?: number;
   /**
    * Called for each URL left out or not captured this run, with why: "robots.txt" or "HTTP <status>"
-   * when it is left out; "robots.txt unavailable" or "HTTP <5xx>" when the host failed, and then
+   * when it is left out; "robots.txt unavailable", "unreachable" or "HTTP <status>" (5xx, 408, 425
+   * or 429) when the host failed or was busy, and then
    * ", stored capture kept" when an earlier capture stays listed in its place. What `captureWith`
    * says of a page is "<service>: <reason>".
    */
