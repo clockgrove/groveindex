@@ -2759,17 +2759,37 @@ export class LanceStore implements Store {
   }
 
   /**
+   * The fragments with so few rows that one step of them fits in one, when there are more than a
+   * step takes. Each save leaves one, and a search opens all. The upkeep merges them when enough
+   * rows wait outside the indexes, but an erasure builds those again, and then none waits.
+   */
+  private async small(t: Lance.Table): Promise<string[]> {
+    if ((await t.stats()).fragmentStats.numFragments <= REWRITE_FILES) return [];
+    // A removal goes through on a full disk, so it writes no more there than it must.
+    if ((await this.disk())?.low) return [];
+    const rows = new Map<string, number>();
+    for await (const batch of t.query().select(["_rowid"]))
+      for (const { _rowid } of batch) {
+        // The high half of a row id is its fragment.
+        const file = String(BigInt(_rowid) >> 32n);
+        rows.set(file, (rows.get(file) ?? 0) + 1);
+      }
+    const small = [...rows].filter(([, held]) => held <= FRAGMENT_ROWS / REWRITE_FILES);
+    return small.length > REWRITE_FILES ? small.map(([file]) => file) : [];
+  }
+
+  /**
    * Takes what was deleted out of every table's files: writes the rows left in files with deleted
    * ones to new files, and builds the indexes again, which hold the words, vectors and names of
    * deleted rows too. The replaced files stay until `prune`.
    */
   private async rewrite(): Promise<void> {
     for (const table of await this.tablesHeld()) {
-      const files = await this.marked(table);
+      const t = (await this.table(table, "read"))!;
+      const files = [...new Set([...(await this.marked(table)), ...(await this.small(t))])];
       const steps: Rework[] = [];
       for (let i = 0; i < files.length; i += REWRITE_FILES)
         steps.push({ files: files.slice(i, i + REWRITE_FILES) });
-      const t = (await this.table(table, "read"))!;
       for (const { name, columns } of await t.listIndices())
         steps.push({ index: name, column: columns[0]! });
       steps.push({ settle: true });
