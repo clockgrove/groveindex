@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { LanceStore, TableLayout } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
+import { Remake, unfilled } from "../src/reindex.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
@@ -83,4 +84,50 @@ test("the tables of a reindex keep their documents, and a removal takes its own 
   await last.release();
   assert.equal(existsSync(join(dir, `${old}.lance`)), false);
   assert.deepEqual(await after.finishRemoval({ now: true }), { complete: true });
+});
+
+test("held text is made again for the next embedder, and cut where it is too long for it", async (t) => {
+  const dir = await tempDir("remake");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({
+    dir,
+    embedder: new ScriptedEmbedder(4),
+    fields: { title: "string" },
+  });
+  t.after(() => index.close());
+  const long = Array.from({ length: 30 }, (_, i) => `Sentence ${i} is about herons.`).join(" ");
+  await index.put([
+    {
+      id: "birds",
+      uri: "x:birds",
+      markdown: `# Birds\n\n## Herons\n\n${long}`,
+      fields: { title: "Birds" },
+    },
+    { id: "fish", uri: "x:fish", markdown: "Some **bold** fish.", fields: { title: "Fish" } },
+  ]);
+  const seen: string[] = [];
+  const space = Object.assign(new ScriptedEmbedder(4), {
+    id: "next",
+    passageModel: { window: 200, count: (input: string) => input.length },
+  });
+  const embed = space.embedTexts.bind(space);
+  space.embedTexts = async (texts: string[]) => (seen.push(...texts), embed(texts));
+  const store = index.lanceStore!;
+  const asked: unknown[] = [];
+  for await (const page of unfilled(store, [space]))
+    asked.push(...page.flatMap(({ wanted }) => wanted.map(({ content }) => content)));
+  const [held] = (await store.rowsOf("default", ["birds"])).filter((row) => row._row === "part");
+  const rows = await (await Remake.of(store, "default", ["birds", "fish"], [space])).records(
+    "default",
+  );
+  assert.deepEqual(seen.sort(), asked.sort());
+  assert.ok(seen.includes("fish\nSome bold fish."));
+  // The whole text beside the passages goes, as from a sync with such an embedder.
+  assert.ok(seen.every((text) => /^(fish|Birds › Herons)\n/.test(text)));
+  const cut = rows.filter((row) => row.path === "birds" && row._row === "part");
+  assert.ok(cut.length > 3);
+  assert.ok(seen.every((text) => text.length <= 200));
+  for (const row of cut) assert.equal(row.viewAnchor, held!.viewAnchor);
+  assert.equal(new Set(cut.map((row) => row.key)).size, cut.length);
+  assert.ok(cut.every((row) => row[store.columnOf("next")]));
 });

@@ -936,10 +936,31 @@ export class Ledger {
     });
   }
 
+  /** The last job that changes the folder's embedders. It has no documents of its own. */
+  reindexing<T>():
+    | { job: string; collection: string; control?: "paused" | "cancelled"; details: T }
+    | undefined {
+    const row = this.get(
+      "SELECT * FROM jobs WHERE details ->> '$.reindex' IS NOT NULL ORDER BY created DESC, rowid DESC",
+    );
+    if (!row) return undefined;
+    return {
+      job: String(row.job),
+      collection: String(row.collection),
+      ...(row.control != null && { control: row.control as "paused" | "cancelled" }),
+      details: parsed(row.details) as T,
+    };
+  }
+
+  /** Pauses that job, lets it go on, or ends it. */
+  steer(job: string, control: "paused" | "cancelled" | null) {
+    this.write(() => this.all("UPDATE jobs SET control = ? WHERE job = ?", control, job));
+  }
+
   /** Drops the jobs queued before `cutoff` that have nothing waiting, with their documents. */
   forget(cutoff: number) {
     this.write(() => {
-      const ended = `created < ? AND NOT EXISTS
+      const ended = `created < ? AND ifnull(details ->> '$.reindex.open', 0) = 0 AND NOT EXISTS
         (SELECT 1 FROM documents d WHERE d.job = jobs.job AND d.state = 'waiting')`;
       this.all(`DELETE FROM documents WHERE job IN (SELECT job FROM jobs WHERE ${ended})`, cutoff);
       this.all(`DELETE FROM jobs WHERE ${ended}`, cutoff);

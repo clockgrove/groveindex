@@ -19,7 +19,9 @@ import type { PutResult } from "./contract/documents.ts";
 import type { FindQuery, FindResult } from "./contract/find.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
+import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { RemoveSelector } from "./contract/removal.ts";
+import { type ReadOptions, withDeadline } from "./deadline.ts";
 import { findAcross } from "./find-across.ts";
 import type { FolderSaves } from "./step.ts";
 import { confirmedLater, type CopySettings, type Follower } from "./folder-copy.ts";
@@ -29,6 +31,7 @@ import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
 import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
+import { neededBytes, Reindex } from "./reindex.ts";
 import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, operate, Operation, operation } from "./telemetry.ts";
@@ -101,6 +104,11 @@ export interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /**
+   * The embedder to change to, in place of `embedder`, or the one before the change. The server
+   * uses whichever of the two the index records.
+   */
+  nextEmbedder?: SurfaceOptions["embedder"];
   /** Fields the store's collection declares besides the built-in ones. */
   fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
@@ -426,6 +434,7 @@ export class Tenant {
       for (const index of tenant.indexes.values()) {
         if (index instanceof LocalIndex && index.lanceStore) tenant.stores.add(index.lanceStore);
       }
+      await tenant.prepare(o);
       const work = () =>
         serverScope(
           async () => {
@@ -487,6 +496,75 @@ export class Tenant {
       await tenant.close();
       throw error;
     }
+  }
+
+  /** The index with the other embedders that the settings name. It opens the same folder, and only reads. */
+  private other?: LocalIndex;
+
+  private async prepare(o: TenantOptions) {
+    const { owned } = this;
+    if (!(owned instanceof LocalIndex) || !owned.durable) return;
+    const store = owned.lanceStore!;
+    if (o.nextEmbedder !== undefined) {
+      const dir = store.dir;
+      const { queryCaps: _caps, onStep: _step, ...settings } = o;
+      const other = await openSurfaceIndex(
+        { ...settings, folder: dir, index: dir, embedder: o.nextEmbedder },
+        {
+          store: { dir },
+          fields: o.fields,
+          bodyLimit: defaultDocumentLimit(),
+          readOnly: true,
+          idle: true,
+        },
+      );
+      this.other = other as LocalIndex;
+    }
+    store.reindex = new Reindex({
+      store,
+      collection: owned.collection,
+      current: owned.spaces,
+      ...(this.other && { next: this.other.spaces }),
+      ...(this.blobs && { blobs: this.blobs }),
+    });
+  }
+
+  private changing(): { store: LanceStore; reindex: Reindex } {
+    const store = this.owned instanceof LocalIndex ? this.owned.lanceStore : undefined;
+    if (!store?.reindex)
+      throw new GroveIndexError(
+        "invalid_input",
+        "Only a server that writes an index in a folder can change its embedders.",
+      );
+    return { store, reindex: store.reindex };
+  }
+
+  /** What a change to the other embedders would do, or how it stands. Spends nothing. */
+  async reindex(options?: ReadOptions): Promise<ReindexPlan> {
+    return this.read(() =>
+      withDeadline(options, async () => {
+        const { store, reindex } = this.changing();
+        const status = await reindex.status();
+        const next = this.other?.spaces;
+        const { freeBytes = 0 } = (await store.disk()) ?? {};
+        return {
+          ...status,
+          spaces: [],
+          price: { usd: 0 },
+          disk: { neededBytes: next ? await neededBytes(store, next) : 0, freeBytes },
+        };
+      }),
+    );
+  }
+
+  /** Starts, switches, goes back or finishes the change of embedders. */
+  async controlReindex(_action: ReindexAction): Promise<ReindexStatus> {
+    this.changing();
+    if (!this.other)
+      throw new GroveIndexError("invalid_input", "The settings name no other embedder.", {
+        hint: "Set GROVEINDEX_NEXT_EMBEDDER, or start the server with --next-embedder.",
+      });
+    throw new GroveIndexError("unsupported", "The change is not built yet.");
   }
 
   /**
@@ -781,6 +859,7 @@ export class Tenant {
     await Promise.all([this.draining, this.idle.promise]);
     try {
       await this.follower?.close();
+      await this.other?.close();
       if (this.owned instanceof LocalIndex) await this.owned.close({ lastMs: LAST_MS });
       else if (this.owned) await closeIndex(this.owned);
     } finally {

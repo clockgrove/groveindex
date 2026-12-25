@@ -1121,6 +1121,27 @@ interface ReadOptions {
 }
 ```
 
+### ReindexAction
+
+```ts
+/** `start` and `back` build the other set's table and switch to it once it is whole, `switch` does with documents missing, `finish` drops the table that no longer counts. */
+type ReindexAction = "start" | "switch" | "back" | "finish";
+```
+
+### ReindexPlan
+
+```ts
+/** What a build would do. Asking spends nothing. */
+interface ReindexPlan extends ReindexStatus {
+  spaces: PendingResult["spaces"];
+  price: Price;
+  disk: {
+    neededBytes: number;
+    freeBytes: number;
+  };
+}
+```
+
 ### ReindexStatus
 
 ```ts
@@ -4152,6 +4173,11 @@ interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /**
+   * The embedder to change to, in place of `embedder`, or the one before the change. The server
+   * uses whichever of the two the index records.
+   */
+  nextEmbedder?: SurfaceOptions["embedder"];
   /** Fields the store's collection declares besides the built-in ones. */
   fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */

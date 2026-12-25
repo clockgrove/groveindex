@@ -35,6 +35,7 @@ export async function readStatus(index: IndexState, options?: StatusOptions): Pr
   const disk = await index.folderStore?.disk();
   const newerWork = await index.folderStore?.newerWork(index.collection);
   const damage = index.folderStore?.damage;
+  const reindex = await index.folderStore?.reindex?.status();
   const copy =
     index.folderStore?.copy?.status() ??
     index.standby?.() ??
@@ -61,6 +62,7 @@ export async function readStatus(index: IndexState, options?: StatusOptions): Pr
     ...(backup && { backup }),
     ...(newerWork && { newerWork }),
     ...(damage !== undefined && { damaged: { table: damage, hint: index.folderStore!.remedy } }),
+    ...(reindex && reindex.state !== "none" && { reindex }),
     builtFrom: engine.builtFrom,
     fresh: index.o.source === undefined ? await isFresh(index) : engine.fresh,
     ...(engine.heardOtherwise && { heardOtherwise: engine.heardOtherwise }),

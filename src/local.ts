@@ -45,6 +45,7 @@ import { LanceStore } from "./lance-store.ts";
 import type { FolderSaves, StepOptions } from "./step.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openStore } from "./open-store.ts";
+import type { Embedder } from "./embedder.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import type { LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
@@ -126,6 +127,11 @@ export class LocalIndex implements Index {
 
   private get store(): Store {
     return this.state.store;
+  }
+
+  /** Its embedders, one for each space. */
+  get spaces(): Embedder[] {
+    return this.state.spaces;
   }
 
   /** The store when it is LanceDB's. */

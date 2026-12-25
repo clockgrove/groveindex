@@ -78,7 +78,7 @@ export type * from "./contract/documents.ts";
 export type * from "./contract/find.ts";
 export type * from "./contract/index-interface.ts";
 export type * from "./contract/jobs.ts";
-export type { ReindexStatus } from "./contract/reindex.ts";
+export type * from "./contract/reindex.ts";
 export type * from "./contract/removal.ts";
 export type * from "./contract/status.ts";
 export type * from "./contract/sync.ts";
