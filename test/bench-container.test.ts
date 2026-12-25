@@ -127,8 +127,10 @@ it("says where a search's time went by model, stage, processor and waiting", () 
       `process_cpu_seconds_total ${s.cpu}`,
     ].join("\n");
   const start = metrics(10, { find: 1, text: 1, pictures: 1, cpu: 50 });
-  const together = perSearch(start, metrics(20, { find: 5, text: 1.5, pictures: 2, cpu: 51 }));
-  const alone = perSearch(start, metrics(20, { find: 2, text: 1.2, pictures: 1.3, cpu: 50.9 }));
+  const spent = (after: string) =>
+    perSearch(start, after, ["text-model", "picture-model", "sound-model"]);
+  const together = spent(metrics(20, { find: 5, text: 1.5, pictures: 2, cpu: 51 }));
+  const alone = spent(metrics(20, { find: 2, text: 1.2, pictures: 1.3, cpu: 50.9 }));
   // A model that embedded nothing in between is left out.
   assert.deepEqual(Object.keys(alone.models), ["text-model", "picture-model"]);
   assert.deepEqual(
@@ -153,11 +155,11 @@ it("names the smallest size within the interactive ceiling, or how far each is f
   assert.equal(interactive(rows, "full"), undefined);
   assert.deepEqual(named(rows, "full"), [
     "Interactive ceiling, 95% of searches by words and with a picture within 1000 ms, full image: no measured size meets it. `standard-2` misses it for words by 808 ms and picture by 7717 ms; `standard-4` misses it for picture by 136 ms.",
-    "95% of searches by words within 500 ms, full image: the smallest measured size is `standard-4`.",
+    "95% of searches by words within 500 ms, full image: the smallest is `standard-4` of the measured sizes `standard-2`, `standard-4`.",
   ]);
   assert.deepEqual(named(rows, "slim"), [
     "Interactive ceiling, 95% of searches by words within 1000 ms, slim image: the smallest measured size that meets it is `standard-1`.",
-    "95% of searches by words within 500 ms, slim image: no measured size.",
+    "95% of searches by words within 500 ms, slim image: none of the measured sizes `basic`, `standard-1`.",
   ]);
 });
 
@@ -422,6 +424,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
   const { server, processor, models, stages } = perSearch(
     before,
     await (await call("/metrics")).text(),
+    spaces.map(({ id }) => id),
   );
   assert.ok(server > 0 && stages.embed > 0 && stages.words > 0 && stages.vectors > 0);
   assert.ok(stages.rows <= server);
@@ -431,7 +434,11 @@ it("times searches of a server through the caller's Worker", async (t) => {
   assert.ok(Object.values(models).every((ms) => ms > 0 && ms <= server));
   const pictures = await (await call("/metrics")).text();
   await call("/find", { queries: queries("like", 2, lines), concurrency: 1, retries: 0 });
-  const like = perSearch(pictures, await (await call("/metrics")).text());
+  const like = perSearch(
+    pictures,
+    await (await call("/metrics")).text(),
+    spaces.map(({ id }) => id),
+  );
   assert.deepEqual(Object.keys(like.models), [spaces[0]!.id]);
   const put = (await (await call("/put")).json()) as Record<string, string>;
   assert.match(put.Markdown!, /^\d+ ms$/);

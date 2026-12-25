@@ -83,8 +83,17 @@ export function percentile(values: number[], p: number): number {
 
 const STAGES = ["embed", "words", "vectors", "freshness", "rows", "rerank"] as const;
 
-/** What a server's metrics say one search took on average, between two readings of them, in milliseconds. */
-export function perSearch(before: string, after: string) {
+/** The spaces that embed an image's searches, by the names its server's metrics give them. */
+const SPACES: Record<Image, string[]> = {
+  full: [MODEL_MANIFEST.id, TEXT_MANIFEST.id, CLAP_MANIFEST.id],
+  slim: [`${HOSTED.route}/${HOSTED.vendor}/${HOSTED.model}`],
+};
+
+/**
+ * What a server's metrics say one search took on average, between two readings of them, in
+ * milliseconds. `spaces` are those the server embeds with.
+ */
+export function perSearch(before: string, after: string, spaces: string[]) {
   const read = (text: string) =>
     new Map(
       text.split("\n").map((line): [string, number] => {
@@ -103,11 +112,9 @@ export function perSearch(before: string, after: string) {
     processor: mean(grew("process_cpu_seconds_total")),
     /** What each model took to embed the searches, by the name of its space. */
     models: Object.fromEntries(
-      [...to.keys()].flatMap((name) => {
-        const space = /^groveindex_find_embed_duration_seconds_sum\{space="(.+)"\}$/.exec(
-          name,
-        )?.[1];
-        return space !== undefined && grew(name) > 0 ? [[space, mean(grew(name))]] : [];
+      spaces.flatMap((space) => {
+        const spent = grew(`groveindex_find_embed_duration_seconds_sum{space="${space}"}`);
+        return spent > 0 ? [[space, mean(spent)]] : [];
       }),
     ) as Record<string, number>,
     stages: Object.fromEntries(
@@ -177,10 +184,11 @@ export function named(rows: Row[], image: Image): string[] {
   const own = rows.filter((r) => r.image === image);
   const kinds = own.some((r) => r.like !== undefined) ? "words and with a picture" : "words";
   const [size, words] = [interactive(rows, image), smallest(rows, image)];
+  const sizes = own.map((r) => `\`${r.size}\``).join(", ");
   const gaps = own.map((r) => `\`${r.size}\` misses it for ${misses(r).join(" and ")}`);
   return [
     `Interactive ceiling, 95% of searches by ${kinds} within ${INTERACTIVE_MS} ms, ${image} image: ${size ? `the smallest measured size that meets it is \`${size}\`` : `no measured size meets it. ${gaps.join("; ")}`}.`,
-    `95% of searches by words within ${CEILING_MS} ms, ${image} image: ${words ? `the smallest measured size is \`${words}\`` : "no measured size"}.`,
+    `95% of searches by words within ${CEILING_MS} ms, ${image} image: ${words ? `the smallest is \`${words}\`` : "none"} of the measured sizes ${sizes}.`,
   ];
 }
 
@@ -479,7 +487,7 @@ async function main() {
         GROVEINDEX_COPY_ENDPOINT: required("BENCH_REMOTE_ENDPOINT"),
         ...(collection && { GROVEINDEX_COLLECTION: collection }),
         ...(image === "slim" && {
-          GROVEINDEX_EMBEDDER: `${HOSTED.route}/${HOSTED.vendor}/${HOSTED.model}`,
+          GROVEINDEX_EMBEDDER: SPACES.slim[0]!,
           CLOUDFLARE_ACCOUNT_ID: account,
           CLOUDFLARE_GATEWAY_ID: required("CLOUDFLARE_GATEWAY_ID"),
         }),
@@ -611,7 +619,7 @@ async function main() {
   }
 
   /** Where a search's time goes, with several at once and alone. */
-  async function explain(kind: "words" | "like", size: string) {
+  async function explain(kind: "words" | "like", image: Image, size: string) {
     const measured = async (concurrency: number) => {
       const before = await call<string>("/metrics");
       const { ms, errors } = await call<Timings>("/find", {
@@ -623,7 +631,7 @@ async function main() {
         retries: 0,
       });
       if (errors[0] !== undefined) throw new Error(errors[0]);
-      const spent = perSearch(before, await call<string>("/metrics"));
+      const spent = perSearch(before, await call<string>("/metrics"), SPACES[image]);
       return { concurrency, p50: percentile(ms, 50), spent };
     };
     const together = await measured(CONCURRENCY);
@@ -1175,8 +1183,8 @@ async function main() {
         say(
           `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${own ? "this machine" : (caller ?? words.colo ?? "")} |`,
         );
-        await explain("words", size);
-        if (like) await explain("like", size);
+        await explain("words", kind, size);
+        if (like) await explain("like", kind, size);
         // Before notes are added: what the bucket holds is compared with what the server finds.
         if (smallestReady) await compare(kind);
         await lookUp(size, lookups(documents, count, lines));
