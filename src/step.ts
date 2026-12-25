@@ -261,6 +261,25 @@ const lacking = (error: unknown) =>
   (error instanceof GroveIndexError &&
     ["credential_missing", "model_missing", "dependency_missing"].includes(error.code));
 
+/** About the bytes that what was made of a document takes: its words, and its vectors. */
+const madeBytes = (made?: Made | "unchanged") =>
+  (made === "unchanged" ? [] : (made?.output?.rows ?? [])).reduce(
+    (sum, { text = "", searchText = "", vectors }) =>
+      Object.values(vectors).reduce(
+        (all, { byteLength }) => all + byteLength,
+        sum + text.length + searchText.length,
+      ),
+    0,
+  );
+
+/** The bytes of a converted document. */
+const preparedBytes = ({ loaded }: Prepared) =>
+  loaded.views.reduce(
+    (sum, { image, audio, video, text }) =>
+      sum + [image, audio, video, text].reduce((all, part) => all + (part?.length ?? 0), 0),
+    loaded.bytes.length,
+  );
+
 const factsOf = (row: Waiting) => (row.details ?? { origin: PUSH_ORIGIN }) as Facts;
 
 export class FolderSaves {
@@ -319,6 +338,11 @@ export class FolderSaves {
 
   /** The most bytes one part may have. */
   get partLimit(): number {
+    return this.documentLimit;
+  }
+
+  /** The most bytes one document of a job may take, and about what one commit holds in memory. */
+  private get documentLimit(): number {
     return Math.min(DOCUMENT_LIMIT, this.host.bodyLimit);
   }
 
@@ -725,7 +749,7 @@ export class FolderSaves {
 
   private checkSize(id: string, value: unknown) {
     const size = Buffer.byteLength(JSON.stringify(value));
-    const limit = Math.min(DOCUMENT_LIMIT, this.host.bodyLimit);
+    const limit = this.documentLimit;
     if (size > limit)
       throw new GroveIndexError("payload_too_large", `Document "${id}" is too large for a job.`, {
         hint:
@@ -856,10 +880,12 @@ export class FolderSaves {
 
   /**
    * Queues documents for a caller that waits for them, and answers once they are in the index.
-   * `prepared` are the documents as the caller already converted them.
+   * `prepared` are the documents as the caller already converted them. This empties the list,
+   * and keeps no more of them than one document may take: the rest is converted again.
    */
   async put(
-    documents: { doc: PutDocument; sourcePath?: string; prepared: Prepared }[],
+    documents: { doc: PutDocument; sourcePath?: string }[],
+    prepared: Prepared[],
     options: PutOptions,
   ): Promise<Saved> {
     this.admit();
@@ -876,16 +902,20 @@ export class FolderSaves {
         details: { kind: "put", origin: PUSH_ORIGIN } satisfies Facts,
       }),
     );
-    const { job, seqs } = (await this.queue(works, file, (seqs) =>
-      seqs.forEach((seq, i) => this.prepared.set(seq, documents[i]!.prepared)),
-    ))!;
+    const { job, seqs } = (await this.queue(works, file, (seqs) => {
+      let bytes = [...this.prepared.values()].reduce((sum, one) => sum + preparedBytes(one), 0);
+      for (const [i, one] of prepared.splice(0).entries()) {
+        bytes += preparedBytes(one);
+        if (!this.prepared.size || bytes <= this.documentLimit) this.prepared.set(seqs[i]!, one);
+      }
+    }))!;
     const made = await this.settle(job, seqs);
     await this.confirmed();
     const saved: Saved = { written: [], unchanged: [], counts: {}, unread: [] };
-    documents.forEach(({ doc }, i) => {
+    works.forEach(({ id }, i) => {
       const result = made[i];
-      if (result === "unchanged") return saved.unchanged.push(doc.id);
-      saved.written.push(doc.id);
+      if (result === "unchanged") return saved.unchanged.push(id);
+      saved.written.push(id);
       if (!result) return;
       saved.unread.push(...result.unread);
       for (const [name, n] of Object.entries(result.counts))
@@ -1214,12 +1244,17 @@ export class FolderSaves {
           const prepare = async () => {
             const began = performance.now();
             const files = new Map<string, QueueFile>();
+            let bytes = 0;
             for (const row of rows) {
+              // The rest is made in the next steps: what is made stays in memory for the commit.
+              if (bytes > this.documentLimit) break;
               if (this.stopping.signal.aborted || (this.resting && !o.only)) break;
               // Paused, cancelled or replaced since it was taken: nothing is spent on it.
               if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
               try {
-                made.set(row.seq, await outside(() => this.make(row, files, taken.known, true)));
+                const result = await outside(() => this.make(row, files, taken.known, true));
+                made.set(row.seq, result);
+                bytes += madeBytes(result);
               } catch (error) {
                 // Ended with the index or by its caller, which is no fault of the document.
                 if (this.stopping.signal.aborted || endSignal()?.aborted) break;
@@ -1302,7 +1337,12 @@ export class FolderSaves {
           }
         };
         try {
-          await commit([...mine, ...others].slice(0, STEP_DOCUMENTS));
+          let bytes = mine.reduce((sum, { row }) => sum + madeBytes(this.kept.get(row.seq)), 0);
+          const more = others.filter(({ row }) => {
+            bytes += madeBytes(this.kept.get(row.seq));
+            return bytes <= this.documentLimit;
+          });
+          await commit([...mine, ...more].slice(0, STEP_DOCUMENTS));
         } catch (error) {
           // Damage is told to this caller: the rows may be written, and then the next try would pass.
           if (!others.length || isDamage(error)) throw error;
@@ -1594,7 +1634,7 @@ export class FolderSaves {
       const { bytes } = await resolveIngestSource(
         url === undefined ? { sha256: sha256! } : { url },
         this.o.blobs,
-        { maxBytes: Math.min(DOCUMENT_LIMIT, host.bodyLimit) },
+        { maxBytes: this.documentLimit },
       );
       return canonical({ ...rest, bytes: Buffer.from(bytes).toString("base64") } as PutDocument);
     }
