@@ -92,9 +92,13 @@ This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 
 To compare an index with your own records, `index.list({ limit: 1000, offset })` returns every document's id in pages. To ask about a few ids, use `index.list({ filter: [{ field: "id", op: "in", value: ids }] })`: an id it does not return is not stored.
 
+A rebuild with other embedders removes the collection from the tables of the earlier ones. A collection that was not rebuilt yet stays there, so `removal` is not complete until it is, and names it in `rebuild`.
+
 A rebuild with a paid embedder keeps the vectors it needs again until it ends, for up to a day. What they came from counts as removed only after that.
 
 **[Snapshots](operations.md#snapshots)** the server took keep what they held. `removal.backups` lists those that can still hold a removed document: the `id` of each, when it was taken and `until` when it is kept. `complete` is about the index and its copy alone. `backupsUnread` is set when the place of the snapshots could not be read, so any of them may hold some. To clear them sooner, delete them with [`gidx snapshots --delete`](cli.md#gidx-snapshots). That can leave none, so take a new one first.
+
+[Restoring a snapshot](operations.md#restore-a-snapshot) does not bring removed documents back, unless you ask for it with `--bring-back`. They are erased again from the restored index, and `removal` is complete once that is done.
 
 Other backups, undelete tools and a bucket's own versioning are outside GroveIndex's reach.
 

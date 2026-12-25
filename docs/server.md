@@ -230,13 +230,16 @@ The store holds the queue and the record, in the folder's [ledger](concepts.md#t
 
 A server started with [`--backup`](operations.md#snapshots) answers these for a write key without a filter or a list of collections:
 
-| Request                     | Answer                                                                                                         |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/snapshots`         | `snapshots`, the newest first, `making`, the id of one being taken, and `error` when the last try failed       |
-| `POST /v1/snapshots`        | 202 with the `id` of the snapshot it began. The body may hold `keepDays`. While one is being taken: `conflict` |
-| `DELETE /v1/snapshots/{id}` | The `id` it deleted                                                                                            |
+| Request                           | Answer                                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/snapshots`               | `snapshots`, the newest first, `making`, the id of one being taken, and `error` when the last try failed            |
+| `POST /v1/snapshots`              | 202 with the `id` of the snapshot it began. The body may hold `keepDays`. While one is being taken: `conflict`      |
+| `DELETE /v1/snapshots/{id}`       | The `id` it deleted                                                                                                 |
+| `POST /v1/snapshots/{id}/restore` | 202 with the `id` of the restore it began and its `snapshot`. `latest` is the newest. The body may hold `bringBack` |
 
 A snapshot is in the list once it is whole.
+
+While an index [goes back to a snapshot](operations.md#restore-a-snapshot), the list has `restoring`, the id of the restore. The server ends when it is made, and answers `unavailable` until it has started again. `copy.restored` of its status then has that id. When the restore fails, the list has the `error`, and nothing was changed. A server started from code needs `onRestored`, which is told to close it and start it again.
 
 ## Errors
 

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { cp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { main } from "../src/cli.ts";
 import { syncSource } from "../src/sync-source.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
-import type { LocalIndex } from "../src/local.ts";
+import { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -218,4 +218,72 @@ test("a rebuild that takes long keeps the vectors it paid for until it is built"
   assert.equal((await index.finishRemoval()).complete, true);
   await writeFile(join(folder, "b.md"), "# B\n\nA kettle on the stove.");
   assert.ok((await syncSource(index, source)).embeddedTexts > 0);
+});
+
+test("a removal covers the tables of earlier embedders", async (t) => {
+  const dir = await tempDir("erase-earlier");
+  const aside = await tempDir("erase-earlier-table");
+  cleanupLast(t, dir, aside);
+  // A paid embedder's vectors stay in the vector cache through a rebuild.
+  const of = (revision: string) =>
+    Object.assign(new ScriptedEmbedder(8, { paid: true }), { revision });
+  const open = (revision: string, collection = "notes") =>
+    LocalIndex.open({ dir, collection, fields: {}, embedder: of(revision) });
+  const tables = async () =>
+    (await readdir(dir)).filter((name) => name.startsWith("documents_") && name.endsWith(".lance"));
+  const cached = async () => {
+    const db = await connect(dir);
+    const rows = await (await db.openTable("vectors")).query().select(["embedder"]).toArray();
+    db.close();
+    return rows.filter(({ embedder }) => embedder.startsWith("/notes") && embedder.includes("@1"));
+  };
+  const goodbye = { id: "gone", markdown: "a zebrafish passphrase" };
+  const documents = [goodbye, { id: "kept", markdown: "a harbour" }];
+
+  const first = await open("1");
+  await first.put(documents);
+  await first.close();
+  const second = await open("1", "letters");
+  await second.put({ id: "letter", markdown: "a red lantern" });
+  await second.close();
+  const [earlier] = await tables();
+  await cp(join(dir, earlier!), join(aside, earlier!), { recursive: true });
+
+  let index = await open("2");
+  t.after(() => index.close());
+  await index.sync({ documents: [], rebuild: true });
+  await index.put(documents);
+  await index.remove("gone");
+  // The other collection was not built again, and only that is still in the earlier table.
+  const status = await index.finishRemoval({ now: true });
+  assert.deepEqual(await holding(["zebrafish"], dir), []);
+  assert.deepEqual(await cached(), []);
+  assert.deepEqual(status, { complete: false, rebuild: ["letters"] });
+
+  // An index whose rebuild left its rows in the earlier table.
+  await index.close();
+  await rm(join(dir, earlier!), { recursive: true });
+  await cp(join(aside, earlier!), join(dir, earlier!), { recursive: true });
+  index = await open("2");
+  assert.ok((await holding(["zebrafish"], dir)).length > 0);
+  assert.equal((await index.status()).removal?.complete, false);
+  // Until it is erased here, every snapshot can hold it, whichever erasure was the last.
+  const store = index.lanceStore!;
+  const asked: (number | undefined)[] = [];
+  const { copy } = store;
+  store.copy = { backups: { holding: (erased?: number) => void asked.push(erased) } } as never;
+  await store.removal();
+  store.copy = copy;
+  assert.deepEqual(asked, [undefined]);
+  assert.deepEqual(await index.finishRemoval({ now: true }), {
+    complete: false,
+    rebuild: ["letters"],
+  });
+  assert.deepEqual(await holding(["zebrafish"], dir), []);
+  const letters = await open("2", "letters");
+  await letters.sync({ documents: [], rebuild: true });
+  await letters.close();
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  assert.deepEqual(await holding(["zebrafish", "lantern"], dir), []);
+  assert.equal((await index.get({ id: "kept" }))?.id, "kept");
 });
