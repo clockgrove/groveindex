@@ -12,7 +12,15 @@ import {
   repaired,
   type Deployed,
 } from "../bench/container/proof.ts";
-import { growing, type Sample, soak, watched } from "../bench/container/soak.ts";
+import {
+  counted,
+  growing,
+  listed,
+  type Sample,
+  soak,
+  type Stored,
+  watched,
+} from "../bench/container/soak.ts";
 import { GroveIndexClient, GroveIndexError } from "../src/client.ts";
 import { createKey, createMetricsKey } from "../src/keys.ts";
 import { noBucket, throughBucket } from "./helpers/bucket.ts";
@@ -20,7 +28,7 @@ import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveEnv } from "./helpers/serve.ts";
 
 /** A server whose saves are in its copy in a bucket, and that starts again on an empty disk when it is killed, as a container does. */
-async function deployed(t: TestContext): Promise<Deployed> {
+async function deployed(t: TestContext): Promise<Deployed & { stored: () => Promise<Stored> }> {
   const { bucket, prefix, root, endpoint, region, credentials } = await throughBucket(t);
   const key = createKey({ scope: "write", label: "" });
   const metricsKey = createMetricsKey();
@@ -81,6 +89,7 @@ async function deployed(t: TestContext): Promise<Deployed> {
       });
       return `${table}/data/${name}`;
     },
+    stored: async () => counted(await listed(s3, bucket, prefix)),
     names: async () => {
       const page = await s3.send(
         new ListObjectsV2Command({ Bucket: bucket, Prefix: `${prefix}/` }),
@@ -141,7 +150,7 @@ const sample = (minute: number, memory: number): Sample => ({
     memory,
     objects: 10,
     bytes: 10,
-    versions: 10,
+    tables: { documents: { versions: 10, files: 10 }, keys: { versions: 1, files: 1 } },
     find: 10,
     write: 10,
     found: 10,
@@ -171,27 +180,41 @@ test("a long run names what keeps growing", () => {
     [],
     "it swings between clean-ups",
   );
+  const filling = Array.from({ length: 240 }, (_, i) => {
+    const tables = {
+      documents: { versions: 10, files: 10 + i },
+      keys: { versions: 1, files: 1 + i / 240 },
+    };
+    return { ...sample(i, 500), tables };
+  });
+  assert.deepEqual(growing(filling), ["files of documents"]);
 });
 
+// Five minutes in the release suite and daily, seconds on a pull request.
+const [minutes, count] = process.env.GROVEINDEX_TEST_PROOFS ? [5, 500] : [0.2, 20];
 test("a long run keeps the number of documents and samples the server", {
-  timeout: 300_000,
+  timeout: 900_000,
   skip: noBucket,
 }, async (t) => {
-  const { client } = await deployed(t);
+  const { client, metrics, stored } = await deployed(t);
   const samples = await soak({
     client,
-    metrics: async () =>
-      'process_resident_memory_bytes 5\ngroveindex_memory_bytes{kind="native"} 3\n',
-    stored: async () => ({ objects: 1, bytes: 1, versions: 1 }),
-    minutes: 0.2,
-    documents: 20,
+    metrics,
+    stored,
+    minutes,
+    documents: count,
     every: 6,
-    log: () => {},
+    log: (line) => t.diagnostic(line),
   });
   assert.ok(samples.length >= 2);
-  assert.ok(samples.every((s) => s.memory === 5 && s.parts.native === 3 && s.errors === 0));
+  for (const s of samples) {
+    assert.ok(s.memory > 0 && s.parts.native > 0);
+    assert.equal(s.errors, 0);
+    const tables = Object.values(s.tables);
+    assert.ok(tables.some(({ versions, files }) => versions > 0 && files > versions));
+  }
   const { documents } = await client.list({ limit: 1000 });
-  assert.equal(documents.length, 20);
+  assert.equal(documents.length, count);
 });
 
 test("a long run stops at the first answer that says the index is damaged", async () => {
@@ -204,7 +227,7 @@ test("a long run stops at the first answer that says the index is damaged", asyn
   const run = soak({
     client: { find: fails, put: fails, remove: fails } as unknown as GroveIndexClient,
     metrics: async () => "",
-    stored: async () => ({ objects: 1, bytes: 1, versions: 1 }),
+    stored: async () => ({ objects: 1, bytes: 1, tables: {} }),
     minutes: 0.01,
     documents: 0,
     every: 0.1,
