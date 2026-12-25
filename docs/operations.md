@@ -56,13 +56,13 @@ An index folder checks the free space of its disk before each batch of saves. `s
 
 The disk needs more room than the index takes. Changes write new files, and the ones they replace stay for 2 minutes, for the searches that read them; where [searches show what the copy holds](#a-disk-that-does-not-outlive-the-server), also until the copy has the new ones. Once a tenth of the rows have changed, the upkeep can write the whole documents table again, so for a time the disk holds two of it, and three when a save came between.
 
+The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine. On Windows its full path can have 134 characters at most, as the files in it have long names.
+
 ### A limit for the folder
 
 By default the index folder may take the whole disk. `--disk-limit <bytes>`, or `GROVEINDEX_DISK_LIMIT`, sets the most it may take. Everything in the folder counts: the index, replaced files that wait to go, waiting jobs and media sent in parts. A save that would pass the limit is refused with `disk_full` as on a full disk, and `status` counts the bytes left under the limit as free. Set it well above the size of the index, as the folder needs the room described above, and at least 4 MiB for its ledger.
 
 The limit refuses saves and deletes nothing. A removal goes through at the limit too, and can pass it until its replaced files are gone. A server with a [copy in a bucket](#a-copy-in-a-bucket) downloads the whole index also when that is larger than the limit, as it searches there, and then takes no saves. Models and temporary files are outside the folder and do not count.
-
-The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine. On Windows its full path can have 134 characters at most, as the files in it have long names.
 
 ## Back up and restore
 

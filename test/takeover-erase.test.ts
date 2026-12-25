@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import type { Current } from "../src/bucket-copy.ts";
 import { Follower } from "../src/folder-copy.ts";
 import type { LanceStore } from "../src/lance-store.ts";
+import { Ledger } from "../src/ledger.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -116,4 +118,21 @@ test("a server that took the copy over says a removal is complete only once no f
   assert.equal(await found(again), notes.length);
   await again.put({ id: "later", markdown: "one more note about bridges" });
   assert.equal(await found(again), notes.length + 1);
+});
+
+test("the files of a table that is dropped leave the list of those to delete later", async (t) => {
+  const dir = await tempDir("takeover-erase");
+  cleanupLast(t, dir);
+  const ledger = new Ledger(dir);
+  t.after(() => ledger.close());
+  const db = new DatabaseSync(join(dir, "ledger.db"));
+  // A new table of the name `a` can have a version of this name, which must stay.
+  for (const path of ["a.lance/_versions/1.manifest", "a_b.lance/data/1.lance"])
+    db.prepare("INSERT INTO kept VALUES (?, 1)").run(path);
+  db.close();
+  ledger.dropped(["a"]);
+  assert.deepEqual(ledger.kept(), ["a_b.lance/data/1.lance"]);
+  assert.equal(ledger.keeps(1), false);
+  ledger.unkept(ledger.kept());
+  assert.equal(ledger.keeps(), false);
 });

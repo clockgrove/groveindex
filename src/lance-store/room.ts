@@ -66,9 +66,8 @@ export abstract class LanceRoom extends LanceTables {
 
   /**
    * Refuses a save of `bytes` with `disk_full` when the disk, or the folder's own limit, has no
-   * room for it beside the ledger
-   * and what erasing a removal needs: the indexes are written again whole. A removal is never
-   * refused.
+   * room for it beside the ledger and what erasing a removal needs: the indexes are written again
+   * whole. A removal is never refused.
    */
   async room(bytes: number): Promise<void> {
     await mkdir(this.dir, { recursive: true });
