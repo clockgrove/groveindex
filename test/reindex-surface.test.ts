@@ -59,11 +59,11 @@ it("plans a change of embedders with its price, only for a key to the whole inde
 
   const plan = REINDEX_PLAN_ANSWER.parse(await client.reindex());
   assert.deepEqual([plan.state, plan.documents, plan.done], ["none", 2, 0]);
-  const [space] = plan.spaces ?? [];
+  const [space] = plan.spaces;
   assert.equal(space?.space, "gateway/openai/text-embedding-3-large");
   assert.ok(space.texts > 0);
   assert.ok(typeof plan.price === "object" && plan.price.usd > 0);
-  assert.ok(plan.disk && plan.disk.neededBytes > 0 && plan.disk.freeBytes > 0);
+  assert.ok(plan.disk.neededBytes > 0 && plan.disk.freeBytes > 0);
 
   for (const key of limited)
     for (const [method, path] of [

@@ -88,7 +88,7 @@ test("a plan reads documents by the page, and the state of a build comes without
       .flat()
       .map(({ of }) => (of.path === "lantern" ? ["lantern", 1, "media"] : [of.path, 1, undefined])),
   );
-  assert.equal((await s.tenant.reindex()).spaces?.[0]?.texts, 39);
+  assert.equal((await s.tenant.reindex()).spaces[0]?.texts, 39);
 
   // Once the caller has gone, no further page is read.
   const gone = new AbortController();
@@ -106,7 +106,7 @@ test("a plan reads documents by the page, and the state of a build comes without
   await s.reaches("missing");
   read.mock.resetCalls();
   const status = await s.tenant.reindex();
-  assert.deepEqual([status.done, status.spaces, read.mock.callCount()], [40, undefined, 0]);
+  assert.deepEqual([status.done, status.spaces, read.mock.callCount()], [40, [], 0]);
 });
 
 test("a server that names only the next embedder leaves the build as it is", async (t) => {

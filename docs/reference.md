@@ -1182,13 +1182,13 @@ type ReindexAction = "start" | "switch" | "back" | "finish";
 
 ```ts
 /**
- * How it stands and, unless a job builds, what a build would do. Asking spends nothing. The
- * documents are read for it, while the state of a job is known at once.
+ * What a build would do. Asking spends nothing, and reads each document that the other table
+ * lacks. While a job builds, only how it stands is told: `spaces` is empty and `price` `unknown`.
  */
 interface ReindexPlan extends ReindexStatus {
-  spaces?: PendingResult["spaces"];
-  price?: Price;
-  disk?: {
+  spaces: PendingResult["spaces"];
+  price: Price;
+  disk: {
     neededBytes: number;
     freeBytes: number;
   };

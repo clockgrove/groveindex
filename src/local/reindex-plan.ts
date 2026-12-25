@@ -24,13 +24,18 @@ function plus(total: Measured, page: Measured): Measured {
 /**
  * Counts and prices what the next embedders still have to embed, a page of documents at a time and
  * without a model call. A document that a sync has to send again is not in the price: that sync
- * says its own.
+ * says its own. Whoever watches a job asks often: then no document is read.
  */
 export async function reindexPlan(
   store: LanceStore,
   next: Embedder[],
   status: ReindexStatus,
 ): Promise<ReindexPlan> {
+  const disk = {
+    neededBytes: next.length ? await neededBytes(store, next) : 0,
+    freeBytes: (await store.disk())?.freeBytes ?? 0,
+  };
+  if (status.job) return { ...status, spaces: [], price: "unknown", disk };
   const spaces = next.map((embedder) => {
     const work: SpaceWork = { space: embedder.id, images: 0, texts: 0, audio: 0, video: 0 };
     const how = measure(embedder);
@@ -58,9 +63,6 @@ export async function reindexPlan(
     // After a switch, what the table before lacks concerns only the way back.
     ...(!status.missing && status.state !== "switched" && missing.documents > 0 && { missing }),
     ...priced({ spaces: next }, { spaces: spaces.map(({ work }) => work) }),
-    disk: {
-      neededBytes: next.length ? await neededBytes(store, next) : 0,
-      freeBytes: (await store.disk())?.freeBytes ?? 0,
-    },
+    disk,
   };
 }

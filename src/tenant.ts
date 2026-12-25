@@ -733,8 +733,7 @@ export class Tenant {
       withDeadline(options, async () => {
         const { store, reindex } = this.changing();
         const status = await reindex.status();
-        // Whoever watches a build asks often, and to plan reads every document it lacks.
-        return status.job ? status : reindexPlan(store, this.other?.spaces ?? [], status);
+        return reindexPlan(store, this.other?.spaces ?? [], status);
       }),
     );
   }
