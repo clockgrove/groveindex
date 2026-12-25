@@ -809,8 +809,17 @@ export function build(io: Io): Command {
     }
   };
   type Restrictions = { collections?: string[]; baseFilter?: string; fieldTypes?: string };
-  const restrictions = (o: Restrictions) => ({
-    collections: o.collections,
+  /** `--collection` chooses what a command works on; taken for a key's, it would leave the key open to all. */
+  const openedBy = (o: { collections?: string[] }, cmd: Command) => {
+    if (globals(cmd).collection !== undefined)
+      throw invalid(
+        "--collection does not say what a key or token opens.",
+        "Give --collections <name>, once for each collection.",
+      );
+    return o.collections;
+  };
+  const restrictions = (o: Restrictions, cmd: Command) => ({
+    collections: openedBy(o, cmd),
     baseFilter: parseJsonOption("--base-filter", o.baseFilter),
     fieldTypes: parseJsonOption("--field-types", o.fieldTypes),
   });
@@ -835,8 +844,8 @@ export function build(io: Io): Command {
         .default("read"),
     )
     .option("--label <text>", "configuration label", "")
-    .action((o: Restrictions & { scope: "read" | "write"; label: string }) => {
-      const generated = createKey({ scope: o.scope, label: o.label, ...restrictions(o) });
+    .action((o: Restrictions & { scope: "read" | "write"; label: string }, cmd: Command) => {
+      const generated = createKey({ scope: o.scope, label: o.label, ...restrictions(o, cmd) });
       io.stdout(`${JSON.stringify(generated)}\n`);
     });
 
@@ -854,9 +863,9 @@ export function build(io: Io): Command {
     .description("print a signing key and its public server entry as JSON")
     .requiredOption("--max-token-lifetime <seconds>", "the longest a token signed with it may last")
     .option("--expires-at <seconds>", "signing key expiry in Unix seconds")
-    .action((o: Restrictions & { maxTokenLifetime: string; expiresAt?: string }) => {
+    .action((o: Restrictions & { maxTokenLifetime: string; expiresAt?: string }, cmd: Command) => {
       const generated = createSigningKeyPair({
-        ...restrictions(o),
+        ...restrictions(o, cmd),
         maxTokenLifetimeS: parseCount("--max-token-lifetime", o.maxTokenLifetime),
         expiresAt: o.expiresAt === undefined ? undefined : parseCount("--expires-at", o.expiresAt),
       });
@@ -877,15 +886,19 @@ export function build(io: Io): Command {
     .option("--sub <id>", "opaque user id")
     .option("--jti <id>", "token id")
     .action(
-      async (o: {
-        privateKey: string;
-        keyId: string;
-        expiresAt: string;
-        collections?: string[];
-        filter?: string;
-        sub?: string;
-        jti?: string;
-      }) => {
+      async (
+        o: {
+          privateKey: string;
+          keyId: string;
+          expiresAt: string;
+          collections?: string[];
+          filter?: string;
+          sub?: string;
+          jti?: string;
+        },
+        cmd: Command,
+      ) => {
+        const collections = openedBy(o, cmd);
         const key = await readFile(o.privateKey, "utf8").catch(() => {
           throw invalid("Pass --private-key a readable Ed25519 PEM file.");
         });
@@ -893,7 +906,7 @@ export function build(io: Io): Command {
           privateKey: key,
           keyId: o.keyId,
           expiresAt: parseCount("--expires-at", o.expiresAt),
-          collections: o.collections,
+          collections,
           filter: parseJsonOption("--filter", o.filter),
           sub: o.sub,
           jti: o.jti,
@@ -935,7 +948,7 @@ export function build(io: Io): Command {
     .option("--rebuild", "embed everything again, and capture every page again")
     .option("--feed <url>", "a podcast feed to index instead of the folder (repeatable)", collect)
     .option("--opml <file>", "an OPML file listing podcast feeds to index instead of the folder")
-    .option("--urls <file>", "index the pages this file lists, one URL per line")
+    .option("--url-file <file>", "index the pages this file lists, one URL per line")
     .option("--sitemap <url>", "index the pages this sitemap lists")
     .option("--ignore-robots", "index pages robots.txt disallows")
     .option(
@@ -957,7 +970,7 @@ export function build(io: Io): Command {
           rebuild?: boolean;
           feed?: string[];
           opml?: string;
-          urls?: string;
+          urlFile?: string;
           sitemap?: string;
           ignoreRobots?: boolean;
           captureWith?: string;
@@ -967,19 +980,19 @@ export function build(io: Io): Command {
         cmd: Command,
       ) => {
         const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
-        const web = o.urls !== undefined || o.sitemap !== undefined;
+        const web = o.urlFile !== undefined || o.sitemap !== undefined;
         const feeds = o.feed !== undefined || o.opml !== undefined;
         if (web && folder !== undefined) {
-          throw invalid("Give a folder or --urls/--sitemap, not both.");
+          throw invalid("Give a folder or --url-file/--sitemap, not both.");
         }
         if (web && feeds) {
-          throw invalid("Give --feed/--opml or --urls/--sitemap, not both.");
+          throw invalid("Give --feed/--opml or --url-file/--sitemap, not both.");
         }
         if (!web && o.ignoreRobots) {
-          throw invalid("--ignore-robots needs --urls or --sitemap.");
+          throw invalid("--ignore-robots needs --url-file or --sitemap.");
         }
         if (!web && o.captureWith !== undefined) {
-          throw invalid("--capture-with needs --urls or --sitemap.");
+          throw invalid("--capture-with needs --url-file or --sitemap.");
         }
         if (o.dryRun && o.captureWith === undefined) {
           throw invalid("--dry-run needs --capture-with.");
@@ -988,7 +1001,7 @@ export function build(io: Io): Command {
         if (o.convertWith !== undefined && (web || feeds)) {
           throw invalid(
             "--convert-with converts a folder's documents.",
-            "Drop --feed, --opml, --urls and --sitemap.",
+            "Drop --feed, --opml, --url-file and --sitemap.",
           );
         }
         const index = await openSurfaceIndex(g);
@@ -996,7 +1009,7 @@ export function build(io: Io): Command {
           if (web) {
             const capture = surfaceCapture(g);
             const options = {
-              ...(o.urls !== undefined && { urlFile: o.urls }),
+              ...(o.urlFile !== undefined && { urlFile: o.urlFile }),
               ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
               ...(o.rebuild && { rebuild: true }),
               ...(o.ignoreRobots && { ignoreRobots: true }),
