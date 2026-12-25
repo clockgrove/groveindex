@@ -45,6 +45,20 @@ async function program(
   return { index, store, ledger: await store.ledger(true) };
 }
 
+/**
+ * Mocks the time and the timers set from now on. A worker that an earlier test's conversion left
+ * waiting has a real timer that ends it, and a save that takes this worker must still clear that one.
+ */
+function mockClock(t: TestContext) {
+  const real = globalThis.clearTimeout;
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const mocked = globalThis.clearTimeout;
+  t.mock.method(globalThis, "clearTimeout", (timer?: NodeJS.Timeout) => {
+    real(timer);
+    mocked(timer);
+  });
+}
+
 /** Another program on the folder, as test/helpers/saver.ts describes. */
 function saver(t: TestContext, dir: string, ...args: string[]) {
   const child = spawn(
@@ -513,7 +527,7 @@ test("replaced files go once they have waited, also when nothing changes any mor
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
   // Before the first save, which already sets a time for the look after it.
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  mockClock(t);
   const notes = Array.from({ length: 300 }, (_, i) => note(`n${i}`));
   await index.put(notes);
   await store.idle();
@@ -543,7 +557,7 @@ test("replaced files go also when the versions that replaced them were made in t
 }, async (t) => {
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  mockClock(t);
   const notes = Array.from({ length: 300 }, (_, i) => note(`n${i}`));
   await index.put(notes);
   await store.idle();
@@ -591,7 +605,7 @@ test("few replaced files go too once changes stop, and the look for them ends", 
 }, async (t) => {
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  mockClock(t);
   const looks = async (count: number) => {
     for (let n = 0; n < count; n++) {
       t.mock.timers.tick(121_000);
@@ -625,7 +639,7 @@ test("a file that is replaced after the next look was set goes two minutes after
 }, async (t) => {
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  mockClock(t);
   const notes = Array.from({ length: 300 }, (_, i) => note(`n${i}`));
   await index.put(notes);
   await store.idle();
@@ -681,7 +695,7 @@ test("a save needs room for the indexes as a deletion of replaced files left the
   timeout,
 }, async (t) => {
   const { index, store } = await program(t, await folder(t));
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  mockClock(t);
   await index.put(Array.from({ length: 45 }, (_, i) => note(`n${i}`)));
   await store.optimize();
   const before = (await store["measured"]()).indexes;
