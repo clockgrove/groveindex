@@ -1,6 +1,7 @@
 import type { Example, FindQuery, FindResult } from "./contract/find.ts";
 import { GroveIndexError } from "./errors.ts";
 import { countWords } from "./find.ts";
+import { HELD_IDS } from "./portable.ts";
 import { pageLimit } from "./search-page.ts";
 
 export interface QueryCaps {
@@ -15,6 +16,8 @@ export interface QueryCaps {
   maxFilterValues: number;
   /** Ids one `outliers` compares. */
   maxOutlierIds: number;
+  /** Ids one `held-documents` asks for. */
+  maxHeldIds: number;
   maxConcurrentReads: number;
 }
 
@@ -28,6 +31,7 @@ export function queryCaps(options?: Partial<QueryCaps>): QueryCaps {
     maxFilterTerms: 64,
     maxFilterValues: 10_000,
     maxOutlierIds: 1_000,
+    maxHeldIds: HELD_IDS,
     maxConcurrentReads: 16,
     ...options,
   };
@@ -119,6 +123,8 @@ export function checkOrder({ where = [], filter = [] }: Pick<FindQuery, "where" 
 
 export const checkOutliers = (caps: QueryCaps, ids: string[]) =>
   check(caps, "maxOutlierIds", ids.length);
+
+export const checkHeld = (caps: QueryCaps, ids: string[]) => check(caps, "maxHeldIds", ids.length);
 
 export interface ExampleSearch {
   findWithExamples<T>(

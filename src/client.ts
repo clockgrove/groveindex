@@ -53,6 +53,7 @@ import { GroveIndexError } from "./errors.ts";
 import {
   documentInput,
   fromBase64,
+  HELD_IDS,
   toBase64,
   inputsOf,
   modalityOf,
@@ -520,8 +521,25 @@ export class GroveIndexClient implements Index {
     return this.read("held-views", request);
   }
 
+  /** Asks for more ids than a server takes at once in several requests, within one deadline. */
   heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult> {
-    return this.read("held-documents", request);
+    if (!(request?.ids?.length > HELD_IDS)) return this.read("held-documents", request);
+    const ids = [...new Set(request.ids)];
+    return bounded(request, async (signal, left) => {
+      const found: HeldDocumentsResult = { ids: [], queued: [] };
+      for (let i = 0; i < ids.length; i += HELD_IDS) {
+        const deadlineMs = left();
+        const some = await this.read<HeldDocumentsResult>("held-documents", {
+          ...request,
+          ids: ids.slice(i, i + HELD_IDS),
+          ...(signal && { signal }),
+          ...(deadlineMs !== undefined && { deadlineMs }),
+        } as HeldDocumentsRequest);
+        found.ids = found.ids.concat(some.ids);
+        found.queued = found.queued.concat(some.queued);
+      }
+      return found;
+    });
   }
 
   get(request: GetRequest): Promise<StoredDocument | null> {

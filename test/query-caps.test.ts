@@ -25,6 +25,7 @@ const queryCaps = {
   maxLikeBytes: 4,
   maxCollections: 2,
   maxFilterTerms: 1,
+  maxHeldIds: 2,
   maxConcurrentReads: 1,
 };
 
@@ -86,6 +87,10 @@ it("rejects query caps over HTTP before resolving examples, fields or collection
   await assert.rejects(remote.exampleVector({ audio: Buffer.alloc(5).toString("base64") }), {
     code: "invalid_input",
     details: { cap: "maxLikeBytes", maximum: 4 },
+  });
+  await assert.rejects(remote.heldDocuments({ ids: ["a", "b", "c"] }), {
+    code: "invalid_input",
+    details: { cap: "maxHeldIds", maximum: 2 },
   });
   assert.deepEqual((await remote.find({ where: "id=a" })).hits, []);
 });

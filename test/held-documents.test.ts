@@ -56,6 +56,28 @@ it("says which documents are indexed and which wait, in the order asked", async 
   await assert.rejects(index.heldDocuments({ ids, where: "other=a" }), { code: "invalid_input" });
 });
 
+it("asks a server in several requests for more ids than it takes at once", async (t) => {
+  const { index, ids } = await filled(t);
+  const server = await startServer({ indexes: [index], keys });
+  t.after(() => server.close());
+  const sent: number[] = [];
+  const client = new GroveIndexClient({
+    url: server.url,
+    key: bearer,
+    fetch: (input, init) => {
+      sent.push((JSON.parse(init!.body as string) as { ids: string[] }).ids.length);
+      return fetch(input, init);
+    },
+  });
+  const others = Array.from({ length: 10_000 }, (_, i) => `other-${i}`);
+  const many = ["in-b", "new", ...others, ...ids];
+  assert.deepEqual(await client.heldDocuments({ ids: many, deadlineMs: 60_000 }), {
+    ids: ["in-b", "both", "in-a"],
+    queued: ["new", "new-b", "new-a"],
+  });
+  assert.deepEqual(sent, [10_000, 8]);
+});
+
 it("tells a limited key of no document outside its filter or collection", async (t) => {
   const { index, ids } = await filled(t);
   const some = createKey({ scope: "read", label: "some", baseFilter: inA });

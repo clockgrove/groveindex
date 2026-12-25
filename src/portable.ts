@@ -25,6 +25,9 @@ export const plainWords = (text: string): string =>
     )
     .trim();
 
+/** How many ids the client sends in one `held-documents`, and what a server takes by default. */
+export const HELD_IDS = 10_000;
+
 /** A text query's quoted phrases, and its other words. Neither holds a run without a letter or digit. */
 export function queryText(text: string): { phrases: string[]; words: string } {
   const hasWord = (s: string) => /[\p{L}\p{N}]/u.test(s);

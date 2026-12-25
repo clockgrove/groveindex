@@ -158,6 +158,7 @@ Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: {
 | `maxFilterTerms` | 64 | Terms in `where` and `filter` together |
 | `maxFilterValues` | 10000 | Values in the `in` lists of a filter |
 | `maxOutlierIds` | 1000 | Ids in one `outliers` |
+| `maxHeldIds` | 10000 | Ids in one `held-documents`. The client library sends more in several requests of 10000. |
 | `maxConcurrentReads` | 16 | Reads in progress across the tenant's collections |
 
 The filter caps hold for every read that takes a filter. A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
