@@ -19,8 +19,11 @@ const STEADY_MS = 10 * 60_000;
 /** What the server may take to close its store once its requests are over. */
 const CLOSE_MS = 10_000;
 const SIGTERM = 15;
-/** The exit code of a server that another one took the index over from. It did not fail. */
-const REPLACED = /\b75\b/;
+/**
+ * The exit code of a server that is to be started again: another one took the index over from it,
+ * or the next start repairs the index. That start failed at nothing.
+ */
+const START_AGAIN = /\b75\b/;
 
 /** What this uses of a Durable Object's Container and storage. */
 export interface Machine<Options> {
@@ -200,7 +203,7 @@ export class Keeper<Options> {
       .then((why) => {
         console.error(`The server stopped: ${why}`);
         const { last } = this;
-        if (last && REPLACED.test(why))
+        if (last && START_AGAIN.test(why))
           this.#machine.storage.kv.put("start", { ...last, quick: 0 } satisfies Start);
         return this.wake();
       });

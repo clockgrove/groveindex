@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readdir, rm } from "node:fs/promises";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -18,6 +18,7 @@ import {
   PULSE_MS,
   readable,
   readCurrent,
+  repairAsked,
   Replaced,
   swap,
   takesOver,
@@ -25,7 +26,14 @@ import {
 } from "./bucket-copy.ts";
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
-import { ADOPTING, FOLDER_FORMAT_VERSION, PUBLISHED } from "./index-format.ts";
+import {
+  ADOPTING,
+  FOLDER_FORMAT_VERSION,
+  PUBLISHED,
+  REPAIRING,
+  repairNoted,
+  TRIED,
+} from "./index-format.ts";
 import { Ledger } from "./ledger.ts";
 
 /** How long `current` stands still before the second server takes the index over. */
@@ -70,8 +78,9 @@ export const anotherIndex = (dir: string, landed?: string) =>
  * Which part a server has at its start. It goes on as the writer when the bucket's record carries a
  * mark of its folder and the folder is complete, or when the bucket holds no index yet. Else it is
  * the second one: what its folder held as a writer is dropped, as another server has what was
- * answered. `follow` says that it was told to follow, which it may beside a writer without the
- * setting.
+ * answered. So is all of a folder that was found damaged: it downloads the index again, and the
+ * server that is whole can take the index over meanwhile. `follow` says that it was told to follow,
+ * which it may beside a writer without the setting.
  */
 export async function partAtStart(
   bucket: Bucket,
@@ -88,25 +97,44 @@ export async function partAtStart(
     return "writer";
   }
   const { record } = readable(now, FOLDER_FORMAT_VERSION);
+  const noted = await repairNoted(dir);
+  let damaged = noted !== undefined;
   if (ledgered) {
     const ledger = new Ledger(dir);
     try {
       const { index, landed, sending, pulse } = ledger.marks();
       if (ledger.last() > 0 && (!index || index !== record.index)) throw anotherIndex(dir, landed);
       const own = [landed, sending, pulse].includes(record.mark);
-      if (own && !existsSync(join(dir, ADOPTING))) return "writer";
+      if (own && !existsSync(join(dir, ADOPTING))) {
+        // Once every file was downloaded again and that did not help, it is not done again.
+        if (noted === TRIED) return "writer";
+        // The folder may not have taken the note.
+        damaged ||= takesOver(record) && (await repairAsked(bucket));
+        if (!damaged) return "writer";
+        if (!takesOver(record))
+          throw new GroveIndexError("store_corrupt", `The index in ${dir} is damaged.`, {
+            hint: "Start this server once with --saved-in-copy and without --take-over: that repairs the index from its copy.",
+          });
+      }
     } finally {
       ledger.close();
     }
   }
   if (!takesOver(record) && !follow) throw otherSetting(false);
   unopened(dir);
+  if (damaged) await writeFile(join(dir, REPAIRING), "");
   // The ledger first: without it the folder is a second server's, however far this gets.
   for (const suffix of ["", "-wal", "-shm"])
     await rm(join(dir, `ledger.db${suffix}`), { force: true });
   if (ledgered) await syncFolders(dir, dir);
   for (const name of [ADOPTING, PUBLISHED, "queue", "parts"])
     await rm(join(dir, name), { recursive: true, force: true });
+  if (damaged) {
+    for (const name of await readdir(dir))
+      if (name.endsWith(".lance")) await rm(join(dir, name), { recursive: true });
+    await syncFolders(dir, dir);
+    await rm(join(dir, REPAIRING));
+  }
   return "second";
 }
 

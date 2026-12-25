@@ -303,8 +303,11 @@ function ownRun(o: ServeFlags, env: NodeJS.ProcessEnv = process.env): ServerRun 
   return Object.keys(run).length ? run : undefined;
 }
 
-/** The exit code of a server that another one took the index over from. It is to be started again. */
-const REPLACED = 75;
+/**
+ * The exit code of a server that is to be started again: another one took the index over from it,
+ * or its next start repairs the index.
+ */
+const START_AGAIN = 75;
 
 /** The entries of the server's configuration. */
 const SERVER_CONFIG = [
@@ -377,6 +380,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   const ended = Promise.withResolvers<void>();
   // The address is the first line printed, before a resumed job's.
   let early: string[] | undefined = [];
+  let warms: (() => void) | undefined;
   // A follower whose saves wait for the copy takes it over when told, and goes on searching. It
   // listens from the start: the signal would end a program that does not. A server that follows
   // nothing listens too, and goes on as it is.
@@ -394,7 +398,11 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       : store,
     ...(o.follow && { follow: true }),
     ...(o.takeOver && { takeOver: { ...(o.ownUrl && { url: o.ownUrl }) } }),
-    onWriting: () => io.stdout("This server now writes the index's copy.\n"),
+    onWriting: () => {
+      io.stdout("This server now writes the index's copy.\n");
+      // Where the copy is to be repaired, the server reads all of the index again.
+      warms?.();
+    },
     onFollowEnd: (error) => {
       const { code, message } = error as GroveIndexError;
       const replaced = o.takeOver && code === "conflict";
@@ -403,7 +411,11 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
           ? "Another server took the index over. This one ends, and its next start stands by.\n"
           : `The copy can no longer be followed: ${message}\n`,
       );
-      endedWith = replaced ? REPLACED : 1;
+      process.exitCode = replaced ? START_AGAIN : 1;
+      ended.resolve();
+    },
+    onDamaged: () => {
+      process.exitCode = START_AGAIN;
       ended.resolve();
     },
     collection: o.collection,
@@ -453,11 +465,13 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   started.resolve(server);
   // Until then /readyz answers 503.
   const stopping = new AbortController();
-  void keepWarming(
-    server,
-    (reason) => io.stderr(`The server is not ready: ${reason}\n`),
-    stopping.signal,
-  );
+  warms = () =>
+    void keepWarming(
+      server,
+      (reason) => io.stderr(`The server is not ready: ${reason}\n`),
+      stopping.signal,
+    );
+  warms();
   await Promise.race([stopped, ended.promise]);
   process.off("SIGUSR2", told);
   stopping.abort();
@@ -1766,12 +1780,12 @@ export async function main(
 }
 
 let stoppedServing = false;
-/** The exit code of a server that could not go on. */
-let endedWith = 0;
 
 /** Runs the command this process was started with, and sets what it exits with. */
 export async function run(): Promise<void> {
-  process.exitCode = (await main(process.argv.slice(2))) || endedWith;
+  const code = await main(process.argv.slice(2));
+  // A server that ended by itself has set its own.
+  if (code) process.exitCode = code;
   // A model that was at work when the server stopped does not hold the process.
   if (stoppedServing) setTimeout(() => process.exit(), 500).unref();
 }

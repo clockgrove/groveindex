@@ -89,6 +89,12 @@ export interface TenantOptions
   documentTimeoutMs?: number;
   /** @internal Told what each step of an ingest job used, once it ends. */
   onStep?: (collection: string, job: string, op: Operation) => void;
+  /**
+   * @internal Told once when a table of the index is found damaged. `repair` is there when every
+   * answered save is in the folder's copy: it asks the next start for a restore, and answers
+   * whether the copy is fit for one.
+   */
+  onDamage?: (table: string, repair?: () => Promise<boolean>) => void;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
@@ -200,15 +206,19 @@ export class Tenant {
     return this.follower?.writer;
   }
 
-  /** Whether this server could take a save now: its models are loaded and its disk has room. */
+  /**
+   * Whether this server could take a save now: its models are loaded and its disk has room. One that
+   * reads the whole index after a repair counts as able, also when it finds the copy itself damaged:
+   * another server would get the same files.
+   */
   private async able(): Promise<boolean> {
     if (this.stopped || !this.indexes.size) return false;
     for (const index of this.indexes.values())
-      if (
-        index instanceof LocalIndex &&
-        ((await index.unready()) || !(await index.lanceStore?.hasRoom()))
-      )
-        return false;
+      if (index instanceof LocalIndex) {
+        const { lanceStore } = index;
+        if (!lanceStore?.unproven && (await index.unready())) return false;
+        if (!(await lanceStore?.hasRoom())) return false;
+      }
     return true;
   }
 
@@ -388,6 +398,12 @@ export class Tenant {
                 ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
               });
               tenant.working.set(index, jobs);
+              const store = index.lanceStore!;
+              if (o.onDamage)
+                store.onDamage = (table) => {
+                  const { copy } = store;
+                  o.onDamage!(table, copy?.savedInCopy ? () => copy.askRepair(table) : undefined);
+                };
             }
             tenant.background = AsyncResource.bind(() => {
               for (const jobs of tenant.working.values()) jobs.start();
@@ -479,7 +495,7 @@ export class Tenant {
    */
   private async saved<T>(work: () => Promise<T>, index: Index): Promise<T> {
     const result = await this.write(index, () => confirmedLater(work));
-    if (index instanceof LocalIndex) await index.confirmed();
+    if (index instanceof LocalIndex) await index.reported(() => index.confirmed());
     return result;
   }
 
@@ -607,6 +623,8 @@ export class Tenant {
   }
 
   served(index: Index, beforeRead?: () => Promise<unknown>): Index & ExampleSearch {
+    const reported = <T>(work: () => Promise<T>) =>
+      index instanceof LocalIndex ? index.reported(work) : work();
     const collection = () => [...this.indexes].find(([, held]) => held === index)?.[0] ?? "";
     const read = <T>(work: () => Promise<T>) =>
       this.read(async () => {
@@ -662,8 +680,10 @@ export class Tenant {
           return index.outliers(request);
         }),
       sync: async (request) => {
-        const result = await (this.jobsOf(index)?.sync(request) ??
-          this.saved(() => index.sync(request), index));
+        const jobs = this.jobsOf(index);
+        const result = await (jobs
+          ? reported(() => jobs.sync(request))
+          : this.saved(() => index.sync(request), index));
         if (!("job" in result)) used(result.written);
         return result;
       },
@@ -674,7 +694,7 @@ export class Tenant {
           if (!("job" in result)) used(result.writtenIds.length);
           return result;
         }
-        const { job } = await jobs.submit({ documents, ...options });
+        const { job } = await reported(() => jobs.submit({ documents, ...options }));
         return queuedPut(job);
       },
       submit: async (request) => {
@@ -683,7 +703,7 @@ export class Tenant {
           throw new GroveIndexError("invalid_input", "This collection has no ingest jobs.", {
             hint: "Keep the store in a folder.",
           });
-        return jobs.submit(request);
+        return reported(() => jobs.submit(request));
       },
       job: async (id) => known(await this.job(id, collection())),
       controlJob: async (id, action) => known(await this.job(id, collection(), action)),

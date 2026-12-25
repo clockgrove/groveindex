@@ -15,6 +15,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import {
   type Applied,
   adopt,
+  askRepair,
   type Bucket,
   BucketCopy,
   claim,
@@ -24,6 +25,8 @@ import {
   otherSetting,
   readable,
   readCurrent,
+  repairAsked,
+  repairDone,
   Replaced,
   restore,
   takesOver,
@@ -32,7 +35,15 @@ import {
 } from "./bucket-copy.ts";
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
-import { ADOPTING, FOLDER_FORMAT_VERSION, FOLLOWING, PUBLISHED } from "./index-format.ts";
+import {
+  ADOPTING,
+  FOLDER_FORMAT_VERSION,
+  FOLLOWING,
+  PUBLISHED,
+  REPAIRING,
+  repairNoted,
+  TRIED,
+} from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
@@ -477,6 +488,56 @@ export class FolderCopy {
     if (this.copy.ahead.orphans()) this.soon();
   }
 
+  private readonly closing = new AbortController();
+
+  /**
+   * After a table of the folder was found damaged: asks the next start to restore every file from
+   * the copy, and answers once the bucket has the request. False when the copy cannot repair the
+   * folder: it lacks a file itself, or another server writes it. While the bucket cannot be reached
+   * this waits.
+   */
+  async askRepair(table: string): Promise<boolean> {
+    const { signal } = this.closing;
+    for (let pause = LOOK_MS; !signal.aborted; pause = Math.min(2 * pause, CONFIRM_MS)) {
+      try {
+        const copy = await this.connect();
+        if (this.replaced || !(await copy.complete())) return false;
+        // The bucket's request ends with the first server that is whole. This one is for the folder.
+        await writeFile(join(this.dir, REPAIRING), "").catch(() => {});
+        await askRepair(this.bucket, table, signal);
+        return true;
+      } catch (error) {
+        if (error instanceof Replaced) this.failed(error);
+        if (
+          error instanceof GroveIndexError &&
+          !["unavailable", "store_locked"].includes(error.code)
+        )
+          return false;
+      }
+      await sleep(pause, undefined, { signal, ref: false }).catch(() => {});
+    }
+    return false;
+  }
+
+  /** The folder was restored and found whole. */
+  async repaired(): Promise<void> {
+    await repairDone(this.bucket);
+    await rm(join(this.dir, REPAIRING), { force: true });
+  }
+
+  /**
+   * The folder was restored and is still damaged. Its next start downloads only what it lacks:
+   * all of it again would be as damaged.
+   */
+  unrepaired(): Promise<void> {
+    return writeFile(join(this.dir, REPAIRING), TRIED);
+  }
+
+  /** Whether a table of the folder is not the one that the copy holds, or a later version of it. */
+  async strays(table: string): Promise<boolean> {
+    return !this.replaced && (await this.connect()).strays(table);
+  }
+
   /** Publishes after the answer. */
   soon() {
     void this.reach();
@@ -489,6 +550,7 @@ export class FolderCopy {
   async close(): Promise<void> {
     clearInterval(this.timer);
     clearInterval(this.signs);
+    this.closing.abort();
     this.opened?.then((copy) => copy.close()).catch(() => {});
     const ended = this.copy?.close();
     this.bucket.close();
@@ -539,6 +601,20 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
   }
 }
 
+/**
+ * Whether the index was found damaged and no server has read it whole since. The copy can be
+ * damaged itself, so the one that writes it now is to read all of it before it is ready.
+ */
+export async function toRepair(dir: string, settings: CopySettings): Promise<boolean> {
+  if ((await repairNoted(dir)) !== undefined) return true;
+  const bucket = copyBucket(settings);
+  try {
+    return await repairAsked(bucket);
+  } finally {
+    bucket.close();
+  }
+}
+
 const lostRace = () =>
   new GroveIndexError("conflict", "Another server took the index's copy over at the same moment.");
 
@@ -572,8 +648,10 @@ function finishRemovals(dir: string, { record }: Applied) {
  * holds a copy, the swap comes first, so a server that wrote it before publishes nothing more;
  * then the folder is made what the copy holds, and what it held beside that is discarded: none of
  * it was confirmed. Where the bucket holds no copy, the folder stays as it is and is published.
+ * Answers whether the server before found the index damaged: every file is then downloaded again,
+ * unless that was done already and did not help.
  */
-export async function takeOver(dir: string, settings: CopySettings): Promise<void> {
+export async function takeOver(dir: string, settings: CopySettings): Promise<boolean> {
   const bucket = copyBucket(settings);
   try {
     const now = await readCurrent(bucket);
@@ -586,9 +664,12 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<voi
             hint: "Build the index again: give an empty bucket or another prefix, and send the documents again.",
           },
         );
-      return;
+      return false;
     }
     if (takesOver(now.record)) throw otherSetting(true);
+    const noted = await repairNoted(dir);
+    const repair = noted !== undefined || (await repairAsked(bucket));
+    const fresh = repair && noted !== TRIED;
     if (existsSync(join(dir, "ledger.db"))) {
       const ledger = new Ledger(dir);
       try {
@@ -601,9 +682,10 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<voi
         ledger.close();
       }
     }
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION });
+    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, fresh });
     if (!applied) throw lostRace();
     finishRemovals(dir, applied);
+    return repair;
   } finally {
     bucket.close();
   }

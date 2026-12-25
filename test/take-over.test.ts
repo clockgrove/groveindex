@@ -12,7 +12,7 @@ import { GroveIndexClient } from "../src/client.ts";
 import { bearer } from "./helpers/access.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
-import { ids, note, refused } from "./helpers/saved-in-copy.ts";
+import { dataFiles, ids, note, refused } from "./helpers/saved-in-copy.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
@@ -197,4 +197,52 @@ test("a takeover that was cut short is made again, and every server has the sett
   await a.start();
   await until(a.writes, TAKEN);
   assert.deepEqual(await ids(a.client), ["a"]);
+});
+
+test("a server that finds its files damaged leaves the index to the other one, and a damaged copy goes round no circle", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { a, b, first, second } = await pair(t);
+  const search = (of: typeof a) => of.client.find({ words: "lantern" }).catch(() => {});
+  const missed = (of: typeof a, server: typeof first) =>
+    until(async () => {
+      await search(of);
+      return server.child.exitCode !== null;
+    });
+  const repair = async () => (await fetch(`${a.s3.url}/copy/repair`)).status;
+
+  for (const { path } of await dataFiles(a.dir)) await rm(path);
+  await missed(a, first);
+  assert.equal(first.child.exitCode, 75);
+  const again = await a.start();
+  await a.ready();
+  await until(b.writes, TAKEN);
+  await b.ready();
+  await until(async () => (await repair()) === 404);
+  await b.client.put(note("after"));
+  await until(async () => (await ids(a.client)).length === 2);
+  assert.deepEqual(await ids(a.client), ["after", "first"]);
+  assert.equal(existsSync(join(a.dir, "repairing")), false);
+  again.child.kill("SIGKILL");
+  await again.closed;
+
+  // Now the bytes are wrong in the folder and in the bucket, each file at its size.
+  for (const { key, path, size } of await dataFiles(b.dir)) {
+    const body = Buffer.alloc(size, "junk");
+    await writeFile(path, body);
+    const put = await fetch(`${b.s3.url}/copy/${key}`, { method: "PUT", body });
+    assert.equal(put.status, 200);
+  }
+  await missed(b, second);
+  assert.equal(second.child.exitCode, 75);
+  const last = await b.start();
+  const reason = async () => (await fetch(`${last.url}/readyz`)).text();
+  await until(async () => (await b.writes()) && (await reason()).includes("store_corrupt"), TAKEN);
+  // It stays the writer, which a rebuild needs, and does not end again.
+  await sleep(SILENT);
+  await search(b);
+  assert.equal(await b.writes(), true);
+  assert.equal(last.child.exitCode, null);
+  assert.match((await b.client.status()).damaged!.hint, /copy in the bucket is damaged too/);
 });

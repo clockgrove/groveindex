@@ -1062,6 +1062,7 @@ export class FolderSaves {
         else wait = Math.max(1, next - Date.now());
       } catch (error) {
         if (this.stopping.signal.aborted) return;
+        void this.host.store.suspect(error);
         this.blocked = shown(
           error instanceof GroveIndexError
             ? error
@@ -1136,6 +1137,8 @@ export class FolderSaves {
                 if (this.stopping.signal.aborted || endSignal()?.aborted) break;
                 // A reset dropped the tables it read: it is made again, and no try is counted.
                 if (ledger.resets() !== taken.resets) continue;
+                // The index is damaged, which is no fault of the document either.
+                if (await store.suspect(error)) throw error;
                 await this.failed(ledger, row, error);
               }
             }

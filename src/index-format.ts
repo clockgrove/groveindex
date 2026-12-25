@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Connection, Table } from "@lancedb/lancedb";
 import { GroveIndexError } from "./errors.ts";
 import { packageVersion } from "./version.ts";
@@ -130,6 +132,13 @@ export const FOLLOWING = "following";
  * the copy holds. Another program on the folder shows no more than that, and makes no save.
  */
 export const PUBLISHED = "published.json";
+/** In a folder that was found damaged, until a start has restored it and read all of it. */
+export const REPAIRING = "repairing";
+/** What that file holds once a start restored every file and the folder was still damaged. */
+export const TRIED = "still damaged";
+/** What that file holds, when it is there. */
+export const repairNoted = (dir: string): Promise<string | undefined> =>
+  readFile(join(dir, REPAIRING), "utf8").catch(() => undefined);
 
 /** What a program gets that would save in the folder of such a server, or of the second one. */
 export const notWriter = () =>

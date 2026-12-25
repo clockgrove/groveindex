@@ -171,6 +171,7 @@ export class LocalIndex implements Index {
     const { store } = this;
     if (!(store instanceof LanceStore))
       throw invalid("Only an index in a folder publishes a copy.");
+    store.unproven = await (await import("./folder-copy.ts")).toRepair(store.dir, copy);
     await store.publishTo(copy);
     this.state.standby = undefined;
     this.state.o.readOnly = false;
@@ -257,7 +258,7 @@ export class LocalIndex implements Index {
   }
 
   /** @internal What keeps it from being ready, when something does. */
-  unready(options?: ReadOptions): Promise<"models" | "store" | undefined> {
+  unready(options?: ReadOptions): Promise<"models" | "store" | "restored" | undefined> {
     return unready(this.state, options);
   }
 
@@ -411,11 +412,22 @@ export class LocalIndex implements Index {
     try {
       return await running;
     } catch (error) {
-      const shown = damaged(error);
+      void this.lanceStore?.suspect(error);
+      const shown = damaged(error, this.lanceStore?.remedy);
       const ended = !(shown instanceof GroveIndexError) || shown.code === "deadline_exceeded";
       throw signal.aborted && ended ? wasClosed(error) : shown;
     } finally {
       this.calls.delete(mark);
+    }
+  }
+
+  /** @internal Has a failure of work that is no call of the index reported in the same way. */
+  async reported<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      void this.lanceStore?.suspect(error);
+      throw damaged(error, this.lanceStore?.remedy);
     }
   }
 

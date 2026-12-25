@@ -67,6 +67,12 @@ export interface IndexStatus {
     error?: { code: string; message: string };
   };
   /**
+   * Set once a server has found a file of a table missing or unreadable: the table, and what to do.
+   * A server whose saves wait for the copy repairs the index itself, and has this only until then
+   * or when the copy is damaged too.
+   */
+  damaged?: { table: string; hint: string };
+  /**
    * Set when the disk of an index folder is almost full, with its free bytes. Make room: with
    * still fewer, saves fail with `disk_full`.
    */
