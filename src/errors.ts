@@ -54,7 +54,7 @@ export class GroveIndexError extends Error {
 // What LanceDB says of a file that is missing, cut short or not its own. Where it knew the file's
 // layout before the bytes changed, its decoder fails in many ways, each with its place in the source.
 const DAMAGE =
-  /corrupt file|\/lance-encoding-[^/]+\/src\/|Invalid format|failed to fill whole buffer|Not found: .*\.lance|Invalid range \S+ for object|Dataset at path .* was not found/;
+  /corrupt file|\/lance-encoding-[^/]+\/src\/|task \d+ panicked with message|Invalid format|failed to fill whole buffer|Not found: .*\.lance|Invalid range \S+ for object|Dataset at path .* was not found/;
 
 /** Whether the database failed because a stored file is missing or unreadable. */
 export const isDamage = (error: unknown): error is Error =>
