@@ -10,11 +10,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  AbortMultipartUploadCommand,
-  ListMultipartUploadsCommand,
-  type ListMultipartUploadsCommandOutput,
-} from "@aws-sdk/client-s3";
+import {} from "@aws-sdk/client-s3";
 import {
   type Bucket,
   buildLedger,
@@ -39,7 +35,7 @@ import { FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { lock } from "./ledger-lock.ts";
 import { ERASED, type Ledger } from "./ledger.ts";
 import type { RemovalStatus } from "./removal.ts";
-import { dropS3Object, listS3Objects } from "./s3-request.ts";
+import { dropS3Object, dropS3Upload, listS3Objects, listS3Uploads } from "./s3-request.ts";
 import { slots } from "./several.ts";
 
 const BACKUPS = "backups";
@@ -698,22 +694,9 @@ export class Backups {
 
   /** Ends the uploads that a killed server left under these ids. */
   private async endUploads(ids: Set<string>, signal: AbortSignal) {
-    const { client, target } = this.o.bucket;
-    const { Bucket, Key: Prefix } = target("");
-    for (let at: { KeyMarker?: string; UploadIdMarker?: string } | undefined = {}; at; ) {
-      const page: ListMultipartUploadsCommandOutput = await client.send(
-        new ListMultipartUploadsCommand({ Bucket, Prefix, ...at }),
-        { abortSignal: signal },
-      );
-      for (const { Key, UploadId } of page.Uploads ?? [])
-        if (Key && UploadId && ids.has(Key.slice(Prefix.length).split("/")[0]!))
-          await client.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId }), {
-            abortSignal: signal,
-          });
-      at = page.IsTruncated
-        ? { KeyMarker: page.NextKeyMarker, UploadIdMarker: page.NextUploadIdMarker }
-        : undefined;
-    }
+    const { bucket } = this.o;
+    for await (const upload of listS3Uploads(bucket, signal))
+      if (ids.has(upload.key.split("/")[0]!)) await dropS3Upload(bucket, upload, signal);
   }
 
   /**

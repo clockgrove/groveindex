@@ -16,19 +16,25 @@ import { serveProcess } from "./helpers/serve.ts";
 
 const note = (id: string, text = "a note") => ({ id, markdown: `${id} is ${text}` });
 
-test("a restored state keeps out what was removed since, cancels what waited, and lists what it lacks", async (t) => {
+/** Opens the index folders of a test by their names. */
+async function folders(t: TestContext) {
   const dir = await tempDir("restore");
   cleanupLast(t, dir);
   const open = async (name: string) => {
     const index = (await openIndex({
       backend: "local",
-      fields: {},
+      fields: { note: "string" },
       dir: join(dir, name),
       embedder: new ScriptedEmbedder(),
     })) as LocalIndex;
     const store = index.lanceStore!;
     return { index, state: { store, ledger: (await store.ledger())! } };
   };
+  return { dir, open };
+}
+
+test("a restored state keeps out what was removed since, cancels what waited, and lists what it lacks", async (t) => {
+  const { dir, open } = await folders(t);
   const first = await open("now");
   await first.index.put(["kept", "changed", "gone"].map((id) => note(id)));
   await first.index.close();
@@ -71,6 +77,38 @@ test("a restored state keeps out what was removed since, cancels what waited, an
   await writeFile(join(dir, "now", RESTORED), "mark\n");
   await assert.rejects(async () => now.index.put(note("lost")), { code: "unavailable" });
   assert.equal(await now.index.get({ id: "lost" }), null);
+  await now.index.close();
+});
+
+test("a restored state keeps out a removed document whose id is in use again, and one it cannot tell of", async (t) => {
+  const { dir, open } = await folders(t);
+  const first = await open("now");
+  await first.index.put(["saved", "patched", "again", "erased"].map((id) => note(id)));
+  await first.index.close();
+  for (const name of ["told", "untold"])
+    await cp(join(dir, "now"), join(dir, name), { recursive: true });
+
+  const now = await open("now");
+  await now.index.remove(["erased"]);
+  // Its rows in the ledger then name it no longer.
+  await now.state.store.erase({ now: true });
+  assert.ok([...now.state.ledger.absences()].every(({ id }) => id !== "erased"));
+  await now.index.remove(["again"]);
+  await now.index.put(["saved", "again", "erased"].map((id) => note(id, "another note")));
+  await now.index.patch(["patched"], { note: "b" });
+  for (const name of ["told", "untold"]) {
+    if (name === "untold") now.state.ledger.forget(Date.now() + 1);
+    const then = await open(name);
+    const left = await settle(now.state, then.state, join(dir, `${name}.db`), false);
+    const back = name === "told" ? ["patched", "saved"] : [];
+    assert.deepEqual((await then.index.list({})).documents.map(({ id }) => id).sort(), back);
+    assert.equal(left.removedAgain, 4 - back.length);
+    assert.deepEqual(
+      left.notInIt.ids!.map(({ id }) => id),
+      ["again", "erased", "patched", "saved"],
+    );
+    await then.index.close();
+  }
   await now.index.close();
 });
 

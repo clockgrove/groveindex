@@ -1445,6 +1445,9 @@ export class LanceStore implements Store {
     // Each commit outside the queue takes a number that no row has, which tells `since` of it.
     const next = changes.empty || (numbers && !numbers.strict) ? ledger.last() : ledger.next();
     const seq = numbers?.seq ?? next;
+    const queued = numbers && !numbers.strict;
+    if (!queued && [...changes.rows.values()].some(({ _row }) => _row === "document"))
+      ledger.unqueued(next);
     // Before the rows go: a kill after the commit must not leave their copies unrecorded.
     if (removals.length || changes.removesDocuments) {
       const files = ledger.write(() => {
@@ -1454,7 +1457,7 @@ export class LanceStore implements Store {
         // A step's removal has replaced the older waiting work already, when it was queued. One
         // made outside the queue does it here, or an older save that waits would bring back
         // what it removed.
-        if (numbers && !numbers.strict) return [];
+        if (queued) return [];
         return [...changes.removed()].flatMap(
           ([tree, paths]) => ledger.overtake(tree, paths && [...paths], seq).files,
         );
@@ -3265,6 +3268,7 @@ export class LanceStore implements Store {
     const strays = await this.sweepQueue(cutoff);
     // A copy in a bucket lets go of the files first: the record stays until it has.
     const swept = done.length === 0 || !this.copy || (await this.copy.reach(true));
+    if (!swept) this.tendLater();
     if (!swept || done.length === 0) return this.removal();
     // A queue file too new to tell from one being written may hold a removed document.
     if (strays) {
@@ -3371,6 +3375,7 @@ export class LanceStore implements Store {
    */
   private async settleLedger(removals: Removal[]): Promise<void> {
     const ledger = await this.ledger(true);
+    const through = ledger.last();
     for (const tree of new Set(removals.flatMap((removal) => Object.keys(removal.ids ?? {})))) {
       const ids = [...new Set(removals.flatMap((removal) => removal.ids?.[tree] ?? []))];
       const kept = new Set(ledger.waiting(tree).map(({ id }) => id));
@@ -3380,6 +3385,7 @@ export class LanceStore implements Store {
       ledger.erase(
         tree,
         ids.filter((id) => !kept.has(id)),
+        through,
       );
     }
     // Early, and it may be refused: the one that counts follows the erasure's record.
