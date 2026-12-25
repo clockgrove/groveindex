@@ -869,11 +869,15 @@ export class Ledger {
     });
   }
 
-  /** Counts a try that failed. The work stays waiting when it is to be tried `again`. */
-  fail(seq: number, error: Failure, again = false): Change {
+  /**
+   * Notes a try that failed, which is `counted` unless it says nothing of the document. The work
+   * stays waiting when it is to be tried `again`.
+   */
+  fail(seq: number, error: Failure, again = false, counted = true): Change {
     return this.write(() => {
       this.all(
-        "UPDATE documents SET tries = tries + 1, error = ? WHERE seq = ? AND state = 'waiting'",
+        "UPDATE documents SET tries = tries + ?, error = ? WHERE seq = ? AND state = 'waiting'",
+        Number(counted),
         error.code,
         seq,
       );
@@ -917,7 +921,8 @@ export class Ledger {
 
   /**
    * Records that queue files and a copy can hold earlier values of these documents, which waited
-   * to be saved. They go as the earlier version of a document that was saved again does.
+   * to be saved, and the vector cache what was embedded of them. They go as the earlier version of
+   * a document that was saved again does.
    */
   private outdated(seqs: number[]) {
     const ids: Record<string, string[]> = {};
@@ -934,7 +939,8 @@ export class Ledger {
       rewrittenAt: 0,
       vectors: [],
       media: [],
-      unused: false,
+      unused: true,
+      unusedIn: Object.keys(ids),
       ids,
       replaced: true,
     } satisfies Removal);
