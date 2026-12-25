@@ -95,6 +95,8 @@ Workers AI can silently truncate long Qwen inputs. Before sending any request, `
 
 EmbeddingGemma 2 counts media against the same token budget as text. Cloudflare gives approximate media token counts. `pending()` reports `"unknown"` when the exact token count is unavailable, including for media. The bundled tokenizers only check input limits. For text, pass the model's tokenizer as `countTokens` to price a sync before sending it.
 
+A job of many short documents [sends their texts together](operations.md#documents-of-a-job-and-a-hosted-model), in as few requests as the model takes.
+
 The English BGE models are read at their first token (`"pooling": "cls"`), as their authors do.
 
 ### Google's and OpenAI's models through the gateway
