@@ -227,6 +227,33 @@ Scores the same questions with a [reranker](models.md#reranking) as `rerankedQua
 
 `reranker-bench.yml`, started by hand, scores every hosted reranker this way, and the local one beside them. Each has a job of its own, so one that fails leaves the others' results. A job first sends two small searches, then runs `--measure` and `--context`, and writes one row to the run's summary and its two reports to an artifact. When a service answers that it gets too many requests, the job waits and asks again; that time is `waitedMs`, not part of the added time. It reads the secrets `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` and `BENCH_CLOUDFLARE_*`; a route without its secret is skipped, and its row says so. The `reranker` input runs one of them alone.
 
+The scores on all 335 questions, on 2026-12-25. The two columns under "in other words" are for the 99 paraphrases among them. The cost is what the route reported, or its tokens at the [listed price](models.md#hosted-rerankers); the gateway's is at Jev's half price through 2026.
+
+| Reranker                                | MRR    | Right document and place first | MRR, in other words | Right document and place first, in other words | First hit's passage answers | First hit's text answers at 8,000 characters | Added ms | Cost of 1,000 searches |
+| --------------------------------------- | ------ | ------------------------------ | ------------------- | ---------------------------------------------- | --------------------------- | -------------------------------------------- | -------- | ---------------------- |
+| None, the default                       | 0.9213 | 79.7%                          | 0.773               | 53.5%                                          |                             |                                              |          |                        |
+| Local (`ms-marco-MiniLM-L-6-v2`)        | 0.9084 | 79.4%                          | 0.722               | 47.5%                                          | 71.3%                       | 84.2%                                        | 178      |                        |
+| `gateway/typesafe-ai/jev-1.16.0`        | 0.9896 | 93.1%                          | 0.970               | 88.9%                                          |                             |                                              | 297      | $0.20                  |
+| `gateway/voyage/rerank-3`               | 0.9796 | 90.7%                          | 0.946               | 79.8%                                          | 86.3%                       | 93.7%                                        | 338      | $0.41                  |
+| `cloudflare/typesafe/jev`               | 0.9615 | 88.4%                          | 0.935               | 81.8%                                          | 83.0%                       | 91.3%                                        | 266      | $0.42                  |
+| `cloudflare/typesafe/jev-1.14.0`        | 0.9660 | 88.1%                          | 0.937               | 78.8%                                          | 83.0%                       | 91.3%                                        | 239      | $0.42                  |
+| `cloudflare/@cf/baai/bge-reranker-base` | 0.8773 | 77.3%                          | 0.667               | 46.5%                                          | 71.6%                       | 80.3%                                        | 497      | $0.07                  |
+
+- `cloudflare/@cf/baai/bge-reranker-base` scores below no reranker and below the local one, so it is not among the rerankers with built-in settings.
+- The hosted rerankers do not change the [defaults](#search-defaults). They win mostly on questions in other words, which is also where the mix of rankings loses a little on the larger library, but every search then sends passages to a service and is billed. The local one gains nothing here.
+- On the 11 searches for one word, the two Jev models on Cloudflare lose: an MRR of 0.864 and 0.773, against 0.955 without a reranker.
+- Cloudflare limits how fast an account may send requests to models that its credits pay for. Two Jev runs side by side reached that limit. A search that does keeps its own order, and its result says so.
+
+The rerankers of the `openrouter` route were last scored on 200 of these questions, the literal ones and the paraphrases, with the search and the text index as they were before, where none had an MRR of 0.7037 and 45.5% right document and place first. So these compare with each other, not with the table above:
+
+| Reranker                           | MRR    | Right document and place first |
+| ---------------------------------- | ------ | ------------------------------ |
+| `openrouter/typesafe/jev-1.16`     | 0.9473 | 84.5%                          |
+| `openrouter/mongodb/rerank-3`      | 0.9611 | 89.0%                          |
+| `openrouter/mongodb/rerank-3-lite` | 0.9492 | 87.5%                          |
+| `openrouter/cohere/rerank-5-pro`   | 0.9556 | 88.0%                          |
+| `openrouter/cohere/rerank-5-fast`  | 0.9477 | 85.0%                          |
+
 ### Local rerankers on a larger library
 
 ```sh
