@@ -2,6 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { access, constants, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
@@ -12,6 +13,8 @@ import type { CaptureForecast } from "./contract/conversion.ts";
 import type { PutDocument } from "./contract/documents.ts";
 import type { Example, FindQuery } from "./contract/find.ts";
 import type { Index } from "./contract/index-interface.ts";
+import type { Snapshot, SomeDocuments } from "./contract/backup.ts";
+import type { BackupSettings } from "./folder-copy.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
 import type { IndexStatus, ServerRun } from "./contract/status.ts";
 import { waitForJob } from "./portable.ts";
@@ -35,7 +38,7 @@ import type { PublicQuery } from "./public/search.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "./keys.ts";
 import { readSettings } from "./serve-settings.ts";
 import { keepWarming, type ServerOptions, startServer } from "./server.ts";
-import { serverStore } from "./tenant.ts";
+import { copyOf, serverStore } from "./tenant.ts";
 import { defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
 import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
@@ -240,6 +243,57 @@ export interface CopyFlags {
   copyCredential?: string[];
 }
 
+export interface BackupFlags {
+  backup?: string;
+  backupEndpoint?: string;
+  backupRegion?: string;
+  backupCredential?: string[];
+  backupEvery?: string;
+  backupKeep?: string;
+}
+
+const UNITS = { m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 };
+function parseDuration(name: string, text: string): number {
+  const [, n, unit] = /^(\d+(?:\.\d+)?)([mhd])$/.exec(text) ?? [];
+  const ms = Number(n) * UNITS[unit as keyof typeof UNITS];
+  if (ms >= UNITS.m && ms <= 36_500 * UNITS.d) return ms;
+  throw invalid(`${name} takes a time such as 90m, 24h or 30d, of at least a minute.`);
+}
+
+/**
+ * Where the snapshots of a copy go. What the backup flags leave out of the endpoint, the region and
+ * the credentials is the copy's.
+ */
+export function backupOptions(
+  o: BackupFlags,
+  copy?: ObjectStoreSettings,
+): BackupSettings | undefined {
+  const credentials = o.backupCredential ?? [];
+  if (o.backup === undefined) {
+    if (Object.entries(o).some(([flag, value]) => flag.startsWith("backup") && value?.length))
+      throw invalid("The other --backup flags need --backup.", "Add --backup <s3 url>.");
+    return undefined;
+  }
+  if (!copy)
+    throw invalid("--backup needs the copy that snapshots are taken from.", "Add --copy <s3 url>.");
+  const options = {
+    ...copy.options,
+    ...(o.backupEndpoint !== undefined && { endpoint: o.backupEndpoint }),
+    ...(o.backupRegion !== undefined && { region: o.backupRegion }),
+  };
+  return {
+    uri: o.backup,
+    ...(Object.keys(options).length > 0 && { options }),
+    ...(credentials.length > 0 && {
+      credentialsEnv: parseCredentials("--backup-credential", credentials),
+    }),
+    ...(o.backupEvery !== undefined && {
+      everyMs: parseDuration("--backup-every", o.backupEvery),
+    }),
+    ...(o.backupKeep !== undefined && { keepMs: parseDuration("--backup-keep", o.backupKeep) }),
+  };
+}
+
 /** The bucket place the copy flags describe; credentials are names of environment variables. */
 export function copyOptions(o: CopyFlags): ObjectStoreSettings | undefined {
   const credentials = o.copyCredential ?? [];
@@ -271,8 +325,11 @@ interface SetupFlags {
   localModels: boolean;
 }
 
-interface ServeFlags extends BlobFlags, CopyFlags {
+interface ServeFlags extends BlobFlags, CopyFlags, BackupFlags {
   follow?: boolean;
+  takeOver?: boolean;
+  ownUrl?: string;
+  peer?: string[];
   config?: string;
   configJson?: string;
   host?: string | true;
@@ -301,8 +358,11 @@ function ownRun(o: ServeFlags, env: NodeJS.ProcessEnv = process.env): ServerRun 
   return Object.keys(run).length ? run : undefined;
 }
 
-/** What a server exits with to be started again, when its next start repairs the index. */
-const DAMAGED_EXIT = 75;
+/**
+ * The exit code of a server that is to be started again: another one took the index over from it,
+ * its next start repairs the index, or the index went back to a snapshot.
+ */
+const START_AGAIN = 75;
 
 /** The entries of the server's configuration. */
 const SERVER_CONFIG = [
@@ -352,10 +412,16 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     );
   const store = { dir: indexFolderOf(o) };
   const copy = copyOptions(o);
+  const backup = backupOptions(o, copy);
   if (o.follow && !copy)
     throw invalid("--follow needs the copy to follow.", "Add --copy <s3 url>.");
   if (o.savedInCopy && !copy)
     throw invalid("--saved-in-copy needs the copy.", "Add --copy <s3 url>.");
+  if (o.takeOver && !copy) throw invalid("--take-over needs the copy.", "Add --copy <s3 url>.");
+  if (o.ownUrl !== undefined && !o.takeOver)
+    throw invalid("--own-url is for a server with --take-over.", "Add --take-over.");
+  if (o.peer && !o.takeOver)
+    throw invalid("--peer is for a server with --take-over.", "Add --take-over.");
   // A server is ready on an empty folder, so it makes its own. A follower's is made as it follows.
   if (!o.follow)
     try {
@@ -372,6 +438,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   const ended = Promise.withResolvers<void>();
   // The address is the first line printed, before a resumed job's.
   let early: string[] | undefined = [];
+  let warms: (() => void) | undefined;
   // A follower whose saves wait for the copy takes it over when told, and goes on searching. It
   // listens from the start: the signal would end a program that does not. A server that follows
   // nothing listens too, and goes on as it is.
@@ -380,24 +447,45 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   const told = () =>
     void started.promise
       .then((server) => server.takeOver())
-      .then(() => o.follow && io.stdout("This server now writes the index's copy.\n"))
       .catch((error: Error) => io.stderr(`The copy was not taken over: ${error.message}\n`));
-  if (o.savedInCopy && process.platform !== "win32") process.on("SIGUSR2", told);
+  if ((o.savedInCopy || o.takeOver) && process.platform !== "win32") process.on("SIGUSR2", told);
   const server = await startServer({
     log: (line) => (early ? early.push(line) : io.stdout(`${line}\n`)),
     store: copy
-      ? { ...store, copy: { ...copy, ...(o.savedInCopy && { savedInCopy: true }) } }
+      ? {
+          ...store,
+          copy: { ...copy, ...(o.savedInCopy && { savedInCopy: true }), ...(backup && { backup }) },
+        }
       : store,
-    ...(o.follow && {
-      follow: true,
-      onFollowEnd: (error) => {
-        io.stderr(`The copy can no longer be followed: ${(error as Error).message}\n`);
-        process.exitCode = 1;
-        ended.resolve();
+    ...(o.follow && { follow: true }),
+    ...(o.takeOver !== undefined && {
+      takeOver: o.takeOver && {
+        ...(o.ownUrl && { url: o.ownUrl }),
+        ...(o.peer && { peers: o.peer }),
       },
     }),
+    onWriting: () => {
+      io.stdout("This server now writes the index's copy.\n");
+      // Where the copy is to be repaired, the server reads all of the index again.
+      warms?.();
+    },
+    onFollowEnd: (error) => {
+      const { code, message } = error as GroveIndexError;
+      const replaced = o.takeOver && code === "conflict";
+      io.stderr(
+        replaced
+          ? "Another server took the index over. This one ends, and its next start stands by.\n"
+          : `The copy can no longer be followed: ${message}\n`,
+      );
+      process.exitCode = replaced ? START_AGAIN : 1;
+      ended.resolve();
+    },
     onDamaged: () => {
-      process.exitCode = DAMAGED_EXIT;
+      process.exitCode = START_AGAIN;
+      ended.resolve();
+    },
+    onRestored: () => {
+      process.exitCode = START_AGAIN;
       ended.resolve();
     },
     collection: o.collection,
@@ -447,11 +535,18 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   started.resolve(server);
   // Until then /readyz answers 503.
   const stopping = new AbortController();
-  void keepWarming(
-    server,
-    (reason) => io.stderr(`The server is not ready: ${reason}\n`),
-    stopping.signal,
-  );
+  let warming = new AbortController();
+  warms = () => {
+    // After a takeover the server is made ready anew, and the calls before it end.
+    warming.abort();
+    warming = new AbortController();
+    void keepWarming(
+      server,
+      (reason) => io.stderr(`The server is not ready: ${reason}\n`),
+      AbortSignal.any([stopping.signal, warming.signal]),
+    );
+  };
+  warms();
   await Promise.race([stopped, ended.promise]);
   process.off("SIGUSR2", told);
   stopping.abort();
@@ -740,7 +835,10 @@ export function build(io: Io): Command {
     return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
   };
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
-    const status = await (wait ? waitForJob(index, id) : index.job(id));
+    // To show a local index's job starts no work, which the command would then wait for.
+    const shown = () =>
+      index instanceof LocalIndex ? index.job(id, { start: false }) : index.job(id);
+    const status = await (wait ? waitForJob(index, id) : shown());
     print(g, status, jobLines(status).join("\n"));
     if (wait) refuseFailed(status.errors);
   };
@@ -1226,7 +1324,15 @@ export function build(io: Io): Command {
         if (!(index instanceof LocalIndex))
           throw invalid("A server does this on its own; `gidx status` says when it is done.");
         const r = await index.finishRemoval({ now: true });
-        print(g, r, r.complete ? "every copy is gone" : `copies are left from ${r.since}`);
+        print(
+          g,
+          r,
+          r.complete
+            ? "every copy is gone"
+            : r.rebuild
+              ? `copies can be left in the tables of earlier embedders: rebuild ${r.rebuild.join(", ")}`
+              : `copies are left${r.since ? ` from ${r.since}` : ""}`,
+        );
       } finally {
         await closeIndex(index);
       }
@@ -1522,6 +1628,18 @@ export function build(io: Io): Command {
             ...(s.removal?.since
               ? [`copies left of what was removed since ${s.removal.since}`]
               : []),
+            ...(s.removal?.rebuild
+              ? [`left in the tables of earlier embedders: rebuild ${s.removal.rebuild.join(", ")}`]
+              : []),
+            ...(s.removal?.backups ?? []).map(
+              ({ id, until }) =>
+                `snapshot ${id} can still hold removed documents${until ? ` until ${until}` : ""}`,
+            ),
+            ...(s.removal?.backupsUnread
+              ? ["the snapshots could not be read: any may hold removed documents"]
+              : []),
+            ...(s.backup?.last ? [`last snapshot: ${s.backup.last.at}`] : []),
+            ...(s.backup?.error ? [`the last snapshot failed: ${s.backup.error.message}`] : []),
             `fresh: ${s.fresh}`,
             ...(s.hidden
               ? [
@@ -1601,6 +1719,57 @@ export function build(io: Io): Command {
       );
     });
 
+  const snapshotLine = (s: Snapshot) =>
+    `${s.id}  taken ${s.at}  kept until ${s.until}  ${s.bytes} bytes${s.scheduled ? "  scheduled" : ""}`;
+  const serverOf = (g: Globals) => {
+    if (g.server === undefined)
+      throw invalid("A server takes the snapshots of its index.", "Add --server <url>.");
+    return new GroveIndexClient({ url: g.server, key: serverKey(g.serverKeyEnv) });
+  };
+
+  sub("snapshot")
+    .description("have a server keep the present state of its index in its backup place")
+    .option("--keep <time>", "how long to keep it, such as 90d (default the server's setting)")
+    .action(async (o: { keep?: string }, cmd: Command) => {
+      const g = globals(cmd);
+      const client = serverOf(g);
+      const id = await client.takeSnapshot(
+        o.keep === undefined ? {} : { keepDays: parseDuration("--keep", o.keep) / UNITS.d },
+      );
+      for (;;) {
+        const { snapshots, making, error } = await client.snapshots();
+        const taken = snapshots.find((s) => s.id === id);
+        if (taken) return print(g, taken, snapshotLine(taken));
+        if (making !== id)
+          throw new GroveIndexError("unavailable", `Snapshot ${id} was not finished.`, {
+            ...(error && { hint: error.message }),
+          });
+        await sleep(1_000);
+      }
+    });
+
+  sub("snapshots")
+    .description("list the snapshots of a server's index, or delete one")
+    .option("--delete <id>", "delete this one before its time")
+    .action(async (o: { delete?: string }, cmd: Command) => {
+      const g = globals(cmd);
+      const client = serverOf(g);
+      if (o.delete !== undefined) {
+        await client.deleteSnapshot(o.delete);
+        return print(g, { id: o.delete }, `deleted: ${o.delete}`);
+      }
+      const all = await client.snapshots();
+      print(
+        g,
+        all,
+        [
+          ...(all.making ? [`being taken: ${all.making}`] : []),
+          ...(all.snapshots.length ? all.snapshots.map(snapshotLine) : ["no snapshots"]),
+          ...(all.error ? [`the last try failed: ${all.error.message}`] : []),
+        ].join("\n"),
+      );
+    });
+
   const withCopy = (command: Command) =>
     command
       .option(
@@ -1614,6 +1783,111 @@ export function build(io: Io): Command {
         "a credential of the copy: field is accessKeyId, secretAccessKey or sessionToken; VARIABLE names an environment variable (repeatable; default the AWS variables)",
         collect,
       );
+
+  const withBackup = (command: Command, what: string) =>
+    command
+      .option("--backup <url>", what)
+      .option("--backup-endpoint <url>", "that place's endpoint (default the copy's)")
+      .option("--backup-region <region>", "that place's region (default the copy's)")
+      .option(
+        "--backup-credential <field=VARIABLE>",
+        "a credential of that place, as --copy-credential (repeatable; default the copy's)",
+        collect,
+      );
+
+  withBackup(
+    withCopy(
+      sub("restore")
+        .argument("<snapshot>", "the id of a snapshot, or latest")
+        .description(
+          "set a server's index back to a snapshot, or make an empty place in a bucket the copy of a new index from one",
+        )
+        .option("--bring-back", "also bring back what was removed since the snapshot"),
+    ),
+    "with no server: the place the snapshots are in",
+  ).action(
+    async (id: string, o: CopyFlags & BackupFlags & { bringBack?: boolean }, cmd: Command) => {
+      const g = globals(cmd);
+      if (g.server === undefined) {
+        const copy = copyOptions(o);
+        const backup = backupOptions(o, copy);
+        if (!copy || !backup)
+          throw invalid(
+            "Without a server, restore needs the place of the snapshots and an empty place for the index.",
+            "Add --backup <s3 url> and --copy <s3 url>, or --server <url>.",
+          );
+        if (!o.bringBack)
+          throw invalid(
+            "Without a server it is not known what was removed since the snapshot: all of it comes back.",
+            "Add --bring-back if that is meant.",
+          );
+        const { restoreCopy } = await import("./folder-copy.ts");
+        const settings = copyOf({ ...copy, backup });
+        const made = await restoreCopy(id, settings, settings.backup!);
+        return print(
+          g,
+          made,
+          `restored: snapshot ${made.snapshot} is an index of its own in ${copy.uri}. Start a server on it with an empty folder and --saved-in-copy, or run gidx adopt.`,
+        );
+      }
+      if (copyOptions(o) || o.backup !== undefined)
+        throw invalid(
+          "The server knows its copy and its snapshots.",
+          "Leave out --copy and --backup.",
+        );
+      const client = serverOf(g);
+      const begun = await client.restoreSnapshot(id, { bringBack: o.bringBack === true });
+      for (let idle = 0; ; await sleep(1_000)) {
+        try {
+          const { copy } = await client.status();
+          if (copy?.restored?.id === begun.id) {
+            const { restored } = copy;
+            const lines = (what: string, { count, ids = [] }: SomeDocuments) =>
+              count
+                ? [
+                    `${count} ${what}:`,
+                    ...ids.map((one) => `  ${one.collection}  ${one.id}`),
+                    ...(count > ids.length ? [`  and ${count - ids.length} more`] : []),
+                  ]
+                : [];
+            return print(
+              g,
+              restored,
+              [
+                `restored: snapshot ${restored.snapshot}`,
+                ...lines("documents saved since are not in it", restored.notInIt),
+                ...lines("saves that waited in it were cancelled", restored.cancelled),
+                ...(restored.removedAgain
+                  ? [`${restored.removedAgain} documents removed since stay removed`]
+                  : []),
+              ].join("\n"),
+            );
+          }
+          const { restoring, error } = await client.snapshots();
+          // Between its end and the server's, a restore that was made looks as one that is not there.
+          idle = restoring === begun.id ? 0 : idle + 1;
+          if (error && idle)
+            throw new GroveIndexError(
+              "conflict",
+              `The index was not restored, and nothing was changed: ${error.message}`,
+            );
+          if (idle > 2)
+            throw new GroveIndexError(
+              "conflict",
+              "The server ended before the index was restored. Nothing was changed.",
+              { hint: "Run the command again." },
+            );
+        } catch (error) {
+          // The server is starting again, or another one is about to take the index over.
+          if (
+            !(error instanceof GroveIndexError) ||
+            !["unavailable", "remote_failed", "store_locked"].includes(error.code)
+          )
+            throw error;
+        }
+      }
+    },
+  );
 
   withCopy(
     sub("adopt").description(
@@ -1683,7 +1957,15 @@ export function build(io: Io): Command {
       (v: string, all: string[]) => [...all, v],
       [] as string[],
     );
-  withCopy(serve)
+  withBackup(
+    withCopy(serve),
+    "keep snapshots of the index in another place in a bucket: an s3://bucket/prefix URL; needs --copy",
+  )
+    .option(
+      "--backup-every <time>",
+      "take a snapshot this often, such as 24h (default only when asked)",
+    )
+    .option("--backup-keep <time>", "how long to keep each snapshot, such as 90d (default 30d)")
     .option(
       "--saved-in-copy",
       "for a disk that does not outlive the server: answer a save once the copy has it, show it in searches only then, and start by taking the copy over and making the folder what it holds",
@@ -1691,6 +1973,19 @@ export function build(io: Io): Command {
     .option(
       "--follow",
       "follow the copy and only read: download it into the empty folder --index names, and answer searches from it",
+    )
+    .option(
+      "--take-over",
+      "run two servers of one index, each with this flag: one writes, the other answers searches and takes over by itself when the first is lost. A save is answered once the copy has it",
+    )
+    .option(
+      "--own-url <url>",
+      "with --take-over: where the other server reaches this one, to pass on the requests that only the writer answers",
+    )
+    .option(
+      "--peer <url>",
+      "with --take-over: the --own-url of the other server. What only the writer answers is passed on there, with the caller's credential; repeatable",
+      collect,
     )
     .action((_: ServeFlags, cmd: Command) => {
       readSettings(cmd);

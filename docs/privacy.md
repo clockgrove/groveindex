@@ -79,7 +79,7 @@ Standalone local conversion and browser capture, and MCP over stdio on macOS and
 1. Every file and index that held the documents is written again without them. A folder does this with the removal itself.
 2. The replaced files are deleted.
 
-Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. With a [copy in a bucket](operations.md#a-copy-in-a-bucket), that includes every object and unfinished upload of the copy there. A [replaced server](operations.md#a-copy-in-a-bucket) can upload a file after that; it goes when the next removal completes.
+Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. With a [copy in a bucket](operations.md#a-copy-in-a-bucket), that includes every object and unfinished upload of the copy there. A [replaced server](operations.md#a-copy-in-a-bucket) can upload a file after that; it goes when the next removal completes. With [two servers](operations.md#two-servers-one-that-takes-over), the one that stands by deletes the files from its own disk some minutes later. A server that was lost keeps what its disk held until it starts again, so erase the disk of one that never will.
 
 This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 
@@ -92,9 +92,15 @@ This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 
 To compare an index with your own records, `index.list({ limit: 1000, offset })` returns every document's id in pages. To ask about a few ids, use `index.list({ filter: [{ field: "id", op: "in", value: ids }] })`: an id it does not return is not stored.
 
+A rebuild with other embedders removes the collection from the tables of the earlier ones. A collection that was not rebuilt yet stays there, so `removal` is not complete until it is, and names it in `rebuild`.
+
 A rebuild with a paid embedder keeps the vectors it needs again until it ends, for up to a day. What they came from counts as removed only after that.
 
-Backups, snapshots, undelete tools and a bucket's own versioning are outside GroveIndex's reach.
+**[Snapshots](operations.md#snapshots)** the server took keep what they held. `removal.backups` lists those that can still hold a removed document: the `id` of each, when it was taken and `until` when it is kept. `complete` is about the index and its copy alone. `backupsUnread` is set when the place of the snapshots could not be read, so any of them may hold some. To clear them sooner, delete them with [`gidx snapshots --delete`](cli.md#gidx-snapshots). That can leave none, so take a new one first.
+
+[Restoring a snapshot](operations.md#restore-a-snapshot) does not bring removed documents back, unless you ask for it with `--bring-back`. They are erased again from the restored index, and `removal` is complete once that is done.
+
+Other backups, undelete tools and a bucket's own versioning are outside GroveIndex's reach.
 
 ## Deleted files
 

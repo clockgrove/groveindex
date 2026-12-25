@@ -31,6 +31,7 @@ import type { SyncRequest, SyncView } from "./contract/sync.ts";
 import { toBase64 } from "./portable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
+import { passOn } from "./pass-on.ts";
 import { openForTexts } from "./parser.ts";
 import { serverScope } from "./sandbox.ts";
 import { ServerMetrics } from "./server-metrics.ts";
@@ -38,6 +39,7 @@ import { failureOf, operate, Operation as Usage, operation, serverTiming } from 
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openApi } from "./openapi.ts";
+import { backupRoutes } from "./backup-routes.ts";
 import { partRoutes, partsOf } from "./parts-routes.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 import { checkTerms, parseWhere } from "./where.ts";
@@ -49,6 +51,7 @@ import {
   checkBody,
   FIND_SCHEMA,
   OPENAPI_PATH,
+  SNAPSHOTS_PATH,
   type Capabilities,
   type Operation,
   type ErrorBody,
@@ -119,6 +122,12 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"
    * it again, and the start restores every file. Without this the server goes on with the damage.
    */
   onDamaged?: () => void;
+  /**
+   * Told when the index went back to a snapshot. The server answers `unavailable` from then on:
+   * close it and start it again, and the start makes the folder what was restored. Without this a
+   * restore is refused.
+   */
+  onRestored?: () => void;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;
 }
@@ -302,6 +311,13 @@ function asked(path: string, method = "POST") {
   const [, name, rest = ""] = /^\/v1\/(?:collections\/([^/]+)\/)?(.+)$/.exec(path) ?? [];
   const [op = "", , action] = rest.split("/");
   const collection = name === undefined ? undefined : decoded(name);
+  if (name === undefined && op === "snapshots")
+    return {
+      operation:
+        method === "GET"
+          ? "snapshots"
+          : `${rest.endsWith("/restore") ? "restore" : method === "POST" ? "take" : "delete"}-snapshot`,
+    };
   if (op === "jobs")
     return {
       operation: (JOB_ACTIONS as readonly string[]).includes(action ?? "")
@@ -420,10 +436,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   setCacheLimit(o.cacheLimit);
   /** Set once the server only waits for its end, to be started again. */
   let repairing = false;
+  let restored = false;
   const restarts = () =>
     new GroveIndexError(
       "unavailable",
-      "The index was found damaged. The server starts again and restores it from its copy.",
+      restored
+        ? "The index goes back to a snapshot. The server starts again with it."
+        : "The index was found damaged. The server starts again and restores it from its copy.",
       { hint: "Send the request again in a moment." },
     );
   const tenant = await Tenant.open({
@@ -460,10 +479,11 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   let stopping = false;
   let idle: (() => void) | undefined;
   app.use("*", async (c, next) => {
-    if (stopping || repairing) {
-      const why = repairing
-        ? restarts()
-        : new GroveIndexError("unavailable", "The server is stopping.");
+    if (stopping || repairing || restored) {
+      const why =
+        repairing || restored
+          ? restarts()
+          : new GroveIndexError("unavailable", "The server is stopping.");
       return c.json(errorBody(why), 503, { Connection: "close" });
     }
     inProgress++;
@@ -565,16 +585,12 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     if (!permits(c.var.key, "jobs", c.req.param("collection"))) return forbidden();
     await next();
   });
-  app.use("/v1/jobs/*", async (c, next) => {
-    const key = c.var.key;
-    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
-    await next();
-  });
-  app.use("/mcp", async (c, next) => {
-    const key = c.var.key;
-    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
-    await next();
-  });
+  for (const path of ["/v1/jobs/*", SNAPSHOTS_PATH, `${SNAPSHOTS_PATH}/*`, "/mcp"])
+    app.use(path, async (c, next) => {
+      const key = c.var.key;
+      if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
+      await next();
+    });
   for (const path of [CAPABILITIES_PATH, COLLECTIONS_PATH]) {
     app.use(path, async (c, next) => {
       if (c.var.key.token || c.var.key.baseFilter) return forbidden();
@@ -645,6 +661,16 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       },
     }),
   );
+  // A server that stands by answers searches. What only the writer knows or does goes to it.
+  app.use("*", async (c, next) => {
+    const { operation: op } = asked(c.req.path, c.req.method);
+    const passes =
+      tenant.standsBy &&
+      (isOperation(op)
+        ? rules[op] === "write"
+        : /^(job|(put-)?part$|mcp$|((take|delete|restore)-)?snapshots?$)/.test(op));
+    return passes ? passOn(c.req.raw, tenant.writer, tenant.peers) : next();
+  });
   app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
     const value = c.req.query("deadlineMs");
     if (value !== undefined && !/^\d+$/.test(value)) {
@@ -746,10 +772,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         case "warm":
           return c.json(await index.warm(options));
         case "describe": {
-          const held = await partsOf(raw, Math.min(limit, budget));
+          const most = Math.min(limit, budget);
+          const partLimit = tenant.standsBy
+            ? Math.min(documentLimit(raw), most)
+            : (await partsOf(raw, most))?.partLimit;
           return c.json({
             ...(await index.describe(options)),
-            ...(held && { partLimit: held.partLimit }),
+            ...(partLimit !== undefined && { partLimit }),
           });
         }
         case "status":
@@ -834,6 +863,27 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     forbidden,
     (c, error) => c.json(errorBody(error), 400),
     Math.min(limit, budget),
+  );
+  backupRoutes(
+    app,
+    () => tenant.backups,
+    async (id, bringBack) => {
+      if (!o.onRestored)
+        throw new GroveIndexError("invalid_input", "This server cannot restore a snapshot.", {
+          hint: "Its program does not start it again. `gidx serve` does, under what restarts it.",
+        });
+      const { ended, ...begun } = await tenant.restore(id, { bringBack });
+      void ended.then(
+        () => {
+          restored = true;
+          const message = "The server ends, and its next start has the index as it was restored.";
+          log({ event: "restored", restore: begun.id, snapshot: begun.snapshot, message });
+          o.onRestored!();
+        },
+        (error) => log({ event: "restore-failed", restore: begun.id, failure: failureOf(error) }),
+      );
+      return begun;
+    },
   );
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
@@ -960,7 +1010,9 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
           hint: "Send it again.",
           cause: thrown,
         })
-      : repairing && thrown instanceof GroveIndexError && thrown.code === "store_corrupt"
+      : (repairing || restored) &&
+          thrown instanceof GroveIndexError &&
+          thrown.code === "store_corrupt"
         ? restarts()
         : thrown;
     if (e instanceof GroveIndexError) {

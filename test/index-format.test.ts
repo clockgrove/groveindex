@@ -92,6 +92,7 @@ test("Store requires format for local status and served reads and writes", async
       }),
   );
   await index.put({ id: "note", markdown: "green lantern" });
+  await index["state"].folderStore?.idle();
   const before = await snapshot(dir);
   await assert.rejects(
     index.status(),
@@ -129,8 +130,7 @@ for (const state of ["newer", "missing"]) {
   test(`HTTP rejects reads and writes without changing an index with a ${state} format record`, async (t) => {
     const { dir, index, post } = await fixture(t);
     await index.put({ id: "note", markdown: "green lantern" });
-    // The upkeep after the put would look for damage once the record is gone, and take a lock.
-    await index.lanceStore!.idle();
+    await index["state"].folderStore?.idle();
     const db = await connect(dir);
     try {
       if (state === "newer") {

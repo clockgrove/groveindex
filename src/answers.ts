@@ -1,6 +1,7 @@
 /** The shape of each answer the server gives, for the OpenAPI document. */
 import { z } from "zod";
 import type { CollectionInfo } from "./collections.ts";
+import type { Restored, Snapshot, Snapshots } from "./contract/backup.ts";
 import type { IndexDescription } from "./contract/description.ts";
 import type { ListResult, PatchResult, PutResult, StoredDocument } from "./contract/documents.ts";
 import type { FindResult, OutliersResult } from "./contract/find.ts";
@@ -30,6 +31,43 @@ const code = z
   .describe("Stable. A later server may send a code this version does not define; accept it.");
 const problem = z.object({ code, message: z.string(), hint: z.string().optional() });
 const itemErrors = z.array(z.object({ id: z.string(), error: problem }));
+
+const snapshot: z.ZodType<Snapshot> = z.object({
+  id: z.string(),
+  at: z.string().describe("When the state it holds was read."),
+  until: z.string().describe("When it is deleted. The newest stays until there is another."),
+  bytes: count,
+  scheduled: z.boolean(),
+});
+const some = z.object({
+  count,
+  ids: z.array(z.object({ collection: z.string(), id: z.string() })).optional(),
+});
+const restored: z.ZodType<Restored> = z.object({
+  id: z.string().describe("The id of the restore."),
+  snapshot: z.string(),
+  at: z.string(),
+  notInIt: some.describe(
+    "The documents saved since the snapshot was taken, whose last save is not in the index, and the first 100 of them.",
+  ),
+  removedAgain: count.describe(
+    "How many documents of the snapshot were taken out again, as they had been removed since.",
+  ),
+  cancelled: some.describe(
+    "The saves that waited in the snapshot's ingest jobs and were not taken up again.",
+  ),
+});
+export const SNAPSHOTS_ANSWER: z.ZodType<Snapshots> = z.object({
+  snapshots: z.array(snapshot).describe("The newest first."),
+  making: z.string().optional().describe("The one that is being taken."),
+  restoring: z.string().optional().describe("The id of the restore that is being made."),
+  error: problem.optional().describe("Why the last try to take, delete or restore one failed."),
+});
+export const SNAPSHOT_ANSWER = z.object({ id: z.string() });
+export const RESTORE_ANSWER = z.object({
+  id: z.string().describe("The id of the restore, for `copy.restored` of the status."),
+  snapshot: z.string(),
+});
 
 const indexFreshness = z.object({
   collection: z.string(),
@@ -236,13 +274,39 @@ export const ANSWERS = {
     embedder,
     recordedEmbedder: revision.extend({ dimension: count }).nullable(),
     documents: count,
-    removal: z.object({ complete: z.boolean(), since: z.string().optional() }).optional(),
+    removal: z
+      .object({
+        complete: z.boolean().describe("Whether the index and its copy are free of them."),
+        since: z.string().optional(),
+        backups: z
+          .array(z.object({ id: z.string(), at: z.string(), until: z.string().optional() }))
+          .optional()
+          .describe("The snapshots that can still hold removed documents, until each is deleted."),
+        backupsUnread: z
+          .literal(true)
+          .optional()
+          .describe("The place of the snapshots could not be read, so any may hold some."),
+      })
+      .optional(),
+    backup: z
+      .object({
+        last: snapshot.optional(),
+        next: z.string().optional().describe("When the server takes the next one."),
+        making: z.string().optional().describe("The one that is being taken."),
+        restoring: z.string().optional().describe("The id of the restore that is being made."),
+        error: problem
+          .optional()
+          .describe("Why the last try to take, delete or restore one failed."),
+      })
+      .optional()
+      .describe("The index's snapshots, on a server that takes them."),
     copy: z
       .object({
         writer: z.boolean().describe("Whether this server writes the copy."),
         lacking: count.describe("The saves made here that the copy does not have yet."),
         publishing: z.boolean().describe("Whether the server is sending to the bucket now."),
         error: problem.optional().describe("Why publishing fails right now."),
+        restored: restored.optional().describe("The last time the index went back to a snapshot."),
       })
       .optional()
       .describe("The index's copy in a bucket, when it keeps one."),

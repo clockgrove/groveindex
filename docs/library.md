@@ -33,6 +33,7 @@ const index = await openIndex({
 | `language`      |          | The language of the collection's speech. Without it, the transcriber finds each recording's.                                                                                                                                                                       |
 | `store`         |          | Where the rows live: `{ dir }`, with an optional [`copy`](#stores) in a bucket, or `{ memory: true }`, exact and in memory, for tests and tiny collections. Default `{ dir }`.                                                                                     |
 | `convertWith`   |          | Ids of the converters that convert a folder's documents, besides those a call names. A hosted converter runs only when named here or in the call.                                                                                                                  |
+| `blobSource`    |          | Where a [job](#ingest-jobs) reads a document given by its `sha256`: the settings `openBlobSource` takes, such as `{ uri: "/data/media" }`.                                                                                                                         |
 | `source`        |          | When given, `find` refreshes from it first and never waits for another writer.                                                                                                                                                                                     |
 | `unchanged`     |          | For an index without a `source`: given the recorded documents, whether what they came from is unchanged. `fresh` reports the answer.                                                                                                                               |
 | `readOnly`      |          | Never write. `find` reports whether the store is fresh for the source.                                                                                                                                                                                             |
@@ -40,7 +41,7 @@ const index = await openIndex({
 | `lockTimeoutMs` |          | How long a write waits for its turn in an index folder before `store_locked`. Default 60,000.                                                                                                                                                                      |
 | `onProgress`    |          | `(done, total) => void`, called as a refresh from `source` embeds documents.                                                                                                                                                                                       |
 
-With `backend: "local"` it returns a `LocalIndex`, which adds `close()`, [`jobs()`](#ingest-jobs) and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done, and await that: `close()` ends the calls in progress, which fail with `unavailable`, and waits only for a write that is being committed and for the document a job is at. A write that failed this way is not made later.
+With `backend: "local"` it returns a `LocalIndex`, which adds `close()` and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done, and await that: `close()` ends the calls in progress, which fail with `unavailable`, and waits only for a write that is being committed and for the document a job is at. A write that failed this way is not made later.
 
 ### Server options
 
@@ -62,7 +63,7 @@ A client holds no vendor key. The server embeds audio and its hosted spaces from
 
 An app can pass its own `Embedder`, `Transcriber`, `Source`, `Capture`, `PublicProvider`, converter, `Download` and `fetch`.
 
-GroveIndex makes the rest: an index comes from `openIndex` or `GroveIndexClient`, a reranker from `loadReranker` or `hostedReranker`, and a blob source from `openBlobSource`. Any other is refused with `invalid_input`.
+GroveIndex makes the rest: an index comes from `openIndex` or `GroveIndexClient`, and a reranker from `loadReranker` or `hostedReranker`. Any other is refused with `invalid_input`.
 
 ## The GroveIndex client
 
@@ -265,43 +266,38 @@ A PNG, JPEG, WebP or GIF image and any `audio/…` recording are indexed as them
 
 ### Ingest jobs
 
-A job indexes documents in the background and survives a crash, a restart or a [power cut](concepts.md#what-saved-means). A local index kept in a folder has them:
+A job indexes documents in the background and survives a crash, a restart or a [power cut](concepts.md#what-saved-means). A local index kept in a folder has jobs, and so does the client of a server:
 
 ```ts
-const jobs = await index.jobs();
-const { job } = await jobs.submit({
+const { job } = await index.submit({
   documents: [
     { id: "note", markdown: "A red lantern." },
     { id: "talk", url: "https://example.com/talk.wav", mediaType: "audio/wav" },
   ],
 });
-const { outcome, committed, failed, errors } = await jobs.wait(job);
+const { outcome, committed, failed, errors } = await waitForJob(index, job);
 ```
 
-`index.jobs({ blobs? })` opens the index's jobs once and continues any an earlier process left unfinished. `submit` returns as soon as every document is recorded.
+`submit({ documents, runId?, client?, transcriber? })` takes documents as `put` does, or by `url` or `sha256`, and returns the job's status as soon as every document is recorded. `transcriber` allows a paid or off-machine transcriber to run on their audio.
 
-| Method                                                 | What it does                                                                                                                                                     |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `submit({ documents, runId?, client?, transcriber? })` | Records a job for documents as `put` takes them, or by `url` or `sha256`, and returns its status                                                                 |
-| `sync(request)`                                        | As `Index.sync`, but queues what was sent and what to remove, and names the `job`                                                                                |
-| `status(job)`                                          | The `IngestJobStatus`: its `outcome`, its price, documents counted by state, an error for each that failed, and `unread?`, the same list a written `put` answers |
-| `control(job, "pause" \| "resume" \| "cancel")`        | Pauses, resumes or cancels it. Documents already committed stay                                                                                                  |
-| `wait(job)`                                            | Resolves once it is `committed`, `failed`, `cancelled` or `paused`                                                                                               |
-| `stop()`                                               | Stops after the document in progress. `index.close()` does this too, so await it when you use jobs                                                               |
+| Call                                                    | What it does                                                                                                                                                     |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index.job(id)`                                         | The `IngestJobStatus`: its `outcome`, its price, documents counted by state, an error for each that failed, and `unread?`, the same list a written `put` answers |
+| `index.controlJob(id, "pause" \| "resume" \| "cancel")` | Pauses, resumes or cancels it. Documents already committed stay                                                                                                  |
+| `waitForJob(index, id, { signal? })`                    | Resolves once it is `committed`, `failed`, `cancelled` or `paused`                                                                                               |
 
-The same jobs are reached through `index.submit`, `index.job` and `index.controlJob`, which also work through a client. A client's `put` of 64 documents or more returns the queued `PutResult`, which holds only the `job`:
+A client's `put` of 64 documents or more is a job too: it answers only `{ job }`.
 
-```ts
-const { job } = await client.submit({ documents });
-const status = await waitForJob(client, job);
-```
+`close()` on a local index stops its jobs after the document in progress. Opening the index again does not start them. The next `put`, `submit`, `controlJob` or `job` does, and so does `waitForJob`: the index goes on with every waiting job of its collection. A paused job stays paused until `controlJob(id, "resume")`, and `waitForJob` answers `paused` at once.
 
-- **Sources.** `{ id, url, mediaType }` is fetched when the document's turn comes, over public `https` only, up to 64 MiB in 30 seconds. `{ id, sha256, mediaType }` is read from the blob source in `blobs`. A document sent in the request may take up to 64 MiB as JSON. A server with less than 4 GB of memory [takes less](operations.md#memory).
+A server goes on with its jobs [by itself](server.md#warm-up-and-health).
+
+- **Sources.** `{ id, url, mediaType }` is fetched when the document's turn comes, over public `https` only, up to 64 MiB in 30 seconds. `{ id, sha256, mediaType }` is read from the index's `blobSource`. A document sent in the request may take up to 64 MiB as JSON. A server with less than 4 GB of memory [takes less](operations.md#memory).
 - **Queue.** The folder's [ledger](concepts.md#the-ingest-ledger) is the queue and the record, and submitted documents wait under `queue/` until they are committed. It keeps a URL as given, a signed one included, until the record is dropped, [30 days or more](concepts.md#the-ingest-ledger) after it was sent.
 - **Price.** Hosted work is priced for the whole job before any of it is sent. The price is `"unknown"` when it is unpublished or a document cannot be read yet.
 - **Failures.** A document gets three attempts, spaced by backoff, and then fails with its error while the rest of the job commits. An embedding service that limits its rate (`rate_limited`) or fails (HTTP 5xx) costs no attempt for the first day: the document waits as long as the service asks, or 10 seconds. When nothing can be processed, for example because another writer holds the store, `blocked` says why and the job tries again without charging a document.
 - **Resends.** The same request is the same job while its result stands, so a resend embeds and writes nothing. If the job failed or its documents changed since, the request becomes a new job. `runId` starts a new run: the same `runId` and documents give the same job while its result stands, and a new `runId` runs again, so URLs are fetched again. It is not an idempotency key.
-- **Unknown job.** A job id the index does not hold is `not_found` from `job`, `controlJob` and `IngestJobs.status`, as over HTTP.
+- **Unknown job.** A job id the index does not hold, or one of another collection, is `not_found` from `job` and `controlJob`, as over HTTP.
 - **Order.** The last write of a document wins, whether a job or a direct `put` or `remove` by id made it. Earlier ones end `superseded`: a write that waits ends `superseded` as soon as a later put or removal of its document is recorded, and stays so if the later one fails or is cancelled. A `patch` or `remove` holds when it is answered, also while a save of the document waits: the indexed document is changed at once, and the waiting save is indexed with the patch, or not at all when the removal chose it. A removal by filter chooses a waiting save by the fields it was sent with, so a save that no longer matches still lands. One document can count in both `removed` and `queued`. A sync whose documents a later write replaced is not recorded in `builtFrom`; the next sync records it.
 - **Long sources.** Audio and video are embedded in overlapping time windows and paged documents ten pages at a time. A retry repeats only the span that was interrupted.
 
