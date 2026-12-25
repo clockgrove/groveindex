@@ -317,6 +317,7 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_embed_duration_seconds` | histogram | `input` | Time of each embedder call, retries included. |
 | `groveindex_embed_retries_total` | counter | | Requests sent again after Cloudflare's embedding service refused or failed one. |
 | `groveindex_find_stage_duration_seconds` | histogram | `stage` | Time of one stage of a find: `embed` the query, find by `words`, find by `vectors`, read the `rows` of the results, `rerank` them, and check `freshness`. Stages can overlap, and time waiting for a processor counts. |
+| `groveindex_find_embed_duration_seconds` | histogram | `space` | Time one space took to embed the words or an example of a find. The spaces of a find are embedded side by side, so their times overlap. |
 | `groveindex_write_queue_depth` | gauge | | Writes in progress in an index folder, and writes that wait for their turn elsewhere. |
 | `groveindex_copy_requests_total` | counter | `operation` | Requests sent to the bucket of the [copy](#a-copy-in-a-bucket) and of its snapshots, each try counted, by S3 operation, as in `GetObject`. A search sends none. |
 | `groveindex_ingest_items` | gauge | `state` | Documents `queued`, which wait to be written, and those that `failed` in the last 30 days. Every save goes through the ledger, so a direct `put` counts too. |

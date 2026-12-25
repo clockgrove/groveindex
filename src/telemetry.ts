@@ -78,6 +78,8 @@ export class Operation {
   readonly embedding: { input: string; seconds: number }[] = [];
   /** Where a find or a save spent its time. Stages overlap where the work does. */
   readonly stages: { stage: Stage; seconds: number }[] = [];
+  /** The time each space took to embed a search's words or an example. They run side by side. */
+  readonly spaces: { space: string; seconds: number }[] = [];
   computeMs = 0;
   /** Requests to an embedding service sent again. */
   retries = 0;
@@ -155,6 +157,16 @@ export async function staged<T>(stage: Stage, run: () => Promise<T>): Promise<T>
     return await run();
   } finally {
     spent(stage, began);
+  }
+}
+
+/** Embeds a search's words or an example in one space, recording the time that space took. */
+export async function inSpace<T>(space: string, run: () => Promise<T>): Promise<T> {
+  const began = performance.now();
+  try {
+    return await run();
+  } finally {
+    operation()?.spaces.push({ space, seconds: (performance.now() - began) / 1000 });
   }
 }
 
