@@ -384,7 +384,7 @@ export class Tenant {
           const { Follower } = await import("./folder-copy.ts");
           tenant.follower = await Follower.start(
             dir,
-            store.copy,
+            { ...store.copy, ...(store.diskLimit !== undefined && { diskLimit: store.diskLimit }) },
             ended,
             () => {
               for (const index of [tenant.owned, tenant.other])

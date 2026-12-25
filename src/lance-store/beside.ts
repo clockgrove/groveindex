@@ -232,40 +232,44 @@ export abstract class LanceBeside extends LanceRewrite {
       );
       if (!whole.length) continue;
       const records = whole.flatMap((document) => document.records);
-      await this.room(sizeOfAll(records));
-      const ledger = await this.ledger(true);
-      // The state that a server went on from can have the job that fills the table, and not its mark.
-      if (!ledger.facts(BESIDE).includes(layout.rowsName)) await this.markBeside(layout);
-      const t = (await this.table(layout.rowsName, "write", layout))!;
-      await this.beforeRows(t, ledger, layout);
-      await this.sameColumns(t);
-      const where = pathsWhere(
-        tree,
-        whole.map(({ of }) => of.path),
-      );
-      const takesOut = await this.takesOut(t, where, true, records);
-      if (takesOut || (await t.countRows(where)))
-        await this.batch(async () => {
-          await this.goodbye(where, true, layout.rowsName);
-          const spaces = layout.spaces.map(({ id, column }) => [id, column] as const);
-          await this.kept(
-            records
-              .filter(({ _row }) => _row === "part")
-              .map((record) => ({
-                tree,
-                sha256: record.sha256 as string,
-                vectors: Object.fromEntries(
-                  spaces.flatMap(([id, column]) =>
-                    record[column] ? [[id, record[column] as Float32Array]] : [],
+      const free = await this.room(sizeOfAll(records));
+      try {
+        const ledger = await this.ledger(true);
+        // The state that a server went on from can have the job that fills the table, and not its mark.
+        if (!ledger.facts(BESIDE).includes(layout.rowsName)) await this.markBeside(layout);
+        const t = (await this.table(layout.rowsName, "write", layout))!;
+        await this.beforeRows(t, ledger, layout);
+        await this.sameColumns(t);
+        const where = pathsWhere(
+          tree,
+          whole.map(({ of }) => of.path),
+        );
+        const takesOut = await this.takesOut(t, where, true, records);
+        if (takesOut || (await t.countRows(where)))
+          await this.batch(async () => {
+            await this.goodbye(where, true, layout.rowsName);
+            const spaces = layout.spaces.map(({ id, column }) => [id, column] as const);
+            await this.kept(
+              records
+                .filter(({ _row }) => _row === "part")
+                .map((record) => ({
+                  tree,
+                  sha256: record.sha256 as string,
+                  vectors: Object.fromEntries(
+                    spaces.flatMap(([id, column]) =>
+                      record[column] ? [[id, record[column] as Float32Array]] : [],
+                    ),
                   ),
-                ),
-              })),
-          );
-        });
-      await this.surely(t, async () =>
-        merge(t, "key", takesOut ? where : undefined).execute(await this.wholeRows(t, records)),
-      );
-      written.push(...whole.map(({ of }) => of));
+                })),
+            );
+          });
+        await this.surely(t, async () =>
+          merge(t, "key", takesOut ? where : undefined).execute(await this.wholeRows(t, records)),
+        );
+        written.push(...whole.map(({ of }) => of));
+      } finally {
+        free();
+      }
     }
     return written;
   }

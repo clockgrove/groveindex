@@ -239,7 +239,7 @@ test("a part that nothing names goes after a day, or when its room is needed", a
   const parts = new Parts(
     dir,
     "c",
-    async () => {},
+    async () => () => {},
     async () => "home",
   );
   const first = picture("a part");

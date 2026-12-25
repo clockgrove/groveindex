@@ -60,9 +60,11 @@ The index folder must be on a disk attached to the machine, not a network drive:
 
 ### A limit for the folder
 
-By default the index folder may take the whole disk. `--disk-limit <bytes>`, or `GROVEINDEX_DISK_LIMIT`, sets the most it may take. Everything in the folder counts: the index, replaced files that wait to go, waiting jobs and media sent in parts. A save that would pass the limit is refused with `disk_full` as on a full disk, and `status` counts the bytes left under the limit as free. Set it well above the size of the index, as the folder needs the room described above, and at least 4 MiB for its ledger.
+By default the index folder may take the whole disk. `--disk-limit <bytes>`, or `GROVEINDEX_DISK_LIMIT`, sets the most it may take. Everything in the folder counts: the index, replaced files that wait to go, waiting jobs and media sent in parts. A save that would pass the limit is refused with `disk_full` as on a full disk, also while other saves are still being written, and `status` counts the bytes left under the limit as free. While a part of the folder cannot be read, saves are refused too, as its size is then not known. A folder `lost+found` at its root does not count. Set it well above the size of the index, as the folder needs the room described above, and at least 4 MiB for its ledger.
 
-The limit refuses saves and deletes nothing. A removal goes through at the limit too, and can pass it until its replaced files are gone. A server with a [copy in a bucket](#a-copy-in-a-bucket) downloads the whole index also when that is larger than the limit, as it searches there, and then takes no saves. Models and temporary files are outside the folder and do not count.
+A removal goes through at the limit too, and can pass it until its replaced files are gone.
+
+The limit also holds for an index that a server gets from its [copy in a bucket](#a-copy-in-a-bucket). When the index does not fit, the server does not start, and ends with `disk_full`: raise the limit. With `--follow` or `--take-over`, a server that follows also needs room for the new files of each version beside those it replaces, which stay 2 minutes for running searches. It answers from the last version it has while such files can still make room, and ends with `disk_full` when none can. It takes the index over only when the ledger and the waiting jobs have room too; else the writer stays the writer, and what was saved in the moment of the takeover can pass the limit. [`gidx adopt`](cli.md#gidx-adopt) has no limit. Models and temporary files are outside the folder and do not count.
 
 ## Back up and restore
 

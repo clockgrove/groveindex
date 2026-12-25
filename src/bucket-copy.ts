@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -38,6 +38,7 @@ import {
   S3ServiceException,
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
+import { folderBytes } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { readsFormat } from "./index-format.ts";
 import { manifestFiles, newest, versionOf } from "./lance-files.ts";
@@ -1735,16 +1736,18 @@ interface Restoring {
   mark?: string | (() => string);
   keep?: boolean;
   fresh?: boolean;
+  limit?: number;
 }
 
 /**
  * Makes the folder `dir` what `current` names, whatever it held: downloads what is missing, puts
  * each manifest back under its LanceDB name, deletes table files that are not named, and builds the
  * ledger from its base and change files. With `keep`, table files that are not named stay, for the
- * searches of a follower that still read them, and the ledger lists them for the upkeep. `ledger.db` is moved into place last: a folder without it
- * is not complete, and is restored again. With `mark`, the folder becomes the writer whose swap
+ * searches of a follower that still read them, and the ledger lists them for the upkeep.
+ * `ledger.db` is moved into place last: a folder without it is not complete, and is restored again. With `mark`, the folder becomes the writer whose swap
  * carried that mark, and the restore fails when `current` no longer carries it. With `fresh`, no
- * file that is there is taken for whole: each is downloaded again. Answers the record it applied.
+ * file that is there is taken for whole: each is downloaded again. With `limit`, what the folder
+ * held makes way before the downloads that would pass it. Answers the record it applied.
  *
  * The folder's ledger is replaced, so no program may have the folder open, this one included: the
  * restore holds it alone, and is refused with `store_locked` where one has.
@@ -1763,7 +1766,7 @@ export async function restore(bucket: Bucket, dir: string, o: Restoring): Promis
 export async function restoreOwned(
   bucket: Bucket,
   dir: string,
-  { format, mark, keep, fresh }: Restoring,
+  { format, mark, keep, fresh, limit }: Restoring,
 ): Promise<Applied> {
   await rm(join(dir, STAGING), { recursive: true, force: true });
   for (let before: string | undefined; ; ) {
@@ -1775,7 +1778,7 @@ export async function restoreOwned(
       await rm(join(dir, `ledger.db${suffix}`), { force: true });
     try {
       const own = typeof mark === "function" ? mark() : mark;
-      await fill(bucket, dir, now.record, { mark: own, keep, fresh });
+      await fill(bucket, dir, now.record, { mark: own, keep, fresh, limit });
       return now;
     } catch (error) {
       // A file is gone: the writer published again and tidied. Go on from the new record, keeping
@@ -1816,6 +1819,89 @@ export async function tablesOf(bucket: Bucket, record: Current, slot: Slot, clos
 }
 
 type Tables = Awaited<ReturnType<typeof tablesOf>>;
+
+/** The bytes of the tables that the folder is still to get. */
+async function lacked(
+  bucket: Bucket,
+  dir: string,
+  { wanted, manifests }: Tables,
+  closed?: AbortSignal,
+): Promise<number> {
+  let bytes = 0;
+  const unsized: string[] = [];
+  await each(wanted, async ([path, size]) => {
+    const has = await stat(join(dir, path)).catch(() => undefined);
+    if (has && (size === undefined || has.size === size)) return;
+    if (size === undefined) unsized.push(path);
+    else bytes += size;
+  });
+  for (const [path, manifest] of manifests)
+    if (!existsSync(join(dir, path))) bytes += manifest.length;
+  if (!unsized.length) return bytes;
+  const sizes = await sizesOf(bucket, closed);
+  return unsized.reduce((sum, path) => sum + (sizes.get(path) ?? 0), bytes);
+}
+
+/** The size of every object of the copy. */
+async function sizesOf(bucket: Bucket, closed?: AbortSignal): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
+  for await (const { key, size } of listS3Objects(bucket, "", closed)) sizes.set(key, size);
+  return sizes;
+}
+
+/**
+ * The bytes of a record's ledger and of the queue files. Which of those the ledger names is not
+ * known before it is there, so all that the copy has count.
+ */
+function ledgerBytes({ ledger: { base, size, changes } }: Current, sizes: Map<string, number>) {
+  let bytes = size;
+  for (let n = 1; n <= changes; n++) bytes += sizes.get(`${base}.${n}`) ?? 0;
+  for (const [key, size] of sizes) if (key.startsWith("queue/")) bytes += size;
+  return bytes;
+}
+
+const tooLarge = (dir: string, needed: number, free: number, limitBytes: number) =>
+  new GroveIndexError("disk_full", `The copy's index does not fit under the limit of ${dir}.`, {
+    hint: "Raise the disk limit, or remove documents on the server that writes the index.",
+    details: { path: dir, freeBytes: Math.max(0, free), neededBytes: needed, limitBytes },
+  });
+
+/**
+ * Fails with `disk_full` when the folder `dir` cannot become the copy's writer within `limit`
+ * bytes. Asked before the swap, which nothing undoes: from then on the writer before is refused.
+ * What the folder holds counts with `beside`, and makes way for the copy without it.
+ */
+export async function fits(
+  bucket: Bucket,
+  dir: string,
+  { format, limit, beside }: { format: number; limit: number; beside?: boolean },
+): Promise<void> {
+  for (let before: string | undefined; ; ) {
+    const { record } = readable(await readCurrent(bucket), format);
+    try {
+      const tables = await tablesOf(bucket, record, slots(PARALLEL));
+      const sizes = await sizesOf(bucket);
+      let needed = ledgerBytes(record, sizes);
+      if (beside) needed += await lacked(bucket, dir, tables);
+      else {
+        for (const [path, size] of tables.wanted) needed += size ?? sizes.get(path) ?? 0;
+        for (const manifest of tables.manifests.values()) needed += manifest.length;
+      }
+      const free = beside ? limit - (await folderBytes(dir)) : limit;
+      if (needed > free) throw tooLarge(dir, needed, free, limit);
+      return;
+    } catch (error) {
+      // As in a restore: the writer published again and tidied.
+      if (!(error instanceof Gone)) throw error;
+      if (before === named(record))
+        throw new GroveIndexError(
+          "store_corrupt",
+          `The copy in the bucket lacks ${error.message}.`,
+        );
+      before = named(record);
+    }
+  }
+}
 
 /** Downloads the wanted files the folder lacks, or all of them with `fresh`. */
 async function fetched(
@@ -1872,7 +1958,11 @@ async function place(
  * The table folders a record does not name, the files of the others that it does not name, and
  * the queue files its ledger does not name.
  */
-async function unnamed(dir: string, record: Current, { wanted, manifests }: Tables) {
+export async function unnamed(
+  dir: string,
+  record: Pick<Current, "tables">,
+  { wanted, manifests }: Tables,
+) {
   const found = { folders: [] as string[], files: [] as string[] };
   for (const folder of (await readdir(dir)).filter((name) => name.endsWith(".lance"))) {
     if (!record.tables[folder.slice(0, -".lance".length)]) {
@@ -1883,9 +1973,7 @@ async function unnamed(dir: string, record: Current, { wanted, manifests }: Tabl
       recursive: true,
       withFileTypes: true,
     })) {
-      const path = join(entry.parentPath, entry.name)
-        .slice(dir.length + 1)
-        .replaceAll("\\", "/");
+      const path = relative(dir, join(entry.parentPath, entry.name)).replaceAll("\\", "/");
       if (entry.isFile() && !wanted.has(path) && !manifests.has(path)) found.files.push(path);
     }
   }
@@ -1896,14 +1984,40 @@ async function unnamed(dir: string, record: Current, { wanted, manifests }: Tabl
   return found;
 }
 
+/** Deletes what `unnamed` found. */
+async function dropUnnamed(dir: string, { folders, files }: Awaited<ReturnType<typeof unnamed>>) {
+  for (const folder of folders) await rm(join(dir, folder), { recursive: true });
+  for (const path of files) await rm(join(dir, path));
+}
+
+/** Has what a folder held make way for the copy it becomes, when both would pass `limit`. */
+async function makeWay(
+  bucket: Bucket,
+  dir: string,
+  record: Current,
+  tables: Tables,
+  { limit, fresh }: { limit: number; fresh?: boolean },
+) {
+  // Every file comes again, and is not to be there twice.
+  if (fresh)
+    for (const name of await readdir(dir))
+      if (name.endsWith(".lance")) await rm(join(dir, name), { recursive: true });
+  const needed = (await lacked(bucket, dir, tables)) + ledgerBytes(record, await sizesOf(bucket));
+  if ((await folderBytes(dir)) + needed <= limit) return;
+  await dropUnnamed(dir, await unnamed(dir, record, tables));
+  // Media that no job came to name.
+  await rm(join(dir, "parts"), { recursive: true, force: true });
+}
+
 export async function fill(
   bucket: Bucket,
   dir: string,
   record: Current,
-  { mark, keep, fresh }: { mark?: string; keep?: boolean; fresh?: boolean },
+  { mark, keep, fresh, limit }: { mark?: string; keep?: boolean; fresh?: boolean; limit?: number },
 ) {
   const slot = slots(PARALLEL);
   const tables = await tablesOf(bucket, record, slot);
+  if (limit !== undefined && !keep) await makeWay(bucket, dir, record, tables, { limit, fresh });
   const part = join(dir, "ledger.db.part");
   // The tables are most of the copy, so their files come beside the ledger. No program sees them
   // before the manifests, which wait until the ledger is known to be whole.
@@ -1922,24 +2036,21 @@ export async function fill(
   await place(bucket, dir, tables, slot);
   const left = await unnamed(dir, record, tables);
   if (keep) await keepFor(dir, part, left);
-  else {
-    for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
-    for (const path of left.files) await rm(join(dir, path));
-  }
+  else await dropUnnamed(dir, left);
   await rename(part, join(dir, "ledger.db"));
 }
 
 /** Names the files that stay for searches in the ledger `part`, so that the upkeep deletes them later. */
-async function keepFor(dir: string, part: string, left: { folders: string[]; files: string[] }) {
+export async function keepFor(
+  dir: string,
+  part: string,
+  left: { folders: string[]; files: string[] },
+) {
   const paths = [...left.files];
   for (const folder of left.folders)
     for (const entry of await readdir(join(dir, folder), { recursive: true, withFileTypes: true }))
       if (entry.isFile())
-        paths.push(
-          join(entry.parentPath, entry.name)
-            .slice(dir.length + 1)
-            .replaceAll("\\", "/"),
-        );
+        paths.push(relative(dir, join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
   const db = new DatabaseSync(part);
   try {
     db.exec(`CREATE TABLE kept(${LOCAL.kept})`);
@@ -2032,11 +2143,19 @@ export interface Followed extends Applied {
  * files the record no longer names are left for the caller to delete once no search reads them.
  * A copy that was set back, by a reset or a table that is gone, cannot be followed in place: that
  * fails with `conflict`, and a new start of the follower restores it.
+ *
+ * With `limit`, a record whose files would make the folder larger than that is refused with
+ * `disk_full` before any of them is downloaded.
  */
 export async function follow(
   bucket: Bucket,
   dir: string,
-  { format, from, closed }: { format: number; from?: Applied; closed?: AbortSignal },
+  {
+    format,
+    from,
+    closed,
+    limit,
+  }: { format: number; from?: Applied; closed?: AbortSignal; limit?: number },
 ): Promise<Followed | undefined> {
   await mkdir(dir, { recursive: true });
   if (existsSync(join(dir, "ledger.db")))
@@ -2053,6 +2172,16 @@ export async function follow(
       return { ...now, reset: false };
     try {
       const tables = await tablesOf(bucket, now.record, slot, closed);
+      if (limit !== undefined) {
+        const needed = await lacked(bucket, dir, tables, closed);
+        let free = limit - (await folderBytes(dir));
+        if (needed > free && !from) {
+          // No search reads the folder yet.
+          await dropUnnamed(dir, await unnamed(dir, now.record, tables));
+          free = limit - (await folderBytes(dir));
+        }
+        if (needed > free) throw tooLarge(dir, needed, free, limit);
+      }
       // A table that is gone, or shares no file with the one the folder holds, was dropped by the
       // writer's reset. A table written again in full looks the same, and is opened again too.
       // One of an earlier version was set back by a restore.
@@ -2092,10 +2221,7 @@ export async function follow(
         });
         await rm(gone, { recursive: true, force: true });
       }
-      if (!from) {
-        for (const folder of folders) await rm(join(dir, folder), { recursive: true });
-        for (const path of files) await rm(join(dir, path));
-      }
+      if (!from) await dropUnnamed(dir, { folders, files });
       return {
         ...now,
         unnamed: from ? [...folders, ...files] : [],
@@ -2137,7 +2263,8 @@ export async function claim(
  * The folder is then restored from it. Answers nothing when another server's swap won.
  *
  * The folder is held alone from before the swap: one that is in use is refused with `store_locked`,
- * and nothing has changed. With `owned`, the caller holds it.
+ * and nothing has changed. So is one whose `limit` has no room for the copy, with `disk_full`.
+ * With `owned`, the caller holds it.
  */
 export async function adopt(
   bucket: Bucket,
@@ -2147,13 +2274,16 @@ export async function adopt(
     fresh,
     owned,
     mark,
-  }: { format: number; fresh?: boolean; owned?: boolean; mark?: string },
+    limit,
+  }: { format: number; fresh?: boolean; owned?: boolean; mark?: string; limit?: number },
 ): Promise<Applied | undefined> {
   await mkdir(dir, { recursive: true });
   const held = owned ? undefined : await ownFolder(dir);
   try {
+    if (limit !== undefined) await fits(bucket, dir, { format, limit });
     const now = await claim(bucket, readable(await readCurrent(bucket), format), undefined, mark);
-    return now && (await restoreOwned(bucket, dir, { format, mark: now.record.mark, fresh }));
+    if (!now) return undefined;
+    return await restoreOwned(bucket, dir, { format, mark: now.record.mark, fresh, limit });
   } finally {
     held?.release();
   }

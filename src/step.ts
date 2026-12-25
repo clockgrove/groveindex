@@ -806,10 +806,15 @@ export class FolderSaves {
         continue;
       }
       // A save is refused before it is confirmed. A removal always goes through.
-      if (named) await this.host.store.room(2 * bytes.byteLength);
-      // Where a save waits for the folder's copy, its parts are there before the job is recorded.
-      await this.host.store.copy?.ahead(this.parts.sources(parts), wait);
-      const name = named ? await this.host.store.queueFile(bytes) : undefined;
+      const free = named ? await this.host.store.room(2 * bytes.byteLength) : undefined;
+      let name: string | undefined;
+      try {
+        // Where a save waits for the folder's copy, its parts are there before the job is recorded.
+        await this.host.store.copy?.ahead(this.parts.sources(parts), wait);
+        if (named) name = await this.host.store.queueFile(bytes);
+      } finally {
+        free?.();
+      }
       await this.parts.name(parts);
       // A job that ends deletes its parts where the ledger stops naming them: so they are here.
       let queued: Queued | undefined;
@@ -1011,8 +1016,8 @@ export class FolderSaves {
   ): Promise<{ job: string; seqs: number[] } | undefined> {
     const ledger = await this.ledger();
     const bytes = file && Buffer.from(JSON.stringify(file));
-    if (bytes) await this.host.store.room(2 * bytes.byteLength);
-    const name = bytes && (await this.host.store.queueFile(bytes));
+    const free = bytes && (await this.host.store.room(2 * bytes.byteLength));
+    const name = bytes && (await this.host.store.queueFile(bytes).finally(free));
     const job = randomUUID();
     // A save is this program's to prepare while it lives: no other program takes it.
     if (name && !this.stopping.signal.aborted)

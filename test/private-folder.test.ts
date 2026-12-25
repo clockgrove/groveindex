@@ -16,16 +16,15 @@ test("the folder a server with a copy makes is open to its own account alone", {
   const root = await tempDir("private-folder");
   cleanupLast(t, root);
   const config = await configFile();
-  /** Runs a command whose bucket cannot be reached, with the usual umask, until it ends. */
+  // The usual one, which the commands inherit.
+  const before = process.umask(0o022);
+  t.after(() => void process.umask(before));
+  /** Runs a command whose bucket cannot be reached until it ends. */
   const run = async (...args: string[]) => {
-    const child = spawn(
-      "sh",
-      ["-c", 'umask 022; exec "$0" src/gidx.ts "$@"', process.execPath, ...args, ...copy],
-      {
-        env: { ...process.env, AWS_ACCESS_KEY_ID: "key", AWS_SECRET_ACCESS_KEY: "secret" },
-        stdio: "ignore",
-      },
-    );
+    const child = spawn(process.execPath, ["src/gidx.ts", ...args, ...copy], {
+      env: { ...process.env, AWS_ACCESS_KEY_ID: "key", AWS_SECRET_ACCESS_KEY: "secret" },
+      stdio: "ignore",
+    });
     t.after(() => child.kill());
     const [code] = await once(child, "close");
     assert.equal(code, 1, "the bucket cannot be reached");

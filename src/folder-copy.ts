@@ -21,6 +21,7 @@ import {
   BucketCopy,
   claim,
   FIRST,
+  fits,
   follow,
   holdsOlderIndex,
   OWN,
@@ -85,6 +86,8 @@ export type CopySettings = PlaceSettings & {
   endsTakeOver?: boolean;
   /** Where the program that publishes the copy keeps snapshots of it, and how often it takes one. */
   backup?: BackupSettings;
+  /** The most bytes the folder may take. A copy that needs more is not downloaded. */
+  diskLimit?: number;
 };
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
@@ -836,7 +839,11 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
     refuse();
     await writeFile(began, "");
     await syncFolders(dir, dir);
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, owned: true });
+    const applied = await adopt(bucket, dir, {
+      format: FOLDER_FORMAT_VERSION,
+      owned: true,
+      limit: settings.diskLimit,
+    });
     if (!applied) throw lostRace();
     await rm(began);
     return applied;
@@ -962,7 +969,13 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
     const mark = randomUUID();
     // A start that ends in the middle of this is known by its mark, and the next one does it again.
     if (existsSync(note)) await appendFile(note, `${mark}\n`, { flush: true });
-    const applied = await adopt(bucket, dir, { format, fresh, owned: true, mark });
+    const applied = await adopt(bucket, dir, {
+      format,
+      fresh,
+      owned: true,
+      mark,
+      limit: settings.diskLimit,
+    });
     if (!applied) throw lostRace();
     await rm(note, { force: true });
     return repair;
@@ -995,6 +1008,8 @@ export class Follower {
   /** Whether a takeover by this server ends that the servers of the index take over by themselves. */
   private ends = false;
   private readonly silence = new Silence();
+  /** The most bytes the folder may take. */
+  private limit?: number;
   /** Told when the writer has been silent for so long that this server takes the copy over. */
   private onSilence?: () => void;
 
@@ -1024,11 +1039,12 @@ export class Follower {
     await dropNoted(dir);
     const follower = new Follower(copyBucket(settings), takeOver && { url: takeOver.url });
     follower.ends = settings.endsTakeOver === true;
+    follower.limit = settings.diskLimit;
     try {
       await privateFolder(dir);
       if (takeOver) await writeFile(join(dir, FOLLOWING), "");
       const format = FOLDER_FORMAT_VERSION;
-      follower.applied = (await follow(follower.bucket, dir, { format }))!;
+      follower.applied = (await follow(follower.bucket, dir, { format, limit: follower.limit }))!;
     } catch (error) {
       await follower.close();
       throw error;
@@ -1050,7 +1066,12 @@ export class Follower {
       try {
         const format = FOLDER_FORMAT_VERSION;
         const sent = performance.now();
-        const next = await follow(this.bucket, dir, { format, from: this.applied, closed: signal });
+        const next = await follow(this.bucket, dir, {
+          format,
+          from: this.applied,
+          closed: signal,
+          limit: this.limit,
+        });
         const now = performance.now();
         if (next) {
           this.silence.broken();
@@ -1066,18 +1087,28 @@ export class Follower {
           for (const path of this.stale.keys()) if (!unnamed.has(path)) this.stale.delete(path);
           for (const path of unnamed) if (!this.stale.has(path)) this.stale.set(path, now);
         }
-        for (const [path, since] of this.stale) {
-          if (now - since < KEEP_MS) continue;
-          await rm(join(dir, path), { recursive: true, force: true });
-          this.stale.delete(path);
-        }
+        await this.dropStale(now);
       } catch (error) {
         if (signal.aborted) return;
         this.silence.broken();
+        // The next version may fit once the files that searches could still read have gone.
+        if (error instanceof GroveIndexError && error.code === "disk_full" && this.stale.size) {
+          await this.dropStale(performance.now()).catch(() => {});
+          continue;
+        }
         // A bucket that cannot be reached is asked again.
         if (error instanceof GroveIndexError && error.code !== "unavailable")
           return this.ended(error);
       }
+    }
+  }
+
+  /** Deletes the files that the copy names no more and that no search can be reading by now. */
+  private async dropStale(now: number): Promise<void> {
+    for (const [path, since] of this.stale) {
+      if (now - since < KEEP_MS) continue;
+      await rm(join(this.dir, path), { recursive: true, force: true });
+      this.stale.delete(path);
     }
   }
 
@@ -1123,13 +1154,13 @@ export class Follower {
     return this.claiming ? undefined : this.applied.record.writer;
   }
 
-  /** Makes the folder what the copy is now. Once `limit` ends, it is left with what it has. */
-  private async catchUp(limit?: AbortSignal): Promise<void> {
+  /** Makes the folder what the copy is now. Once `ends` does, it is left with what it has. */
+  private async catchUp(ends?: AbortSignal, limit?: number): Promise<void> {
     const format = FOLDER_FORMAT_VERSION;
     const { applied: from } = this;
-    const next = await follow(this.bucket, this.dir, { format, from, closed: limit }).catch(
+    const next = await follow(this.bucket, this.dir, { format, from, closed: ends, limit }).catch(
       (error) => {
-        if (!limit?.aborted) throw error;
+        if (!ends?.aborted) throw error;
         return undefined;
       },
     );
@@ -1166,7 +1197,10 @@ export class Follower {
     try {
       held = await ownFolder(dir);
       // What is here already need not be waited for once the writer before is refused.
-      if (!silent) await this.catchUp(AbortSignal.timeout(CATCH_UP_MS));
+      if (!silent) await this.catchUp(AbortSignal.timeout(CATCH_UP_MS), this.limit);
+      // After the swap nothing is refused: the writer before is none any more.
+      if (this.limit !== undefined)
+        await fits(bucket, dir, { format, limit: this.limit, beside: true });
       for (let tries = silent ? 1 : CLAIMS; !own && tries > 0; tries--) {
         const now = readable(await readCurrent(bucket), format);
         if (!writing && !this.ends && takesOver(now.record)) throw otherSetting(true);

@@ -1332,7 +1332,7 @@ export class Ledger {
 
   /**
    * States that a reset dropped these tables, for the folder's copy: only a table named here leaves
-   * the copy. A table that is merely missing never does.
+   * the copy. A table that is merely missing never does. Their files are gone from the disk by now.
    */
   dropped(names: string[]) {
     this.write(() => {

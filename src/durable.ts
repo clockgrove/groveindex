@@ -86,23 +86,37 @@ export async function freeBytes(dir: string): Promise<number> {
   return bavail * bsize;
 }
 
-/** The bytes of the files under `dir`; 0 when there is none. A file with two names there counts once. */
+/** What a file or folder that went while it was looked for gives; any other failure is thrown. */
+const unlessGone = (error: NodeJS.ErrnoException) => {
+  if (error.code !== "ENOENT") throw error;
+  return undefined;
+};
+
+/**
+ * The bytes of the files under `dir`; 0 when there is none. A file with two names there counts once.
+ * Fails when a part of it cannot be read: a sum without that part would be too small.
+ */
 export async function folderBytes(dir: string): Promise<number> {
   let bytes = 0;
   const linked = new Set<string>();
-  for (const entry of await readdir(dir, { withFileTypes: true, recursive: true }).catch(
-    () => [],
-  )) {
-    if (!entry.isFile()) continue;
-    const found = await stat(join(entry.parentPath, entry.name)).catch(() => undefined);
-    if (!found) continue;
-    if (found.nlink > 1) {
-      const file = `${found.dev}:${found.ino}`;
-      if (linked.has(file)) continue;
-      linked.add(file);
+  // Folder by folder: a recursive listing fails whole when one folder goes meanwhile.
+  const folders = [dir];
+  for (let folder = folders.pop(); folder !== undefined; folder = folders.pop())
+    for (const entry of (await readdir(folder, { withFileTypes: true }).catch(unlessGone)) ?? []) {
+      const path = join(folder, entry.name);
+      // The file system's own, at the root of a disk: only root can read it.
+      if (entry.isDirectory() && !(folder === dir && entry.name === "lost+found"))
+        folders.push(path);
+      if (!entry.isFile()) continue;
+      const found = await stat(path).catch(unlessGone);
+      if (!found) continue;
+      if (found.nlink > 1) {
+        const file = `${found.dev}:${found.ino}`;
+        if (linked.has(file)) continue;
+        linked.add(file);
+      }
+      bytes += found.size;
     }
-    bytes += found.size;
-  }
   return bytes;
 }
 

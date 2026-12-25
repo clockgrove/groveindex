@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { link, mkdir, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import { folderBytes } from "../src/durable.ts";
 import type { GroveIndexError } from "../src/errors.ts";
+import { LanceStore } from "../src/lance-store.ts";
 import { openIndex } from "../src/open-index.ts";
+import { Parts } from "../src/parts.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer, configFile } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -83,4 +85,101 @@ test("a file with two names in a folder counts once", async (t) => {
   await writeFile(join(dir, "b"), Buffer.alloc(10));
   await link(join(dir, "a"), join(dir, "publishing", "a"));
   assert.equal(await folderBytes(dir), 1010);
+});
+
+/** A store on a folder of the test's own that may take this much. */
+async function limited(t: TestContext, diskLimit: number) {
+  const dir = await tempDir("disk-limit");
+  cleanupLast(t, dir);
+  const embedders = [new ScriptedEmbedder()];
+  const store = await LanceStore.open(dir, { embedders, fields: {}, diskLimit });
+  t.after(() => store.close());
+  return { dir, store };
+}
+
+test("media that arrives at once is let in only where all of it has room", async (t) => {
+  const limit = 21 * MIB;
+  const { dir, store } = await limited(t, limit);
+  // The bodies come once each upload was let in or refused.
+  const arriving = Promise.withResolvers<void>();
+  let asked = 0;
+  const parts = new Parts(
+    dir,
+    "c",
+    async (bytes) => {
+      try {
+        return await store.room(bytes);
+      } finally {
+        if (++asked === 3) arriving.resolve();
+      }
+    },
+    async () => "home",
+  );
+  const take = (fill: number, size: number) =>
+    parts.take(
+      (async function* () {
+        await arriving.promise;
+        yield Buffer.alloc(size, fill);
+      })(),
+      size,
+    );
+  const sent = await Promise.allSettled([1, 2, 3].map((fill) => take(fill, 8 * MIB)));
+  assert.ok((await folderBytes(dir)) <= limit);
+  const refused = sent.filter((one) => one.status === "rejected");
+  assert.deepEqual(
+    refused.map(({ reason }) => reason.code),
+    ["disk_full", "disk_full"],
+  );
+  // What was let in is on the disk by now, and holds no more room than it takes there.
+  await take(4, 4 * MIB);
+  assert.ok((await folderBytes(dir)) <= limit);
+});
+
+test("a save that fails gives its room back", async (t) => {
+  const { dir, store } = await limited(t, 21 * MIB);
+  const parts = new Parts(
+    dir,
+    "c",
+    (bytes) => store.room(bytes),
+    async () => "home",
+  );
+  const size = 8 * MIB;
+  await assert.rejects(
+    parts.take(
+      (async function* () {
+        yield Buffer.alloc(1);
+        throw new Error("The sender went");
+      })(),
+      size,
+    ),
+    /The sender went/,
+  );
+  const whole = (async function* () {
+    yield Buffer.alloc(size);
+  })();
+  assert.equal((await parts.take(whole, size)).bytes, size);
+});
+
+test("a folder that cannot be measured takes no save under a limit", {
+  skip:
+    (process.platform === "win32" || process.getuid?.() === 0) &&
+    "needs a folder that this process may not read",
+}, async (t) => {
+  const { dir, store } = await limited(t, 21 * MIB);
+  (await store.room(1))();
+  // A disk's own folder at its root, which only root reads, holds nothing of the index.
+  await mkdir(join(dir, "lost+found"), { mode: 0 });
+  (await store.room(1))();
+  const closed = join(dir, "parts", "closed");
+  await mkdir(closed, { recursive: true });
+  await writeFile(join(closed, "a"), Buffer.alloc(MIB));
+  await chmod(closed, 0);
+  try {
+    await assert.rejects(folderBytes(dir), { code: "EACCES" });
+    await assert.rejects(store.room(1), { code: "EACCES" });
+  } finally {
+    await chmod(closed, 0o700);
+    await chmod(join(dir, "lost+found"), 0o700);
+  }
+  assert.equal(await folderBytes(join(dir, "none")), 0);
 });

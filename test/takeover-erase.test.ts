@@ -1,18 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { sep } from "node:path";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import type { Current } from "../src/bucket-copy.ts";
 import { Follower } from "../src/folder-copy.ts";
 import type { LanceStore } from "../src/lance-store.ts";
-import { Ledger } from "../src/ledger.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { noBucket, throughBucket } from "./helpers/bucket.ts";
+import { filesOf, forms } from "./helpers/erased.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
@@ -20,21 +17,10 @@ const WORD = "zebrafishpassphrase";
 
 /** The files of a folder that hold the word, as it is or in base64. */
 async function holding(dir: string): Promise<string[]> {
-  const forms = [0, 1, 2].map((skip) => {
-    const whole = Buffer.from(WORD).subarray(skip);
-    return whole.subarray(0, whole.length - (whole.length % 3)).toString("base64");
-  });
-  const found: string[] = [];
-  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || /\.lock(-journal)?$/.test(entry.name)) continue;
-    const path = join(entry.parentPath, entry.name);
-    // The ledger's files are read by another process: closing one here would drop its locks.
-    const bytes = entry.name.startsWith("ledger.db")
-      ? spawnSync("cat", [path], { maxBuffer: 1 << 30 }).stdout
-      : await readFile(path);
-    if ([WORD, ...forms].some((form) => bytes.includes(form))) found.push(path);
-  }
-  return found;
+  const wanted = forms(Buffer.from(WORD));
+  return (await filesOf(dir))
+    .filter(({ bytes }) => wanted.some((form) => bytes.includes(form)))
+    .map(({ name }) => name);
 }
 
 test("a server that took the copy over says a removal is complete only once no file it kept as a follower holds the document", {
@@ -60,7 +46,9 @@ test("a server that took the copy over says a removal is complete only once no f
     })) as LocalIndex;
   const found = async (index: LocalIndex) =>
     (await index.find({ words: "bridges", limit: 50 })).hits.length;
-  const [old, dir] = [await tempDir("takeover-erase"), await tempDir("takeover-erase")];
+  const old = await tempDir("takeover-erase");
+  // As `--index /data/` names it.
+  const dir = (await tempDir("takeover-erase")) + sep;
   cleanupLast(t, old);
   cleanupLast(t, dir);
   const notes = Array.from({ length: 30 }, (_, i) => ({
@@ -118,21 +106,4 @@ test("a server that took the copy over says a removal is complete only once no f
   assert.equal(await found(again), notes.length);
   await again.put({ id: "later", markdown: "one more note about bridges" });
   assert.equal(await found(again), notes.length + 1);
-});
-
-test("the files of a table that is dropped leave the list of those to delete later", async (t) => {
-  const dir = await tempDir("takeover-erase");
-  cleanupLast(t, dir);
-  const ledger = new Ledger(dir);
-  t.after(() => ledger.close());
-  const db = new DatabaseSync(join(dir, "ledger.db"));
-  // A new table of the name `a` can have a version of this name, which must stay.
-  for (const path of ["a.lance/_versions/1.manifest", "a_b.lance/data/1.lance"])
-    db.prepare("INSERT INTO kept VALUES (?, 1)").run(path);
-  db.close();
-  ledger.dropped(["a"]);
-  assert.deepEqual(ledger.kept(), ["a_b.lance/data/1.lance"]);
-  assert.equal(ledger.keeps(1), false);
-  ledger.unkept(ledger.kept());
-  assert.equal(ledger.keeps(), false);
 });

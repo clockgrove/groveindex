@@ -112,8 +112,8 @@ export interface Kept {
 export class Parts {
   private readonly folder: string;
   private readonly dir: string;
-  /** Asks for room on the disk before bytes are written. */
-  private readonly room: (bytes: number) => Promise<void>;
+  /** Takes room on the disk before bytes are written, until what it answers is called. */
+  private readonly room: (bytes: number) => Promise<() => void>;
 
   /** The folder's own mark. */
   private readonly home: () => Promise<string>;
@@ -123,7 +123,7 @@ export class Parts {
   constructor(
     dir: string,
     collection: string,
-    room: (bytes: number) => Promise<void>,
+    room: (bytes: number) => Promise<() => void>,
     home: () => Promise<string>,
   ) {
     this.home = home;
@@ -180,7 +180,15 @@ export class Parts {
       const size = await this.held(name);
       if (size !== undefined) return { part: name, bytes: size };
     }
-    await this.room(2 * (expected ?? limit));
+    const written = await this.room(2 * (expected ?? limit));
+    try {
+      return await this.write(chunks, limit, name);
+    } finally {
+      written();
+    }
+  }
+
+  private async write(chunks: AsyncIterable<Uint8Array>, limit: number, name?: string) {
     const made = await mkdir(this.folder, { recursive: true });
     const temporary = join(this.folder, `${randomUUID()}.part`);
     const hash = createHash("sha256");

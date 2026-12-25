@@ -2,12 +2,13 @@
 import { CANARY_VIEW } from "../canary.ts";
 import { cachePrefix } from "../embedder.ts";
 import { PARTS } from "../documents-table.ts";
+import { syncFolders } from "../durable.ts";
 import { BESIDE } from "../ledger.ts";
 import { tryLock } from "../ledger-lock.ts";
 import { fingerprint, type Removal, type RemovalStatus } from "../removal.ts";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type EraseOptions } from "../store.ts";
 import { FORGET_BATCH, cacheOwner, sqlString, vectorColumns } from "./rows.ts";
 import { KEEP_VERSIONS_MS, type Turn, isConflict } from "./compact.ts";
@@ -163,6 +164,9 @@ export abstract class LanceErasure extends LanceBeside {
     const versions = paths.filter((path) => path.includes("/_versions/"));
     for (const path of new Set([...versions, ...paths]))
       await rm(join(this.dir, path), { force: true });
+    // Else a power cut can bring a file back that nothing lists any more.
+    for (const folder of new Set(paths.map((path) => dirname(join(this.dir, path)))))
+      if (existsSync(folder)) await syncFolders(folder, folder);
     ledger!.unkept(paths);
   }
 
