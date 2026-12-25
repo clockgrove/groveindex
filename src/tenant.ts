@@ -1,3 +1,4 @@
+import type { Backups } from "./backup.ts";
 import { AsyncResource } from "node:async_hooks";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,15 +19,20 @@ import type { PutResult } from "./contract/documents.ts";
 import type { FindQuery, FindResult } from "./contract/find.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
+import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { RemoveSelector } from "./contract/removal.ts";
+import { type ReadOptions, withDeadline } from "./deadline.ts";
 import { findAcross } from "./find-across.ts";
 import type { FolderSaves } from "./step.ts";
-import { confirmedLater, type Follower } from "./folder-copy.ts";
-import { GroveIndexError } from "./errors.ts";
+import { confirmedLater, type CopySettings, type Follower } from "./folder-copy.ts";
+import { serverUrl } from "./pass-on.ts";
+import { GroveIndexError, isDamage } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
 import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
+import { reindexPlan } from "./local/reindex-plan.ts";
+import { Reindex } from "./reindex.ts";
 import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, operate, Operation, operation } from "./telemetry.ts";
@@ -99,6 +105,11 @@ export interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /**
+   * The embedder to change to, in place of `embedder`, or the one before the change. The server
+   * uses whichever of the two the index records.
+   */
+  nextEmbedder?: SurfaceOptions["embedder"];
   /** Fields the store's collection declares besides the built-in ones. */
   fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
@@ -112,7 +123,21 @@ export interface TenantOptions
    * server downloads the copy, answers searches from it and keeps up with its writer.
    */
   follow?: boolean;
-  /** Told when the copy can no longer be followed, as after a reset. A new start restores it. */
+  /**
+   * Has a second server take the index over by itself once the one that writes it is silent. Every
+   * server of the index has this setting, and which of them writes is settled at its start. A
+   * save waits for the copy. `url` is where the other servers reach this one, to pass on what only
+   * the writer can answer. It is passed on with the caller's credential, and only to an address
+   * that `peers` holds. With `false`, the servers of the index no longer do this once this one, as
+   * a follower, has taken the index over.
+   */
+  takeOver?: { url?: string; peers?: string[] } | false;
+  /** Told once a server that followed the copy writes it. */
+  onWriting?: () => void;
+  /**
+   * Told when this server cannot go on and must be started again: the copy can no longer be
+   * followed, as after a reset, or another server took it over from this one (`conflict`).
+   */
   onFollowEnd?: (error: unknown) => void;
 }
 
@@ -143,6 +168,13 @@ export function serverStore<
       ...((store.env ?? process.env).AWS_SESSION_TOKEN && { sessionToken: "AWS_SESSION_TOKEN" }),
     },
   };
+}
+
+/** A copy and the place of its snapshots, which takes the copy's credentials when it has none. */
+function copyOf(settings: CopySettings): CopySettings {
+  const copy = serverStore(settings);
+  const { backup, credentialsEnv } = copy;
+  return { ...copy, ...(backup && { backup: { credentialsEnv, env: copy.env, ...backup } }) };
 }
 
 /** How long a server that stops still waits for the upkeep and the last publish to the copy. */
@@ -184,7 +216,68 @@ export class Tenant {
     return true;
   }
 
-  private promote?: () => Promise<void>;
+  /** The snapshots of the index, on the server that takes them. */
+  get backups(): Backups {
+    if (this.follows)
+      throw new GroveIndexError("store_locked", "This server only follows an index's copy.", {
+        hint: "Ask the server that writes the index.",
+      });
+    for (const store of this.stores) if (store.copy?.backups) return store.copy.backups;
+    throw new GroveIndexError("invalid_input", "This server keeps no snapshots.", {
+      hint: "Start it with --copy and --backup.",
+    });
+  }
+
+  /** The addresses this server passes requests on to. */
+  peers: string[] = [];
+
+  /** Whether this server stands by, so that it passes on what only the writer can answer. */
+  get standsBy(): boolean {
+    return this.follower?.standsBy === true;
+  }
+
+  /** Where the server that writes the index can be reached, when it says so. */
+  get writer(): string | undefined {
+    return this.follower?.writer;
+  }
+
+  /**
+   * Whether this server could take a save now: its models are loaded and its disk has room. One that
+   * reads the whole index after a repair counts as able, also when it finds the copy itself damaged:
+   * another server would get the same files. With `damaged`, damaged files are no hindrance either:
+   * only the server that writes the index repairs it, or takes a rebuild.
+   */
+  private async able(damaged = false): Promise<boolean> {
+    if (this.stopped || !this.indexes.size) return false;
+    for (const index of this.indexes.values())
+      if (index instanceof LocalIndex) {
+        const { lanceStore } = index;
+        const unready = async () => {
+          try {
+            return await index.unready();
+          } catch (error) {
+            const code = error instanceof GroveIndexError && error.code;
+            if (damaged && (isDamage(error) || code === "store_corrupt")) return undefined;
+            throw error;
+          }
+        };
+        if (!lanceStore?.unproven && (await unready())) return false;
+        if (!(await lanceStore?.hasRoom())) return false;
+      }
+    return true;
+  }
+
+  /** Takes the index over from a writer that has been silent, when this server is able to write. */
+  private async standIn(): Promise<void> {
+    if (this.promoting || !this.promote) return;
+    try {
+      if (await this.able(true)) await this.takeOver(true);
+    } catch {
+      // The status says why, and the count to the next try has begun.
+    }
+  }
+
+  private promote?: (silent: boolean) => Promise<void>;
   private promoting?: Promise<void>;
 
   /**
@@ -192,7 +285,7 @@ export class Tenant {
    * saves are taken once this has answered. Only where a save waits for the copy, so that the
    * writer before has confirmed nothing that this one does not hold.
    */
-  takeOver(): Promise<void> {
+  takeOver(silent = false): Promise<void> {
     if (!this.follower) return Promise.resolve();
     if (!this.promote)
       throw new GroveIndexError(
@@ -200,7 +293,7 @@ export class Tenant {
         "A follower takes its copy over only where a save waits for the copy.",
         { hint: "Start it with --saved-in-copy, or stop the writer and run `gidx adopt`." },
       );
-    this.promoting ??= this.promote().finally(() => {
+    this.promoting ??= this.promote(silent).finally(() => {
       this.promoting = undefined;
     });
     return this.promoting;
@@ -218,6 +311,10 @@ export class Tenant {
     if ((o.indexes === undefined) === (o.store === undefined)) {
       throw new GroveIndexError("invalid_input", "Supply either indexes or a store.");
     }
+    if (o.takeOver && !(o.store && "dir" in o.store && o.store.copy))
+      throw new GroveIndexError("invalid_input", "A second server needs a folder and a copy.", {
+        hint: "Give --index and --copy.",
+      });
     if (o.fields !== undefined && o.store === undefined) {
       throw new GroveIndexError("invalid_input", "An open index has declared its fields already.");
     }
@@ -226,14 +323,43 @@ export class Tenant {
       queryCaps(o.queryCaps),
       o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
     );
+    if (o.takeOver) tenant.peers = (o.takeOver.peers ?? []).map((url) => serverUrl(url, "--peer"));
+    /** The copy a server follows and may take over. */
+    let copy: CopySettings | undefined;
     try {
       if (o.store !== undefined) {
         const given = o.store;
+        const ended = o.onFollowEnd ?? (() => {});
+        const takeOver = o.takeOver && {
+          ...(o.takeOver.url && { url: serverUrl(o.takeOver.url, "--own-url") }),
+          able: () => tenant.able(),
+          onReplaced: ended,
+        };
         const store =
-          "dir" in given && given.copy ? { ...given, copy: serverStore(given.copy) } : given;
+          "dir" in given && given.copy
+            ? {
+                ...given,
+                copy: {
+                  ...copyOf(given.copy),
+                  ...(takeOver && { savedInCopy: true, takeOver }),
+                  ...(o.takeOver === false && { endsTakeOver: true }),
+                },
+              }
+            : given;
         if ("memory" in store) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
         const dir = "memory" in store ? tenant.scratch! : store.dir;
-        if (o.follow) {
+        let follow = o.follow === true;
+        if (takeOver && "dir" in store && store.copy) {
+          const { copyBucket } = await import("./folder-copy.ts");
+          const { partAtStart } = await import("./take-over.ts");
+          const bucket = copyBucket(store.copy);
+          try {
+            follow = (await partAtStart(bucket, dir, follow)) === "second";
+          } finally {
+            bucket.close();
+          }
+        }
+        if (follow) {
           if (!("dir" in store) || !store.copy)
             throw new GroveIndexError("invalid_input", "A follower needs a folder and a copy.", {
               hint: "Give --index and --copy.",
@@ -242,9 +368,11 @@ export class Tenant {
           tenant.follower = await Follower.start(
             dir,
             store.copy,
-            o.onFollowEnd ?? (() => {}),
+            ended,
             () => tenant.owned instanceof LocalIndex && tenant.owned.reopen(),
+            () => void tenant.standIn(),
           );
+          copy = store.copy;
         }
         tenant.owned = await openSurfaceIndex(
           {
@@ -262,10 +390,10 @@ export class Tenant {
             embedWords: o.embedWords,
           },
           {
-            store: o.follow ? { dir } : store,
+            store: follow ? { dir } : store,
             fields: o.fields,
             bodyLimit: defaultDocumentLimit(),
-            ...(o.follow && { readOnly: true }),
+            ...(follow && { readOnly: true }),
           },
         );
       }
@@ -307,6 +435,7 @@ export class Tenant {
       for (const index of tenant.indexes.values()) {
         if (index instanceof LocalIndex && index.lanceStore) tenant.stores.add(index.lanceStore);
       }
+      await tenant.prepare(o);
       const work = () =>
         serverScope(
           async () => {
@@ -332,14 +461,28 @@ export class Tenant {
           { timeoutMs: o.documentTimeoutMs },
         );
       await work();
-      const copy = o.follow && "dir" in o.store! ? serverStore(o.store.copy!) : undefined;
+      const { follower } = tenant;
+      if (follower?.standsBy)
+        for (const index of tenant.indexes.values())
+          (index as LocalIndex).standBy(() => ({
+            writer: false,
+            lacking: 0,
+            publishing: (index as LocalIndex).takingOver,
+            ...(follower.failure && { error: follower.failure }),
+          }));
       if (copy?.savedInCopy)
-        tenant.promote = async () => {
+        tenant.promote = async (silent) => {
           const indexes = [...tenant.indexes.values()] as LocalIndex[];
           for (const index of indexes) index.takingOver = true;
           try {
-            await tenant.follower!.takeOver();
-            for (const index of indexes) await index.becomeWriter(copy);
+            if (!(await tenant.follower!.takeOver(silent))) return;
+            try {
+              for (const index of indexes) await index.becomeWriter(copy!);
+            } catch (error) {
+              // The folder is the writer's, and this server is not: its next start is.
+              if (o.takeOver) o.onFollowEnd?.(error);
+              throw error;
+            }
           } finally {
             for (const index of indexes) index.takingOver = false;
           }
@@ -347,12 +490,75 @@ export class Tenant {
           // The jobs that wait and the upkeep are this server's from here on.
           await work();
           tenant.begin();
+          o.onWriting?.();
         };
       return tenant;
     } catch (error) {
       await tenant.close();
       throw error;
     }
+  }
+
+  /** The index with the other embedders that the settings name. It opens the same folder, and only reads. */
+  private other?: LocalIndex;
+
+  private async prepare(o: TenantOptions) {
+    const { owned } = this;
+    if (!(owned instanceof LocalIndex) || !owned.durable) return;
+    const store = owned.lanceStore!;
+    if (o.nextEmbedder !== undefined) {
+      const dir = store.dir;
+      const { queryCaps: _caps, onStep: _step, ...settings } = o;
+      const other = await openSurfaceIndex(
+        { ...settings, folder: dir, index: dir, embedder: o.nextEmbedder },
+        {
+          store: { dir },
+          fields: o.fields,
+          bodyLimit: defaultDocumentLimit(),
+          readOnly: true,
+          idle: true,
+        },
+      );
+      this.other = other as LocalIndex;
+    }
+    store.reindex = new Reindex({
+      store,
+      collection: owned.collection,
+      current: owned.spaces,
+      ...(this.other && { next: this.other.spaces }),
+      ...(this.blobs && { blobs: this.blobs }),
+    });
+  }
+
+  private changing(): { store: LanceStore; reindex: Reindex } {
+    const store = this.owned instanceof LocalIndex ? this.owned.lanceStore : undefined;
+    if (!store?.reindex)
+      throw new GroveIndexError(
+        "invalid_input",
+        "Only a server that writes an index in a folder can change its embedders.",
+      );
+    return { store, reindex: store.reindex };
+  }
+
+  /** What a change to the other embedders would do, or how it stands. Spends nothing. */
+  async reindex(options?: ReadOptions): Promise<ReindexPlan> {
+    return this.read(() =>
+      withDeadline(options, async () => {
+        const { store, reindex } = this.changing();
+        const status = await reindex.status();
+        return reindexPlan(store, this.other?.spaces ?? [], status);
+      }),
+    );
+  }
+
+  /** Starts, switches, goes back or finishes the change of embedders. */
+  async controlReindex(_action: ReindexAction): Promise<ReindexStatus> {
+    this.changing();
+    if (!this.other)
+      throw new GroveIndexError("invalid_input", "The settings name no other embedder.", {
+        hint: "Set GROVEINDEX_NEXT_EMBEDDER, or start the server with --next-embedder.",
+      });
+    throw new GroveIndexError("unsupported", "The change is not built yet.");
   }
 
   /**
@@ -647,6 +853,7 @@ export class Tenant {
     await Promise.all([this.draining, this.idle.promise]);
     try {
       await this.follower?.close();
+      await this.other?.close();
       if (this.owned instanceof LocalIndex) await this.owned.close({ lastMs: LAST_MS });
       else if (this.owned) await closeIndex(this.owned);
     } finally {

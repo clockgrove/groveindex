@@ -73,6 +73,9 @@ const INDEXES = [
   "documents_job ON documents(job, state)",
 ];
 
+/** Reads what `completed` notes, also in a copy. */
+export const ERASED = "SELECT value FROM counter WHERE name = 'erased'";
+
 /** The queue files that waiting work names, and the parts of those. */
 export const WAITING_FILES = `SELECT file FROM documents WHERE state = 'waiting' AND file IS NOT NULL
   UNION SELECT part FROM parts WHERE file IN
@@ -328,6 +331,25 @@ export class Ledger {
         `INSERT INTO counter VALUES ('removed', ?1)
          ON CONFLICT (name) DO UPDATE SET value = max(value, ?1)`,
         seq,
+      ),
+    );
+  }
+
+  /**
+   * The last erasure of removed documents that is complete here, as the time it was noted at. It
+   * only goes up, and a copy carries it, so a state of the index that has another can hold more.
+   */
+  erased(): number {
+    return Number(this.get(ERASED)?.value ?? 0);
+  }
+
+  /** Notes that an erasure of removed documents is complete. */
+  completed() {
+    this.write(() =>
+      this.all(
+        `INSERT INTO counter VALUES ('erased', ?1)
+         ON CONFLICT (name) DO UPDATE SET value = max(value + 1, ?1)`,
+        Date.now(),
       ),
     );
   }
@@ -914,10 +936,31 @@ export class Ledger {
     });
   }
 
+  /** The last job that changes the folder's embedders. It has no documents of its own. */
+  reindexing<T>():
+    | { job: string; collection: string; control?: "paused" | "cancelled"; details: T }
+    | undefined {
+    const row = this.get(
+      "SELECT * FROM jobs WHERE details ->> '$.reindex' IS NOT NULL ORDER BY created DESC, rowid DESC",
+    );
+    if (!row) return undefined;
+    return {
+      job: String(row.job),
+      collection: String(row.collection),
+      ...(row.control != null && { control: row.control as "paused" | "cancelled" }),
+      details: parsed(row.details) as T,
+    };
+  }
+
+  /** Pauses that job, lets it go on, or ends it. */
+  steer(job: string, control: "paused" | "cancelled" | null) {
+    this.write(() => this.all("UPDATE jobs SET control = ? WHERE job = ?", control, job));
+  }
+
   /** Drops the jobs queued before `cutoff` that have nothing waiting, with their documents. */
   forget(cutoff: number) {
     this.write(() => {
-      const ended = `created < ? AND NOT EXISTS
+      const ended = `created < ? AND ifnull(details ->> '$.reindex.open', 0) = 0 AND NOT EXISTS
         (SELECT 1 FROM documents d WHERE d.job = jobs.job AND d.state = 'waiting')`;
       this.all(`DELETE FROM documents WHERE job IN (SELECT job FROM jobs WHERE ${ended})`, cutoff);
       this.all(`DELETE FROM jobs WHERE ${ended}`, cutoff);
@@ -1035,10 +1078,11 @@ export class Ledger {
    * `base` is set, to a new value each time, when the copy needs a new base; `queue` is the
    * publisher's list of the queue files in the copy; `dropped` lists the tables a reset dropped
    * that the copy still holds. `index` is the index's own id, set by its first publish and kept by
-   * every folder that takes the copy over.
+   * every folder that takes the copy over. `pulse` is the mark of a swap that changes nothing else.
    */
   marks(): {
     index?: string;
+    pulse?: string;
     landed?: string;
     sending?: string;
     base?: string;
@@ -1053,7 +1097,7 @@ export class Ledger {
 
   /** Sets a mark, or clears it. */
   mark(
-    name: "index" | "landed" | "sending" | "base" | "queue" | "dropped" | "taken",
+    name: "index" | "pulse" | "landed" | "sending" | "base" | "queue" | "dropped" | "taken",
     mark: string | undefined,
   ) {
     this.write(() => {

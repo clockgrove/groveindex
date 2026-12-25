@@ -244,7 +244,7 @@ test("a server killed between a save and its publish publishes it at its next st
 
   // An idle server sends nothing: no swap, and no other request. It is idle once the deletes
   // that follow its publish have ended.
-  await again.published();
+  await s3.quiet();
   const quiet = s3.requests.length;
   await sleep(3_500);
   assert.deepEqual(s3.requests.slice(quiet), []);

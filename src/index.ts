@@ -87,7 +87,6 @@ export {
   TEXT_MANIFEST,
 } from "./model-manifest.ts";
 export {
-  type IngestJobs,
   type LocalIndex,
   type OpenIndexOptions,
   openIndex,

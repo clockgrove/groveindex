@@ -3,7 +3,8 @@
  *
  * Each server is a slot: a Durable Object with one Container. One slot serves. The other one has no
  * Container, and nothing wakes it, except during an update: then it starts the new version, takes the
- * requests once it is ready, and the old one is stopped.
+ * requests once it is ready, and the old one is stopped. Where the servers take the index over by
+ * themselves (`GROVEINDEX_TAKE_OVER`), the other slot runs a second server between updates too.
  *
  * What was decided is one record, written at once. Every step is taken from that record and can be
  * taken again, so this object can lose its memory at any moment and go on.
@@ -21,6 +22,8 @@ export const STEP_MS = 3_000;
 export interface Deployed {
   version: string;
   deploy: string;
+  /** Whether what serves has a second server beside it, which takes the index over by itself. */
+  pair?: boolean;
 }
 
 /** What this uses of a slot. */
@@ -35,6 +38,10 @@ export interface Server {
   place(): Promise<string | undefined>;
   /** Has its server write the index from now on, and says whether it does. */
   write(): Promise<boolean>;
+  /** Whether its server takes saves now. */
+  writes(): Promise<boolean>;
+  /** Has the slot ask who serves before it answers again. */
+  yields(): Promise<void>;
   /** Whether the server of this version answers searches with its models and indexes loaded. */
   ready(version: string): Promise<boolean>;
   /**
@@ -102,13 +109,15 @@ export class Switch {
     // First, so that a step that fails is taken again. The cron trigger looks too, should this be lost.
     if (this.route?.update || this.route?.stop) await this.#memory.setAlarm(Date.now() + STEP_MS);
     const { serving = "a", failed } = this.route ?? {};
-    const { version, deploy } = await this.#server(serving).keep(failed);
+    const { version, deploy, pair = false } = await this.#server(serving).keep(failed);
     let route = this.route ?? this.#decide({ serving, version });
 
     if (route.stop) {
       if (!(await this.#takeOverWriting(route.stop))) return;
       route = this.#decide({ ...route, stop: undefined });
     }
+
+    if (pair && !route.update && !route.stop) route = await this.#followed(route);
 
     if (version === route.version) {
       // What serves is what is deployed, so an update to anything else is off.
@@ -149,7 +158,34 @@ export class Switch {
     if (route.stop && (await this.#takeOverWriting(route.stop)))
       route = this.#decide({ ...route, stop: undefined });
     if (route.update || route.stop) await this.#memory.setAlarm(Date.now() + STEP_MS);
-    else await this.#memory.deleteAlarm();
+    else {
+      if (pair && version === route.version) await this.#standBy(other(route.serving));
+      await this.#memory.deleteAlarm();
+    }
+  }
+
+  /** Has the requests go to the second server once it has taken the index over by itself. */
+  async #followed(route: Route): Promise<Route> {
+    const [now, second] = [route.serving, other(route.serving)].map((slot) => this.#server(slot));
+    try {
+      if ((await now!.writes()) || !(await second!.writes())) return route;
+      const next = this.#decide({ ...route, serving: other(route.serving) });
+      console.log("The second server took the index over, and now takes the requests.");
+      await now!.yields();
+      return next;
+    } catch (error) {
+      console.error(`The two servers could not be asked which one writes: ${error}`);
+      return this.route ?? route;
+    }
+  }
+
+  /** Has the slot run a second server of what serves. */
+  async #standBy(slot: Slot): Promise<void> {
+    try {
+      await this.#server(slot).run((await this.#server(other(slot)).place()) ?? "");
+    } catch (error) {
+      console.error(`The second server could not be started: ${error}`);
+    }
   }
 
   /** Has the slot run this version, and says whether it is ready. One that cannot be reached is not. */

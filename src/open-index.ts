@@ -1,35 +1,15 @@
 import { type ClientDocument, GroveIndexClient, type GroveIndexClientOptions } from "./client.ts";
-import type { BlobSource } from "./blob-source.ts";
 import type { PutDocument, PutOptions } from "./contract/documents.ts";
 import type { Index } from "./contract/index-interface.ts";
-import type { IngestJobAction, IngestJobStatus, IngestRequest } from "./contract/jobs.ts";
-import type { SyncRequest, SyncResult } from "./contract/sync.ts";
+import type { IngestRequest } from "./contract/jobs.ts";
 import { GroveIndexError } from "./errors.ts";
 import { LocalIndex as OpenedIndex, type LocalIndexOptions } from "./local.ts";
 import { readPutFile } from "./push.ts";
-
-/** A local index's ingest jobs. */
-export interface IngestJobs {
-  submit(request: IngestRequest): Promise<IngestJobStatus>;
-  /** As `Index.sync`, with the embedding and the removals left to the job it names. */
-  sync(request: SyncRequest): Promise<SyncResult>;
-  status(job: string): Promise<IngestJobStatus>;
-  control(job: string, action: IngestJobAction): Promise<IngestJobStatus>;
-  /** Resolves once the job is no longer running: it ended, or was paused. */
-  wait(job: string, options?: { signal?: AbortSignal }): Promise<IngestJobStatus>;
-  /** Ends after the document in progress; the rest stay queued for the next start. */
-  stop(): Promise<void>;
-}
 
 /** An index in this process. Close it when done. */
 export interface LocalIndex extends Index {
   /** Maps document ids to their paths in the index's `source`. */
   localPaths(ids: string[]): Promise<Record<string, string>>;
-  /**
-   * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
-   * a folder has them.
-   */
-  jobs(options?: { blobs?: BlobSource }): Promise<IngestJobs>;
   close(): void | Promise<void>;
 }
 

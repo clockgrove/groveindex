@@ -36,10 +36,10 @@ import {
 import type { IndexStatus } from "./contract/status.ts";
 import type { CopySettings, FolderCopy } from "./folder-copy.ts";
 import { Ledger } from "./ledger.ts";
-import { type Held, lock, tryLock } from "./ledger-lock.ts";
+import { type Held, isServed, lock, tryLock } from "./ledger-lock.ts";
 import { checkDeadline, endSignal, finishChanges } from "./deadline.ts";
 import { fingerprint, REPLACED_KEEP_MS, type Removal, type RemovalStatus } from "./removal.ts";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -60,9 +60,13 @@ import { lacksFile, newest } from "./lance-files.ts";
 import { defaultCacheLimit } from "./memory.ts";
 import { tellingWords } from "./common-words.ts";
 import { plainWords, queryText } from "./portable.ts";
+import type { Reindex } from "./reindex.ts";
 import {
   checkFormat,
   ADOPTING,
+  FOLLOWING,
+  notWriter,
+  PUBLISHED,
   FOLDER_FORMAT_VERSION,
   FORMAT_TABLE,
   type IndexFormat,
@@ -414,6 +418,9 @@ const present = (v: unknown) => v !== null && v !== undefined;
 const plainValue = (v: unknown): unknown =>
   typeof v === "object" && v !== null ? Array.from(v as Iterable<unknown>) : v;
 
+/** What the key and the view of a part of a clip end with, when an embedder's job cut it. */
+export const SEGMENT = /#s\d+\.\d+$/;
+
 const vectorColumns = async (t: Lance.Table) =>
   (await t.schema()).fields
     .map(({ name }) => name)
@@ -466,6 +473,17 @@ interface Turn {
   held: Held | undefined;
 }
 
+/** How often a program looks whether a server publishes its folder. */
+const OTHERS_MS = 1_000;
+/** What a small file holds, or nothing when it is gone. */
+const textOf = (path: string) => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
 const fullDisk = (dir: string, free: number, needed: number) =>
   new GroveIndexError("disk_full", `The disk of the index folder ${dir} is almost full.`, {
     hint: "Free some space or grow the disk, then send the documents again. Searches and removals go on.",
@@ -507,7 +525,7 @@ export class LanceStore implements Store {
   readonly pendingHashes: NonNullable<Store["pendingHashes"]> = new WeakMap();
   readonly dir: string;
   private readonly m: LanceModules;
-  private readonly layout: ReturnType<typeof tableLayout>;
+  readonly layout: ReturnType<typeof tableLayout>;
   private db: Lance.Connection | undefined;
   private tables = new Map<string, Lance.Table>();
   /**
@@ -549,6 +567,7 @@ export class LanceStore implements Store {
 
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
+    if (!this.copy) this.showOthers();
     if (!this.pins) return work();
     const read = this.showing.run(true, work);
     const over = read.then(
@@ -559,6 +578,21 @@ export class LanceStore implements Store {
     void over.then(() => this.reads.delete(over));
     return read;
   }
+
+  /**
+   * On a folder that a server publishes, where a second one takes over by itself: a search shows
+   * what that server has published, as it was within the last second. What one left that no longer
+   * runs does not count.
+   */
+  private showOthers() {
+    const now = performance.now();
+    if (now - this.lookedAt < OTHERS_MS) return;
+    this.lookedAt = now;
+    const file = join(this.dir, PUBLISHED);
+    const said = existsSync(file) && isServed(this.dir) ? textOf(file) : undefined;
+    this.pins = said === undefined ? undefined : new Map(JSON.parse(said));
+  }
+  private lookedAt = Number.NEGATIVE_INFINITY;
 
   /** The reads of callers that are running and see what the folder's copy holds, each with what it held as they began. */
   private readonly reads = new Map<Promise<void>, Map<string, number>>();
@@ -648,6 +682,9 @@ export class LanceStore implements Store {
       await mkdir(this.dir, { recursive: true });
       await refuseNetworkDrive(this.dir);
       if (this.closed) throw new GroveIndexError("unavailable", "The index was closed.");
+      // It would be an index of its own in the folder of a server that stands by.
+      if (!existsSync(join(this.dir, "ledger.db")) && existsSync(join(this.dir, FOLLOWING)))
+        throw notWriter();
       return (this.open = new Ledger(this.dir));
     })();
     this.opened.catch(() => {
@@ -915,6 +952,11 @@ export class LanceStore implements Store {
     this.upkeepSoon();
     this.tendLater();
     throw fullDisk(this.dir, free, needed);
+  }
+
+  /** Whether the disk has room for a small save. */
+  async hasRoom(): Promise<boolean> {
+    return (await this.free()) >= LEDGER_ROOM + (await this.measured()).indexes;
   }
 
   /** The disk's free bytes, and whether they are fewer than one upkeep of the table can need. */
@@ -1980,17 +2022,25 @@ export class LanceStore implements Store {
     };
   }
 
-  /** Every row of these documents of a collection, without its vectors. */
-  async rowsOf(tree: string, paths: string[]): Promise<Record<string, unknown>[]> {
+  /** Every row of these documents of a collection, with the vectors of `spaces` alone. */
+  async rowsOf(
+    tree: string,
+    paths: string[],
+    spaces: string[] = [],
+  ): Promise<Record<string, unknown>[]> {
     const t = await this.table(this.layout.rowsName, "read");
     if (!t) return [];
-    return this.withoutVectors(t, pathsWhere(tree, paths));
+    return this.rowsWith(t, pathsWhere(tree, paths), spaces.map(vectorColumn));
   }
 
-  private async withoutVectors(t: Lance.Table, where: string): Promise<Record<string, unknown>[]> {
+  private async rowsWith(
+    t: Lance.Table,
+    where: string,
+    vectors: string[] = [],
+  ): Promise<Record<string, unknown>[]> {
     const columns = (await t.schema()).fields
       .map(({ name }) => name)
-      .filter((name) => !name.startsWith(VECTOR_COLUMN_PREFIX));
+      .filter((name) => !name.startsWith(VECTOR_COLUMN_PREFIX) || vectors.includes(name));
     const rows: Record<string, unknown>[] = [];
     for await (const batch of t.query().where(where).select(columns)) {
       checkDeadline();
@@ -2003,6 +2053,79 @@ export class LanceStore implements Store {
   /** The column a vector of the space `id` goes to. */
   columnOf(id: string): string {
     return vectorColumn(id);
+  }
+
+  /** The table's number of commits, which says whether anything was written since. */
+  async written(): Promise<number> {
+    const t = await this.table(this.layout.rowsName, "read");
+    return t ? t.version() : 0;
+  }
+
+  /** The number of documents, of every collection. */
+  async documents(): Promise<number> {
+    const t = await this.table(this.layout.rowsName, "read");
+    return t ? t.countRows("_row = 'document'") : 0;
+  }
+
+  /** The change of embedders that this program works on. */
+  reindex?: Reindex;
+
+  /**
+   * The media of a documents table that has no vector in a space that takes it: the names of its
+   * parts, each with its document. `takes` has the ids of the spaces for each kind of view.
+   */
+  async withoutVector(
+    name: string,
+    takes: Record<string, string[]>,
+  ): Promise<Map<string, { tree: string; path: string }>> {
+    const lacking = new Map<string, { tree: string; path: string }>();
+    const t = await this.table(name, "read");
+    const spaces = [...new Set(Object.values(takes).flat())];
+    if (!t || !spaces.length) return lacking;
+    const held = new Set((await t.schema()).fields.map((field) => field.name));
+    const known = spaces.filter((id) => held.has(vectorColumn(id)));
+    const segments = new Set<string>();
+    const query = t
+      .query()
+      .where(`_row = 'part' AND viewKind IN (${sqlList(Object.keys(takes))})`)
+      .select(
+        new Map([
+          ...["key", "tree", "path", "viewKind"].map((column) => [column, column] as const),
+          ...known.map((id, i) => [`has${i}`, `${vectorColumn(id)} IS NOT NULL`] as const),
+        ]),
+      );
+    const names = new Map<string, Set<string>>();
+    for await (const batch of query)
+      for (const row of batch) {
+        const has = known.filter((_, i) => row[`has${i}`]);
+        // A part of a clip that a job cut has the vector for the whole.
+        const whole = String(row.key).replace(SEGMENT, "");
+        if (whole !== row.key) {
+          for (const id of has) segments.add(`${whole}\0${id}`);
+          continue;
+        }
+        const lacks = (takes[row.viewKind] ?? []).filter((id) => !has.includes(id));
+        if (!lacks.length) continue;
+        lacking.set(whole, { tree: row.tree, path: row.path });
+        names.set(whole, new Set(lacks));
+      }
+    for (const [key, lacks] of names)
+      if ([...lacks].every((id) => segments.has(`${key}\0${id}`))) lacking.delete(key);
+    return lacking;
+  }
+
+  /**
+   * The bytes a table for `layout` can take beside this one: with its other columns as they are,
+   * and twice, as an upkeep writes a table again before the files it replaces go.
+   */
+  async besideBytes(layout: TableLayout): Promise<number> {
+    const t = await this.table(this.layout.rowsName, "read");
+    if (!t) return 0;
+    const parts = await t.countRows("_row = 'part'");
+    const vectors = ({ spaces }: TableLayout) =>
+      4 * parts * spaces.reduce((sum, { dimension }) => sum + dimension, 0);
+    const rest = Math.max(0, (await this.measured()).table - vectors(this.layout));
+    return 2 * (rest + vectors(layout));
   }
 
   /** Marks a table as one that a reindex fills, before it has rows. The caller holds the step lock. */
@@ -2167,7 +2290,7 @@ export class LanceStore implements Store {
    */
   async switchTo(layout: TableLayout, records: EmbedderRecord[]): Promise<void> {
     const own = await this.table(this.layout.rowsName, "read");
-    const built = own ? await this.withoutVectors(own, "_row = 'built'") : [];
+    const built = own ? await this.rowsWith(own, "_row = 'built'") : [];
     const t = (await this.table(layout.rowsName, "write", layout))!;
     const ledger = await this.ledger(true);
     await this.beforeRows(t, ledger, layout);
@@ -2212,7 +2335,10 @@ export class LanceStore implements Store {
       this.settled.add(tree);
       return false;
     }
-    for (const name of names) if (name !== own && (await holds(name))) return true;
+    const aside = await this.aside();
+    // The table of a reindex can hold what this one lost since, and is no other index's.
+    const others = aside.includes(own) ? names : names.filter((name) => !aside.includes(name));
+    for (const name of others) if (name !== own && (await holds(name))) return true;
     return false;
   }
 
@@ -2741,6 +2867,7 @@ export class LanceStore implements Store {
     if (!ledger.checkpoint()) return this.tendLater();
     ledger.write(() => {
       for (const id of ids) ledger.erasure(id);
+      if (removals.some((r) => !r.replaced)) ledger.completed();
       // The change that drops the record names them too, so a copy gets a new base instead.
       ledger.rebase();
     });
@@ -2859,12 +2986,14 @@ export class LanceStore implements Store {
     const ledger = await this.ledger();
     const since = ledger?.oldestRemoval();
     const { over, waiting } = await this.earlier();
+    const erased = since === undefined && !over.length && !waiting.length;
     // A copy in a bucket still holds them until its new base has landed and its old files are deleted.
     const behind = ledger?.copied() && (ledger.marks().base || ledger.deletes().length);
     return {
-      complete: since === undefined && !behind && !over.length && !waiting.length,
+      complete: erased && !behind,
       ...(since !== undefined && { since: new Date(since).toISOString() }),
       ...(waiting.length && { rebuild: waiting.sort() }),
+      ...this.copy?.backups?.holding(erased ? ledger!.erased() : undefined),
     };
   }
 

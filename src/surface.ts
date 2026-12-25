@@ -249,8 +249,11 @@ export async function openSurfaceIndex(
     fields: own = {},
     bodyLimit,
     load = loadEmbedder,
+    idle,
   }: {
     readOnly?: boolean;
+    /** It is not searched yet, so its models load on first use. */
+    idle?: boolean;
     store?: StoreSpec;
     fields?: Fields;
     bodyLimit?: number;
@@ -306,7 +309,7 @@ export async function openSurfaceIndex(
   // A server's index can take minutes to come from its copy. The models that load on first use
   // load meanwhile, one after the other. What fails here fails again when the server warms, which
   // reports it.
-  if (store !== undefined)
+  if (store !== undefined && !idle)
     void (async () => {
       for (const space of [embedder, ...spaces] as Embedder[]) await space.warm?.();
     })().catch(() => {});

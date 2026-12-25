@@ -78,6 +78,26 @@ Restore a folder's backup into a folder and a bucket's into a bucket. To make a 
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
 
+## Snapshots
+
+A server that keeps a [copy in a bucket](#a-copy-in-a-bucket) can also keep snapshots: earlier states of the index, each whole, in another place in a bucket.
+
+```sh
+gidx serve --config server.json --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com \
+  --backup s3://other-bucket/snapshots --backup-every 24h --backup-keep 30d
+```
+
+- **The place** needs a prefix of its own that holds nothing else, not inside the copy's nor around it. For the loss of a bucket or an account, use another one: `--backup-endpoint`, `--backup-region` and `--backup-credential` name it, and what they leave out is the copy's. One place holds the snapshots of one index. The bucket needs no versioning.
+- **When.** With `--backup-every` the server takes one that often, and a restart does not change when the next is due. [`gidx snapshot`](cli.md#gidx-snapshot) takes one at once. With [two servers](#two-servers-one-that-takes-over), give both the same place: the one that writes the index takes them.
+- **What is in it.** All tables, the ingest jobs and the documents they wait with, as they were at one moment. Everything answered before the snapshot began is in it. Searches and saves go on meanwhile.
+- **Its size.** The first snapshot sends the whole index. Each later one sends only the files that are new since, and shares the others.
+- **How long.** Each is deleted after `--backup-keep`, with the files that no other snapshot has. The newest one stays until there is another.
+- **When it fails,** as while a bucket cannot be reached, the server tries again after a minute, then after growing pauses of up to an hour. It goes on with the files already sent. A snapshot is listed only once every file of it is there.
+- **Status.** `backup` in the index's status holds `last`, the newest snapshot, `next`, when the server takes another, `making`, the id of one being taken, and `error` when the last try failed.
+- **Removed documents** stay in the snapshots taken before. [`removal`](privacy.md#removed-documents) names them.
+
+[`gidx snapshots`](cli.md#gidx-snapshots) lists them and deletes one. Over HTTP it is [`/v1/snapshots`](server.md#snapshots).
+
 ## A copy in a bucket
 
 A server on a host keeps its index in a folder on the host's disk. With [`--copy`](cli.md#gidx-serve) it also keeps a copy of the folder in a bucket, so that a lost disk loses nothing that was saved long enough ago to be copied.
@@ -110,6 +130,28 @@ Where the disk goes with the server, as in a container, start it with `--saved-i
 - **A server that another one took the copy from** notices at its next save. That save and every later one is refused with `store_locked`, and everything it had answered is in the copy. A save it was still sending may be in the copy too: sending it again to the new server is safe.
 - **A follower** started with `--follow --saved-in-copy` takes the copy over when it gets `SIGUSR2`, which needs Linux or macOS, and goes on answering searches meanwhile. It takes over from the record it holds, so it holds every save the writer before has answered, and that writer's later saves are refused. A server that follows nothing goes on as it is when it gets the signal. `GET /writez` then answers 200.
 
+### Two servers, one that takes over
+
+With `--take-over`, two servers keep one index: one writes it, the other answers searches and takes over by itself when the first is lost. Each runs on a host of its own, with a folder of its own and the same copy:
+
+```sh
+# On host a. On host b, --own-url names host b and --peer host a.
+gidx serve --config server.json --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com \
+  --take-over --own-url https://a.internal.example.com --peer https://b.internal.example.com
+```
+
+- **Send requests to either server.** The one that stands by answers searches from its own disk, a moment behind the writer. It passes saves, jobs, parts, snapshots and `/mcp` on to the writer, with the caller's own credential, at the address the writer gave as `--own-url`. It does so only when that is one of its own `--peer` addresses. Use https: plain http is fine only on a private network, where nobody else can read what the servers send each other. Without these addresses, or while there is no writer, such a request gets 409 `store_locked` with `Retry-After`, and nothing was done: the client library sends it again.
+- **A save** is answered once the copy has it, as with [`--saved-in-copy`](#a-disk-that-does-not-outlive-the-server). So a takeover loses no save that was answered. One that was on its way may be kept, and sending it again is safe.
+- **The writer shows that it lives** by changing one small record in the bucket at least every 5 seconds. When that record has not changed for 30 seconds, the other server takes the index over, and saves go on once it has. A writer sends no such sign while its models are not loaded, its disk is full or it cannot publish, so it is replaced then too. A server that cannot reach the bucket replaces nobody.
+- **A server that was replaced**, as after a pause or while it was cut off, confirms nothing more. It ends with exit code 75. Have a supervisor start it again after any exit, as Docker's `restart: unless-stopped` does.
+- **A start needs no decision.** The server that wrote the index goes on writing it, if no other has taken it over. Any other stands by, and drops what its folder held of this index that the copy never confirmed. A folder with the documents of another index is refused.
+- **Status.** On the server that stands by, `copy.writer` is false, `copy.error` says why its last takeover failed, and `removal` is left out: ask the writer. `GET /writez` answers 200 from the writer alone.
+- **Another program on the writer's folder** can search it and finds what the copy holds. Its saves are refused with `store_locked` while the server runs: send them to the server. While it does not run, send them to the other one: a save into the folder is dropped once another server has taken the index over.
+
+A step of the writer that hangs, while the server itself goes on, is not noticed: no other server takes over. The writer's `/readyz` and its [metrics](#metrics) show it. Restart it then.
+
+To turn this on, start the server that writes the index with `--take-over`, then the second one. From then on a server without the setting is refused, and so is a version of GroveIndex that does not know it. To turn it off, stop both servers and run [`gidx adopt`](cli.md#gidx-adopt) with an empty folder. A follower without the setting does not take the index over. To hand the index over at a moment you choose, as before an update, send `SIGUSR2` to the server that stands by.
+
 A copy that needs a feature this version does not know is refused with `index_format_unsupported`, and is not taken over. So is a bucket that holds an index LanceDB itself wrote there: build the index again under an empty prefix.
 
 ### A damaged index
@@ -117,6 +159,7 @@ A copy that needs a feature this version does not know is refused with `index_fo
 When a read, a save or the upkeep fails on a file of a table, the server looks at the files themselves. When one of the newest version is missing or unreadable, it logs one line with `"event":"damaged"`. What follows depends on the copy:
 
 - **With `--saved-in-copy`** the copy holds every answered save, so the server repairs the index. It checks that the bucket has every file of the copy, leaves a note of the damage beside it and in the folder, answers `unavailable` from then on and exits with code 75. Docker and Cloudflare start it again. That start downloads every file, whatever the disk holds, and `/readyz` answers 200 once the whole index was read and is whole. Jobs that were accepted go on, and removals that were not finished are finished. A save that was not answered may be lost: send it again.
+- **With [`--take-over`](#two-servers-one-that-takes-over)** the server ends in the same way, and its next start stands by with every file downloaded again. The other server takes the index over meanwhile, reads all of its own files, and `/readyz` answers 200 once they are whole.
 - **When the copy is damaged too,** the server stays up and does not start again and again. If the copy lacks a file, nothing is replaced. If the index is still damaged after the repair, `/readyz` stays 503 and the log says `store_corrupt`. Another start on the same folder does not download everything again. Restore a [backup](#back-up-and-restore), or rebuild the index.
 - **With a copy that follows in the background,** nothing is replaced by itself, as the copy can lack the last saves. Stop the server and run [`gidx adopt`](cli.md#gidx-adopt) with a new, empty folder: the saves that `copy.lacking` counts are lost. Or rebuild the index.
 - **When the folder's `ledger.db` is damaged,** a start is refused with `store_corrupt`, and nothing is changed: without it the server cannot tell whose index the folder holds. With `--saved-in-copy`, start with a new, empty folder.

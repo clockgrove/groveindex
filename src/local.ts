@@ -45,6 +45,7 @@ import { LanceStore } from "./lance-store.ts";
 import type { FolderSaves, StepOptions } from "./step.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openStore } from "./open-store.ts";
+import type { Embedder } from "./embedder.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import type { LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
@@ -128,6 +129,11 @@ export class LocalIndex implements Index {
     return this.state.store;
   }
 
+  /** Its embedders, one for each space. */
+  get spaces(): Embedder[] {
+    return this.state.spaces;
+  }
+
   /** The store when it is LanceDB's. */
   get lanceStore(): LanceStore | undefined {
     return this.store instanceof LanceStore ? this.store : undefined;
@@ -162,11 +168,18 @@ export class LocalIndex implements Index {
     this.state.takingOver = value;
   }
 
+  /** Has the status say what this answers of the copy, on a server that stands by to take it over. */
+  standBy(says: IndexState["standby"]): void {
+    this.state.standby = says;
+  }
+
   async becomeWriter(copy: CopySettings): Promise<void> {
     const { store } = this;
     if (!(store instanceof LanceStore))
       throw invalid("Only an index in a folder publishes a copy.");
+    store.unproven = await (await import("./folder-copy.ts")).toRepair(store.dir, copy);
     await store.publishTo(copy);
+    this.state.standby = undefined;
     this.state.o.readOnly = false;
     this.state.engine.becomeWriter();
   }
@@ -203,6 +216,8 @@ export class LocalIndex implements Index {
     // A cached vector's key begins with "/" and its collection.
     const rooted = [o.embedder, ...(o.spaces ?? [])].find(({ id }) => id.startsWith("/"));
     if (rooted) throw invalid('An embedder id must not begin with "/".', { id: rooted.id });
+    const blobs =
+      o.blobSource && (await (await import("./blob-source.ts")).openBlobSource(o.blobSource));
     const spec = o.store ?? { dir: o.dir };
     const store = isStore(spec)
       ? spec
@@ -219,6 +234,7 @@ export class LocalIndex implements Index {
       throw invalid("The language must be a non-empty language code.", { language: o.language });
     }
     const index = new LocalIndex(o, store);
+    index.state.blobs = blobs;
     index.state.engine = await SearchIndex.open({
       dir: o.dir,
       embedder: o.embedder,
@@ -356,10 +372,7 @@ export class LocalIndex implements Index {
     return localPaths(this.state, ids);
   }
 
-  /**
-   * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
-   * a folder has them. Closing the index stops them where they can resume.
-   */
+  /** @internal The engine of its jobs, started: unfinished ones continue at once. */
   jobs(options?: StepOptions): Promise<FolderSaves> {
     return jobs(this.state, options);
   }
@@ -368,9 +381,9 @@ export class LocalIndex implements Index {
     return submit(this.state, request);
   }
 
-  /** Reads a job without continuing any. */
-  job(id: string): Promise<IngestJobStatus> {
-    return job(this.state, id);
+  /** Reads a job. With `start: false`, one that waits is left waiting. */
+  job(id: string, options?: { start?: boolean }): Promise<IngestJobStatus> {
+    return job(this.state, id, options);
   }
 
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus> {
@@ -382,7 +395,7 @@ export class LocalIndex implements Index {
     return queue(this.state, options);
   }
 
-  /** Stops the jobs after the document in progress. The next `jobs()` continues them. */
+  /** Stops the jobs after the document in progress. The next save continues them. */
   stopJobs(): Promise<void> {
     return stopJobs(this.state);
   }

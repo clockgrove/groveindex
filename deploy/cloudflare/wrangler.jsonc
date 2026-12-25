@@ -74,5 +74,7 @@
     "GROVEINDEX_COPY_REGION": "auto",
     // The disk goes with the server, so a save is answered once the copy has it.
     "GROVEINDEX_SAVED_IN_COPY": "true"
+    // true runs a second Container all the time, which takes the index over when the first is lost.
+    // "GROVEINDEX_TAKE_OVER": ""
   }
 }

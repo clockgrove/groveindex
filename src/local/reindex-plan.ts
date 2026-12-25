@@ -53,10 +53,10 @@ export async function reindexPlan(
       if (how) work.measured = plus(work.measured!, measureOf(own, how));
     }
   }
-  const { missing: _, ...rest } = status;
   return {
-    ...rest,
-    ...(missing.documents > 0 && { missing }),
+    ...status,
+    // After a switch, what the table before lacks concerns only the way back.
+    ...(!status.missing && status.state !== "switched" && missing.documents > 0 && { missing }),
     ...priced({ spaces: next }, { spaces: spaces.map(({ work }) => work) }),
     disk: {
       neededBytes: next.length ? await neededBytes(store, next) : 0,

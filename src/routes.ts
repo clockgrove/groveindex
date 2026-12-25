@@ -30,6 +30,9 @@ export const CAPABILITIES_PATH = "/v1/capabilities";
 /** GET; answers `{ collections: CollectionInfo[] }`, the collections of every served store, sorted by name. */
 export const COLLECTIONS_PATH = "/v1/collections";
 
+/** GET lists the snapshots of the index, POST takes one, and DELETE with an id after it deletes that one. */
+export const SNAPSHOTS_PATH = "/v1/snapshots";
+
 /** POST; a find over the collections its body names. */
 export const FIND_PATH = "/v1/find";
 
@@ -52,6 +55,12 @@ export const jobPath = (collection: string, id: string, action?: IngestJobAction
 
 /** GET for the plan and the state of a change of embedders; POST with an action after it. */
 export const REINDEX_PATH = "/v1/reindex";
+export const REINDEX_ACTIONS = [
+  "start",
+  "switch",
+  "back",
+  "finish",
+] as const satisfies readonly ReindexAction[];
 export const reindexPath = (action: ReindexAction): string => `${REINDEX_PATH}/${action}`;
 
 /** A part of a collection: GET or HEAD asks whether the server holds it, PUT sends its bytes. */

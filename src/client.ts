@@ -5,6 +5,7 @@
 import type { ReadOptions } from "./deadline.ts";
 import type { FieldValue, FilterTerm } from "./store.ts";
 import type { CollectionInfo } from "./collections.ts";
+import type { Snapshots } from "./contract/backup.ts";
 import type { IndexDescription } from "./contract/description.ts";
 import type {
   DocumentSelector,
@@ -60,6 +61,7 @@ import {
   COLLECTIONS_PATH,
   REINDEX_PATH,
   reindexPath,
+  SNAPSHOTS_PATH,
   FIND_PATH,
   jobPath,
   type Operation,
@@ -70,6 +72,7 @@ import { failureOf, isDocumentFailure, sendInParts, withBase64 } from "./client-
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 import { OWN } from "./own.ts";
 
+export type { BackupStatus, Snapshot, SnapshotRef, Snapshots } from "./contract/backup.ts";
 export type { CollectionInfo } from "./collections.ts";
 export type * from "./contract/baseline.ts";
 export type * from "./contract/conversion.ts";
@@ -324,8 +327,28 @@ export class GroveIndexClient implements Index {
     });
   }
 
+  /** The snapshots of the server's index, the newest first. */
+  snapshots(options: ReadOptions = {}): Promise<Snapshots> {
+    return this.reading(options, (signal) =>
+      this.request<Snapshots>("GET", SNAPSHOTS_PATH, undefined, signal),
+    );
+  }
+
+  /**
+   * Has the server take a snapshot of its index, and answers the id once that has begun.
+   * `snapshots` lists it once it is whole. It is kept `keepDays`, or as long as the server says.
+   */
+  async takeSnapshot(options: { keepDays?: number } = {}): Promise<string> {
+    return (await this.request<{ id: string }>("POST", SNAPSHOTS_PATH, options)).id;
+  }
+
+  /** Deletes a snapshot. */
+  async deleteSnapshot(id: string): Promise<void> {
+    await this.request("DELETE", `${SNAPSHOTS_PATH}/${encodeURIComponent(id)}`);
+  }
+
   private async request<T>(
-    method: "GET" | "POST" | "PUT",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     body?: unknown,
     signal?: AbortSignal,

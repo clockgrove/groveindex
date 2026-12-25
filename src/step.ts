@@ -11,7 +11,7 @@
  */
 import { endedBy, endSignal, finishChanges, outside } from "./deadline.ts";
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -32,6 +32,7 @@ import {
   type RefreshStats,
   widenedRecords,
 } from "./indexer.ts";
+import { notWriter, PUBLISHED } from "./index-format.ts";
 import type { JobHost } from "./ingest-jobs.ts";
 import { resolveIngestSource } from "./ingest-source.ts";
 import { Parts, partWent, queuedDocument } from "./parts.ts";
@@ -40,7 +41,7 @@ import type { CopyWait } from "./folder-copy.ts";
 import { queueFormat, readsQueueFormat } from "./index-format.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
-import { type Held, holderEnded, holderLock, tryLock } from "./ledger-lock.ts";
+import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-lock.ts";
 import { settled } from "./portable.ts";
 import { slots } from "./several.ts";
 import { canonicalizePut, readPut } from "./push.ts";
@@ -455,7 +456,10 @@ export class FolderSaves {
 
   /** Refuses a write once another server has taken over the folder's copy in a bucket. */
   private admit() {
-    this.host.store.copy?.admit();
+    const { copy, dir } = this.host.store;
+    if (copy) copy.admit();
+    // This program's save would be answered before the copy has it.
+    else if (existsSync(join(dir, PUBLISHED)) && isServed(dir)) throw notWriter();
   }
 
   /**
