@@ -163,12 +163,15 @@ test("a program killed while it prepares a job loses none of it, and its finishe
 /** The vectors that go to the folder's vector cache, by write, without the canary. */
 function cacheWrites(store: LanceStore) {
   const writes: string[][] = [];
-  const cacheVectors = store.cacheVectors.bind(store);
-  store.cacheVectors = async (embedder, vectors) => {
-    const keys = vectors.filter(({ view }) => view !== "#canary").map(({ sha256 }) => sha256);
-    if (keys.length) writes.push(keys);
-    return cacheVectors(embedder, vectors);
-  };
+  // Alone, or at the same time as a commit.
+  for (const name of ["cacheVectors", "cacheWithSave"] as const) {
+    const write = store[name].bind(store);
+    store[name] = async (embedder, vectors) => {
+      const keys = vectors.filter(({ view }) => view !== "#canary").map(({ sha256 }) => sha256);
+      if (keys.length) writes.push(keys);
+      return write(embedder, vectors);
+    };
+  }
   return writes;
 }
 

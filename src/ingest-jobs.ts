@@ -3,7 +3,7 @@ import type { Embedder } from "./embedder.ts";
 import type { Changes } from "./indexer.ts";
 import type { LanceStore } from "./lance-store.ts";
 import type { LoadedDocument, SourceDocument } from "./source.ts";
-import type { Fields, Store } from "./store.ts";
+import type { EmbedderRecord, Fields, Store } from "./store.ts";
 import type { Transcriber } from "./transcriber.ts";
 
 /** The parts of an index the jobs work with. */
@@ -17,7 +17,8 @@ export interface JobHost {
   bodyLimit: number;
   /** Runs `work` as the index's writer, after recovering an interrupted batch. */
   writing<T>(work: () => Promise<T>): Promise<T>;
-  assertSameEmbedder(): Promise<void>;
+  /** Refuses an index that other embedders built, and answers the record it read. */
+  assertSameEmbedder(): Promise<EmbedderRecord[]>;
   startOver(origin: string): Promise<void>;
   originOf(request: SyncRequest): string;
   checkSync(request: SyncRequest): void;

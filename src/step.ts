@@ -23,7 +23,7 @@ import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sy
 import { syncFolders } from "./durable.ts";
 import { patchIndexed } from "./edits.ts";
 import { embedderKey } from "./embedder.ts";
-import { GroveIndexError } from "./errors.ts";
+import { GroveIndexError, isDamage } from "./errors.ts";
 import {
   checkOwner,
   embedderRecord,
@@ -53,7 +53,7 @@ import {
   type UnreadDocument,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
-import type { CachedVector, FieldValue, Row, SourceRow, Store } from "./store.ts";
+import type { CachedVector, EmbedderRecord, FieldValue, Row, SourceRow, Store } from "./store.ts";
 import { failureOf, operate, Operation, operation } from "./telemetry.ts";
 import { heardOtherwise, hearing, markOf } from "./transcriber.ts";
 
@@ -151,7 +151,13 @@ type Made = {
 /** What a step reads of the index once for all its documents. */
 interface Known {
   held: Map<string, SourceRow>;
-  embedders?: ReturnType<JobHost["store"]["embedders"]>;
+  embedders: EmbedderRecord[];
+}
+
+/** What a commit needs of the index, read under the hold of the step lock that commits. */
+interface Read {
+  held: Awaited<ReturnType<JobHost["store"]["heldDocuments"]>>;
+  embedders: EmbedderRecord[];
 }
 
 /** What a step took: its rows, and what the index held then. */
@@ -1202,7 +1208,8 @@ export class FolderSaves {
         try {
           await commit([...mine, ...others].slice(0, STEP_DOCUMENTS));
         } catch (error) {
-          if (!others.length) throw error;
+          // Damage is told to this caller: the rows may be written, and then the next try would pass.
+          if (!others.length || isDamage(error)) throw error;
           // Each caller gets its own error: this one commits its own, and the others theirs.
           await commit(mine);
         }
@@ -1280,9 +1287,9 @@ export class FolderSaves {
 
   /** The commit of a step's rows, and what goes through on a full disk when it fails. */
   private async committed(ledger: Ledger, taken: Taken, made: Map<number, Made | "unchanged">) {
-    const ready = await this.ready(ledger, taken, made);
+    const { rows, read } = await this.ready(ledger, taken, made);
     try {
-      await finishChanges(() => this.commit(ledger, ready, made));
+      await finishChanges(() => this.commit(ledger, rows, made, read));
     } catch (error) {
       if (!(error instanceof GroveIndexError && error.code === "disk_full")) throw error;
       // A removal goes through on a full disk: it writes nothing new.
@@ -1316,14 +1323,13 @@ export class FolderSaves {
     });
     if (!taken.length) return;
     const rows = this.once(taken);
-    await this.host.assertSameEmbedder();
+    const embedders = await this.host.assertSameEmbedder();
     const puts = rows.filter(({ kind }) => kind === "put").map(({ id }) => id);
-    const judged = puts.length ? await store.storedSeqs(this.collection, puts) : new Map();
-    const held = puts.length ? await store.sourcesByPaths(this.collection, puts) : [];
+    const held = [...(await store.heldDocuments(this.collection, puts))];
     return {
       rows,
-      known: { held: new Map(held.map((row) => [row.path, row])) },
-      judged,
+      known: { held: new Map(held.map(([id, { source }]) => [id, source])), embedders },
+      judged: new Map(held.map(([id, { seq }]) => [id, seq])),
       resets: ledger.resets(),
     };
   }
@@ -1340,17 +1346,18 @@ export class FolderSaves {
    * removals that were queued for its saves while they were made are committed first. Then each
    * save is read again: it is left waiting when its job was paused, when a patch or removal of it
    * still waits, or when it was found unchanged against a document that was written since. What
-   * was made of a caller's save that waits is kept for its commit.
+   * was made of a caller's save that waits is kept for its commit. What it read last of the index
+   * holds for the commit that follows in the same hold.
    */
   private async ready(
     ledger: Ledger,
     taken: Taken,
     made: Map<number, Made | "unchanged">,
-  ): Promise<Waiting[]> {
+  ): Promise<{ rows: Waiting[]; read?: Read }> {
     const rows = taken.rows.filter(({ seq }) => made.has(seq));
     const puts = rows.filter(({ kind }) => kind === "put");
-    if (!puts.length) return rows;
-    await this.host.assertSameEmbedder();
+    if (!puts.length) return { rows };
+    const embedders = await this.host.assertSameEmbedder();
     const seqs = puts.map(({ seq }) => seq);
     for (;;) {
       const later = ledger.beside(seqs, "after");
@@ -1366,22 +1373,23 @@ export class FolderSaves {
         .take(seqs.length, { collection: this.collection, only: seqs, holder: this.holder })
         .map((row) => [row.seq, row]),
     );
-    const stored = await this.host.store.storedSeqs(
+    const held = await this.host.store.heldDocuments(
       this.collection,
-      puts.map(({ id }) => id),
+      rows.map(({ id }) => id),
     );
-    return rows.flatMap((row) => {
+    const ready = rows.flatMap((row) => {
       // Settled meanwhile: the commit changes nothing for it, and tells its caller.
       if (row.kind !== "put" || states.get(row.seq) !== "waiting") return [row];
       const result = made.get(row.seq)!;
       const output = result !== "unchanged" && result.output;
       const fresh = now.get(row.seq);
-      if (fresh && (output || stored.get(row.id) === taken.judged.get(row.id))) return [fresh];
+      if (fresh && (output || held.get(row.id)?.seq === taken.judged.get(row.id))) return [fresh];
       // A job's save has its vectors in the vector cache, and is made again from them: nothing
       // of it stays in memory while it waits, which a paused job does until somebody resumes it.
       if (output && this.waited.has(row.seq)) this.kept.set(row.seq, result);
       return [];
     });
+    return { rows: ready, read: { held, embedders } };
   }
 
   /** The hosted work of a job is priced before any of it is spent. */
@@ -1512,7 +1520,7 @@ export class FolderSaves {
     // What every document of the step asks of the index is read once.
     const base = new Proxy(host.store, {
       get(target, key) {
-        if (key === "embedders") return () => (known.embedders ??= target.embedders());
+        if (key === "embedders") return async () => known.embedders;
         const value = Reflect.get(target, key);
         return typeof value === "function" ? value.bind(target) : value;
       },
@@ -1659,14 +1667,22 @@ export class FolderSaves {
    * also added to the waiting save of its document, in the ledger write that marks it done, so
    * the save is made with it. Such a patch keeps the document's number: the save or removal that
    * waits is still the newer write.
+   *
+   * `read` is what was read of these documents in this hold of the lock, with no write since.
    */
-  private async commit(ledger: Ledger, rows: Waiting[], made: Map<number, Made | "unchanged">) {
+  private async commit(
+    ledger: Ledger,
+    rows: Waiting[],
+    made: Map<number, Made | "unchanged">,
+    read?: Read,
+  ) {
     if (!rows.length) return;
     const { store, spaces } = this.host;
     const tree = this.collection;
     const ids = rows.map(({ id }) => id);
-    const stored = await store.storedSeqs(tree, ids);
-    const held = new Map((await store.sourcesByPaths(tree, ids)).map((row) => [row.path, row]));
+    const found = [...(read?.held ?? (await store.heldDocuments(tree, ids)))];
+    const stored = new Map(found.map(([id, { seq }]) => [id, seq]));
+    const held = new Map(found.map(([id, { source }]) => [id, source]));
     const states = ledger.states(rows.map(({ seq }) => seq));
     const live = rows.filter(
       (row) => states.get(row.seq) === "waiting" && (stored.get(row.id) ?? 0) < row.seq,
@@ -1767,7 +1783,7 @@ export class FolderSaves {
                   for (const [key, vector] of cached) all.set(key, vector);
                 }
               for (const [embedder, all] of vectors)
-                if (all.size) await store.cacheVectors(embedder, [...all.values()]);
+                if (all.size) await store.cacheWithSave(embedder, [...all.values()]);
               await store.replacePaths(
                 tree,
                 [...paths, ...gone],
@@ -1777,7 +1793,7 @@ export class FolderSaves {
             }
             if (outputs.length) {
               await store.putSources(outputs.map(({ source }) => source));
-              const recorded = await store.embedders();
+              const recorded = read?.embedders ?? (await store.embedders());
               const current = spaces.map(embedderRecord);
               const records = recorded.length ? widenedRecords(recorded, current) : current;
               if (records) await store.recordEmbedders(records);
