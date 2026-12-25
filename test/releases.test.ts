@@ -34,7 +34,7 @@ async function previous(t: TestContext) {
   // A version of its own, as the index names its last writer.
   const file = join(root, "src/version.ts");
   const source = await readFile(file, "utf8");
-  const named = source.replace(/packageVersion = "[^"]+"/, 'packageVersion = "0.7.1"');
+  const named = source.replace(/packageVersion = "[^"]+"/, 'packageVersion = "1.0.0-rc.0"');
   assert.notEqual(named, source);
   await writeFile(file, named);
   return root;
@@ -136,7 +136,7 @@ test("two releases on one folder lose nothing, through a kill of each and back t
   await back.stop();
   await resumed(third, ofNew);
   await check(third);
-  assert.equal((await third.remote.status()).format?.groveIndexVersion, "0.7.1");
+  assert.equal((await third.remote.status()).format?.groveIndexVersion, "1.0.0-rc.0");
   for (const id of ["kept-old", "kept-oldmore", "kept-new", "kept-newmore"])
     assert.equal((await third.remote.get({ id }))?.id, id);
 });
