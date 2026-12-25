@@ -8,6 +8,7 @@ test("of rows that score the same, a ranking holds the first by key, however man
   const dir = await tempDir("tied-rows");
   cleanupLast(t, dir);
   const store = await LanceStore.open(dir, { embedders: [], fields: {} });
+  t.after(() => store.close());
   const row = (n: number, text: string): Row => {
     const id = String(n).padStart(5, "0");
     const names = { key: `t:${id}#main`, tree: "t", path: id, id, uri: `doc://${id}`, sha256: id };

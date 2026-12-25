@@ -104,8 +104,10 @@ test("another program on the folder shows what is published, and saves nothing",
     embedder: new ScriptedEmbedder(),
     fields: {},
   });
+  t.after(() => index.close());
   await index.put(note("published"));
   const db = await connect(dir);
+  t.after(() => db.close());
   const versions = await Promise.all(
     (await db.tableNames()).map(async (name) => [name, await (await db.openTable(name)).version()]),
   );
@@ -131,6 +133,7 @@ test("another program on the folder shows what is published, and saves nothing",
     embedder: new ScriptedEmbedder(),
     fields: {},
   });
+  t.after(() => other.close());
   await assert.rejects(other.put(note("late")), { code: "store_locked" });
 });
 

@@ -8,7 +8,7 @@ import type { SyncDocument } from "../src/contract/sync.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { sha256Hex } from "../src/source.ts";
 import { pausedJob } from "./helpers/jobs.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { hostedSpace, scriptedRoute } from "./helpers/hosted.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
 import { until } from "./helpers/until.ts";
@@ -20,9 +20,9 @@ async function setup(t: TestContext) {
   const dir = await tempDir("jobs");
   const embedder = new CountingEmbedder();
   const indexes: LocalIndex[] = [];
+  cleanupLast(t, dir);
   t.after(async () => {
     for (const index of indexes) await index.close();
-    await cleanup(dir);
   });
   const open = async (o: Partial<LocalIndexOptions> = {}) => {
     const index = await LocalIndex.open({ dir, embedder, fields, ...o });
