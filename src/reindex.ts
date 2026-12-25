@@ -400,6 +400,8 @@ export class Reindex {
   private looked?: Look;
   /** The commit of the serving table up to which everything that can be made is there. */
   private filled?: number;
+  /** The job that all of this is of. */
+  private worked?: string;
   /** What the ledger said when the tables were last compared. Without it all of both is. */
   private mark?: Mark;
   /**
@@ -521,12 +523,18 @@ export class Reindex {
       ledger.queue({ job: randomUUID(), collection, documents: [], details });
       await store.markBeside(layout);
     });
-    this.looked = this.filled = this.mark = this.unchecked = undefined;
-    this.known = new Map();
-    this.indexed = false;
+    this.afresh();
     await store.copy?.confirmed();
     this.drive();
     return this.status();
+  }
+
+  /** Forgets what was found for another job, whose table is gone. */
+  private afresh(job?: string) {
+    this.worked = job;
+    this.looked = this.filled = this.mark = this.unchecked = undefined;
+    this.known = new Map();
+    this.indexed = false;
   }
 
   /** Has the job switch although media is missing. */
@@ -644,6 +652,7 @@ export class Reindex {
           return;
         }
         if (job.control) return;
+        if (job.job !== this.worked) this.afresh(job.job);
         working = tryLock(store.dir, "reindex");
         if (working) {
           const op = new Operation();
@@ -686,7 +695,7 @@ export class Reindex {
   private async goes(): Promise<boolean> {
     if (this.stopping.signal.aborted) return false;
     const job = await this.job();
-    return job?.open === true && !job.control && job.table === this.layout!.rowsName;
+    return job?.open === true && !job.control && job.job === this.worked;
   }
 
   /**
@@ -779,7 +788,7 @@ export class Reindex {
     if (this.known.size && !(await this.job())?.anyway) {
       this.calmed();
       // To compare again reads the tables, which must not become all that the disk does.
-      return Math.max(LOOK_MS, 10 * this.looked!.tookMs);
+      return Math.max(LOOK_MS, 10 * (this.looked?.tookMs ?? 0));
     }
     if (!this.held) {
       this.held = { release: await this.o.calm(), until: Date.now() + CALM_MS };
