@@ -272,6 +272,14 @@ const madeBytes = (made?: Made | "unchanged") =>
     0,
   );
 
+/** The bytes of a converted document. */
+const preparedBytes = ({ loaded }: Prepared) =>
+  loaded.views.reduce(
+    (sum, { image, audio, video, text }) =>
+      sum + [image, audio, video, text].reduce((all, part) => all + (part?.length ?? 0), 0),
+    loaded.bytes.length,
+  );
+
 const factsOf = (row: Waiting) => (row.details ?? { origin: PUSH_ORIGIN }) as Facts;
 
 export class FolderSaves {
@@ -872,10 +880,12 @@ export class FolderSaves {
 
   /**
    * Queues documents for a caller that waits for them, and answers once they are in the index.
-   * `prepared` are the documents as the caller already converted them.
+   * `prepared` are the documents as the caller already converted them. This empties the list,
+   * and keeps no more of them than one document may take: the rest is converted again.
    */
   async put(
-    documents: { doc: PutDocument; sourcePath?: string; prepared: Prepared }[],
+    documents: { doc: PutDocument; sourcePath?: string }[],
+    prepared: Prepared[],
     options: PutOptions,
   ): Promise<Saved> {
     this.admit();
@@ -892,16 +902,20 @@ export class FolderSaves {
         details: { kind: "put", origin: PUSH_ORIGIN } satisfies Facts,
       }),
     );
-    const { job, seqs } = (await this.queue(works, file, (seqs) =>
-      seqs.forEach((seq, i) => this.prepared.set(seq, documents[i]!.prepared)),
-    ))!;
+    const { job, seqs } = (await this.queue(works, file, (seqs) => {
+      let bytes = [...this.prepared.values()].reduce((sum, one) => sum + preparedBytes(one), 0);
+      for (const [i, one] of prepared.splice(0).entries()) {
+        bytes += preparedBytes(one);
+        if (!this.prepared.size || bytes <= this.documentLimit) this.prepared.set(seqs[i]!, one);
+      }
+    }))!;
     const made = await this.settle(job, seqs);
     await this.confirmed();
     const saved: Saved = { written: [], unchanged: [], counts: {}, unread: [] };
-    documents.forEach(({ doc }, i) => {
+    works.forEach(({ id }, i) => {
       const result = made[i];
-      if (result === "unchanged") return saved.unchanged.push(doc.id);
-      saved.written.push(doc.id);
+      if (result === "unchanged") return saved.unchanged.push(id);
+      saved.written.push(id);
       if (!result) return;
       saved.unread.push(...result.unread);
       for (const [name, n] of Object.entries(result.counts))
