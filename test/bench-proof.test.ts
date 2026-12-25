@@ -114,7 +114,7 @@ async function deployed(t: TestContext): Promise<Deployed & { stored: () => Prom
 
 // Each has a server of its own, so they run together. They take five minutes: a removal waits on purpose.
 const skip =
-  (!process.env.GROVEINDEX_TEST_PROOFS && "run daily; set GROVEINDEX_TEST_PROOFS=1") || noBucket;
+  (!process.env.GROVEINDEX_TEST_PROOFS && "run by hand; set GROVEINDEX_TEST_PROOFS=1") || noBucket;
 describe("proved through a server", { concurrency: true, timeout: 900_000, skip }, () => {
   test("a removed document leaves the bucket", async (t) => {
     t.diagnostic(await removal(await deployed(t)));
@@ -190,8 +190,8 @@ test("a long run names what keeps growing", () => {
   assert.deepEqual(growing(filling), ["files of documents"]);
 });
 
-// Three minutes in the release suite and daily, seconds on a pull request.
-const [minutes, count] = process.env.GROVEINDEX_TEST_PROOFS ? [3, 500] : [0.2, 20];
+// Five minutes in the release suite and in CI by hand, else seconds.
+const [minutes, count] = process.env.GROVEINDEX_TEST_PROOFS ? [5, 500] : [0.2, 20];
 test("a long run keeps the number of documents and samples the server", {
   timeout: 900_000,
   skip: noBucket,

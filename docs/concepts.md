@@ -175,13 +175,13 @@ An index without a source is fresh once any sync has run, unless it is given an 
 
 Each document records where it came from:
 
-| Origin          | Written by                                          |
-| --------------- | --------------------------------------------------- |
-| `"push"`        | `put`                                               |
-| `"folder"`      | `gidx index` and `folderSource`                     |
-| `"web"`         | `gidx index --urls` or `--sitemap`, and `webSource` |
-| your own string | a `Source` with an `origin`                         |
-| `"source"`      | a `Source` without one                              |
+| Origin          | Written by                                              |
+| --------------- | ------------------------------------------------------- |
+| `"push"`        | `put`                                                   |
+| `"folder"`      | `gidx index` and `folderSource`                         |
+| `"web"`         | `gidx index --url-file` or `--sitemap`, and `webSource` |
+| your own string | a `Source` with an `origin`                             |
+| `"source"`      | a `Source` without one                                  |
 
 A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `conflict`. A rebuild keeps other origins' documents unless the embedders changed or the tables that hold them are damaged. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). A [capture service](cli.md#capture-pages-with-a-service) can take the pages in place of the local browser.
 
@@ -267,4 +267,4 @@ A client and a server of the same major version work together whatever their min
 
 A release never shows an index it cannot read as empty. It stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
 
-From 1.0, a release opens every index written by an earlier release of the same major version. When a release changes how an index is stored, it raises the format version, so an earlier release refuses the index, even in a server that is already running. Update every GroveIndex that shares a store together.
+From 1.0, a release opens every index written by an earlier release of the same major version. When a release changes how an index is stored, it raises the format version, and the release before it already reads that format. So [two releases in a row can share an index](operations.md#two-releases-on-one-index), and an older one refuses it, even in a server that is already running.

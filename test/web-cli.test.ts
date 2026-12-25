@@ -73,10 +73,10 @@ async function scratch() {
   return { dir, state, urls, common };
 }
 
-describe("gidx index --urls and --sitemap", () => {
+describe("gidx index --url-file and --sitemap", () => {
   test("pages are found by words and by an example image; unchanged pages are not captured again", async () => {
     const s = await scratch();
-    const first = await json(["index", "--urls", s.urls, ...s.common]);
+    const first = await json(["index", "--url-file", s.urls, ...s.common]);
     assert.equal(first.written, 2);
     assert.deepEqual(first.skipped, []);
 
@@ -91,13 +91,13 @@ describe("gidx index --urls and --sitemap", () => {
     assert.match(readable.stdout, /image tile2/);
 
     const before = web.requests.length;
-    const second = await json(["index", "--urls", s.urls, ...s.common]);
+    const second = await json(["index", "--url-file", s.urls, ...s.common]);
     assert.equal(second.written, 0);
     const gets = web.requests.slice(before).filter((r) => r.path === "/tides");
     assert.ok(gets.length > 0);
     assert.ok(gets.every((r) => r.headers["if-none-match"] === '"tides-1"'));
 
-    const readableIndex = await gidx(["index", "--urls", s.urls, "--rebuild", ...s.common]);
+    const readableIndex = await gidx(["index", "--url-file", s.urls, "--rebuild", ...s.common]);
     assert.match(
       readableIndex.stdout,
       /^indexed: \d+ written, \d+ removed, \d+ images and \d+ texts embedded/,
@@ -119,10 +119,10 @@ describe("gidx index --urls and --sitemap", () => {
     const s = await scratch();
     web.robots.text = "User-agent: *\nDisallow: /orchards\n";
     try {
-      const r = await gidx(["index", "--urls", s.urls, ...s.common]);
+      const r = await gidx(["index", "--url-file", s.urls, ...s.common]);
       assert.equal(r.code, 0, r.stderr);
       assert.match(r.stdout, /skipped: \S+\/orchards \(robots\.txt\)/);
-      const all = await json(["index", "--urls", s.urls, "--ignore-robots", ...s.common]);
+      const all = await json(["index", "--url-file", s.urls, "--ignore-robots", ...s.common]);
       assert.deepEqual(all.skipped, []);
       const found = await json(["find", "cider", "apples", ...s.common]);
       assert.equal(found.hits[0]?.id, web.url("/orchards"));
@@ -131,9 +131,9 @@ describe("gidx index --urls and --sitemap", () => {
     }
   });
 
-  test("a folder with --urls is refused", async () => {
+  test("a folder with --url-file is refused", async () => {
     const s = await scratch();
-    const r = await gidx(["index", s.dir, "--urls", s.urls, "--json", ...s.common]);
+    const r = await gidx(["index", s.dir, "--url-file", s.urls, "--json", ...s.common]);
     assert.equal(r.code, 1);
     assert.equal(JSON.parse(r.stderr).error.code, "invalid_input");
   });
@@ -164,7 +164,7 @@ describe("gidx setup", () => {
   });
 });
 
-describe("gidx index --urls against gidx serve", () => {
+describe("gidx index --url-file against gidx serve", () => {
   let server: ChildProcess;
   let url = "";
   let dir: string;
@@ -215,7 +215,7 @@ describe("gidx index --urls against gidx serve", () => {
       "--state",
       s.state,
     ];
-    const indexed = await json(["index", "--urls", s.urls, ...r]);
+    const indexed = await json(["index", "--url-file", s.urls, ...r]);
     assert.equal(indexed.written, 2);
     const found = await json(["find", "low", "water", "dawn", ...r]);
     assert.equal(found.hits[0]?.id, web.url("/tides"));

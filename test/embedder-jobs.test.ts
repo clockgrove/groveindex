@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Embedder, EmbedderInput, JobStatus } from "../src/embedder.ts";
+import type { Embedder, EmbedderInput, JobEmbeddingStatus } from "../src/embedder.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { pendingWork, refreshTree } from "../src/indexer.ts";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -36,7 +36,7 @@ interface Script {
   submitted: { kind: EmbedderInput; media: string }[];
   polled: string[];
   /** What poll answers for a job id; the default is ready with two segments. */
-  answer: (job: string, n: number) => JobStatus;
+  answer: (job: string, n: number) => JobEmbeddingStatus;
   onPoll?: (job: string) => Promise<void>;
 }
 
@@ -66,7 +66,7 @@ function jobEmbedder(timeoutMs: number, script: Script): Embedder {
   };
 }
 
-const ready = (): JobStatus => ({
+const ready = (): JobEmbeddingStatus => ({
   status: "ready",
   segments: [
     { startS: 0, endS: 2, vector: vec(0, 1) },

@@ -2,7 +2,7 @@ import {
   type Embedder,
   type EmbedderInput,
   type JobEmbedding,
-  type JobStatus,
+  type JobEmbeddingStatus,
   normalize,
 } from "../embedder.ts";
 import { checkDeadline, readFetch } from "../deadline.ts";
@@ -343,7 +343,7 @@ class Hosted implements HostedEmbedder {
           operation()?.addHosted();
           return job;
         },
-        poll: async (job): Promise<JobStatus> => {
+        poll: async (job): Promise<JobEmbeddingStatus> => {
           const r = await this.#job((jobs) => jobs.poll(job));
           if (r.status !== "ready") return r;
           return {

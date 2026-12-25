@@ -162,7 +162,7 @@ interface LocalIndexOptions {
    * Whether what these documents were indexed from is unchanged, for an index without a source;
    * `find` and `status` report it as `fresh`. Such an index is fresh once built when absent.
    */
-  unchanged?: (documents: SourceRow[]) => Promise<boolean>;
+  unchanged?: (documents: RecordedDocument[]) => Promise<boolean>;
   readOnly?: boolean;
   /** The most bytes a pushed document's body may have; 256 MiB when absent. */
   bodyLimit?: number;
@@ -181,6 +181,21 @@ type OpenIndexOptions =
   | ({
       backend: "server";
     } & GroveIndexClientOptions);
+```
+
+### RecordedDocument
+
+```ts
+/** What an index recorded of a source's document when it indexed it. */
+interface RecordedDocument {
+  id: string;
+  /** The source's origin, such as `folder` or `web`. */
+  origin: string;
+  /** The `version` the source gave it. */
+  version: string;
+  /** The hash of its content, as the source gave it. */
+  sha256: string;
+}
 ```
 
 ### Reranker
@@ -785,6 +800,14 @@ interface IndexStatus {
       code: string;
       message: string;
     };
+  };
+  /**
+   * Waiting documents that a later release queued in a format this one does not read, and those
+   * formats. They stay waiting until a release that reads them runs on the index.
+   */
+  newerWork?: {
+    documents: number;
+    formats: number[];
   };
   /**
    * Set once a server has found a file of a table missing or unreadable: the table, and what to do.
@@ -2196,26 +2219,15 @@ interface JobEmbedding {
   /** Submits one input; returns the vendor's job id. */
   submit(kind: EmbedderInput, media: Uint8Array): Promise<string>;
   /** Reads a job's state once. */
-  poll(job: string): Promise<JobStatus>;
+  poll(job: string): Promise<JobEmbeddingStatus>;
 }
 ```
 
-### JobSegment
+### JobEmbeddingStatus
 
 ```ts
-/** One embedding a job returned: its span of the clip in seconds (absent for a whole input such as an image) and its unit vector. */
-interface JobSegment {
-  startS?: number;
-  endS?: number;
-  vector: Float32Array;
-}
-```
-
-### JobStatus
-
-```ts
-/** A job's state as read once. */
-type JobStatus =
+/** An embedding job's state as read once. */
+type JobEmbeddingStatus =
   | {
       status: "processing";
     }
@@ -2227,6 +2239,17 @@ type JobStatus =
       status: "failed";
       reason: string;
     };
+```
+
+### JobSegment
+
+```ts
+/** One embedding a job returned: its span of the clip in seconds (absent for a whole input such as an image) and its unit vector. */
+interface JobSegment {
+  startS?: number;
+  endS?: number;
+  vector: Float32Array;
+}
 ```
 
 ### LocalEndpoint
@@ -3179,25 +3202,6 @@ type Scalar = string | number | boolean;
 type SidecarFields = Record<string, FieldValue | boolean>;
 ```
 
-### SourceRow
-
-```ts
-/** What a tree's row set was built from: one per indexable file. */
-interface SourceRow {
-  tree: string;
-  /** The media's path inside the source, `/`-separated. */
-  path: string;
-  /** The origin that holds this document; a sync of one origin never touches another's. */
-  origin: string;
-  /** The source document's `version`. */
-  version: string;
-  /** sha256 of the file's bytes. */
-  sha256: string;
-  /** Digest of the listed id, URI, text and fields, optionally followed by ":" and a loaded view context digest, then for a recording by what heard it (`heardMark`). */
-  meta: string;
-}
-```
-
 ### StoreSpec
 
 ```ts
@@ -3981,7 +3985,6 @@ type KeyEntry = z.infer<typeof keyEntry>;
 ```ts
 type Mcp = {
   (request: Request): Promise<Response>;
-  forTenant?: (index: Index, state: string) => Mcp;
 };
 ```
 

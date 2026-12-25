@@ -40,8 +40,9 @@ import {
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { GroveIndexError } from "./errors.ts";
+import { readsFormat } from "./index-format.ts";
 import { manifestFiles, newest, versionOf } from "./lance-files.ts";
-import { COPIED, Ledger, LOCAL, WAITING_FILES } from "./ledger.ts";
+import { COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
 import { PartsAhead } from "./parts-copy.ts";
@@ -121,7 +122,11 @@ const REPAIR = "repair";
 export const OWN = /^(?:[^/]+\.lance|ledger|queue|probe)\//;
 /** The folder inside the index folder that holds a running publish's links. */
 const STAGING = "publishing";
-const LAYOUT = createHash("sha256").update(JSON.stringify(COPIED)).digest("hex").slice(0, 16);
+const layoutOf = (tables: Readonly<Record<string, string>>) =>
+  createHash("sha256").update(JSON.stringify(tables)).digest("hex").slice(0, 16);
+const LAYOUT = layoutOf(COPIED);
+/** The copied tables of each ledger this version reads, by layout. */
+const LAYOUTS_READ = new Map(LEDGERS_READ.map((tables) => [layoutOf(tables), tables]));
 /** The hash of the change files so far, with one more. */
 const chained = (chain: string, changes: Uint8Array) =>
   createHash("sha256").update(chain).update(changes).digest("hex");
@@ -1203,7 +1208,9 @@ export class BucketCopy {
       for (const key of own) this.sent.delete(key);
       throw error;
     }
-    const record: Current = { ...last?.record, format, mark, index, tables, ledger: copy };
+    // What a later release has written stays in the copy, and so does its number.
+    const written = Math.max(format, last?.record.format ?? format);
+    const record: Current = { ...last?.record, format: written, mark, index, tables, ledger: copy };
     if (erasures.length) record.erasures = erasures;
     else delete record.erasures;
     this.atHome();
@@ -1426,10 +1433,16 @@ function readable(now: Applied | undefined, format: number): Applied {
       "not_found",
       "The bucket holds no copy of an index: it has no `current`.",
     );
-  if (now.record.format !== format)
+  if (!readsFormat(now.record.format, format))
     throw new GroveIndexError(
       "index_format_unsupported",
       `The copy in the bucket has format ${now.record.format}; this version reads format ${format}.`,
+    );
+  if (!LAYOUTS_READ.has(now.record.ledger.layout))
+    throw new GroveIndexError(
+      "index_format_unsupported",
+      "The ledger in the bucket's copy has tables that this version does not read.",
+      { hint: "Use the version of GroveIndex that wrote it." },
     );
   known(now.record);
   return now;
@@ -1647,7 +1660,6 @@ async function buildLedger(
   if ((await hashOf(part)) !== hash) throw unfit("its base is not the one that was published");
   // Applying a change file answers true also when its table is missing, or the file before it
   // was left out. So the base's tables, and the number, order and bytes of the files, are checked.
-  if (layout !== LAYOUT) throw unfit("its tables are not those of this version");
   if (files.reduce(chained, "") !== chain)
     throw unfit("its change files are not the ones that were published, in their order");
   const db = new DatabaseSync(part);
@@ -1656,12 +1668,12 @@ async function buildLedger(
     db.exec("PRAGMA secure_delete = 1");
     const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table'").all();
     const held = Object.fromEntries(tables.map(({ name, sql }) => [name, sql]));
-    const copied = Object.entries(COPIED).map(([name, columns]) => [
+    const copied = Object.entries(LAYOUTS_READ.get(layout)!).map(([name, columns]) => [
       name,
       `CREATE TABLE ${name}(${columns})`,
     ]);
     if (JSON.stringify(Object.entries(held).sort()) !== JSON.stringify(copied.sort()))
-      throw unfit("its base does not hold this version's tables");
+      throw unfit("its base does not hold the tables it should");
     for (const [i, file] of files.entries())
       if (!db.applyChangeset(file)) throw unfit(`change file ${i + 1} does not fit its base`);
     // With the ledger, in one file: no kill leaves a folder that has the rows' files and not this.
