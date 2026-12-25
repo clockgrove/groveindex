@@ -33,7 +33,6 @@ import { endSignal } from "./deadline.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
-import type { Removal } from "./removal.ts";
 
 /** Where a folder's copy is kept: an `s3://bucket/prefix` address, its endpoint and credentials. */
 export type CopySettings = ObjectStoreSettings & {
@@ -527,7 +526,7 @@ const noFolder = (dir: string, what: string) =>
  * copy over at the same moment.
  */
 export async function adoptCopy(dir: string, settings: CopySettings): Promise<Applied> {
-  // The folder is adopted once the erasure below is recorded. Until then this file says that
+  // The folder is adopted once its ledger is restored. Until then this file says that
   // an adopt began, and the command starts again on such a folder.
   const began = join(dir, ADOPTING);
   if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
@@ -539,7 +538,6 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
     await syncFolders(dir, dir);
     const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION });
     if (!applied) throw lostRace();
-    finishRemovals(dir, applied);
     await rm(began);
     return applied;
   } finally {
@@ -554,31 +552,6 @@ const TRIED = "still damaged";
 
 const lostRace = () =>
   new GroveIndexError("conflict", "Another server took the index's copy over at the same moment.");
-
-/**
- * What a folder that took a copy over still owes. The ledger it restored names every removal that
- * is left to erase, with one exception: a removal that reached the tables of the record's publish
- * after its ledger was cut. The record says whether that can be, and then the first upkeep writes
- * every file again that still holds removed rows, and what no document uses leaves the caches.
- * The writer before kept its list of the copy's files to delete on its own disk, so the first
- * publish of this folder also deletes what the record does not name.
- */
-function finishRemovals(dir: string, { record }: Applied) {
-  const ledger = new Ledger(dir);
-  try {
-    ledger.write(() => {
-      if (record.ahead !== false) {
-        const id = randomUUID();
-        const whole = { id, at: Date.now(), rewrittenAt: 0, vectors: [], media: [], unused: true };
-        ledger.erasure(id, whole satisfies Removal);
-      }
-      ledger.mark("taken", record.mark);
-    });
-    ledger.checkpoint();
-  } finally {
-    ledger.close();
-  }
-}
 
 /**
  * The start of a server whose saves are in the copy before they are answered. Where the bucket
@@ -626,7 +599,6 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
     }
     const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, fresh });
     if (!applied) throw lostRace();
-    finishRemovals(dir, applied);
     return repair;
   } finally {
     bucket.close();
@@ -722,9 +694,8 @@ export class Follower {
     this.closed.abort(new GroveIndexError("unavailable", "The follower was closed."));
     await this.running;
     const format = FOLDER_FORMAT_VERSION;
-    let own: Applied | undefined;
     try {
-      while (!(own = await adopt(this.bucket, this.dir, { format, applied: this.applied }))) {
+      while (!(await adopt(this.bucket, this.dir, { format, applied: this.applied }))) {
         const next = await follow(this.bucket, this.dir, { format, from: this.applied });
         if (next) this.applied = { record: next.record, etag: next.etag };
         if (next?.reset) this.reset();
@@ -737,7 +708,6 @@ export class Follower {
         ? error
         : new GroveIndexError("unavailable", "The copy could not be taken over.", { cause: error });
     }
-    finishRemovals(this.dir, own);
     this.taken = true;
     this.bucket.close();
   }

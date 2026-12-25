@@ -39,6 +39,8 @@ export const LOCAL = {
   home: "mark TEXT NOT NULL",
   /** Parts sent to the copy ahead of the job that names them, and whether each is there. */
   ahead: "name TEXT PRIMARY KEY, done INTEGER NOT NULL",
+  /** The erasures written since a publish cut the ledger, and whether one was rewritten or done. */
+  erasing: "n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, went INTEGER NOT NULL",
   /** Work that is done here and not yet in the copy, with the outbox number that carries each. */
   unpublished: "seq INTEGER PRIMARY KEY, n INTEGER NOT NULL, removal INTEGER NOT NULL",
   /** The waiting saves that a caller's program is preparing, and which program. */
@@ -362,7 +364,7 @@ export class Ledger {
   }
 
   /** Records what an erasure has to do, or with no record that it is done. */
-  erasure(id: string, record?: unknown) {
+  erasure(id: string, record?: Removal) {
     this.write(() => {
       if (record === undefined) this.all("DELETE FROM erasures WHERE id = ?", id);
       else
@@ -371,16 +373,35 @@ export class Ledger {
           id,
           JSON.stringify(record),
         );
-      this.all(
-        `INSERT INTO counter VALUES ('erasures', 1)
-         ON CONFLICT (name) DO UPDATE SET value = value + 1`,
-      );
+      if (this.copied())
+        this.all(
+          "INSERT OR REPLACE INTO erasing(id, went) VALUES (?, ?)",
+          id,
+          Number(!record || record.rewrittenAt > 0),
+        );
     });
   }
 
-  /** How often an erasure was recorded, changed or dropped: a publish sees by it whether one was since its cut. */
-  erasureWrites(): number {
-    return Number(this.get("SELECT value FROM counter WHERE name = 'erasures'")?.value ?? 0);
+  /** The number of the last write of an erasure, which a publish notes when it cuts the ledger. */
+  lastErasing(): number {
+    return Number(this.get("SELECT ifnull(max(n), 0) AS n FROM erasing")?.n);
+  }
+
+  /**
+   * The erasures recorded or added to after the write `n`, as they are now. Nothing when one was
+   * rewritten or done since: its record then no longer says all that a ledger from before needs.
+   */
+  erasuresSince(n: number): Removal[] | undefined {
+    if (this.get("SELECT 1 FROM erasing WHERE n > ? AND went = 1", n)) return undefined;
+    return this.all(
+      "SELECT record FROM erasing JOIN erasures USING (id) WHERE n > ? ORDER BY n",
+      n,
+    ).map(({ record }) => parsed(record));
+  }
+
+  /** Forgets the writes of erasures up to `n`: the copy's ledger has them. */
+  dropErasing(n: number) {
+    this.write(() => this.all("DELETE FROM erasing WHERE n <= ?", n));
   }
 
   /** The state of each of these numbers that the ledger still holds. */

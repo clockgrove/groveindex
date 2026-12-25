@@ -43,6 +43,7 @@ import {
 } from "../src/bucket-copy.ts";
 import { versionOf } from "../src/lance-files.ts";
 import { COPIED, Ledger } from "../src/ledger.ts";
+import type { Removal } from "../src/removal.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -124,6 +125,89 @@ async function folderWithCopy(
   };
   return { bucket, copy, restored, ...folder };
 }
+
+test("an erasure recorded while a publish reads the tables is in the ledger of whoever takes the copy", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy, ledger } = await folderWithCopy(t);
+  const { options } = copy as unknown as { options: { afterCut?: () => Promise<void> } };
+  const removal = (id: string): Removal => ({
+    id,
+    at: 1,
+    rewrittenAt: 0,
+    vectors: [`${id}-vector`],
+    media: [],
+    unused: false,
+    ids: { notes: [`${id}-document`] },
+  });
+  const taken = async () => {
+    const dir = await tempDir("taken");
+    cleanupLast(t, dir);
+    await adopt(bucket, dir, { format });
+    const own = new Ledger(dir);
+    t.after(() => own.close());
+    return { dir, own };
+  };
+  const byId = (all: Removal[]) => all.sort((a, b) => a.id.localeCompare(b.id));
+  ledger.erasure("before", removal("before"));
+  ledger.erasure("grows", removal("grows"));
+  const grown = { ...removal("grows"), vectors: ["one", "two"] };
+  options.afterCut = async () => {
+    ledger.erasure("grows", grown);
+    ledger.erasure("new", removal("new"));
+  };
+  await copy.publish();
+  // Only what the ledger in the copy lacks.
+  assert.deepEqual((await bucket.current()).erasures, [grown, removal("new")]);
+
+  // The first taker is killed before it publishes, so the next one finds them too.
+  const open = [removal("before"), grown, removal("new")];
+  assert.deepEqual(byId((await taken()).own.erasures()), open);
+  const { dir, own } = await taken();
+  assert.deepEqual(byId(own.erasures()), open);
+
+  // Once a ledger with them is in the copy, the record has none.
+  const next = await BucketCopy.open({ dir, ledger: own, bucket, format });
+  t.after(() => next.close());
+  own.erasure("later", removal("later"));
+  await next.publish();
+  assert.equal((await bucket.current()).erasures, undefined);
+  assert.equal((await taken()).own.erasures().length, 4);
+});
+
+test("a publish cuts the ledger again when an erasure went a step on while it read the tables", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy, ledger, restored } = await folderWithCopy(t);
+  const { options } = copy as unknown as { options: { afterCut?: () => Promise<void> } };
+  const removal: Removal = {
+    id: "one",
+    at: 1,
+    rewrittenAt: 0,
+    vectors: ["a"],
+    media: [],
+    unused: false,
+  };
+  const steps = [
+    () => ledger.erasure("one", { ...removal, rewrittenAt: 2, vectors: [] }),
+    () => ledger.erasure("one"),
+  ];
+  let cuts = 0;
+  options.afterCut = async () => {
+    cuts++;
+    // It is recorded and rewritten between one cut and the next, then done between two more.
+    ledger.erasure("one", removal);
+    steps.shift()?.();
+    if (!steps.length) options.afterCut = async () => void cuts++;
+  };
+  const before = bucket.swaps();
+  await copy.publish();
+  assert.deepEqual([cuts, bucket.swaps() - before], [3, 1]);
+  assert.equal((await bucket.current()).erasures, undefined);
+  const own = new Ledger((await restored()).dir);
+  t.after(() => own.close());
+  assert.deepEqual(own.erasures(), []);
+});
 
 test("a folder is published and restored, and an idle folder sends nothing", {
   skip: noBucket,
@@ -407,7 +491,8 @@ test("a planned handover from a record that is behind is refused, and lands afte
   const ledger = new Ledger(follower.dir);
   t.after(() => ledger.close());
   const { mark: landed, index } = taken!.record;
-  assert.deepEqual(ledger.marks(), { landed, index, queue: '["queue/request-2"]' });
+  const queue = '["queue/request-2"]';
+  assert.deepEqual(ledger.marks(), { landed, taken: landed, index, queue });
   await work();
   await assert.rejects(copy.publish(), Replaced);
 });
