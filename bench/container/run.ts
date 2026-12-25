@@ -473,7 +473,7 @@ async function main() {
   const BATCH = 20;
   /** Enough for a 95% that is not the slowest one. */
   const PUTS = 40;
-  type Added = { put: number; found: number };
+  type Added = { put: number; found: number; timing: string | null };
 
   async function timed(kind: "words" | "like", skip = 0): Promise<Timings & { colo?: string }> {
     const all = queries(kind, skip + count + BATCH, lines).slice(skip);
@@ -557,6 +557,8 @@ async function main() {
       );
       adds.push(`| \`${size}\` | ${cells.join(" | ")} | ${rest.length} | ${first.put} ms |`);
       console.log(adds.at(-1));
+      for (const { put, timing } of added.toSorted((a, b) => b.put - a.put))
+        console.log(`Put in ${put} ms: ${timing}`);
     } finally {
       searching = false;
       if (ids.length) await call("/remove", { ids });
@@ -565,7 +567,11 @@ async function main() {
 
   /** Changes a field of 1% of the documents each minute. */
   async function whileChanging(size: string) {
-    const client = new GroveIndexClient({ url: driver, key: writer.secret, fetch: through });
+    const client = new GroveIndexClient({
+      url: driver,
+      key: writer.secret,
+      fetch: watched(through),
+    });
     const ids = Array.from({ length: documents }, (_, n) => idOf(n));
     let working = true;
     // Of the server itself: its whole disk, the image included, and the index folder on it.

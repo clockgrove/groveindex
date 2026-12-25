@@ -54,7 +54,7 @@ import {
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, EmbedderRecord, FieldValue, Row, SourceRow, Store } from "./store.ts";
-import { failureOf, operate, Operation, operation } from "./telemetry.ts";
+import { failureOf, operate, Operation, operation, spent, staged } from "./telemetry.ts";
 import { heardOtherwise, hearing, markOf } from "./transcriber.ts";
 
 /** The documents one step takes. A save waits for at most one step of another's work. */
@@ -276,6 +276,16 @@ export class FolderSaves {
   private readonly took = new Map<number, { row: Waiting; taken: Taken }>();
   /** One caller of this program at a time asks for the step lock: the others learn from it. */
   private readonly asking = slots(1);
+
+  /** Runs a caller's work in its turn, and notes how long it waited for that. */
+  private turn(turns: ReturnType<typeof slots>, work: () => Promise<void>): Promise<void> {
+    const began = performance.now();
+    return turns(() => {
+      spent("turn", began);
+      return work();
+    });
+  }
+
   private blocked?: IngestJobStatus["blocked"];
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
@@ -1216,14 +1226,16 @@ export class FolderSaves {
       };
       let wrote = false;
       if (mine().length < only.length)
-        await this.asking(async () => {
+        await this.turn(this.asking, async () => {
           if (mine().length === only.length) return;
           const held = await store.hold({ signal: this.stopping.signal });
           try {
             // Oldest first, as many as a step takes, until this caller's are among them.
             while (!mine().length) {
               const waiting = [...this.waited].filter((seq) => !this.took.has(seq));
-              const taken = await this.take(ledger, asked, [...new Set([...only, ...waiting])]);
+              const taken = await staged("read", () =>
+                this.take(ledger, asked, [...new Set([...only, ...waiting])]),
+              );
               if (!taken?.rows.some(({ seq }) => !this.took.has(seq))) break;
               for (const row of taken.rows) this.took.set(row.seq, { row, taken });
             }
@@ -1242,7 +1254,7 @@ export class FolderSaves {
       if (puts.length)
         // The callers' saves are made one after another, beside the one step of the jobs: the
         // models hold the work of two steps at most.
-        await this.callers(async () => {
+        await this.turn(this.callers, async () => {
           const began = performance.now();
           const files = new Map<string, QueueFile>();
           for (const { row, taken } of puts) {
@@ -1250,7 +1262,12 @@ export class FolderSaves {
             // Replaced or taken back since it was taken: nothing is spent on it.
             if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
             try {
-              made.set(row.seq, await outside(() => this.make(row, files, taken.known, false)));
+              made.set(
+                row.seq,
+                await staged("make", () =>
+                  outside(() => this.make(row, files, taken.known, false)),
+                ),
+              );
             } catch (error) {
               // Ended with the index or by its caller, which is no fault of the document.
               if (this.stopping.signal.aborted || endSignal()?.aborted) throw error;
@@ -1269,7 +1286,7 @@ export class FolderSaves {
         return only.some((seq) => states.get(seq) === "waiting" && this.took.has(seq));
       };
       if (!wrote)
-        await this.asking(async () => {
+        await this.turn(this.asking, async () => {
           if (!left()) return;
           const held = await store.hold();
           try {
@@ -1287,7 +1304,7 @@ export class FolderSaves {
 
   /** The commit of a step's rows, and what goes through on a full disk when it fails. */
   private async committed(ledger: Ledger, taken: Taken, made: Map<number, Made | "unchanged">) {
-    const { rows, read } = await this.ready(ledger, taken, made);
+    const { rows, read } = await staged("read", () => this.ready(ledger, taken, made));
     try {
       await finishChanges(() => this.commit(ledger, rows, made, read));
     } catch (error) {

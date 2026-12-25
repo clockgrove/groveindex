@@ -99,7 +99,7 @@ export function counted(files: Iterable<{ path: string; bytes: number }>): Store
 }
 
 /** A search or a write that takes longer is logged with where its time went. */
-const SLOW = { search: 2_000, write: 60_000 };
+const SLOW = { search: 2_000, write: 3_000 };
 
 /**
  * A `fetch` for the client of a long run. It logs every attempt that fails or is slow: what it was,

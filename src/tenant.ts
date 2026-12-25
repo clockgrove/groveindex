@@ -385,9 +385,13 @@ export class Tenant {
    * that saves made at the same time share one change of the copy.
    */
   private async saved<T>(work: () => Promise<T>, index: Index): Promise<T> {
-    const result = await this.write(index, () => confirmedLater(work));
-    if (index instanceof LocalIndex) await index.confirmed();
-    return result;
+    const save = async () => {
+      const result = await this.write(index, () => confirmedLater(work));
+      if (index instanceof LocalIndex) await index.confirmed();
+      return result;
+    };
+    const store = index instanceof LocalIndex ? index.lanceStore : undefined;
+    return store ? store.beside(save) : save();
   }
 
   /**
