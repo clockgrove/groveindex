@@ -13,6 +13,7 @@ import {
 import { readForWrite } from "../store.ts";
 import { gated, transcriberNotNamed } from "../transcriber.ts";
 import { type IndexState, invalid } from "./state.ts";
+import { staged } from "../telemetry.ts";
 import { upkeep } from "./upkeep.ts";
 import { folderSaves } from "./jobs.ts";
 
@@ -43,16 +44,18 @@ export async function put(
   const unread: UnreadDocument[] = [];
   const sent: Awaited<ReturnType<typeof readPut>>[] = [];
   for (const d of given) {
-    const read = await outside(() => readPut(d, limit, within));
+    const read = await staged("convert", () => outside(() => readPut(d, limit, within)));
     sent.push(read);
-    const { source, loaded, warnings } = await outside(() =>
-      canonicalizePut(
-        read.doc,
-        index.o.fields,
-        options,
-        limit,
-        read.sourcePath,
-        index.passageModel,
+    const { source, loaded, warnings } = await staged("convert", () =>
+      outside(() =>
+        canonicalizePut(
+          read.doc,
+          index.o.fields,
+          options,
+          limit,
+          read.sourcePath,
+          index.passageModel,
+        ),
       ),
     );
     docs.push(source);
@@ -76,7 +79,7 @@ export async function put(
           heardBy(index.listening()),
         );
       });
-    const changes = await (folder ? folder.steady(read) : read());
+    const changes = await staged("read", () => (folder ? folder.steady(read) : read()));
     const stale = new Set(changes.stale.map((d) => d.id));
     const t = index.o.transcriber;
     const named = t !== undefined && options.transcriber === t.id;

@@ -89,6 +89,7 @@ import {
   resetOriginPaths,
   VECTOR_COLUMN_PREFIX,
 } from "./store.ts";
+import { operate, Operation, spent, staged } from "./telemetry.ts";
 import { HEARD, heardMark } from "./transcriber.ts";
 import { compileFilter } from "./where.ts";
 import type {
@@ -736,7 +737,7 @@ export class LanceStore implements Store {
    */
   async hold(o: { signal?: AbortSignal } = {}): Promise<{ release(): Promise<void> }> {
     await mkdir(this.dir, { recursive: true });
-    const held = this.took(await this.waited("step", o.signal));
+    const held = this.took(await staged("lock", () => this.waited("step", o.signal)));
     try {
       await this.finishDrops();
     } catch (error) {
@@ -902,7 +903,7 @@ export class LanceStore implements Store {
     await mkdir(this.dir, { recursive: true });
     // Media that was sent and that no job came to name makes way first.
     const { withRoom } = await import("./parts.ts");
-    await withRoom(this.dir, () => this.roomNow(bytes));
+    await staged("room", () => withRoom(this.dir, () => this.roomNow(bytes)));
   }
 
   /** As `room`, of the disk as it is. */
@@ -1298,7 +1299,8 @@ export class LanceStore implements Store {
     // own record names is in the cache before the record is, or it could come after that look.
     if (changes.vectors.length && (changes.empty || namesOne(removals, changes.vectors))) {
       await this.room(sizeOfAll(changes.vectors));
-      await this.mergeInto("vectors", changes.vectors.splice(0));
+      const cached = changes.vectors.splice(0);
+      await staged("cache", () => this.mergeInto("vectors", cached));
     }
     if (changes.empty && !removals.length) return;
     const ledger = await this.ledger(true);
@@ -1373,8 +1375,8 @@ export class LanceStore implements Store {
     const cache = cached.length ? await this.table("vectors", "write") : undefined;
     // Both have ended when this answers, also when one fails: nothing is written without the lock.
     const [saved, kept] = await Promise.allSettled([
-      save(),
-      cache && this.mergeRows(cache, "vectors", cached),
+      staged("documents", save),
+      cache && staged("cache", () => this.mergeRows(cache, "vectors", cached)),
     ]);
     // Damage fails the save, or nobody would hear of it. Any other failure of the cache does not:
     // the documents have their vectors themselves, and a cache that lacks some costs a rebuild time.
@@ -2149,19 +2151,40 @@ export class LanceStore implements Store {
     if (this.closed) return;
     this.tendAgain = true;
     // It outlives the call that found it due.
-    this.tending ??= finishChanges(async () => {
-      try {
-        while (this.tendAgain && !this.closed) {
-          this.tendAgain = false;
-          await this.tend();
+    this.tending ??= finishChanges(() =>
+      // Nor does what it does count as that call's.
+      operate(new Operation(), async () => {
+        try {
+          while (this.tendAgain && !this.closed) {
+            this.tendAgain = false;
+            await this.tend();
+          }
+        } catch (error) {
+          // What is left to do is still due at the next look.
+          void this.suspect(error);
+        } finally {
+          this.tending = undefined;
         }
-      } catch (error) {
-        // What is left to do is still due at the next look.
-        void this.suspect(error);
-      } finally {
-        this.tending = undefined;
-      }
-    });
+      }),
+    );
+  }
+
+  /** When the upkeep that runs began its work, and how long those before it worked together. */
+  private readonly worked = { since: undefined as number | undefined, ms: 0 };
+  private get workedMs(): number {
+    const { since, ms } = this.worked;
+    return ms + (since === undefined ? 0 : performance.now() - since);
+  }
+
+  /** Runs a save, and notes in its operation how long this program's upkeep worked beside it. */
+  async beside<T>(save: () => Promise<T>): Promise<T> {
+    const before = this.workedMs;
+    try {
+      return await save();
+    } finally {
+      const ms = this.workedMs - before;
+      if (ms > 0) spent("upkeep", performance.now() - ms);
+    }
   }
 
   /** After a write to a folder: what it gathered is committed, and the upkeep starts if due. */
@@ -2284,6 +2307,7 @@ export class LanceStore implements Store {
     // Another call does it.
     if (!held) return alone?.release();
     const turn: Turn = { held };
+    this.worked.since = performance.now();
     try {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
@@ -2330,6 +2354,8 @@ export class LanceStore implements Store {
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
+      this.worked.ms = this.workedMs;
+      this.worked.since = undefined;
       turn.held?.release();
       await alone?.release();
     }

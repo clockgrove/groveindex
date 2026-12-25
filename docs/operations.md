@@ -194,7 +194,23 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `message`           | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code.                                                                                              |
 | `usage`             | both             | The units used, below.                                                                                                                                                                   |
 
-Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search each of its stages. Stages can overlap.
+Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search or a save each of its stages. Stages can overlap. Those of a search are in the [metrics](#metrics). Those of a save:
+
+| Stage       | What the save did                                                      |
+| ----------- | ---------------------------------------------------------------------- |
+| `convert`   | Read and converted what was sent.                                      |
+| `read`      | Read what the index holds of its documents.                            |
+| `room`      | Checked the room on the disk.                                          |
+| `turn`      | Waited for the saves of other callers.                                 |
+| `lock`      | Waited for the folder's lock, which jobs and other programs also take. |
+| `make`      | Cut the documents and ran the models, `embed` included.                |
+| `ledger`    | Wrote the folder's ledger.                                             |
+| `documents` | Wrote the documents table.                                             |
+| `cache`     | Wrote the vector cache.                                                |
+| `copy`      | Waited for the folder's copy in a bucket, where saves wait for it.     |
+| `upkeep`    | Ran beside the folder's upkeep for this long.                          |
+
+When saves are written together, the time of the write is in one of them, and the others have it in `turn`.
 
 A field with no value is left out.
 

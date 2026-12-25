@@ -219,8 +219,10 @@ it("times searches of a server through the caller's Worker", async (t) => {
   const added = (await (await call("/add", { id: "bench-added-0" })).json()) as {
     put: number;
     found: number;
+    timing: string;
   };
   assert.ok(added.put > 0 && added.found >= added.put);
+  assert.match(added.timing, /\bdocuments;dur=/);
   const removed = await (await call("/remove", { ids: ["bench-added-0"] })).json();
   assert.equal((removed as { removed: number }).removed, 1);
   env.SIGNING_KEY_ID = "unknown";

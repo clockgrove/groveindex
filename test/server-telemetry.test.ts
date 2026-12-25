@@ -211,7 +211,13 @@ it("reports the memory and the caches, and the stages of a find", async (t) => {
   const dir = await tempDir("telemetry");
   cleanupLast(t, dir);
   const { close, call, logged, metrics } = await served(t, { dir });
-  await call("/v1/collections/a/put", { documents: { id: "one", markdown: "a cobalt harbour" } });
+  const saved = await call("/v1/collections/a/put", {
+    documents: { id: "one", markdown: "a cobalt harbour" },
+  });
+  const steps = saved.headers.get("server-timing")!;
+  const stages = ["convert", "read", "room", "turn", "lock", "make", "embed", "ledger"];
+  for (const stage of [...stages, "documents", "cache"])
+    assert.match(steps, new RegExp(`\\b${stage};dur=\\d`), stage);
   const scrape = async () =>
     parse(await (await call("/metrics", undefined, metrics.secret)).text());
   const found = await call("/v1/collections/a/find", { words: "cobalt" });
