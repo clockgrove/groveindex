@@ -19,6 +19,7 @@ import {
 } from "./catalog.ts";
 import { pricesFor } from "./prices.ts";
 import {
+  cloudflareIds,
   type HostedInput,
   loadRoute,
   type Retention,
@@ -65,7 +66,7 @@ export interface HostedOptions {
   /**
    * `"zero"` (default) asks the cloudflare, gateway and openrouter routes for zero data retention; a model with no such host fails with its typed error.
    * `"provider-terms"` omits that request, so inputs go under the serving host's own retention terms (openrouter pins the catalog's retaining host where it has one).
-   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`, as does Google's own model on the cloudflare route.
+   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`, as do Google's and OpenAI's own models on the cloudflare route.
    */
   retention?: Retention;
   /** Called after each successful request with what it used and cost. An error it throws reaches the caller as thrown and stops the call; that request is already in `usage`. */
@@ -267,21 +268,7 @@ class Hosted implements HostedEmbedder {
           );
         }
       }
-      const identifier = (name: string) => {
-        const value = (options.env ?? process.env)[name];
-        if (!value)
-          throw new GroveIndexError(
-            "credential_missing",
-            `the environment variable ${name} is not set`,
-          );
-        if (!/^[a-zA-Z0-9_-]+$/.test(value))
-          throw new GroveIndexError("invalid_input", `invalid Cloudflare identifier in ${name}`);
-        return value;
-      };
-      this.#cloudflare = {
-        accountId: identifier(options.accountIdEnv ?? "CLOUDFLARE_ACCOUNT_ID"),
-        gatewayId: identifier(options.gatewayIdEnv ?? "CLOUDFLARE_GATEWAY_ID"),
-      };
+      this.#cloudflare = cloudflareIds(options, options.env ?? process.env);
     }
     const dimension = options.dimension ?? known?.dims;
     if (dimension === undefined) {

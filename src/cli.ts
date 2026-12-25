@@ -551,7 +551,7 @@ export function build(io: Io): Command {
     )
     .option(
       "--reranker-key-env <name>",
-      "environment variable holding the hosted reranker's key (default AI_GATEWAY_API_KEY or OPENROUTER_API_KEY, by route)",
+      "environment variable holding the hosted reranker's key (default AI_GATEWAY_API_KEY, OPENROUTER_API_KEY or CLOUDFLARE_API_TOKEN, by route)",
     )
     .option("--text-url <url>", "OpenAI-compatible local embeddings base URL, including /v1")
     .option("--text-model <name>", "model served at --text-url instead of Bekko")
