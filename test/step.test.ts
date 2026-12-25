@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readdir, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Table } from "@lancedb/lancedb";
 import * as lancedb from "@lancedb/lancedb";
 import { refuseNetworkDrive } from "../src/durable.ts";
 import { LanceStore, type LanceStoreOptions } from "../src/lance-store.ts";
@@ -307,11 +310,11 @@ test("upkeep that fails blocks no later write", { timeout }, async (t) => {
   const upkeep = store as unknown as {
     lostUpkeep: boolean;
     eraseDue(): Promise<boolean>;
-    erase(): Promise<void>;
+    eraseNow(): Promise<void>;
   };
   let failed = 0;
   upkeep.eraseDue = async () => true;
-  upkeep.erase = async () => {
+  upkeep.eraseNow = async () => {
     failed++;
     throw new Error("the upkeep failed");
   };
@@ -355,10 +358,10 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
     })),
   );
   const held = await lock(dir, "step");
-  const upkeep = store as unknown as { lostUpkeep: boolean; yielding?: AbortController };
+  const upkeep = store as unknown as { lostUpkeep: boolean; yielding: Set<unknown> };
   upkeep.lostUpkeep = true;
   store.upkeepSoon();
-  await until(async () => upkeep.yielding !== undefined);
+  await until(async () => upkeep.yielding.size > 0);
   assert.ok((await outsideTextIndex(dir)) > 500);
   const behind = index.put(note("behind"));
   await until(async () => ledger.waiting().length === 1);
@@ -392,6 +395,198 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
   // The replaced files go at the next look, once no search can be reading them.
   t.mock.timers.tick(180_000);
   assert.deepEqual(await index.finishRemoval(), { complete: true });
+});
+
+test("the next upkeep deletes the files of one that failed or was killed", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  for (const id of ["a", "b", "c"]) await index.put(note(id));
+  await store.idle();
+  const { rowsName } = store["layout"];
+  // As LanceDB does: the merged files are written, and then the commit fails.
+  const stray = join(dir, `${rowsName}.lance`, "data", `${"0".repeat(50)}.lance`);
+  for (const reason of ["Retryable commit conflict for version 9", "No space left on device"]) {
+    await store["tend"](true);
+    const table = (await store["table"](rowsName, "read"))!;
+    const failed = t.mock.method(table, "optimize", async () => {
+      failed.mock.restore();
+      await writeFile(stray, "merged");
+      throw new Error(reason);
+    });
+    await store["tend"](true).catch(() => {});
+    assert.ok(existsSync(stray), reason);
+    await store["tend"](true);
+    assert.ok(!existsSync(stray), reason);
+  }
+  await index.close();
+  await writeFile(stray, "merged");
+  const next = await program(t, dir);
+  // Beside a save of this program: its files have no version yet either.
+  const saving = await next.store.hold();
+  const upkeep = next.store["tend"](true);
+  await sleep(100);
+  assert.ok(existsSync(stray), "a save holds the lock");
+  await saving.release();
+  await upkeep;
+  assert.ok(!existsSync(stray), "killed");
+  assert.deepEqual(await ids(next.index), ["a", "b", "c"]);
+});
+
+test("a version replaced less than two minutes ago stays for its readers, and a removal is not complete before it goes", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  await index.put([note("a"), note("removed")]);
+  await index.remove("removed");
+  await store.erase({ removed: true });
+  const reader = await documents(dir);
+  await reader.checkout(await reader.version());
+  // LanceDB dates its versions by its own clock.
+  await sleep(1100);
+  const replaced = Date.now();
+  await sleep(10);
+  await index.put(note("b"));
+  await store.idle();
+  t.mock.timers.enable({ apis: ["Date"], now: replaced + 120_000 });
+  await store.optimize();
+  assert.equal((await store.erase()).complete, false);
+  assert.ok((await reader.query().toArray()).length > 0);
+  t.mock.timers.setTime(replaced + 60 * 60_000);
+  assert.equal((await store.erase()).complete, true);
+  await assert.rejects(reader.query().toArray());
+
+  // A clock that was set back: the third version was replaced after the cutoff, not before it.
+  const versions = [100, 300, 200, 310].map((at, i) => ({
+    version: i + 1,
+    timestamp: new Date(at * 1000),
+  }));
+  const table = { listVersions: async () => versions } as unknown as Table;
+  const { first, before } = await store["staying"]("any", table, 300_000);
+  assert.deepEqual([first, before], [3, 199_000]);
+});
+
+test("the upkeep waits for a program that writes while a long write of its own pauses", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const [{ store }, other] = [await program(t, dir), await program(t, dir)];
+  const long = await store.hold();
+  const asked = other.store.hold();
+  await sleep(50);
+  const paused = store.breathe();
+  const writing = await asked;
+  let free = false;
+  const turn: Parameters<(typeof store)["alone"]>[0] = { held: undefined };
+  const upkeep = store["alone"](turn).then(async (alone) => {
+    assert.ok(alone && free, "it has the lock, and only once the other program let go");
+    turn.held?.release();
+    await alone.release();
+  });
+  await sleep(100);
+  free = true;
+  await writing.release();
+  await paused;
+  assert.ok(store["slot"], "the long write can pause again");
+  await long.release();
+  await upkeep;
+});
+
+/** Two documents and a removed one, whose files a call of `erase` is to write again. */
+async function removing(t: TestContext) {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  await index.put([note("a"), note("b"), note("removed")]);
+  await index.remove("removed");
+  await store.idle();
+  const own = store as unknown as { rewrite(): Promise<void>; short: boolean; untidy: boolean };
+  return { dir, index, store, own, rewrite: own.rewrite.bind(store) };
+}
+
+test("a removal writes no file while the upkeep deletes those without a version", {
+  timeout,
+}, async (t) => {
+  const { index, store, own, rewrite } = await removing(t);
+  const [pruning, asked] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let deleting = false;
+  let beside = false;
+  const table = (await store["table"](store["layout"].rowsName, "read"))!;
+  const optimize = table.optimize.bind(table);
+  const prune = t.mock.method(table, "optimize", async (o: Parameters<typeof optimize>[0]) => {
+    prune.mock.restore();
+    assert.ok(o?.deleteUnverified);
+    deleting = true;
+    pruning.resolve();
+    await asked.promise;
+    const done = await optimize(o);
+    deleting = false;
+    return done;
+  });
+  Object.assign(own, { untidy: true, short: true });
+  store.upkeepSoon();
+  await pruning.promise;
+  // The removal either waits for the upkeep, or is at its files already.
+  const idle = store.idle.bind(store);
+  t.mock.method(store, "idle", () => {
+    asked.resolve();
+    return idle();
+  });
+  t.mock.method(own, "rewrite", async () => {
+    beside ||= deleting;
+    asked.resolve();
+    await rewrite();
+  });
+  await store.erase({ removed: true });
+  assert.ok(!beside);
+  assert.deepEqual(await ids(index), ["a", "b"]);
+});
+
+test("an upkeep that comes while a removal is at work leaves the lock to it", {
+  timeout,
+}, async (t) => {
+  const { dir, index, store, own, rewrite } = await removing(t);
+  t.mock.method(own, "rewrite", async () => {
+    await store["tend"](true);
+    assert.equal(tryLock(dir, "upkeep"), undefined, "the removal has it");
+    await rewrite();
+  });
+  await store.erase({ removed: true });
+  const free = tryLock(dir, "upkeep");
+  assert.ok(free, "nobody has it");
+  free.release();
+  assert.deepEqual(await ids(index), ["a", "b"]);
+});
+
+test("a save needs room for the indexes in use, not for the replaced ones", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  let free = 1 << 30;
+  const { index, store } = await program(t, dir, { freeBytes: async () => free });
+  await index.put(note("a"));
+  await store.optimize();
+  const { rowsName } = store["layout"];
+  // As a replaced index that waits to go.
+  const old = join(dir, `${rowsName}.lance`, "_indices", "replaced");
+  await mkdir(old);
+  await writeFile(join(old, "page_data.lance"), Buffer.alloc(16 << 20));
+  free = 12 << 20;
+  assert.deepEqual((await index.put(note("b"))).writtenIds, ["b"]);
+  // Too little to write the table again: the upkeep merges no files.
+  const fragments = async () => (await (await documents(dir)).stats()).fragmentStats.numFragments;
+  const before = await fragments();
+  assert.ok(before > 1);
+  free = 4 << 20;
+  await store.optimize();
+  assert.equal(await fragments(), before);
+  await assert.rejects(index.put(note("c")), { code: "disk_full" });
+  // A refused save has the upkeep delete what was replaced.
+  assert.ok(store["short"]);
+  free = 1 << 30;
+  await store.optimize();
+  assert.equal(await fragments(), 1);
 });
 
 /** An embedder that stops at one text until it is let go. */

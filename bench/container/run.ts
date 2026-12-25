@@ -4,7 +4,7 @@
  * It deploys two Workers, the template's and the caller beside it, and removes both and the server's
  * container at the end. Each run measures a copy of the kept collection. `--remove` only removes what the run of `BENCH_NAME` left, its own index
  * included. `--proof` checks removal, filters and kills on one size and image in place of
- * the times, and `--soak <minutes>` works that long. `--awake <minutes>` checks that the full image is
+ * the times, and `--soak <minutes>` works that long. `--changes <minutes>` changes fields that long. `--awake <minutes>` checks that the full image is
  * always on, and leaves it without requests that long. `--region ENAM` keeps the container in one of
  * Cloudflare's regions, and stops the run when the bucket is in another. `--awake` makes its own there.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
@@ -269,6 +269,7 @@ async function main() {
       awake: { type: "string", default: "0" },
       size: { type: "string", default: "standard-2" },
       short: { type: "boolean", default: false },
+      changes: { type: "string", default: "0" },
       region: { type: "string" },
     },
   });
@@ -565,21 +566,61 @@ async function main() {
   async function whileChanging(size: string) {
     const client = new GroveIndexClient({ url: driver, key: writer.secret, fetch: through });
     const ids = Array.from({ length: documents }, (_, n) => idOf(n));
-    const { answered, visible } = await changing({ client }, ids, "part", values.short ? 1 : 10);
-    const cells = [answered, visible].flatMap((times) => [
-      `${percentile(times, 50)} ms`,
-      `${percentile(times, 95)} ms`,
-    ]);
+    let working = true;
+    // Of the server itself: its whole disk, the image included, and the index folder on it.
+    const disk = { size: 0, before: 0, most: 0, folder: 0, folderMost: 0 };
+    const look = async () => {
+      const said = await call<string>("/machine");
+      const [, size, free, folder] =
+        /disk (\d+) MiB, free (\d+) MiB, index (\d+) MiB/.exec(said)?.map(Number) ?? [];
+      if (size === undefined || free === undefined || folder === undefined)
+        throw new Error(`The server says nothing of its disk: ${said}`);
+      disk.size = size;
+      disk.before ||= size - free;
+      disk.folder ||= folder;
+      disk.most = Math.max(disk.most, size - free);
+      disk.folderMost = Math.max(disk.folderMost, folder);
+      console.log(`Disk: ${size - free} of ${size} MiB used, the index folder ${folder} MiB`);
+    };
+    await look();
+    const looking = (async () => {
+      while (working) {
+        await sleep(5_000);
+        await look().catch((error) => console.log(redacted(`${error}`)));
+      }
+    })();
+    const minutes = Number(values.changes) || (values.short ? 1 : 10);
+    const { answered, visible } = await changing({ client }, ids, "part", minutes).finally(
+      async () => {
+        working = false;
+        await looking;
+        const { before, most, folder, folderMost } = disk;
+        const cells = [documents, disk.size, before, most, folder, folderMost];
+        disks.push(`| \`${size}\` | ${cells.join(" | ")} |`);
+        console.log(disks.at(-1));
+      },
+    );
+    // The longest too: a save can wait for an upkeep that writes a whole table.
+    const cells = [answered, visible].flatMap((times) =>
+      [50, 95, 100].map((p) => `${percentile(times, p)} ms`),
+    );
     changes.push(`| \`${size}\` | ${documents} | ${cells.join(" | ")} | ${visible.length} |`);
     console.log(changes.at(-1));
   }
 
+  const disks = [
+    "",
+    "The server's disk while the field changed, in MiB, asked of it every 5 seconds. What is used includes the image.",
+    "",
+    "| Size | Documents | Disk | Used before | Used at most | Index folder before | Index folder at most |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
   const changes = [
     "",
     "A field of 1% of the documents changed each minute, in ten patches. `Visible` counts from the start of a patch to the first search with a filter that finds all of it.",
     "",
-    "| Size | Documents | Answered p50 | Answered p95 | Visible p50 | Visible p95 | Patches |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Size | Documents | Answered p50 | Answered p95 | Answered longest | Visible p50 | Visible p95 | Visible longest | Patches |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const adds = [
     "",
@@ -853,7 +894,7 @@ async function main() {
       }
     }
     say("");
-    for (const line of [...puts, ...placed, ...details, ...adds, ...changes]) say(line);
+    for (const line of [...puts, ...placed, ...details, ...adds, ...changes, ...disks]) say(line);
   } finally {
     await removeAll();
     await own?.empty();
