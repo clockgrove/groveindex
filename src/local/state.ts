@@ -1,4 +1,5 @@
 /** The state an index's operations share. */
+import type { BlobSource } from "../blob-source.ts";
 import { checkDeadline } from "../deadline.ts";
 import { resolve } from "node:path";
 import { type Embedder, passageModelOf } from "../embedder.ts";
@@ -67,6 +68,9 @@ export class IndexState {
   standby?: () => NonNullable<import("../contract/status.ts").IndexStatus["copy"]>;
 
   opened?: Promise<FolderSaves>;
+
+  /** Where its jobs read a document given by hash. */
+  blobs?: BlobSource | undefined;
 
   /** What a folder's write under the step lock left to erase once the lock is released. */
   tidyNext?: EraseOptions;
