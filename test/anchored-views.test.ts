@@ -81,6 +81,31 @@ it("finds the text around a transcript as well as what was said", async () => {
   );
 });
 
+it("finds a video scene by its description and by the text on screen, at the same moment", async () => {
+  // As GroveConvert writes a scene: two segments of one anchor.
+  const described = "*A sailor lights a lantern.*";
+  const shown = "> Harbour closed";
+  const markdown = `${described}\n\n${shown}\n`;
+  const start = markdown.indexOf(shown);
+  const document = {
+    ...wrapMarkdown(markdown),
+    anchors: [{ id: "a1", startS: 3, endS: 8 }],
+    segments: [
+      { start: 0, end: described.length, anchors: ["a1"], source: "generated" as const },
+      { start, end: start + shown.length, anchors: ["a1"] },
+    ],
+  };
+  const index = await open();
+  await index.put({ id: "film", document });
+  for (const [words, text] of [
+    ["lantern", "A sailor lights a lantern."],
+    ["harbour", "Harbour closed"],
+  ]) {
+    const [hit] = (await index.find({ words: words! })).hits;
+    assert.deepEqual([hit?.id, hit?.text, hit?.anchor], ["film", text, { startS: 3, endS: 8 }]);
+  }
+});
+
 describe("markdown views", () => {
   it("anchors a hit to its heading path and keeps the whole file as the document text", async () => {
     const index = await open();
