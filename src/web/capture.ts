@@ -48,6 +48,13 @@ export async function fetchedPage(url: string, response: Response): Promise<Fetc
   };
 }
 
+/** The page's host did not answer, which says nothing of the page. The listing goes on without it. */
+export class PageUnreachable extends GroveIndexError {
+  constructor(url: string, cause: unknown) {
+    super("remote_failed", `${url} cannot be reached.`, { details: { url }, cause });
+  }
+}
+
 export interface ProcessedPage {
   page: CapturedPage;
   tiles: Uint8Array[];
