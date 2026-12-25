@@ -327,11 +327,11 @@ test("two servers on one folder publish in turn, and a follower answers searches
   await until(
     async () => (await ids(follower.client)).join() === [...all.slice(1), "new"].sort().join(),
   );
-  // A folder that holds an index never follows.
-  await assert.rejects(serve(dir, ["--follow"]), /holds an index of its own/);
-
+  // A folder that holds an index never follows, in use or not.
+  await assert.rejects(serve(dir, ["--follow"]), /store_locked/);
   await one.stop();
   await two.stop();
+  await assert.rejects(serve(dir, ["--follow"]), /holds an index of its own/);
   assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
 });
 
