@@ -2585,7 +2585,7 @@ interface SetupOptions {
 ### HOSTED_RERANKERS
 
 ```ts
-/** The hosted rerankers, by `<route>/<vendor>/<model>`. */
+/** The hosted rerankers with known settings, by `<route>/<vendor>/<model>`. Any other reranking model can be named too. */
 const HOSTED_RERANKERS: {
     readonly "gateway/typesafe-ai/jev-1.16.0": {
         readonly kind: "decision";
@@ -2730,7 +2730,8 @@ interface HostedOptions {
 ### HostedRerankerName
 
 ```ts
-type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
+/** Any reranking model of a route, or a decision model in `HOSTED_RERANKERS`. */
+type HostedRerankerName = `gateway/${string}/${string}` | `openrouter/${string}/${string}`;
 ```
 
 ### HostedRerankerOptions

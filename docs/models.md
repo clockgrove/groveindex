@@ -35,7 +35,9 @@ It is refused beside a hosted embedder or space, where it does harm. With the ve
 
 ### Hosted rerankers
 
-Name a hosted reranker as `<route>/<vendor>/<model>`.
+Name a hosted reranker as `<route>/<vendor>/<model>`. The routes are `gateway` (Vercel AI Gateway) and `openrouter`.
+
+These are the ones we have scored:
 
 | Name                                          | Data retention                            | US dollars per million tokens                                                |
 | --------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------- |
@@ -56,7 +58,9 @@ export OPENROUTER_API_KEY=...
 gidx find "when does the lease end" --reranker openrouter/cohere/rerank-5-pro
 ```
 
-The `openrouter` route sends each request to the model's one provider, with no fallback. OpenRouter lists [no zero-retention endpoint](https://openrouter.ai/api/v1/endpoints/zdr) for Voyage's models.
+Any other reranking model of a route is taken by its name there, such as `openrouter/qwen/qwen3-reranker-8b`, and we have not scored it. The route chooses its provider. It is asked for zero data retention too: if no provider of the model offers that, or the route does not know the model, the search keeps its own order and its result says `reranked.error`. A model that answers questions instead of ranking, as Jev does, must be one in the table.
+
+The `openrouter` route sends a request for a model in the table to its one provider, with no fallback. OpenRouter lists [no zero-retention endpoint](https://openrouter.ai/api/v1/endpoints/zdr) for Voyage's models.
 
 On the 200 questions of the [document bench](bench.md#document-bars), a library of 19 documents:
 
