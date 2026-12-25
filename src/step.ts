@@ -1782,7 +1782,7 @@ export class FolderSaves {
                   for (const [key, vector] of cached) all.set(key, vector);
                 }
               for (const [embedder, all] of vectors)
-                if (all.size) await store.cacheVectors(embedder, [...all.values()]);
+                if (all.size) await store.cacheWithSave(embedder, [...all.values()]);
               await store.replacePaths(
                 tree,
                 [...paths, ...gone],
