@@ -125,18 +125,22 @@ export abstract class LanceRewrite extends LanceSearch {
    * deleted rows too. The replaced files stay until `prune`.
    */
   protected async rewrite(): Promise<void> {
-    for (const table of await this.tablesHeld()) {
-      const t = (await this.table(table, "read"))!;
-      const files = [...new Set([...(await this.marked(table)), ...(await this.small(t))])];
-      const steps: Rework[] = [];
-      for (let i = 0; i < files.length; i += REWRITE_FILES)
-        steps.push({ files: files.slice(i, i + REWRITE_FILES) });
-      for (const { name, columns } of await t.listIndices())
-        steps.push({ index: name, column: columns[0]! });
-      steps.push({ settle: true });
-      for (const step of steps) await this.rework(t, step);
+    try {
+      for (const table of await this.tablesHeld()) {
+        const t = (await this.table(table, "read"))!;
+        const files = [...new Set([...(await this.marked(table)), ...(await this.small(t))])];
+        const steps: Rework[] = [];
+        for (let i = 0; i < files.length; i += REWRITE_FILES)
+          steps.push({ files: files.slice(i, i + REWRITE_FILES) });
+        for (const { name, columns } of await t.listIndices())
+          steps.push({ index: name, column: columns[0]! });
+        steps.push({ settle: true });
+        for (const step of steps) await this.rework(t, step);
+      }
+    } finally {
+      // Each step commits by itself, so one that fails leaves those before it in place.
+      this.usage = undefined;
     }
-    this.usage = undefined;
   }
 
   private async rework(t: Lance.Table, step: Rework): Promise<void> {
@@ -168,10 +172,15 @@ export abstract class LanceRewrite extends LanceSearch {
     }
   }
 
-  /** Deletes the versions of a table that were replaced before `cutoff` and that no search reads. */
+  /**
+   * Deletes the versions of a table that were replaced before `cutoff` and that no search reads.
+   * With `alone`, the caller holds the step lock.
+   */
   protected async pruneHeld(name: string, cutoff: number, alone = false): Promise<void> {
     const t = await this.table(name, "read");
-    if (t) await this.pruned(t, (await this.staying(name, t, cutoff)).before, alone);
+    if (!t) return;
+    const staying = await this.staying(name, t, cutoff);
+    await this.pruned(t, alone ? staying.alone : staying.before, alone);
   }
 
   /**
@@ -193,10 +202,7 @@ export abstract class LanceRewrite extends LanceSearch {
         let left = false;
         for (const name of await this.tablesHeld()) {
           const t = (await this.table(name, "read"))!;
-          const { versions, first, before } = await this.staying(name, t, cutoff);
-          const newest = versions.at(-1)!.version;
-          // No save commits meanwhile, and LanceDB always keeps the newest version.
-          const at = first >= newest ? cutoff : before;
+          const { versions, alone: at } = await this.staying(name, t, cutoff);
           // The rewrite's last version, or a later one: those before it can hold what was removed.
           const clean = versions.findLast((v) => v.at <= rewritten)?.version ?? 0;
           left ||= versions.some((v) => v.version < clean && v.at >= at);

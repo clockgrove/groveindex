@@ -103,7 +103,8 @@ export abstract class LanceShown extends LanceFolder {
   /**
    * The versions of a table, the oldest first, and the first of those that stay: the one in place
    * at `cutoff`, which was replaced later, or an older one that searches read. LanceDB itself goes
-   * by when a version was made, not by when it was replaced.
+   * by when a version was made, not by when it was replaced: it is to delete those from before
+   * `before`. A caller that holds the step lock gives it `alone` instead.
    */
   protected async staying(name: string, t: Lance.Table, cutoff: number) {
     // Before the versions are listed: a search that begins later reads these or newer ones. Of a
@@ -118,6 +119,10 @@ export abstract class LanceShown extends LanceFolder {
     // The clock may have been set back between two versions. LanceDB deletes those made before this
     // time, and keeps one made at it.
     const times = versions.filter(({ version }) => version >= first).map(({ at }) => at);
-    return { versions, first, before: Math.max(0, Math.min(...times)) };
+    const before = Math.max(0, Math.min(...times));
+    // Where only the newest version stays, an older one can have a later date. LanceDB always keeps
+    // the newest, so every date may go, as long as no save commits a newer one meanwhile.
+    const alone = times.length === 1 ? Math.max(...versions.map(({ at }) => at)) + 1 : before;
+    return { versions, first, before, alone };
   }
 }

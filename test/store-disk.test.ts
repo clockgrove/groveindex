@@ -1,19 +1,11 @@
 import assert from "node:assert/strict";
-import { lstat, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { LanceStore } from "../src/lance-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
-
-async function sizeOf(dir: string): Promise<number> {
-  const files = await readdir(dir, { recursive: true, withFileTypes: true });
-  const sizes = files
-    .filter((f) => f.isFile())
-    .map((f) => lstat(join(f.parentPath, f.name)).then((s) => s.size));
-  return (await Promise.all(sizes)).reduce((a, b) => a + b, 0);
-}
+import { cleanup, sizeOf, tempDir } from "./helpers/fixture.ts";
 
 const DIMENSION = 256;
 let made = 0;
