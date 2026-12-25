@@ -60,6 +60,8 @@ The index folder must be on a disk attached to the machine, not a network drive:
 
 ## Back up and restore
 
+A server with a copy in a bucket can keep [snapshots](#snapshots) and [go back to one](#restore-a-snapshot) with no file to copy by hand. The steps here are for every other index.
+
 An index is its folder, and nothing outside it. A [copy in a bucket](#a-copy-in-a-bucket) is everything under its prefix. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
 1. **Stop the server** and wait until it has exited. In the Docker recipe, finish an interrupted [update](deploy.md#update-without-a-gap) first, or a second server can still write. A copy made while it writes can hold files from different moments, and may not open.
@@ -74,7 +76,7 @@ To restore:
 
 Restore a folder's backup into a folder and a bucket's into a bucket. To make a folder from a copy in a bucket, use [`gidx adopt`](cli.md#gidx-adopt), not a file sync.
 
-**A server with `--copy`** takes no saves on a folder restored from an older backup: the folder no longer matches its copy, so each is refused with `store_locked`. Back up the bucket instead. To restore, copy the backup to an empty prefix, run `gidx adopt` with that prefix and an empty folder, and start the server on both.
+**A server with `--copy`** takes no saves on a folder restored from an older backup: the folder no longer matches its copy, so each is refused with `store_locked`. Keep [snapshots](#snapshots), or back up the bucket instead. To restore a backup of the bucket, copy the backup to an empty prefix, run `gidx adopt` with that prefix and an empty folder, and start the server on both.
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
 
@@ -93,10 +95,36 @@ gidx serve --config server.json --index /data --copy s3://bucket/index --copy-en
 - **Its size.** The first snapshot sends the whole index. Each later one sends only the files that are new since, and shares the others.
 - **How long.** Each is deleted after `--backup-keep`, with the files that no other snapshot has. The newest one stays until there is another.
 - **When it fails,** as while a bucket cannot be reached, the server tries again after a minute, then after growing pauses of up to an hour. It goes on with the files already sent. A snapshot is listed only once every file of it is there.
-- **Status.** `backup` in the index's status holds `last`, the newest snapshot, `next`, when the server takes another, `making`, the id of one being taken, and `error` when the last try failed.
+- **Status.** `backup` in the index's status holds `last`, the newest snapshot, `next`, when the server takes another, `making`, the id of one being taken, `restoring`, the id of a restore being made, and `error` when the last try failed.
 - **Removed documents** stay in the snapshots taken before. [`removal`](privacy.md#removed-documents) names them.
 
 [`gidx snapshots`](cli.md#gidx-snapshots) lists them and deletes one. Over HTTP it is [`/v1/snapshots`](server.md#snapshots).
+
+### Restore a snapshot
+
+[`gidx restore`](cli.md#gidx-restore) has the server that writes the index set it back to a snapshot, by its id or `latest`:
+
+```sh
+gidx restore latest --server https://index.example.com
+```
+
+- **It is made whole or not at all.** The server builds the earlier state in the folder `restoring` beside the index, and then changes one record in the bucket. A restore that fails, or a server that is killed before that, has changed nothing.
+- **The disk** needs room for the files of the snapshot that the index no longer has. Without it the restore is refused at once with `disk_full`, whose `details.neededBytes` says how much.
+- **Saves** are taken while the files are downloaded. They are then refused with `unavailable` until the server has started again. Searches go on until it ends.
+- **The present state** is kept as a snapshot first, so you can go back to it too.
+- **The server ends** with code 75 when the restore is made, and its next start has the restored index. Docker and Cloudflare start it again. A follower goes on with the restored index by itself.
+- **Removed documents stay removed.** What was removed since the snapshot is taken out of it again. Ingest work that waited in the snapshot and does not wait now is cancelled. With `--bring-back` both come back.
+- **Saves since the snapshot are not in the index.** `copy.restored` in the status counts them in `notInIt` and names the first 100, and does the same for the `cancelled` saves: send those documents again. `removedAgain` counts the documents that were taken out. The names go once one of those documents is removed, or with any later removal.
+
+The server needs the embedders and fields the index had then: else the restore is refused with `embedder_changed`.
+
+**When the index and its bucket are lost,** make an empty place in a bucket the copy of a new index with the state of a snapshot:
+
+```sh
+gidx restore latest --backup s3://other-bucket/snapshots --copy s3://new-bucket/index --bring-back
+```
+
+It needs no server and changes nothing in the snapshots. If the command ends early, run it again. Every document of the snapshot is in the new index, so remove again what was removed since. Then start a server on the place, with an empty folder and `--saved-in-copy`, or run [`gidx adopt`](cli.md#gidx-adopt). Give it a new place for its own snapshots.
 
 ## A copy in a bucket
 

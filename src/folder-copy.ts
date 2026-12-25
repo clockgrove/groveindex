@@ -6,7 +6,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -29,7 +30,10 @@ import {
 import { Backups } from "./backup.ts";
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
-import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
+import { ADOPTING, FOLDER_FORMAT_VERSION, RESTORED, RESTORING } from "./index-format.ts";
+import type { Restored } from "./contract/backup.ts";
+import type { LanceStore } from "./lance-store.ts";
+import { clearRestoring, restoreInto, restoreSnapshot, Uncertain } from "./restore.ts";
 import { endSignal } from "./deadline.ts";
 import { type Held, ownFolder } from "./ledger-lock.ts";
 import { staged } from "./telemetry.ts";
@@ -126,6 +130,8 @@ export interface CopyStatus {
   publishing: boolean;
   /** Why the last publish failed, while it is tried again. */
   error?: { code: string; message: string };
+  /** The last time the index went back to a snapshot, and what is not in it since. */
+  restored?: Restored;
 }
 
 const shown = (error: unknown) =>
@@ -185,6 +191,7 @@ export class FolderCopy {
     settings: CopySettings,
     shows?: (versions: Map<string, number>) => void,
   ): Promise<FolderCopy> {
+    if (existsSync(join(dir, RESTORING))) await clearRestoring(dir);
     const own = new FolderCopy(dir, ledger, settings, shows);
     const landed = () => ledger.marks().landed !== undefined;
     try {
@@ -247,14 +254,7 @@ export class FolderCopy {
 
   private backup(settings: CopySettings, { everyMs, keepMs, ...place }: BackupSettings): Backups {
     const bucket = copyBucket({ env: settings.env, ...place }, "place for snapshots");
-    if (within(settings, place))
-      throw settingsInvalid(
-        "Snapshots and the copy need a place of their own each, not one inside the other.",
-        {
-          copy: settings.uri,
-          backup: place.uri,
-        },
-      );
+    apart(settings, place);
     this.backupBucket = bucket;
     return new Backups({
       bucket,
@@ -326,7 +326,76 @@ export class FolderCopy {
       lacking: this.ledger.lacking(),
       publishing: this.reaching > 0,
       ...(!this.replaced && this.failure !== undefined && { error: shown(this.failure) }),
+      ...(this.copy?.record?.restored && { restored: this.copy.record.restored }),
     };
+  }
+
+  /** While the index goes back to a snapshot: what is saved from here on would be in neither state. */
+  private restoring = false;
+
+  /** Refuses a save as `admit` does, and while the index goes back to a snapshot. */
+  admitSave() {
+    this.admit();
+    if (this.restoring)
+      throw new GroveIndexError("unavailable", "The index is going back to a snapshot.", {
+        hint: "Send it again once the server has started again.",
+        details: { retryAfterMs: 5_000 },
+      });
+  }
+
+  /**
+   * Begins to set the index back to a snapshot, by its id or `latest`, and answers once that can be
+   * done. `ended` answers when it is, or when it is not known here: `store` is then no longer the
+   * index, and a new start makes the folder what the copy holds. It fails when nothing changed.
+   */
+  async restore(
+    store: LanceStore,
+    id: string,
+    { bringBack = false }: { bringBack?: boolean } = {},
+  ): Promise<{ id: string; snapshot: string; ended: Promise<void> }> {
+    const backups = this.backups!;
+    const token = randomUUID();
+    const begun = Promise.withResolvers<string>();
+    const ended = backups
+      .during(token, (signal) =>
+        restoreSnapshot(id, {
+          token,
+          bringBack,
+          store,
+          dir: this.dir,
+          ledger: this.ledger,
+          bucket: this.bucket,
+          backups,
+          begun: begun.resolve,
+          refuse: () => {
+            this.restoring = true;
+          },
+          publish: () => this.reach(),
+          signal,
+        }),
+      )
+      .catch((error) => {
+        begun.reject(error);
+        if (error instanceof Uncertain) return;
+        this.restoring = false;
+        throw error;
+      });
+    ended.catch(() => {});
+    return { id: token, snapshot: await begun.promise, ended };
+  }
+
+  /**
+   * After a removal by id, or of a whole collection: has the copy forget these names where it lists
+   * what a restore left out. Until its next publish the removal is not complete.
+   */
+  async forget(collection: string, ids: string[] | undefined): Promise<void> {
+    const { notInIt, cancelled } = this.copy?.record?.restored ?? {};
+    const named = [...(notInIt?.ids ?? []), ...(cancelled?.ids ?? [])];
+    if (!named.some((one) => one.collection === collection && (!ids || ids.includes(one.id))))
+      return;
+    this.ledger.rebase();
+    if (this.savedInCopy) await this.confirmed();
+    else await this.reach();
   }
 
   /**
@@ -613,6 +682,56 @@ const REPAIRING = "repairing";
 /** What that file holds once a start restored every file and the folder was still damaged. */
 const TRIED = "still damaged";
 
+/** Refuses a place for snapshots inside the copy's, or around it. */
+function apart(copy: PlaceSettings, backup: PlaceSettings) {
+  if (within(copy, backup))
+    throw settingsInvalid(
+      "Snapshots and the copy need a place of their own each, not one inside the other.",
+      { copy: copy.uri, backup: backup.uri },
+    );
+}
+
+/**
+ * Makes the empty place that `copy` names the copy of a new index with the state of a snapshot,
+ * by its id or `latest`, with no server. Every document of the snapshot is in it.
+ */
+export async function restoreCopy(id: string, copy: CopySettings, backup: BackupSettings) {
+  apart(copy, backup);
+  const to = copyBucket(copy);
+  const from = copyBucket(backup, "place for snapshots");
+  const passing = await mkdtemp(join(tmpdir(), "gidx-restore-"));
+  try {
+    return await restoreInto(id, { bucket: from, passing }, to);
+  } finally {
+    await rm(passing, { recursive: true, force: true });
+    from.close();
+    to.close();
+  }
+}
+
+/** The marks that `current` has if the folder's index went back to a snapshot. */
+const restoredMarks = async (dir: string): Promise<string[]> =>
+  (await readFile(join(dir, RESTORED), "utf8").catch(() => "")).split("\n").filter(Boolean);
+
+/**
+ * Whether the server that had this folder set the index back to a snapshot before it ended: the
+ * folder is then to be made what the copy holds. It did not where the copy has another mark, and
+ * the folder goes on as it is.
+ */
+export async function wasRestored(dir: string, settings: CopySettings): Promise<boolean> {
+  const marks = await restoredMarks(dir);
+  if (!marks.length) return false;
+  const bucket = copyBucket(settings);
+  try {
+    const now = await readCurrent(bucket);
+    if (now && marks.includes(now.record.mark)) return true;
+  } finally {
+    bucket.close();
+  }
+  await rm(join(dir, RESTORED), { force: true });
+  return false;
+}
+
 const lostRace = () =>
   new GroveIndexError("conflict", "Another server took the index's copy over at the same moment.");
 
@@ -638,6 +757,7 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
             hint: "Build the index again: give an empty bucket or another prefix, and send the documents again.",
           },
         );
+      await rm(join(dir, RESTORED), { force: true });
       return false;
     }
     await mkdir(dir, { recursive: true });
@@ -665,8 +785,13 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
       }
     }
     const format = FOLDER_FORMAT_VERSION;
-    const applied = await adopt(bucket, dir, { format, fresh, owned: true });
+    const note = join(dir, RESTORED);
+    const mark = randomUUID();
+    // A start that ends in the middle of this is known by its mark, and the next one does it again.
+    if (existsSync(note)) await appendFile(note, `${mark}\n`, { flush: true });
+    const applied = await adopt(bucket, dir, { format, fresh, owned: true, mark });
     if (!applied) throw lostRace();
+    await rm(note, { force: true });
     return repair;
   } finally {
     held?.release();

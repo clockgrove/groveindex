@@ -146,9 +146,12 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
   if ("memory" in spec) return new MemoryStore();
   const { dir } = spec;
   const copied = o.readOnly ? undefined : spec.copy;
-  const repaired =
-    copied?.savedInCopy === true &&
-    (await (await import("./folder-copy.ts")).takeOver(dir, copied));
+  let repaired = false;
+  if (copied) {
+    const { takeOver, wasRestored } = await import("./folder-copy.ts");
+    if (copied.savedInCopy || (await wasRestored(dir, copied)))
+      repaired = await takeOver(dir, copied);
+  }
   const store = await LanceStore.open(dir, {
     embedders: [o.embedder, ...(o.spaces ?? [])],
     fields: o.fields,

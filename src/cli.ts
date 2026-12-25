@@ -13,7 +13,7 @@ import type { CaptureForecast } from "./contract/conversion.ts";
 import type { PutDocument } from "./contract/documents.ts";
 import type { Example, FindQuery } from "./contract/find.ts";
 import type { Index } from "./contract/index-interface.ts";
-import type { Snapshot } from "./contract/backup.ts";
+import type { Snapshot, SomeDocuments } from "./contract/backup.ts";
 import type { BackupSettings } from "./folder-copy.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
 import type { IndexStatus, ServerRun } from "./contract/status.ts";
@@ -38,7 +38,7 @@ import type { PublicQuery } from "./public/search.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "./keys.ts";
 import { readSettings } from "./serve-settings.ts";
 import { keepWarming, type ServerOptions, startServer } from "./server.ts";
-import { serverStore } from "./tenant.ts";
+import { copyOf, serverStore } from "./tenant.ts";
 import { defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
 import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
@@ -355,8 +355,8 @@ function ownRun(o: ServeFlags, env: NodeJS.ProcessEnv = process.env): ServerRun 
   return Object.keys(run).length ? run : undefined;
 }
 
-/** What a server exits with to be started again, when its next start repairs the index. */
-const DAMAGED_EXIT = 75;
+/** What a server exits with to be started again: its next start repairs or restores the index. */
+const AGAIN_EXIT = 75;
 
 /** The entries of the server's configuration. */
 const SERVER_CONFIG = [
@@ -455,7 +455,11 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       },
     }),
     onDamaged: () => {
-      process.exitCode = DAMAGED_EXIT;
+      process.exitCode = AGAIN_EXIT;
+      ended.resolve();
+    },
+    onRestored: () => {
+      process.exitCode = AGAIN_EXIT;
       ended.resolve();
     },
     collection: o.collection,
@@ -1715,6 +1719,111 @@ export function build(io: Io): Command {
         collect,
       );
 
+  const withBackup = (command: Command, what: string) =>
+    command
+      .option("--backup <url>", what)
+      .option("--backup-endpoint <url>", "that place's endpoint (default the copy's)")
+      .option("--backup-region <region>", "that place's region (default the copy's)")
+      .option(
+        "--backup-credential <field=VARIABLE>",
+        "a credential of that place, as --copy-credential (repeatable; default the copy's)",
+        collect,
+      );
+
+  withBackup(
+    withCopy(
+      sub("restore")
+        .argument("<snapshot>", "the id of a snapshot, or latest")
+        .description(
+          "set a server's index back to a snapshot, or make an empty place in a bucket the copy of a new index from one",
+        )
+        .option("--bring-back", "also bring back what was removed since the snapshot"),
+    ),
+    "with no server: the place the snapshots are in",
+  ).action(
+    async (id: string, o: CopyFlags & BackupFlags & { bringBack?: boolean }, cmd: Command) => {
+      const g = globals(cmd);
+      if (g.server === undefined) {
+        const copy = copyOptions(o);
+        const backup = backupOptions(o, copy);
+        if (!copy || !backup)
+          throw invalid(
+            "Without a server, restore needs the place of the snapshots and an empty place for the index.",
+            "Add --backup <s3 url> and --copy <s3 url>, or --server <url>.",
+          );
+        if (!o.bringBack)
+          throw invalid(
+            "Without a server it is not known what was removed since the snapshot: all of it comes back.",
+            "Add --bring-back if that is meant.",
+          );
+        const { restoreCopy } = await import("./folder-copy.ts");
+        const settings = copyOf({ ...copy, backup });
+        const made = await restoreCopy(id, settings, settings.backup!);
+        return print(
+          g,
+          made,
+          `restored: snapshot ${made.snapshot} is an index of its own in ${copy.uri}. Start a server on it with an empty folder and --saved-in-copy, or run gidx adopt.`,
+        );
+      }
+      if (copyOptions(o) || o.backup !== undefined)
+        throw invalid(
+          "The server knows its copy and its snapshots.",
+          "Leave out --copy and --backup.",
+        );
+      const client = serverOf(g);
+      const begun = await client.restoreSnapshot(id, { bringBack: o.bringBack === true });
+      for (let idle = 0; ; await sleep(1_000)) {
+        try {
+          const { copy } = await client.status();
+          if (copy?.restored?.id === begun.id) {
+            const { restored } = copy;
+            const lines = (what: string, { count, ids = [] }: SomeDocuments) =>
+              count
+                ? [
+                    `${count} ${what}:`,
+                    ...ids.map((one) => `  ${one.collection}  ${one.id}`),
+                    ...(count > ids.length ? [`  and ${count - ids.length} more`] : []),
+                  ]
+                : [];
+            return print(
+              g,
+              restored,
+              [
+                `restored: snapshot ${restored.snapshot}`,
+                ...lines("documents saved since are not in it", restored.notInIt),
+                ...lines("saves that waited in it were cancelled", restored.cancelled),
+                ...(restored.removedAgain
+                  ? [`${restored.removedAgain} documents removed since stay removed`]
+                  : []),
+              ].join("\n"),
+            );
+          }
+          const { restoring, error } = await client.snapshots();
+          // Between its end and the server's, a restore that was made looks as one that is not there.
+          idle = restoring === begun.id ? 0 : idle + 1;
+          if (error && idle)
+            throw new GroveIndexError(
+              "conflict",
+              `The index was not restored, and nothing was changed: ${error.message}`,
+            );
+          if (idle > 2)
+            throw new GroveIndexError(
+              "conflict",
+              "The server ended before the index was restored. Nothing was changed.",
+              { hint: "Run the command again." },
+            );
+        } catch (error) {
+          // The server is starting again.
+          if (
+            !(error instanceof GroveIndexError) ||
+            !["unavailable", "remote_failed"].includes(error.code)
+          )
+            throw error;
+        }
+      }
+    },
+  );
+
   withCopy(
     sub("adopt").description(
       "after a lost disk: make the empty folder --index names the writer of the index's copy in a bucket, and download it",
@@ -1783,18 +1892,10 @@ export function build(io: Io): Command {
       (v: string, all: string[]) => [...all, v],
       [] as string[],
     );
-  withCopy(serve)
-    .option(
-      "--backup <url>",
-      "keep snapshots of the index in another place in a bucket: an s3://bucket/prefix URL; needs --copy",
-    )
-    .option("--backup-endpoint <url>", "that place's endpoint (default the copy's)")
-    .option("--backup-region <region>", "that place's region (default the copy's)")
-    .option(
-      "--backup-credential <field=VARIABLE>",
-      "a credential of that place, as --copy-credential (repeatable; default the copy's)",
-      collect,
-    )
+  withBackup(
+    withCopy(serve),
+    "keep snapshots of the index in another place in a bucket: an s3://bucket/prefix URL; needs --copy",
+  )
     .option(
       "--backup-every <time>",
       "take a snapshot this often, such as 24h (default only when asked)",

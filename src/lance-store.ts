@@ -494,6 +494,7 @@ export class LanceStore implements Store {
    */
   readonly settled = new Set<string>();
   private readonly options: Pick<LanceStoreOptions, "lockTimeoutMs" | "freeBytes">;
+  private readonly given: LanceStoreOptions;
 
   /** The folder's copy in a bucket, when this program publishes it. */
   copy?: FolderCopy;
@@ -805,6 +806,26 @@ export class LanceStore implements Store {
     return this.numbering.run({ seq: Math.max(0, ...seqs.values()), seqs, strict: false }, work);
   }
 
+  /** The store of another folder, with the embedders and fields of this one. */
+  like(dir: string): LanceStore {
+    return new LanceStore(dir, this.m, this.given);
+  }
+
+  /** The name of the table that holds the documents. */
+  get documentsTable(): string {
+    return this.layout.rowsName;
+  }
+
+  /** Every document of every collection, with the number of the save that wrote it. */
+  async *everyDocument(): AsyncGenerator<{ collection: string; id: string; seq: number }> {
+    const t = await this.table(this.layout.rowsName, "read");
+    if (!t) return;
+    const rows = t.query().where("_row = 'document'").select(["tree", "path", "_seq"]);
+    for await (const batch of rows)
+      for (const { tree, path, _seq } of batch)
+        yield { collection: tree, id: path, seq: _seq ?? 0 };
+  }
+
   /** The number of the save that wrote each of these documents, for those the index holds. */
   async storedSeqs(tree: string, paths: string[]): Promise<Map<string, number>> {
     const stored = new Map<string, number>();
@@ -914,6 +935,7 @@ export class LanceStore implements Store {
       fields: options.fields,
     };
     this.layout = tableLayout(origin);
+    this.given = options;
     this.options = { lockTimeoutMs: options.lockTimeoutMs, freeBytes: options.freeBytes };
   }
 

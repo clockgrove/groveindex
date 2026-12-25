@@ -445,7 +445,7 @@ export class FolderSaves {
 
   /** Refuses a write once another server has taken over the folder's copy in a bucket. */
   private admit() {
-    this.host.store.copy?.admit();
+    this.host.store.copy?.admitSave();
   }
 
   /**

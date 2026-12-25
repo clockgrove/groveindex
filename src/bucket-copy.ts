@@ -45,6 +45,7 @@ import { COPIED, Ledger, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
 import { PartsAhead } from "./parts-copy.ts";
+import type { Restored } from "./contract/backup.ts";
 import type { Removal } from "./removal.ts";
 import { slots } from "./several.ts";
 
@@ -88,7 +89,16 @@ export interface Current {
    * vectors by fingerprint, as the ledger does.
    */
   erasures?: Removal[];
+  /** The last restore of a snapshot. Every table is another one than before it. */
+  restored?: Restored;
 }
+
+/** An erasure cuts a new base for the ledger, and no name of a document stays beside that. */
+const withoutIds = ({ notInIt, cancelled, ...restored }: Restored): Restored => ({
+  ...restored,
+  notInIt: { count: notInIt.count },
+  cancelled: { count: cancelled.count },
+});
 
 /** A record of `current` and the tag it was read or written under. */
 export interface Applied {
@@ -651,6 +661,8 @@ export interface BucketCopyOptions {
   retryMs?: number;
   /** Told why, each time a publish or a delete failed and is tried again. */
   onFailure?: (error: unknown) => void;
+  /** The restore that this folder publishes. */
+  restored?: Restored;
   /** For tests: awaited by a publish once its ledger is cut, before it reads the tables. */
   afterCut?: () => Promise<void>;
 }
@@ -1227,6 +1239,8 @@ export class BucketCopy {
     const record: Current = { ...last?.record, format, mark, index, tables, ledger: copy };
     if (erasures.length) record.erasures = erasures;
     else delete record.erasures;
+    if (this.options.restored) record.restored = this.options.restored;
+    else if (base && record.restored) record.restored = withoutIds(record.restored);
     this.atHome();
     const { landed, now } = await swap(bucket, JSON.stringify(record), last?.etag, {
       closed,
@@ -1633,7 +1647,7 @@ async function unnamed(dir: string, record: Current, { wanted, manifests }: Tabl
   return found;
 }
 
-async function fill(
+export async function fill(
   bucket: Bucket,
   dir: string,
   record: Current,
@@ -1776,7 +1790,9 @@ export async function follow(
         const had = manifest
           ? manifestFiles(manifest).files.map(({ path }) => `${table}.lance/${path}`)
           : [];
-        const back = published.get(table)! < held!.get(table)!;
+        const back =
+          published.get(table)! < held!.get(table)! ||
+          now.record.restored?.id !== from!.record.restored?.id;
         if (!now.record.tables[table] || back || !had.some((path) => tables.wanted.has(path)))
           dropped.push(table);
       }
@@ -1835,7 +1851,7 @@ export async function follow(
 export async function adopt(
   bucket: Bucket,
   dir: string,
-  o: { format: number; applied?: Applied; fresh?: boolean; owned?: boolean },
+  o: { format: number; applied?: Applied; fresh?: boolean; owned?: boolean; mark?: string },
 ): Promise<Applied | undefined> {
   const restores = !o.applied || !existsSync(join(dir, "ledger.db"));
   await mkdir(dir, { recursive: true });
@@ -1850,10 +1866,14 @@ export async function adopt(
 async function adoptOwned(
   bucket: Bucket,
   dir: string,
-  { format, applied, fresh }: { format: number; applied?: Applied; fresh?: boolean },
+  {
+    format,
+    applied,
+    fresh,
+    mark = randomUUID(),
+  }: { format: number; applied?: Applied; fresh?: boolean; mark?: string },
 ): Promise<Applied | undefined> {
   const from = readable(applied ?? (await readCurrent(bucket)), format);
-  const mark = randomUUID();
   // The changes after the base came from another folder, so this one cuts its own base first.
   const { through: _, ...copy } = from.record.ledger;
   const { landed, now } = await swap(

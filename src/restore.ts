@@ -1,0 +1,421 @@
+/**
+ * Goes back to a snapshot. The server that writes the index builds the state to go back to in a
+ * folder of its own inside the index folder, takes out what was removed since, and publishes it as
+ * the index's copy: one change of `current`. Until that change nothing is different, so a restore
+ * that ends early has done nothing. After it every server of the index finds the restored state in
+ * the bucket: this one ends, and its next start makes its folder what the copy holds.
+ */
+import { randomUUID } from "node:crypto";
+import { link, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
+import { type Backups, type Manifest, type Place, readSnapshot, viewOf } from "./backup.ts";
+import {
+  type Bucket,
+  BucketCopy,
+  create,
+  type Current,
+  download,
+  each,
+  fill,
+  probe,
+  readCurrent,
+  swapRecord,
+} from "./bucket-copy.ts";
+import type { Restored, SomeDocuments } from "./contract/backup.ts";
+import { GroveIndexError } from "./errors.ts";
+import { FOLDER_FORMAT_VERSION, RESTORED, RESTORING } from "./index-format.ts";
+import type { LanceStore } from "./lance-store.ts";
+import { type Held, holderEnded, holderLock, lock } from "./ledger-lock.ts";
+import { Ledger } from "./ledger.ts";
+import type { Removal } from "./removal.ts";
+import { listS3Objects } from "./s3-request.ts";
+import { slots } from "./several.ts";
+
+/** How many ids a restore names. */
+const NAMED = 100;
+const PARALLEL = 16;
+/** How many documents one step takes out. */
+const BATCH = 1_000;
+/** How often the state before the restore is kept again, when something was committed meanwhile. */
+const ROUNDS = 5;
+
+export interface RestoreOptions {
+  /** The id of the restore, which is also the mark of `current` once it is made. */
+  token: string;
+  /** Whether documents that were removed since the snapshot come back. */
+  bringBack: boolean;
+  store: LanceStore;
+  dir: string;
+  ledger: Ledger;
+  /** The index's copy. */
+  bucket: Bucket;
+  backups: Backups;
+  /** Told the snapshot's id once nothing is known to stand against its restore. */
+  begun: (snapshot: string) => void;
+  /** Refuses saves from here on. */
+  refuse: () => void;
+  /** Publishes the folder as it is, and answers whether that landed. */
+  publish: () => Promise<boolean>;
+  signal: AbortSignal;
+}
+
+/** Whether the restore was made is not known here: the next start finds out. */
+export class Uncertain extends GroveIndexError {
+  constructor(cause: unknown) {
+    super("unavailable", "The bucket did not say whether the index was restored.", { cause });
+  }
+}
+
+/**
+ * Makes a snapshot the state of the index. A failure has changed nothing, but for `Uncertain`.
+ * After an answer, or that error, the folder is no longer the index's.
+ */
+export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<void> {
+  const { token, store, dir, ledger, bucket, backups, signal } = o;
+  const { kept, manifest } = await backups.pick(id, signal);
+  const documents = Object.keys(manifest.record.tables).filter((t) => t.startsWith("documents_"));
+  if (documents.length && !documents.includes(store.documentsTable))
+    throw new GroveIndexError("embedder_changed", "The snapshot is of other embedders or fields.", {
+      hint: "Start the server with the embedders and fields the index had then, and restore it there.",
+    });
+  const beside = join(dir, RESTORING);
+  const note = join(dir, RESTORED);
+  if (!(await clearRestoring(dir)))
+    throw new GroveIndexError("conflict", "Another program is restoring a snapshot here.", {
+      hint: "Wait until that is done.",
+    });
+  const { here, bytes } = await shared(dir, manifest);
+  // The ledger is built from its base, and cut into another one.
+  await store.room(bytes + 2 * manifest.record.ledger.size);
+  const alone = holderLock(dir, RESTORING);
+  o.begun(kept.id);
+
+  const held: { release(): unknown }[] = [];
+  const letGo = async () => {
+    for (const one of held.splice(0).reverse()) await one.release();
+  };
+  let target: LanceStore | undefined;
+  let own: Ledger | undefined;
+  let copy: BucketCopy | undefined;
+  let sent = false;
+  try {
+    // Saves go on while the files come.
+    await mkdir(beside, { recursive: true });
+    await linked(dir, beside, here);
+    await fill(backups.view(manifest), beside, manifest.record, { mark: token });
+    signal.throwIfAborted();
+
+    // What is saved after the present state was kept would be in neither.
+    o.refuse();
+    held.push(await store.hold({ signal }));
+    const now = await keptNow(o, note, held);
+    target = store.like(beside);
+    own = new Ledger(beside);
+    const left = await settle(
+      { store, ledger },
+      { store: target, ledger: own },
+      join(beside, "documents.db"),
+      o.bringBack,
+    );
+    target.close();
+    target = undefined;
+    const { queue } = ledger.marks();
+    own.write(() => {
+      // Every snapshot that was taken so far can hold what the index holds no more.
+      own!.completed();
+      own!.mark("landed", now.mark);
+      own!.mark("sending", token);
+      own!.mark("queue", queue);
+      // Each table is another one than the copy's of its name.
+      own!.mark("dropped", JSON.stringify(Object.keys(now.tables)));
+      own!.mark("base", randomUUID());
+    });
+    const failed = Promise.withResolvers<never>();
+    failed.promise.catch(() => {});
+    copy = await BucketCopy.open({
+      dir: beside,
+      ledger: own,
+      bucket,
+      format: FOLDER_FORMAT_VERSION,
+      restored: { id: token, snapshot: kept.id, at: new Date().toISOString(), ...left },
+      onFailure: failed.reject,
+    });
+    signal.throwIfAborted();
+    sent = true;
+    await Promise.race([copy.publish(), failed.promise]);
+  } catch (error) {
+    await copy?.close();
+    if (sent) {
+      // The change may have landed with its answer lost, or land still. A later change of the
+      // copy by this folder lands only when it has not, and then it never will.
+      await letGo();
+      ledger.restoring = true;
+      try {
+        ledger.rebase();
+        if (!(await o.publish())) throw new Uncertain(error);
+      } finally {
+        ledger.restoring = false;
+      }
+    }
+    await rm(note, { force: true });
+    throw error;
+  } finally {
+    target?.close();
+    await copy?.close();
+    own?.close();
+    await letGo();
+    await rm(beside, { recursive: true, force: true }).catch(() => {});
+    alone.release();
+  }
+}
+
+/** Deletes what a killed restore left in the folder. False while a program is restoring there. */
+export async function clearRestoring(dir: string): Promise<boolean> {
+  if (!holderEnded(dir, RESTORING)) return false;
+  await rm(join(dir, RESTORING), { recursive: true, force: true });
+  return true;
+}
+
+/** The tables' files that the folder has as well, and the bytes of the snapshot's other files. */
+async function shared(dir: string, { files }: Manifest) {
+  const here: string[] = [];
+  let bytes = 0;
+  await each(Object.entries(files), async ([name, [, size]]) => {
+    const found = /^[^/]+\.lance\//.test(name) && !name.includes("/_versions/");
+    if (found && (await stat(join(dir, name)).catch(() => undefined))?.size === size)
+      here.push(name);
+    else bytes += size;
+  });
+  return { here, bytes };
+}
+
+/** Links these files, so that they are neither downloaded nor there twice. */
+async function linked(dir: string, beside: string, names: string[]) {
+  await each(names, async (name) => {
+    await mkdir(dirname(join(beside, name)), { recursive: true });
+    // One that is gone meanwhile is downloaded.
+    await link(join(dir, name), join(beside, name)).catch(() => {});
+  });
+}
+
+/**
+ * Takes a snapshot of the present state and answers the record it is of, with nothing committed
+ * since: publishes and the copy's deletes are held off in `held`, and the ledger takes no write
+ * while the note is there. The step lock is held already.
+ */
+async function keptNow(
+  { token, dir, ledger, bucket, backups, signal }: RestoreOptions,
+  note: string,
+  held: { release(): unknown }[],
+): Promise<Current> {
+  for (let round = 1; round <= ROUNDS; round++) {
+    const last = await backups.keepNow(signal);
+    const locks: Held[] = [];
+    try {
+      locks.push(await lock(dir, "publish", { signal }));
+      locks.push(await lock(dir, "delete", { signal }));
+      const found = await readCurrent(bucket, signal);
+      await writeFile(note, `${token}\n`, { flush: true });
+      // In a transaction: a write that began before the note was there has ended.
+      ledger.restoring = true;
+      let all: boolean;
+      try {
+        all = ledger.write(() => ledger.lacking() === 0 && ledger.unpublished().through === 0);
+      } finally {
+        ledger.restoring = false;
+      }
+      if (
+        all &&
+        found &&
+        isDeepStrictEqual(
+          [found.record.tables, found.record.ledger],
+          [last.record.tables, last.record.ledger],
+        )
+      ) {
+        held.push(...locks.splice(0));
+        return found.record;
+      }
+      await rm(note, { force: true });
+    } finally {
+      for (const one of locks.reverse()) one.release();
+    }
+  }
+  throw new GroveIndexError("conflict", "The index kept changing, so it was not restored.", {
+    hint: "Stop the other programs that write it, then try again.",
+  });
+}
+
+interface State {
+  store: LanceStore;
+  ledger: Ledger;
+}
+
+/**
+ * Takes out of the state to go back to what must not come back, and lists what is not in it. A
+ * document that was removed since is removed there too, with its traces. Work that waited then and
+ * does not wait now is cancelled, as it was done or removed since. With `bringBack` both stay.
+ * `path` is a file for the two lists of documents, which can be longer than memory should hold.
+ */
+export async function settle(
+  now: State,
+  then: State,
+  path: string,
+  bringBack: boolean,
+): Promise<Pick<Restored, "notInIt" | "removedAgain" | "cancelled">> {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("PRAGMA journal_mode = off; PRAGMA synchronous = off");
+    for (const name of ["now", "old"]) {
+      db.exec(
+        `CREATE TABLE ${name}(collection TEXT, id TEXT, seq INTEGER, PRIMARY KEY (collection, id)) WITHOUT ROWID`,
+      );
+    }
+    const list = async (name: "now" | "old", store: LanceStore) => {
+      const add = db.prepare(`INSERT OR REPLACE INTO ${name} VALUES (?, ?, ?)`);
+      db.exec("BEGIN");
+      for await (const { collection, id, seq } of store.everyDocument())
+        add.run(collection, id, seq);
+      db.exec("COMMIT");
+    };
+    /** What the index will hold once this work is done: the last thing asked for a document counts. */
+    const ahead = (name: "now" | "old", work: ReturnType<Ledger["waiting"]>) => {
+      const put = db.prepare(`INSERT OR REPLACE INTO ${name} VALUES (?, ?, ?)`);
+      const patch = db.prepare(`UPDATE ${name} SET seq = ?3 WHERE collection = ?1 AND id = ?2`);
+      const remove = db.prepare(`DELETE FROM ${name} WHERE collection = ? AND id = ?`);
+      for (const { collection, id, seq, kind } of work)
+        if (kind === "remove") remove.run(collection, id);
+        else (kind === "put" ? put : patch).run(collection, id, seq);
+    };
+    const accepted = now.ledger.waiting();
+    await list("now", now.store);
+    ahead("now", accepted);
+    await list("old", then.store);
+
+    // Its own removals get numbers after every one of the index's, and so does each later save.
+    then.ledger.atLeast(now.ledger.last());
+    // What the index was still erasing goes on: the files can have it again.
+    for (const removal of now.ledger.erasures<Removal>())
+      then.ledger.erasure(removal.id, { ...removal, rewrittenAt: 0 });
+
+    const waited = then.ledger.waiting();
+    const waits = new Set(accepted.map(({ seq }) => seq));
+    const cancelled = bringBack ? [] : waited.filter(({ seq }) => !waits.has(seq));
+    if (cancelled.length) {
+      then.ledger.cancel(cancelled.map(({ seq }) => seq));
+      const id = randomUUID();
+      then.ledger.erasure(id, {
+        id,
+        at: Date.now(),
+        rewrittenAt: 0,
+        vectors: [],
+        media: [],
+        unused: true,
+        unusedIn: [...new Set(cancelled.map(({ collection }) => collection))],
+      });
+    }
+
+    let removedAgain = 0;
+    if (!bringBack) {
+      const gone = db.prepare(
+        `SELECT collection, id FROM old WHERE NOT EXISTS
+           (SELECT 1 FROM now WHERE now.collection = old.collection AND now.id = old.id)
+         LIMIT ${BATCH}`,
+      );
+      const drop = db.prepare("DELETE FROM old WHERE collection = ? AND id = ?");
+      for (let found = gone.all(); found.length; found = gone.all()) {
+        const ids = new Map<string, string[]>();
+        for (const { collection, id } of found as { collection: string; id: string }[]) {
+          ids.set(collection, [...(ids.get(collection) ?? []), id]);
+          drop.run(collection, id);
+        }
+        for (const [collection, paths] of ids) await then.store.removePaths(collection, paths);
+        removedAgain += found.length;
+      }
+    }
+    const taken = new Set(cancelled.map(({ seq }) => seq));
+    ahead(
+      "old",
+      waited.filter(({ seq }) => !taken.has(seq)),
+    );
+    const differs = `FROM now LEFT JOIN old USING (collection, id) WHERE old.seq IS NOT now.seq`;
+    const saves = cancelled.filter(({ kind }) => kind !== "remove");
+    return {
+      notInIt: {
+        count: Number(db.prepare(`SELECT count(*) AS n ${differs}`).get()!.n),
+        ids: db
+          .prepare(`SELECT collection, id ${differs} ORDER BY collection, id LIMIT ${NAMED}`)
+          .all()
+          .map(({ collection, id }) => ({ collection: String(collection), id: String(id) })),
+      },
+      removedAgain,
+      cancelled: some(saves),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+const some = (all: { collection: string; id: string }[]): SomeDocuments => ({
+  count: all.length,
+  ids: all.slice(0, NAMED).map(({ collection, id }) => ({ collection, id })),
+});
+
+/**
+ * Makes an empty place in a bucket the copy of a new index with the state of a snapshot, with no
+ * server: the files first, `current` last. A try that ended early goes on with what is there.
+ */
+export async function restoreInto(
+  id: string,
+  backup: Place,
+  bucket: Bucket,
+): Promise<{ snapshot: string; at: string; index: string }> {
+  const { kept, manifest } = await readSnapshot(backup, id);
+  const { files, record } = manifest;
+  const there = new Set<string>();
+  for await (const { key, size } of listS3Objects(bucket, "")) {
+    if (key.startsWith("probe/")) continue;
+    if (files[key]?.[1] !== size)
+      throw new GroveIndexError(
+        "store_settings_invalid",
+        `The place for the restored index holds other objects, such as ${key}.`,
+        { hint: "Give --copy a prefix that holds nothing." },
+      );
+    there.add(key);
+  }
+  await probe(bucket);
+  const from = viewOf(backup.bucket, manifest);
+  const slot = slots(PARALLEL);
+  await each(
+    Object.entries(files).filter(([name]) => !there.has(name)),
+    ([name, [, size]], closed) =>
+      slot(async () => {
+        const path = join(backup.passing, randomUUID());
+        try {
+          await download(from, name, path, { size, closed });
+          // The transfers of a large file's parts take turns of their own.
+          const sent = { slot: slots(PARALLEL), closed, check: true };
+          await create(bucket, { key: name, size, from: path }, sent);
+        } finally {
+          await rm(path, { force: true });
+        }
+      }),
+  );
+  // What else the record says is about the servers of the index it was taken of.
+  const { format, tables, erasures, ledger } = record;
+  const { through: _, ...base } = ledger;
+  const index = randomUUID();
+  const made: Current = {
+    format,
+    mark: randomUUID(),
+    index,
+    tables,
+    ledger: base,
+    ...(erasures && { erasures }),
+  };
+  const { landed } = await swapRecord<Current>(bucket, "current", JSON.stringify(made), undefined);
+  if (!landed)
+    throw new GroveIndexError("conflict", "Another program wrote an index to the place meanwhile.");
+  return { snapshot: kept.id, at: new Date(kept.at).toISOString(), index };
+}

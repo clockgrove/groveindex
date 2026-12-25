@@ -123,3 +123,12 @@ export async function checkFormat(
 
 /** In an index folder from the start of an adopt of a bucket's copy until the adopt is complete. */
 export const ADOPTING = "adopting";
+
+/** Inside an index folder: the folder in which a server builds the state of a snapshot. */
+export const RESTORING = "restoring";
+/**
+ * In an index folder from the moment its server sets the index's copy back to a snapshot, until a
+ * start has made the folder what the copy holds, or it is known that nothing was changed. It holds
+ * the marks that `current` has if the restore was made. The folder's ledger takes no write then.
+ */
+export const RESTORED = "restored";
