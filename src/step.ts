@@ -282,6 +282,28 @@ const preparedBytes = ({ loaded }: Prepared) =>
 
 const factsOf = (row: Waiting) => (row.details ?? { origin: PUSH_ORIGIN }) as Facts;
 
+/** What the waiting writes make of their documents, in the order they were queued. */
+export function pendingOf(rows: Waiting[]): Map<string, Pending> {
+  const documents = new Map<string, Pending>();
+  for (const row of rows) {
+    const before = documents.get(row.id);
+    if (row.kind === "remove") {
+      // A removal of the indexed document alone leaves the save that waits.
+      const beside = (factsOf(row) as Pick<Chosen, "part">).part === "held" && before?.put;
+      if (!beside) documents.set(row.id, { gone: true });
+    } else if (row.kind === "put") {
+      const facts = factsOf(row) as Patched & { origin: string };
+      documents.set(row.id, {
+        put: { ...row.fields, ...facts.patched },
+        seq: row.seq,
+        origin: facts.origin,
+      });
+    } else if (before?.put) before.put = { ...before.put, ...row.fields };
+    else if (!before?.gone) documents.set(row.id, { patch: { ...before?.patch, ...row.fields } });
+  }
+  return documents;
+}
+
 export class FolderSaves {
   private readonly host: JobHost;
   private readonly o: StepOptions;
@@ -967,24 +989,7 @@ export class FolderSaves {
   async pending(): Promise<{ at: number; documents: Map<string, Pending> }> {
     const ledger = await this.ledger();
     const [at, rows] = ledger.write(() => [ledger.last(), ledger.waiting(this.collection)]);
-    const documents = new Map<string, Pending>();
-    for (const row of rows) {
-      const before = documents.get(row.id);
-      if (row.kind === "remove") {
-        // A removal of the indexed document alone leaves the save that waits.
-        const beside = (factsOf(row) as Pick<Chosen, "part">).part === "held" && before?.put;
-        if (!beside) documents.set(row.id, { gone: true });
-      } else if (row.kind === "put") {
-        const facts = factsOf(row) as Patched & { origin: string };
-        documents.set(row.id, {
-          put: { ...row.fields, ...facts.patched },
-          seq: row.seq,
-          origin: facts.origin,
-        });
-      } else if (before?.put) before.put = { ...before.put, ...row.fields };
-      else if (!before?.gone) documents.set(row.id, { patch: { ...before?.patch, ...row.fields } });
-    }
-    return { at, documents };
+    return { at, documents: pendingOf(rows) };
   }
 
   /** One job for a caller that waits, under a name no other request has. */
