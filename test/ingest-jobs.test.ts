@@ -81,17 +81,26 @@ it("indexes a job's documents, isolates a poison one and makes a resend a no-op"
 });
 
 it("takes the jobs of several collections in turns, a step of each", async (t) => {
-  const { open } = await setup(t);
-  const long = await (await open({ collection: "long" })).jobs();
-  const short = await (await open({ collection: "short" })).jobs();
+  const { embedder, open } = await setup(t);
+  // No step ends before both jobs wait.
+  const queued = Promise.withResolvers<void>();
+  const embed = embedder.embedTexts.bind(embedder);
+  embedder.embedTexts = async (texts) => {
+    await queued.promise;
+    return embed(texts);
+  };
+  const steps: string[] = [];
+  const jobsOf = async (collection: string) =>
+    (await open({ collection })).jobs({ onStep: () => steps.push(collection) });
+  const long = await jobsOf("long");
+  const short = await jobsOf("short");
   const many = Array.from({ length: 160 }, (_, i) => note(`n${i}`, `Note ${i}`));
   const first = await long.submit({ documents: many });
   const second = await short.submit({ documents: note("one", "red lantern") });
-  assert.equal((await short.wait(second.job)).outcome, "committed");
-  const { outcome, committed } = await long.status(first.job);
-  assert.equal(outcome, "running");
-  assert.ok(committed <= 128, `${committed} were committed first`);
+  queued.resolve();
   assert.equal((await long.wait(first.job)).committed, many.length);
+  assert.equal((await short.wait(second.job)).committed, 1);
+  assert.deepEqual(steps, ["long", "short", "long", "long"]);
 });
 
 it("ends with the last write of a document, whether a job or a direct call made it", async (t) => {

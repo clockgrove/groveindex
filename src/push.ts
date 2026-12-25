@@ -97,10 +97,15 @@ type MissingPutKey = Exclude<keyof PutDocument, (typeof PUT_KEYS)[number]>;
 const _allPutKeys: [MissingPutKey] extends [never] ? true : MissingPutKey = true;
 const PUT_KEY_SET: ReadonlySet<string> = new Set(PUT_KEYS);
 
+/** Refuses an id that is none, or that no file can hold: one with half a surrogate pair. */
+export function checkId(id: unknown): void {
+  if (typeof id !== "string" || id === "") throw invalid("A document needs a non-empty id.");
+  if (!id.isWellFormed())
+    throw invalid("A document's id holds half a surrogate pair, which is no character.", { id });
+}
+
 function checkShape(doc: PutDocument): void {
-  if (typeof doc?.id !== "string" || doc.id === "") {
-    throw invalid("A document needs a non-empty id.");
-  }
+  checkId(doc?.id);
   const unknown = Object.keys(doc).filter((k) => !PUT_KEY_SET.has(k));
   if (unknown.length > 0) {
     throw invalid(`Document "${doc.id}" has unrecognized keys: ${unknown.join(", ")}.`, {

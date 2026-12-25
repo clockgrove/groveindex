@@ -271,7 +271,7 @@ A `PutDocument` has an `id` and exactly one body:
 
 | Body                    | What it is                                                                                                     |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `markdown`              | The text, as markdown                                                                                          |
+| `markdown`              | The text, as [markdown](documents.md#how-a-document-arrives)                                                   |
 | `bytes` and `mediaType` | File bytes, base64, and their media type                                                                       |
 | `file`                  | A path the calling process reads. A server never reads a path a request names.                                 |
 | `document`              | A canonical document in GroveConvert's format, checked against its JSON Schema (see [Documents](documents.md)) |
