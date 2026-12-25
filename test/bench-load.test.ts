@@ -113,6 +113,7 @@ test("the steps wait for a server's upkeep that is at work, and say when it was 
     documents: Array.from({ length: 100 }, (_, i) => ({ id: `n-${i}`, markdown })),
   });
   await within(upkeep.begun, "an upkeep at work");
+  const begun = performance.now();
 
   const lines: string[] = [];
   const log = (line: string) => lines.push(line);
@@ -123,19 +124,39 @@ test("the steps wait for a server's upkeep that is at work, and say when it was 
 
   // It goes on for far longer than the time without news that ends the wait.
   lines.length = 0;
+  let before: string | undefined;
   let after = "";
   let looks = 0;
+  let heldMs = 0;
   const watched = async () => {
     after = await metrics();
-    if (++looks === 20) held.resolve();
+    // `loaded` looks for the first time before it submits its job.
+    before ??= after;
+    if (++looks === 20) {
+      heldMs = performance.now() - begun;
+      held.resolve();
+    }
     return after;
   };
   const whole = await loaded({ client, metrics: watched, log }, 101, 50);
   assert.ok(looks > 20, `${looks} looks`);
   assert.doesNotMatch(whole, /Incomplete/);
-  const [, name, times] = upkeeps().split("|");
+  const [, name, times, seconds, each] = upkeeps().split("|");
   assert.equal(name!.trim(), "Upkeep, beside it");
-  assert.ok(Number(times) > 0, upkeeps());
+  const histogram = (text: string, kind: "count" | "sum") => {
+    const sample = `groveindex_ingest_stage_duration_seconds_${kind}{stage="upkeep"} `;
+    const line = text.split("\n").find((line) => line.startsWith(sample));
+    return Number(line?.slice(sample.length) ?? 0);
+  };
+  const grew = (kind: "count" | "sum") => histogram(after, kind) - histogram(before!, kind);
+  assert.ok(grew("count") > 0, after);
+  assert.equal(Number(times), grew("count"));
+  // The held upkeep began before the job and was over within it, so all of its time is counted.
+  const spent = grew("sum");
+  assert.ok(spent >= heldMs / 1000, `${spent} s, held for ${heldMs} ms`);
+  // The table rounds to 2 decimals and to 1.
+  assert.ok(Math.abs(Number(seconds) - spent) < 0.00501, `${upkeeps()} for ${spent} s`);
+  assert.ok(Math.abs(Number(each) - (1000 * spent) / 101) < 0.0501, `${upkeeps()} for ${spent} s`);
   assert.match(after, /^groveindex_ingest_stage_running\{stage="upkeep"\} 0$/m);
 });
 
