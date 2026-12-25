@@ -1,7 +1,13 @@
 import { GroveIndexError } from "../errors.ts";
 import { inServer } from "../sandbox.ts";
 import { checkShell, missingShell, renderInSandbox } from "./browser.ts";
-import { serverCapture, type Capture, type CapturedPage, type CaptureOptions } from "./capture.ts";
+import {
+  type Capture,
+  type CapturedPage,
+  type CaptureOptions,
+  PageUnreachable,
+  serverCapture,
+} from "./capture.ts";
 
 interface PageLike {
   goto(
@@ -119,7 +125,12 @@ export function playwrightCapture(options: PlaywrightCaptureOptions = {}): Captu
       const context = await browser.newContext({ viewport });
       try {
         const page = await context.newPage();
-        const response = await page.goto(url, { waitUntil: "load", timeout });
+        const response = await page.goto(url, { waitUntil: "load", timeout }).catch((error) => {
+          // Any other failure is the browser's, and the next page would meet it too.
+          if (error?.name === "TimeoutError" || /\bnet::ERR_/.test(error?.message))
+            throw new PageUnreachable(url, error);
+          throw error;
+        });
         const html = await page.content();
         const title = await page.title();
         const shot = await page.screenshot({ type: "png" });

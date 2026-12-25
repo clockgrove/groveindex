@@ -220,7 +220,19 @@ function prepare(
   }
   checkSize(doc.id, assetTotal, limit);
 
-  return { doc, fields, options, sourcePath, model, mediaType, kind, body, screenshot, assets };
+  return {
+    doc,
+    fields,
+    options,
+    limit,
+    sourcePath,
+    model,
+    mediaType,
+    kind,
+    body,
+    screenshot,
+    assets,
+  };
 }
 
 /** The source document and loaded content of a pushed document (its file already read). */
@@ -241,7 +253,7 @@ export async function canonicalizePut(...args: Parameters<typeof prepare>) {
     document,
     assets: found,
     cut,
-  } = await reading(doc.id, () => readDocument(pushed, doc.id, input.model));
+  } = await reading(doc.id, () => readDocument(pushed, doc.id, input.model, input.limit));
   for (const { id, sha256 } of document.assets) {
     const bytes = sha256 === undefined ? undefined : found.get(sha256);
     if (bytes) assets[id] = bytes;

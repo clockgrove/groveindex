@@ -293,6 +293,9 @@ describe("twelvelabs route", () => {
     assert.ok(e.embedVideo);
     const v = (await e.embedVideo([new Uint8Array([1])]))[0]!;
     assert.ok(Math.abs(v[0]! - v[1]!) < 1e-6 && v[0]! > 0.7);
+
+    stub(() => json({ data: [{ embedding: vec(512, 1) }, { embedding: [null, ...vec(511, 1)] }] }));
+    await assert.rejects(e.embedVideo([new Uint8Array([1])]), { code: "remote_failed" });
   });
 
   it("sends one input per request", async () => {

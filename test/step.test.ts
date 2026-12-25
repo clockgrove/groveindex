@@ -209,6 +209,58 @@ for (const hosted of [false, true])
     else assert.ok(writes.length <= count / 8 + 2 * commits, `${writes.length}, ${commits}`);
   });
 
+test("a commit takes the documents that are made until they pass the size of one document", {
+  timeout,
+}, async (t) => {
+  const { index, store } = await program(t, await folder(t));
+  const commits: number[] = [];
+  const stamped = store.stamped.bind(store);
+  store.stamped = async (seqs, work) => {
+    commits.push(seqs.size);
+    return stamped(seqs, work);
+  };
+  const jobs = await index.jobs();
+  Object.assign((jobs as unknown as { host: object }).host, { bodyLimit: 10_000 });
+  const documents = Array.from({ length: 6 }, (_, i) => ({
+    id: `n${i}`,
+    markdown: `Note ${i} of a long day. `.repeat(200),
+  }));
+  const { job } = await jobs.submit({ documents });
+  assert.equal((await jobs.wait(job)).committed, documents.length);
+  const more = documents.map((doc) => ({ ...doc, id: `more-${doc.id}` }));
+  await Promise.all(more.map((doc) => index.put(doc)));
+  assert.ok(Math.max(...commits) <= 2, `${commits}`);
+  assert.equal((await index.status()).documents, 12);
+});
+
+test("saves that wait keep the converted text of one document, and the others are converted again", {
+  timeout,
+}, async (t) => {
+  const embedder = new ScriptedEmbedder();
+  const { index } = await program(t, await folder(t), { embedder });
+  const jobs = await index.jobs();
+  Object.assign((jobs as unknown as { host: object }).host, { bodyLimit: 5_000 });
+  const { prepared, waited } = jobs as unknown as {
+    prepared: Map<number, unknown>;
+    waited: Set<number>;
+  };
+  const go = Promise.withResolvers<void>();
+  const embed = embedder.embedTexts.bind(embedder);
+  embedder.embedTexts = async (texts) => {
+    await go.promise;
+    return embed(texts);
+  };
+  const saves = Array.from({ length: 4 }, (_, i) =>
+    index.put({ id: `n${i}`, markdown: `Note ${i} of a long day. `.repeat(200) }),
+  );
+  await until(async () => waited.size === 4);
+  assert.equal(prepared.size, 1);
+  go.resolve();
+  const written = (await Promise.all(saves)).flatMap(({ writtenIds }) => writtenIds);
+  assert.deepEqual(written, ["n0", "n1", "n2", "n3"]);
+  assert.equal(prepared.size, 0);
+});
+
 test("vectors of a job's document that is removed before they are written do not reach the vector cache", {
   timeout,
 }, async (t) => {
