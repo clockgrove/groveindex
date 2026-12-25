@@ -1,7 +1,8 @@
 /**
  * Builds the server's images: `node scripts/image.ts [full|slim] [--tarball <file>] [docker build
  * flags]`. Without a tarball it packs this checkout. The tags are the version, and the version with
- * `-slim`.
+ * `-slim`. Each image is also `groveindex:built`, with the same ending: the recipes take that name
+ * from a checkout whose version they would refuse, as it is that of the release before.
  */
 import { spawnSync } from "node:child_process";
 import { copyFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
@@ -39,7 +40,8 @@ try {
     const packagesArg = `PACKAGES=${packages.join(" ")}`;
     run(
       "docker",
-      ...["build", "--file", file, "--target", target, "--tag", tag],
+      ...["build", "--file", file, "--target", target],
+      ...["--tag", tag, "--tag", `groveindex:built${suffix}`],
       ...["--build-arg", packagesArg, ...args, context],
     );
   }

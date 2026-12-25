@@ -107,3 +107,16 @@ export interface ListResult {
   documents: StoredDocument[];
   nextOffset?: number;
 }
+
+/** Document ids to look for, any number of them. Only documents that pass `where` and `filter` are told of. */
+export interface HeldDocumentsRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
+  ids: string[];
+}
+
+/** Which of the requested ids the index knows, each list in request order. An id in neither is unknown to it. */
+export interface HeldDocumentsResult {
+  /** Those in the index now. */
+  ids: string[];
+  /** Those that are not, and were sent: they wait to be indexed. */
+  queued: string[];
+}

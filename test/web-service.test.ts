@@ -240,7 +240,7 @@ describe("pages captured by a named service", () => {
       const code = await main([...args, ...common, "--index", join(dir, "index")], io);
       return { code, text: out.join("") };
     };
-    const index = ["index", "--urls", urls, "--capture-with", "context-dev"];
+    const index = ["index", "--url-file", urls, "--capture-with", "context-dev"];
     const counted = await gidx(...index, "--dry-run");
     assert.equal(counted.text, "to capture: 1 pages with context-dev at an unknown price\n");
     const refused = await gidx(...index);

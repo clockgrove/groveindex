@@ -82,6 +82,27 @@ describe("a hosted embedder", () => {
     });
   });
 
+  it("refuses a vector that is not all numbers, also from a job", async () => {
+    for (const wrong of [null, "1", Number.NaN]) {
+      const vector = [...vec(3071), wrong] as number[];
+      const e = hostedEmbedder(base, { factory: fake(async () => [vector]).factory });
+      await assert.rejects(e.embedTexts(["a"]), { code: "remote_failed" });
+    }
+    const factory: RouteFactory = () => ({
+      embed: async () => [],
+      jobs: {
+        submit: async () => "job",
+        poll: async () => ({
+          status: "ready",
+          segments: [{ vector: [...vec(511), null] as number[] }],
+        }),
+      },
+    });
+    const vendor = "twelvelabs";
+    const e = hostedEmbedder({ ...base, route: vendor, vendor, model: "marengo3.5" }, { factory });
+    await assert.rejects(e.jobs!.poll("job"), { code: "remote_failed" });
+  });
+
   it("has id, revision, dimension and paid from the catalog", () => {
     const e = hostedEmbedder(base, { factory: fake(async () => []).factory });
     assert.equal(e.id, "openai/openai/text-embedding-3-large");

@@ -2,7 +2,7 @@ import {
   type Embedder,
   type EmbedderInput,
   type JobEmbedding,
-  type JobStatus,
+  type JobEmbeddingStatus,
   normalize,
 } from "../embedder.ts";
 import { checkDeadline, readFetch } from "../deadline.ts";
@@ -343,14 +343,13 @@ class Hosted implements HostedEmbedder {
           operation()?.addHosted();
           return job;
         },
-        poll: async (job): Promise<JobStatus> => {
+        poll: async (job): Promise<JobEmbeddingStatus> => {
           const r = await this.#job((jobs) => jobs.poll(job));
           if (r.status !== "ready") return r;
           return {
             status: "ready",
             segments: r.segments.map((s) => {
-              this.#checkDimension(s.vector.length);
-              return { ...s, vector: normalize(Float32Array.from(s.vector)) };
+              return { ...s, vector: this.#vector(s.vector) };
             }),
           };
         },
@@ -468,6 +467,18 @@ class Hosted implements HostedEmbedder {
     }
   }
 
+  /** Every vector of every route passes here. `null` would become a zero, which matches nothing. */
+  #vector(got: ArrayLike<number>): Float32Array {
+    this.#checkDimension(got.length);
+    const vector = Float32Array.from(got, (n) => (typeof n === "number" ? n : Number.NaN));
+    if (!vector.every(Number.isFinite))
+      throw new GroveIndexError(
+        "remote_failed",
+        `${this.id} returned a vector that is not all numbers`,
+      );
+    return normalize(vector);
+  }
+
   async #job<T>(run: (jobs: NonNullable<RouteClient["jobs"]>) => Promise<T>): Promise<T> {
     try {
       const jobs = (await this.#connect()).jobs;
@@ -531,10 +542,7 @@ class Hosted implements HostedEmbedder {
         `${this.id} returned ${raw.length} vectors for ${batch.length} inputs`,
       );
     }
-    const out = raw.map((v) => {
-      this.#checkDimension(v.length);
-      return normalize(Float32Array.from(v));
-    });
+    const out = raw.map((v) => this.#vector(v));
     this.#recordUsage(kind, batch.length, Array.isArray(res) ? undefined : res.usage);
     return out;
   }

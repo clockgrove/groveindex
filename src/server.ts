@@ -31,13 +31,16 @@ import type { SyncRequest, SyncView } from "./contract/sync.ts";
 import { toBase64 } from "./portable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
+import { passOn } from "./pass-on.ts";
 import { openForTexts } from "./parser.ts";
 import { serverScope } from "./sandbox.ts";
 import { ServerMetrics } from "./server-metrics.ts";
 import { failureOf, operate, Operation as Usage, operation, serverTiming } from "./telemetry.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
+import { queryCaps, readBodyLimit } from "./query-caps.ts";
 import { openApi } from "./openapi.ts";
+import { backupRoutes } from "./backup-routes.ts";
 import { partRoutes, partsOf } from "./parts-routes.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 import { checkTerms, parseWhere } from "./where.ts";
@@ -49,6 +52,9 @@ import {
   checkBody,
   FIND_SCHEMA,
   OPENAPI_PATH,
+  REINDEX_ACTIONS,
+  REINDEX_PATH,
+  SNAPSHOTS_PATH,
   type Capabilities,
   type Operation,
   type ErrorBody,
@@ -61,6 +67,14 @@ import {
 
 /** How long a request body may pause before the request is refused. */
 const BODY_STALL_MS = 30_000;
+/** The memory an object or a list of a JSON body takes once read, beside its text. */
+const VALUE_BYTES = 64;
+/** What a piece of a JSON body takes of the budget. */
+function bodyCost(chunk: Uint8Array): number {
+  let opened = 0;
+  for (const byte of chunk) if (byte === 0x7b || byte === 0x5b) opened++;
+  return chunk.length + opened * VALUE_BYTES;
+}
 
 interface Issue {
   code: string;
@@ -119,6 +133,12 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep" | "onDamage"
    * it again, and the start restores every file. Without this the server goes on with the damage.
    */
   onDamaged?: () => void;
+  /**
+   * Told when the index went back to a snapshot. The server answers `unavailable` from then on:
+   * close it and start it again, and the start makes the folder what was restored. Without this a
+   * restore is refused.
+   */
+  onRestored?: () => void;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;
 }
@@ -171,6 +191,7 @@ const rules = {
   sync: "write",
   pending: "write",
   "held-views": "write",
+  "held-documents": "row",
   put: "write",
   patch: "write",
   remove: "write",
@@ -300,8 +321,15 @@ function asked(path: string, method = "POST") {
   if (path === FIND_PATH) return { operation: "find" };
   if (path === OPENAPI_PATH) return { operation: "openapi" };
   const [, name, rest = ""] = /^\/v1\/(?:collections\/([^/]+)\/)?(.+)$/.exec(path) ?? [];
-  const [op = "", , action] = rest.split("/");
+  const [op = "", second = "", action] = rest.split("/");
   const collection = name === undefined ? undefined : decoded(name);
+  if (name === undefined && op === "snapshots")
+    return {
+      operation:
+        method === "GET"
+          ? "snapshots"
+          : `${rest.endsWith("/restore") ? "restore" : method === "POST" ? "take" : "delete"}-snapshot`,
+    };
   if (op === "jobs")
     return {
       operation: (JOB_ACTIONS as readonly string[]).includes(action ?? "")
@@ -309,6 +337,8 @@ function asked(path: string, method = "POST") {
         : "job",
       collection,
     };
+  if (name === undefined && op === "reindex")
+    return { operation: REINDEX_ACTIONS.some((a) => a === second) ? `reindex-${second}` : op };
   if (name !== undefined && op === "parts")
     return { operation: method === "PUT" ? "put-part" : "part", collection };
   return { operation: name !== undefined && isOperation(op) ? op : "unknown", collection };
@@ -339,16 +369,19 @@ async function notReady(
   });
   if (tenant.indexes.size === 0) return waiting("starting");
   try {
-    for (const index of tenant.indexes.values()) {
-      const reason =
-        index instanceof LocalIndex
-          ? await index.unready()
-          : (await index.ready?.())
-            ? undefined
-            : "store";
-      if (reason) return waiting(reason);
-    }
-    return undefined;
+    await tenant.follow();
+    return await tenant.turned(async () => {
+      for (const index of tenant.indexes.values()) {
+        const reason =
+          index instanceof LocalIndex
+            ? await index.unready()
+            : (await index.ready?.())
+              ? undefined
+              : "store";
+        if (reason) return waiting(reason);
+      }
+      return undefined;
+    });
   } catch (error) {
     if (error instanceof GroveIndexError) return { error };
     return { error: new GroveIndexError("internal", "The index could not be read.") };
@@ -420,10 +453,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   setCacheLimit(o.cacheLimit);
   /** Set once the server only waits for its end, to be started again. */
   let repairing = false;
+  let restored = false;
   const restarts = () =>
     new GroveIndexError(
       "unavailable",
-      "The index was found damaged. The server starts again and restores it from its copy.",
+      restored
+        ? "The index goes back to a snapshot. The server starts again with it."
+        : "The index was found damaged. The server starts again and restores it from its copy.",
       { hint: "Send the request again in a moment." },
     );
   const tenant = await Tenant.open({
@@ -460,10 +496,11 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   let stopping = false;
   let idle: (() => void) | undefined;
   app.use("*", async (c, next) => {
-    if (stopping || repairing) {
-      const why = repairing
-        ? restarts()
-        : new GroveIndexError("unavailable", "The server is stopping.");
+    if (stopping || repairing || restored) {
+      const why =
+        repairing || restored
+          ? restarts()
+          : new GroveIndexError("unavailable", "The server is stopping.");
       return c.json(errorBody(why), 503, { Connection: "close" });
     }
     inProgress++;
@@ -565,16 +602,19 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     if (!permits(c.var.key, "jobs", c.req.param("collection"))) return forbidden();
     await next();
   });
-  app.use("/v1/jobs/*", async (c, next) => {
-    const key = c.var.key;
-    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
-    await next();
-  });
-  app.use("/mcp", async (c, next) => {
-    const key = c.var.key;
-    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
-    await next();
-  });
+  // What concerns the whole index is for a credential that is held to no part of it.
+  for (const path of [
+    "/v1/jobs/*",
+    `${REINDEX_PATH}/*`,
+    SNAPSHOTS_PATH,
+    `${SNAPSHOTS_PATH}/*`,
+    "/mcp",
+  ])
+    app.use(path, async (c, next) => {
+      const key = c.var.key;
+      if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
+      await next();
+    });
   for (const path of [CAPABILITIES_PATH, COLLECTIONS_PATH]) {
     app.use(path, async (c, next) => {
       if (c.var.key.token || c.var.key.baseFilter) return forbidden();
@@ -592,11 +632,19 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       "The server holds as many request bodies as it may; try again shortly.",
       { details: { retryAfterMs: 1000, budget } },
     );
+  const overWhole = () =>
+    new GroveIndexError(
+      "payload_too_large",
+      `The request body takes more than the budget of ${budget} bytes to read.`,
+      { details: { limit: budget } },
+    );
   app.use("*", async (c, next) => {
     const raw = c.req.raw;
     if (!raw.body) return next();
     // Bytes count as they arrive, so that a request holds what it sent and not what it declared.
     let counted = 0;
+    // A part is written to the disk as it is.
+    const part = /^(put-)?part$/.test(asked(c.req.path, c.req.method).operation);
     let stalled: NodeJS.Timeout | undefined;
     const counter = new TransformStream<Uint8Array, Uint8Array>({
       start(controller) {
@@ -607,13 +655,11 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       },
       transform(chunk, controller) {
         stalled?.refresh();
-        if (counted + chunk.length > budget) return controller.enqueue(chunk);
-        if (held + chunk.length > budget) {
-          controller.error(overBudget());
-          return;
-        }
-        held += chunk.length;
-        counted += chunk.length;
+        const cost = part ? chunk.length : bodyCost(chunk);
+        if (counted + cost > budget) return controller.error(overWhole());
+        if (held + cost > budget) return controller.error(overBudget());
+        held += cost;
+        counted += cost;
         controller.enqueue(chunk);
       },
     });
@@ -628,30 +674,39 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       held -= counted;
     }
   });
-  app.use(
-    "*",
+  const capped = (maxSize: number) =>
     bodyLimit({
-      maxSize: Math.min(limit, budget),
-      onError: () => {
-        const max = Math.min(limit, budget);
-        return fail(
-          "payload_too_large",
-          `The request body is over the limit of ${max} bytes.`,
-          413,
-          {
-            limit: max,
-          },
-        );
-      },
-    }),
-  );
-  app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
+      maxSize,
+      onError: () =>
+        fail("payload_too_large", `The request body is over the limit of ${maxSize} bytes.`, 413, {
+          limit: maxSize,
+        }),
+    });
+  const most = Math.min(limit, budget);
+  const forWrites = capped(most);
+  const forReads = capped(Math.min(most, readBodyLimit(queryCaps(o.queryCaps))));
+  app.use("*", (c, next) => {
+    const { scope, baseFilter } = c.var.key;
+    return (scope === "write" && !baseFilter ? forWrites : forReads)(c, next);
+  });
+  // A server that stands by answers searches. What only the writer knows or does goes to it.
+  app.use("*", async (c, next) => {
+    const { operation: op } = asked(c.req.path, c.req.method);
+    const passes =
+      tenant.standsBy &&
+      (isOperation(op)
+        ? rules[op] === "write" || op === "held-documents"
+        : /^(job|(put-)?part$|mcp$|((take|delete|restore)-)?snapshots?$|reindex)/.test(op));
+    return passes ? passOn(c.req.raw, tenant.writer, tenant.peers) : next();
+  });
+  app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH, REINDEX_PATH], async (c) => {
     const value = c.req.query("deadlineMs");
     if (value !== undefined && !/^\d+$/.test(value)) {
       return fail("invalid_input", "deadlineMs must be a nonnegative integer.", 400);
     }
     const deadlineMs = value === undefined ? undefined : Number(value);
     return withDeadline({ deadlineMs, signal: c.req.raw.signal }, async () => {
+      if (c.req.path === REINDEX_PATH) return c.json(await c.var.tenant.reindex(readOptions()));
       if (c.req.path === CAPABILITIES_PATH) {
         return c.json({
           version: packageVersion,
@@ -675,6 +730,22 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         return c.json({ collections });
       });
     });
+  });
+  const refuseFollower = () => {
+    if (tenant.follows)
+      throw new GroveIndexError(
+        "store_locked",
+        "This server follows an index's copy and takes no writes.",
+        {
+          hint: "Send writes to the server that writes the index.",
+        },
+      );
+  };
+  app.post(`${REINDEX_PATH}/:action`, async (c) => {
+    const action = REINDEX_ACTIONS.find((known) => known === c.req.param("action"));
+    if (!action) return fail("not_found", "No such route.", 404);
+    refuseFollower();
+    return c.json(await c.var.tenant.controlReindex(action));
   });
   const jobs = async (
     c: { var: { tenant: Tenant } },
@@ -746,10 +817,12 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         case "warm":
           return c.json(await index.warm(options));
         case "describe": {
-          const held = await partsOf(raw, Math.min(limit, budget));
+          const partLimit = tenant.standsBy
+            ? Math.min(documentLimit(raw), most)
+            : (await partsOf(raw, most))?.partLimit;
           return c.json({
             ...(await index.describe(options)),
-            ...(held && { partLimit: held.partLimit }),
+            ...(partLimit !== undefined && { partLimit }),
           });
         }
         case "status":
@@ -761,6 +834,8 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
           return c.json(await index.pending(request));
         case "held-views":
           return c.json(await index.heldViews(request));
+        case "held-documents":
+          return c.json(await index.heldDocuments(request));
         case "find": {
           const result = await tenant.findCollections(names, request);
           // A collection's head and freshness reflect writes outside the visible set.
@@ -835,6 +910,27 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     (c, error) => c.json(errorBody(error), 400),
     Math.min(limit, budget),
   );
+  backupRoutes(
+    app,
+    () => tenant.backups,
+    async (id, bringBack) => {
+      if (!o.onRestored)
+        throw new GroveIndexError("invalid_input", "This server cannot restore a snapshot.", {
+          hint: "Its program does not start it again. `gidx serve` does, under what restarts it.",
+        });
+      const { ended, ...begun } = await tenant.restore(id, { bringBack });
+      void ended.then(
+        () => {
+          restored = true;
+          const message = "The server ends, and its next start has the index as it was restored.";
+          log({ event: "restored", restore: begun.id, snapshot: begun.snapshot, message });
+          o.onRestored!();
+        },
+        (error) => log({ event: "restore-failed", restore: begun.id, failure: failureOf(error) }),
+      );
+      return begun;
+    },
+  );
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
     const read = await parsed(c);
@@ -883,14 +979,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     // Even configuration-only reads must check the root, inside the tenant's read slot.
     const format = raw.format?.bind(raw);
     const writes = op === "sync" || op === "put" || op === "patch" || op === "remove";
-    if (writes && tenant.follows)
-      throw new GroveIndexError(
-        "store_locked",
-        "This server follows an index's copy and takes no writes.",
-        {
-          hint: "Send writes to the server that writes the index.",
-        },
-      );
+    if (writes) refuseFollower();
     if (format && writes) {
       await tenant.write(raw, format);
     }
@@ -901,6 +990,12 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       case "sync": {
         const { blobs } = tenant;
         const sync = body as RequestBodies["sync"];
+        const { collections: own } = c.var.key;
+        if (sync.rebuild && own && raw instanceof LocalIndex && (await raw.rebuildTakes(own)))
+          throw new GroveIndexError(
+            "forbidden",
+            "This rebuild starts other collections over as well: it needs a write key for all of them.",
+          );
         const request =
           blobs === undefined ? sync : await resolveViews(sync, index, blobs, documentLimit(raw));
         const result = await index.sync(request);
@@ -960,7 +1055,9 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
           hint: "Send it again.",
           cause: thrown,
         })
-      : repairing && thrown instanceof GroveIndexError && thrown.code === "store_corrupt"
+      : (repairing || restored) &&
+          thrown instanceof GroveIndexError &&
+          thrown.code === "store_corrupt"
         ? restarts()
         : thrown;
     if (e instanceof GroveIndexError) {

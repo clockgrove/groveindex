@@ -7,8 +7,9 @@ GROVEINDEX_CONFIG_JSON=
 # The R2 API token that reads and writes the index bucket, and reads the blob source's.
 AWS_ACCESS_KEY_ID=
 AWS_SECRET_ACCESS_KEY=
-# The keys of the hosted embedders named by GROVEINDEX_EMBEDDER and GROVEINDEX_SPACE.
+# The keys of the hosted embedders named by GROVEINDEX_EMBEDDER, GROVEINDEX_NEXT_EMBEDDER and GROVEINDEX_SPACE.
 # GROVEINDEX_EMBEDDER_KEY=
+# GROVEINDEX_NEXT_EMBEDDER_KEY=
 # GROVEINDEX_SPACE_KEY=
 # The key of a hosted GROVEINDEX_RERANKER's route.
 # GROVEINDEX_RERANKER_KEY=

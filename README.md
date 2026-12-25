@@ -160,7 +160,7 @@ gidx find quarterly budget
 Pages are captured with the headless browser `gidx setup` installed (`gidx setup --channel chrome` chooses another), and found by their text and by a screenshot:
 
 ```sh
-gidx index --urls pages.txt
+gidx index --url-file pages.txt
 gidx find red lantern
 ```
 

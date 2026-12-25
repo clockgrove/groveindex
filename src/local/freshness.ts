@@ -28,7 +28,11 @@ export async function isFresh(index: IndexState): Promise<boolean> {
     if (unchanged === undefined && by === undefined) return true;
     // Pushed documents cannot be read again here, so they do not make the source stale.
     if (by !== undefined && (await fromElsewhere(index, by))) return false;
-    return unchanged === undefined || unchanged(await index.store.sources(index.collection));
+    if (unchanged === undefined) return true;
+    const rows = await index.store.sources(index.collection);
+    return unchanged(
+      rows.map(({ path, origin, version, sha256 }) => ({ id: path, origin, version, sha256 })),
+    );
   }
   if ((anyPaid(index) || gatedTranscriber(index)) && !index.o.readOnly) return false;
   return (await index.engine.refresh()).fresh;

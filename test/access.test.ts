@@ -79,6 +79,7 @@ test("generated configuration authorizes by route and collection before parsing"
     "get",
     "list",
     "media",
+    "held-documents",
     "describe",
     "status",
     "warm",
@@ -92,7 +93,7 @@ test("generated configuration authorizes by route and collection before parsing"
     "jobs/status",
   ]) {
     const path = "/v1/collections/one/" + op;
-    const row = ["find", "outliers", "get", "list", "media"].includes(op);
+    const row = ["find", "outliers", "get", "list", "media", "held-documents"].includes(op);
     const metadata = ["describe", "status", "warm", "example-vector"].includes(op);
     const valid = op.startsWith("jobs") ? 404 : 400;
     assert.equal(await request(filtered.secret, path, "{"), row ? 400 : 403, op);
@@ -343,4 +344,50 @@ test("a filtered remote search checks the declaration in every collection", asyn
   } finally {
     await server.close();
   }
+});
+
+test("a rebuild that starts other collections over needs a key for all of them", async (t) => {
+  const { dir, index } = await fixture(t);
+  const first = new CountingEmbedder();
+  const two = await LocalIndex.open({ dir, collection: "two", fields: FIELDS, embedder: first });
+  await index.put({ id: "a", markdown: "alpha" });
+  await two.put({ id: "b", markdown: "beta" });
+  await index.close();
+  await two.close();
+  const limited = createKey({ scope: "write", label: "limited", collections: ["one"] });
+  const both = createKey({ scope: "write", label: "both", collections: ["one", "two"] });
+  const rebuild = async (embedder: CountingEmbedder, ...secrets: string[]) => {
+    const server = await startServer({
+      store: { dir },
+      collection: "one",
+      fields: FIELDS,
+      embedder,
+      keys: [limited.entry, both.entry],
+      log: () => {},
+      listen: false,
+    });
+    const codes: (string | undefined)[] = [];
+    for (const secret of secrets) {
+      const request = new Request(`${server.url}/v1/collections/one/sync`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}` },
+        body: JSON.stringify({ documents: [], rebuild: true }),
+      });
+      const { error } = (await (await server.fetch(request)).json()) as {
+        error?: { code: string };
+      };
+      codes.push(error?.code);
+    }
+    await server.close();
+    return codes;
+  };
+  // Other embedders keep their documents apart, so the rebuild for them leaves "two" as it is.
+  const second = Object.defineProperty(new CountingEmbedder(), "revision", { value: "next" });
+  assert.deepEqual(await rebuild(second, limited.secret), [undefined]);
+  // Back with the first ones, it takes the table that "two" is in.
+  assert.deepEqual(await rebuild(first, limited.secret, both.secret, limited.secret), [
+    "forbidden",
+    undefined,
+    undefined,
+  ]);
 });

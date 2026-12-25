@@ -82,7 +82,7 @@ A server without a key fails to start with `invalid_input`. There are no account
 
 A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A client sends only the server's API key, no vendor key.
 
-Hosted embedders run only when named. A `find` sends its words to a hosted space unless the body says `embedQuery: false` or the server runs with `GROVEINDEX_EMBED_WORDS=false` (`--no-embed-words`); `mode: "keyword"` sends nothing. An example picture or recording is sent only with `embedQuery: true`, otherwise it is found by its content hash among stored vectors, and `example-vector` takes the same `embedQuery` flag. The answer's `spacesLeftOut` is `[{ space, input: "words" | "example", reason }]`, with `reason` `query`, `setting`, `not_asked` or `read_only`. `pending` returns each space's `pixels` and `seconds` and its `price`, and the total, as a local index does. `status` with `checkDrift` has the server re-embed each hosted space's canary.
+Hosted embedders run only when named. A `find` sends its words to a hosted space unless the body says `embedQuery: false` or the server runs with `GROVEINDEX_EMBED_WORDS=false` (`--no-embed-words`); `mode: "keyword"` sends nothing, not even to a hosted reranker. An example picture or recording is sent only with `embedQuery: true`, otherwise it is found by its content hash among stored vectors, and `example-vector` takes the same `embedQuery` flag. The answer's `spacesLeftOut` is `[{ space, input: "words" | "example", reason }]`, with `reason` `query`, `setting`, `not_asked` or `read_only`. `pending` returns each space's `pixels` and `seconds` and its `price`, and the total, as a local index does. `status` with `checkDrift` has the server re-embed each hosted space's canary.
 
 ## Call it
 
@@ -114,7 +114,7 @@ The results are ranked together, as [`findAcross`](library.md#search-across-inde
 
 ## Read deadlines
 
-For `find`, `outliers`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
+For `find`, `outliers`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `held-documents`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
 
 The budget is a nonnegative integer in milliseconds. Zero expires immediately. If time runs out, the server returns HTTP 504 with code `deadline_exceeded` and no partial result.
 
@@ -142,7 +142,7 @@ After starting the server, poll `/readyz` until it returns 200. Count all attemp
 
 A server goes on with the waiting [jobs](#ingest-jobs) and the index's upkeep once it is ready or gets a request with a valid key, whichever comes first. So a server that starts beside another one on the same index, and never becomes ready, changes nothing. A server that opens its own store begins to load its models while the store opens, so an index that is downloaded from its copy does not hold them up. `gidx serve` loads the models itself, tries again until that succeeds, and prints what keeps it from being ready. From code, call `await server.warm()`, and call it again when it fails.
 
-A server started with other embedders, to rebuild the index with them, is not ready until then and still takes requests: send a [`sync`](#sync-modes) with `rebuild: true`.
+A server started with other embedders, to rebuild the index with them, is not ready until then and still takes requests: send a [`sync`](#sync-modes) with `rebuild: true`. To change embedders [without a gap](operations.md#change-the-embedder), name the new one as `--next-embedder`.
 
 ## Query caps
 
@@ -151,6 +151,7 @@ Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: {
 | Setting              | Default | Counts                                                                  |
 | -------------------- | ------: | ----------------------------------------------------------------------- |
 | `maxLimit`           |     100 | Hits per page                                                           |
+| `maxWords`           |     500 | Words in `words`                                                        |
 | `maxLike`            |      16 | Examples in `like`                                                      |
 | `maxLikeBytes`       | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
 | `maxCollections`     |       8 | Collections per `find`                                                  |
@@ -181,13 +182,16 @@ Each operation is `POST /v1/collections/{collection}/{operation}` with a JSON bo
 | `sync`           | a `SyncRequest`                                      | `SyncResult`: written (200), or `{ job, needed? }` (202) when it [queued](#ingest-jobs) work |
 | `pending`        | a `SyncRequest`                                      | `PendingResult`                                                                              |
 | `held-views`     | `{ views, kind? }`                                   | `{ views }`                                                                                  |
+| `held-documents` | `{ ids, where?, filter? }`                           | `{ ids, queued }`: which documents are indexed, and which wait to be                         |
 | `example-vector` | `{ example, space?, embedQuery? }`                   | `{ vector }`                                                                                 |
+
+To learn which of your documents to send, ask [`held-documents`](library.md#which-documents-are-indexed) with their ids in place of paging `list`: it reads those documents alone. A follower that cannot take the index over does not know what waits, so its `queued` is empty: ask the writer.
 
 `GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, limited to the permitted collection names. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
 
 `GET /v1/capabilities` answers `{ "version": string, "resolvesHashes": boolean }`: the server's GroveIndex version, and whether it has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
-An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit`, or over the [body budget](operations.md#memory) when that is smaller, is 413 with `payload_too_large`, naming the smaller of the two. A body that would take the server past its [body budget](operations.md#memory) is 429 with `quota_exceeded`, `details.retryAfterMs` and a `Retry-After` header.
+An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit`, or over the [body budget](operations.md#memory) when that is smaller, is 413 with `payload_too_large`, naming the smaller of the two. A caller that only reads, by a read key, a key with a base filter or a signed token, may send twice `maxLikeBytes` and 4 MiB, 20 MiB by default. A body that would take the server past its [body budget](operations.md#memory) is 429 with `quota_exceeded`, `details.retryAfterMs` and a `Retry-After` header.
 
 Writes to an index folder (`sync`, `put`, `patch`, `remove` and the queueing of a job) start as they arrive, over HTTP and over `/mcp` alike, and the folder [orders them](concepts.md#backends-and-stores): those that arrive at the same time share a commit, each request gets its own result, and a patch, a removal or the queueing of a job does not wait while another request's document is converted or embedded. Two saves of one document, the second sent after the first was answered, end in that order. The folder's upkeep, the writes to a store that keeps no ledger, and the requests of an `mcp` handler that the server did not build over its own collection run one at a time within the tenant. Reads run alongside writes and keep checking table versions.
 
@@ -222,9 +226,36 @@ The answer names the `job`. These routes need an unfiltered write key:
 
 Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/collections/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `not_found`.
 
+The jobs of several collections take turns: each commits up to 64 documents, then the next one goes on.
+
 A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plus `needed` while content is still wanted); a written answer is 200. Sending the same `runId` and documents again returns the same job while its result stands; a new `runId` runs again, and fetches URLs again. `runId` is not an idempotency key. `requestId` is only the id in the request log and the `X-Request-Id` header. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
 
+These routes [change the embedder](operations.md#change-the-embedder) of the whole index, and need a write key with no filter and no collections:
+
+| Route                     | What it does                                                              |
+| ------------------------- | ------------------------------------------------------------------------- |
+| `GET /v1/reindex`         | How far a build is or, while none goes on, what one takes. Spends nothing |
+| `POST /v1/reindex/start`  | Builds the table of the next embedder beside the one in use               |
+| `POST /v1/reindex/switch` | Switches with documents still missing                                     |
+| `POST /v1/reindex/back`   | Goes back to the embedder from before the switch                          |
+| `POST /v1/reindex/finish` | Drops the table that searches no longer read                              |
+
 The store holds the queue and the record, in the folder's [ledger](concepts.md#the-ingest-ledger); no other database or queue service is involved. A job's status can be read for at least 30 days after it was sent. If a process dies while it works on a document, the next one goes on at once.
+
+## Snapshots
+
+A server started with [`--backup`](operations.md#snapshots) answers these for a write key without a filter or a list of collections:
+
+| Request                           | Answer                                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/snapshots`               | `snapshots`, the newest first, `making`, the id of one being taken, and `error` when the last try failed            |
+| `POST /v1/snapshots`              | 202 with the `id` of the snapshot it began. The body may hold `keepDays`. While one is being taken: `conflict`      |
+| `DELETE /v1/snapshots/{id}`       | The `id` it deleted                                                                                                 |
+| `POST /v1/snapshots/{id}/restore` | 202 with the `id` of the restore it began and its `snapshot`. `latest` is the newest. The body may hold `bringBack` |
+
+A snapshot is in the list once it is whole.
+
+While an index [goes back to a snapshot](operations.md#restore-a-snapshot), the list has `restoring`, the id of the restore. The server ends when it is made, and answers `unavailable` until it has started again. `copy.restored` of its status then has that id. When the restore fails, the list has the `error`, and nothing was changed. A server started from code needs `onRestored`, which is told to close it and start it again.
 
 ## Errors
 

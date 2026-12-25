@@ -5,9 +5,11 @@ import type { Retention } from "../hosted/route.ts";
 import type { IndexFormat } from "../index-format.ts";
 import type { RemovalStatus } from "../removal.ts";
 import type { BuiltFrom } from "../store.ts";
+import type { BackupStatus, Restored } from "./backup.ts";
 import type { BaselineReadiness } from "./baseline.ts";
 import type { CaptureService, ConversionStatus } from "./conversion.ts";
 import type { EmbedderIdentity } from "./description.ts";
+import type { ReindexStatus } from "./reindex.ts";
 
 /** One way the index can decode audio, and whether it is available. */
 export interface DecoderStatus {
@@ -65,7 +67,16 @@ export interface IndexStatus {
     lacking: number;
     publishing: boolean;
     error?: { code: string; message: string };
+    /** The last time the index went back to a snapshot, and what is not in it since. */
+    restored?: Restored;
   };
+  /** The index's snapshots, on the server that takes them. */
+  backup?: BackupStatus;
+  /**
+   * Waiting documents that a later release queued in a format this one does not read, and those
+   * formats. They stay waiting until a release that reads them runs on the index.
+   */
+  newerWork?: { documents: number; formats: number[] };
   /**
    * Set once a server has found a file of a table missing or unreadable: the table, and what to do.
    * A server whose saves wait for the copy repairs the index itself, and has this only until then
@@ -77,6 +88,8 @@ export interface IndexStatus {
    * still fewer, saves fail with `disk_full`.
    */
   disk?: { freeBytes: number; low: boolean };
+  /** A change of embedders that is being built, or that `finish` has not ended yet. */
+  reindex?: ReindexStatus;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**

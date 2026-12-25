@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { withDeadline } from "../src/deadline.ts";
 import { syncSource } from "../src/sync-source.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -281,6 +282,51 @@ describe("a web source", () => {
       [urls[0], "HTTP 503, stored capture kept"],
       [urls[1], "HTTP 503"],
     ]);
+  });
+
+  it("keeps the stored capture of a page that is busy or cannot be reached, and goes on", async () => {
+    const paths = ["/busy", "/down", "/lost", "/closed", "/well"];
+    reset(Object.fromEntries(paths.map((p) => [p, { html: article(p, ["A", "words"]) }])));
+    const s = await setup();
+    const urls = paths.map((p) => web.url(p));
+    assert.equal((await s.make({ urls }).list()).length, 5);
+
+    web.pages["/busy"] = { html: "slow down", status: 429 };
+    web.pages["/closed"] = { html: "no", status: 403 };
+    const lose = (path: string) =>
+      (async (input, init) => {
+        if (String(input) === web.url(path)) throw new TypeError("fetch failed");
+        return fetch(input, init);
+      }) as typeof fetch;
+    const capture = () => new ScriptedCapture({ fetch: lose("/lost") });
+    web.pages["/lost"] = { html: article("Changed", ["A", "new words"]) };
+    const docs = await s.make({ urls, capture, fetch: lose("/down") }).list();
+    assert.deepEqual(
+      docs.map((d) => d.id),
+      ["/busy", "/down", "/lost", "/well"].map((p) => web.url(p)),
+    );
+    assert.deepEqual(s.skipped, [
+      [urls[0], "HTTP 429, stored capture kept"],
+      [urls[1], "unreachable, stored capture kept"],
+      [urls[2], "unreachable, stored capture kept"],
+      [urls[3], "HTTP 403"],
+    ]);
+
+    // A run that is ended is not a page that cannot be reached.
+    const stop = new AbortController();
+    const ended = withDeadline({ signal: stop.signal }, () =>
+      s
+        .make({
+          urls,
+          fetch: async () => {
+            stop.abort();
+            throw new TypeError("fetch failed");
+          },
+          robots: false,
+        })
+        .list(),
+    );
+    await assert.rejects(ended, { code: "deadline_exceeded" });
   });
 
   it("keeps the stored capture listed when robots.txt is unavailable", async () => {

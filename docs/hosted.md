@@ -155,7 +155,9 @@ The `twelvelabs` route needs the optional peer `twelvelabs-js`. Install `twelvel
 
 ## What a search sends
 
-A find embeds its words in every space, a hosted one included, so a hosted space is sent the words of every search. To stop that, say `embedQuery: false` on the request (`gidx find --no-embed-query`, the MCP `find` flag, the HTTP `find` body), or turn it off for the index or server: `embedWords: false` on `openIndex`, `--no-embed-words`, or `GROVEINDEX_EMBED_WORDS=false` for `gidx serve`. `embedQuery: true` still embeds the words under that setting. `mode: "keyword"` embeds nothing.
+A find embeds its words in every space, a hosted one included, so a hosted space is sent the words of every search. To stop that, say `embedQuery: false` on the request (`gidx find --no-embed-query`, the MCP `find` flag, the HTTP `find` body), or turn it off for the index or server: `embedWords: false` on `openIndex`, `--no-embed-words`, or `GROVEINDEX_EMBED_WORDS=false` for `gidx serve`. `embedQuery: true` still embeds the words under that setting. These concern embedders alone: a [hosted reranker](models.md#hosted-rerankers) that you named still gets the words. `mode: "keyword"` sends nothing to either.
+
+A search waits up to 10 seconds for a hosted space to embed its words, and up to 30 seconds for an example picture or recording, which takes longer to send and to embed. It then fails with `remote_failed`, its request is cancelled, and nothing sends it again by itself. A model that runs in this process has no such limit.
 
 An example picture or recording (`like`, `--like <file>`) is sent to a hosted space only with `embedQuery: true` (`--embed-query`); otherwise it is found by its content hash among stored vectors.
 

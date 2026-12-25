@@ -68,6 +68,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx collections`            | List an index's collections                                         |
 | `gidx put [file]`             | Index documents you hand over, by id                                |
 | `gidx job <id>`               | Follow, pause, resume or cancel an ingest job                       |
+| `gidx reindex`                | Change a server's embedder without a gap                            |
 | `gidx patch [ids...]`         | Set declared fields on documents of any origin                      |
 | `gidx remove [ids...]`        | Remove documents you put, or the whole collection                   |
 | `gidx erase`                  | Delete every copy of removed documents now                          |
@@ -81,6 +82,9 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx list`                   | Page through stored documents                                       |
 | `gidx serve`                  | Serve an index over HTTP, with MCP at `/mcp`                        |
 | `gidx adopt`                  | After a lost disk, take over an index's copy in a bucket            |
+| `gidx snapshot`               | Have a server keep the present state of its index                   |
+| `gidx snapshots`              | List a server's snapshots, or delete one                            |
+| `gidx restore`                | Set a server's index back to a snapshot                             |
 | `gidx mcp`                    | Run the MCP server over stdio                                       |
 
 ### gidx setup
@@ -204,11 +208,11 @@ indexed: 3 written, 0 removed, 3 images, 0 audio windows and 3 texts embedded, 0
 #### Index web pages
 
 ```sh
-gidx index --urls pages.txt
+gidx index --url-file pages.txt
 gidx index --sitemap https://example.com/sitemap.xml
 ```
 
-`--urls <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. A URL keeps its fragment, so `https://app.example/#/docs/a` and `https://app.example/#/docs/b` are two pages. `--sitemap <url>` reads a urlset, or a sitemap index one level deep; commented-out entries are skipped, a namespace prefix (`<sm:url>`) is read, and a document whose root is neither `<urlset>` nor `<sitemapindex>` is refused, so it never empties the index. Either indexes those pages instead of the folder. No link is followed.
+`--url-file <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. A URL keeps its fragment, so `https://app.example/#/docs/a` and `https://app.example/#/docs/b` are two pages. `--sitemap <url>` reads a urlset, or a sitemap index one level deep; commented-out entries are skipped, a namespace prefix (`<sm:url>`) is read, and a document whose root is neither `<urlset>` nor `<sitemapindex>` is refused, so it never empties the index. Either indexes those pages instead of the folder. No link is followed.
 
 | Option            | What it does                                                                                                               |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -228,7 +232,7 @@ A page with a stored `ETag` or `Last-Modified` gets a conditional request, and a
 
 Captures are kept in `<state>/web/pages/<sha256 of the URL>/`: `page.md`, `page.json`, `viewport.png` and `tileN.png`. Screenshots go nowhere else, except to a hosted embedder you pass and, with `--server`, to your server like any media.
 
-A page that is not indexed or not captured this run is printed as `skipped: <url> (<reason>)`, with reason `robots.txt` or `HTTP <status>`. When the host fails (robots.txt answers `5xx` or cannot be reached, or the page answers `5xx`), the reason is `robots.txt unavailable` or `HTTP <5xx>`, and a page captured before stays indexed from its stored capture, with `, stored capture kept` added:
+A page that is not indexed or not captured this run is printed as `skipped: <url> (<reason>)`, with reason `robots.txt` or `HTTP <status>`. When the host fails or is busy, a page captured before stays indexed from its stored capture, with `, stored capture kept` added. The reason is then `robots.txt unavailable` (it answers `5xx` or cannot be reached), `unreachable` (the page cannot be reached or does not load in time) or `HTTP <status>` with `5xx`, `408`, `425` or `429`. The other pages go on:
 
 ```text
 skipped: https://example.com/private (robots.txt)
@@ -244,8 +248,8 @@ With `--json`, the result is the sync result plus `skipped: [{ url, reason }]`.
 **Each captured page's address is sent to the service and can cost money.** Count first with `--dry-run`, which asks the service for nothing. Capturing needs `--allow-retention`, because the service keeps what it is sent under its own terms:
 
 ```sh
-gidx index --urls pages.txt --capture-with context-dev --dry-run
-gidx index --urls pages.txt --capture-with context-dev --allow-retention
+gidx index --url-file pages.txt --capture-with context-dev --dry-run
+gidx index --url-file pages.txt --capture-with context-dev --allow-retention
 ```
 
 ```text
@@ -442,6 +446,24 @@ gidx job <id> --pause     # or --resume, or --cancel
 
 Works on a local index and with `--server`. With `--wait`, the command exits 1 if a document failed. Cancelling keeps the documents already indexed.
 
+### gidx reindex
+
+```sh
+gidx reindex --server <url>            # what it takes, and how far it is
+gidx reindex --server <url> --start
+```
+
+Builds a server's index for the embedder its `--next-embedder` names, beside the one in use, and switches to it. [Change the embedder](operations.md#change-the-embedder) describes the steps. Without an option it prints the documents, those that are missing, the price and the disk space, and changes nothing. While a build goes on, it prints how far that is. `gidx job <id>` pauses, resumes or cancels the build. `gidx status` shows it too.
+
+| Option     | What it does                                                                            |
+| ---------- | --------------------------------------------------------------------------------------- |
+| `--start`  | Build the new table, and switch to it once it is whole.                                 |
+| `--switch` | Switch with documents still missing. Searches do not find their media until it is sent. |
+| `--back`   | Go back to the embedder from before the switch.                                         |
+| `--finish` | Drop the table that searches no longer read. There is no way back after it.             |
+
+It works with `--server` only. For a local index, run `gidx index --rebuild` with the new embedder.
+
 ### gidx patch
 
 ```sh
@@ -614,31 +636,45 @@ gidx serve --config server.json --folder ~/photos --port 7700
 gidx --server http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. It makes the index folder when there is none, and ends with `store_settings_invalid` when it cannot make or write it. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. It makes the index folder when there is none, and ends with `store_settings_invalid` when it cannot make or write it. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `reindex`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
 
-| Option                               | Default             | What it does                                                                                                                                                                                                                |
-| ------------------------------------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--config <file>`                    | none                | The server JSON with [keys](access.md) and [fields](server.md#declare-fields). This or `--config-json` is required.                                                                                                         |
-| `--config-json <json>`               | none                | The same JSON itself, for a host that passes it as a secret in the environment.                                                                                                                                             |
-| `--body-limit <bytes>`               | 268435456           | Largest HTTP request body in bytes, from 1 to 268435456 (256 MiB). Larger bodies return HTTP 413 (`payload_too_large`).                                                                                                     |
-| `--cache-limit <bytes>`              | a quarter of memory | Bytes for the LanceDB caches, shared by every store in the process. See [Memory](operations.md#memory).                                                                                                                     |
-| `--body-budget <bytes>`              | an eighth of memory | Bytes of request bodies held at once. Past it, HTTP 429 (`quota_exceeded`).                                                                                                                                                 |
-| `--stop-timeout <ms>`                | `20000`             | Milliseconds requests in progress may finish after SIGTERM or SIGINT, from 0 to 600000. See [Stopping](operations.md#stopping).                                                                                             |
-| `--restarts <n>`                     | none                | How many times what runs this server started it again after it stopped by itself. `status` answers it as `server.restarts`. The [Cloudflare template](deploy.md#always-on) sets it.                                         |
-| `--wanted-region <region>`           | none                | The region this server should run in. When Cloudflare says it runs in another, `status` answers both, as `server.region` and `server.wantedRegion`, and the server logs it once.                                            |
-| `--host [host]`                      | `127.0.0.1`         | Listen on this address. Bare `--host` binds all interfaces (`0.0.0.0`).                                                                                                                                                     |
-| `--port <n>`                         | `7700`              | The port. `0` picks a free one.                                                                                                                                                                                             |
-| `--allow-root <dir>`                 | none                | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root.                                                      |
-| `--blob-source <uri>`                | none                | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`.                                                                                                                            |
-| `--blob-endpoint <url>`              | none                | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                                                                                                        |
-| `--blob-region <name>`               | none                | An `s3://` source's region.                                                                                                                                                                                                 |
-| `--blob-credential <field=VARIABLE>` | none                | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                                                                       |
-| `--copy <url>`                       | none                | Keep a [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket): an `s3://bucket/prefix` URL.                                                                                                               |
-| `--copy-endpoint <url>`              | none                | The copy's endpoint, for an S3-compatible store such as R2.                                                                                                                                                                 |
-| `--copy-region <region>`             | none                | The copy's region.                                                                                                                                                                                                          |
-| `--copy-credential <field=VARIABLE>` | the AWS variables   | A credential field of the copy (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                                                                    |
-| `--follow`                           | off                 | Follow the copy and only read: download it into the empty folder `--index` names, keep up with it, and answer searches from it. Needs `--copy`.                                                                             |
-| `--saved-in-copy`                    | off                 | For a [disk that does not outlive the server](operations.md#a-disk-that-does-not-outlive-the-server): answer a save once the copy has it, show it in searches only then, and start by taking the copy over. Needs `--copy`. |
+| Option                                 | Default                        | What it does                                                                                                                                                                                                                                         |
+| -------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--config <file>`                      | none                           | The server JSON with [keys](access.md) and [fields](server.md#declare-fields). This or `--config-json` is required.                                                                                                                                  |
+| `--config-json <json>`                 | none                           | The same JSON itself, for a host that passes it as a secret in the environment.                                                                                                                                                                      |
+| `--body-limit <bytes>`                 | 268435456                      | Largest HTTP request body in bytes, from 1 to 268435456 (256 MiB). Larger bodies return HTTP 413 (`payload_too_large`).                                                                                                                              |
+| `--cache-limit <bytes>`                | a quarter of memory            | Bytes for the LanceDB caches, shared by every store in the process. See [Memory](operations.md#memory).                                                                                                                                              |
+| `--body-budget <bytes>`                | an eighth of memory            | Bytes of request bodies held at once. Past it, HTTP 429 (`quota_exceeded`).                                                                                                                                                                          |
+| `--stop-timeout <ms>`                  | `20000`                        | Milliseconds requests in progress may finish after SIGTERM or SIGINT, from 0 to 600000. See [Stopping](operations.md#stopping).                                                                                                                      |
+| `--restarts <n>`                       | none                           | How many times what runs this server started it again after it stopped by itself. `status` answers it as `server.restarts`. The [Cloudflare template](deploy.md#always-on) sets it.                                                                  |
+| `--wanted-region <region>`             | none                           | The region this server should run in. When Cloudflare says it runs in another, `status` answers both, as `server.region` and `server.wantedRegion`, and the server logs it once.                                                                     |
+| `--next-embedder <name>`               | none                           | The embedder that [`gidx reindex`](#gidx-reindex) builds the index for, beside `--embedder`: `siglip2`, `scripted` or a hosted `<route>/<vendor>/<model>`.                                                                                           |
+| `--next-embedder-key-env <name>`       | `GROVEINDEX_NEXT_EMBEDDER_KEY` | The environment variable that holds its key.                                                                                                                                                                                                         |
+| `--next-embedder-profile <name>`       | none                           | Its AWS profile, for a `bedrock` one, in place of a key.                                                                                                                                                                                             |
+| `--next-embedder-dimension <n>`        | the model's own                | Its vector length.                                                                                                                                                                                                                                   |
+| `--next-embedder-region <region>`      | none                           | Its region.                                                                                                                                                                                                                                          |
+| `--host [host]`                        | `127.0.0.1`                    | Listen on this address. Bare `--host` binds all interfaces (`0.0.0.0`).                                                                                                                                                                              |
+| `--port <n>`                           | `7700`                         | The port. `0` picks a free one.                                                                                                                                                                                                                      |
+| `--allow-root <dir>`                   | none                           | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root.                                                                               |
+| `--blob-source <uri>`                  | none                           | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`.                                                                                                                                                     |
+| `--blob-endpoint <url>`                | none                           | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                                                                                                                                 |
+| `--blob-region <name>`                 | none                           | An `s3://` source's region.                                                                                                                                                                                                                          |
+| `--blob-credential <field=VARIABLE>`   | none                           | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                                                                                                |
+| `--copy <url>`                         | none                           | Keep a [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket): an `s3://bucket/prefix` URL.                                                                                                                                        |
+| `--copy-endpoint <url>`                | none                           | The copy's endpoint, for an S3-compatible store such as R2.                                                                                                                                                                                          |
+| `--copy-region <region>`               | none                           | The copy's region.                                                                                                                                                                                                                                   |
+| `--copy-credential <field=VARIABLE>`   | the AWS variables              | A credential field of the copy (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                                                                                             |
+| `--follow`                             | off                            | Follow the copy and only read: download it into the empty folder `--index` names, keep up with it, and answer searches from it. Needs `--copy`.                                                                                                      |
+| `--saved-in-copy`                      | off                            | For a [disk that does not outlive the server](operations.md#a-disk-that-does-not-outlive-the-server): answer a save once the copy has it, show it in searches only then, and start by taking the copy over. Needs `--copy`.                          |
+| `--take-over`                          | off                            | Run [two servers of one index](operations.md#two-servers-one-that-takes-over), each with this flag: one writes, the other answers searches and takes over by itself when the first is lost. Needs `--copy`, and answers a save once the copy has it. |
+| `--own-url <url>`                      | none                           | With `--take-over`: where the other server reaches this one, to pass on what only the writer answers.                                                                                                                                                |
+| `--peer <url>`                         | none                           | With `--take-over`: the `--own-url` of the other server. What only the writer answers is passed on there, with the caller's credential, and to no other address. Repeatable.                                                                         |
+| `--backup <url>`                       | none                           | Keep [snapshots of the index](operations.md#snapshots) in another place in a bucket: an `s3://bucket/prefix` URL. Needs `--copy`.                                                                                                                    |
+| `--backup-endpoint <url>`              | the copy's                     | That place's endpoint.                                                                                                                                                                                                                               |
+| `--backup-region <region>`             | the copy's                     | That place's region.                                                                                                                                                                                                                                 |
+| `--backup-credential <field=VARIABLE>` | the copy's                     | A credential field of that place, as `--copy-credential`. Repeatable.                                                                                                                                                                                |
+| `--backup-every <time>`                | only when asked                | Take a snapshot this often, such as `24h`.                                                                                                                                                                                                           |
+| `--backup-keep <time>`                 | `30d`                          | How long to keep each snapshot, in `m`, `h` or `d`.                                                                                                                                                                                                  |
 
 For a [copy in a bucket](operations.md#a-copy-in-a-bucket), set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. Use `--copy-credential` to supply a different mapping. A bucket used as a blob source has its own explicit `--blob-credential` mapping and [SDK requirements](server.md#read-media-by-hash).
 
@@ -659,6 +695,36 @@ gidx adopt --index /data --copy s3://bucket/index --copy-endpoint https://s3.exa
 
 After a lost disk, makes the empty folder `--index` names the writer of the index's [copy in a bucket](operations.md#a-copy-in-a-bucket), and downloads the copy into it. Start the server on the folder afterwards. A server that still ran on the old folder stops taking saves. A folder that holds an index is refused, and nothing in it is changed. If the command ends early, run it again on the same folder. Takes `--copy`, `--copy-endpoint`, `--copy-region` and `--copy-credential`, as [`gidx serve`](#gidx-serve) does.
 
+### gidx snapshot
+
+```sh
+gidx snapshot --server https://index.example.com
+gidx snapshot --server https://index.example.com --keep 90d
+```
+
+Has the server keep the present state of its index as a [snapshot](operations.md#snapshots), and waits until it is whole. Everything the server answered before the command is in it. `--keep` sets how long it is kept, in `m`, `h` or `d`; the default is the server's `--backup-keep`. Needs a server started with `--backup`, and a write key that is limited to no collection.
+
+### gidx snapshots
+
+```sh
+gidx snapshots --server https://index.example.com
+gidx snapshots --server https://index.example.com --delete 2026-01-05T09-30-00-1a2b3c
+```
+
+Lists the snapshots, the newest first: the id, when it was taken, how long it is kept and its size. `--delete` deletes one before its time.
+
+### gidx restore
+
+```sh
+gidx restore latest --server https://index.example.com
+gidx restore 2026-01-05T09-30-00-1a2b3c --server https://index.example.com --bring-back
+gidx restore latest --backup s3://other-bucket/snapshots --copy s3://new-bucket/index --bring-back
+```
+
+With `--server`, sets the server's index back to a [snapshot](operations.md#restore-a-snapshot), by its id or `latest`, and waits until the server has started again with it. Prints the saves since then that are not in it. What was removed since stays removed; `--bring-back` brings it back. Needs what `gidx snapshot` needs, and a server that is started again when it ends.
+
+Without `--server`, makes the empty place `--copy` names the copy of a new index with the state of the snapshot. Everything in the snapshot comes back, so it needs `--bring-back`. Takes `--copy`, `--copy-endpoint`, `--copy-region`, `--copy-credential`, `--backup`, `--backup-endpoint`, `--backup-region` and `--backup-credential`, as [`gidx serve`](#gidx-serve) does.
+
 ### gidx mcp
 
 ```sh
@@ -670,21 +736,22 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 ## Environment variables
 
-| Variable                                                                                                                           | Read by                                      | What it holds                                                                            |
-| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `GROVEINDEX_API_KEY`                                                                                                               | `--server`                                   | The server's API key (rename with `--server-key-env`)                                    |
-| `GROVEINDEX_<FLAG>`                                                                                                                | `serve`                                      | Any flag of `serve`, such as `GROVEINDEX_COPY_ENDPOINT` ([settings](deploy.md#settings)) |
-| `GROVEINDEX_EMBEDDER_KEY`, `GROVEINDEX_SPACE_KEY`, `GROVEINDEX_TEXT_KEY`, `GROVEINDEX_RERANKER_KEY`                                | `serve`                                      | The key of each hosted service, when no `--…-key-env` names a variable                   |
-| `GROVEINDEX_MODELS`                                                                                                                | every command                                | The model folder, when `--models` is not given                                           |
-| `GROVEINDEX_DEVICE`                                                                                                                | local inference                              | Device mode when `--device` is absent (`auto` or `cpu`)                                  |
-| `GROVEINDEX_STATE`                                                                                                                 | every command                                | The state directory, when `--state` is not given                                         |
-| `GROVEINDEX_FFMPEG`                                                                                                                | commands that decode audio                   | The FFmpeg binary, when `--ffmpeg` is not given                                          |
-| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                   | `find-public`, `mcp --public`                | Openverse app credentials, for higher rate limits                                        |
-| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                                                         | `find-public`, `save-public`, `mcp --public` | The key of each keyed provider, read only when it is named                               |
-| `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `find-public`, `save-public`, `mcp --public` | Other endpoints for the providers, such as a test server                                 |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                                                  | `serve`, `adopt`                             | Default credentials of the copy                                                          |
-| the names given to `--copy-credential`                                                                                             | `serve`, `adopt`                             | Explicit credentials of the copy                                                         |
-| the names given to `--blob-credential`                                                                                             | `serve`                                      | `s3://` blob source credentials                                                          |
+| Variable                                                                                                                            | Read by                                      | What it holds                                                                            |
+| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `GROVEINDEX_API_KEY`                                                                                                                | `--server`                                   | The server's API key (rename with `--server-key-env`)                                    |
+| `GROVEINDEX_<FLAG>`                                                                                                                 | `serve`                                      | Any flag of `serve`, such as `GROVEINDEX_COPY_ENDPOINT` ([settings](deploy.md#settings)) |
+| `GROVEINDEX_EMBEDDER_KEY`, `GROVEINDEX_NEXT_EMBEDDER_KEY`, `GROVEINDEX_SPACE_KEY`, `GROVEINDEX_TEXT_KEY`, `GROVEINDEX_RERANKER_KEY` | `serve`                                      | The key of each hosted service, when no `--…-key-env` names a variable                   |
+| `GROVEINDEX_MODELS`                                                                                                                 | every command                                | The model folder, when `--models` is not given                                           |
+| `GROVEINDEX_DEVICE`                                                                                                                 | local inference                              | Device mode when `--device` is absent (`auto` or `cpu`)                                  |
+| `GROVEINDEX_STATE`                                                                                                                  | every command                                | The state directory, when `--state` is not given                                         |
+| `GROVEINDEX_FFMPEG`                                                                                                                 | commands that decode audio                   | The FFmpeg binary, when `--ffmpeg` is not given                                          |
+| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                    | `find-public`, `mcp --public`                | Openverse app credentials, for higher rate limits                                        |
+| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                                                          | `find-public`, `save-public`, `mcp --public` | The key of each keyed provider, read only when it is named                               |
+| `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL`  | `find-public`, `save-public`, `mcp --public` | Other endpoints for the providers, such as a test server                                 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                                                   | `serve`, `adopt`                             | Default credentials of the copy                                                          |
+| the names given to `--copy-credential`                                                                                              | `serve`, `adopt`                             | Explicit credentials of the copy                                                         |
+| the names given to `--backup-credential`                                                                                            | `serve`                                      | Explicit credentials of the snapshots' place                                             |
+| the names given to `--blob-credential`                                                                                              | `serve`                                      | `s3://` blob source credentials                                                          |
 
 ## Output and errors
 

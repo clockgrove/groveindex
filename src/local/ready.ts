@@ -32,13 +32,13 @@ export function unready(
   options?: ReadOptions,
 ): Promise<"models" | "store" | "restored" | undefined> {
   return withDeadline(options, async () => {
-    const { folderStore } = index;
-    if (folderStore?.unproven) {
-      if (folderStore.damage === undefined) return "restored";
+    const { keptStore } = index;
+    if (keptStore?.unproven) {
+      if (keptStore.damage === undefined) return "restored";
       throw new GroveIndexError(
         "store_corrupt",
         "The index was restored from its copy in the bucket and is still damaged.",
-        { hint: folderStore.remedy, details: { table: folderStore.damage } },
+        { hint: keptStore.remedy, details: { table: keptStore.damage } },
       );
     }
     if (!index.spaces.every((space) => space.ready?.() ?? true)) return "models";

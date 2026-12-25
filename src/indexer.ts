@@ -84,8 +84,12 @@ const keyPart = (s: string): string =>
  * A row's key: its tree, path and view part. Tree and path are escaped; `view` is a part already
  * built from escaped names, so a synthetic row's `#` suffix never equals a source view's name.
  */
-const rowKey = (tree: string, path: string, view: string): string =>
+export const rowKey = (tree: string, path: string, view: string): string =>
   `${keyPart(tree)}:${keyPart(path)}#${view}`;
+
+/** The key of a view that a source loaded, by the name its rows have. */
+export const viewKey = ({ tree, path, view }: Pick<Row, "tree" | "path" | "view">): string =>
+  rowKey(tree, path, keyPart(view));
 /** The `view` under which an audio clip's vector is cached. */
 export const AUDIO_VIEW = "#audio";
 /** The `view` under which a video clip's vector is cached. */
@@ -271,10 +275,10 @@ function memoFor(store: Store, source: Source): Map<string, LoadHashes> {
 }
 const hashKey = (tree: string, item: SourceDocument) => `${tree}\0${item.path}\0${item.version}`;
 
-const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
+export const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
 
 /** One row to write: a view, a transcript segment or the document's text, with what its vectors are made of. */
-interface Piece {
+export interface Piece {
   view: string;
   /** The row key's view part: the escaped source view, with a `#` suffix on a synthetic row. */
   keyView: string;
@@ -357,7 +361,7 @@ const startOf = (a: Anchor | undefined): number => (a && "startS" in a ? a.start
 const secondsOf = (a: Anchor | undefined): number | undefined =>
   a && "startS" in a ? a.endS - a.startS : undefined;
 
-interface Wanted {
+export interface Wanted {
   sha256: string;
   view: string;
   modality: EmbedderInput;
@@ -371,12 +375,17 @@ interface Wanted {
 }
 
 /** The distinct content one space embeds or reads from its cache for these pieces, by cache key. */
-function wantedBy(space: Embedder, spaces: Embedder[], pieces: Piece[]): Map<string, Wanted> {
+export function wantedBy(
+  space: Embedder,
+  spaces: Embedder[],
+  pieces: Piece[],
+  skip?: (space: Embedder, piece: Piece) => boolean,
+): Map<string, Wanted> {
   const takes = indexedInputs(space, spaces);
   const out = new Map<string, Wanted>();
   for (const p of pieces) {
     checkDeadline();
-    if (!takes.includes(p.modality)) continue;
+    if (!takes.includes(p.modality) || skip?.(space, p)) continue;
     const view = VECTOR_TAG[p.modality];
     const { sha256, content } = space.passageModel && p.passage ? p.passage : p;
     const key = vecKey(sha256, view);
@@ -400,12 +409,13 @@ function wantedBy(space: Embedder, spaces: Embedder[], pieces: Piece[]): Map<str
   return out;
 }
 
-/** What the cache lacks for each space: its wanted content by key. */
-async function missingBy(
+/** What the cache lacks for each space: its wanted content by key, without what `skip` says it has. */
+export async function missingBy(
   store: Store,
   tree: string,
   spaces: Embedder[],
   pieces: Piece[],
+  skip?: (space: Embedder, piece: Piece) => boolean,
 ): Promise<
   {
     space: Embedder;
@@ -419,7 +429,7 @@ async function missingBy(
   return Promise.all(
     spaces.map(async (space) => {
       checkDeadline();
-      const wanted = wantedBy(space, spaces, pieces);
+      const wanted = wantedBy(space, spaces, pieces, skip);
       const cached = new Map<string, Float32Array>();
       const segmented = new Map<string, JobSegment[]>();
       const submitted = new Set<string>();
@@ -719,11 +729,14 @@ export interface Measure {
   tokens?: (text: string) => number;
 }
 
-const secondsFor = (w: Wanted): number | undefined =>
+const secondsFor = (w: Pick<Wanted, "content" | "seconds">): number | undefined =>
   w.seconds ??
   (w.content instanceof Uint8Array && w.content.length > 0 ? mediaSeconds(w.content) : undefined);
 
-function measureOf(wanted: Wanted[], m: Measure): Measured {
+export function measureOf(
+  wanted: Pick<Wanted, "modality" | "content" | "seconds" | "pixels">[],
+  m: Measure,
+): Measured {
   let tokens: number | undefined = 0;
   let pixels: number | undefined = 0;
   let audioS: number | undefined = 0;
@@ -734,7 +747,10 @@ function measureOf(wanted: Wanted[], m: Measure): Measured {
     checkDeadline();
     if (w.modality === "text") tokens = plus(tokens, m.tokens?.(w.content as string));
     else if (w.modality === "image")
-      pixels = plus(pixels, w.pixels ?? imagePixels(w.content as Uint8Array));
+      pixels = plus(
+        pixels,
+        w.pixels ?? (w.content ? imagePixels(w.content as Uint8Array) : undefined),
+      );
     else if (w.modality === "audio") audioS = plus(audioS, secondsFor(w));
     else videoS = plus(videoS, secondsFor(w));
   }
@@ -963,15 +979,15 @@ async function preparePassages(
   for (const piece of pieces) {
     // Counting the tokens of a long document takes seconds, during which others want answers.
     if (prepared.length > 0) await setImmediate();
-    prepared.push(...fitted(model, item, piece));
+    prepared.push(...fitted(model, piece, () => passageContext(item, piece)));
   }
   return prepared;
 }
 
-/** The piece, cut into passages when it does not fit the model's window. */
-function fitted(model: PassageModel, item: SourceDocument, piece: Piece): Piece[] {
+/** The piece with its label, cut into passages when it does not fit the model's window. */
+export function fitted(model: PassageModel, piece: Piece, labelled: () => string): Piece[] {
   if (piece.modality !== "text") return [piece];
-  const label = passageContext(item, piece);
+  const label = labelled();
   const input = passageInput(model, label, piece.content as string);
   if (model.count(input) <= model.window) {
     return [{ ...piece, context: label, passage: { content: input, sha256: sha256Hex(input) } }];
@@ -994,6 +1010,83 @@ function fitted(model: PassageModel, item: SourceDocument, piece: Piece): Piece[
 
 const pagesOf = (views: LoadedView[]) =>
   new Set(views.flatMap(({ anchor }) => (anchor && "page" in anchor ? [anchor.page] : []))).size;
+
+/** The vectors of a batch's pieces. */
+interface Embedded {
+  asked: Awaited<ReturnType<typeof missingBy>>;
+  /** Every vector by its space's id and then content. */
+  bySpace: Map<string, Map<string, Float32Array>>;
+  /** Those that were made now, by cache key. */
+  fresh: Map<string, CachedVector[]>;
+}
+
+/**
+ * The vectors of these pieces in every space: from the space's cache, and made where that lacks
+ * them. With `damaged`, media that cannot be read goes there by its hash in place of failing.
+ */
+export async function embedPieces(
+  { store, tree, embedders }: Pick<RefreshOptions, "store" | "tree" | "embedders">,
+  pieces: Piece[],
+  stats: Pick<RefreshStats, "embeddedImages" | "embeddedTexts" | "embeddedAudio" | "embeddedVideo">,
+  damaged?: Map<string, GroveIndexError>,
+  skip?: (space: Embedder, piece: Piece) => boolean,
+): Promise<Embedded> {
+  // Vectors by content: each space's cache first, its embedder only for what it has never seen.
+  const bySpace = new Map<string, Map<string, Float32Array>>();
+  const asked = await missingBy(store, tree, embedders, pieces, skip);
+  checkDeadline();
+  const segmentedBy = asked.map((a) => a.segmented);
+  // Job runs of one batch poll side by side, but the store takes no lock of its own (a Lance
+  // store creating its `jobs` table twice at once fails), so their reads and writes go one at a time.
+  const serial = serialQueue();
+  const calls = asked.flatMap(({ space, wanted, cached, segmented }) => {
+    bySpace.set(space.id, cached);
+    const missing = [...wanted.entries()]
+      .filter(
+        ([k, w]) => !cached.has(k) && !segmented.has(k) && (w.content !== undefined || w.reads),
+      )
+      .map(([, w]) => w);
+    return (["image", "text", "audio", "video"] as const).flatMap((modality) => {
+      const todo = missing.filter((w) => w.modality === modality);
+      if (todo.length === 0) return [];
+      const call: () => Promise<(Float32Array | JobSegment[])[]> = space.jobs?.inputs.includes(
+        modality,
+      )
+        ? () => runJobs(store, tree, serial, space, modality, todo, damaged)
+        : modality === "text"
+          ? () => space.embedTexts(todo.map((w) => w.content as string))
+          : () => mediaVectors(space, modality, todo, damaged);
+      return [{ space, modality, todo, result: embedding(modality, todo, call) }];
+    });
+  });
+  const settled = await Promise.allSettled(calls.map((c) => c.result));
+  checkDeadline();
+  for (const s of settled) if (s.status === "rejected") throw s.reason;
+  const fresh = new Map<string, CachedVector[]>();
+  calls.forEach((c, i) => {
+    const vecs = (settled[i] as PromiseFulfilledResult<(Float32Array | JobSegment[])[]>).value;
+    const mine = fresh.get(cacheKey(tree, c.space)) ?? [];
+    c.todo.forEach((w, j) => {
+      const got = vecs[j] as Float32Array | JobSegment[];
+      if (Array.isArray(got)) {
+        segmentedBy[asked.findIndex((a) => a.space === c.space)]?.set(
+          vecKey(w.sha256, w.view),
+          got,
+        );
+        return;
+      }
+      const vec = got;
+      mine.push({ sha256: w.sha256, view: w.view, vec });
+      bySpace.get(c.space.id)?.set(vecKey(w.sha256, w.view), vec);
+    });
+    fresh.set(cacheKey(tree, c.space), mine);
+    if (c.modality === "image") stats.embeddedImages += c.todo.length;
+    else if (c.modality === "video") stats.embeddedVideo += c.todo.length;
+    else if (c.modality === "audio") stats.embeddedAudio += c.todo.length;
+    else stats.embeddedTexts += c.todo.length;
+  });
+  return { asked, bySpace, fresh };
+}
 
 async function refreshBatch(
   o: RefreshOptions,
@@ -1111,42 +1204,12 @@ async function refreshBatch(
   }
 
   const damaged = new Map<string, GroveIndexError>();
-  // Vectors by content: each space's cache first, its embedder only for what it has never seen.
-  const bySpace = new Map<string, Map<string, Float32Array>>();
-  const asked = await missingBy(
-    store,
-    tree,
-    embedders,
+  const { asked, bySpace, fresh } = await embedPieces(
+    o,
     toWrite.flatMap((w) => w.pieces),
+    stats,
+    o.unread && damaged,
   );
-  checkDeadline();
-  const segmentedBy = asked.map((a) => a.segmented);
-  // Job runs of one batch poll side by side, but the store takes no lock of its own (a Lance
-  // store creating its `jobs` table twice at once fails), so their reads and writes go one at a time.
-  const serial = serialQueue();
-  const calls = asked.flatMap(({ space, wanted, cached, segmented }) => {
-    bySpace.set(space.id, cached);
-    const missing = [...wanted.entries()]
-      .filter(
-        ([k, w]) => !cached.has(k) && !segmented.has(k) && (w.content !== undefined || w.reads),
-      )
-      .map(([, w]) => w);
-    return (["image", "text", "audio", "video"] as const).flatMap((modality) => {
-      const todo = missing.filter((w) => w.modality === modality);
-      if (todo.length === 0) return [];
-      const call: () => Promise<(Float32Array | JobSegment[])[]> = space.jobs?.inputs.includes(
-        modality,
-      )
-        ? () => runJobs(store, tree, serial, space, modality, todo, o.unread && damaged)
-        : modality === "text"
-          ? () => space.embedTexts(todo.map((w) => w.content as string))
-          : () => mediaVectors(space, modality, todo, o.unread && damaged);
-      return [{ space, modality, todo, result: embedding(modality, todo, call) }];
-    });
-  });
-  const settled = await Promise.allSettled(calls.map((c) => c.result));
-  checkDeadline();
-  for (const s of settled) if (s.status === "rejected") throw s.reason;
   for (const { item, pieces } of [...toWrite]) {
     const error = pieces.map((p) => damaged.get(p.sha256)).find((e) => e !== undefined);
     // The transcriber may have reported it.
@@ -1167,30 +1230,6 @@ async function refreshBatch(
       );
     }
   }
-  const fresh = new Map<string, CachedVector[]>();
-  calls.forEach((c, i) => {
-    const vecs = (settled[i] as PromiseFulfilledResult<(Float32Array | JobSegment[])[]>).value;
-    const mine = fresh.get(cacheKey(tree, c.space)) ?? [];
-    c.todo.forEach((w, j) => {
-      const got = vecs[j] as Float32Array | JobSegment[];
-      if (Array.isArray(got)) {
-        segmentedBy[asked.findIndex((a) => a.space === c.space)]?.set(
-          vecKey(w.sha256, w.view),
-          got,
-        );
-        return;
-      }
-      const vec = got;
-      mine.push({ sha256: w.sha256, view: w.view, vec });
-      bySpace.get(c.space.id)?.set(vecKey(w.sha256, w.view), vec);
-    });
-    fresh.set(cacheKey(tree, c.space), mine);
-    if (c.modality === "image") stats.embeddedImages += c.todo.length;
-    else if (c.modality === "video") stats.embeddedVideo += c.todo.length;
-    else if (c.modality === "audio") stats.embeddedAudio += c.todo.length;
-    else stats.embeddedTexts += c.todo.length;
-  });
-
   const rows: Row[] = toWrite.flatMap(({ item, sha256, pieces }) =>
     pieces.flatMap((p) => {
       const vectors: Row["vectors"] = {};
@@ -1287,6 +1326,42 @@ async function refreshBatch(
     checkDeadline();
   });
   stats.written += toWrite.length;
+}
+
+/**
+ * Embeds the media of a document into the vector cache of further spaces, for a table that is
+ * built with them. What cannot be read has no vector there.
+ */
+export async function cacheMedia(
+  o: Pick<RefreshOptions, "store" | "tree" | "embedders">,
+  views: LoadedView[],
+): Promise<void> {
+  const pieces = views.flatMap((v): Piece[] => {
+    const kind = viewKind(v);
+    const modality = modalityOf(kind);
+    if (modality === "text") return [];
+    const content = modality === "image" ? v.image : modality === "audio" ? v.audio : v.video;
+    return [
+      {
+        view: v.view,
+        keyView: keyPart(v.view),
+        kind,
+        modality,
+        sha256: viewSha256(v),
+        text: "",
+        ...(v.anchor && { anchor: v.anchor }),
+        ...(content && { content }),
+        ...(v.read && { read: () => viewBytes(v) }),
+        ...(v.pixels !== undefined && { pixels: v.pixels }),
+        ...(v.seconds !== undefined && { seconds: v.seconds }),
+      },
+    ];
+  });
+  if (!pieces.length) return;
+  const none = { embeddedImages: 0, embeddedTexts: 0, embeddedAudio: 0, embeddedVideo: 0 };
+  const { fresh } = await embedPieces(o, pieces, none, new Map());
+  for (const [embedder, vectors] of fresh)
+    if (vectors.length) await o.store.cacheVectors(embedder, vectors);
 }
 
 /** What embedding holds at once of media it reads again, unless a single view has more. */
