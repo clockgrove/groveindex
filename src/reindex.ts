@@ -8,11 +8,14 @@
  * video is not in the index: its vector comes from the save that brought it, when that was made
  * during the build, or from the blob source. A document without one is `missing`.
  */
+import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import type { BlobSource } from "./blob-source.ts";
+import { storeCanaries } from "./canary.ts";
 import { wrapMarkdown } from "./canonical.ts";
+import type { IngestJobStatus } from "./contract/jobs.ts";
 import type { ReindexStatus } from "./contract/reindex.ts";
-import { checkDeadline } from "./deadline.ts";
+import { checkDeadline, endedBy, finishChanges } from "./deadline.ts";
 import {
   type Embedder,
   type EmbedderInput,
@@ -22,6 +25,7 @@ import {
 } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
+  embedderRecord,
   embedPieces,
   fitted,
   isDocumentTextRow,
@@ -32,15 +36,25 @@ import {
   vecKey,
 } from "./indexer.ts";
 import { type LanceStore, SEGMENT, type Stamped, type TableLayout } from "./lance-store.ts";
+import type { Ledger } from "./ledger.ts";
+import { tryLock } from "./ledger-lock.ts";
 import { passages } from "./passages.ts";
 import { plainWords } from "./portable.ts";
 import { type Anchor, sha256Hex, type ViewKind } from "./source.ts";
 import { stagedStore } from "./staged-store.ts";
+import type { Store } from "./store.ts";
+import { operate, Operation } from "./telemetry.ts";
 
 type Held = Record<string, unknown>;
 
 /** The documents read, embedded and written at once. */
 const BATCH = 32;
+/** How often the job looks for new saves once nothing else is left to do. */
+const LOOK_MS = 1000;
+/** The longest pause after a failure. */
+const RETRY_MS = 60_000;
+/** How long new saves are held back at most while the last ones are taken over. */
+const CALM_MS = 30_000;
 
 const present = (v: unknown) => v !== null && v !== undefined;
 const shown = ({ id, revision }: { id: string; revision: string }) => ({ id, revision });
@@ -126,6 +140,19 @@ async function mediaOf(blobs: BlobSource, sha256: string): Promise<Uint8Array> {
   });
 }
 
+const locked = async <T>(store: LanceStore, work: () => Promise<T>, signal?: AbortSignal) => {
+  const held = await store.hold(signal ? { signal } : {});
+  try {
+    return await work();
+  } finally {
+    await held.release();
+  }
+};
+
+/** A view of the store for work without the step lock. Only a vendor job's record is written through it. */
+const aheadOf = (store: LanceStore): Store =>
+  stagedStore(store, (write) => locked(store, write)).store;
+
 /** Documents of the index as the next embedders take them: text is cut again only where it is too long for them. */
 export class Remake {
   private readonly parts: { record: Held; pieces: Piece[] }[] = [];
@@ -199,15 +226,7 @@ export class Remake {
   /** The rows for the next table, with every vector that can be made. */
   async records(tree: string): Promise<Held[]> {
     const { store, next } = this;
-    // Only a vendor job's record is written before the rows.
-    const { store: staged } = stagedStore(store, async (write) => {
-      const held = await store.hold();
-      try {
-        await write();
-      } finally {
-        await held.release();
-      }
-    });
+    const staged = aheadOf(store);
     const { asked, bySpace } = await embedPieces(
       { store: staged, tree, embedders: next },
       this.pieces,
@@ -342,7 +361,24 @@ export interface ReindexOptions {
   /** The other set of embedders that the settings name. */
   next?: Embedder[];
   blobs?: BlobSource;
+  /** Holds new saves back until it is called again. */
+  calm: () => Promise<() => void>;
+  /** Has the program serve the table that counts now. */
+  switched: () => Promise<void>;
+  onStep?: (job: string, op: Operation) => void;
 }
+
+interface Job {
+  job: string;
+  control?: "paused" | "cancelled";
+  open: boolean;
+  table: string;
+  back?: true;
+  anyway?: true;
+}
+
+const refused = (message: string, hint: string) =>
+  new GroveIndexError("conflict", message, { hint });
 
 /** The change of embedders of one folder, in the program that serves it. */
 export class Reindex {
@@ -351,10 +387,23 @@ export class Reindex {
   private readonly store: LanceStore;
   private readonly layout?: TableLayout;
   private running?: Promise<void>;
-  private blocked?: { code: string; message: string; hint?: string };
+  private blocked?: { code: string; message: string };
   private looked?: Look;
-  /** Everything that can be made is there. */
-  private filled = false;
+  /** The commit of the serving table up to which everything that can be made is there. */
+  private filled?: number;
+  /** The new table's search indexes have all its rows, but for the last saves'. */
+  private indexed = false;
+  private canaries = false;
+  /** Whether a build goes on in this program. */
+  building = false;
+  private held?: { release: () => void; until: number };
+  private readonly stopping = new AbortController();
+  private wakeup = Promise.withResolvers<void>();
+  private woken = false;
+  /** Documents sent again since they were found missing. What they lack still, no sync can bring. */
+  private readonly resent = new Set<string>();
+  /** When a save tries the next embedders again after they failed. */
+  private savesAfter = 0;
 
   constructor(o: ReindexOptions) {
     this.o = o;
@@ -363,9 +412,363 @@ export class Reindex {
     this.layout = o.next && o.store.layoutOf(o.next);
   }
 
-  private async job() {
+  private async job(): Promise<Job | undefined> {
     const found = (await this.store.ledger())?.reindexing<ReindexDetails>();
-    return found && { ...found, ...found.details.reindex };
+    if (!found) return undefined;
+    const { job, control, details } = found;
+    const { open, table, back, anyway } = details.reindex;
+    return {
+      job,
+      open,
+      table,
+      ...(control && { control }),
+      ...(back && { back }),
+      ...(anyway && { anyway }),
+    };
+  }
+
+  private note(ledger: Ledger, change: Partial<ReindexDetails["reindex"]>) {
+    const found = ledger.reindexing<ReindexDetails>()!;
+    ledger.describe(found.job, { reindex: { ...found.details.reindex, ...change } });
+  }
+
+  /** The next embedders, while a build goes on: a save embeds its media for them as well. */
+  forSaves(): Embedder[] | undefined {
+    return this.building && Date.now() >= this.savesAfter ? this.o.next : undefined;
+  }
+
+  /** The next embedders failed for a save, which stands without them. */
+  failedSave() {
+    this.savesAfter = Date.now() + RETRY_MS;
+  }
+
+  /** The documents of a collection that a sync has to send again for their media. */
+  wanted(tree: string): Set<string> {
+    const missing = this.looked?.missing.get(tree) ?? [];
+    return new Set([...missing].filter((path) => !this.resent.has(`${tree}\0${path}`)));
+  }
+
+  /** These documents were saved with all that the embedders make of their media. */
+  sent(tree: string, paths: string[]) {
+    const missing = this.looked?.missing.get(tree);
+    for (const path of paths) if (missing?.has(path)) this.resent.add(`${tree}\0${path}`);
+  }
+
+  /** Starts the job that builds the other table, or that catches up the kept one, and switches to it. */
+  async start(back = false): Promise<ReindexStatus> {
+    const { store, layout } = this;
+    const { next, collection } = this.o;
+    if (!next || !layout)
+      throw new GroveIndexError("invalid_input", "The server's settings name no other embedder.", {
+        hint: "Set GROVEINDEX_NEXT_EMBEDDER, or start the server with --next-embedder.",
+      });
+    if ((await this.job())?.open) return this.status();
+    const aside = await store.aside();
+    if (back && !aside.length)
+      throw refused(
+        "No earlier table is kept, so there is nothing to go back to.",
+        "Nothing is needed.",
+      );
+    if (back && !aside.includes(layout.rowsName))
+      throw new GroveIndexError(
+        "invalid_input",
+        "The table that is kept was made with other embedders than the ones the settings name.",
+        { hint: "Set GROVEINDEX_NEXT_EMBEDDER to the embedder from before the change." },
+      );
+    if (!back && aside.length)
+      throw refused(
+        "The last change of embedders is not finished: its earlier table is still kept.",
+        "Drop that table with `gidx reindex --finish`, or go back to it with `--back`.",
+      );
+    const disk = await store.disk();
+    // The way back finds its table there, and needs room to write it again at most.
+    const neededBytes = (await store.besideBytes(layout)) / (back ? 2 : 1);
+    if (disk && disk.freeBytes < neededBytes)
+      throw new GroveIndexError("disk_full", "The disk has no room for a second table.", {
+        hint: "Give the index a larger disk, then start again.",
+        details: { neededBytes, freeBytes: disk.freeBytes },
+      });
+    await locked(store, async () => {
+      if ((await this.job())?.open) return;
+      const ledger = await store.ledger(true);
+      const details: ReindexDetails = {
+        reindex: {
+          to: next.map(shown),
+          table: layout.rowsName,
+          open: true,
+          ...(back && { back }),
+        },
+      };
+      ledger.queue({ job: randomUUID(), collection, documents: [], details });
+      await store.markBeside(layout);
+    });
+    this.looked = undefined;
+    this.filled = undefined;
+    await store.copy?.confirmed();
+    this.drive();
+    return this.status();
+  }
+
+  /** Has the job switch although media is missing. */
+  async anyway(): Promise<ReindexStatus> {
+    if (!(await this.job())?.open)
+      throw refused("No change of embedders is being built.", "Start one: `gidx reindex --start`.");
+    this.note(await this.store.ledger(true), { anyway: true });
+    await this.store.copy?.confirmed();
+    this.drive();
+    return this.status();
+  }
+
+  /** Drops the table that no longer counts. */
+  async finish(): Promise<ReindexStatus> {
+    if ((await this.job())?.open)
+      throw refused("The other table is still being built.", "Cancel its job, or let it end.");
+    await locked(this.store, () => this.store.dropBeside());
+    this.looked = undefined;
+    await this.store.copy?.confirmed();
+    return this.status();
+  }
+
+  /** Pauses the job, lets it go on, or gives it up. A table that is new goes with it. */
+  async control(action: "pause" | "resume" | "cancel"): Promise<void> {
+    const { store } = this;
+    await locked(store, async () => {
+      const job = await this.job();
+      if (!job?.open) return;
+      const ledger = await store.ledger(true);
+      ledger.steer(
+        job.job,
+        { pause: "paused", resume: null, cancel: "cancelled" }[action] as never,
+      );
+      if (action !== "cancel") return;
+      this.building = false;
+      this.note(ledger, { open: false });
+      if (!job.back) await store.dropBeside();
+      this.looked = undefined;
+    });
+    this.blocked = undefined;
+    await store.copy?.confirmed();
+    this.drive();
+  }
+
+  /** The job as `gidx job` shows it. */
+  async jobStatus(id: string): Promise<IngestJobStatus | undefined> {
+    const ledger = await this.store.ledger();
+    const counts = ledger?.job(id);
+    const details = counts?.details as Partial<ReindexDetails> | undefined;
+    if (!counts || !details?.reindex) return undefined;
+    const now = details.reindex.open ? await this.status() : undefined;
+    return {
+      job: id,
+      collection: counts.collection,
+      outcome: now
+        ? now.state === "paused" && !now.blocked
+          ? "paused"
+          : "running"
+        : counts.control === "cancelled"
+          ? "cancelled"
+          : "committed",
+      total: now?.documents ?? 0,
+      embedded: 0,
+      committed: now?.done ?? 0,
+      removed: 0,
+      failed: 0,
+      superseded: 0,
+      cancelled: 0,
+      embeddedImages: 0,
+      embeddedTexts: 0,
+      embeddedAudio: 0,
+      embeddedVideo: 0,
+      transcribedS: 0,
+      errors: [],
+      ...(now?.blocked && { blocked: now.blocked }),
+    };
+  }
+
+  /** Goes on with an open job, and learns what a finished one left missing. */
+  drive() {
+    this.woken = true;
+    this.wakeup.resolve();
+    if (this.stopping.signal.aborted) return;
+    this.running ??= finishChanges(() => endedBy(this.stopping.signal, () => this.run()))
+      .catch(() => {})
+      .finally(() => {
+        this.calmed();
+        this.running = undefined;
+        if (this.woken) this.drive();
+      });
+  }
+
+  /** Ends after the write in progress. The job goes on with the next program. */
+  async stop(): Promise<void> {
+    this.stopping.abort();
+    this.wakeup.resolve();
+    await this.running;
+  }
+
+  private async run() {
+    const { store, layout } = this;
+    for (let failures = 0; !this.stopping.signal.aborted; ) {
+      this.woken = false;
+      this.wakeup = Promise.withResolvers<void>();
+      let wait = LOOK_MS;
+      let working: { release(): void } | undefined;
+      try {
+        const job = await this.job();
+        // It switched, and the program ended before it said so.
+        if (job?.open && job.table === store.layout.rowsName)
+          this.note(await store.ledger(true), { open: false });
+        this.building = job?.open === true && job.table === layout?.rowsName;
+        if (!job || !this.building) {
+          if ((await store.aside()).length) await this.look(false);
+          return;
+        }
+        if (job.control) return;
+        working = tryLock(store.dir, "reindex");
+        if (working) {
+          const op = new Operation();
+          const next = await operate(op, () => this.round());
+          if (!next) this.o.onStep?.(job.job, op);
+          if (next === undefined) return;
+          wait = next;
+          failures = 0;
+          this.blocked = undefined;
+        }
+      } catch (error) {
+        if (this.stopping.signal.aborted) return;
+        void store.suspect(error);
+        const { code, message } =
+          error instanceof GroveIndexError
+            ? error
+            : { code: "unavailable", message: "The other table could not be written." };
+        this.blocked = { code, message };
+        this.calmed();
+        wait = Math.min(RETRY_MS, 1000 * 2 ** failures++);
+      } finally {
+        working?.release();
+      }
+      if (this.woken || wait === 0) continue;
+      const timer = setTimeout(this.wakeup.resolve, wait);
+      timer.unref();
+      await this.wakeup.promise;
+      clearTimeout(timer);
+    }
+  }
+
+  /** Lets the saves go on. */
+  private calmed() {
+    this.held?.release();
+    this.held = undefined;
+  }
+
+  /** Whether the job is still to be worked on. */
+  private async goes(): Promise<boolean> {
+    if (this.stopping.signal.aborted) return false;
+    const job = await this.job();
+    return job?.open === true && !job.control && job.table === this.layout!.rowsName;
+  }
+
+  /**
+   * Compares the tables and brings the other one up to this one. Answers when to look again, or
+   * nothing once it has switched. Nothing is embedded while the step lock is held.
+   */
+  private async round(): Promise<number | undefined> {
+    const { store } = this;
+    const { signal } = this.stopping;
+    const layout = this.layout!;
+    const next = this.o.next!;
+    if (!this.canaries) {
+      const { store: staged, staged: made } = stagedStore(store, (write) => locked(store, write));
+      await storeCanaries(staged, next);
+      await locked(store, async () => {
+        for (const [embedder, vectors] of made.vectors)
+          await store.cacheVectors(embedder, [...vectors.values()]);
+      });
+      this.canaries = true;
+    }
+    const seen = await store.written();
+    if (this.filled !== seen) {
+      const began = performance.now();
+      const { total, lacking, over } = await store.differences(layout.rowsName);
+      const looked: Look = {
+        documents: total,
+        lacking: lacking.length,
+        missing: this.looked?.missing ?? new Map(),
+        at: Date.now(),
+        tookMs: performance.now() - began,
+      };
+      this.looked = looked;
+      if (over.length)
+        await locked(store, async () => {
+          if (await this.goes()) await store.takeBeside(layout.rowsName, over);
+        });
+      for (const [tree, group] of Map.groupBy(lacking, (of) => of.tree))
+        for (let i = 0; i < group.length; i += BATCH) {
+          if (!(await this.goes())) return 0;
+          if ((await store.disk())?.low)
+            throw new GroveIndexError("disk_full", "The disk is almost full.", {
+              hint: "Give the index a larger disk. The job then goes on.",
+            });
+          const batch = group.slice(i, i + BATCH);
+          const paths = batch.map(({ path }) => path);
+          const remake = await Remake.of(store, tree, paths, next, this.blobs);
+          const rows = Map.groupBy(await remake.records(tree), ({ path }) => path as string);
+          const documents = batch.map((of) => ({ of, records: rows.get(of.path) ?? [] }));
+          const wrote = await locked(
+            store,
+            async () => {
+              // A cancelled job has dropped the table, which nothing may bring back.
+              if (!(await this.goes())) return false;
+              await store.putBeside(layout, documents);
+              return true;
+            },
+            signal,
+          );
+          if (!wrote) return 0;
+          looked.lacking -= batch.length;
+          store.copy?.soon();
+        }
+      if (lacking.length || over.length) {
+        // The last saves are few: a search compares them one by one until the next upkeep.
+        this.indexed &&= this.held !== undefined;
+        return 0;
+      }
+      if (!this.indexed) {
+        if (!(await store.indexBeside(layout))) return LOOK_MS;
+        this.indexed = true;
+        store.copy?.soon();
+      }
+      looked.missing = await this.missing(true);
+      this.filled = seen;
+    }
+    if (this.looked!.missing.size && !(await this.job())?.anyway) {
+      this.calmed();
+      // To compare again reads both tables, which must not become all that the disk does.
+      return Math.max(LOOK_MS, 10 * this.looked!.tookMs);
+    }
+    if (!this.held) {
+      this.held = { release: await this.o.calm(), until: Date.now() + CALM_MS };
+      return 0;
+    }
+    const switched = await locked(store, async () => {
+      if (!(await this.goes()) || (await store.written()) !== seen) return false;
+      await store.switchTo(layout, next.map(embedderRecord));
+      this.note(await store.ledger(true), { open: false });
+      return true;
+    });
+    if (!switched) {
+      if (Date.now() < this.held.until) return 0;
+      // Writes go on that were there before: they are let through, and it is tried again.
+      this.calmed();
+      return CALM_MS;
+    }
+    this.building = false;
+    try {
+      await this.o.switched();
+    } finally {
+      this.calmed();
+    }
+    return undefined;
   }
 
   /** The ids of the spaces that take each kind of media. */
@@ -425,7 +828,7 @@ export class Reindex {
         ? "switched"
         : job.control || blocked
           ? "paused"
-          : this.filled && ids.length
+          : this.filled !== undefined && ids.length
             ? "missing"
             : "building",
       ...named,
@@ -433,7 +836,7 @@ export class Reindex {
       documents: look.documents,
       done: look.documents - look.lacking,
       ...(ids.length && { missing: { documents: ids.length, ids: ids.slice(0, 100) } }),
-      ...(blocked && { blocked: { code: blocked.code, message: blocked.message } }),
+      ...(blocked && { blocked }),
     };
   }
 }

@@ -1000,6 +1000,10 @@ export class SearchIndex {
     this.o.readOnly = false;
   }
 
+  becomeReader() {
+    this.o.readOnly = true;
+  }
+
   private constructor(o: SearchIndexOptions, store: Store) {
     this.o = o;
     this.dir = o.dir;
@@ -1149,8 +1153,12 @@ export class SearchIndex {
    */
   async assertSameEmbedder(o: { sameTablesOnly?: boolean } = {}): Promise<EmbedderRecord[]> {
     const built = await this.store.embedders();
-    if (o.sameTablesOnly && this.store instanceof LanceStore && !this.hasEndpoint(built))
+    if (o.sameTablesOnly && this.store instanceof LanceStore && !this.hasEndpoint(built)) {
+      // Nor does a search read the table that a reindex has left: nothing is written there.
+      const same = sameEmbedders(built, this.embedders.map(embedderRecord));
+      if (built.length && !same && (await this.store.left())) this.checkEmbedders(built);
       return built;
+    }
     this.checkEmbedders(built);
     if (!o.sameTablesOnly) await this.assertNotElsewhere();
     return built;

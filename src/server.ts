@@ -347,6 +347,7 @@ async function notReady(
   });
   if (tenant.indexes.size === 0) return waiting("starting");
   try {
+    await tenant.follow();
     for (const index of tenant.indexes.values()) {
       const reason =
         index instanceof LocalIndex

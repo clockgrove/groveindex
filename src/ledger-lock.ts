@@ -15,9 +15,9 @@ import { GroveIndexError } from "./errors.ts";
 
 /**
  * One for a step's take and commit, one for preparing the documents of jobs, one for upkeep, one
- * for publishing, one for deleting from the copy.
+ * for publishing, one for deleting from the copy, one for the job that changes the embedders.
  */
-const NAMES = ["step", "prepare", "upkeep", "publish", "delete"] as const;
+const NAMES = ["step", "prepare", "upkeep", "publish", "delete", "reindex"] as const;
 export type LockName = (typeof NAMES)[number];
 
 export interface Held {

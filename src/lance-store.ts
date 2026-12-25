@@ -418,6 +418,12 @@ const present = (v: unknown) => v !== null && v !== undefined;
 const plainValue = (v: unknown): unknown =>
   typeof v === "object" && v !== null ? Array.from(v as Iterable<unknown>) : v;
 
+/** Why a store that another took over from confirms nothing. */
+export const retired = () =>
+  new GroveIndexError("unavailable", "The server changed its embedders meanwhile.", {
+    hint: "Send it again: what is there already is not written twice.",
+  });
+
 /** What the key and the view of a part of a clip end with, when an embedder's job cut it. */
 export const SEGMENT = /#s\d+\.\d+$/;
 
@@ -1954,6 +1960,19 @@ export class LanceStore implements Store {
   layoutOf(embedders: LanceStoreOptions["embedders"]): TableLayout {
     return tableLayout({ embedders, fields: this.layout.fields });
   }
+
+  /**
+   * Whether this table, which is not the recorded embedders', is one that a reindex switched away
+   * from. The folder of a server that follows a copy has no ledger to say so. Its writer writes
+   * the recorded embedders' table alone.
+   */
+  async left(): Promise<boolean> {
+    if (!existsSync(join(this.dir, "ledger.db"))) return true;
+    return (await this.bare()).facts(BESIDE).includes(this.layout.rowsName);
+  }
+
+  /** Set once the server writes the folder with other embedders, through another store. */
+  retired = false;
 
   /** The tables of a reindex: every one that is marked and there, but the one that counts. */
   async aside(): Promise<string[]> {

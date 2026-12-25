@@ -1318,6 +1318,42 @@ async function refreshBatch(
   stats.written += toWrite.length;
 }
 
+/**
+ * Embeds the media of a document into the vector cache of further spaces, for a table that is
+ * built with them. What cannot be read has no vector there.
+ */
+export async function cacheMedia(
+  o: Pick<RefreshOptions, "store" | "tree" | "embedders">,
+  views: LoadedView[],
+): Promise<void> {
+  const pieces = views.flatMap((v): Piece[] => {
+    const kind = viewKind(v);
+    const modality = modalityOf(kind);
+    if (modality === "text") return [];
+    const content = modality === "image" ? v.image : modality === "audio" ? v.audio : v.video;
+    return [
+      {
+        view: v.view,
+        keyView: keyPart(v.view),
+        kind,
+        modality,
+        sha256: viewSha256(v),
+        text: "",
+        ...(v.anchor && { anchor: v.anchor }),
+        ...(content && { content }),
+        ...(v.read && { read: () => viewBytes(v) }),
+        ...(v.pixels !== undefined && { pixels: v.pixels }),
+        ...(v.seconds !== undefined && { seconds: v.seconds }),
+      },
+    ];
+  });
+  if (!pieces.length) return;
+  const none = { embeddedImages: 0, embeddedTexts: 0, embeddedAudio: 0, embeddedVideo: 0 };
+  const { fresh } = await embedPieces(o, pieces, none, new Map());
+  for (const [embedder, vectors] of fresh)
+    if (vectors.length) await o.store.cacheVectors(embedder, vectors);
+}
+
 /** What embedding holds at once of media it reads again, unless a single view has more. */
 const GROUP_BYTES = 32 * 1024 * 1024;
 

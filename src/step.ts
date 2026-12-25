@@ -25,6 +25,7 @@ import { patchIndexed } from "./edits.ts";
 import { embedderKey } from "./embedder.ts";
 import { GroveIndexError, isDamage } from "./errors.ts";
 import {
+  cacheMedia,
   checkOwner,
   embedderRecord,
   missingPaths,
@@ -39,7 +40,7 @@ import { Parts, partWent, queuedDocument } from "./parts.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import type { CopyWait } from "./folder-copy.ts";
 import { queueFormat, readsQueueFormat } from "./index-format.ts";
-import { QUEUE_FOLDER } from "./lance-store.ts";
+import { QUEUE_FOLDER, retired } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
 import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-lock.ts";
 import { settled } from "./portable.ts";
@@ -76,6 +77,8 @@ const RETRY_MS = 60_000;
 const ASK_MS = 15;
 /** How often a program asks for the prepare lock while another prepares the jobs. */
 const PREPARE_ASK_MS = 1000;
+/** How long a save waits for the embedders that a reindex changes to. */
+const NEXT_MS = 20_000;
 /** The most bytes of one document sent to a job. */
 const DOCUMENT_LIMIT = 64 * 1024 * 1024;
 /** How long a `sync` that the copy did not confirm is known when it is sent again. */
@@ -152,6 +155,8 @@ type Made = {
   unread: UnreadDocument[];
   /** The number of the last patch the document was made with. */
   patchedBy?: number;
+  /** Whether the embedders that a reindex changes to have its media too, or none do. */
+  whole?: boolean;
 };
 
 /** What a step reads of the index once for all its documents. */
@@ -346,6 +351,13 @@ export class FolderSaves {
     await this.running?.catch(() => {});
   }
 
+  /** Starts no more of the jobs' work until it is called with `false`. */
+  still(still: boolean) {
+    if (this.stopping.signal.aborted) return;
+    this.resting = still;
+    if (!still) this.wake();
+  }
+
   private resting = false;
 
   /**
@@ -439,6 +451,8 @@ export class FolderSaves {
   /** As `status`, or undefined when there is no such job. */
   async known(job: string): Promise<IngestJobStatus | undefined> {
     const ledger = await this.host.store.ledger();
+    const changing = await this.host.store.reindex?.jobStatus(job);
+    if (changing) return changing;
     const counts = ledger?.job(job);
     // Where a save waits for the folder's copy, a job is done once the copy has all of its work
     // and a search here shows it.
@@ -451,6 +465,7 @@ export class FolderSaves {
 
   /** Where a save waits for the folder's copy: answers once the copy holds what was written. */
   private async confirmed(wait?: CopyWait): Promise<void> {
+    if (this.host.store.retired) throw retired();
     await this.host.store.copy?.confirmed(wait);
   }
 
@@ -476,6 +491,11 @@ export class FolderSaves {
 
   async control(job: string, action: "pause" | "resume" | "cancel"): Promise<IngestJobStatus> {
     await this.status(job);
+    const { reindex } = this.host.store;
+    if (await reindex?.jobStatus(job)) {
+      await reindex!.control(action);
+      return this.status(job);
+    }
     const ledger = await this.ledger();
     if (action === "cancel") {
       // With the step lock: no vector of a cancelled document is cached after this, and what was
@@ -618,7 +638,11 @@ export class FolderSaves {
     const { changes, needed, gone } = await host.writing(async () => {
       if (request.rebuild) await host.store.dropDamaged?.();
       if (!request.rebuild) await host.assertSameEmbedder();
-      const view = pendingView(host.store, (await this.ledger()).waiting(this.collection));
+      const view = pendingView(
+        host.store,
+        (await this.ledger()).waiting(this.collection),
+        host.store.reindex?.wanted(this.collection),
+      );
       const found = await host.listing(request, view);
       const { store } = stagedStore(host.store, (work) => work());
       await host.cacheSent(request, store);
@@ -774,6 +798,8 @@ export class FolderSaves {
   private async stands(counts: JobCounts, works: Work[], seqs: number[]): Promise<boolean> {
     if (counts.failed || counts.cancelled || counts.replaced) return false;
     if (counts.waiting) return true;
+    const wanted = this.host.store.reindex?.wanted(this.collection);
+    if (works.some(({ id }) => wanted?.has(id))) return false;
     const stored = await this.host.store.storedSeqs(
       this.collection,
       works.map(({ id }) => id),
@@ -1584,8 +1610,10 @@ export class FolderSaves {
     const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
     const held = known.held.get(doc.path);
     checkOwner(doc.id, held, facts.origin);
+    const { reindex } = host.store;
     if (
       held?.version === doc.version &&
+      !reindex?.wanted(tree).has(doc.path) &&
       held.meta.split(":", 1)[0] === documentMeta(doc, fields) &&
       !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language))
     )
@@ -1646,6 +1674,7 @@ export class FolderSaves {
           await store.cacheVectors(embedder, [...vectors.values()]);
       }
     await refresh(store, loaded, true);
+    const whole = await this.forNext(store, loaded);
     // The canary is embedded once, not once for each document of a step.
     for (const [embedder, cached] of staged.vectors)
       for (const [key, vector] of cached)
@@ -1657,8 +1686,35 @@ export class FolderSaves {
       output: { source: staged.source!, rows: staged.rows, vectors: staged.vectors },
       counts,
       unread,
+      whole,
       ...(patchedBy !== undefined && { patchedBy }),
     };
+  }
+
+  /**
+   * While a reindex goes on, embeds the document's media with the next embedders as well: the
+   * index does not keep it. The save stands also when they fail. Answers whether they have it.
+   */
+  private async forNext(store: Store, { views }: LoadedDocument): Promise<boolean> {
+    const { reindex } = this.host.store;
+    const embedders = reindex?.forSaves();
+    if (!embedders) return !reindex?.building;
+    const late = new AbortController();
+    try {
+      await Promise.race([
+        cacheMedia({ store, tree: this.collection, embedders }, views),
+        sleep(NEXT_MS, undefined, { signal: late.signal }).then(() => {
+          throw new Error("The next embedders did not answer.");
+        }),
+      ]);
+      return true;
+    } catch (error) {
+      if (this.stopping.signal.aborted || endSignal()?.aborted) throw error;
+      reindex!.failedSave();
+      return false;
+    } finally {
+      late.abort();
+    }
   }
 
   /**
@@ -1912,6 +1968,13 @@ export class FolderSaves {
       ledger.forget(Date.now() - KEPT_MS);
     });
     await this.drop(dropped);
+    store.reindex?.sent(
+      tree,
+      live.flatMap(({ seq, id }) => {
+        const result = made.get(seq);
+        return applied.has(seq) && result !== "unchanged" && result?.whole ? [id] : [];
+      }),
+    );
     // The answer does not wait for the folder's copy in a bucket. A removal's does, in `change`.
     store.copy?.soon();
     if (waited.length) store.tendLater();
@@ -1959,11 +2022,16 @@ export class FolderSaves {
   }
 }
 
-/** The sources as they stand once every waiting document is committed, so a resend is compared with its last state. */
-function pendingView(store: Store, waiting: Waiting[]): Store {
+/**
+ * The sources as they stand once every waiting document is committed, so a resend is compared with
+ * its last state. The `wanted` ones, whose media a reindex lacks, stand as if they had changed.
+ */
+function pendingView(store: Store, waiting: Waiting[], wanted?: Set<string>): Store {
   const last = new Map(waiting.filter(({ kind }) => kind !== "patch").map((row) => [row.id, row]));
   const overlay = (tree: string, rows: SourceRow[], paths: Iterable<string>) => {
-    const held = new Map(rows.map((row) => [row.path, row]));
+    const held = new Map(
+      rows.map((row) => [row.path, wanted?.has(row.path) ? { ...row, version: "" } : row]),
+    );
     for (const path of paths) {
       const row = last.get(path);
       if (!row) continue;

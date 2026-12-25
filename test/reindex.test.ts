@@ -3,10 +3,12 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { LanceStore, TableLayout } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { Remake, unfilled } from "../src/reindex.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { Tenant } from "../src/tenant.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 const next = { id: "next", revision: "1", dimension: 4 };
@@ -130,4 +132,90 @@ test("held text is made again for the next embedder, and cut where it is too lon
   for (const row of cut) assert.equal(row.viewAnchor, held!.viewAnchor);
   assert.equal(new Set(cut.map((row) => row.key)).size, cut.length);
   assert.ok(cut.every((row) => row[store.columnOf("next")]));
+});
+
+test("a server changes its embedders while it takes saves, and goes back", async (t) => {
+  const dir = await tempDir("change");
+  cleanupLast(t, dir);
+  const embedder = (id: string) => Object.assign(new ScriptedEmbedder(8), { id }) as never;
+  const open = () =>
+    Tenant.open({
+      store: { dir },
+      models: join(dir, "models"),
+      embedder: embedder("old"),
+      nextEmbedder: embedder("next"),
+    });
+  let tenant = await open();
+  t.after(() => tenant.close());
+  tenant.begin();
+  const index = () => tenant.served(tenant.indexes.get("default")!);
+  const picture = (id: string) => ({
+    id,
+    bytes: Buffer.from(`${id} by the lake`).toString("base64"),
+    mediaType: "image/png",
+  });
+  const reaches = async (state: string) => {
+    for (;;) {
+      const status = await tenant.reindex();
+      if (status.state === state) return status;
+      await sleep(20);
+    }
+  };
+  const finds = async (text: string) => (await index().find({ words: text, limit: 1 })).hits[0]?.id;
+  const recorded = async () => (await index().status()).recordedEmbedder?.id;
+
+  await index().put([{ id: "note", markdown: "A note about herons." }, picture("lantern")]);
+  await tenant.controlReindex("start");
+  // The picture from before the build is nowhere to be read from.
+  const waits = await reaches("missing");
+  assert.deepEqual(waits.missing, { documents: 1, ids: ["lantern"] });
+  await index().put(picture("bridge"));
+  assert.equal(await recorded(), "old");
+  await index().put(picture("lantern"));
+  const now = await reaches("switched");
+  assert.deepEqual([now.from[0]!.id, now.missing], ["next", undefined]);
+  assert.equal(await recorded(), "next");
+  for (const id of ["note", "lantern", "bridge"])
+    assert.equal(await finds(id === "note" ? "herons" : `${id} by the lake`), id);
+
+  // Its settings still name the old one first.
+  await tenant.close();
+  tenant = await open();
+  tenant.begin();
+  assert.equal(await recorded(), "next");
+  await index().put({ id: "later", markdown: "A walrus came later." });
+  await index().remove(["note"]);
+  await assert.rejects(tenant.controlReindex("start"), { code: "conflict" });
+  await tenant.controlReindex("back");
+  // Every save that is answered while it changes is there after it.
+  const saved: string[] = [];
+  while ((await recorded()) !== "old") {
+    const id = `during-${saved.length}`;
+    await index().put({ id, markdown: `Saved as number ${saved.length}.` });
+    saved.push(id);
+  }
+  await reaches("switched");
+  assert.equal(await finds("walrus"), "later");
+  const { documents } = await index().list({ limit: 1000 });
+  assert.deepEqual(
+    documents.map(({ id }) => id).sort(),
+    ["bridge", "lantern", "later", ...saved].sort(),
+  );
+  assert.equal((await tenant.controlReindex("finish")).state, "none");
+
+  // A build that is given up takes its table with it.
+  await index().put(picture("pier"));
+  const { job } = await tenant.controlReindex("start");
+  await tenant.job(job!, undefined, "pause");
+  assert.equal((await tenant.reindex()).state, "paused");
+  await tenant.job(job!, undefined, "resume");
+  await reaches("missing");
+  assert.equal((await tenant.job(job!, undefined, "cancel"))?.outcome, "cancelled");
+  assert.equal((await tenant.reindex()).state, "none");
+  assert.equal((await readdir(dir)).filter((name) => name.startsWith("documents_")).length, 1);
+  t.mock.method((tenant.indexes.get("default") as LocalIndex).lanceStore!, "disk", async () => ({
+    freeBytes: 10,
+    low: false,
+  }));
+  await assert.rejects(tenant.controlReindex("start"), { code: "disk_full" });
 });
