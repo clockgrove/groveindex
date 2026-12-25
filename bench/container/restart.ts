@@ -1,6 +1,6 @@
 /**
- * Two measurements of a deployed server beside its speed: loading many short documents, and what a
- * restart costs. Everything is seen from outside, by the caller and in the bucket.
+ * Measurements of a deployed server beside its speed: loading many short documents, what a restart
+ * costs, and how soon a stopped server answers. Everything is seen from outside, by the caller and in the bucket.
  */
 import type { GroveIndexClient } from "../../src/client.ts";
 
@@ -39,8 +39,10 @@ export async function load(
   return `Load: ${documents} notes of one sentence in ${(took / 60_000).toFixed(1)} min, ${Math.round(took / loaded)} ms for each.`;
 }
 
-/** How long a start may take that downloads an index of this size: 10 MB a second is a slow one. */
-export const startMs = (bytes: number) => 15 * 60_000 + bytes / 10_000;
+/** How long the download of an index of this size may take: 10 MB a second is a slow one. */
+export const downloadMs = (bytes: number) => bytes / 10_000;
+/** How long a start may take that downloads an index of this size. */
+export const startMs = (bytes: number) => 15 * 60_000 + downloadMs(bytes);
 
 /** Asks until an answer comes, and gives when it came after `from`. */
 async function first(from: number, ask: () => Promise<unknown>, limitMs: number) {
@@ -54,6 +56,62 @@ async function first(from: number, ask: () => Promise<unknown>, limitMs: number)
       await sleep(Math.max(0, 500 - (Date.now() - asked)));
     }
   }
+}
+
+/** Waits until no removal is open: an erasure goes on after a start, and slows what is timed there. */
+export async function erased(client: Pick<GroveIndexClient, "status">): Promise<void> {
+  for (let looks = 0; (await client.status()).removal?.complete === false; looks++) {
+    if (looks === 180) throw new Error("A removal is still open after 15 minutes.");
+    await sleep(5_000);
+  }
+}
+
+/** Milliseconds, one of each per wake. */
+export interface Wakes {
+  /** From the server's end to the first search that is answered, with no other request before it. */
+  cold: number[];
+  /** From the server's end until `warm` has returned and `/readyz` answers 200. */
+  ready: number[];
+  /** The search right after that, by itself. */
+  next: number[];
+}
+
+/**
+ * Stops the server and times how it comes back on an empty disk, `wakes` times with a search as the
+ * first request and as often with `warm`.
+ */
+export async function woken(o: {
+  wakes: number;
+  /** How long a start may take. */
+  limitMs?: number;
+  /** Ends the server's process. It is started again by itself. */
+  kill: () => Promise<unknown>;
+  /** One search, timed by the caller beside the server. Rejects while there is no answer. */
+  find: () => Promise<number>;
+  /** Returns once the server is warm and ready. */
+  warm: () => Promise<unknown>;
+  /** The age of the server's process, in seconds. */
+  age: () => Promise<number>;
+  /** The template waits up to a minute between two starts, which is not the server's own time. */
+  restMs?: number;
+}): Promise<Wakes> {
+  const times: Wakes = { cold: [], ready: [], next: [] };
+  const limitMs = o.limitMs ?? startMs(0);
+  for (let wake = 0; wake < o.wakes; wake++)
+    for (const warmed of [false, true]) {
+      await sleep(o.restMs ?? 60_000);
+      const from = Date.now();
+      await o.kill();
+      if (warmed) {
+        times.ready.push(await first(from, o.warm, limitMs));
+        times.next.push(await o.find());
+      } else times.cold.push(await first(from, o.find, limitMs));
+      const [age, since] = [await o.age(), (Date.now() - from) / 1000];
+      // Whole seconds, so up to one more.
+      if (!(age <= since + 1))
+        throw new Error(`The server is ${age} s old, ${since} s after it was stopped.`);
+    }
+  return times;
 }
 
 /**
@@ -71,11 +129,7 @@ export async function restarted(o: {
   listMs: number;
 }): Promise<string[]> {
   const { client } = o;
-  // An erasure that is still open goes on after a start, as it should.
-  for (let looks = 0; (await client.status()).removal?.complete === false; looks++) {
-    if (looks === 180) throw new Error("A removal is still open after 15 minutes.");
-    await sleep(5_000);
-  }
+  await erased(client);
   const before = await o.files();
   const whole = before.reduce((sum, { bytes }) => sum + bytes, 0);
   const names = new Set(before.map(({ path }) => path));

@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { connect, type Table } from "@lancedb/lancedb";
 import { BENCH_FIELDS, build } from "../bench/container/build.ts";
 import {
@@ -19,7 +20,11 @@ import {
 import { ServerHere } from "../bench/container/here.ts";
 import { indexes } from "../bench/container/indexes.ts";
 import { lookups } from "../bench/container/lookups.ts";
+import { woken } from "../bench/container/restart.ts";
 import {
+  interactive,
+  longest,
+  named,
   percentile,
   perSearch,
   redacted,
@@ -27,10 +32,10 @@ import {
   serverConfig,
   smallest,
   toBucket,
-  verdicts,
 } from "../bench/container/run.ts";
 import { inNumbers, sizeOf } from "../bench/container/size.ts";
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
+import { GroveIndexClient } from "../src/client.ts";
 import { cosine } from "../src/embedder.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
@@ -202,19 +207,6 @@ it("names the smallest size that meets the ceiling", () => {
   assert.equal(smallest(rows, "slim"), undefined);
 });
 
-it("says which size reaches a ceiling, and by how much the nearest misses it", () => {
-  const rows = [
-    { image: "full" as const, size: "standard-2", words: 900, like: 2_400 },
-    { image: "full" as const, size: "standard-4", words: 450, like: 1_250 },
-  ];
-  assert.deepEqual(verdicts(rows, "full", 1_000_000), [
-    "Words, 1,000,000 documents, the full image: `standard-4` is the smallest size measured with a p95 within 500 ms.",
-    "Words, 1,000,000 documents, the full image: `standard-2` is the smallest size measured with a p95 within 1000 ms.",
-    "One image `like`, 1,000,000 documents, the full image: no size measured has a p95 within 1000 ms. The nearest, `standard-4`, is 250 ms over.",
-  ]);
-  assert.deepEqual(verdicts(rows, "slim", 1_000_000), []);
-});
-
 it("counts a server's requests to its bucket between two readings of its metrics", () => {
   const read = (get: number, list?: number) =>
     [
@@ -230,6 +222,84 @@ it("counts a server's requests to its bucket between two readings of its metrics
     ],
   );
   assert.deepEqual([...toBucket(read(4), read(4))], []);
+});
+
+it("names the smallest size within the interactive ceiling, or how far each is from it", () => {
+  const rows = [
+    { image: "full" as const, size: "standard-2", words: 1_808, like: 8_717 },
+    { image: "full" as const, size: "standard-4", words: 462, like: 1_136 },
+    { image: "slim" as const, size: "basic", words: 1_001 },
+    { image: "slim" as const, size: "standard-1", words: 1_000 },
+  ];
+  assert.equal(interactive(rows, "full"), undefined);
+  assert.deepEqual(named(rows, "full"), [
+    "Interactive ceiling, 95% of searches by words and with a picture within 1000 ms, full image: no measured size meets it. `standard-2` misses it for words by 808 ms and picture by 7717 ms; `standard-4` misses it for picture by 136 ms.",
+    "95% of searches by words within 500 ms, full image: the smallest measured size is `standard-4`.",
+  ]);
+  assert.deepEqual(named(rows, "slim"), [
+    "Interactive ceiling, 95% of searches by words within 1000 ms, slim image: the smallest measured size that meets it is `standard-1`.",
+    "95% of searches by words within 500 ms, slim image: no measured size.",
+  ]);
+});
+
+it("reads the longest commit of a table from the server's timings", () => {
+  const timings = ["embed;dur=900.0, documents;dur=41.5, total;dur=950.0", null, "documents;dur=7"];
+  assert.equal(longest(timings, "documents"), 41.5);
+  assert.equal(longest(timings, "copy"), 0);
+});
+
+it("times the first search of a stopped server, and the one after warm", async (t) => {
+  const env = {
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_INDEX: join(dir, "woken"),
+    GROVEINDEX_PORT: "0",
+  };
+  const { secret, entry } = createKey({ scope: "write", label: "" });
+  const config = { GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys: [entry] }) };
+  let begun = Date.now();
+  let server = await serveEnv(t, { ...env, ...config });
+  const client = () => new GroveIndexClient({ url: server.url, key: secret, retries: 0 });
+  await client().put({ id: "note", markdown: "# Harbour\n\nThe quillon ferry leaves at dusk." });
+  let starting = Promise.resolve();
+  const down = 700;
+  const asked: string[] = [];
+  const stopped = {
+    kill: async () => {
+      asked.push("kill");
+      server.child.kill("SIGKILL");
+      await server.closed;
+      starting = sleep(down).then(async () => {
+        begun = Date.now();
+        server = await serveEnv(t, { ...env, ...config });
+      });
+    },
+    find: async () => {
+      const start = Date.now();
+      const { hits } = await client().find({ words: "quillon" });
+      assert.equal(hits[0]?.id, "note");
+      asked.push("find");
+      return Date.now() - start;
+    },
+    warm: async () => {
+      await client().warm();
+      if (!(await fetch(`${server.url}/readyz`)).ok) throw new Error("not ready");
+      asked.push("warm");
+    },
+    age: async () => Math.floor((Date.now() - begun) / 1000),
+  };
+  const { cold, ready, next } = await woken({ wakes: 2, restMs: 0, ...stopped });
+  await starting;
+  assert.deepEqual([cold.length, ready.length, next.length], [2, 2, 2]);
+  const one = ["kill", "find", "kill", "warm", "find"];
+  assert.deepEqual(asked, [...one, ...one]);
+  // The time without a server counts, and the search after warm is timed by itself.
+  assert.ok([...cold, ...ready].every((ms) => ms >= down));
+  assert.ok(Math.max(...next) < Math.min(...ready));
+  begun = Date.now() - 60_000;
+  await assert.rejects(
+    woken({ wakes: 1, restMs: 0, ...stopped, kill: async () => {} }),
+    /^Error: The server is 6\d s old, /,
+  );
 });
 
 it("deploys the template with its own name, size, bucket and settings", async () => {

@@ -252,6 +252,11 @@ jobs:
         if: ${{ !inputs.remove_only && !inputs.build_only }}
         run: node scripts/image.ts ${{ inputs.awake_minutes != '0' && 'full' || inputs.host && 'slim' || inputs.images != 'full slim' && inputs.images || '' }}
 
+      # A server on the runner reads files in a sandbox, whose user namespaces Ubuntu's runners forbid.
+      - name: Let the parser sandbox start
+        if: ${{ !inputs.remove_only && inputs.server == 'runner' }}
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Measure each container size
         if: ${{ !inputs.remove_only && !inputs.build_only && !inputs.proof && !inputs.host && inputs.load == '0' && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}
         timeout-minutes: 300

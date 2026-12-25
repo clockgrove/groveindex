@@ -32,7 +32,7 @@ import { loadSiglip2 } from "../../src/siglip2.ts";
 import { loadTextModel } from "../../src/text-model.ts";
 import { prepare } from "./account.ts";
 import { awake, type Route, type State, started } from "./awake.ts";
-import { load, restarted, startMs } from "./restart.ts";
+import { downloadMs, erased, load, restarted, startMs, woken } from "./restart.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { BESIDE, idOf, queries, sentences } from "./collection.ts";
@@ -62,8 +62,8 @@ const CALLER_BESIDE: Record<string, string | undefined> = {
 };
 /** Warm searches by words: 95 of 100 end to end, at `CONCURRENCY` at a time. */
 export const CEILING_MS = 500;
-/** What a person waits for at most: 95 of 100 searches of either kind, at 1,000,000 documents too. */
-export const INTERACTIVE_MS = 1_000;
+/** The interactive ceiling: the same 95 of 100, by words and with a picture. */
+export const INTERACTIVE_MS = 1000;
 const CONCURRENCY = 4;
 // Runs of different kinds go side by side, and each removes only what it deployed.
 const NAME = process.env.BENCH_NAME || "groveindex-bench";
@@ -134,42 +134,35 @@ export interface Row {
 export const smallest = (rows: Row[], image: Image): string | undefined =>
   rows.find((r) => r.image === image && r.words <= CEILING_MS)?.size;
 
-/** Whether 95 of 100 searches of a kind are within a ceiling, on which size, and what is missing. */
-export function nearestSize(
-  rows: Row[],
-  kind: "words" | "like",
-  ceiling: number,
-): { size: string; over: number } | undefined {
-  const all = rows.flatMap((row) => {
-    const ms = row[kind];
-    return ms === undefined ? [] : [{ size: row.size, over: Math.max(0, ms - ceiling) }];
-  });
-  // The sizes go up, so of equals the first is the smallest.
-  return all.reduce<(typeof all)[0] | undefined>(
-    (best, one) => (best && best.over <= one.over ? best : one),
-    undefined,
+/** By how much a size's searches miss the interactive ceiling. Empty for a size that meets it. */
+const misses = ({ words, like }: Row): string[] =>
+  Object.entries({ words, picture: like }).flatMap(([kind, ms]) =>
+    ms !== undefined && ms > INTERACTIVE_MS ? [`${kind} by ${ms - INTERACTIVE_MS} ms`] : [],
   );
+
+/** The smallest size within the interactive ceiling, if one is. */
+export const interactive = (rows: Row[], image: Image): string | undefined =>
+  rows.find((r) => r.image === image && !misses(r).length)?.size;
+
+/** Names the smallest of the measured sizes within each bar, or says how far each is from it. */
+export function named(rows: Row[], image: Image): string[] {
+  const own = rows.filter((r) => r.image === image);
+  const kinds = own.some((r) => r.like !== undefined) ? "words and with a picture" : "words";
+  const [size, words] = [interactive(rows, image), smallest(rows, image)];
+  const gaps = own.map((r) => `\`${r.size}\` misses it for ${misses(r).join(" and ")}`);
+  return [
+    `Interactive ceiling, 95% of searches by ${kinds} within ${INTERACTIVE_MS} ms, ${image} image: ${size ? `the smallest measured size that meets it is \`${size}\`` : `no measured size meets it. ${gaps.join("; ")}`}.`,
+    `95% of searches by words within ${CEILING_MS} ms, ${image} image: ${words ? `the smallest measured size is \`${words}\`` : "no measured size"}.`,
+  ];
 }
 
-const SAID = { words: "Words", like: "One image `like`" };
-/** The sentences for docs/bench.md on what an image's sizes reach. */
-export function verdicts(rows: Row[], image: Image, documents: number): string[] {
-  const own = rows.filter((row) => row.image === image);
-  return (
-    [
-      ["words", CEILING_MS],
-      ["words", INTERACTIVE_MS],
-      ["like", INTERACTIVE_MS],
-    ] as const
-  ).flatMap(([kind, ceiling]) => {
-    const found = nearestSize(own, kind, ceiling);
-    if (!found) return [];
-    const what = `${SAID[kind]}, ${documents.toLocaleString("en-US")} documents, the ${image} image:`;
-    return found.over
-      ? `${what} no size measured has a p95 within ${ceiling} ms. The nearest, \`${found.size}\`, is ${found.over} ms over.`
-      : `${what} \`${found.size}\` is the smallest size measured with a p95 within ${ceiling} ms.`;
-  });
-}
+/** The longest time that a stage took in these `Server-Timing` headers, in milliseconds. */
+export const longest = (timings: (string | null)[], stage: string): number =>
+  Math.max(
+    ...timings.map((timing) =>
+      Number(new RegExp(`(?:^|, )${stage};dur=([\\d.]+)`).exec(timing ?? "")?.[1] ?? 0),
+    ),
+  );
 
 /** The template's settings with the bench's own over them. */
 export function serverConfig(
@@ -546,13 +539,16 @@ async function main() {
 
   /** The caller answers a little after its first deploy, and a new size replaces the old container. */
   async function ready(bytes = 0) {
-    const until = Date.now() + startMs(bytes);
+    const start = Date.now();
     for (let attempt = 1; ; attempt++) {
       try {
         return await call("/warm");
       } catch (error) {
         if (attempt === 1 || attempt % 5 === 0) console.log(`Not ready yet. ${error}`);
-        if (attempt >= 20 && (!bytes || Date.now() > until)) throw error;
+        const waited = Date.now() - start;
+        // A large index is still being downloaded when many quick attempts have failed.
+        if (attempt >= 20 && waited > downloadMs(bytes)) throw error;
+        if (waited > Math.max(30 * 60_000, startMs(bytes))) throw error;
         await sleep(15_000);
       }
     }
@@ -646,6 +642,10 @@ async function main() {
       );
       adds.push(`| \`${size}\` | ${cells.join(" | ")} | ${rest.length} | ${first.put} ms |`);
       console.log(adds.at(-1));
+      const timings = added.map(({ timing }) => timing);
+      puts.push(
+        `Longest commit of the documents table in ${added.length} puts at ${documents} documents on \`${size}\`: ${longest(timings, "documents")} ms. Longest wait for the copy in the bucket: ${longest(timings, "copy")} ms.`,
+      );
       for (const { put, timing } of added.toSorted((a, b) => b.put - a.put))
         console.log(`Put in ${put} ms: ${timing}`);
     } finally {
@@ -844,6 +844,45 @@ async function main() {
     });
     restarts.push(`| \`${size}\` | ${documents} | ${cells.join(" | ")} |`);
     console.log(restarts.at(-1));
+  }
+
+  const wakes = [
+    "",
+    "The server stopped, and started again with an empty disk. `Cold` counts from the stop to the answer of the first search by words. `Ready` counts from the stop until `warm` has returned and `/readyz` answers 200, and `next search` is the one right after that. `Warm search` is from the first table.",
+    "",
+    "| Image | Size | Documents | Cold p50 | Cold worst | Ready p50 | Ready worst | Next search p50 | Next search worst | Warm search p50 | Wakes of each |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  /** Stops the server again and again, and times its first search, cold and after `warm`. */
+  async function whenStopped(image: Image, size: string, warmMs: number, bytes: number) {
+    await erased(
+      new GroveIndexClient({ url: driver, key: writer.secret, fetch: watched(through) }),
+    );
+    const asked = queries("words", 1, lines);
+    const { cold, ready, next } = await woken({
+      wakes: values.short ? 1 : 5,
+      limitMs: startMs(bytes),
+      kill: () => call("/kill"),
+      find: async () => {
+        const { ms, hits, errors } = await call<Timings>("/find", {
+          queries: asked,
+          concurrency: 1,
+          retries: 0,
+        });
+        if (errors[0] !== undefined) throw new Error(errors[0]);
+        if (!hits[0]) throw new Error("The first search found nothing.");
+        return ms[0]!;
+      },
+      warm: () => call("/warm"),
+      age: async () => Number(/server up (\d+) s/.exec(await call<string>("/machine"))?.[1]),
+    });
+    const cells = [cold, ready, next].flatMap((times) =>
+      [50, 100].map((p) => `${percentile(times, p)} ms`),
+    );
+    wakes.push(
+      `| ${image} | \`${size}\` | ${documents} | ${cells.join(" | ")} | ${warmMs} ms | ${cold.length} |`,
+    );
+    console.log(wakes.at(-1));
   }
 
   const adds = [
@@ -1130,11 +1169,20 @@ async function main() {
           throw new Error(`The ${kind} image's collection is not in the bucket: run build.ts.`);
         const bytes = (await copy.list()).reduce((sum, object) => sum + object.bytes, 0);
         await deploy(kind, size);
-        await ready(bytes);
+        try {
+          await ready(bytes);
+        } catch (error) {
+          // The smallest sizes may not hold a large index, and the next one still can.
+          if (values.size !== "every") throw error;
+          console.error(redacted(`The ${kind} image on ${size} was never ready. ${error}`));
+          say(`| ${kind} | \`${size}\` | never ready | | | | |`);
+          continue;
+        }
+        const smallestReady = !rows.some((r) => r.image === kind);
         console.log(`The ${kind} image on ${size}: ${await call<string>("/machine")}`);
         // Before the rest: a kill waits until no removal is open.
         await whenKilled(size, copy);
-        if (size === sizesOf(kind)[0]) {
+        if (smallestReady) {
           const done = Object.entries(await call<Record<string, string>>("/put"));
           const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
           puts.push(line);
@@ -1152,8 +1200,11 @@ async function main() {
         await explain("words", size);
         if (like) await explain("like", size);
         // Before notes are added: what the bucket holds is compared with what the server finds.
-        if (size === sizesOf(kind)[0]) await compare(kind);
+        if (smallestReady) await compare(kind);
         await lookUp(size, lookups(documents, count, lines));
+        // On the smallest size that runs the image, and on the one that the ceiling names.
+        if (smallestReady || interactive(rows, kind) === size)
+          await whenStopped(kind, size, w50, bytes);
         await whileAdding(size);
         await whileFilesGrow(size);
         await whileChanging(size);
@@ -1167,17 +1218,19 @@ async function main() {
         // A request sent again makes its search slow, so the times above are read with this count.
         const again = /^groveindex_embed_retries_total (\d+)$/m.exec(metrics);
         puts.push(`Embedding requests sent again on \`${size}\` (${kind}): ${again?.[1]}.`);
-        if (size !== sizesOf(kind)[0]) continue;
+        if (!smallestReady) continue;
         // A server serves one collection, so the other needs a server of its own on the same index.
         await removeAll();
         await deploy(kind, size, BESIDE);
         await ready(bytes);
         await lookUp(size, [besideLookup(documents, count, lines)]);
       }
+      if (!rows.some((r) => r.image === kind))
+        throw new Error(`No size runs the ${kind} image with ${documents} documents.`);
     }
     say("");
     for (const line of [
-      ...images.flatMap((image) => verdicts(rows, image, documents)),
+      ...images.flatMap((image) => named(rows, image)),
       ...puts,
       ...requests,
       ...indexed,
@@ -1189,6 +1242,7 @@ async function main() {
       ...changes,
       ...disks,
       ...restarts,
+      ...wakes,
     ])
       say(line);
   } finally {

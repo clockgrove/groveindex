@@ -70,6 +70,15 @@ it("a put answers the attachments it could not read", async () => {
   assert.deepEqual(again.unread, written.unread);
 });
 
+it("an index in a folder answers an unchanged document with warnings as unchanged", async () => {
+  const index = await open(undefined, false);
+  const written = await index.put(pushed);
+  assert.deepEqual(written.writtenIds, ["order"]);
+  const again = await index.put(pushed);
+  assert.deepEqual([again.writtenIds, again.unchangedIds], [[], ["order"]]);
+  assert.deepEqual(again.unread, written.unread);
+});
+
 it("a put with nothing unread has no unread key", async () => {
   const index = await open();
   const r = await index.put({ id: "plain", markdown: "Just words." });
