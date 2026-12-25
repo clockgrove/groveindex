@@ -51,6 +51,7 @@ class GroveIndexClient implements Index {
   remove(selector: RemoveSelector): Promise<RemoveResult>;
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  /** Asks for more ids than a server takes at once in several requests, within one deadline. */
   heldDocuments(request: HeldDocumentsRequest): Promise<HeldDocumentsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
   list(request?: ListRequest): Promise<ListResult>;
@@ -615,7 +616,7 @@ type GroveIndexErrorCode =
 ### HeldDocumentsRequest
 
 ```ts
-/** Document ids to look for, any number of them. Only documents that pass `where` and `filter` are told of. */
+/** Document ids to look for, any number of them: a client sends many in several requests. Only documents that pass `where` and `filter` are told of. */
 interface HeldDocumentsRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   ids: string[];
 }
@@ -4146,7 +4147,7 @@ type MetricsKeyEntry = z.infer<typeof metricsKeyEntry>;
 ```ts
 interface QueryCaps {
   maxLimit: number;
-  /** Words in one query. The text models read the first few hundred. */
+  /** Words a keyword search looks for in one query. The text models read the first few hundred. */
   maxWords: number;
   maxLike: number;
   maxLikeBytes: number;
@@ -4156,6 +4157,8 @@ interface QueryCaps {
   maxFilterValues: number;
   /** Ids one `outliers` compares. */
   maxOutlierIds: number;
+  /** Ids one `held-documents` asks for. */
+  maxHeldIds: number;
   maxConcurrentReads: number;
 }
 ```
