@@ -160,10 +160,14 @@ export async function openIndex(
   return { index, embedder };
 }
 
-/** Every file under a folder with its size and mtime: equal snapshots mean nothing was written. */
+/**
+ * Every file under a folder with its size and mtime: equal snapshots mean nothing was written.
+ * Lock files are left out: they hold nothing, and upkeep may take its own at any time after a save.
+ */
 export async function snapshot(dir: string): Promise<string[]> {
   const out: string[] = [];
   for (const name of (await readdir(dir, { recursive: true })).sort()) {
+    if (name.endsWith(".lock")) continue;
     // A ledger that is being closed takes its two side files with it.
     const s = await stat(join(dir, name)).catch(() => undefined);
     if (!s) continue;
