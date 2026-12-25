@@ -177,7 +177,7 @@ export class FolderCopy {
         "store_settings_invalid",
         `The bucket holds a copy of an index, and the folder ${dir} is not its writer.`,
         {
-          hint: "To take the copy over after its writer is lost, run `gidx adopt` with an empty folder. To search it beside its writer, start the server with --follow.",
+          hint: "To keep the folder's index, give --copy a prefix that holds nothing. To take the copy over after its writer is lost, run `gidx adopt` with an empty folder. To search it beside its writer, start the server with --follow.",
         },
       );
     }
@@ -532,7 +532,8 @@ function finishRemovals(dir: string, { record }: Applied) {
 export async function takeOver(dir: string, settings: CopySettings): Promise<void> {
   const bucket = copyBucket(settings);
   try {
-    if (!(await readCurrent(bucket))) {
+    const now = await readCurrent(bucket);
+    if (!now) {
       if (await holdsOlderIndex(bucket))
         throw new GroveIndexError(
           "index_format_unsupported",
@@ -546,8 +547,17 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<voi
     if (existsSync(join(dir, "ledger.db"))) {
       const ledger = new Ledger(dir);
       try {
-        // An index that never had a copy is somebody's documents, and is not replaced.
-        if (!ledger.copied()) throw noFolder(dir, "be replaced by the copy in the bucket");
+        // Another index's documents are somebody's, and are not replaced. The id is in the bucket
+        // only once a publish of this index has landed. A folder that nothing was saved to has none.
+        const { index } = ledger.marks();
+        if (ledger.last() > 0 && (!index || index !== now.record.index))
+          throw new GroveIndexError(
+            "store_settings_invalid",
+            `The bucket holds another index than the folder ${dir}. Nothing was changed.`,
+            {
+              hint: "To keep the folder's index, give --copy a prefix that holds nothing. To use the bucket's index, give --index an empty folder.",
+            },
+          );
       } finally {
         ledger.close();
       }

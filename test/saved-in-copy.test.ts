@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Current } from "../src/bucket-copy.ts";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
 import { GroveIndexError } from "../src/errors.ts";
+import { Ledger } from "../src/ledger.ts";
 import { Follower } from "../src/folder-copy.ts";
 import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
@@ -465,6 +466,85 @@ test("a server on another place for the index is one of its own beside the first
   const again = await serve([], undefined, "copy-2");
   assert.deepEqual(await ids(again.client), ["new", "newer"]);
   await again.stop();
+});
+
+test("a start never replaces a folder's index with another one", { timeout }, async (t) => {
+  const { serve, current, hold } = await place(t);
+  /** The folder's documents, as a server without a copy answers them. */
+  const onDisk = async (dir: string) => {
+    const server = await serveProcess(t, ["--index", dir], {});
+    const held = await ids(new GroveIndexClient({ url: server.url, key: bearer }));
+    server.child.kill("SIGTERM");
+    await server.closed;
+    return held;
+  };
+  const another = /another index/;
+
+  // Its documents were answered without a copy. Its first publish is still on its way when
+  // another index takes the place, so it is refused.
+  const dir = await tempDir("saved-in-copy");
+  cleanupLast(t, dir);
+  const alone = await serveProcess(t, ["--index", dir], {});
+  await new GroveIndexClient({ url: alone.url, key: bearer }).put(note("own"));
+  alone.child.kill("SIGTERM");
+  await alone.closed;
+  const swap = hold((path) => path.endsWith("/current"));
+  const first = serve([], dir).catch((error) => error);
+  await swap.arrived;
+  const other = await serve();
+  await other.client.put(note("other"));
+  await other.stop();
+  swap.release();
+  assert.ok((await first) instanceof Error);
+  const before = await current();
+  await assert.rejects(serve([], dir), another);
+  assert.deepEqual(await current(), before);
+  assert.deepEqual(await onDisk(dir), ["own"]);
+
+  // One that has published to another place is not replaced either.
+  const elsewhere = await serve([], dir, "copy-2");
+  await elsewhere.client.put(note("more"));
+  elsewhere.child.kill("SIGKILL");
+  await elsewhere.closed;
+  await assert.rejects(serve([], dir), another);
+  assert.deepEqual(await current(), before);
+  assert.deepEqual(await onDisk(dir), ["more", "own"]);
+
+  // A folder that lost the same race with nothing in it does take the other index over.
+  const empty = await tempDir("saved-in-copy");
+  cleanupLast(t, empty);
+  const lost = new Ledger(empty);
+  lost.mark("index", "of nothing");
+  lost.mark("sending", "refused");
+  lost.close();
+  const taken = await serve([], empty);
+  assert.deepEqual(await ids(taken.client), ["other"]);
+  await taken.stop();
+
+  // Killed after its first publish landed and before the folder knew: the copy is its own.
+  const ledger = new Ledger(dir);
+  ledger.mark("sending", ledger.marks().landed);
+  ledger.mark("landed", undefined);
+  ledger.close();
+  const again = await serve([], dir, "copy-2");
+  assert.deepEqual(await ids(again.client), ["more", "own"]);
+  await again.stop();
+});
+
+test("a copy that needs what this version does not know of is refused, and left as it is", {
+  timeout,
+}, async (t) => {
+  const { s3, serve, current } = await place(t);
+  const server = await serve();
+  await server.client.put(note("a"));
+  await server.stop();
+  const newer = { ...(await current())!, needs: ["another rule"] };
+  const at = `${s3.endpoint}/${s3.bucket}/copy/current`;
+  assert.equal((await fetch(at, { method: "PUT", body: JSON.stringify(newer) })).status, 200);
+  // On an empty folder, on the folder that wrote it, and beside its writer.
+  for (const [flags, dir] of [[[]], [[], server.dir], [["--follow"]]] as [string[], string?][])
+    await assert.rejects(serve(flags, dir), /needs another rule/);
+  assert.deepEqual(await current(), newer);
 });
 
 test("saves made together share a change of `current`", {

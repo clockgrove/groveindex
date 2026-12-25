@@ -938,9 +938,11 @@ export class Ledger {
    * The swap marks. The folder has a copy from its first mark on, and fills the outbox from then.
    * `base` is set, to a new value each time, when the copy needs a new base; `queue` is the
    * publisher's list of the queue files in the copy; `dropped` lists the tables a reset dropped
-   * that the copy still holds.
+   * that the copy still holds. `index` is the index's own id, set by its first publish and kept by
+   * every folder that takes the copy over.
    */
   marks(): {
+    index?: string;
     landed?: string;
     sending?: string;
     base?: string;
@@ -955,7 +957,7 @@ export class Ledger {
 
   /** Sets a mark, or clears it. */
   mark(
-    name: "landed" | "sending" | "base" | "queue" | "dropped" | "taken",
+    name: "index" | "landed" | "sending" | "base" | "queue" | "dropped" | "taken",
     mark: string | undefined,
   ) {
     this.write(() => {
