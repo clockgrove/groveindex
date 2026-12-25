@@ -54,9 +54,11 @@ type Prepared = { mediaType: string; forecast?: Estimate };
 type Hosted = { model: string; route?: VisionRoute };
 type Extension = Pick<Converter, "id" | "revision" | "leavesMachine" | "retention" | "accepts">;
 export type CutRequest = { id: string; model?: ModelSpec };
+/** The most bytes the text of a document's file may take. */
+export type TextLimit = { id: string; limit: number };
 export type Request = { name: string } & (
   | { op: "detect" }
-  | { op: "convert"; converter?: string; hints?: Hints; cut?: CutRequest }
+  | { op: "convert"; converter?: string; hints?: Hints; cut?: CutRequest; most?: TextLimit }
   | { op: "markdown"; cut: CutRequest }
   | { op: "canonical"; cut: CutRequest }
   | { op: "estimate"; converter: string }
@@ -490,11 +492,13 @@ export async function openForTexts(model?: PassageModel): Promise<void> {
  * loading the model's tokenizer there; Markdown and canonical documents fall back to this process
  * only when the sandbox never started. Any other failure propagates, and bytes never fall back.
  * Outside a server, or with a model that cannot be rebuilt in the sandbox, no cut is returned.
+ * A server refuses a file whose text takes more than `limit` bytes, as it does a text sent so.
  */
 export async function readDocument(
   body: PushedBody,
   id: string,
   model?: PassageModel,
+  limit?: number,
 ): Promise<{ document: CanonicalDocument; assets: Map<string, Uint8Array>; cut?: Cut }> {
   // Each one converted in this process has a worker thread of its own: they take turns as the
   // files do. A server converts a file in its sandbox, which takes its turn there.
@@ -505,17 +509,24 @@ export async function readDocument(
         document: checkCanonical(id, body.canonical),
         assets: new Map<string, Uint8Array>(),
       };
-    const file = () => convertFile(body.bytes, { hints: body.hints });
-    return inServer() ? file() : turn(file);
+    return turn(() => convertFile(body.bytes, { hints: body.hints }));
   };
-  if (!inServer() || (model && !model.measure)) return inProcess();
-  const { cut, tokenizer } = cutting(id, model);
+  if (!inServer()) return inProcess();
+  const known = !model || model.measure !== undefined;
+  const { cut, tokenizer } = known ? cutting(id, model) : {};
   if ("bytes" in body)
     return documentInSandbox(
       body.bytes,
-      { op: "convert", name: "", hints: body.hints, cut },
+      {
+        op: "convert",
+        name: "",
+        hints: body.hints,
+        cut,
+        ...(limit !== undefined && { most: { id, limit } }),
+      },
       tokenizer,
     );
+  if (!cut) return inProcess();
   try {
     if ("markdown" in body)
       return await documentInSandbox(
