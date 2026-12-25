@@ -171,6 +171,18 @@ test("a server changes its embedders while it takes saves, and goes back", async
   // The picture from before the build is nowhere to be read from.
   const waits = await reaches("missing");
   assert.deepEqual(waits.missing, { documents: 1, ids: ["lantern"] });
+  // Asked while it is paused and a save is not in the new table yet, it still knows what is missing.
+  const old = (tenant.indexes.get("default") as LocalIndex).lanceStore!;
+  await tenant.job(waits.job!, undefined, "pause");
+  while (old.reindex!["running"]) await sleep(5);
+  await index().put({ id: "walk", markdown: "A walk along the shore." });
+  old.reindex!["looked"]!.at = 0;
+  const paused = await tenant.reindex();
+  assert.deepEqual([paused.state, paused.missing], ["paused", waits.missing]);
+  await tenant.job(waits.job!, undefined, "resume");
+  while (old.reindex && old.reindex["filled"] !== (await old.written())) await sleep(5);
+  const resumed = await tenant.reindex();
+  assert.deepEqual([resumed.state, resumed.missing], ["missing", waits.missing]);
   await index().put(picture("bridge"));
   assert.equal(await recorded(), "old");
   await index().put(picture("lantern"));
@@ -228,7 +240,7 @@ test("a server changes its embedders while it takes saves, and goes back", async
   const { documents } = await index().list({ limit: 1000 });
   assert.deepEqual(
     documents.map(({ id }) => id).sort(),
-    ["bridge", "lantern", "later", ...saved].sort(),
+    ["bridge", "lantern", "later", "walk", ...saved].sort(),
   );
   assert.equal((await tenant.controlReindex("finish")).state, "none");
 

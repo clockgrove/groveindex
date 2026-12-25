@@ -402,6 +402,11 @@ export class Reindex {
   private filled?: number;
   /** What the ledger said when the tables were last compared. Without it all of both is. */
   private mark?: Mark;
+  /**
+   * The documents whose media the job found missing. Only its rounds change this, as they look
+   * again only at what was written since: `looked` is what the status says, and can be older.
+   */
+  private known: Look["missing"] = new Map();
   /** The documents written since their media was last looked for. Without it all of them are looked at. */
   private unchecked?: Map<string, string[]>;
   /** The new table's search indexes have all its rows, but for `unindexed` documents. */
@@ -517,6 +522,7 @@ export class Reindex {
       await store.markBeside(layout);
     });
     this.looked = this.filled = this.mark = this.unchecked = undefined;
+    this.known = new Map();
     this.indexed = false;
     await store.copy?.confirmed();
     this.drive();
@@ -712,7 +718,7 @@ export class Reindex {
       const { lacking, over } = await store.differences(layout.rowsName, written);
       const looked: Look = {
         lacking: lacking.length,
-        missing: this.looked?.missing ?? new Map(),
+        missing: this.unchecked ? this.known : (this.looked?.missing ?? this.known),
         at: Date.now(),
         tookMs: performance.now() - began,
       };
@@ -764,12 +770,13 @@ export class Reindex {
         this.unindexed = 0;
         store.copy?.soon();
       }
-      looked.missing = await this.missing(true, this.unchecked);
+      this.known = looked.missing = await this.missing(true, this.unchecked);
       this.unchecked = new Map();
+      this.looked = looked;
       if (!lacking.length && !over.length) this.filled = seen;
       else if (this.held) return 0;
     }
-    if (this.looked!.missing.size && !(await this.job())?.anyway) {
+    if (this.known.size && !(await this.job())?.anyway) {
       this.calmed();
       // To compare again reads the tables, which must not become all that the disk does.
       return Math.max(LOOK_MS, 10 * this.looked!.tookMs);
@@ -821,7 +828,7 @@ export class Reindex {
     if (!next) return found;
     // What is not looked at stands as it was found.
     if (only)
-      for (const [tree, paths] of this.looked!.missing) {
+      for (const [tree, paths] of this.known) {
         const again = new Set(only.get(tree));
         const others = new Set([...paths].filter((path) => !again.has(path)));
         if (others.size) found.set(tree, others);
@@ -840,13 +847,17 @@ export class Reindex {
     return found;
   }
 
+  /** Looks for the status. What a round finds meanwhile is newer, and stands. */
   private async look(building: boolean): Promise<Look> {
     const began = performance.now();
+    const before = this.looked;
     const { lacking } = building
       ? await this.store.differences(this.layout!.rowsName)
       : { lacking: [] };
-    const missing = lacking.length ? new Map() : await this.missing(building);
+    // Documents that the new table lacks are not looked at: what was missing before still is.
+    const missing = lacking.length ? this.known : await this.missing(building);
     const tookMs = performance.now() - began;
+    if (this.looked && this.looked !== before) return this.looked;
     this.looked = { lacking: lacking.length, missing, at: Date.now(), tookMs };
     return this.looked;
   }
