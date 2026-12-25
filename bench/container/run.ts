@@ -216,6 +216,11 @@ export function measuresOf(given: string): Set<Measure> {
  * that uses its vector indexes, and one of the second collection.
  */
 export type Server = "flat" | "indexed" | "beside";
+const SERVERS: Record<Server, string> = {
+  flat: "the server that compares every vector",
+  indexed: "the server that uses its indexes",
+  beside: "the server of the second collection",
+};
 
 /** What a run does for an image. `measureSizes` says when. */
 export interface Work {
@@ -293,6 +298,25 @@ export async function measureSizes(
   // The copy alone is read for them, so they need no server that ran.
   if (measures.has("indexes") && !ran.has("indexed")) await work.compare(["indexes"]);
   return wanted.filter((server) => !ran.has(server));
+}
+
+/**
+ * Measures each image in turn. One whose servers never got ready does not keep the next from its
+ * turn. Returns a sentence for each image that lacks a server.
+ */
+export async function measureImages(
+  images: Image[],
+  measure: (image: Image) => Promise<Server[]>,
+): Promise<string[]> {
+  const lacking: string[] = [];
+  for (const image of images) {
+    const missing = await measure(image);
+    if (missing.length)
+      lacking.push(
+        `No size runs ${missing.map((server) => SERVERS[server]).join(", or ")}, for the ${image} image.`,
+      );
+  }
+  return lacking;
 }
 
 /** A section of the report, or nothing when its table has no rows. */
@@ -807,7 +831,7 @@ async function main() {
    * Where a search's time goes, with several at once and alone. What only several at once spend was
    * mostly waiting for a processor.
    */
-  async function explain(kind: "words" | "like", size: string) {
+  async function explain(kind: "words" | "like", image: Image, size: string) {
     for (const concurrency of [CONCURRENCY, 1]) {
       const before = await call<string>("/metrics");
       const { ms, errors } = await call<Timings>("/find", {
@@ -822,13 +846,13 @@ async function main() {
       const spent = perSearch(before, await call<string>("/metrics"));
       const cells = [...STAGES.map((s) => spent.stages[s]), spent.server];
       explained(
-        `| \`${size}\` | ${kind} | ${concurrency} | ${percentile(ms, 50)} | ${cells.map((n) => (n === undefined ? "" : Math.round(n))).join(" | ")} |`,
+        `| ${image} | \`${size}\` | ${kind} | ${concurrency} | ${percentile(ms, 50)} | ${cells.map((n) => (n === undefined ? "" : Math.round(n))).join(" | ")} |`,
       );
     }
   }
 
   /** Searches by words again, with other words, while one note after the other is put. */
-  async function whileAdding(size: string) {
+  async function whileAdding(image: Image, size: string) {
     let searching = true;
     const ids: string[] = [];
     const added: Added[] = [];
@@ -858,11 +882,13 @@ async function main() {
       const cells = [ms, rest.map((a) => a.put), rest.map((a) => a.found)].flatMap((times) =>
         [50, 95, 100].map((p) => `${percentile(times, p)} ms`),
       );
-      adds.push(`| \`${size}\` | ${cells.join(" | ")} | ${rest.length} | ${first.put} ms |`);
+      adds.push(
+        `| ${image} | \`${size}\` | ${cells.join(" | ")} | ${rest.length} | ${first.put} ms |`,
+      );
       console.log(adds.at(-1));
       const timings = added.map(({ timing }) => timing);
       puts.push(
-        `Longest commit of the documents table in ${added.length} puts at ${documents} documents on \`${size}\`: ${longest(timings, "documents")} ms. Longest wait for the copy in the bucket: ${longest(timings, "copy")} ms.`,
+        `Longest commit of the documents table in ${added.length} puts at ${documents} documents on \`${size}\` (${image}): ${longest(timings, "documents")} ms. Longest wait for the copy in the bucket: ${longest(timings, "copy")} ms.`,
       );
       for (const { put, timing } of added.toSorted((a, b) => b.put - a.put))
         console.log(`Put in ${put} ms: ${timing}`);
@@ -873,7 +899,7 @@ async function main() {
   }
 
   /** Times each kind of lookup, `CONCURRENCY` at a time and one at a time, and checks its answers. */
-  async function lookUp(size: string, kinds: Lookup[]) {
+  async function lookUp(image: Image, size: string, kinds: Lookup[]) {
     for (const { name, reads, wrong } of kinds) {
       const cells: number[] = [];
       for (const concurrency of [CONCURRENCY, 1]) {
@@ -892,13 +918,13 @@ async function main() {
         }
         cells.push(...(concurrency === 1 ? [50] : [50, 95, 100]).map((p) => percentile(ms, p)));
       }
-      looked.push(`| \`${size}\` | ${documents} | ${name} | ${cells.join(" | ")} |`);
+      looked.push(`| ${image} | \`${size}\` | ${documents} | ${name} | ${cells.join(" | ")} |`);
       console.log(looked.at(-1));
     }
   }
 
   /** Puts notes one after the other, and times searches at each number of data files that results. */
-  async function whileFilesGrow(size: string) {
+  async function whileFilesGrow(image: Image, size: string) {
     const ids = Array.from({ length: values.short ? 20 : 200 }, (_, i) => `bench-file-${i}`);
     const asked = queries("words", ids.length * 2, lines);
     const times = new Map<number, number[]>();
@@ -923,14 +949,14 @@ async function main() {
     for (const [files, ms] of [...times].sort(([a], [b]) => a - b)) {
       const cells = [50, 95, 100].map((p) => percentile(ms, p));
       grown.push(
-        `| \`${size}\` | ${documents} | ${files} to ${files + 9} | ${cells.join(" | ")} | ${ms.length} |`,
+        `| ${image} | \`${size}\` | ${documents} | ${files} to ${files + 9} | ${cells.join(" | ")} | ${ms.length} |`,
       );
       console.log(grown.at(-1));
     }
   }
 
   /** Changes a field of 1% of the documents each minute. */
-  async function whileChanging(size: string) {
+  async function whileChanging(image: Image, size: string) {
     const client = new GroveIndexClient({
       url: driver,
       key: writer.secret,
@@ -967,7 +993,7 @@ async function main() {
         await looking;
         const { before, most, folder, folderMost } = disk;
         const cells = [documents, disk.size, before, most, folder, folderMost];
-        disks.push(`| \`${size}\` | ${cells.join(" | ")} |`);
+        disks.push(`| ${image} | \`${size}\` | ${cells.join(" | ")} |`);
         console.log(disks.at(-1));
       },
     );
@@ -975,14 +1001,21 @@ async function main() {
     const cells = [answered, visible].flatMap((times) =>
       [50, 95, 100].map((p) => `${percentile(times, p)} ms`),
     );
-    changes.push(`| \`${size}\` | ${documents} | ${cells.join(" | ")} | ${visible.length} |`);
+    changes.push(
+      `| ${image} | \`${size}\` | ${documents} | ${cells.join(" | ")} | ${visible.length} |`,
+    );
     console.log(changes.at(-1));
   }
 
   /** How long the server's own requests to the bucket are counted without a search. */
   const REST_MS = values.short ? 5_000 : 30_000;
   /** Times a kind of search and writes down the requests and the memory it took. */
-  async function asked(kind: "words" | "like", size: string, server: "indexed" | "flat") {
+  async function asked(
+    kind: "words" | "like",
+    image: Image,
+    size: string,
+    server: "indexed" | "flat",
+  ) {
     // Fewer that compare every vector, as each reads all of them.
     const fewer = server === "flat" && { count: values.short ? 8 : 40, batch: CONCURRENCY };
     const { timings, cells } = await withRequests({
@@ -991,7 +1024,7 @@ async function main() {
       search: (warmed) => timed(kind, { ...fewer, warmed }),
     });
     requests.push(
-      `| \`${size}\` | ${documents} | ${kind} | ${server === "flat" ? "every one" : "by the index"} | ${cells.join(" | ")} |`,
+      `| ${image} | \`${size}\` | ${documents} | ${kind} | ${server === "flat" ? "every one" : "by the index"} | ${cells.join(" | ")} |`,
     );
     console.log(requests.at(-1));
     return timings;
@@ -1002,7 +1035,7 @@ async function main() {
     const cells: string[] = [];
     for (const kind of image === "full" ? (["words", "like"] as const) : (["words"] as const))
       try {
-        const { ms } = await asked(kind, size, "flat");
+        const { ms } = await asked(kind, image, size, "flat");
         cells.push(...[50, 95].map((p) => `${percentile(ms, p)} ms`));
       } catch (error) {
         // A search that takes too long is a result too, and must not end the run.
@@ -1025,46 +1058,46 @@ async function main() {
     "",
     "Requests that the server sent to the bucket for each warm search, by kind. In brackets how many that were in all, and how many it sends in the same time without a search. The searches that warm it are not counted. The memory is the server's right after them, in MB.",
     "",
-    "| Size | Documents | Search | Vectors compared | Searches | Requests for each search | Memory |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Image | Size | Documents | Search | Vectors compared | Searches | Requests for each search | Memory |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const looked = [
     "",
     "Lookups and narrowed searches, in milliseconds from the call to the answer.",
     "",
-    `| Size | Documents | What is asked | p50, ${CONCURRENCY} at a time | p95 | Longest | p50, one at a time |`,
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    `| Image | Size | Documents | What is asked | p50, ${CONCURRENCY} at a time | p95 | Longest | p50, one at a time |`,
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const grown = [
     "",
     "Searches by words, one at a time, by the number of data files that the documents table had. Notes put one after the other add files, and the upkeep merges them.",
     "",
-    "| Size | Documents | Files | p50 | p95 | Longest | Searches |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Image | Size | Documents | Files | p50 | p95 | Longest | Searches |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const disks = [
     "",
     "The server's disk while the field changed, in MiB, asked of it every 5 seconds. What is used includes the image.",
     "",
-    "| Size | Documents | Disk | Used before | Used at most | Index folder before | Index folder at most |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Image | Size | Documents | Disk | Used before | Used at most | Index folder before | Index folder at most |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const changes = [
     "",
     "A field of 1% of the documents changed each minute, in ten patches. `Visible` counts from the start of a patch to the first search with a filter that finds all of it.",
     "",
-    "| Size | Documents | Answered p50 | Answered p95 | Answered longest | Visible p50 | Visible p95 | Visible longest | Patches |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Image | Size | Documents | Answered p50 | Answered p95 | Answered longest | Visible p50 | Visible p95 | Visible longest | Patches |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const restarts = [
     "",
     "The server's process killed once, with an empty disk after it. `Processor` is what the new process had used by its first save. `Written again` is what came to the bucket's tables in the five minutes after that.",
     "",
-    "| Size | Documents | Index | First search | First save | Processor | Written again |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| Image | Size | Documents | Index | First search | First save | Processor | Written again |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   /** Kills the server, and times what comes after. The one note it saves stays: to remove it would rewrite files under the searches. */
-  async function whenKilled(size: string, objects: ReturnType<typeof bucketAt>) {
+  async function whenKilled(image: Image, size: string, objects: ReturnType<typeof bucketAt>) {
     const cells = await restarted({
       client: new GroveIndexClient({ url: driver, key: writer.secret, retries: 0, fetch: through }),
       kill: () => call("/kill"),
@@ -1072,7 +1105,7 @@ async function main() {
       metrics: () => call<string>("/metrics"),
       listMs: values.short ? 30_000 : 5 * 60_000,
     });
-    restarts.push(`| \`${size}\` | ${documents} | ${cells.join(" | ")} |`);
+    restarts.push(`| ${image} | \`${size}\` | ${documents} | ${cells.join(" | ")} |`);
     console.log(restarts.at(-1));
   }
 
@@ -1116,15 +1149,15 @@ async function main() {
     "",
     "Searches by words while notes are put one after the other. `Found` counts from the put to the first search that finds the note. `First put` comes after a pause and is not in the others.",
     "",
-    "| Size | Words p50 | Words p95 | Words longest | Put p50 | Put p95 | Put longest | Found p50 | Found p95 | Found longest | Puts | First put |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Image | Size | Words p50 | Words p95 | Words longest | Put p50 | Put p95 | Put longest | Found p50 | Found p95 | Found longest | Puts | First put |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const placed = [
     "",
     "Times compare only between servers that are about as far from their bucket.",
     "",
-    "| Size | Container | Bucket |",
-    "| --- | --- | --- |",
+    "| Image | Size | Container | Bucket |",
+    "| --- | --- | --- | --- |",
   ];
   const rows: Row[] = [];
   const puts: string[] = [];
@@ -1132,8 +1165,8 @@ async function main() {
     "",
     "Mean milliseconds per search. Stages can overlap.",
     "",
-    `| Size | Search | At once | Caller p50 | ${STAGES.join(" | ")} | Server |`,
-    `|${" --- |".repeat(STAGES.length + 5)}`,
+    `| Image | Size | Search | At once | Caller p50 | ${STAGES.join(" | ")} | Server |`,
+    `|${" --- |".repeat(STAGES.length + 6)}`,
   ];
   /** Printed at once too: a later size that fails must not take it along. */
   const explained = (line: string) => {
@@ -1161,7 +1194,7 @@ async function main() {
     ),
     ...puts,
     ...[requests, flat].flatMap(filled),
-    ...(nearest.length ? ["", ...nearest] : []),
+    ...nearest,
     ...indexed,
     ...[placed, details, looked, adds, grown, changes, disks, restarts, wakes].flatMap(filled),
   ];
@@ -1184,9 +1217,9 @@ async function main() {
   }
 
   /** Where Cloudflare runs the container and keeps the bucket: a long way between them costs time. */
-  async function place(size: string) {
+  async function place(image: Image, size: string) {
     if (own) {
-      placed.push(`| \`${size}\` | this machine | ${await bucketPlace()} |`);
+      placed.push(`| ${image} | \`${size}\` | this machine | ${await bucketPlace()} |`);
       return;
     }
     const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
@@ -1194,7 +1227,7 @@ async function main() {
     const id = all.find((c) => c.name.startsWith(SERVER))?.id;
     const instances = id ? wrangler(["containers", "instances", id, "--json"]) : "";
     const at = [...instances.matchAll(/"location":\s*"([^"]+)"/g)].map((m) => m[1]);
-    const line = `| \`${size}\` | ${at.join(", ") || "unknown"} | ${await bucketPlace()} |`;
+    const line = `| ${image} | \`${size}\` | ${at.join(", ") || "unknown"} | ${await bucketPlace()} |`;
     placed.push(line);
     console.log(line);
   }
@@ -1235,7 +1268,7 @@ async function main() {
   async function compare(image: Image, parts: ("quality" | "indexes")[]) {
     if (!parts.includes("quality"))
       return copied(async (folder) => {
-        indexed.push("", ...(await indexes(folder, { documents })));
+        await compareIndexes(image, folder);
       });
     const models = join(dir, "models");
     const install = (manifest: ModelManifest) => setupModel({ modelsDir: models, manifest });
@@ -1275,6 +1308,7 @@ async function main() {
       });
       return new GroveIndexClient({ url: driver, key, fetch: through }).find(query);
     };
+    nearest.push("", `Of the ${image} image's collection:`, "");
     await copied(async (folder) => {
       for (const { kind, ...one } of asked) {
         const vectors = vectorsOf(folder, "default", { ...one, ...(kind && { kind }) });
@@ -1284,8 +1318,13 @@ async function main() {
       save();
       if (!parts.includes("indexes")) return;
       // Last, as it drops and builds the indexes of this download.
-      indexed.push("", ...(await indexes(folder, { documents })));
+      await compareIndexes(image, folder);
     });
+  }
+
+  async function compareIndexes(image: Image, folder: string) {
+    const found = await indexes(folder, { documents });
+    indexed.push("", `Of the ${image} image's collection:`, "", ...found);
   }
 
   /** What the indexes save and cost, measured on the machine of this process. */
@@ -1395,7 +1434,7 @@ async function main() {
         });
         for (const line of verdict(samples)) say(line);
       }
-      await place(size);
+      await place(image, size);
       for (const line of placed) say(line);
     } catch (error) {
       if ((error as { code?: unknown }).code === "store_corrupt") await keepFiles(objects);
@@ -1406,11 +1445,6 @@ async function main() {
     }
   }
 
-  const SERVERS: Record<Server, string> = {
-    flat: "the server that compares every vector",
-    indexed: "the server that uses its indexes",
-    beside: "the server of the second collection",
-  };
   const OPTIONS: Record<Server, Parameters<typeof deploy>[2]> = {
     flat: { exact: true },
     indexed: {},
@@ -1447,9 +1481,9 @@ async function main() {
       },
       async searches(size) {
         console.log(`The ${kind} image on ${size}: ${await call<string>("/machine")}`);
-        const words = await asked("words", size, "indexed");
+        const words = await asked("words", kind, size, "indexed");
         // The slim image's hosted embedder takes words alone.
-        const like = kind === "full" ? await asked("like", size, "indexed") : undefined;
+        const like = kind === "full" ? await asked("like", kind, size, "indexed") : undefined;
         const [w50, w95] = [50, 95].map((p) => percentile(words.ms, p)) as [number, number];
         const [l50, l95] = [50, 95].map((p) => like && percentile(like.ms, p));
         warmMs = w50;
@@ -1458,10 +1492,10 @@ async function main() {
           `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${own ? "this machine" : (caller ?? words.colo ?? "")} |`,
         );
         console.log(table.at(-1));
-        await place(size);
+        await place(kind, size);
         save();
-        await explain("words", size);
-        if (like) await explain("like", size);
+        await explain("words", kind, size);
+        if (like) await explain("like", kind, size);
         save();
       },
       async compare(parts) {
@@ -1469,7 +1503,7 @@ async function main() {
         save();
       },
       async lookups(size) {
-        await lookUp(size, lookups(documents, count, lines));
+        await lookUp(kind, size, lookups(documents, count, lines));
         save();
       },
       async starts(size, smallest) {
@@ -1477,7 +1511,7 @@ async function main() {
         await erased(
           new GroveIndexClient({ url: driver, key: writer.secret, fetch: watched(through) }),
         );
-        await whenKilled(size, objects);
+        await whenKilled(kind, size, objects);
         save();
         // On the smallest size that runs the image, and on the one that the ceiling names.
         if (smallest || interactive(rows, kind) === size)
@@ -1492,13 +1526,13 @@ async function main() {
           console.log(line);
         }
         for (const work of [whileAdding, whileFilesGrow, whileChanging]) {
-          await work(size);
+          await work(kind, size);
           save();
         }
       },
       async end(size) {
         console.log(`At the end: ${await call<string>("/machine")}`);
-        if (!measures.has("searches")) await place(size);
+        if (!measures.has("searches")) await place(kind, size);
         const metrics = await call<string>("/metrics");
         const held = Number(/^process_resident_memory_bytes (\S+)$/m.exec(metrics)?.[1]);
         puts.push(
@@ -1510,7 +1544,7 @@ async function main() {
         save();
       },
       async beside(size) {
-        await lookUp(size, [besideLookup(documents, count, lines)]);
+        await lookUp(kind, size, [besideLookup(documents, count, lines)]);
         save();
       },
     };
@@ -1527,14 +1561,12 @@ async function main() {
     if (values.proof || Number(values.soak) || Number(values.load))
       return await prove(values.size, images[0]!);
     copy = bucketAt(PREFIX);
-    for (const kind of images) {
-      const missing = await measureSizes(sizesOf(kind), measures, workOf(kind, copy));
-      if (missing.length)
-        throw new Error(
-          `No size runs ${missing.map((server) => SERVERS[server]).join(", or ")}, for the ${kind} image with ${documents} documents.`,
-        );
-    }
+    const objects = copy;
+    const lacking = await measureImages(images, (kind) =>
+      measureSizes(sizesOf(kind), measures, workOf(kind, objects)),
+    );
     for (const line of report()) console.log(line);
+    if (lacking.length) throw new Error(`With ${documents} documents: ${lacking.join(" ")}`);
   } finally {
     await removeAll();
     await copy?.empty();

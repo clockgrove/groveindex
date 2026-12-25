@@ -33,6 +33,7 @@ import {
   filled,
   givenUp,
   measuresOf,
+  measureImages,
   measureSizes,
   perSearch,
   requestsPerFind,
@@ -481,6 +482,18 @@ it("measures what the docs need before the starts, and any part alone", async ()
   const table = ["", "A table.", "| Size | p50 |", "| --- | ---: |"];
   assert.deepEqual(filled(table), []);
   assert.equal(filled([...table, "| `basic` | 1 |"]).length, 5);
+});
+
+it("measures the next image when no size runs a server of the one before", async () => {
+  const done: string[] = [];
+  const lacking = await measureImages(["full", "slim"], async (image) => {
+    done.push(image);
+    return image === "full" ? ["flat", "indexed"] : [];
+  });
+  assert.deepEqual(done, ["full", "slim"]);
+  assert.deepEqual(lacking, [
+    "No size runs the server that compares every vector, or the server that uses its indexes, for the full image.",
+  ]);
 });
 
 it("compares the indexes on the first size that runs a server with them, not one that compares every vector", async () => {

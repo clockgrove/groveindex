@@ -10,10 +10,11 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { encodeWav } from "@clockgrove/groveconvert/media";
 import { PNG } from "pngjs";
 import { type Embedder, normalize } from "../../src/embedder.ts";
 import type { FindQuery } from "../../src/contract/find.ts";
-import type { LoadedView, Source } from "../../src/source.ts";
+import { type LoadedView, sha256Hex, type Source } from "../../src/source.ts";
 
 /**
  * Names what the documents and their vectors are made of. Change it with either: a kept copy of an
@@ -32,7 +33,7 @@ const SPOKEN = 6;
 
 /** Repeatable numbers in [0, 1) from a seed. */
 export function random(seed: string): () => number {
-  let state = createHash("sha256").update(seed).digest().readUInt32BE(0);
+  let state = digest(seed).readUInt32BE(0);
   return () => {
     state = (state + 0x6d2b79f5) | 0;
     let t = Math.imul(state ^ (state >>> 15), 1 | state);
@@ -41,8 +42,7 @@ export function random(seed: string): () => number {
   };
 }
 
-const digest = (of: string | Uint8Array) => createHash("sha256").update(of).digest();
-const sha256 = (of: string | Uint8Array) => digest(of).toString("hex");
+const digest = (of: string) => createHash("sha256").update(of).digest();
 
 /** Sentences of 6 to 30 plain words from this repository's docs. */
 export async function sentences(): Promise<string[]> {
@@ -103,43 +103,29 @@ function ownPicture(name: string): Uint8Array {
 }
 
 /** A made sound: two tones that fade, as a WAV. */
-export function sound(seed: string, samples = 32_000): Uint8Array {
+export function sound(seed: string, count = 32_000): Uint8Array {
   const next = random(seed);
   const tones = Array.from({ length: 2 }, () => ({
     turn: ((100 + next() * 4_000) * 2 * Math.PI) / RATE,
-    fade: (next() * 4) / samples,
+    fade: (next() * 4) / count,
   }));
-  const data = Buffer.alloc(samples * 2);
-  for (let i = 0; i < samples; i++) {
+  const samples = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
     const tone = tones.reduce((sum, t) => sum + Math.sin(i * t.turn) * Math.exp(-i * t.fade), 0);
-    data.writeInt16LE(Math.round((tone + (next() - 0.5) / 5) * 12_000), i * 2);
+    samples[i] = Math.round((tone + (next() - 0.5) / 5) * 12_000) / 32_768;
   }
-  return wavOf(data);
+  return encodeWav({ samples, sampleRate: RATE });
 }
 
 /** The samples a second of a made sound. */
 const RATE = 16_000;
-/** A WAV of one channel with these samples of 16 bits. */
-function wavOf(data: Uint8Array): Uint8Array {
-  const wav = Buffer.alloc(44 + data.length);
-  wav.write("RIFF");
-  wav.writeUInt32LE(36 + data.length, 4);
-  wav.write("WAVEfmt ", 8);
-  wav.writeUInt32LE(16, 16);
-  wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(RATE, 24);
-  wav.writeUInt32LE(RATE * 2, 28);
-  wav.writeUInt16LE(2, 32);
-  wav.writeUInt16LE(16, 34);
-  wav.write("data", 36);
-  wav.writeUInt32LE(data.length, 40);
-  wav.set(data, 44);
-  return wav;
-}
 
 /** The sound of a window: its samples are the hash of its name, so no two are the same. */
-const ownSound = (name: string) => wavOf(digest(name));
+function ownSound(name: string): Uint8Array {
+  const hash = digest(name);
+  const samples = Float32Array.from({ length: 16 }, (_, i) => hash.readInt16LE(i * 2) / 32_768);
+  return encodeWav({ samples, sampleRate: RATE });
+}
 
 const pick = <T>(from: T[], next: () => number): T => from[Math.floor(next() * from.length)]!;
 
@@ -173,7 +159,7 @@ const textNumber = (n: number) => Math.floor(n / 3) * 5 + (n % 3);
 const image = (view: string, name: string): LoadedView => ({ view, image: ownPicture(name) });
 
 /** The hash of the picture that is an image. */
-export const pictureHash = (id: string) => sha256(ownPicture(id));
+export const pictureHash = (id: string) => sha256Hex(ownPicture(id));
 
 /** The second collection, of texts alone, in the same table. */
 export const BESIDE = "notes";
@@ -215,7 +201,7 @@ export function collection(ids: string[], lines: string[]): Source {
           return { view: `p${i}`, kind: "text", anchor, text: passage(), context: "" };
         });
         // Of its own, so that a hash names one document.
-        return { bytes: new Uint8Array(), sha256: sha256(id), views };
+        return { bytes: new Uint8Array(), sha256: sha256Hex(id), views };
       }
       const span = (i: number, seconds: number) => ({
         anchor: { startS: i * seconds, endS: (i + 1) * seconds },
@@ -238,7 +224,7 @@ export function collection(ids: string[], lines: string[]): Source {
           text: passage(),
         })),
       ];
-      return { bytes: new Uint8Array(), sha256: sha256(id), views };
+      return { bytes: new Uint8Array(), sha256: sha256Hex(id), views };
     },
   };
 }
@@ -273,7 +259,7 @@ export function blended(inner: Embedder): Embedder {
       base ??= embed();
       const real = await base;
       return media.map((bytes) => {
-        const seed = sha256(bytes);
+        const seed = sha256Hex(bytes);
         const next = random(`pair-${seed}`);
         return blend([pick(real, next), pick(real, next)], seed);
       });
