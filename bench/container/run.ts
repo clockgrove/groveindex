@@ -130,6 +130,32 @@ export function requestsPerFind(read: Readings, finds: number, share: number): s
 }
 
 /**
+ * Times searches, and counts what the server asks of the bucket meanwhile. It looks at the bucket
+ * without a search too, so the same is counted at rest first. The cells are how many searches were
+ * measured, the requests for each and the server's memory right after them, in MB.
+ */
+export async function withRequests<T extends Pick<Timings, "ms">>(o: {
+  metrics: () => Promise<string>;
+  restMs: number;
+  /** Calls `warmed` once the caches are filled. */
+  search: (warmed: () => Promise<void>) => Promise<T>;
+}): Promise<{ timings: T; cells: [searches: number, requests: string, memory: number] }> {
+  const [idle, atRest] = [await o.metrics(), performance.now()];
+  await sleep(o.restMs);
+  const [rested, restMs] = [await o.metrics(), performance.now() - atRest];
+  let [warmed, start] = ["", 0];
+  const timings = await o.search(async () => {
+    [warmed, start] = [await o.metrics(), performance.now()];
+  });
+  const share = (performance.now() - start) / restMs;
+  const after = await o.metrics();
+  const finds = timings.ms.length;
+  const sent = requestsPerFind({ idle, rested, warmed, after }, finds, share);
+  const held = samplesOf(after).get("process_resident_memory_bytes") ?? Number.NaN;
+  return { timings, cells: [finds, sent, Math.round(held / 1e6)] };
+}
+
+/**
  * Asks the searches a batch at a time. The first batch fills the caches a warm server has, so its
  * times are left out, and `warmed` is called after it. It ends at a batch in which one failed.
  */
@@ -164,7 +190,7 @@ export function givenUp(attempt: number, waitedMs: number, bytes: number): boole
   return attempt >= 20 || waitedMs > 30 * 60_000;
 }
 
-/** What a run can measure, in the order it does: what docs/bench.md needs comes before the starts. */
+/** What a run can measure. */
 export const MEASURES = [
   "flat",
   "searches",
@@ -183,6 +209,90 @@ export function measuresOf(given: string): Set<Measure> {
   if (wrong !== undefined || !names.length)
     throw new Error(`--measure takes all, or some of ${MEASURES.join(" ")}.`);
   return new Set(names as Measure[]);
+}
+
+/**
+ * The servers that a run deploys at a size, one after the other: one that compares every vector, one
+ * that uses its vector indexes, and one of the second collection.
+ */
+export type Server = "flat" | "indexed" | "beside";
+
+/** What a run does for an image. `measureSizes` says when. */
+export interface Work {
+  /** Puts a fresh copy of the collection in the bucket, for the servers of the next size. */
+  copy(): Promise<unknown>;
+  /** Deploys a server in place of the one before. */
+  deploy(size: string, server: Server): Promise<unknown>;
+  /** Waits for it, and rejects when it never gets ready. */
+  ready(): Promise<unknown>;
+  /** Writes down that it never got ready. */
+  never(size: string, server: Server, error: unknown): void;
+  flat(size: string): Promise<unknown>;
+  searches(size: string): Promise<unknown>;
+  /** Reads the copy once for these parts. `quality` searches the server too, `indexes` does not. */
+  compare(parts: ("quality" | "indexes")[]): Promise<unknown>;
+  lookups(size: string): Promise<unknown>;
+  /** `smallest` is whether no smaller size ran the server. */
+  starts(size: string, smallest: boolean): Promise<unknown>;
+  writes(size: string, smallest: boolean): Promise<unknown>;
+  /** The last look at the server with its indexes. */
+  end(size: string): Promise<unknown>;
+  beside(size: string): Promise<unknown>;
+}
+
+/**
+ * Measures the parts at each size, smallest first: what docs/bench.md needs comes before the starts.
+ * A server that never gets ready ends neither the size nor the run, as the next one still can.
+ * Returns the servers that no size ran.
+ */
+export async function measureSizes(
+  sizes: string[],
+  measures: Set<Measure>,
+  work: Work,
+): Promise<Server[]> {
+  const indexed = (["searches", "quality", "lookups", "starts", "writes"] as const).some((part) =>
+    measures.has(part),
+  );
+  const wanted: Server[] = [
+    ...(measures.has("flat") ? (["flat"] as const) : []),
+    ...(indexed ? (["indexed"] as const) : []),
+    ...(measures.has("lookups") ? (["beside"] as const) : []),
+  ];
+  const ran = new Set<Server>();
+  const runs = async (size: string, server: Server) => {
+    await work.deploy(size, server);
+    try {
+      await work.ready();
+    } catch (error) {
+      work.never(size, server, error);
+      return false;
+    }
+    ran.add(server);
+    return true;
+  };
+  const compared = (["quality", "indexes"] as const).filter((part) => measures.has(part));
+  // Without a server to start, one copy is enough.
+  for (const size of wanted.length ? sizes : sizes.slice(0, 1)) {
+    await work.copy();
+    if (measures.has("flat") && (await runs(size, "flat"))) await work.flat(size);
+    if (!indexed) continue;
+    const smallest = !ran.has("indexed");
+    if (!(await runs(size, "indexed"))) continue;
+    if (measures.has("searches")) await work.searches(size);
+    // Before notes are added: what the bucket holds is compared with what the server finds.
+    if (smallest && compared.length) await work.compare(compared);
+    if (measures.has("lookups")) await work.lookups(size);
+    // Each start downloads the index again, so what the others measure is there by now.
+    if (measures.has("starts")) await work.starts(size, smallest);
+    if (measures.has("writes")) await work.writes(size, smallest);
+    await work.end(size);
+    // A server serves one collection, so the other needs a server of its own on the same index.
+    if (measures.has("lookups") && !ran.has("beside") && (await runs(size, "beside")))
+      await work.beside(size);
+  }
+  // The copy alone is read for them, so they need no server that ran.
+  if (measures.has("indexes") && !ran.has("indexed")) await work.compare(["indexes"]);
+  return wanted.filter((server) => !ran.has(server));
 }
 
 /** A section of the report, or nothing when its table has no rows. */
@@ -871,38 +981,28 @@ async function main() {
 
   /** How long the server's own requests to the bucket are counted without a search. */
   const REST_MS = values.short ? 5_000 : 30_000;
-  /**
-   * Times a kind of search, and counts what the server asks of the bucket meanwhile. It looks at
-   * the bucket without a search too, so the same is counted at rest first.
-   */
-  async function asked(kind: "words" | "like", size: string) {
-    const [idle, atRest] = [await call<string>("/metrics"), performance.now()];
-    await sleep(REST_MS);
-    const [rested, restMs] = [await call<string>("/metrics"), performance.now() - atRest];
-    let [warmed, start] = ["", 0];
-    const timings = await timed(kind, {
-      warmed: async () => {
-        [warmed, start] = [await call<string>("/metrics"), performance.now()];
-      },
+  /** Times a kind of search and writes down the requests and the memory it took. */
+  async function asked(kind: "words" | "like", size: string, server: "indexed" | "flat") {
+    // Fewer that compare every vector, as each reads all of them.
+    const fewer = server === "flat" && { count: values.short ? 8 : 40, batch: CONCURRENCY };
+    const { timings, cells } = await withRequests({
+      metrics: () => call<string>("/metrics"),
+      restMs: REST_MS,
+      search: (warmed) => timed(kind, { ...fewer, warmed }),
     });
-    const share = (performance.now() - start) / restMs;
-    const after = await call<string>("/metrics");
-    const finds = timings.ms.length;
-    const cells = requestsPerFind({ idle, rested, warmed, after }, finds, share);
-    const held = samplesOf(after).get("process_resident_memory_bytes") ?? Number.NaN;
     requests.push(
-      `| \`${size}\` | ${documents} | ${kind} | ${finds} | ${cells} | ${Math.round(held / 1e6)} |`,
+      `| \`${size}\` | ${documents} | ${kind} | ${server === "flat" ? "every one" : "by the index"} | ${cells.join(" | ")} |`,
     );
     console.log(requests.at(-1));
     return timings;
   }
 
-  /** The same searches by a server that compares every vector. Fewer, as each reads all of them. */
+  /** The same searches by a server that compares every vector. */
   async function searchFlat(image: Image, size: string) {
     const cells: string[] = [];
     for (const kind of image === "full" ? (["words", "like"] as const) : (["words"] as const))
       try {
-        const { ms } = await timed(kind, { count: values.short ? 8 : 40, batch: CONCURRENCY });
+        const { ms } = await asked(kind, size, "flat");
         cells.push(...[50, 95].map((p) => `${percentile(ms, p)} ms`));
       } catch (error) {
         // A search that takes too long is a result too, and must not end the run.
@@ -925,8 +1025,8 @@ async function main() {
     "",
     "Requests that the server sent to the bucket for each warm search, by kind. In brackets how many that were in all, and how many it sends in the same time without a search. The searches that warm it are not counted. The memory is the server's right after them, in MB.",
     "",
-    "| Size | Documents | Search | Searches | Requests for each search | Memory |",
-    "| --- | --- | --- | --- | --- | --- |",
+    "| Size | Documents | Search | Vectors compared | Searches | Requests for each search | Memory |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
   ];
   const looked = [
     "",
@@ -1132,8 +1232,8 @@ async function main() {
    * Compares searches with every vector in the copy: of the slim image's one space, and of the full
    * image's texts, its pictures and its sounds, each in the space that ranks them.
    */
-  async function compare(image: Image) {
-    if (!measures.has("quality"))
+  async function compare(image: Image, parts: ("quality" | "indexes")[]) {
+    if (!parts.includes("quality"))
       return copied(async (folder) => {
         indexed.push("", ...(await indexes(folder, { documents })));
       });
@@ -1182,7 +1282,7 @@ async function main() {
         console.log(nearest.at(-1));
       }
       save();
-      if (!measures.has("indexes")) return;
+      if (!parts.includes("indexes")) return;
       // Last, as it drops and builds the indexes of this download.
       indexed.push("", ...(await indexes(folder, { documents })));
     });
@@ -1306,6 +1406,116 @@ async function main() {
     }
   }
 
+  const SERVERS: Record<Server, string> = {
+    flat: "the server that compares every vector",
+    indexed: "the server that uses its indexes",
+    beside: "the server of the second collection",
+  };
+  const OPTIONS: Record<Server, Parameters<typeof deploy>[2]> = {
+    flat: { exact: true },
+    indexed: {},
+    beside: { collection: BESIDE },
+  };
+  /** How each part is measured for an image. Each saves the report. */
+  function workOf(kind: Image, objects: ReturnType<typeof bucketAt>): Work {
+    let bytes = 0;
+    let warmMs: number | undefined;
+    return {
+      async copy() {
+        // Taken once the size before is gone, as its server wrote to it.
+        if (driver) await removeAll();
+        await objects.empty();
+        if (!(await objects.fill(prefixOf(kind, documents))))
+          throw new Error(`The ${kind} image's collection is not in the bucket: run build.ts.`);
+        bytes = (await objects.list()).reduce((sum, object) => sum + object.bytes, 0);
+      },
+      async deploy(size, server) {
+        if (driver) await removeAll();
+        await deploy(kind, size, OPTIONS[server]);
+      },
+      ready: () => ready(bytes),
+      never(size, server, error) {
+        console.error(
+          redacted(`${SERVERS[server]}, ${kind} image on ${size}, was never ready. ${error}`),
+        );
+        table.push(`| ${kind} | \`${size}\` | never ready: ${SERVERS[server]} | | | | |`);
+        save();
+      },
+      async flat(size) {
+        await searchFlat(kind, size);
+        save();
+      },
+      async searches(size) {
+        console.log(`The ${kind} image on ${size}: ${await call<string>("/machine")}`);
+        const words = await asked("words", size, "indexed");
+        // The slim image's hosted embedder takes words alone.
+        const like = kind === "full" ? await asked("like", size, "indexed") : undefined;
+        const [w50, w95] = [50, 95].map((p) => percentile(words.ms, p)) as [number, number];
+        const [l50, l95] = [50, 95].map((p) => like && percentile(like.ms, p));
+        warmMs = w50;
+        rows.push({ image: kind, size, words: w95, ...(l95 !== undefined && { like: l95 }) });
+        table.push(
+          `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${own ? "this machine" : (caller ?? words.colo ?? "")} |`,
+        );
+        console.log(table.at(-1));
+        await place(size);
+        save();
+        await explain("words", size);
+        if (like) await explain("like", size);
+        save();
+      },
+      async compare(parts) {
+        await compare(kind, parts);
+        save();
+      },
+      async lookups(size) {
+        await lookUp(size, lookups(documents, count, lines));
+        save();
+      },
+      async starts(size, smallest) {
+        // A kill waits until no removal is open.
+        await erased(
+          new GroveIndexClient({ url: driver, key: writer.secret, fetch: watched(through) }),
+        );
+        await whenKilled(size, objects);
+        save();
+        // On the smallest size that runs the image, and on the one that the ceiling names.
+        if (smallest || interactive(rows, kind) === size)
+          await whenStopped(kind, size, bytes, warmMs);
+        save();
+      },
+      async writes(size, smallest) {
+        if (smallest) {
+          const done = Object.entries(await call<Record<string, string>>("/put"));
+          const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
+          puts.push(line);
+          console.log(line);
+        }
+        for (const work of [whileAdding, whileFilesGrow, whileChanging]) {
+          await work(size);
+          save();
+        }
+      },
+      async end(size) {
+        console.log(`At the end: ${await call<string>("/machine")}`);
+        if (!measures.has("searches")) await place(size);
+        const metrics = await call<string>("/metrics");
+        const held = Number(/^process_resident_memory_bytes (\S+)$/m.exec(metrics)?.[1]);
+        puts.push(
+          `Memory of the server on \`${size}\` (${kind}) at the end: ${Math.round(held / 1e6)} MB.`,
+        );
+        // A request sent again makes its search slow, so the times above are read with this count.
+        const again = /^groveindex_embed_retries_total (\d+)$/m.exec(metrics);
+        puts.push(`Embedding requests sent again on \`${size}\` (${kind}): ${again?.[1]}.`);
+        save();
+      },
+      async beside(size) {
+        await lookUp(size, [besideLookup(documents, count, lines)]);
+        save();
+      },
+    };
+  }
+
   let copy: ReturnType<typeof bucketAt> | undefined;
   try {
     if (!Number(values.awake)) await bucketPlace();
@@ -1318,114 +1528,11 @@ async function main() {
       return await prove(values.size, images[0]!);
     copy = bucketAt(PREFIX);
     for (const kind of images) {
-      let ran = false;
-      for (const size of sizesOf(kind)) {
-        const has = (...some: Measure[]) => some.some((one) => measures.has(one));
-        // The copy is taken once the size before is gone, as its server wrote to it.
-        if (driver) await removeAll();
-        await copy.empty();
-        if (!(await copy.fill(prefixOf(kind, documents))))
-          throw new Error(`The ${kind} image's collection is not in the bucket: run build.ts.`);
-        const bytes = (await copy.list()).reduce((sum, object) => sum + object.bytes, 0);
-        /** Starts the server in place of the one before, or answers false for a size that never runs it. */
-        const begun = async (o: Parameters<typeof deploy>[2] = {}) => {
-          if (driver) await removeAll();
-          await deploy(kind, size, o);
-          try {
-            await ready(bytes);
-            return true;
-          } catch (error) {
-            // The smallest sizes may not hold a large index, and the next one still can.
-            if (values.size !== "every") throw error;
-            console.error(redacted(`The ${kind} image on ${size} was never ready. ${error}`));
-            table.push(`| ${kind} | \`${size}\` | never ready | | | | |`);
-            return false;
-          }
-        };
-        const smallestReady = !ran;
-        if (has("flat")) {
-          if (!(await begun({ exact: true }))) continue;
-          ran = true;
-          await searchFlat(kind, size);
-          save();
-        }
-        // This one reads the copy alone.
-        if (!has("searches", "quality", "lookups", "starts", "writes")) {
-          if (has("indexes") && smallestReady) await compare(kind);
-          ran = true;
-          save();
-          continue;
-        }
-        if (!(await begun())) continue;
-        ran = true;
-        console.log(`The ${kind} image on ${size}: ${await call<string>("/machine")}`);
-        let warmMs: number | undefined;
-        if (has("searches")) {
-          const words = await asked("words", size);
-          // The slim image's hosted embedder takes words alone.
-          const like = kind === "full" ? await asked("like", size) : undefined;
-          const [w50, w95] = [50, 95].map((p) => percentile(words.ms, p)) as [number, number];
-          const [l50, l95] = [50, 95].map((p) => like && percentile(like.ms, p));
-          warmMs = w50;
-          rows.push({ image: kind, size, words: w95, ...(l95 !== undefined && { like: l95 }) });
-          table.push(
-            `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${own ? "this machine" : (caller ?? words.colo ?? "")} |`,
-          );
-          console.log(table.at(-1));
-          await place(size);
-          save();
-          await explain("words", size);
-          if (like) await explain("like", size);
-          save();
-        }
-        // Before notes are added: what the bucket holds is compared with what the server finds.
-        if (smallestReady && has("quality", "indexes")) await compare(kind);
-        save();
-        if (has("lookups")) await lookUp(size, lookups(documents, count, lines));
-        save();
-        // Each start downloads the index again, so what the others measure is there by now.
-        if (has("starts")) {
-          // A kill waits until no removal is open.
-          await erased(
-            new GroveIndexClient({ url: driver, key: writer.secret, fetch: watched(through) }),
-          );
-          await whenKilled(size, copy);
-          save();
-          // On the smallest size that runs the image, and on the one that the ceiling names.
-          if (smallestReady || interactive(rows, kind) === size)
-            await whenStopped(kind, size, bytes, warmMs);
-          save();
-        }
-        if (has("writes")) {
-          if (smallestReady) {
-            const done = Object.entries(await call<Record<string, string>>("/put"));
-            const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
-            puts.push(line);
-            console.log(line);
-          }
-          for (const work of [whileAdding, whileFilesGrow, whileChanging]) {
-            await work(size);
-            save();
-          }
-        }
-        console.log(`At the end: ${await call<string>("/machine")}`);
-        if (!has("searches")) await place(size);
-        const metrics = await call<string>("/metrics");
-        const held = Number(/^process_resident_memory_bytes (\S+)$/m.exec(metrics)?.[1]);
-        puts.push(
-          `Memory of the server on \`${size}\` (${kind}) at the end: ${Math.round(held / 1e6)} MB.`,
+      const missing = await measureSizes(sizesOf(kind), measures, workOf(kind, copy));
+      if (missing.length)
+        throw new Error(
+          `No size runs ${missing.map((server) => SERVERS[server]).join(", or ")}, for the ${kind} image with ${documents} documents.`,
         );
-        // A request sent again makes its search slow, so the times above are read with this count.
-        const again = /^groveindex_embed_retries_total (\d+)$/m.exec(metrics);
-        puts.push(`Embedding requests sent again on \`${size}\` (${kind}): ${again?.[1]}.`);
-        save();
-        if (!smallestReady || !has("lookups")) continue;
-        // A server serves one collection, so the other needs a server of its own on the same index.
-        if (!(await begun({ collection: BESIDE }))) continue;
-        await lookUp(size, [besideLookup(documents, count, lines)]);
-        save();
-      }
-      if (!ran) throw new Error(`No size runs the ${kind} image with ${documents} documents.`);
     }
     for (const line of report()) console.log(line);
   } finally {

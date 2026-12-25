@@ -6,7 +6,7 @@ import { finishChanges } from "../deadline.ts";
 import { fingerprint, type Removal } from "../removal.ts";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { arrowTable } from "../arrow-table.ts";
+import { arrowTable, rowsFor } from "../arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
 import { damaged, isDamage } from "../errors.ts";
 import { VECTOR_COLUMN_PREFIX } from "../store.ts";
@@ -229,11 +229,8 @@ export abstract class LanceCommits extends LanceIndexes {
   }
 
   /** A record that leaves a column out would make its merge one of some columns, which is slower. */
-  protected async wholeRows(t: Lance.Table, records: Record<string, unknown>[]) {
-    const schema = await t.schema();
-    const blank = Object.fromEntries(schema.fields.map((field) => [field.name, null]));
-    const whole = records.map((record) => ({ ...blank, ...record }));
-    return arrowTable(this.m.lancedb, whole, schema);
+  protected wholeRows(t: Lance.Table, records: Record<string, unknown>[]) {
+    return rowsFor(this.m.lancedb, t, records);
   }
 
   /** What a documents table has before rows are written to it. */

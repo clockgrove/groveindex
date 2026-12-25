@@ -4,7 +4,7 @@
  * hashes are the store's own, so a server reads the folder as one that it wrote.
  */
 import * as lancedb from "@lancedb/lancedb";
-import { arrowTable } from "../../src/arrow-table.ts";
+import { rowsFor } from "../../src/arrow-table.ts";
 import { type CacheRecord, documentRecord } from "../../src/documents-table.ts";
 import { cacheKey, type Embedder, indexedInputs } from "../../src/embedder.ts";
 import {
@@ -206,11 +206,7 @@ export class DirectWriter {
   }
 
   private async add(table: lancedb.Table, records: Record<string, unknown>[]) {
-    if (!records.length) return;
-    const schema = await table.schema();
-    const blank = Object.fromEntries(schema.fields.map(({ name }) => [name, null]));
-    const whole = records.map((record) => ({ ...blank, ...record }));
-    await table.add(await arrowTable(lancedb, whole, schema));
+    if (records.length) await table.add(await rowsFor(lancedb, table, records));
   }
 
   /** Builds the search indexes over all that was appended. */

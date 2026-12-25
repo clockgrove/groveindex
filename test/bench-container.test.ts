@@ -15,7 +15,9 @@ import {
   blended,
   collection,
   idOf,
+  pictureHash,
   queries,
+  random,
   RECIPE,
   sentences,
 } from "../bench/container/collection.ts";
@@ -31,6 +33,7 @@ import {
   filled,
   givenUp,
   measuresOf,
+  measureSizes,
   perSearch,
   requestsPerFind,
   redacted,
@@ -40,6 +43,7 @@ import {
   toBucket,
   verdicts,
   warmTimes,
+  withRequests,
 } from "../bench/container/run.ts";
 import { inNumbers, sizeOf } from "../bench/container/size.ts";
 import { DirectWriter } from "../bench/container/writer.ts";
@@ -124,10 +128,11 @@ it("writes the rows and vectors that the indexer would, without it", {
 }, async () => {
   const [indexed, direct] = [join(dir, "by-indexer"), join(dir, "direct")];
   const spaces = [new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
-  await build({ store: { dir: direct }, spaces, documents: 100, part: 40 });
+  // One round of the mix.
+  await build({ store: { dir: direct }, spaces, documents: 200, part: 80 });
   const ids = {
-    default: Array.from({ length: 100 }, (_, n) => idOf(n)),
-    [BESIDE]: Array.from({ length: 5 }, (_, n) => besideId(100, n)),
+    default: Array.from({ length: 200 }, (_, n) => idOf(n)),
+    [BESIDE]: Array.from({ length: 10 }, (_, n) => besideId(200, n)),
   };
   const [embedder, ...others] = spaces.map(blended);
   for (const [name, own] of Object.entries(ids)) {
@@ -144,7 +149,8 @@ it("writes the rows and vectors that the indexer would, without it", {
     await closeIndex(index);
   }
   const [theirs, own] = [await held(indexed), await held(direct)];
-  assert.ok(own.rows.length > 400);
+  // The rows of docs/bench.md: 120 texts, 76 images, 3 recordings and a video, each with its record.
+  assert.equal(own.rows.length, 120 * 4 + 76 * 2 + 3 * 37 + 67 + 200 + 10 * 5);
   assert.deepEqual(own.rows, theirs.rows);
   assert.deepEqual(own.vectors, theirs.vectors);
   assert.equal(own.records, theirs.records);
@@ -221,7 +227,7 @@ it("gives each document a hash of its own, and its recipe a copy of its own", as
     await audio.embedAudio!([sound![0]!.audio!]),
   ])
     made.update(Array.from(vector!, (x) => x.toFixed(4)).join());
-  assert.deepEqual([RECIPE, made.digest("hex").slice(0, 16)], [2, "d6832be4b6ec3d39"]);
+  assert.deepEqual([RECIPE, made.digest("hex").slice(0, 16)], [3, "18203c03af7b9dfa"]);
 });
 
 it("times lookups with and without their indexes, and puts the indexes back", {
@@ -256,6 +262,23 @@ it("times lookups with and without their indexes, and puts the indexes back", {
   );
   for (const row of rows) assert.match(row, /( \| \d+\.\d){4} \|$/);
   assert.match(lines.at(-1)!, /^Built again: .*documents `key` .*vectors `sha256` \d/);
+});
+
+it("gives pictures and sounds bytes of their own, also where their names share a seed", async () => {
+  const load = async (id: string) => {
+    const source = collection([id], lines);
+    return source.load((await source.list())[0]!);
+  };
+  // Pairs of a million documents whose names give `random` the same seed.
+  const images = ["image-109918", "image-404403"];
+  const windows = ["recording-43994-15", "recording-81814-14"];
+  for (const [a, b] of [images, windows]) assert.equal(random(a!)(), random(b!)());
+  const [one, other] = await Promise.all(images.map(load));
+  assert.notDeepEqual(one!.bytes, other!.bytes);
+  assert.equal(pictureHash(images[0]!), sha256Hex(one!.bytes));
+  const heard = async (id: string, view: string) =>
+    (await load(id)).views.find((v) => v.view === view)!.audio!;
+  assert.notDeepEqual(await heard("recording-43994", "w15"), await heard("recording-81814", "w14"));
 });
 
 it("blends the embeddings of a passage's own sentences", async () => {
@@ -357,30 +380,31 @@ it("says which size reaches the ceiling for each kind of search, and by how much
   assert.match(named(rows, "full")[1]!, /within 500 ms.* is `standard-4`\.$/);
 });
 
-it("counts the requests of the measured searches alone, for each of them", async () => {
+it("counts the requests of the measured searches alone, for each of them, with the memory after", async () => {
   let gets = 0;
-  const read = () => `groveindex_copy_requests_total{operation="GetObject"} ${gets}`;
-  const idle = read();
-  gets += 1;
-  const rested = read();
-  let warmed = "";
-  const asked = Array.from({ length: 6 }, (_, i) => ({ words: String(i) }));
-  const { ms, errors } = await warmTimes({
-    queries: asked,
-    batch: 2,
-    // The first two fill the caches, with many requests.
-    find: async (some) => {
-      gets += some[0]!.words === "0" ? 100 : 1;
-      return { ms: some.map(({ words }) => Number(words)), hits: [1, 1], errors: [] };
-    },
-    warmed: async () => {
-      warmed = read();
-    },
+  const metrics = async () =>
+    `groveindex_copy_requests_total{operation="GetObject"} ${gets}\nprocess_resident_memory_bytes ${gets * 1e6}`;
+  const { timings, cells } = await withRequests({
+    metrics,
+    restMs: 1,
+    search: (warmed) =>
+      warmTimes({
+        queries: Array.from({ length: 6 }, (_, i) => ({ words: String(i) })),
+        batch: 2,
+        // The first two fill the caches, with many requests.
+        find: async (some) => {
+          gets += some[0]!.words === "0" ? 100 : 1;
+          return { ms: some.map(({ words }) => Number(words)), hits: [1, 1], errors: [] };
+        },
+        warmed,
+      }),
   });
-  assert.deepEqual([ms, errors], [[2, 3, 4, 5], []]);
-  const all = { idle, rested, warmed, after: read() };
-  assert.equal(requestsPerFind(all, ms.length, 3), "GetObject 0.5 (2 in all, 3 at rest)");
-  assert.equal(requestsPerFind({ ...all, rested: idle, after: warmed }, 4, 1), "none");
+  assert.deepEqual([timings.ms, timings.errors], [[2, 3, 4, 5], []]);
+  assert.deepEqual(cells, [4, "GetObject 0.5 (2 in all, 0 at rest)", 102]);
+  const read = (sent: number) => `groveindex_copy_requests_total{operation="GetObject"} ${sent}`;
+  const all = { idle: read(0), rested: read(1), warmed: read(101), after: read(103) };
+  assert.equal(requestsPerFind(all, 4, 3), "GetObject 0.5 (2 in all, 3 at rest)");
+  assert.equal(requestsPerFind({ ...all, rested: all.idle, after: all.warmed }, 4, 1), "none");
 });
 
 it("waits for a large index to be downloaded and opened, and not long for a server that has none", () => {
@@ -394,15 +418,91 @@ it("waits for a large index to be downloaded and opened, and not long for a serv
   assert.equal(givenUp(3, 31 * minute, 0), true);
 });
 
-it("measures what the docs need before the starts, and any part alone", () => {
-  const all = [...measuresOf("all")];
-  for (const needed of ["flat", "searches", "indexes", "lookups"] as const)
-    assert.ok(all.indexOf(needed) < all.indexOf("starts"), needed);
+/** Runs the parts at three sizes, and gives what was done in order. These servers never get ready. */
+async function measuring(given: string, never: string[] = []) {
+  const done: string[] = [];
+  let server = "";
+  const note =
+    (what: string) =>
+    async (...about: unknown[]) => {
+      done.push([what, ...about].join(" "));
+    };
+  const missing = await measureSizes(["small", "middle", "large"], measuresOf(given), {
+    copy: note("copy"),
+    deploy: async (size, kind) => {
+      server = `${size} ${kind}`;
+    },
+    ready: async () => {
+      if (never.includes(server)) throw new Error("not ready");
+      done.push(`ready ${server}`);
+    },
+    never: (size, kind, error) => done.push(`never ${size} ${kind}: ${(error as Error).message}`),
+    flat: note("flat"),
+    searches: note("searches"),
+    compare: note("compare"),
+    lookups: note("lookups"),
+    starts: note("starts"),
+    writes: note("writes"),
+    end: note("end"),
+    beside: note("beside"),
+  });
+  return { done, missing };
+}
+
+it("measures what the docs need before the starts, and any part alone", async () => {
+  const { done, missing } = await measuring("all");
+  assert.deepEqual(missing, []);
+  assert.deepEqual(done.slice(0, done.indexOf("copy", 1)), [
+    "copy",
+    "ready small flat",
+    "flat small",
+    "ready small indexed",
+    "searches small",
+    "compare quality,indexes",
+    "lookups small",
+    "starts small true",
+    "writes small true",
+    "end small",
+    "ready small beside",
+    "beside small",
+  ]);
+  // The other sizes do not compare the same copy again.
+  assert.equal(done.filter((line) => /^(compare|beside)/.test(line)).length, 2);
+  assert.ok(done.includes("starts large false"));
+  assert.deepEqual((await measuring("indexes")).done, ["copy", "compare indexes"]);
+  assert.deepEqual((await measuring("flat")).done.slice(0, 4), [
+    "copy",
+    "ready small flat",
+    "flat small",
+    "copy",
+  ]);
   assert.deepEqual([...measuresOf("searches indexes")], ["searches", "indexes"]);
   for (const wrong of ["", "search"]) assert.throws(() => measuresOf(wrong), /takes all, or some/);
   const table = ["", "A table.", "| Size | p50 |", "| --- | ---: |"];
   assert.deepEqual(filled(table), []);
   assert.equal(filled([...table, "| `basic` | 1 |"]).length, 5);
+});
+
+it("compares the indexes on the first size that runs a server with them, not one that compares every vector", async () => {
+  const { done, missing } = await measuring("all", ["small indexed"]);
+  assert.deepEqual(missing, []);
+  assert.ok(done.includes("flat small"));
+  assert.ok(done.includes("never small indexed: not ready"));
+  assert.equal(done.indexOf("compare quality,indexes"), done.indexOf("searches middle") + 1);
+  assert.equal(done.filter((line) => line.startsWith("compare")).length, 1);
+  assert.ok(done.includes("starts middle true") && done.includes("beside middle"));
+});
+
+it("notes each server that never got ready, and measures the indexes without one", async () => {
+  const none = ["small", "middle", "large"].map((size) => `${size} indexed`);
+  const { done, missing } = await measuring("flat lookups indexes", none);
+  assert.deepEqual(missing, ["indexed", "beside"]);
+  assert.deepEqual(
+    done.filter((line) => line.startsWith("never")),
+    none.map((server) => `never ${server}: not ready`),
+  );
+  assert.equal(done.filter((line) => line.startsWith("flat")).length, 3);
+  assert.equal(done.at(-1), "compare indexes");
 });
 
 it("reads the longest commit of a table from the server's timings", () => {

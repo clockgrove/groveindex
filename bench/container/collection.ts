@@ -19,7 +19,7 @@ import type { LoadedView, Source } from "../../src/source.ts";
  * Names what the documents and their vectors are made of. Change it with either: a kept copy of an
  * earlier recipe is then built again, and sizes of one recipe alone are compared.
  */
-export const RECIPE = 2;
+export const RECIPE = 3;
 const SENTENCES = 6;
 const PASSAGES = 3;
 /** The pictures, and the sounds, that vectors are blended from. */
@@ -41,7 +41,8 @@ export function random(seed: string): () => number {
   };
 }
 
-const sha256 = (of: string | Uint8Array) => createHash("sha256").update(of).digest("hex");
+const digest = (of: string | Uint8Array) => createHash("sha256").update(of).digest();
+const sha256 = (of: string | Uint8Array) => digest(of).toString("hex");
 
 /** Sentences of 6 to 30 plain words from this repository's docs. */
 export async function sentences(): Promise<string[]> {
@@ -59,7 +60,9 @@ export async function sentences(): Promise<string[]> {
 }
 
 /** A drawn picture: a gradient with a few rectangles on it. */
-export function picture(seed: string, size = 224): Uint8Array {
+export const picture = (seed: string, size = 224): Uint8Array => PNG.sync.write(drawn(seed, size));
+
+function drawn(seed: string, size: number): PNG {
   const next = random(seed);
   const png = new PNG({ width: size, height: size });
   const [from, to] = [0, 1].map(() => [next() * 255, next() * 255, next() * 255]) as [
@@ -85,36 +88,58 @@ export function picture(seed: string, size = 224): Uint8Array {
       png.data[(y * size + x) * 4 + 3] = 255;
     }
   }
+  return png;
+}
+
+/**
+ * The picture of an image or a frame, 8 x 8. `random` tells only 2^32 names apart, which some of a
+ * million share, so the colours of its last row are the hash of its name.
+ */
+function ownPicture(name: string): Uint8Array {
+  const png = drawn(name, 8);
+  const hash = digest(name);
+  for (let x = 0; x < 8; x++) hash.copy(png.data, (7 * 8 + x) * 4, x * 3, x * 3 + 3);
   return PNG.sync.write(png);
 }
 
 /** A made sound: two tones that fade, as a WAV. */
 export function sound(seed: string, samples = 32_000): Uint8Array {
   const next = random(seed);
-  const rate = 16_000;
   const tones = Array.from({ length: 2 }, () => ({
-    turn: ((100 + next() * 4_000) * 2 * Math.PI) / rate,
+    turn: ((100 + next() * 4_000) * 2 * Math.PI) / RATE,
     fade: (next() * 4) / samples,
   }));
-  const wav = Buffer.alloc(44 + samples * 2);
+  const data = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) {
+    const tone = tones.reduce((sum, t) => sum + Math.sin(i * t.turn) * Math.exp(-i * t.fade), 0);
+    data.writeInt16LE(Math.round((tone + (next() - 0.5) / 5) * 12_000), i * 2);
+  }
+  return wavOf(data);
+}
+
+/** The samples a second of a made sound. */
+const RATE = 16_000;
+/** A WAV of one channel with these samples of 16 bits. */
+function wavOf(data: Uint8Array): Uint8Array {
+  const wav = Buffer.alloc(44 + data.length);
   wav.write("RIFF");
-  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.writeUInt32LE(36 + data.length, 4);
   wav.write("WAVEfmt ", 8);
   wav.writeUInt32LE(16, 16);
   wav.writeUInt16LE(1, 20);
   wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(rate, 24);
-  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt32LE(RATE, 24);
+  wav.writeUInt32LE(RATE * 2, 28);
   wav.writeUInt16LE(2, 32);
   wav.writeUInt16LE(16, 34);
   wav.write("data", 36);
-  wav.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i++) {
-    const tone = tones.reduce((sum, t) => sum + Math.sin(i * t.turn) * Math.exp(-i * t.fade), 0);
-    wav.writeInt16LE(Math.round((tone + (next() - 0.5) / 5) * 12_000), 44 + i * 2);
-  }
+  wav.writeUInt32LE(data.length, 40);
+  wav.set(data, 44);
   return wav;
 }
+
+/** The sound of a window: its samples are the hash of its name, so no two are the same. */
+const ownSound = (name: string) => wavOf(digest(name));
 
 const pick = <T>(from: T[], next: () => number): T => from[Math.floor(next() * from.length)]!;
 
@@ -145,10 +170,10 @@ export const idOf = (n: number) => `${kindOf(n)}-${n}`;
 /** The number of the text that comes after `n` others. */
 const textNumber = (n: number) => Math.floor(n / 3) * 5 + (n % 3);
 
-const image = (view: string, seed: string): LoadedView => ({ view, image: picture(seed, 8) });
+const image = (view: string, name: string): LoadedView => ({ view, image: ownPicture(name) });
 
 /** The hash of the picture that is an image. */
-export const pictureHash = (id: string) => sha256(picture(id, 8));
+export const pictureHash = (id: string) => sha256(ownPicture(id));
 
 /** The second collection, of texts alone, in the same table. */
 export const BESIDE = "notes";
@@ -204,7 +229,7 @@ export function collection(ids: string[], lines: string[]): Source {
           view: `w${i}`,
           kind: "audio" as const,
           ...at,
-          audio: sound(`${id}-${i}`, 16),
+          audio: ownSound(`${id}-${i}`),
         })),
         ...Array.from({ length: SPOKEN }, (_, i) => ({
           view: `t${i}`,
