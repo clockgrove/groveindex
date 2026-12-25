@@ -151,6 +151,11 @@ export async function newest(tableDir: string): Promise<string | undefined> {
     if (error.code === "ENOENT") return [];
     throw error;
   });
+  return newestOf(names);
+}
+
+/** The newest version's file among those in a table's `_versions`. */
+export function newestOf(names: string[]): string | undefined {
   const found = names.filter((name) => /^\d+\.manifest$/.test(name));
   return found.sort((a, b) => (versionOf(a) < versionOf(b) ? -1 : 1)).at(-1);
 }

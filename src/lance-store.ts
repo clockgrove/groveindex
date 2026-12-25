@@ -63,6 +63,7 @@ import { arrowTable } from "./arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
 import { damaged, GroveIndexError, isDamage, REBUILD } from "./errors.ts";
 import { lacksFile, newest } from "./lance-files.ts";
+import { TableReads, versionIn } from "./table-reads.ts";
 import { defaultCacheLimit } from "./memory.ts";
 import { tellingWords } from "./common-words.ts";
 import { plainWords, queryText } from "./portable.ts";
@@ -832,17 +833,23 @@ export class LanceStore implements Store {
     paths: string[],
   ): Promise<Map<string, { source: SourceRow; seq: number }>> {
     const held = new Map<string, { source: SourceRow; seq: number }>();
-    const t = paths.length ? await this.table(this.layout.rowsName, "read") : undefined;
+    const name = this.layout.rowsName;
+    // Before the table is asked, so what is read is of this version or a newer one.
+    const version = paths.length ? await this.newestVersion(name) : undefined;
+    const t = paths.length ? await this.table(name, "read") : undefined;
     for (let i = 0; t && i < paths.length; i += FORGET_BATCH) {
       checkDeadline();
       const keys = paths.slice(i, i + FORGET_BATCH).map((path) => documentKey(tree, path));
-      const rows = await t
-        .query()
-        .where(`key IN (${sqlList(keys)})`)
-        .select([...SOURCE_COLUMNS, "_seq"])
-        .toArray();
-      // A row without a number is older than any number.
-      for (const row of rows) held.set(row.path, { source: toSource(row), seq: row._seq ?? 0 });
+      const found = await this.held.get(version, keys, async (keys) => {
+        const rows = await t
+          .query()
+          .where(`key IN (${sqlList(keys)})`)
+          .select(["key", ...SOURCE_COLUMNS, "_seq"])
+          .toArray();
+        // A row without a number is older than any number.
+        return new Map(rows.map((row) => [row.key, { source: toSource(row), seq: row._seq ?? 0 }]));
+      });
+      for (const one of found.values()) held.set(one.source.path, one);
     }
     return held;
   }
@@ -959,6 +966,9 @@ export class LanceStore implements Store {
     // ones: a read that is opening a table puts it in the list it began with.
     this.tables = new Map();
     this.stored = new WeakMap();
+    this.formatRead = undefined;
+    this.held = new TableReads();
+    this.embeddersRead = new Map();
     this.db = undefined;
     this.usage = undefined;
     shared = undefined;
@@ -1090,6 +1100,18 @@ export class LanceStore implements Store {
     return this.guard("read");
   }
 
+  /** The folder's format record as last read, and whether it named this program as the writer. */
+  private formatRead?: { version: string; record: IndexFormat; written: boolean };
+
+  /** What saves have read of the documents tables: the documents by key, and the embedders. */
+  private held = new TableReads<{ source: SourceRow; seq: number }>();
+  private embeddersRead = new Map<string, TableReads<ReturnType<typeof toEmbedders>>>();
+
+  /** The newest version of a table, or nothing for a caller's read, which sees an older one. */
+  private async newestVersion(name: string): Promise<string | undefined> {
+    return this.pins && this.showing.getStore() ? undefined : versionIn(this.folderOf(name));
+  }
+
   private async guard(mode: Mode): Promise<IndexFormat | undefined> {
     // Listing local tables through a connection would create a missing root on read.
     const names = (
@@ -1102,7 +1124,15 @@ export class LanceStore implements Store {
       .map((entry) => entry.name.slice(0, -6));
     if (names.includes(FORMAT_TABLE)) {
       const { tables } = this;
-      return checkFormat(await this.connection(), mode !== "read", tables);
+      // Every table a call opens asks. The record is read again once its table has a new version.
+      const version = await versionIn(this.folderOf(FORMAT_TABLE));
+      const known = this.formatRead;
+      if (known && known.version === version && (known.written || mode === "read"))
+        return known.record;
+      const record = await checkFormat(await this.connection(), mode !== "read", tables);
+      if (version && tables === this.tables)
+        this.formatRead = { version, record, written: mode !== "read" };
+      return record;
     }
     this.tables.delete(FORMAT_TABLE);
     if (names.length) throw unsupportedFormat();
@@ -1797,15 +1827,21 @@ export class LanceStore implements Store {
   private async recordedEmbedders(): Promise<EmbedderRecord[]> {
     let newest: ReturnType<typeof toEmbedders> | undefined;
     for (const name of await this.documentTables()) {
+      const version = await this.newestVersion(name);
       const t = await this.table(name, "read");
       if (!t) continue;
       checkDeadline();
-      const [row] = await t
-        .query()
-        .where(`key = ${sqlString(EMBEDDERS_KEY)}`)
-        .select(["_record"])
-        .toArray();
-      const held = row && toEmbedders(row);
+      const reads = this.embeddersRead.get(name) ?? new TableReads();
+      this.embeddersRead.set(name, reads);
+      const found = await reads.get(version, [EMBEDDERS_KEY], async ([key]) => {
+        const [row] = await t
+          .query()
+          .where(`key = ${sqlString(key!)}`)
+          .select(["_record"])
+          .toArray();
+        return new Map(row ? [[key!, toEmbedders(row)]] : []);
+      });
+      const held = found.get(EMBEDDERS_KEY);
       if (held && (!newest || held.at > newest.at)) newest = held;
     }
     return newest?.records ?? [];
@@ -1973,11 +2009,7 @@ export class LanceStore implements Store {
   }
 
   async sourcesByPaths(tree: string, paths: string[]): Promise<SourceRow[]> {
-    if (!paths.length) return [];
-    return this.readSources(
-      `key IN (${sqlList(paths.map((path) => documentKey(tree, path)))})`,
-      true,
-    );
+    return [...(await this.heldDocuments(tree, paths)).values()].map(({ source }) => source);
   }
 
   async *sourcePaths(tree: string, origin: string): AsyncIterable<string[]> {
@@ -2014,16 +2046,12 @@ export class LanceStore implements Store {
     }
   }
 
-  /** With `named`, the filter names documents' rows by key, and nothing else is asked of them. */
-  private async readSources(where: string, named = false): Promise<SourceRow[]> {
+  private async readSources(where: string): Promise<SourceRow[]> {
     // Without a rows table its sources describe nothing that exists.
     const rows = await this.table(this.layout.rowsName, "read");
     if (!rows) return [];
     checkDeadline();
-    const held = rows
-      .query()
-      .where(named ? where : `_row = 'document' AND ${where}`)
-      .select(SOURCE_COLUMNS);
+    const held = rows.query().where(`_row = 'document' AND ${where}`).select(SOURCE_COLUMNS);
     return (await held.toArray()).map(toSource);
   }
 
