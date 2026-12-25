@@ -117,7 +117,7 @@ export interface TenantOptions
   onWriting?: () => void;
   /**
    * Told when this server cannot go on and must be started again: the copy can no longer be
-   * followed, as after a reset, or another server took it over from this one (`store_locked`).
+   * followed, as after a reset, or another server took it over from this one (`conflict`).
    */
   onFollowEnd?: (error: unknown) => void;
 }

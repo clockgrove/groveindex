@@ -52,7 +52,7 @@ test("a request is passed on whole, once, and a failure says whether it may have
   const url = await writer(t, async (req, res) => {
     const body = Buffer.concat(await req.toArray()).toString();
     if (cut) return void res.destroy();
-    res.writeHead(202, { "retry-after": "3" });
+    res.writeHead(202, { "content-type": "application/json", "retry-after": "3" });
     res.end(JSON.stringify({ body, url: req.url, key: req.headers.authorization }));
     // What came through one server is not sent on by another.
     await assert.rejects(passOn(asked(req.headers as Record<string, string>), url), {

@@ -4076,7 +4076,21 @@ interface TenantOptions
    * server downloads the copy, answers searches from it and keeps up with its writer.
    */
   follow?: boolean;
-  /** Told when the copy can no longer be followed, as after a reset. A new start restores it. */
+  /**
+   * Has a second server take the index over by itself once the one that writes it is silent. Every
+   * server of the index has this setting, and which of them writes is settled at its start. A
+   * save waits for the copy. `url` is where the other servers reach this one, to pass on what only
+   * the writer can answer.
+   */
+  takeOver?: {
+    url?: string;
+  };
+  /** Told once a server that followed the copy writes it. */
+  onWriting?: () => void;
+  /**
+   * Told when this server cannot go on and must be started again: the copy can no longer be
+   * followed, as after a reset, or another server took it over from this one (`conflict`).
+   */
   onFollowEnd?: (error: unknown) => void;
 }
 ```

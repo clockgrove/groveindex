@@ -397,13 +397,13 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     onWriting: () => io.stdout("This server now writes the index's copy.\n"),
     onFollowEnd: (error) => {
       const { code, message } = error as GroveIndexError;
-      const replaced = o.takeOver && code === "store_locked";
+      const replaced = o.takeOver && code === "conflict";
       io.stderr(
         replaced
           ? "Another server took the index over. This one ends, and its next start stands by.\n"
           : `The copy can no longer be followed: ${message}\n`,
       );
-      process.exitCode = replaced ? REPLACED : 1;
+      endedWith = replaced ? REPLACED : 1;
       ended.resolve();
     },
     collection: o.collection,
@@ -1766,10 +1766,12 @@ export async function main(
 }
 
 let stoppedServing = false;
+/** The exit code of a server that could not go on. */
+let endedWith = 0;
 
 /** Runs the command this process was started with, and sets what it exits with. */
 export async function run(): Promise<void> {
-  process.exitCode = await main(process.argv.slice(2));
+  process.exitCode = (await main(process.argv.slice(2))) || endedWith;
   // A model that was at work when the server stopped does not hold the process.
   if (stoppedServing) setTimeout(() => process.exit(), 500).unref();
 }
