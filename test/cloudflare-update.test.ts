@@ -562,7 +562,7 @@ test("the app of docs/deploy.md runs the server in its own Worker and updates it
   cf.deploy({ env: appEnv });
   await cf.pass(3 * MINUTE);
   const [{ env, size }] = cf.running() as [On];
-  assert.equal(size, "standard-2");
+  assert.equal(size, "standard-4");
   assert.equal(env.GROVEINDEX_COPY, "s3://my-index/index");
   assert.equal(env.GROVEINDEX_SAVED_IN_COPY, "true");
   assert.equal(env.GROVEINDEX_WANTED_REGION, "wnam");

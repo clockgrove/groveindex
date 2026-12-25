@@ -10,7 +10,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 /** The time agreed for a load, and the one load it is agreed for: on the size the docs recommend. */
-const AGREED = { documents: 10_000, size: "standard-2", image: "full", ms: 10 * 60_000 };
+const AGREED = { documents: 10_000, size: "standard-4", image: "full", ms: 10 * 60_000 };
 
 /** What is wrong with the time a load took, if anything. Any other load than the agreed one has no limit. */
 export function tooSlow(
