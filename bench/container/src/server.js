@@ -76,10 +76,12 @@ export class GroveIndexServer extends Server {
     };
   }
 
-  /** Where the Container runs, what it has of processors, memory and disk, and its server's age. */
+  /** Where the Container runs, what it has of processors, memory and disk, what other machines took of the processors, and its server's age. */
   async machine() {
     const script = `cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -E '^CLOUDFLARE_(REGION|LOCATION)=' | sort -u
       echo "processors $(nproc)"
+      awk -F': ' '/model name/ { print "kind " $2; exit }' /proc/cpuinfo
+      awk '/^cpu / { print "busy " int(($2 + $3 + $4) / 100) " s, stolen " int($9 / 100) " s, waiting for the disk " int($6 / 100) " s" }' /proc/stat
       awk '/MemTotal/ { print "memory " int($2 / 1024) " MiB" }' /proc/meminfo
       df -Pm /data | awk 'NR == 2 { print "disk " $2 " MiB, free " $4 " MiB" }'
       echo "index $(du -sm /data 2>/dev/null | cut -f1) MiB"

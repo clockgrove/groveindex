@@ -20,6 +20,7 @@ import { cachePrefix } from "./embedder.ts";
 import {
   builtKey,
   builtRecord,
+  type CacheRecord,
   Changes,
   documentKey,
   documentRecord,
@@ -59,7 +60,7 @@ import { join, resolve } from "node:path";
 import type * as Arrow from "apache-arrow";
 import { arrowTable } from "./arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
-import { GroveIndexError, isDamage, REBUILD } from "./errors.ts";
+import { damaged, GroveIndexError, isDamage, REBUILD } from "./errors.ts";
 import { lacksFile, newest } from "./lance-files.ts";
 import { defaultCacheLimit } from "./memory.ts";
 import { tellingWords } from "./common-words.ts";
@@ -284,9 +285,15 @@ const sizeOf = (record: Record<string, unknown>) =>
   Object.values(record).reduce<number>(
     (sum, value) =>
       sum +
-      (typeof value === "string" ? 2 * value.length : Array.isArray(value) ? 4 * value.length : 8),
+      (typeof value === "string"
+        ? 2 * value.length
+        : value instanceof Float32Array || Array.isArray(value)
+          ? 4 * value.length
+          : 8),
     0,
   );
+const sizeOfAll = (records: Record<string, unknown>[]) =>
+  records.reduce((sum, record) => sum + sizeOf(record), 0);
 
 const pathsWhere = (tree: string, paths: string[]) =>
   `tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`;
@@ -441,6 +448,22 @@ const fullDisk = (dir: string, free: number, needed: number) =>
     hint: "Free some space or grow the disk, then send the documents again. Searches and removals go on.",
     details: { path: dir, freeBytes: free, neededBytes: needed },
   });
+
+const cacheRecords = (embedder: string, vectors: CachedVector[]): CacheRecord[] =>
+  vectors.map(({ sha256, view, vec }) => ({ sha256, view, embedder, vec }));
+
+/** The collection's part of a cached vector's key. */
+const cacheOwner = (embedder: string) => /^\/[^/]*\//.exec(embedder)?.[0] ?? "";
+
+/** Whether these removals name one of these cached vectors as a vector to erase. */
+function namesOne(removals: Removal[], cached: CacheRecord[]): boolean {
+  if (removals.some(({ unused }) => unused)) return true;
+  const names = new Set(removals.flatMap(({ vectors }) => vectors));
+  return (
+    names.size > 0 &&
+    cached.some(({ embedder, vec }) => names.has(cacheOwner(embedder) + fingerprint(vec)))
+  );
+}
 
 /**
  * Deletes the versions made before `cutoff`, and merges no files. With `alone`, also the files that
@@ -796,6 +819,27 @@ export class LanceStore implements Store {
       for (const row of rows) stored.set(row.path, row._seq ?? 0);
     }
     return stored;
+  }
+
+  /** These documents as the index holds them, each with the number of the save that wrote it. */
+  async heldDocuments(
+    tree: string,
+    paths: string[],
+  ): Promise<Map<string, { source: SourceRow; seq: number }>> {
+    const held = new Map<string, { source: SourceRow; seq: number }>();
+    const t = paths.length ? await this.table(this.layout.rowsName, "read") : undefined;
+    for (let i = 0; t && i < paths.length; i += FORGET_BATCH) {
+      checkDeadline();
+      const keys = paths.slice(i, i + FORGET_BATCH).map((path) => documentKey(tree, path));
+      const rows = await t
+        .query()
+        .where(`key IN (${sqlList(keys)})`)
+        .select([...SOURCE_COLUMNS, "_seq"])
+        .toArray();
+      // A row without a number is older than any number.
+      for (const row of rows) held.set(row.path, { source: toSource(row), seq: row._seq ?? 0 });
+    }
+    return held;
   }
 
   /** The bytes of the documents table, its indexes included, and of its indexes, as last measured. */
@@ -1195,8 +1239,10 @@ export class LanceStore implements Store {
 
   /**
    * Writes what a save has gathered: one commit on the documents table, after the record of what
-   * its removed rows leave behind. What follows a save does this first: the upkeep, and the write
-   * of another table that says the save is done.
+   * its removed rows leave behind, and the save's vectors in the vector cache at the same time. A
+   * kill between the two leaves a cache that has vectors of a save that still waits in the ledger,
+   * or that lacks some of a document that is indexed. What follows a save does this first: the
+   * upkeep, and the write of another table that says the save is done.
    */
   private async commit(changes = this.pending): Promise<void> {
     if (!changes) return;
@@ -1220,6 +1266,12 @@ export class LanceStore implements Store {
       for (const removal of removals)
         if (changes.removals.get(removal.id) === removal) changes.removals.delete(removal.id);
     };
+    // The erasure of a removal looks once for what its record names. So a vector that this save's
+    // own record names is in the cache before the record is, or it could come after that look.
+    if (changes.vectors.length && (changes.empty || namesOne(removals, changes.vectors))) {
+      await this.room(sizeOfAll(changes.vectors));
+      await this.mergeInto("vectors", changes.vectors.splice(0));
+    }
     if (changes.empty && !removals.length) return;
     const ledger = await this.ledger(true);
     const numbers = this.numbering.getStore();
@@ -1246,7 +1298,8 @@ export class LanceStore implements Store {
     if (changes.empty) return;
     const { records, where, bounded, written } = changes.gathered();
     const name = this.layout.rowsName;
-    if (records.length) await this.room(records.reduce((sum, record) => sum + sizeOf(record), 0));
+    const cached = [...changes.vectors];
+    if (records.length) await this.room(sizeOfAll(records) + sizeOfAll(cached));
     const t = await this.table(name, records.length ? "write" : "modify");
     if (!t) return written();
     if (records.length) {
@@ -1261,32 +1314,56 @@ export class LanceStore implements Store {
       for (const column of [...this.scalarColumns(name), "_searchText"])
         if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
     }
-    for (let tries = 1; ; tries++) {
-      try {
-        if (!records.length) await t.delete(where!);
-        else {
-          await this.addFields(t);
-          for (const record of records)
-            record._seq = numbers?.seqs?.get(record.path as string) ?? seq;
-          // A record that leaves a column out would make the merge one of some columns, which
-          // is slower.
-          const schema = await t.schema();
-          const blank = Object.fromEntries(schema.fields.map((field) => [field.name, null]));
-          const data = await arrowTable(
-            this.m.lancedb,
-            records.map((record) => ({ ...blank, ...record })),
-            schema,
-          );
-          const takesOut = await this.takesOut(t, where, bounded, records);
-          await merge(t, "key", takesOut ? where : undefined).execute(data);
+    const save = async () => {
+      for (let tries = 1; ; tries++) {
+        try {
+          if (!records.length) await t.delete(where!);
+          else {
+            await this.addFields(t);
+            for (const record of records)
+              record._seq = numbers?.seqs?.get(record.path as string) ?? seq;
+            // A record that leaves a column out would make the merge one of some columns, which
+            // is slower.
+            const schema = await t.schema();
+            const blank = Object.fromEntries(schema.fields.map((field) => [field.name, null]));
+            const data = await arrowTable(
+              this.m.lancedb,
+              records.map((record) => ({ ...blank, ...record })),
+              schema,
+            );
+            const takesOut = await this.takesOut(t, where, bounded, records);
+            await merge(t, "key", takesOut ? where : undefined).execute(data);
+          }
+          break;
+        } catch (error) {
+          if (!isConflict(error) || tries >= CONFLICT_TRIES) throw error;
+          await t.checkoutLatest();
         }
-        break;
-      } catch (error) {
-        if (!isConflict(error) || tries >= CONFLICT_TRIES) throw error;
-        await t.checkoutLatest();
       }
+    };
+    // Both tables are open before either is written: making one connects to the folder again.
+    const cache = cached.length ? await this.table("vectors", "write") : undefined;
+    // Both have ended when this answers, also when one fails: nothing is written without the lock.
+    const [saved, kept] = await Promise.allSettled([
+      save(),
+      cache && this.mergeRows(cache, "vectors", cached),
+    ]);
+    // Damage fails the save, or nobody would hear of it. Any other failure of the cache does not:
+    // the documents have their vectors themselves, and a cache that lacks some costs a rebuild time.
+    const hidden =
+      kept.status === "rejected" && (saved.status === "rejected" || !isDamage(kept.reason));
+    if (hidden) {
+      const error = damaged(kept.reason) as { code?: unknown } | undefined;
+      const code = typeof error?.code === "string" ? error.code : "unknown";
+      console.warn(`vectors: could not write ${cached.length} cached vectors (${code})`);
     }
+    if (saved.status === "rejected") {
+      this.untidy = true;
+      throw saved.reason;
+    }
+    if (kept.status === "rejected" && !hidden) throw kept.reason;
     // Only now: a merge that failed leaves its changes with the save.
+    changes.vectors.splice(0, cached.length);
     written();
   }
 
@@ -1349,9 +1426,21 @@ export class LanceStore implements Store {
 
   private async mergeInto(name: string, records: Record<string, unknown>[]): Promise<void> {
     if (records.length === 0) return;
-    const t = (await this.table(name, "write")) as Lance.Table;
+    await this.mergeRows((await this.table(name, "write")) as Lance.Table, name, records);
+  }
+
+  private async mergeRows(
+    t: Lance.Table,
+    name: string,
+    records: Record<string, unknown>[],
+  ): Promise<void> {
     const data = await arrowTable(this.m.lancedb, records, this.schemas(name));
-    await merge(t, ["sha256", "view", "embedder"]).execute(data);
+    try {
+      await merge(t, ["sha256", "view", "embedder"]).execute(data);
+    } catch (error) {
+      this.untidy = true;
+      throw error;
+    }
     // Train on the first write. A cache write can outlive an interrupted indexing batch.
     const columns = this.scalarColumns(name);
     if (columns.length === 0) return;
@@ -1976,10 +2065,14 @@ export class LanceStore implements Store {
   }
 
   async cacheVectors(embedder: string, vectors: CachedVector[]): Promise<void> {
-    await this.mergeInto(
-      "vectors",
-      vectors.map((v) => ({ sha256: v.sha256, view: v.view, embedder, vec: v.vec })),
-    );
+    await this.mergeInto("vectors", cacheRecords(embedder, vectors));
+  }
+
+  /** As `cacheVectors`, at the same time as the commit of the open save, which writes their rows. */
+  async cacheWithSave(embedder: string, vectors: CachedVector[]): Promise<void> {
+    await this.change((changes) => {
+      changes.vectors.push(...cacheRecords(embedder, vectors));
+    });
   }
 
   async jobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<JobRecord[]> {
@@ -2011,8 +2104,8 @@ export class LanceStore implements Store {
   /** The last upkeep lost a commit to a save. The next one runs alone. */
   private lostUpkeep = false;
   /**
-   * An upkeep that failed, or a program that was killed, may have left files that no version names.
-   * The next upkeep deletes them first. So does a program's first one.
+   * An upkeep or a write that failed, or a program that was killed, may have left files that no
+   * version names. The next upkeep deletes them first. So does a program's first one.
    */
   private untidy = true;
   /** A save was refused for want of room: the upkeep deletes what it can, due or not. */
@@ -2505,7 +2598,7 @@ export class LanceStore implements Store {
       : new Set(removals.flatMap((r) => r.unusedIn ?? []).map(cachePrefix));
     const live = new Set<string>();
     const goes = (removed: Set<string>, embedder: string, name: string) => {
-      const own = /^\/[^/]*\//.exec(embedder)?.[0] ?? "";
+      const own = cacheOwner(embedder);
       return (
         removed.has(own + name) || (unused && unusedIn?.has(own) !== false && !live.has(own + name))
       );

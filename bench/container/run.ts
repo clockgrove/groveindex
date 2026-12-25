@@ -4,7 +4,7 @@
  * It deploys two Workers, the template's and the caller beside it, and removes both and the server's
  * container at the end. Each run measures a copy of the kept collection. `--remove` only removes what the run of `BENCH_NAME` left, its own index
  * included. `--proof` checks removal, filters and kills on one size and image in place of
- * the times, and `--soak <minutes>` works that long. `--changes <minutes>` changes fields that long. `--awake <minutes>` checks that the full image is
+ * the times, and `--soak <minutes>` works that long. `--changes <minutes>` changes fields that long. `--load <documents>` loads that many short notes. `--awake <minutes>` checks that the full image is
  * always on, and leaves it without requests that long. `--region ENAM` keeps the container in one of
  * Cloudflare's regions, and stops the run when the bucket is in another. `--awake` makes its own there.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
@@ -29,6 +29,7 @@ import { loadTextModel } from "../../src/text-model.ts";
 import { packageVersion } from "../../src/version.ts";
 import { prepare } from "./account.ts";
 import { awake, type Route, type State, started } from "./awake.ts";
+import { load, restarted } from "./restart.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { idOf, queries, sentences } from "./collection.ts";
@@ -267,6 +268,7 @@ async function main() {
       proof: { type: "boolean", default: false },
       soak: { type: "string", default: "0" },
       awake: { type: "string", default: "0" },
+      load: { type: "string", default: "0" },
       size: { type: "string", default: "standard-2" },
       short: { type: "boolean", default: false },
       changes: { type: "string", default: "0" },
@@ -550,10 +552,9 @@ async function main() {
       await adding;
       // The first comes after a pause, as most saves do.
       const [first, ...rest] = added as [Added, ...Added[]];
-      const cells = [ms, rest.map((a) => a.put), rest.map((a) => a.found)].flatMap((times) => [
-        `${percentile(times, 50)} ms`,
-        `${percentile(times, 95)} ms`,
-      ]);
+      const cells = [ms, rest.map((a) => a.put), rest.map((a) => a.found)].flatMap((times) =>
+        [50, 95, 100].map((p) => `${percentile(times, p)} ms`),
+      );
       adds.push(`| \`${size}\` | ${cells.join(" | ")} | ${rest.length} | ${first.put} ms |`);
       console.log(adds.at(-1));
     } finally {
@@ -622,12 +623,32 @@ async function main() {
     "| Size | Documents | Answered p50 | Answered p95 | Answered longest | Visible p50 | Visible p95 | Visible longest | Patches |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
+  const restarts = [
+    "",
+    "The server's process killed once, with an empty disk after it. `Processor` is what the new process had used by its first save. `Written again` is what came to the bucket's tables in the five minutes after that.",
+    "",
+    "| Size | Documents | Index | First search | First save | Processor | Written again |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  /** Kills the server, and times what comes after. The one note it saves stays: to remove it would rewrite files under the searches. */
+  async function whenKilled(size: string, objects: ReturnType<typeof bucketAt>) {
+    const cells = await restarted({
+      client: new GroveIndexClient({ url: driver, key: writer.secret, retries: 0, fetch: through }),
+      kill: () => call("/kill"),
+      files: () => objects.list(),
+      metrics: () => call<string>("/metrics"),
+      listMs: values.short ? 30_000 : 5 * 60_000,
+    });
+    restarts.push(`| \`${size}\` | ${documents} | ${cells.join(" | ")} |`);
+    console.log(restarts.at(-1));
+  }
+
   const adds = [
     "",
     "Searches by words while notes are put one after the other. `Found` counts from the put to the first search that finds the note. `First put` comes after a pause and is not in the others.",
     "",
-    "| Size | Words p50 | Words p95 | Put p50 | Put p95 | Found p50 | Found p95 | Puts | First put |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Size | Words p50 | Words p95 | Words longest | Put p50 | Put p95 | Put longest | Found p50 | Found p95 | Found longest | Puts | First put |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const placed = [
     "",
@@ -805,6 +826,8 @@ async function main() {
         );
         return;
       }
+      if (Number(values.load))
+        say(await load(client, Number(values.load), console.log, () => call<string>("/machine")));
       if (values.proof) {
         const deployed = {
           client,
@@ -869,7 +892,8 @@ async function main() {
       `FROM ${image} AS full\nFROM ${image}-slim AS slim\nFROM full\n`,
     );
     if (Number(values.awake)) return await prove(values.size, "full");
-    if (values.proof || Number(values.soak)) return await prove(values.size, images[0]!);
+    if (values.proof || Number(values.soak) || Number(values.load))
+      return await prove(values.size, images[0]!);
     own = bucketAt(PREFIX);
     say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
     say("| --- | --- | --- | --- | --- | --- | --- |");
@@ -882,6 +906,9 @@ async function main() {
           throw new Error(`The ${kind} image's collection is not in the bucket: run build.ts.`);
         await deploy(kind, size);
         await ready();
+        console.log(`The ${kind} image on ${size}: ${await call<string>("/machine")}`);
+        // Before the rest: a kill waits until no removal is open.
+        await whenKilled(size, own);
         if (size === sizesOf(kind)[0]) {
           const done = Object.entries(await call<Record<string, string>>("/put"));
           const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
@@ -903,6 +930,7 @@ async function main() {
         if (size === sizesOf(kind)[0]) await compare(kind);
         await whileAdding(size);
         await whileChanging(size);
+        console.log(`At the end: ${await call<string>("/machine")}`);
         await place(size);
         // A request sent again makes its search slow, so the times above are read with this count.
         const again = /^groveindex_embed_retries_total (\d+)$/m.exec(
@@ -912,7 +940,8 @@ async function main() {
       }
     }
     say("");
-    for (const line of [...puts, ...placed, ...details, ...adds, ...changes, ...disks]) say(line);
+    for (const line of [...puts, ...placed, ...details, ...adds, ...changes, ...disks, ...restarts])
+      say(line);
   } finally {
     await removeAll();
     await own?.empty();

@@ -466,5 +466,14 @@
     "unit": "video second",
     "usd": "unknown",
     "source": "https://ai.google.dev/gemini-api/docs/pricing"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "openai",
+    "model": "text-embedding-3-large",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.13,
+    "source": "https://openai.com/api/pricing/"
   }
 ]

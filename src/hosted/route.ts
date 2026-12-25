@@ -92,6 +92,28 @@ export type RouteJobStatus =
   | { status: "ready"; segments: { startS?: number; endS?: number; vector: number[] }[] }
   | { status: "failed"; reason: string };
 
+/** The account and gateway of the cloudflare route, from the variables that hold them. */
+export function cloudflareIds(
+  names: { accountIdEnv?: string; gatewayIdEnv?: string },
+  env: Record<string, string | undefined>,
+): { accountId: string; gatewayId: string } {
+  const identifier = (name: string) => {
+    const value = env[name];
+    if (!value)
+      throw new GroveIndexError(
+        "credential_missing",
+        `the environment variable ${name} is not set`,
+      );
+    if (!/^[a-zA-Z0-9_-]+$/.test(value))
+      throw new GroveIndexError("invalid_input", `invalid Cloudflare identifier in ${name}`);
+    return value;
+  };
+  return {
+    accountId: identifier(names.accountIdEnv ?? "CLOUDFLARE_ACCOUNT_ID"),
+    gatewayId: identifier(names.gatewayIdEnv ?? "CLOUDFLARE_GATEWAY_ID"),
+  };
+}
+
 export type RouteFactory = (ctx: RouteContext) => RouteClient;
 
 export async function loadRoute(name: RouteName): Promise<RouteFactory> {

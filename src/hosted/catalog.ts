@@ -240,6 +240,10 @@ export const CATALOG: readonly CatalogModel[] = [
     ),
     vendorPath: "google-ai-studio/v1beta",
   },
+  {
+    ...m("cloudflare", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
+    vendorPath: "openai",
+  },
   m("openai", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
   m(
     "google",

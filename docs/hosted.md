@@ -97,7 +97,7 @@ EmbeddingGemma 2 counts media against the same token budget as text. Cloudflare 
 
 The English BGE models are read at their first token (`"pooling": "cls"`), as their authors do.
 
-### Google's model through the gateway
+### Google's and OpenAI's models through the gateway
 
 The `cloudflare` route also sends Google's own `gemini-embedding-2` through your gateway: text, images, audio and video, in 3072 dimensions, or 768 or 1536.
 
@@ -107,7 +107,11 @@ gidx index ~/documents --embedder cloudflare/google/gemini-embedding-2 --embedde
 
 Store your Google AI Studio key in the gateway under [Provider Keys](https://developers.cloudflare.com/ai-gateway/configuration/bring-your-own-keys/), with the alias `default`. AI Gateway credits do not pay for this model. GroveIndex sends only the Cloudflare token, as `cf-aig-authorization`, to `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/google-ai-studio`, and the gateway adds the stored key.
 
-Google receives the inputs under its own terms, so the model needs `retention: "provider-terms"` (`--allow-retention`) and fails as `invalid_input` without it. It runs on the same packages as the [`google` route](#packages-and-models). If the gateway refuses a request, the error carries its message.
+Google receives the inputs under its own terms, so the model needs `retention: "provider-terms"` (`--allow-retention`) and fails as `invalid_input` without it. It runs on the same packages as the [`google` route](#packages-and-models).
+
+OpenAI's `text-embedding-3-large` goes the same way, as `cloudflare/openai/text-embedding-3-large`: text, in 3072 dimensions, or 256 or 1024. The gateway's [credits](https://developers.cloudflare.com/ai-gateway/features/unified-billing/) pay for it, or the OpenAI key stored there. It needs `--allow-retention` too, and the packages of the `openai` route.
+
+If the gateway refuses a request, the error carries its message.
 
 ### Words embedded on the server
 
@@ -161,7 +165,7 @@ The answer's `spacesLeftOut` names each space left out, as `{ space, input: "wor
 
 A hosted embedder sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes (a document's views are of five kinds: `image`, `audio`, `video`, `transcript` and `text`). A find sends its words to a hosted space unless turned off (see [What a search sends](#what-a-search-sends)). Public search (`gidx find-public`, `find_public`, `searchPublic`) refuses a hosted embedder unless `embedQuery` is set, since it would send the words, every thumbnail and the example image. `pending()` sends nothing. Per route:
 
-- `cloudflare`: text, and for EmbeddingGemma 2 also image, audio and video bytes, to Workers AI through the named Cloudflare AI Gateway. For [Google's model](#googles-model-through-the-gateway) the same go through `gateway.ai.cloudflare.com` to Google. The default `"zero"` asks the gateway to skip content logging and bypass caching. With `"provider-terms"`, the gateway’s settings apply. See [Cloudflare retention and exceptions](privacy.md#cloudflare-workers-ai).
+- `cloudflare`: text, and for EmbeddingGemma 2 also image, audio and video bytes, to Workers AI through the named Cloudflare AI Gateway. For [Google's and OpenAI's models](#googles-and-openais-models-through-the-gateway) they go through `gateway.ai.cloudflare.com` to Google or OpenAI. The default `"zero"` asks the gateway to skip content logging and bypass caching. With `"provider-terms"`, the gateway’s settings apply. See [Cloudflare retention and exceptions](privacy.md#cloudflare-workers-ai).
 - `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`). Under `retention: "zero"` (the default), every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options and pins no host, so the Gateway sends it to a host that serves the model with zero data retention, which may be another than the model's maker (such as Azure for OpenAI's models and Vertex for Google's). A model that no Gateway host serves with zero data retention fails as it does without the option. Under `retention: "provider-terms"`, `zeroDataRetention` is omitted and `disallowPromptTraining` is still sent.
 - `openrouter`: texts, and image, audio and video bytes for the kinds the model takes, to `openrouter.ai`, with `dimensions` unless the catalog lists one fixed size. The one provider [OpenRouter embedding models](openrouter.md) lists as pinned is sent with fallbacks off and, under `retention: "zero"`, `zdr: true`; for open-weight models it is a host other than the model's maker.
 - `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts, and image bytes (data URIs) for `mistral-multimodal-embed`, to `api.mistral.ai`.
@@ -169,7 +173,7 @@ A hosted embedder sends its route the key from the variable named and the inputs
 - `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for `voyage-multimodal-3.5`, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`, media as embedding tasks.
 
-OpenAI, Google, Cohere, Voyage, Jina, Mistral, Twelve Labs and Bedrock document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it. The caller's own vendor account governs retention, so each requires `retention: "provider-terms"` and fails as `invalid_input` naming the option without it. So does Google's model on the `cloudflare` route.
+OpenAI, Google, Cohere, Voyage, Jina, Mistral, Twelve Labs and Bedrock document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it. The caller's own vendor account governs retention, so each requires `retention: "provider-terms"` and fails as `invalid_input` naming the option without it. So do Google's and OpenAI's models on the `cloudflare` route.
 
 `hostedEmbedder({ ..., retention })` takes `"zero"` (the default) or `"provider-terms"`; `embedder.hosted.retention` reports it. `"zero"` asks the route for zero data retention, and a model with no zero-data-retention host fails. `"provider-terms"` sends no such request, so the host's own terms apply. The index records the terms that applied to each hosted embedder, and once any run sent data under `"provider-terms"`, the record stays `"provider-terms"` while the index holds that embedder's vectors, a rebuild included. A query embedded under `"provider-terms"` (the words of a default search, or an example image or sound sent with `embedQuery: true`) widens the record before it is sent; a read-only index cannot write the record, so a search that did not say `embedQuery: true` leaves that space out (`read_only`) and one that did is refused as `invalid_input`; `gidx status` and the `status` tool report it (see [gidx status](cli.md#gidx-status)). On the CLI, `--allow-retention` sets `"provider-terms"`.
 

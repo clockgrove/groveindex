@@ -1145,12 +1145,15 @@ export class SearchIndex {
    * One set of spaces per index: a store built by other embedders is rebuilt, never mixed. With
    * `sameTablesOnly`, LanceDB layouts may rank separately unless a local endpoint is involved.
    * Its store-wide ledger can point to a newer rebuild while old tables still hold deleted rows.
+   * Answers the record it read.
    */
-  async assertSameEmbedder(o: { sameTablesOnly?: boolean } = {}): Promise<void> {
+  async assertSameEmbedder(o: { sameTablesOnly?: boolean } = {}): Promise<EmbedderRecord[]> {
     const built = await this.store.embedders();
-    if (o.sameTablesOnly && this.store instanceof LanceStore && !this.hasEndpoint(built)) return;
+    if (o.sameTablesOnly && this.store instanceof LanceStore && !this.hasEndpoint(built))
+      return built;
     this.checkEmbedders(built);
     if (!o.sameTablesOnly) await this.assertNotElsewhere();
+    return built;
   }
 
   /**
