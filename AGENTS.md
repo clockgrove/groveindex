@@ -15,6 +15,6 @@ Search any media library by words or by example, for people and agents, on the u
 - GroveIndex serves any app. Code, tests and docs never name a consumer.
 - GroveConvert reads files; GroveIndex does not. A file GroveConvert refuses is reported as unsupported, never read another way here. A gap is fixed in GroveConvert.
 - Its vocabulary is documents, fields, collections, embedders and stores, with no domain words.
-- Every issue goes through `pendulum file-issue` with a native type, one priority label and `--labels pendulum:objective,pendulum:draft`; only a very small fix goes without those two. Every pull request closes an issue (`Fixes #N`).
+- Every issue goes through `pendulum file-issue` with a native type, one priority label and `--labels pendulum:objective,pendulum:draft`; only a very small fix goes without those two. Whoever files one starts it with `pendulum start` in the same turn, or says in its first line what it waits for. Objectives run on GitHub Actions; none carries `pendulum:local`. Every pull request closes an issue (`Fixes #N`).
 - Docs state what holds now. `corepack pnpm reference` writes `docs/reference.md` in the pull request that sets a release's version; no other one changes that page.
 - A change adds no entry to a file that unrelated changes also add to when the item can carry it itself. A list that must exist is sorted and checked against what it lists.
