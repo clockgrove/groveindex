@@ -25,7 +25,10 @@ export interface ReindexStatus {
   blocked?: { code: string; message: string };
 }
 
-/** What a build would do. Asking spends nothing. */
+/**
+ * What a build would do. Asking spends nothing, and reads each document that the other table
+ * lacks. While a job builds, only how it stands is told: `spaces` is empty and `price` `unknown`.
+ */
 export interface ReindexPlan extends ReindexStatus {
   spaces: PendingResult["spaces"];
   price: Price;

@@ -232,13 +232,13 @@ A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plu
 
 These routes [change the embedder](operations.md#change-the-embedder) of the whole index, and need a write key with no filter and no collections:
 
-| Route                     | What it does                                                                        |
-| ------------------------- | ----------------------------------------------------------------------------------- |
-| `GET /v1/reindex`         | How far it is, and what it takes: missing documents, price and disk. Spends nothing |
-| `POST /v1/reindex/start`  | Builds the table of the next embedder beside the one in use                         |
-| `POST /v1/reindex/switch` | Switches with documents still missing                                               |
-| `POST /v1/reindex/back`   | Goes back to the embedder from before the switch                                    |
-| `POST /v1/reindex/finish` | Drops the table that searches no longer read                                        |
+| Route                     | What it does                                                              |
+| ------------------------- | ------------------------------------------------------------------------- |
+| `GET /v1/reindex`         | How far a build is or, while none goes on, what one takes. Spends nothing |
+| `POST /v1/reindex/start`  | Builds the table of the next embedder beside the one in use               |
+| `POST /v1/reindex/switch` | Switches with documents still missing                                     |
+| `POST /v1/reindex/back`   | Goes back to the embedder from before the switch                          |
+| `POST /v1/reindex/finish` | Drops the table that searches no longer read                              |
 
 The store holds the queue and the record, in the folder's [ledger](concepts.md#the-ingest-ledger); no other database or queue service is involved. A job's status can be read for at least 30 days after it was sent. If a process dies while it works on a document, the next one goes on at once.
 

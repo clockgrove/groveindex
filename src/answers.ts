@@ -446,7 +446,7 @@ export const ANSWERS = {
 export const JOB_ANSWER = job;
 export const REINDEX_ANSWER: z.ZodType<ReindexStatus> = reindex;
 export const REINDEX_PLAN_ANSWER = reindex.extend({
-  spaces: spacesWork.describe("What each embedder still has to embed."),
+  spaces: spacesWork.describe("What each embedder still has to embed. Empty while a job builds."),
   price,
   disk: z.object({ neededBytes: count, freeBytes: count }),
 }) as unknown as z.ZodType<ReindexPlan>;

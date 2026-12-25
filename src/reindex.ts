@@ -17,6 +17,7 @@ import type { IngestJobStatus } from "./contract/jobs.ts";
 import type { ReindexStatus } from "./contract/reindex.ts";
 import { checkDeadline, endedBy, finishChanges } from "./deadline.ts";
 import {
+  cacheKey,
   type Embedder,
   type EmbedderInput,
   embedderKey,
@@ -32,8 +33,11 @@ import {
   missingBy,
   modalityOf,
   type Piece,
+  rowKey,
+  TEXT_VIEW,
   VECTOR_TAG,
   vecKey,
+  wantedBy,
 } from "./indexer.ts";
 import {
   type LanceStore,
@@ -46,9 +50,10 @@ import type { Ledger, Mark } from "./ledger.ts";
 import { tryLock } from "./ledger-lock.ts";
 import { passages } from "./passages.ts";
 import { plainWords } from "./portable.ts";
+import { joinText } from "./search-page.ts";
 import { type Anchor, sha256Hex, type ViewKind } from "./source.ts";
-import { stagedStore } from "./staged-store.ts";
-import type { Store } from "./store.ts";
+import { type StagedWrites, stagedStore } from "./staged-store.ts";
+import { type CachedVector, VECTOR_COLUMN_PREFIX } from "./store.ts";
 import { operate, Operation } from "./telemetry.ts";
 
 type Held = Record<string, unknown>;
@@ -77,24 +82,56 @@ const textOf = (record: Held) => (record.text as string | null) ?? "";
 const isOwn = (record: Held) =>
   !record.view || isDocumentTextRow(record as { key: string; tree: string; path: string });
 
-/** What a record's text is embedded as: the plain text of a passage's Markdown. */
-function plainOf(record: Held): string {
-  if (isOwn(record) || record.viewKind !== "text") return textOf(record);
-  return passages(wrapMarkdown(textOf(record)), [])
+const plainIn = (markdown: string) =>
+  passages(wrapMarkdown(markdown), [])
     .map(({ plain }) => plain)
     .join("\n\n");
-}
 
-/** The passages of a document whose own text is `own`, when they hold all of that. */
-function holdingAll(own: Held, rows: Held[]): Held[] | undefined {
-  const parts = rows
+/** What a record's text is embedded as: the plain text of a passage's Markdown. */
+const plainOf = (record: Held): string =>
+  isOwn(record) || record.viewKind !== "text" ? textOf(record) : plainIn(textOf(record));
+
+/** A document's passages, in reading order. */
+const passagesOf = (rows: Held[], own?: Held) =>
+  rows
     .filter(
       (row) =>
         row._row === "part" && row !== own && modalityOf(row.viewKind as ViewKind) === "text",
     )
     .sort((a, b) => String(a.key).localeCompare(String(b.key), "en", { numeric: true }));
-  const joined = plainWords(parts.map(textOf).join("\n"));
-  return parts.length > 0 && joined === plainWords(textOf(own)) ? parts : undefined;
+
+/** The text that passages were cut from: what two neighbours share is in it once. */
+const joinedOf = (parts: Held[]) =>
+  joinText(parts.map((row) => ({ ...row, anchor: anchorOf(row) })) as never, true).text;
+
+/** The passages of a document whose own text is `own`, when they hold all of that. */
+function holdingAll(own: Held, rows: Held[]): Held[] | undefined {
+  const parts = passagesOf(rows, own);
+  if (!parts.length) return undefined;
+  const text = plainWords(textOf(own));
+  const all = [parts.map(textOf).join("\n"), joinedOf(parts)];
+  return all.some((joined) => plainWords(joined) === text) ? parts : undefined;
+}
+
+/**
+ * The row of a document's whole text, for embedders that have it beside the passages. A passage
+ * model takes the passages alone, so an index with one does not hold it.
+ */
+function ownOf(rows: Held[]): Held | undefined {
+  const parts = passagesOf(rows);
+  if (!parts.length || parts.some(isOwn)) return undefined;
+  const text = joinedOf(parts);
+  const [first] = parts;
+  return {
+    ...Object.fromEntries(
+      Object.entries(first!).filter(([column]) => !column.startsWith(VECTOR_COLUMN_PREFIX)),
+    ),
+    key: rowKey(first!.tree as string, first!.path as string, TEXT_VIEW),
+    viewKind: "text",
+    viewAnchor: null,
+    text,
+    _searchText: plainWords(text) || null,
+  };
 }
 
 /** The title and headings a held passage was embedded with. The index keeps them as plain words. */
@@ -160,8 +197,7 @@ const locked = async <T>(store: LanceStore, work: () => Promise<T>, signal?: Abo
 };
 
 /** A view of the store for work without the step lock. Only a vendor job's record is written through it. */
-const aheadOf = (store: LanceStore): Store =>
-  stagedStore(store, (write) => locked(store, write)).store;
+const aheadOf = (store: LanceStore) => stagedStore(store, (write) => locked(store, write));
 
 /** Documents of the index as the next embedders take them: text is cut again only where it is too long for them. */
 export class Remake {
@@ -173,6 +209,8 @@ export class Remake {
   /** The spaces that the index has now too: their vectors go over. */
   private readonly same: Embedder[];
   private readonly recordOf = new Map<Piece, Held>();
+  /** The vectors that were paid for, by embedder key and then content. */
+  private made: StagedWrites["vectors"] = new Map();
 
   private constructor(store: LanceStore, next: Embedder[], same: Embedder[]) {
     this.store = store;
@@ -194,6 +232,11 @@ export class Remake {
     const ids = same.map(({ id }) => id);
     const rows = await store.rowsOf(tree, paths, ids);
     const byPath = Map.groupBy(rows, (row) => row.path);
+    if (!model)
+      for (const held of byPath.values()) {
+        const own = ownOf(held);
+        if (own) rows.push(own);
+      }
     for (const record of rows) {
       checkDeadline();
       const own = record._row === "part" && record.viewKind === "text" && isOwn(record);
@@ -207,7 +250,11 @@ export class Remake {
       } else {
         const piece = pieceOf(record, blobs);
         if (whole) {
-          piece.content = whole.map(plainOf).join("\n\n");
+          const words = plainWords(whole.map(textOf).join("\n"));
+          piece.content =
+            words === plainWords(piece.text)
+              ? whole.map(plainOf).join("\n\n")
+              : plainIn(piece.text);
           piece.sha256 = sha256Hex(piece.content);
         }
         // Counting the tokens of a long document takes seconds, during which others want answers.
@@ -233,17 +280,48 @@ export class Remake {
     return this.parts.flatMap(({ pieces }) => pieces);
   }
 
-  /** The rows for the next table, with every vector that can be made. */
-  async records(tree: string): Promise<Held[]> {
+  /** The pieces of each document, by its path. */
+  get documents(): Map<string, Piece[]> {
+    const found = new Map<string, Piece[]>();
+    for (const { record, pieces } of this.parts) {
+      const path = record.path as string;
+      const all = found.get(path) ?? [];
+      found.set(path, all);
+      for (const piece of pieces) all.push(piece);
+    }
+    return found;
+  }
+
+  /** The vectors that were paid for these documents, by embedder key, for the cache. */
+  paid(tree: string, documents: Stamped[]): Map<string, CachedVector[]> {
+    const all = this.documents;
+    const pieces = documents.flatMap(({ path }) => all.get(path) ?? []);
+    return new Map(
+      this.next.flatMap((space) => {
+        const key = cacheKey(tree, space);
+        const made = this.made.get(key);
+        const vectors = [...(made ? wantedBy(space, this.next, pieces, this.skip).keys() : [])]
+          .map((of) => made!.get(of))
+          .filter((vector) => vector !== undefined);
+        return vectors.length ? [[key, vectors]] : [];
+      }),
+    );
+  }
+
+  /** The rows for the next table, with every vector that can be made. `spare` was paid for before. */
+  async records(tree: string, spare: StagedWrites["vectors"] = new Map()): Promise<Held[]> {
     const { store, next } = this;
-    const staged = aheadOf(store);
-    const { asked, bySpace } = await embedPieces(
-      { store: staged, tree, embedders: next },
+    const { store: ahead, staged } = aheadOf(store);
+    for (const [key, vectors] of spare) await ahead.cacheVectors(key, [...vectors.values()]);
+    const { asked, bySpace, fresh } = await embedPieces(
+      { store: ahead, tree, embedders: next },
       this.pieces,
       { embeddedImages: 0, embeddedTexts: 0, embeddedAudio: 0, embeddedVideo: 0 },
       new Map(),
       this.skip,
     );
+    for (const [key, vectors] of fresh) await ahead.cacheVectors(key, vectors);
+    this.made = staged.vectors;
     const kept = new Set(this.same.map(({ id }) => store.columnOf(id)));
     const bare = (record: Held) =>
       Object.fromEntries(Object.entries(record).filter(([column]) => !kept.has(column)));
@@ -312,11 +390,15 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
   for (const [tree, group] of Map.groupBy(lacking, (of) => of.tree))
     for (let i = 0; i < group.length; i += BATCH) {
       const page: Unfilled[] = [];
-      for (const of of group.slice(i, i + BATCH)) {
-        const made = await Remake.of(store, tree, [of.path], next, blobs);
+      const batch = group.slice(i, i + BATCH);
+      const paths = batch.map(({ path }) => path);
+      const made = await Remake.of(store, tree, paths, next, blobs);
+      const asked = await missingBy(store, tree, next, made.pieces, made.skip);
+      const pieces = made.documents;
+      for (const of of batch) {
         const document: Unfilled = { of, wanted: [] };
-        const asked = await missingBy(store, tree, next, made.pieces, made.skip);
-        for (const { space, wanted, cached, segmented, submitted } of asked)
+        for (const { space, cached, segmented, submitted } of asked) {
+          const wanted = wantedBy(space, next, pieces.get(of.path) ?? [], made.skip);
           for (const [key, { modality, content, reads, seconds, pixels }] of wanted) {
             if (cached.has(key) || segmented.has(key) || submitted.has(key)) continue;
             if (content === undefined && !reads) document.missing = "media";
@@ -329,6 +411,7 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
                 ...(pixels !== undefined && { pixels }),
               });
           }
+        }
         page.push(document);
       }
       yield page;
@@ -415,6 +498,11 @@ export class Reindex {
   private indexed = false;
   private unindexed = 0;
   private canaries = false;
+  /**
+   * What was paid for documents that were changed before it was written. Their next round uses it.
+   * No file holds it, as an erasure of such a document does not find it.
+   */
+  private spare: StagedWrites["vectors"] = new Map();
   /** Whether a build goes on in this program. */
   building = false;
   private held?: { release: () => void; until: number };
@@ -535,6 +623,7 @@ export class Reindex {
     this.looked = this.filled = this.mark = this.unchecked = undefined;
     this.known = new Map();
     this.indexed = false;
+    this.spare = new Map();
   }
 
   /** Has the job switch although media is missing. */
@@ -562,7 +651,8 @@ export class Reindex {
     const { store } = this;
     await locked(store, async () => {
       const job = await this.job();
-      if (!job?.open) return;
+      // Once it has switched there is nothing to give up: the table before stays for the way back.
+      if (!job?.open || (await store.counts(job.table))) return;
       const ledger = await store.ledger(true);
       ledger.steer(
         job.job,
@@ -643,8 +733,9 @@ export class Reindex {
       let working: { release(): void } | undefined;
       try {
         const job = await this.job();
-        // It switched, and the program ended before it said so.
-        if (job?.open && job.table === store.layout.rowsName)
+        // It switched, and the program ended before it said so. A program whose settings name only
+        // the next embedder opens on that table too, before any switch.
+        if (job?.open && job.table === store.layout.rowsName && (await store.counts()))
           this.note(await store.ledger(true), { open: false });
         this.building = job?.open === true && job.table === layout?.rowsName;
         if (!job || !this.building) {
@@ -732,6 +823,8 @@ export class Reindex {
         tookMs: performance.now() - began,
       };
       this.looked = looked;
+      const { spare } = this;
+      this.spare = new Map();
       if (over.length)
         await locked(store, async () => {
           if (await this.goes()) await store.takeBeside(layout.rowsName, over);
@@ -743,23 +836,43 @@ export class Reindex {
             throw new GroveIndexError("disk_full", "The disk is almost full.", {
               hint: "Give the index a larger disk. The job then goes on.",
             });
-          const batch = group.slice(i, i + BATCH);
+          const compared = group.slice(i, i + BATCH);
+          let batch = compared;
+          // What was changed since the comparison is taken as it is now, before it is paid for.
+          if ((await store.written()) !== seen) {
+            const now = new Map([[tree, compared.map(({ path }) => path)]]);
+            batch = (await store.differences(layout.rowsName, now)).lacking;
+          }
+          if (!batch.length) {
+            looked.lacking -= compared.length;
+            continue;
+          }
           const paths = batch.map(({ path }) => path);
           const remake = await Remake.of(store, tree, paths, next, this.blobs);
-          const rows = Map.groupBy(await remake.records(tree), ({ path }) => path as string);
+          const records = await remake.records(tree, spare);
+          const rows = Map.groupBy(records, ({ path }) => path as string);
           const documents = batch.map((of) => ({ of, records: rows.get(of.path) ?? [] }));
           const wrote = await locked(
             store,
             async () => {
               // A cancelled job has dropped the table, which nothing may bring back.
-              if (!(await this.goes())) return false;
-              await store.putBeside(layout, documents);
-              return true;
+              if (!(await this.goes())) return undefined;
+              const written = await store.putBeside(layout, documents);
+              // After the rows: a removal finds a cached vector by the rows that have it.
+              for (const [key, vectors] of remake.paid(tree, written))
+                await store.cacheVectors(key, vectors);
+              return new Set(written);
             },
             signal,
           );
           if (!wrote) return 0;
-          looked.lacking -= batch.length;
+          const changed = batch.filter((of) => !wrote.has(of));
+          for (const [key, vectors] of remake.paid(tree, changed)) {
+            const kept = this.spare.get(key) ?? new Map<string, CachedVector>();
+            for (const vector of vectors) kept.set(vecKey(vector.sha256, vector.view), vector);
+            this.spare.set(key, kept);
+          }
+          looked.lacking -= compared.length;
           store.copy?.soon();
         }
       // From here on only what is written after the mark can differ.

@@ -1347,7 +1347,7 @@ export function build(io: Io): Command {
       print(g, status, reindexLines(status).join("\n"));
     } else {
       const plan = await client.reindex();
-      print(g, plan, planLines(plan).join("\n"));
+      print(g, plan, (plan.job ? reindexLines(plan) : planLines(plan)).join("\n"));
     }
   });
 

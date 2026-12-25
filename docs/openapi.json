@@ -6729,7 +6729,7 @@
               },
               "required": ["space", "images", "texts", "audio", "video"]
             },
-            "description": "What each embedder still has to embed."
+            "description": "What each embedder still has to embed. Empty while a job builds."
           },
           "price": {
             "anyOf": [

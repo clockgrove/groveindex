@@ -36,7 +36,7 @@ import {
 } from "./documents-table.ts";
 import type { IndexStatus } from "./contract/status.ts";
 import type { CopySettings, FolderCopy } from "./folder-copy.ts";
-import { BESIDE, Ledger } from "./ledger.ts";
+import { BESIDE, Ledger, type Mark } from "./ledger.ts";
 import { type Held, isServed, lock, tryLock } from "./ledger-lock.ts";
 import { checkDeadline, endSignal, finishChanges } from "./deadline.ts";
 import { fingerprint, REPLACED_KEEP_MS, type Removal, type RemovalStatus } from "./removal.ts";
@@ -2316,7 +2316,8 @@ export class LanceStore implements Store {
     const vectors = ({ spaces }: TableLayout) =>
       4 * parts * spaces.reduce((sum, { dimension }) => sum + dimension, 0);
     const rest = Math.max(0, (await this.measured()).table - vectors(this.layout));
-    return 2 * (rest + vectors(layout));
+    // The table can be written again once, and the cache keeps what was embedded.
+    return 2 * (rest + vectors(layout)) + vectors(layout);
   }
 
   /** Marks a table as one that a reindex fills, before it has rows. The caller holds the step lock. */
@@ -2332,7 +2333,8 @@ export class LanceStore implements Store {
   async putBeside(
     layout: TableLayout,
     documents: { of: Stamped; records: Record<string, unknown>[] }[],
-  ): Promise<void> {
+  ): Promise<Stamped[]> {
+    const written: Stamped[] = [];
     for (const [tree, group] of Map.groupBy(documents, ({ of }) => of.tree)) {
       const paths = group.map(({ of }) => of.path);
       const now = await this.stamps(this.layout.rowsName, { tree, paths });
@@ -2374,7 +2376,9 @@ export class LanceStore implements Store {
       await this.surely(t, async () =>
         merge(t, "key", takesOut ? where : undefined).execute(await this.wholeRows(t, records)),
       );
+      written.push(...whole.map(({ of }) => of));
     }
+    return written;
   }
 
   /** Commits again what lost to the upkeep. */
@@ -2427,17 +2431,52 @@ export class LanceStore implements Store {
   }
 
   /**
+   * What was found in each table beside this one that this one does not hold the same, and the mark
+   * up to which it was looked for. From there on only what is written can differ.
+   */
+  private readonly stale = new Map<string, { mark: Mark; documents: Stamped[] }>();
+
+  /** Looks for more of it. `marked` reads the ledger with the step lock held. */
+  private async findStale(
+    names: string[],
+    marked: (read: () => void) => Promise<boolean>,
+  ): Promise<boolean> {
+    const ledger = await this.ledger(true);
+    const since = new Map<string, ReturnType<Ledger["since"]>>();
+    const read = () => {
+      for (const name of names) since.set(name, ledger.since(this.stale.get(name)?.mark));
+    };
+    if (!(await marked(read))) return false;
+    for (const [name, { mark, written }] of since) {
+      const documents = written ? this.stale.get(name)!.documents : [];
+      for (const of of written ? pagesOf(written) : [undefined]) {
+        const own = await this.stamps(this.layout.rowsName, of);
+        for (const [key, document] of await this.stamps(name, of))
+          if (own.get(key)?.stamp !== document.stamp) documents.push(document);
+      }
+      this.stale.set(name, { mark, documents });
+    }
+    return true;
+  }
+
+  /**
    * Takes out of the tables of a reindex what this one no longer holds the same, so that an
    * erasure leaves no removed document and no replaced text there. Answers whether it did. The
    * caller holds the step lock.
    */
   private async clearAside(): Promise<boolean> {
     const names = await this.aside();
+    if (!names.length) return true;
     // A program that has not turned to the table that counts leaves this to one that has.
     if (names.includes(this.layout.rowsName)) return false;
+    await this.findStale(names, async (read) => {
+      read();
+      return true;
+    });
     for (const name of names) {
-      const { lacking, over } = await this.differences(name);
-      await this.takeBeside(name, [...lacking, ...over]);
+      const found = this.stale.get(name)!;
+      await this.takeBeside(name, found.documents);
+      found.documents = [];
     }
     return true;
   }
@@ -2445,13 +2484,28 @@ export class LanceStore implements Store {
   /**
    * What an erasure may say is done once it has written the files again: each record whose rows
    * are gone from every table. A save records what its rows leave behind before it takes them
-   * out, both in one hold of the step lock, so the records are read with that lock held. Nothing
-   * when another upkeep came between.
+   * out, both in one hold of the step lock, so the records are read with that lock held. The tables
+   * are compared whole before it, as saves wait for the lock. Nothing when another upkeep came
+   * between.
    */
   private async erasable(
     turn: Turn,
     alone?: { release(): Promise<void> },
   ): Promise<Removal[] | undefined> {
+    const names = alone ? [] : await this.aside();
+    if (names.length && !names.includes(this.layout.rowsName)) {
+      const found = await this.findStale(names, async (read) => {
+        const brief = await this.alone(turn);
+        if (!brief) return false;
+        try {
+          read();
+        } finally {
+          await brief.release();
+        }
+        return true;
+      });
+      if (!found) return undefined;
+    }
     const held = alone ?? (await this.alone(turn));
     if (!held) return undefined;
     try {
@@ -2993,7 +3047,10 @@ export class LanceStore implements Store {
           await pruneTable(cache, (await this.staying("vectors", cache, cutoff)).before, true);
         this.untidy = false;
         // Only a call that lost to a save keeps the saves waiting for all of its work.
-        if (!this.lostUpkeep) await alone.release();
+        if (!this.lostUpkeep) {
+          await alone.release();
+          alone = undefined;
+        }
       }
       const t = behind ?? (this.short ? await this.table(rowsName, "read") : undefined);
       if (t) {
