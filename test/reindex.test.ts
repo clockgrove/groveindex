@@ -46,7 +46,11 @@ test("the tables of a reindex keep their documents, and a removal takes its own 
   const before = await LocalIndex.open({ dir, embedder, fields: {} });
   t.after(() => before.close());
   await before.put(
-    ["heron", "zebrafish", "walrus"].map((id) => ({ id, uri: `x:${id}`, markdown: `a ${id} here` })),
+    ["heron", "zebrafish", "walrus"].map((id) => ({
+      id,
+      uri: `x:${id}`,
+      markdown: `a ${id} here`,
+    })),
   );
   const store = before.lanceStore!;
   const layout = store.layoutOf([next]);

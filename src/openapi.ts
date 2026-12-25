@@ -7,6 +7,8 @@ import {
   ERROR_ANSWER,
   JOB_ANSWER,
   QUEUED_ANSWERS,
+  REINDEX_ANSWER,
+  REINDEX_PLAN_ANSWER,
   WRITTEN_ANSWERS,
 } from "./answers.ts";
 import {
@@ -17,7 +19,9 @@ import {
   OPENAPI_PATH,
   type Operation,
   OPERATIONS,
+  REINDEX_PATH,
 } from "./routes.ts";
+import { REINDEX_ACTIONS, type ReindexAction } from "./contract/reindex.ts";
 import { FIND_SCHEMA, REQUEST_SCHEMAS } from "./wire.ts";
 
 const SUMMARIES: Record<Operation, string> = {
@@ -36,6 +40,13 @@ const SUMMARIES: Record<Operation, string> = {
   put: "Index documents",
   patch: "Set declared fields on documents",
   remove: "Remove documents",
+};
+
+const REINDEX_SUMMARIES: Record<ReindexAction, string> = {
+  start: "Build the index for the next embedders beside the one that searches read",
+  switch: "Search the new table although some documents are missing from it",
+  back: "Go back to the embedders from before the switch",
+  finish: "Drop the table that searches no longer read",
 };
 
 type Json = Record<string, unknown>;
@@ -165,6 +176,22 @@ export function openApi(): Json {
         post: operation(`${action}Job${suffix}`, `${title(action)} a job`, status),
       };
   }
+  paths[REINDEX_PATH] = {
+    get: operation(
+      "reindex",
+      "What a change of embedders takes, or how far it is",
+      json(ref("ReindexPlan", REINDEX_PLAN_ANSWER)),
+      deadline,
+    ),
+  };
+  for (const action of REINDEX_ACTIONS)
+    paths[`${REINDEX_PATH}/${action}`] = {
+      post: operation(
+        `${action}Reindex`,
+        REINDEX_SUMMARIES[action],
+        json(ref("Reindex", REINDEX_ANSWER)),
+      ),
+    };
   const held = json({
     type: "object",
     properties: { part: { type: "string" }, bytes: { type: "integer" } },

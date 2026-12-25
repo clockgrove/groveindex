@@ -15,6 +15,9 @@ const KEYS = {
   rerankerKeyEnv: "GROVEINDEX_RERANKER_KEY",
 } as const;
 
+/** The same for the settings of `serve` alone. */
+const SERVE_KEYS = { nextEmbedderKeyEnv: "GROVEINDEX_NEXT_EMBEDDER_KEY" } as const;
+
 /** The image a slim one names when it lacks a model. */
 export const FULL_IMAGE = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
 
@@ -49,10 +52,18 @@ export function readSettings(serve: Command, env: NodeJS.ProcessEnv = process.en
     if (value && command.getOptionValueSource(name) !== "cli")
       command.setOptionValueWithSource(name, parsed(option, variable, value), "env");
   }
-  for (const [name, variable] of Object.entries(KEYS))
-    if (env[variable] && root.getOptionValue(name) === undefined)
-      root.setOptionValueWithSource(name, variable, "env");
-  if (env.GROVEINDEX_VARIANT === "slim") refuseLocalModels(root);
+  for (const [command, keys] of [
+    [root, KEYS],
+    [serve, SERVE_KEYS],
+  ] as const)
+    for (const [name, variable] of Object.entries(keys))
+      if (env[variable] && command.getOptionValue(name) === undefined)
+        command.setOptionValueWithSource(name, variable, "env");
+  if (env.GROVEINDEX_VARIANT === "slim") {
+    refuseLocalModels(root);
+    if (serve.getOptionValue("nextEmbedder") === "siglip2")
+      throw noLocalModels("GROVEINDEX_NEXT_EMBEDDER");
+  }
 }
 
 /** The slim image holds none of the default models, so nothing it lacks is chosen for the operator. */
@@ -65,8 +76,11 @@ function refuseLocalModels(root: Command): void {
       details: { variables, image: FULL_IMAGE },
     });
   }
-  throw new GroveIndexError("model_missing", "This image has no local models.", {
-    hint: `Run ${FULL_IMAGE}, or set GROVEINDEX_EMBEDDER to a hosted <route>/<vendor>/<model>.`,
+  throw noLocalModels("GROVEINDEX_EMBEDDER");
+}
+
+const noLocalModels = (variable: string) =>
+  new GroveIndexError("model_missing", "This image has no local models.", {
+    hint: `Run ${FULL_IMAGE}, or set ${variable} to a hosted <route>/<vendor>/<model>.`,
     details: { image: FULL_IMAGE },
   });
-}

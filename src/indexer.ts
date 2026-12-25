@@ -719,11 +719,14 @@ export interface Measure {
   tokens?: (text: string) => number;
 }
 
-const secondsFor = (w: Wanted): number | undefined =>
+const secondsFor = (w: Pick<Wanted, "content" | "seconds">): number | undefined =>
   w.seconds ??
   (w.content instanceof Uint8Array && w.content.length > 0 ? mediaSeconds(w.content) : undefined);
 
-function measureOf(wanted: Wanted[], m: Measure): Measured {
+export function measureOf(
+  wanted: Pick<Wanted, "modality" | "content" | "seconds" | "pixels">[],
+  m: Measure,
+): Measured {
   let tokens: number | undefined = 0;
   let pixels: number | undefined = 0;
   let audioS: number | undefined = 0;

@@ -5,6 +5,7 @@ import type { IndexDescription } from "./contract/description.ts";
 import type { ListResult, PatchResult, PutResult, StoredDocument } from "./contract/documents.ts";
 import type { FindResult, OutliersResult } from "./contract/find.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
+import type { ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { RemoveResult } from "./contract/removal.ts";
 import type { IndexStatus } from "./contract/status.ts";
 import type { HeldViewsResult, PendingResult, SyncResult } from "./contract/sync.ts";
@@ -129,6 +130,30 @@ const stored = z.object({
 const embedded = { embeddedImages: count, embeddedTexts: count, embeddedAudio: count };
 const transcribedS = z.number().nonnegative();
 const work = { images: count, texts: count, audio: count, video: count };
+const spacesWork = z.array(
+  z.object({
+    space: z.string(),
+    ...work,
+    units: metadata.optional(),
+    price: price.optional(),
+  }),
+);
+
+const reindex = z.object({
+  state: z
+    .enum(["none", "building", "paused", "missing", "switched"])
+    .describe("Where the change is. A later server may send a new state; accept it."),
+  from: z.array(revision).describe("The embedders that searches use now."),
+  to: z.array(revision).optional().describe("The other set, when the server's settings name one."),
+  job: z.string().optional().describe("The job that builds."),
+  documents: count.describe("The documents of the index."),
+  done: count.describe("Those the new table has as they are now."),
+  missing: z
+    .object({ documents: count, ids: z.array(z.string()) })
+    .optional()
+    .describe("The documents a sync has to send again. `ids` holds the first 100."),
+  blocked: problem.omit({ hint: true }).optional().describe("Why it does not go on right now."),
+});
 
 const unread = z
   .array(z.object({ id: z.string(), code: z.string(), message: z.string() }))
@@ -247,6 +272,7 @@ export const ANSWERS = {
       .optional()
       .describe("The index's copy in a bucket, when it keeps one."),
     disk: z.object({ freeBytes: z.number(), low: z.boolean() }).optional(),
+    reindex: reindex.optional().describe("A change of embedders, once one was started."),
     builtFrom,
     fresh: z.boolean(),
     heardOtherwise: z
@@ -293,14 +319,7 @@ export const ANSWERS = {
   pending: z.object({
     needed: z.array(z.string()),
     ...work,
-    spaces: z.array(
-      z.object({
-        space: z.string(),
-        ...work,
-        units: metadata.optional(),
-        price: price.optional(),
-      }),
-    ),
+    spaces: spacesWork,
     price,
     audioWindows: count,
     transcribeS: z.number().nonnegative(),
@@ -345,6 +364,12 @@ export const ANSWERS = {
 } satisfies Record<Exclude<Operation, "media">, z.ZodType>;
 
 export const JOB_ANSWER = job;
+export const REINDEX_ANSWER: z.ZodType<ReindexStatus> = reindex;
+export const REINDEX_PLAN_ANSWER = reindex.extend({
+  spaces: spacesWork.describe("What each embedder still has to embed."),
+  price,
+  disk: z.object({ neededBytes: count, freeBytes: count }),
+}) as unknown as z.ZodType<ReindexPlan>;
 export const CAPABILITIES_ANSWER: z.ZodType<Capabilities> = z.object({
   version: z.string().describe("The server's GroveIndex version."),
   resolvesHashes: z.boolean().describe("Whether it reads media sent by hash from a blob source."),

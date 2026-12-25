@@ -32,6 +32,7 @@ import type {
   Queued,
   SourceReference,
 } from "./contract/jobs.ts";
+import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { RemoveResult, RemoveSelector } from "./contract/removal.ts";
 import type { IndexStatus, StatusOptions } from "./contract/status.ts";
 import type {
@@ -57,6 +58,8 @@ import {
 } from "./portable.ts";
 import {
   COLLECTIONS_PATH,
+  REINDEX_PATH,
+  reindexPath,
   FIND_PATH,
   jobPath,
   type Operation,
@@ -443,6 +446,17 @@ export class GroveIndexClient implements Index {
     return this.retried(false, undefined, () =>
       this.request("POST", jobPath(this.collection, id, action), {}),
     );
+  }
+
+  reindex(options: ReadOptions = {}): Promise<ReindexPlan> {
+    return this.reading(options, (signal, deadlineMs) => {
+      const path = REINDEX_PATH + (deadlineMs === undefined ? "" : `?deadlineMs=${deadlineMs}`);
+      return this.request("GET", path, undefined, signal);
+    });
+  }
+
+  controlReindex(action: ReindexAction): Promise<ReindexStatus> {
+    return this.retried(false, undefined, () => this.request("POST", reindexPath(action), {}));
   }
 
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult> {

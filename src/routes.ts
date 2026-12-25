@@ -1,5 +1,6 @@
 /** The HTTP paths, operation names and error codes a client and a server share. Loads no `node:` module. */
 import type { IngestJobAction } from "./contract/jobs.ts";
+import type { ReindexAction } from "./contract/reindex.ts";
 import type { GroveIndexErrorCode } from "./errors.ts";
 
 export const OPERATIONS = [
@@ -48,6 +49,10 @@ export const JOB_ACTIONS = ["pause", "resume", "cancel"] as const;
 /** GET for a job's status; POST with an action after it to control the job. */
 export const jobPath = (collection: string, id: string, action?: IngestJobAction): string =>
   `/v1/collections/${encodeURIComponent(collection)}/jobs/${encodeURIComponent(id)}${action ? `/${action}` : ""}`;
+
+/** GET for the plan and the state of a change of embedders; POST with an action after it. */
+export const REINDEX_PATH = "/v1/reindex";
+export const reindexPath = (action: ReindexAction): string => `${REINDEX_PATH}/${action}`;
 
 /** A part of a collection: GET or HEAD asks whether the server holds it, PUT sends its bytes. */
 export const partPath = (collection: string, part: string): string =>

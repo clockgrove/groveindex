@@ -13,6 +13,12 @@ import type { PutDocument } from "./contract/documents.ts";
 import type { Example, FindQuery } from "./contract/find.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
+import {
+  REINDEX_ACTIONS,
+  type ReindexAction,
+  type ReindexPlan,
+  type ReindexStatus,
+} from "./contract/reindex.ts";
 import type { IndexStatus, ServerRun } from "./contract/status.ts";
 import { waitForJob } from "./portable.ts";
 import type { SourceSyncResult } from "./sync-source.ts";
@@ -117,6 +123,46 @@ const queuedLines = (r: SourceSyncResult): string[] => [
   ...("jobs" in r ? r.jobs.map((job) => `job: ${job}`) : []),
   ...(r.errors ?? []).map(failedLine),
 ];
+
+const REINDEXING: Record<ReindexStatus["state"], string> = {
+  none: "not started",
+  building: "building",
+  paused: "paused",
+  missing: "waiting for documents",
+  switched: "searches use the new table",
+};
+
+function reindexLines(r: ReindexStatus): string[] {
+  const names = (spaces: { id: string; revision: string }[]) =>
+    spaces.map(({ id, revision }) => `${id}@${revision}`).join(", ");
+  const ids = r.missing?.ids.slice(0, UNREAD_SHOWN) ?? [];
+  return [
+    `reindex: ${REINDEXING[r.state] ?? r.state}, ${r.done} of ${r.documents} documents${r.job ? `, job ${r.job}` : ""}`,
+    `embedders in use: ${names(r.from)}`,
+    r.to ? `other embedders: ${names(r.to)}` : "other embedders: none (set --next-embedder)",
+    ...(r.missing
+      ? [
+          `missing: ${r.missing.documents} documents, which a sync has to send again: ${ids.join(", ")}${r.missing.documents > ids.length ? ", …" : ""}`,
+        ]
+      : []),
+    ...(r.blocked ? [`waiting: ${r.blocked.message}`] : []),
+  ];
+}
+
+function planLines(r: ReindexPlan): string[] {
+  const mib = (bytes: number) => `${Math.ceil(bytes / 2 ** 20)} MiB`;
+  const work = (s: ReindexPlan["spaces"][number]) =>
+    (["texts", "images", "audio", "video"] as const)
+      .filter((kind) => s[kind] > 0)
+      .map((kind) => `${s[kind]} ${kind}`)
+      .join(", ") || "nothing";
+  return [
+    ...reindexLines(r),
+    ...r.spaces.map((s) => `to embed with ${s.space}: ${work(s)}`),
+    `price: ${r.price === "unknown" ? "unknown" : `$${r.price.usd}`}`,
+    `disk: needs ${mib(r.disk.neededBytes)}, ${mib(r.disk.freeBytes)} free`,
+  ];
+}
 
 function jobLines(s: IngestJobStatus): string[] {
   const price = typeof s.price === "object" && s.price.usd > 0 ? `, $${s.price.usd}` : "";
@@ -272,6 +318,11 @@ interface SetupFlags {
 }
 
 interface ServeFlags extends BlobFlags, CopyFlags {
+  nextEmbedder?: ServerOptions["embedder"];
+  nextEmbedderKeyEnv?: string;
+  nextEmbedderProfile?: string;
+  nextEmbedderDimension?: string;
+  nextEmbedderRegion?: string;
   follow?: boolean;
   config?: string;
   configJson?: string;
@@ -402,6 +453,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     },
     collection: o.collection,
     embedder: o.embedder,
+    nextEmbedder: o.nextEmbedder,
     spaces: o.textEndpoint ? [await localTextEmbedder(o.textEndpoint)] : o.spaces,
     models: o.models,
     speech: o.speech,
@@ -607,7 +659,7 @@ export function build(io: Io): Command {
     if (parts.length !== 3 || parts.some((part) => part === "")) {
       throw invalid(
         `Unknown embedder "${name}" for ${flag}.`,
-        `Use ${flag === "--embedder" ? "siglip2, scripted, or " : ""}<route>/<vendor>/<model>.`,
+        `Use ${flag === "--space" ? "" : "siglip2, scripted, or "}<route>/<vendor>/<model>.`,
       );
     }
     const [route, vendor, model] = parts as [string, string, string];
@@ -1161,6 +1213,37 @@ export function build(io: Io): Command {
       },
     );
 
+  const reindex = sub("reindex").description(
+    "change a server's embedders without a gap: show what building the index for --next-embedder takes, or start, switch, go back or finish",
+  );
+  const reindexing: Record<ReindexAction, string> = {
+    start:
+      "build the index for the next embedder beside the one in use, and switch once it is whole",
+    switch:
+      "switch although documents are missing; searches do not find those until a sync sends them",
+    back: "go back to the embedder from before the switch",
+    finish: "drop the table that searches no longer read; there is no way back after it",
+  };
+  for (const [action, what] of Object.entries(reindexing)) reindex.option(`--${action}`, what);
+  reindex.action(async (o: Partial<Record<ReindexAction, true>>, cmd: Command) => {
+    const actions = REINDEX_ACTIONS.filter((action) => o[action]);
+    if (actions.length > 1) throw invalid("Give one of --start, --switch, --back and --finish.");
+    const g = globals(cmd);
+    if (g.server === undefined)
+      throw invalid(
+        "reindex changes the embedders of a server.",
+        "Add --server <url>. For a local index, run gidx index --rebuild with the new embedder.",
+      );
+    const client = new GroveIndexClient({ url: g.server, key: serverKey(g.serverKeyEnv) });
+    if (actions[0]) {
+      const status = await client.controlReindex(actions[0]);
+      print(g, status, reindexLines(status).join("\n"));
+    } else {
+      const plan = await client.reindex();
+      print(g, plan, planLines(plan).join("\n"));
+    }
+  });
+
   for (const operation of ["patch", "remove"]) {
     const command = sub(operation)
       .description(
@@ -1507,6 +1590,7 @@ export function build(io: Io): Command {
               : []),
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
+            ...(s.reindex ? reindexLines(s.reindex) : []),
             ...(s.disk ? ["the disk is almost full: make room, or saves will fail"] : []),
             ...Object.entries(s.server ?? {}).map(([name, value]) => `server ${name}: ${value}`),
             ...(s.removal?.since
@@ -1655,6 +1739,14 @@ export function build(io: Io): Command {
       "--wanted-region <region>",
       "where this server should run; status says when it does not",
     )
+    .option(
+      "--next-embedder <name>",
+      "the embedder that `gidx reindex` builds the index for, beside the one in use: siglip2, scripted, or a hosted <route>/<vendor>/<model>",
+    )
+    .option("--next-embedder-key-env <name>", "environment variable holding its key")
+    .option("--next-embedder-profile <name>", "its AWS profile, when it is a bedrock one")
+    .option("--next-embedder-dimension <n>", "its vector dimension")
+    .option("--next-embedder-region <region>", "its region")
     .option("--port <n>", "the port; 0 picks any free one", "7700")
     .option(
       "--blob-source <uri>",
@@ -1687,7 +1779,20 @@ export function build(io: Io): Command {
     )
     .action((_: ServeFlags, cmd: Command) => {
       readSettings(cmd);
-      return serveCommand({ ...globals(cmd), ...cmd.opts<ServeFlags>() }, io);
+      const g = globals(cmd);
+      const o = cmd.opts<ServeFlags>();
+      const next: unknown = o.nextEmbedder;
+      if (typeof next === "string" && next !== "siglip2" && next !== "scripted")
+        o.nextEmbedder = hosted(
+          "--next-embedder",
+          next,
+          ["--next-embedder-key-env", o.nextEmbedderKeyEnv],
+          ["--next-embedder-profile", o.nextEmbedderProfile],
+          ["--next-embedder-dimension", o.nextEmbedderDimension],
+          o.nextEmbedderRegion,
+          g.allowRetention,
+        );
+      return serveCommand({ ...g, ...o }, io);
     });
 
   sub("mcp")
