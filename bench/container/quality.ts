@@ -217,6 +217,8 @@ export async function quality(o: Quality, searches = 40): Promise<string> {
       const { words, vector, filter } = search;
       const exact = search.exact.found;
       matched += search.matched;
+      // Of a few documents, 1% may be none.
+      if (!exact.length && seen.size < 1_000) continue;
       assert.ok(exact.length, `${kind}: nothing matches`);
       const hits = await searched(o, words, vector, filter, limited);
       for (const { id } of hits)
@@ -229,6 +231,10 @@ export async function quality(o: Quality, searches = 40): Promise<string> {
       found += right;
       wanted += exact.length;
       lowest = Math.min(lowest, right / exact.length);
+    }
+    if (!wanted) {
+      o.log?.(`| ${kind} | 0 | | |`);
+      continue;
     }
     const share = found / wanted;
     o.log?.(

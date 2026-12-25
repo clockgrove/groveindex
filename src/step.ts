@@ -931,7 +931,8 @@ export class FolderSaves {
     works.forEach(({ id }, i) => {
       const result = made[i];
       if (result === "unchanged") return saved.unchanged.push(id);
-      saved.written.push(id);
+      // An unchanged document with warnings has a result too, but no output: nothing was written.
+      (result && !result.output ? saved.unchanged : saved.written).push(id);
       if (!result) return;
       saved.unread.push(...result.unread);
       for (const [name, n] of Object.entries(result.counts))
