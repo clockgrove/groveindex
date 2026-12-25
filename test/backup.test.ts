@@ -7,6 +7,7 @@ import { type BackupOptions, Backups, type Manifest } from "../src/backup.ts";
 import { type Bucket, BucketCopy, type Current, follow, Replaced } from "../src/bucket-copy.ts";
 import { GroveIndexClient } from "../src/client.ts";
 import { copyBucket } from "../src/folder-copy.ts";
+import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
 import { tryLock } from "../src/ledger-lock.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
@@ -20,7 +21,7 @@ import { gidx } from "./helpers/gidx.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
-const format = 1;
+const format = FOLDER_FORMAT_VERSION;
 const timeout = 300_000;
 type Send = (command: { input: { Key?: string } }, options?: object) => Promise<unknown>;
 
