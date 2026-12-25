@@ -52,6 +52,18 @@ jobs:
       - name: Lint and type-check
         run: corepack pnpm check
 
+      # The generated page of every export is written in that pull request alone, so that two others
+      # never meet in it.
+      - name: Check the reference page where the version is set
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: |
+          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1) # what this merges into
+          git fetch --quiet --depth=1 origin "$base"
+          before=$(git show "$base:package.json" | jq -r .version)
+          now=$(jq -r .version package.json)
+          echo "version $before before, $now now"
+          if [ "$before" != "$now" ]; then node scripts/reference.ts --check; fi
+
       # The runners need not have strace, which counts the sync calls of a save.
       - name: Test that a save reaches the disk
         run: |
