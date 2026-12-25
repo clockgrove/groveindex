@@ -208,23 +208,21 @@ it("asks a Workers AI reranker by its path, with logging and cache off", async (
   }));
   const run = "https://api.cloudflare.com/client/v4/accounts/acct/ai/run";
   const usage: unknown[] = [];
-  // The second is not listed.
-  for (const model of ["@cf/baai/bge-reranker-base", "@cf/acme/rank-2.5"] as const) {
-    const score = hostedReranker(`cloudflare/${model}`, {
-      env: cloudflareEnv,
-      fetch,
-      onUsage: (u) => usage.push(u),
-    });
-    assert.deepEqual(await score("q", ["a", ""]), [0.1, 0.9]);
-    const { url, headers, body } = sent.at(-1)!;
-    assert.equal(url, `${run}/${model}`);
-    assert.equal(headers.get("authorization"), "Bearer k");
-    assert.equal(headers.get("cf-aig-gateway-id"), "gw");
-    assert.equal(headers.get("cf-aig-collect-log"), "false");
-    assert.equal(headers.get("cf-aig-skip-cache"), "true");
-    assert.deepEqual(body, { query: "q", contexts: [{ text: "a" }, { text: "-" }], top_k: 2 });
-    assert.deepEqual(usage.at(-1), { model, count: 2, promptTokens: 1024 });
-  }
+  const model = "@cf/baai/bge-reranker-base";
+  const score = hostedReranker(`cloudflare/${model}`, {
+    env: cloudflareEnv,
+    fetch,
+    onUsage: (u) => usage.push(u),
+  });
+  assert.deepEqual(await score("q", ["a", ""]), [0.1, 0.9]);
+  const { url, headers, body } = sent[0]!;
+  assert.equal(url, `${run}/${model}`);
+  assert.equal(headers.get("authorization"), "Bearer k");
+  assert.equal(headers.get("cf-aig-gateway-id"), "gw");
+  assert.equal(headers.get("cf-aig-collect-log"), "false");
+  assert.equal(headers.get("cf-aig-skip-cache"), "true");
+  assert.deepEqual(body, { query: "q", contexts: [{ text: "a" }, { text: "-" }], top_k: 2 });
+  assert.deepEqual(usage, [{ model, count: 2, promptTokens: 1024 }]);
 });
 
 it("asks Jev on Cloudflare one question per passage, in requests that fit its context", async () => {

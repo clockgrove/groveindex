@@ -1,6 +1,6 @@
 name: Reranker bench
 
-# Scores each hosted reranker, and the local one beside them, on the 200 questions of the document
+# Scores each hosted reranker, and the local one beside them, on the questions of the document
 # bench. See docs/bench.md. The hosted ones are billed to the keys in the secrets.
 on:
   workflow_dispatch:
@@ -44,7 +44,6 @@ jobs:
             retention: allow
           - reranker: cloudflare/typesafe/jev-1.14.0
             retention: allow
-          - reranker: cloudflare/@cf/baai/bge-reranker-base
     env:
       RERANKER: ${{ matrix.reranker }}
       RETENTION: ${{ matrix.retention }}
@@ -128,7 +127,7 @@ jobs:
           cat reports/*.json
           [ -s reports/context.json ] || echo '{}' > reports/context.json
           {
-            echo "| Reranker | MRR | Right document and place first | First hit's passage answers | Added ms | Tokens of 200 searches | US dollars of 200 searches |"
+            echo "| Reranker | MRR | Right document and place first | First hit's passage answers | Added ms | Tokens | US dollars |"
             echo "| --- | --- | --- | --- | --- | --- | --- |"
             jq -r --arg name "$RERANKER" --slurpfile context reports/context.json '
               (.rerankedQuality // .quality).overall as $all
