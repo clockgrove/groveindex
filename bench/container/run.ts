@@ -649,7 +649,16 @@ async function main() {
   const wrangler = (args: string[]) =>
     run(dir, process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args]);
   const deployServer = () => {
-    const said = run(dir, process.execPath, ["deploy.ts", "--secrets-file", "secrets.json"]);
+    const deploy = () =>
+      run(dir, process.execPath, ["deploy.ts", "--secrets-file", "secrets.json"]);
+    let said: string;
+    try {
+      said = deploy();
+    } catch (error) {
+      // Cloudflare stopped half-way, and asks for the same deploy again.
+      if (!String(error).includes("Re-run the same `wrangler deploy`")) throw error;
+      said = deploy();
+    }
     console.log(/^The bucket .*$/m.exec(said)?.[0]);
   };
   await cp(join(root, "deploy/cloudflare"), dir, { recursive: true });
