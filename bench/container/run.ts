@@ -43,14 +43,15 @@ import { ServerHere } from "./here.ts";
 import { indexes } from "./indexes.ts";
 import { besideLookup, type Lookup, lookups } from "./lookups.ts";
 import { percentile } from "./percentile.ts";
-import { changing, filtered, guarded, killed, loaded, removal, repaired } from "./proof.ts";
+import { changing, filtered, guarded, killed, loaded, removal, repaired, still } from "./proof.ts";
 import { restore } from "../../src/bucket-copy.ts";
 import { copyBucket } from "../../src/folder-copy.ts";
 import { FOLDER_FORMAT_VERSION } from "../../src/index-format.ts";
 import { type Quality, quality, vectorsOf } from "./quality.ts";
 import { inNumbers, type SizeInNumbers, sizeOf } from "./size.ts";
+import { type Save, saySlowest } from "./slow.ts";
 import { values as settingsOf } from "../../deploy/cloudflare/src/plan.ts";
-import { THROUGH, type Timings } from "./src/index.ts";
+import { type Added, type FailedAdd, THROUGH, type Timings } from "./src/index.ts";
 
 const root = join(import.meta.dirname, "../..");
 /** The sizes that hold each image, smallest first. */
@@ -874,7 +875,6 @@ async function main() {
   const BATCH = 20;
   /** Enough for a 95% that is not the slowest one. */
   const PUTS = 40;
-  type Added = { put: number; found: number; timing: string | null };
 
   async function timed(
     kind: "words" | "like",
@@ -924,18 +924,45 @@ async function main() {
       explained(line);
   }
 
+  /** Puts a note and waits until a search finds it. `told` gets the put first, also one that failed. */
+  async function add(id: string, told?: (save: Save) => void): Promise<Added> {
+    const asked = Date.now();
+    const one = await call<Added | FailedAdd>("/add", { id }).catch((error) => {
+      // The Worker itself did not answer, so only this clock says when.
+      const at = Date.now();
+      told?.({ what: "Put with no answer of its Worker", at, ms: at - asked, failed: true });
+      throw error;
+    });
+    const failed = "error" in one && !one.saved;
+    const { began, put: ms, timing } = one;
+    // By the Worker's clock: a call that had to be made again began long before its put.
+    told?.({ what: `Put (${timing})`, at: began + ms, ms, ...(failed && { failed }) });
+    if ("error" in one) throw new Error(redacted(`/add: ${one.error}`));
+    return one;
+  }
+
   /** Searches by words again, with other words, while one note after the other is put. */
   async function whileAdding(image: Image, size: string) {
     let searching = true;
     const ids: string[] = [];
     const added: Added[] = [];
+    const saves: Save[] = [];
     const adding = (async () => {
       while (searching) {
         const id = `bench-added-${ids.length}`;
         ids.push(id);
-        added.push(await call<Added>("/add", { id }));
+        added.push(await add(id, (save) => saves.push(save)));
       }
     })();
+    /** The line of what ran beside the last ones comes once that is over. */
+    const saySlow = async () => {
+      const say = (line: string) => console.log(redacted(line));
+      await still(() => call<string>("/metrics"), 2_000, 5 * 60_000).catch((error) =>
+        say(`The server's work was not waited for: ${error}`),
+      );
+      say("The slowest puts, and what the server's log says ran beside each:");
+      await saySlowest(saves, () => call<string>("/work"), say);
+    };
     try {
       // The puts end early only when one fails.
       const ms: number[] = [];
@@ -965,6 +992,13 @@ async function main() {
       );
       for (const { put, timing } of added.toSorted((a, b) => b.put - a.put))
         console.log(`Put in ${put} ms: ${timing}`);
+      await saySlow();
+    } catch (error) {
+      // The put under way is told too.
+      searching = false;
+      await adding.catch(() => {});
+      await saySlow();
+      throw error;
     } finally {
       searching = false;
       if (ids.length) await call("/remove", { ids });
@@ -1003,7 +1037,7 @@ async function main() {
     const times = new Map<number, number[]>();
     try {
       for (const [i, id] of ids.entries()) {
-        await call("/add", { id });
+        await add(id);
         if (i % 5 !== 4) continue;
         const files = /^holds (\d+) .*documents_/m.exec(await call<string>("/files"))?.[1];
         if (!files) throw new Error("The server does not say how many files its table has.");
@@ -1457,8 +1491,12 @@ async function main() {
       if (Number(values.load)) {
         const notes = Number(values.load);
         say(await loaded({ client, metrics: () => call<string>("/metrics"), log: say }));
-        const { line, tookMs } = await load(client, notes, console.log, () =>
-          call<string>("/machine"),
+        const { line, tookMs } = await load(
+          client,
+          notes,
+          (line) => console.log(redacted(line)),
+          () => call<string>("/machine"),
+          { metrics: () => call<string>("/metrics"), work: () => call<string>("/work") },
         );
         say(line);
         slow = tooSlow({ documents: notes, size, image }, tookMs);

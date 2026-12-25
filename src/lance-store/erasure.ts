@@ -9,16 +9,22 @@ import { fingerprint, type Removal, type RemovalStatus } from "../removal.ts";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type EraseOptions } from "../store.ts";
+import type { UpkeepWork } from "../telemetry.ts";
 import { FORGET_BATCH, cacheOwner, sqlString, vectorColumns } from "./rows.ts";
 import { KEEP_VERSIONS_MS, type Turn, isConflict } from "./compact.ts";
 import { LanceBeside } from "./beside.ts";
+import { noted } from "./work.ts";
 
 export abstract class LanceErasure extends LanceBeside {
   /**
    * Takes collections out of the tables of earlier embedders. They are built again in this
    * store's own table, so nothing reads those rows any more. It is a removal like any other.
    */
-  protected async leaveEarlier(trees: string[], rebuilding?: string): Promise<void> {
+  protected async leaveEarlier(
+    trees: string[],
+    rebuilding?: string,
+    did: UpkeepWork[] = [],
+  ): Promise<void> {
     const found = await this.besides(this.layout.rowsName);
     if (![...found.values()].flat().some((tree) => trees.includes(tree))) return;
     await this.batch(async () => {
@@ -38,7 +44,10 @@ export abstract class LanceErasure extends LanceBeside {
         }
       // The record comes before the rows go.
       await this.commit();
-      for (const [name, where] of gone) await this.deleteFrom(name, where);
+      for (const [name, where] of gone) {
+        const t = await this.table(name, "read");
+        await noted(did, { kind: "erasure", table: name, t }, () => this.deleteFrom(name, where));
+      }
     });
   }
 
@@ -130,7 +139,16 @@ export abstract class LanceErasure extends LanceBeside {
   async erase(options: EraseOptions = {}): Promise<RemovalStatus> {
     // One upkeep call runs per folder. This store's own can take longer than a lock is waited for.
     await this.idle();
-    const turn: Turn = { held: await this.waited("upkeep") };
+    const turn: Turn = { held: await this.waited("upkeep"), did: [] };
+    const began = performance.now();
+    try {
+      return await this.eraseWith(turn, options);
+    } finally {
+      this.tended(began, turn.did);
+    }
+  }
+
+  private async eraseWith(turn: Turn, options: EraseOptions): Promise<RemovalStatus> {
     try {
       return await this.eraseNow(turn, options);
     } catch (error) {
@@ -158,7 +176,7 @@ export abstract class LanceErasure extends LanceBeside {
    *
    * A failure is told and keeps no other erasure waiting. Only a new start or `now` tries again.
    */
-  private async dropKept(now = false): Promise<void> {
+  private async dropKept(did: UpkeepWork[], now = false): Promise<void> {
     if (this.undeleted.error !== undefined && !now) return;
     const ledger = await this.ledger();
     const paths = ledger?.kept(now ? undefined : Date.now() - KEEP_VERSIONS_MS) ?? [];
@@ -174,12 +192,22 @@ export abstract class LanceErasure extends LanceBeside {
       return !failed.length;
     };
     await Promise.all(
-      [...Map.groupBy(paths, (path) => path.split("/")[0]).values()].map(async (table) => {
+      [...Map.groupBy(paths, (path) => path.split("/")[0]!)].map(async ([folder, table]) => {
+        const name = folder.replace(/\.lance$/, "");
+        // The writer before can have dropped it. One that cannot be opened may still have rows.
+        const t = await this.table(name, "read").then(
+          (found) => found ?? ("gone" as const),
+          () => undefined,
+        );
         // A version goes before the files it names. One that stays keeps those of its table alone.
         const { versions = [], others = [] } = Object.groupBy(table, (path) =>
           path.includes("/_versions/") ? "versions" : "others",
         );
-        if (await drop(versions)) await drop(others);
+        await noted(did, { kind: "versions", table: name, t }, async () => {
+          if (await drop(versions)) await drop(others);
+          const own = new Set(table);
+          return gone.some((path) => own.has(path));
+        });
       }),
     );
     try {
@@ -205,8 +233,8 @@ export abstract class LanceErasure extends LanceBeside {
     briefly = false,
   ): Promise<RemovalStatus> {
     await this.commit();
-    await this.dropKept(options.now);
-    await this.leaveEarlier(await this.leftover());
+    await this.dropKept(turn.did, options.now);
+    await this.leaveEarlier(await this.leftover(), undefined, turn.did);
     let held = await this.removals();
     const freeOf = async (all: Removal[]) => (options.now ? all : await this.notRebuilding(all));
     const unwritten = (all: Removal[]) => all.filter((r) => !r.rewrittenAt);
@@ -229,7 +257,8 @@ export abstract class LanceErasure extends LanceBeside {
     if (due.length > 0 && (await this.trimQueue())) {
       await this.forget(due);
       await this.settleLedger(due);
-      if ((await this.rewrite(briefly ? turn : undefined)) === false) return this.removal();
+      if ((await this.rewrite(briefly ? turn : undefined, turn.did)) === false)
+        return this.removal();
       // No earlier than its last versions, also when the clock was set back meanwhile.
       let rewrittenAt = Date.now();
       for (const name of await this.tablesHeld())

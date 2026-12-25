@@ -15,6 +15,7 @@ import {
   slowsLookups,
 } from "./compact.ts";
 import { LanceErasure } from "./erasure.ts";
+import { noted } from "./work.ts";
 
 /** The least time between two looks for replaced files when some wait for a reader or for more changes. */
 const LOOK_GAP_MS = 30_000;
@@ -241,7 +242,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       if (outgrown.length) this.lookLater(Date.now() + LOOK_GAP_MS);
       return alone?.release();
     }
-    const turn: Turn = { held };
+    const turn: Turn = { held, did: [] };
     const began = performance.now();
     this.worked.since = began;
     try {
@@ -249,7 +250,8 @@ export abstract class LanceUpkeep extends LanceErasure {
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
       const cache = await this.table("vectors", "read");
       if (alone && this.untidy) {
-        for (const name of await this.tablesHeld()) await this.pruneHeld(name, cutoff, true);
+        for (const name of await this.tablesHeld())
+          await this.pruneHeld(turn.did, name, cutoff, true);
         this.untidy = false;
       }
       this.putOff = false;
@@ -264,14 +266,15 @@ export abstract class LanceUpkeep extends LanceErasure {
       const low = (t || uncovered) && (await this.disk())?.low;
       if (t) {
         try {
-          if (low) await this.pruneHeld(rowsName, cutoff);
+          if (low) await this.pruneHeld(turn.did, rowsName, cutoff);
           else {
             for (const column of await this.vectorsDue(t))
-              await t.createIndex(column, { config: this.vectorIndex(), replace: true });
-            await compact(
-              t,
-              this.folderOf(rowsName),
-              (await this.staying(rowsName, t, cutoff)).before,
+              await noted(turn.did, { kind: "indexes", table: rowsName, t, column }, () =>
+                t.createIndex(column, { config: this.vectorIndex(), replace: true }),
+              );
+            const { before } = await this.staying(rowsName, t, cutoff);
+            await noted(turn.did, { kind: "merge", table: rowsName, t }, () =>
+              compact(t, this.folderOf(rowsName), before),
             );
           }
         } finally {
@@ -280,17 +283,17 @@ export abstract class LanceUpkeep extends LanceErasure {
         }
       }
       if (cache && (t || uncovered)) {
-        if (low) await this.pruneHeld("vectors", cutoff);
-        else
-          await compact(
-            cache,
-            this.folderOf("vectors"),
-            (await this.staying("vectors", cache, cutoff)).before,
-            !now,
+        if (low) await this.pruneHeld(turn.did, "vectors", cutoff);
+        else {
+          const { before } = await this.staying("vectors", cache, cutoff);
+          await noted(turn.did, { kind: "merge", table: "vectors", t: cache }, () =>
+            compact(cache, this.folderOf("vectors"), before, !now),
           );
+        }
       }
       // The work above deleted those of the documents table.
-      for (const name of outgrown) if (!t || name !== rowsName) await this.pruneHeld(name, cutoff);
+      for (const name of outgrown)
+        if (!t || name !== rowsName) await this.pruneHeld(turn.did, name, cutoff);
       // The copy takes the new files now, so that the files they replace can go.
       if ((t || uncovered || outgrown.length) && this.copy?.savedInCopy) this.copy.soon();
       if (erasing) {
@@ -320,6 +323,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       this.lookLater();
       turn.held?.release();
       await alone?.release();
+      this.tended(began, turn.did);
     }
   }
 }

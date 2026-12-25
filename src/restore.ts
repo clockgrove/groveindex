@@ -36,6 +36,7 @@ import type { ReindexDetails } from "./reindex.ts";
 import type { Removal } from "./removal.ts";
 import { dropS3Object, listS3Objects } from "./s3-request.ts";
 import { slots } from "./several.ts";
+import type { OnPublished } from "./telemetry.ts";
 
 /** How many ids a restore names. */
 const NAMED = 100;
@@ -64,6 +65,8 @@ export interface RestoreOptions {
   publish: () => Promise<boolean>;
   /** Sends the folder's sign of life while its publish lock is held here. */
   signs: () => { lost: AbortSignal; stop(): Promise<void> };
+  /** Told what the publish of the snapshot sent, once it is over. */
+  onPublished?: OnPublished;
   /** Set where a second server takes over by itself. */
   takeOver?: Writing;
   signal: AbortSignal;
@@ -163,6 +166,7 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
       bucket,
       format: FOLDER_FORMAT_VERSION,
       ...(o.takeOver && { takeOver: o.takeOver }),
+      ...(o.onPublished && { onPublished: o.onPublished }),
       restored: { id: token, snapshot: kept.id, at: new Date().toISOString(), ...left },
       onFailure: failed.reject,
     });

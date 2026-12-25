@@ -1073,7 +1073,7 @@ test("the upkeep waits for a program that writes while a long write of its own p
   const paused = store.breathe();
   const writing = await asked;
   let free = false;
-  const turn: Parameters<(typeof store)["alone"]>[0] = { held: undefined };
+  const turn: Parameters<(typeof store)["alone"]>[0] = { held: undefined, did: [] };
   const upkeep = store["alone"](turn).then(async (alone) => {
     assert.ok(alone && free, "it has the lock, and only once the other program let go");
     turn.held?.release();

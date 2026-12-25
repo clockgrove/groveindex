@@ -7,6 +7,7 @@ import type * as Lance from "@lancedb/lancedb";
 import type { Reindex } from "../reindex.ts";
 import { VECTOR_COLUMN_PREFIX } from "../store.ts";
 import type { EmbedderRecord } from "../store.ts";
+import type { UpkeepWork } from "../telemetry.ts";
 import {
   type LanceStoreOptions,
   type Stamped,
@@ -26,6 +27,7 @@ import {
 } from "./rows.ts";
 import { KEEP_VERSIONS_MS, compact, isConflict } from "./compact.ts";
 import { LanceRewrite } from "./rewrite.ts";
+import { noted } from "./work.ts";
 
 /** 16 bytes that tell values apart, as a string of as many characters. */
 const digest = (values: unknown[]) =>
@@ -328,13 +330,19 @@ export abstract class LanceBeside extends LanceRewrite {
   async indexBeside(layout: TableLayout): Promise<boolean> {
     const name = layout.rowsName;
     const held = await this.waited("upkeep");
+    const began = performance.now();
+    const did: UpkeepWork[] = [];
     try {
       const t = await this.table(name, "read", layout);
       if (!t) return true;
       for (const column of await this.vectorsDue(t, layout))
-        await t.createIndex(column, { config: this.vectorIndex(), replace: true });
+        await noted(did, { kind: "indexes", table: name, t, column }, () =>
+          t.createIndex(column, { config: this.vectorIndex(), replace: true }),
+        );
       const { before } = await this.staying(name, t, Date.now() - KEEP_VERSIONS_MS);
-      await compact(t, this.folderOf(name), before);
+      await noted(did, { kind: "merge", table: name, t }, () =>
+        compact(t, this.folderOf(name), before),
+      );
       return true;
     } catch (error) {
       this.untidy = true;
@@ -342,6 +350,7 @@ export abstract class LanceBeside extends LanceRewrite {
       return false;
     } finally {
       held.release();
+      this.tended(began, did);
     }
   }
 

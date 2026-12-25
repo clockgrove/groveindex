@@ -122,6 +122,8 @@ export type StoreSpec =
         savedInCopy?: boolean;
         /** @internal */
         takeOver?: import("./folder-copy.ts").CopySettings["takeOver"];
+        /** @internal */
+        onPublished?: import("./telemetry.ts").OnPublished;
         /**
          * Another place in a bucket, for snapshots of the index: one every `everyMs`, each kept
          * for `keepMs`, 30 days when absent.
