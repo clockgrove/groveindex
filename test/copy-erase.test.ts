@@ -807,7 +807,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
     { id: "gone", markdown: `${WORD} gone, about bridges` },
   ]);
   await first.index.close();
-  assert.equal((await current()).ahead, false);
+  assert.equal((await current()).erasures, undefined);
   // What the writer before left: an object that `current` does not name, as after a kill between
   // an upload and its swap, and in a folder a queue file that its ledger does not name.
   await bucket.client.send(new PutObjectCommand({ ...bucket.target("queue/stray"), Body: WORD }));
@@ -832,7 +832,8 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
   assert.deepEqual(await tables(), before);
 
   // A removal's rows go after a publish has cut the ledger and before it reads the tables, and
-  // the disk is lost before the next publish: the copy holds the rows' files and no record.
+  // the disk is lost before the next publish: the copy holds the rows' files, and its
+  // ledger no record. `current` has it.
   const publisher = (
     quiet.store.copy as unknown as { copy: { options: { afterCut?: () => Promise<void> } } }
   ).copy;
@@ -852,7 +853,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
     else if (swapped) await held.promise;
   });
   const saving = quiet.store.copy!.reach().catch(() => {});
-  await until(async () => (await current()).ahead === true);
+  await until(async () => (await current()).erasures?.length === 1);
   assert.ok((await holding()).length > 0);
   const dir = await adopted();
   s3.onPut(undefined);
@@ -870,7 +871,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
     (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name),
     [],
   );
-  assert.equal((await current()).ahead, false);
+  assert.equal((await current()).erasures, undefined);
 });
 
 test("a value that a patch took out is erased by the folder that takes the copy over", {
@@ -886,7 +887,7 @@ test("a value that a patch took out is erased by the folder that takes the copy 
   await first.index.patch("kept", { owner: "someone" });
   await first.index.close();
   // The copy's ledger records it, so the folder that takes over erases this and nothing else.
-  assert.equal((await current()).ahead, false);
+  assert.equal((await current()).erasures, undefined);
   const dir = await tempDir("copy-erase");
   cleanupLast(t, dir);
   await adoptCopy(dir, copy);

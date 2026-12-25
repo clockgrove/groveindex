@@ -30,10 +30,11 @@ import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
+import { type Held, ownFolder } from "./ledger-lock.ts";
+import { staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
-import type { Removal } from "./removal.ts";
 
 /** Where a folder's copy is kept: an `s3://bucket/prefix` address, its endpoint and credentials. */
 export type CopySettings = ObjectStoreSettings & {
@@ -410,7 +411,7 @@ export class FolderCopy {
     sent.catch(() => {});
     late.promise.catch(() => {});
     try {
-      await Promise.race([sent, late.promise]);
+      await staged("copy", () => Promise.race([sent, late.promise]));
     } finally {
       limit.removeEventListener("abort", stop);
       ended?.removeEventListener("abort", stop);
@@ -527,22 +528,28 @@ const noFolder = (dir: string, what: string) =>
  * copy over at the same moment.
  */
 export async function adoptCopy(dir: string, settings: CopySettings): Promise<Applied> {
-  // The folder is adopted once the erasure below is recorded. Until then this file says that
+  // The folder is adopted once its ledger is restored. Until then this file says that
   // an adopt began, and the command starts again on such a folder.
   const began = join(dir, ADOPTING);
-  if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
-    throw noFolder(dir, "take a copy over");
+  const refuse = () => {
+    if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
+      throw noFolder(dir, "take a copy over");
+  };
+  refuse();
   const bucket = copyBucket(settings);
+  let held: Held | undefined;
   try {
     await mkdir(dir, { recursive: true });
+    held = await ownFolder(dir);
+    refuse();
     await writeFile(began, "");
     await syncFolders(dir, dir);
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION });
+    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, owned: true });
     if (!applied) throw lostRace();
-    finishRemovals(dir, applied);
     await rm(began);
     return applied;
   } finally {
+    held?.release();
     bucket.close();
   }
 }
@@ -556,31 +563,6 @@ const lostRace = () =>
   new GroveIndexError("conflict", "Another server took the index's copy over at the same moment.");
 
 /**
- * What a folder that took a copy over still owes. The ledger it restored names every removal that
- * is left to erase, with one exception: a removal that reached the tables of the record's publish
- * after its ledger was cut. The record says whether that can be, and then the first upkeep writes
- * every file again that still holds removed rows, and what no document uses leaves the caches.
- * The writer before kept its list of the copy's files to delete on its own disk, so the first
- * publish of this folder also deletes what the record does not name.
- */
-function finishRemovals(dir: string, { record }: Applied) {
-  const ledger = new Ledger(dir);
-  try {
-    ledger.write(() => {
-      if (record.ahead !== false) {
-        const id = randomUUID();
-        const whole = { id, at: Date.now(), rewrittenAt: 0, vectors: [], media: [], unused: true };
-        ledger.erasure(id, whole satisfies Removal);
-      }
-      ledger.mark("taken", record.mark);
-    });
-    ledger.checkpoint();
-  } finally {
-    ledger.close();
-  }
-}
-
-/**
  * The start of a server whose saves are in the copy before they are answered. Where the bucket
  * holds a copy, the swap comes first, so a server that wrote it before publishes nothing more;
  * then the folder is made what the copy holds, and what it held beside that is discarded: none of
@@ -590,6 +572,7 @@ function finishRemovals(dir: string, { record }: Applied) {
  */
 export async function takeOver(dir: string, settings: CopySettings): Promise<boolean> {
   const bucket = copyBucket(settings);
+  let held: Held | undefined;
   try {
     const now = await readCurrent(bucket);
     if (!now) {
@@ -603,11 +586,14 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
         );
       return false;
     }
+    await mkdir(dir, { recursive: true });
+    // Before the swap: a server that runs on this folder would be refused its saves by it.
+    held = await ownFolder(dir);
     const noted = await readFile(join(dir, REPAIRING), "utf8").catch(() => undefined);
     const repair = noted !== undefined || (await repairAsked(bucket));
     const fresh = repair && noted !== TRIED;
     if (existsSync(join(dir, "ledger.db"))) {
-      const ledger = new Ledger(dir);
+      const ledger = new Ledger(dir, { owned: true });
       try {
         // Another index's documents are somebody's, and are not replaced. The id is in the bucket
         // only once a publish of this index has landed. A folder that nothing was saved to has none.
@@ -624,11 +610,12 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
         ledger.close();
       }
     }
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, fresh });
+    const format = FOLDER_FORMAT_VERSION;
+    const applied = await adopt(bucket, dir, { format, fresh, owned: true });
     if (!applied) throw lostRace();
-    finishRemovals(dir, applied);
     return repair;
   } finally {
+    held?.release();
     bucket.close();
   }
 }
@@ -722,9 +709,8 @@ export class Follower {
     this.closed.abort(new GroveIndexError("unavailable", "The follower was closed."));
     await this.running;
     const format = FOLDER_FORMAT_VERSION;
-    let own: Applied | undefined;
     try {
-      while (!(own = await adopt(this.bucket, this.dir, { format, applied: this.applied }))) {
+      while (!(await adopt(this.bucket, this.dir, { format, applied: this.applied }))) {
         const next = await follow(this.bucket, this.dir, { format, from: this.applied });
         if (next) this.applied = { record: next.record, etag: next.etag };
         if (next?.reset) this.reset();
@@ -737,7 +723,6 @@ export class Follower {
         ? error
         : new GroveIndexError("unavailable", "The copy could not be taken over.", { cause: error });
     }
-    finishRemovals(this.dir, own);
     this.taken = true;
     this.bucket.close();
   }

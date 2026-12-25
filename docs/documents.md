@@ -12,7 +12,7 @@ Every document `put` into an index is a canonical document, as GroveConvert defi
 | `segments` | Spans of the markdown (offsets) tied to an anchor id.                                                               |
 | `assets`   | Images and other files pulled out of the source, each with an id and a `sha256`.                                    |
 | `warnings` | What the converter could not carry over.                                                                            |
-| `producer` | What made the document: `{ name, version, converter }`.                                                             |
+| `producer` | What made the document: `{ name, version, converter, leavesMachine }`.                                              |
 
 ## How a document arrives
 
@@ -53,7 +53,7 @@ await index.put({
     ],
     assets: [],
     warnings: [],
-    producer: { name: "example", version: "1.0.0", converter: "pdf" },
+    producer: { name: "example", version: "1.0.0", converter: "pdf", leavesMachine: false },
   },
 });
 
@@ -67,7 +67,7 @@ A web scrape or crawl result in the `firecrawl` format, and a retrieve or blob f
 
 ## Documents in a folder
 
-`gidx index` and `folderSource` read a folder's files as documents. An email's own text and its attachments are searched, to the depth GroveConvert reads (3 by default). An attachment is a passage of the email: the hit's `id` is the email, and its `anchor` names the attachment. `gidx find` prints such a place as `in report.pdf, page 2`. Pictures inside an attachment are not embedded. An attachment GroveConvert cannot read is reported through its warnings (`attachment_not_converted`, `attachment_unreadable`, `max_attachment_depth`), which `status` lists prefixed `In attachment "<name>": `; nothing reads it another way. An email indexed by an earlier version without its attachments' text is read again by the next `gidx index`. The `ext` and `media` filters apply to the email, so `ext = "pdf"` does not match an email with a PDF attached. A file with an image extension (`png`, `jpg`, `jpeg`, `webp`, `gif`), an audio extension or a video extension is native: it is embedded as the media itself, as [the folder source](cli.md#gidx-index) describes. Every other file is converted to a canonical document through GroveConvert (`@clockgrove/groveconvert`), so PDF, Word, PowerPoint, Excel (the older `.doc`, `.ppt` and `.xls` included), email, calendars, HTML, subtitles, CSV, JSON, XML, YAML, Markdown, source code and plain text become searchable by their words. An archive (`.zip`, `.tar`, `.gz`) is indexed by the names of the files in it, not by their contents. A hit names where it came from: the page, section, slide, sheet range or moment.
+`gidx index` and `folderSource` read a folder's files as documents. An email's own text and its attachments are searched, to the depth GroveConvert reads (3 by default). An attachment is a passage of the email: the hit's `id` is the email, and its `anchor` names the attachment. `gidx find` prints such a place as `in report.pdf, page 2`. Pictures inside an attachment are not embedded. An attachment GroveConvert cannot read is reported through its warnings (`attachment_not_converted`, `attachment_unreadable`, `max_attachment_depth`), which `status` lists prefixed `In attachment "<name>": `; nothing reads it another way. The `ext` and `media` filters apply to the email, so `ext = "pdf"` does not match an email with a PDF attached. A file with an image extension (`png`, `jpg`, `jpeg`, `webp`, `gif`), an audio extension or a video extension is native: it is embedded as the media itself, as [the folder source](cli.md#gidx-index) describes. Every other file is converted to a canonical document through GroveConvert (`@clockgrove/groveconvert`), so PDF, Word, PowerPoint, Excel (the older `.doc`, `.ppt` and `.xls` included), email, calendars, HTML, subtitles, CSV, JSON, XML, YAML, Markdown, source code and plain text become searchable by their words. An archive (`.zip`, `.tar`, `.gz`) is indexed by the names of the files in it, not by their contents. A hit names where it came from: the page, section, slide, sheet range or moment.
 
 The folder source skips Git LFS v1 pointers before conversion or embedding. A text file that merely mentions `https://git-lfs.github.com/spec/v1` is still indexed. When a pointer is present, `syncSource` reports its relative path in `leftOut` with reason `lfs_pointer`. GroveIndex does not fetch LFS content. Once the real content replaces the pointer, the next sync indexes the file as its media kind.
 

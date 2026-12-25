@@ -502,7 +502,7 @@ Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and Co
 | Parakeet TDT 0.6B v3   | speech, the default                                                        | 673,414,913 bytes   | CC-BY-4.0  |
 | Whisper large-v3-turbo | speech, most languages                                                     | 2,991,020,839 bytes | MIT        |
 
-For local document search, [Bekko](docs/models.md#documents-and-transcripts) reads each passage with its title and headings. GroveIndex combines semantic matches with full-text matches. For a local words search, a MiniLM cross-encoder reads the query together with each of the top ten hits to refine their order. You get the original passage and anchor.
+For local document search, [Bekko](docs/models.md#documents-and-transcripts) reads each passage with its title and headings. GroveIndex combines semantic matches with full-text matches. You get the original passage and anchor. A [reranker](docs/models.md#reranking) can then refine the order, when you name one.
 
 Parakeet is the default speech model, for [recordings in English](#audio-and-video) and other European languages. Its size includes Silero VAD (MIT, 1,807,522 bytes), which cuts audio into speech spans first. A paid or off-machine transcriber you pass in code runs only when named ([recipe](docs/recipes.md#see-the-work-before-a-paid-transcriber-runs)).
 
