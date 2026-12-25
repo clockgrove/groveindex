@@ -2620,6 +2620,20 @@ const HOSTED_RERANKERS: {
         readonly zeroRetention: true;
         readonly provider: "cohere";
     };
+    readonly "cloudflare/typesafe/jev": {
+        readonly kind: "decision";
+        readonly zeroRetention: false;
+        readonly contextTokens: 32000;
+    };
+    readonly "cloudflare/typesafe/jev-1.14.0": {
+        readonly kind: "decision";
+        readonly zeroRetention: false;
+        readonly contextTokens: 32000;
+    };
+    readonly "cloudflare/@cf/baai/bge-reranker-base": {
+        readonly kind: "reranking";
+        readonly zeroRetention: true;
+    };
 };
 ```
 
@@ -2719,7 +2733,7 @@ interface HostedOptions {
   /**
    * `"zero"` (default) asks the cloudflare, gateway and openrouter routes for zero data retention; a model with no such host fails with its typed error.
    * `"provider-terms"` omits that request, so inputs go under the serving host's own retention terms (openrouter pins the catalog's retaining host where it has one).
-   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`, as does Google's own model on the cloudflare route.
+   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`, as do Google's and OpenAI's own models on the cloudflare route.
    */
   retention?: Retention;
   /** Called after each successful request with what it used and cost. An error it throws reaches the caller as thrown and stops the call; that request is already in `usage`. */
@@ -2731,15 +2745,23 @@ interface HostedOptions {
 
 ```ts
 /** Any reranking model of a route, or a decision model in `HOSTED_RERANKERS`. */
-type HostedRerankerName = `gateway/${string}/${string}` | `openrouter/${string}/${string}`;
+type HostedRerankerName =
+  | `gateway/${string}/${string}`
+  | `openrouter/${string}/${string}`
+  | `cloudflare/@cf/${string}/${string}`
+  | "cloudflare/typesafe/jev"
+  | "cloudflare/typesafe/jev-1.14.0";
 ```
 
 ### HostedRerankerOptions
 
 ```ts
 interface HostedRerankerOptions {
-  /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`. */
+  /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` or `CLOUDFLARE_API_TOKEN`. */
   keyEnv?: string;
+  /** Cloudflare identifier variable names, defaulting to CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID. */
+  accountIdEnv?: string;
+  gatewayIdEnv?: string;
   /** `"zero"` (default) asks for zero data retention. A model that cannot be asked for it on its route needs `"provider-terms"`. */
   retention?: Retention;
   /** How long to wait for the scores, in milliseconds; 5,000 when absent. */

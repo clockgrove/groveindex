@@ -1,7 +1,7 @@
 name: Cloudflare vendor requests
 
-# Sends one request for each kind of input of each vendor embedding model on the cloudflare route, and for
-# each of its rerankers, through Cloudflare AI Gateway. Prints the status, the dimension or scores and any
+# Sends one request for each kind of input of each vendor embedding model on the cloudflare route, and one
+# search's worth for each of its rerankers, through Cloudflare AI Gateway. Prints the status, the dimension or scores and any
 # error. The vendor key stored in the gateway or the gateway's credits pay, about a cent a run.
 on:
   workflow_dispatch:

@@ -1,6 +1,6 @@
 // Hand-run by the Cloudflare vendor requests workflow: one paid request for each kind of input of each
-// vendor embedding model on the cloudflare route, and one search's worth for each of its rerankers. Prints the status, the
-// dimension or scores and any error text, with ids and tokens removed.
+// vendor embedding model on the cloudflare route, and one search's worth for each of its rerankers. Prints
+// the status, the dimension or scores and any error text, with ids and tokens removed.
 // Usage: node scripts/prove-cloudflare-vendor.ts [texts in the text request] [embedders|rerankers|all]
 import { readFileSync } from "node:fs";
 import { CATALOG } from "../src/hosted/catalog.ts";
