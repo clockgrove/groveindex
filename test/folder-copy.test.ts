@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { FolderCopy } from "../src/folder-copy.ts";
 import { lock } from "../src/ledger-lock.ts";
@@ -8,7 +8,8 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { copiedFolder } from "./helpers/copied-folder.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
-test("what a save waited for its turn counts toward its wait for a bucket that does not answer", async (t) => {
+/** How long a save waits for a bucket that does not answer, after it waited `turnMs` for its turn. */
+async function waitAfter(t: TestContext, turnMs: number): Promise<number> {
   const dir = await tempDir("folder-copy");
   cleanupLast(t, dir);
   const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields: {} });
@@ -39,12 +40,22 @@ test("what a save waited for its turn counts toward its wait for a bucket that d
   const saved = assert.rejects(index.put({ id: "b", markdown: "a lantern" }), {
     code: "unavailable",
   });
-  // The save waits 43 seconds for its turn.
-  t.mock.method(performance, "now", () => now() + 43_000);
+  t.mock.method(performance, "now", () => now() + turnMs);
   turn.release();
   const began = now();
   await saved;
-  assert.ok(now() - began < 20_000, "it does not wait 45 seconds more");
+  return now() - began;
+}
+
+test("what a save waited for its turn counts toward its wait for a bucket that does not answer", async (t) => {
+  const waited = await waitAfter(t, 43_000);
+  assert.ok(waited > 4_000, "it still waits some seconds for the bucket");
+  assert.ok(waited < 15_000, "it is answered within a minute of its call");
+});
+
+test("a save that waited 55 seconds for its turn is answered before a caller that waits a minute gives up", async (t) => {
+  // The least time a save waits for the bucket, 5 seconds, would end after the minute.
+  assert.ok((await waitAfter(t, 55_000)) < 4_500);
 });
 
 test("a save is confirmed once the copy has it, and does not wait for the deletes after it", async (t) => {

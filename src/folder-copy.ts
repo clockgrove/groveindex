@@ -96,8 +96,10 @@ const CALLER_MS = 60_000;
  * than its caller waits for an answer.
  */
 const CONFIRM_MS = 45_000;
-/** What a save whose other work took all of that still waits. */
+/** What a save whose other work took most or all of that still waits, while its caller does. */
 const LEAST_MS = 5_000;
+/** When such a wait ends at the latest, counted the same way: the answer has to reach the caller. */
+const ANSWER_MS = CALLER_MS - 3_000;
 /** How long a start waits for its first publish. */
 const START_MS = 60_000;
 /** How often a takeover tries to swap `current` before a writer that keeps changing it. */
@@ -114,7 +116,7 @@ function giveUpAt(): number {
   const now = performance.now();
   const began = operation()?.startedAt ?? now;
   if (now - began >= CALLER_MS) return now + CONFIRM_MS;
-  return Math.max(began + CONFIRM_MS, now + LEAST_MS);
+  return Math.max(began + CONFIRM_MS, Math.min(now + LEAST_MS, began + ANSWER_MS));
 }
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
