@@ -86,6 +86,10 @@ const keyPart = (s: string): string =>
  */
 const rowKey = (tree: string, path: string, view: string): string =>
   `${keyPart(tree)}:${keyPart(path)}#${view}`;
+
+/** The key of a view that a source loaded, by the name its rows have. */
+export const viewKey = ({ tree, path, view }: Pick<Row, "tree" | "path" | "view">): string =>
+  rowKey(tree, path, keyPart(view));
 /** The `view` under which an audio clip's vector is cached. */
 export const AUDIO_VIEW = "#audio";
 /** The `view` under which a video clip's vector is cached. */

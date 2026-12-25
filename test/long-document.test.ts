@@ -40,6 +40,11 @@ async function open() {
     if (kind) reads.push({ limit: q.limit, kind, rows: hits.length });
     return hits;
   };
+  const topScore = store.topScore!.bind(store);
+  store.topScore = async (text, filter) => {
+    reads.push({ limit: 1, kind: "text", rows: 1 });
+    return topScore(text, filter);
+  };
   locals.push(index);
   return { index, reads };
 }

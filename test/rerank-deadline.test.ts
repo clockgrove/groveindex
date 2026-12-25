@@ -35,11 +35,11 @@ it("does not start reranking after cancellation during candidate lookup", async 
     await cleanup(dir);
   });
   const controller = new AbortController();
-  const query = store.query.bind(store);
-  store.query = async (request) => {
-    const hits = await query(request);
-    if (request.filter?.some((term) => term.field === "view")) controller.abort();
-    return hits;
+  // The candidates' rows are read by key, after the ranking.
+  const scan = store.scan.bind(store);
+  store.scan = async function* (filter) {
+    yield* scan(filter);
+    if (filter.some((term) => term.field === "key")) controller.abort();
   };
   await assert.rejects(
     index.find({ words: "garden", mode: "keyword", signal: controller.signal }),
