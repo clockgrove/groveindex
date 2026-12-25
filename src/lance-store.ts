@@ -2474,6 +2474,9 @@ export class LanceStore implements Store {
     // nothing of them is left beside the ledger's file: until then the erasure is not done.
     ledger.write(() => {
       for (const { ids: _, ...removal } of removals) ledger.erasure(removal.id, removal);
+      // The copy may name them too, where it lists what a restore left out.
+      if (ledger.copied() && (this.copy?.names(removals) ?? true))
+        ledger.mark("forget", randomUUID());
     });
     if (!ledger.checkpoint()) return this.tendLater();
     ledger.write(() => {

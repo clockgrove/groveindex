@@ -97,7 +97,7 @@ export interface Current {
   restored?: Restored;
 }
 
-/** An erasure cuts a new base for the ledger, and no name of a document stays beside that. */
+/** After one of the documents it names was removed, by the mark `forget` of the ledger. */
 const withoutIds = ({ notInIt, cancelled, ...restored }: Restored): Restored => ({
   ...restored,
   notInIt: { count: notInIt.count },
@@ -1000,6 +1000,7 @@ export class BucketCopy {
       base?: string;
       dropped?: string[];
       erased?: number;
+      forget?: string;
     } = {},
   ) {
     const { ledger } = this.options;
@@ -1013,6 +1014,7 @@ export class BucketCopy {
       }
       // An erase since the base was cut keeps its request.
       if (by.base && ledger.marks().base === by.base) ledger.mark("base", undefined);
+      if (by.forget && ledger.marks().forget === by.forget) ledger.mark("forget", undefined);
       if (by.dropped?.length) this.undropped(by.dropped);
       if (by.erased) ledger.dropErasing(by.erased);
       ledger.published(record.ledger.through ?? 0);
@@ -1422,7 +1424,8 @@ export class BucketCopy {
     if (erasures.length) record.erasures = erasures;
     else delete record.erasures;
     if (this.options.restored) record.restored = this.options.restored;
-    else if (base && record.restored) record.restored = withoutIds(record.restored);
+    const { forget } = ledger.marks();
+    if (forget && record.restored) record.restored = withoutIds(record.restored);
     this.atHome();
     const { landed, now } = await swap(bucket, JSON.stringify(record), from?.etag, {
       closed,
@@ -1448,7 +1451,7 @@ export class BucketCopy {
     // Only now is the reply certain: what the old record named and the new one does not can
     // never be named again.
     const garbage = [...(last?.names ?? []), ...queue].filter((name) => !names.has(name));
-    this.landed(record, { queue: files, garbage, again, base, dropped, erased });
+    this.landed(record, { queue: files, garbage, again, base, dropped, erased, forget });
     this.last = { record, etag: now!.etag, names, queue: files, manifests };
     this.changed = performance.now();
     this.sent.clear();

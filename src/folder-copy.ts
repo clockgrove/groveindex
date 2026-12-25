@@ -39,6 +39,7 @@ import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Restored } from "./contract/backup.ts";
 import type { LanceStore } from "./lance-store.ts";
+import type { Removal } from "./removal.ts";
 import { clearRestoring, restoreInto, restoreSnapshot, Uncertain } from "./restore.ts";
 import {
   ADOPTING,
@@ -464,16 +465,38 @@ export class FolderCopy {
 
   /**
    * After a removal by id, or of a whole collection: has the copy forget these names where it lists
-   * what a restore left out. Until its next publish the removal is not complete.
+   * what a restore left out, also of documents the index does not hold. Until its next publish the
+   * removal is not complete.
    */
   async forget(collection: string, ids: string[] | undefined): Promise<void> {
-    const { notInIt, cancelled } = this.copy?.record?.restored ?? {};
-    const named = [...(notInIt?.ids ?? []), ...(cancelled?.ids ?? [])];
-    if (!named.some((one) => one.collection === collection && (!ids || ids.includes(one.id))))
+    if (!this.lists((one) => one.collection === collection && (!ids || ids.includes(one.id))))
       return;
-    this.ledger.rebase();
+    this.ledger.write(() => {
+      this.ledger.mark("forget", randomUUID());
+      this.ledger.rebase();
+    });
     if (this.savedInCopy) await this.confirmed();
     else await this.reach();
+  }
+
+  private lists(which: (one: { collection: string; id: string }) => boolean): boolean {
+    const { notInIt, cancelled } = this.copy?.record?.restored ?? {};
+    return [...(notInIt?.ids ?? []), ...(cancelled?.ids ?? [])].some(which);
+  }
+
+  /** Whether the list of what a restore left out can name a document of these removals. */
+  names(removals: Removal[]): boolean {
+    // Without the record it is not known.
+    if (!this.copy?.record) return true;
+    return removals.some(
+      ({ replaced, ids, unused, unusedIn }) =>
+        !replaced &&
+        this.lists(({ collection, id }) =>
+          ids
+            ? ids[collection]?.includes(id) === true
+            : unused && (!unusedIn || unusedIn.includes(collection)),
+        ),
+    );
   }
 
   /**
