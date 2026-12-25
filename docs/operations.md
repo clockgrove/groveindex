@@ -398,7 +398,7 @@ The stages of `groveindex_ingest_stage_duration_seconds`. Some hold others, and 
 | Stage | What it is |
 | --- | --- |
 | `queue` | Took documents from the queue, and read what the index holds of them. |
-| `make` | Made one document ready to be written: `convert`, `embed` and the writes of the vector cache between documents included. |
+| `make` | Made one document ready to be written: `convert`, `embed` and the writes of the vector cache between documents included. Where a [hosted model](#documents-of-a-job-and-a-hosted-model) embeds text, the first document of a group has the requests for all of it. |
 | `convert` | Read one document from the queue and converted it. |
 | `embed` | One embedder call. |
 | `cache` | Wrote finished vectors to the vector cache. |
@@ -410,6 +410,17 @@ The stages of `groveindex_ingest_stage_duration_seconds`. Some hold others, and 
 | `ledger` | Wrote the folder's ledger, which holds the queue. |
 | `upkeep` | One upkeep of the folder: it merges files, writes the indexes and erases what was removed. Saves start it too. |
 | `copy` | One publish of the folder's copy in a bucket. Saves start it too. |
+
+### Documents of a job and a hosted model
+
+A job works in steps, each of up to 64 waiting documents. For a [hosted text model](hosted.md), a step sends the texts of its short documents together, in as few requests as the model's limits on inputs and tokens allow. So 64 notes of one sentence are one request to a model that takes 100 texts, and 64 to one that takes a single text. Each hosted space gets its own requests.
+
+- **Which documents.** Those sent as text, Markdown or a canonical document of up to 64 KiB. Files, pictures, sound and long documents are made one after the other. The converted text and the vectors that a step holds take about as much memory as [one document may](#memory), and the documents that do not fit go in a later request.
+- **What is kept.** Each answer is written to the vector cache, in one write, before the next request is sent. A server that is killed pays again for the requests that were under way, and for no other. What a document that was removed or saved again meanwhile was made of is not written.
+- **A text the model refuses.** The request is sent again in halves until that text is alone. Its document fails with its own error, and the others are kept.
+- **A busy service.** After a 429 or a failure of the service, the step sends that space nothing more. The documents without an answer wait, and are sent together again. This counts as no failed try of theirs. After any other failure, such as a lost connection, each document of the request has one failed try of three, and is then sent alone.
+
+A single save sends its own request at once and waits for no other document.
 
 What to watch:
 
