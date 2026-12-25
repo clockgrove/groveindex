@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import * as lancedb from "@lancedb/lancedb";
 import { loaded, stepsOf } from "../bench/container/proof.ts";
 import { load, tooSlow } from "../bench/container/restart.ts";
 import { GroveIndexClient } from "../src/client.ts";
@@ -8,8 +9,9 @@ import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
+import { within } from "./helpers/until.ts";
 
-test("the load bench says where the time of a job of 100 goes, step by step, and times a load", async (t) => {
+async function served(t: TestContext) {
   const dir = await tempDir("bench-load");
   cleanupLast(t, dir);
   const embedder = new CountingEmbedder();
@@ -21,12 +23,22 @@ test("the load bench says where the time of a job of 100 goes, step by step, and
     metricsKeys: [scraper.entry],
     log: () => {},
   });
-  t.after(() => server.close());
+  const held = Promise.withResolvers<void>();
+  t.after(() => {
+    // A failed assertion must not leave the server waiting for an upkeep as it closes.
+    held.resolve();
+    return server.close();
+  });
   const client = new GroveIndexClient({ url: server.url, key: bearer });
   const metrics = async () => {
     const headers = { authorization: `Bearer ${scraper.secret}` };
     return (await fetch(`${server.url}/metrics`, { headers })).text();
   };
+  return { dir, embedder, client, metrics, held };
+}
+
+test("the load bench says where the time of a job of 100 goes, step by step, and times a load", async (t) => {
+  const { embedder, client, metrics } = await served(t);
   const lines: string[] = [];
   const said = await loaded({ client, metrics, log: (line) => lines.push(line) }, 100, 100);
   assert.match(said, /^Load: 100 notes, submitted after /);
@@ -64,41 +76,67 @@ test("the load bench says where the time of a job of 100 goes, step by step, and
   assert.equal((await client.status()).documents, 120);
 });
 
-const running = (upkeep: number) => [
-  `groveindex_ingest_stage_running{stage="upkeep"} ${upkeep}`,
-  'groveindex_ingest_stage_running{stage="copy"} 0',
-];
+/**
+ * Holds the next upkeep of a folder's tables in its merge, beside which jobs go on. `begun` resolves
+ * once it is there, and it goes on after `until`.
+ */
+async function holdUpkeep(t: TestContext, dir: string, until: Promise<void>) {
+  const begun = Promise.withResolvers<void>();
+  const db = await lancedb.connect(dir);
+  const [name] = await db.tableNames();
+  const table = await db.openTable(name!);
+  const tables = Object.getPrototypeOf(table) as typeof table;
+  table.close();
+  const { optimize } = tables;
+  const held = t.mock.method(tables, "optimize", async function (this: typeof table, ...args) {
+    // The first upkeep of a server deletes under the step lock, and a job would wait for that.
+    if (args[0]?.deleteUnverified) return optimize.apply(this, args);
+    held.mock.restore();
+    begun.resolve();
+    await until;
+    return optimize.apply(this, args);
+  } as typeof optimize);
+  return { begun: begun.promise };
+}
 
-test("the steps wait for an upkeep that is at work, and say when it was not over", async () => {
-  const start = Date.now();
-  /** A server that commits at once, and whose upkeep of 5 seconds is over after `upkeepMs`. */
-  const server = (upkeepMs: number) => {
-    const over = () => Number(Date.now() - start >= upkeepMs);
-    let commits = 0;
-    const status = { job: "j", outcome: "committed" };
-    return {
-      client: {
-        submit: async () => status,
-        job: async () => status,
-      } as unknown as GroveIndexClient,
-      metrics: async () =>
-        [
-          `groveindex_ingest_stage_duration_seconds_count{stage="commit"} ${commits++}`,
-          `groveindex_ingest_stage_duration_seconds_count{stage="upkeep"} ${over()}`,
-          `groveindex_ingest_stage_duration_seconds_sum{stage="upkeep"} ${5 * over()}`,
-          ...running(1 - over()),
-        ].join("\n"),
-    };
-  };
+test("the steps wait for a server's upkeep that is at work, and say when it was not over", {
+  timeout: 120_000,
+}, async (t) => {
+  const { dir, client, metrics, held } = await served(t);
+  await client.put({ id: "first", markdown: "A cobalt harbour." });
+  const upkeep = await holdUpkeep(t, dir, held.promise);
+  // More passages than an upkeep leaves outside the text index.
+  const markdown = Array.from({ length: 8 }, (_, i) => `# Part ${i}\n\nAn amber line.`).join(
+    "\n\n",
+  );
+  await client.submit({
+    documents: Array.from({ length: 100 }, (_, i) => ({ id: `n-${i}`, markdown })),
+  });
+  await within(upkeep.begun, "an upkeep at work");
+
   const lines: string[] = [];
   const log = (line: string) => lines.push(line);
-  // It takes far longer than the time without news that ends the wait.
-  assert.doesNotMatch(await loaded({ ...server(500), log }, 100, 50), /Incomplete/);
-  assert.ok(lines.includes("| Upkeep, beside it | 1 | 5.00 | 50.0 |"), lines.join("\n"));
+  const upkeeps = () => lines.find((line) => line.startsWith("| Upkeep, beside it"))!;
+  const cut = await loaded({ client, metrics, log }, 100, 50, 500);
+  assert.match(cut, /Incomplete: not over, and not timed: upkeep\.$/);
+  assert.match(upkeeps(), /INCOMPLETE/);
+
+  // It goes on for far longer than the time without news that ends the wait.
   lines.length = 0;
-  const said = await loaded({ ...server(60_000), log }, 100, 50, 200);
-  assert.match(said, /Incomplete: not over, and not timed: upkeep\.$/);
-  assert.ok(lines.some((line) => line.startsWith("| Upkeep, beside it: INCOMPLETE")));
+  let after = "";
+  let looks = 0;
+  const watched = async () => {
+    after = await metrics();
+    if (++looks === 20) held.resolve();
+    return after;
+  };
+  const whole = await loaded({ client, metrics: watched, log }, 101, 50);
+  assert.ok(looks > 20, `${looks} looks`);
+  assert.doesNotMatch(whole, /Incomplete/);
+  const [, name, times] = upkeeps().split("|");
+  assert.equal(name!.trim(), "Upkeep, beside it");
+  assert.ok(Number(times) > 0, upkeeps());
+  assert.match(after, /^groveindex_ingest_stage_running\{stage="upkeep"\} 0$/m);
 });
 
 test("the table gives what the job added, for each document", () => {
@@ -108,7 +146,9 @@ test("the table gives what the job added, for each document", () => {
         `groveindex_ingest_stage_duration_seconds_count{stage="${stage}"} ${count}`,
         `groveindex_ingest_stage_duration_seconds_sum{stage="${stage}"} ${sum}`,
       ])
-      .concat(running(0))
+      .concat(
+        ["upkeep", "copy"].map((stage) => `groveindex_ingest_stage_running{stage="${stage}"} 0`),
+      )
       .join("\n");
   const table = stepsOf(text(2, 1), text(5, 4), 100);
   assert.ok(table.includes("| Embedding | 3 | 3.00 | 30.0 |"), table.join("\n"));

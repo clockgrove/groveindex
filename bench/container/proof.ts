@@ -106,12 +106,21 @@ export async function removal(o: Deployed, waitMs = 15 * 60_000): Promise<string
   return `Removal: answered after ${answered}, complete after ${complete}. No object of ${(await o.names()).length} holds its ${vectors ? "text or its vector" : "text"}.`;
 }
 
+/** The server's own samples, by name and labels. */
+const samplesOf = (text: string) =>
+  new Map(
+    text.split("\n").flatMap((line): [string, number][] => {
+      const found = /^(groveindex_\w+(?:\{[^}]*\})?) (\S+)$/.exec(line);
+      return found ? [[found[1]!, Number(found[2])]] : [];
+    }),
+  );
+
 /** The sums of a server's histograms, by name and labels. */
 const sums = (text: string) =>
   new Map(
-    text.split("\n").flatMap((line): [string, number][] => {
-      const found = /^(groveindex_\w+?)_(sum|count)(\{[^}]*\})? (\S+)$/.exec(line);
-      return found ? [[`${found[1]}${found[3] ?? ""} ${found[2]}`, Number(found[4])]] : [];
+    [...samplesOf(text)].flatMap(([key, value]): [string, number][] => {
+      const found = /^(\w+?)_(sum|count)(\{.*)?$/.exec(key);
+      return found ? [[`${found[1]}${found[3] ?? ""} ${found[2]}`, value]] : [];
     }),
   );
 
@@ -130,13 +139,15 @@ const STEPS: [what: string, stages: string[]][] = [
 /** What the server does beside a job, and goes on with after it. Each is timed once it is over. */
 const BESIDE = ["upkeep", "copy"];
 /** Which of these the server is still at, or has yet to do. */
-const unfinished = (metrics: string) =>
-  BESIDE.filter((name) => {
-    const gauge = `groveindex_ingest_stage_running{stage="${name}"} `;
-    const line = metrics.split("\n").find((line) => line.startsWith(gauge));
-    if (!line) throw new Error(`The server's metrics do not say whether its ${name} is over.`);
-    return Number(line.slice(gauge.length)) > 0;
+const unfinished = (metrics: string) => {
+  const samples = samplesOf(metrics);
+  return BESIDE.filter((name) => {
+    const running = samples.get(`groveindex_ingest_stage_running{stage="${name}"}`);
+    if (running === undefined)
+      throw new Error(`The server's metrics do not say whether its ${name} is over.`);
+    return running > 0;
   });
+};
 const stageOf = (name: string) => `groveindex_ingest_stage_duration_seconds{stage="${name}"}`;
 
 /**
