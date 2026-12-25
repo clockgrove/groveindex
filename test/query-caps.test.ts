@@ -73,6 +73,13 @@ it("rejects query caps over HTTP before resolving examples, fields or collection
     code: "invalid_input",
     details: { cap: "maxCollections", maximum: queryCaps.maxCollections },
   });
+  await assert.rejects(
+    remote.findCollections(["notes", "logs"], {
+      words: "one two three four",
+      merge: { examples: [0] },
+    }),
+    { code: "invalid_input", details: { cap: "maxWords", maximum: queryCaps.maxWords } },
+  );
   await assert.rejects(remote.exampleVector({ audio: Buffer.alloc(5).toString("base64") }), {
     code: "invalid_input",
     details: { cap: "maxLikeBytes", maximum: 4 },
@@ -202,7 +209,7 @@ it("admits MCP reads and checks count and cumulative bytes before opening more f
     await tenant.close();
     await cleanup(folder);
   });
-  const find = async (...files: string[]) => {
+  const ask = async (args: object) => {
     const response = await tenant.mcp!(
       new Request("http://localhost/mcp", {
         method: "POST",
@@ -214,13 +221,14 @@ it("admits MCP reads and checks count and cumulative bytes before opening more f
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "find", arguments: { like: files.map((file) => ({ file })) } },
+          params: { name: "find", arguments: args },
         }),
       }),
     );
     const { result } = (await response.json()) as { result: { content: { text: string }[] } };
     return JSON.parse(result.content[0]!.text).error;
   };
+  const find = (...files: string[]) => ask({ like: files.map((file) => ({ file })) });
   const missing = "missing.jpg";
   await tenant.read(async () => {
     const error = await find(missing);
@@ -233,4 +241,7 @@ it("admits MCP reads and checks count and cumulative bytes before opening more f
   await writeFile(join(folder, "one.jpg"), "one");
   assert.deepEqual((await find("one.jpg", "one.jpg")).details, { cap: "maxLikeBytes", maximum: 4 });
   assert.equal(await find("one.jpg"), undefined);
+  const words = "one two three four";
+  for (const like of [undefined, [{ file: "one.jpg" }]])
+    assert.deepEqual((await ask({ words, like })).details, { cap: "maxWords", maximum: 3 });
 });
