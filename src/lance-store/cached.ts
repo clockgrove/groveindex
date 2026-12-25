@@ -14,6 +14,9 @@ const contentWhere = (keys: { sha256: string }[]) =>
   `sha256 IN (${sqlList([...new Set(keys.map(({ sha256 }) => sha256))])})`;
 
 export abstract class LanceCached extends LanceIndexes {
+  /** The rows this program added to the cache since its upkeep last found few outside the indexes. */
+  protected cacheAdded = 0;
+
   /** The rows of the cache that have these keys. */
   protected async cachedRows(t: Lance.Table, keys: CacheKey[]): Promise<CacheRecord[]> {
     const asked = new Map(keys.map((key) => [keyOf(key), key]));
@@ -58,24 +61,25 @@ export abstract class LanceCached extends LanceIndexes {
   /**
    * Adds these vectors to the cache, each key once. The caller holds the step lock, so nobody else
    * adds one between the lookup and the write. LanceDB's merge on the three columns of the key
-   * would do both, but it uses no index and reads the keys of the whole cache. So only a vector
-   * that replaces another one is merged.
+   * would do both, but it uses no index and reads the keys of the whole cache. So it is used only
+   * when a vector replaces another one, and then for all of them: the cache is written once.
    */
   protected async addCached(t: Lance.Table, records: CacheRecord[]): Promise<void> {
     const added = new Map(records.map((record) => [keyOf(record), record]));
-    const replaced: CacheRecord[] = [];
+    let replaces = false;
     for (const { vec, ...key } of await this.cachedRows(t, [...added.values()])) {
       const record = added.get(keyOf(key));
       if (!record) continue;
-      added.delete(keyOf(key));
       const same =
         vec.length === record.vec.length && vec.every((n, i) => Object.is(n, record.vec[i]));
-      if (!same) replaced.push(record);
+      if (same) added.delete(keyOf(key));
+      else replaces = true;
     }
-    if (!added.size && !replaced.length) return;
-    const data = (rows: CacheRecord[]) => arrowTable(this.m.lancedb, rows, this.schemas("vectors"));
-    if (added.size) await t.add(await data([...added.values()]));
-    if (replaced.length) await merge(t, [...KEY]).execute(await data(replaced));
+    if (!added.size) return;
+    const data = await arrowTable(this.m.lancedb, [...added.values()], this.schemas("vectors"));
+    if (replaces) await merge(t, [...KEY]).execute(data);
+    else await t.add(data);
+    this.cacheAdded += added.size;
     // Train on the first write. A cache write can outlive an interrupted indexing batch.
     const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
     for (const column of this.scalarColumns("vectors"))

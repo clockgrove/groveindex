@@ -162,7 +162,7 @@ export abstract class LanceFolder {
   /** The step lock this store holds. Two while a long write breathes and the upkeep has it. */
   private readonly slots: { held: Held }[] = [];
 
-  private get slot(): { held: Held } | undefined {
+  protected get slot(): { held: Held } | undefined {
     return this.slots.at(-1);
   }
 

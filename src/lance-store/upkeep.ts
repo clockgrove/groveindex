@@ -4,7 +4,16 @@ import { tryLock } from "../ledger-lock.ts";
 import { endSignal, finishChanges } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
 import { operate, Operation, spent } from "../telemetry.ts";
-import { KEEP_VERSIONS_MS, REPLACED, type Turn, compact, isConflict } from "./compact.ts";
+import type * as Lance from "@lancedb/lancedb";
+import {
+  KEEP_VERSIONS_MS,
+  LOOKUP_ROWS,
+  REPLACED,
+  type Turn,
+  compact,
+  isConflict,
+  slowsLookups,
+} from "./compact.ts";
 import { LanceErasure } from "./erasure.ts";
 
 /** The least time between two looks for replaced files when some wait for a reader or for more changes. */
@@ -139,6 +148,22 @@ export abstract class LanceUpkeep extends LanceErasure {
     return found;
   }
 
+  /** Whether this program has looked for vectors that others left outside the cache's indexes. */
+  private cacheSeen = false;
+
+  /** The vector cache when the rows outside its indexes are about to slow lookups. */
+  private async behindCache(): Promise<Lance.Table | undefined> {
+    const added = this.cacheAdded;
+    if (this.cacheSeen && added <= LOOKUP_ROWS) return undefined;
+    const t = await this.table("vectors", "read");
+    const [index] = t ? await t.listIndices() : [];
+    const stats = index && (await t!.indexStats(index.name));
+    if (stats && slowsLookups(stats)) return t;
+    this.cacheSeen = true;
+    this.cacheAdded -= added;
+    return undefined;
+  }
+
   /** Runs a folder's upkeep now, due or not, unless another program is at it. */
   private async tendNow(): Promise<void> {
     await this.commit();
@@ -164,10 +189,10 @@ export abstract class LanceUpkeep extends LanceErasure {
   }
 
   /**
-   * One call of a folder's upkeep, when rows outside the text index are about to slow searches or
-   * a removal is to be erased. It holds the upkeep lock, so one call runs per folder, and not the
-   * step lock, so saves go on. LanceDB lets a save win a conflict; the call that lost runs again
-   * under the step lock.
+   * One call of a folder's upkeep, when rows outside the text index are about to slow searches,
+   * those outside the cache's indexes to slow lookups, or a removal is to be erased. It holds the
+   * upkeep lock, so one call runs per folder, and not the step lock, so saves go on. LanceDB lets a
+   * save win a conflict; the call that lost runs again under the step lock.
    */
   private async tend(now = false): Promise<void> {
     const over = this.onBeside?.("upkeep");
@@ -186,10 +211,12 @@ export abstract class LanceUpkeep extends LanceErasure {
     await (await import("../parts.ts")).sweepParts(this.dir);
     this.copy?.forgetAhead();
     const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
+    const uncovered = await this.behindCache();
     const erasing = await this.eraseDue();
     const outgrown = this.lookDue ? await this.outgrown() : [];
     this.lookDue = false;
-    if (!behind && !erasing && !this.short && !outgrown.length && !this.putOff) return;
+    if (!behind && !uncovered && !erasing && !this.short && !outgrown.length && !this.putOff)
+      return;
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
     // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
     let alone: { release(): Promise<void> } | undefined;
@@ -232,10 +259,10 @@ export abstract class LanceUpkeep extends LanceErasure {
         alone = undefined;
       }
       const t = behind ?? (this.short ? await this.table(rowsName, "read") : undefined);
+      if (t || uncovered) this.usage = undefined;
+      // An upkeep can write the whole table again. Without the room for that it only deletes.
+      const low = (t || uncovered) && (await this.disk())?.low;
       if (t) {
-        this.usage = undefined;
-        // An upkeep can write the whole table again. Without the room for that it only deletes.
-        const low = (await this.disk())?.low;
         try {
           if (low) await this.pruneHeld(rowsName, cutoff);
           else {
@@ -251,8 +278,10 @@ export abstract class LanceUpkeep extends LanceErasure {
           // One that fails can have replaced indexes before.
           this.usage = undefined;
         }
-        if (cache && low) await this.pruneHeld("vectors", cutoff);
-        else if (cache)
+      }
+      if (cache && (t || uncovered)) {
+        if (low) await this.pruneHeld("vectors", cutoff);
+        else
           await compact(
             cache,
             this.folderOf("vectors"),
@@ -263,7 +292,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       // The work above deleted those of the documents table.
       for (const name of outgrown) if (!t || name !== rowsName) await this.pruneHeld(name, cutoff);
       // The copy takes the new files now, so that the files they replace can go.
-      if ((t || outgrown.length) && this.copy?.savedInCopy) this.copy.soon();
+      if ((t || uncovered || outgrown.length) && this.copy?.savedInCopy) this.copy.soon();
       if (erasing) {
         // An erasure builds every index again, which takes long in a large index: the saves wait
         // for its short steps only, unless that was not enough.

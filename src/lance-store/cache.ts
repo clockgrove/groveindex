@@ -1,6 +1,7 @@
 /** The vector cache, and the jobs that a vendor works on. */
 import { type CacheRecord } from "../documents-table.ts";
 import type { CachedVector, JobRecord } from "../store.ts";
+import { LOOKUP_ROWS } from "./compact.ts";
 import { LanceQueueFiles } from "./queue-files.ts";
 
 const cacheRecords = (embedder: string, vectors: CachedVector[]): CacheRecord[] =>
@@ -27,6 +28,10 @@ export abstract class LanceCache extends LanceQueueFiles {
   /** As `cacheVectors` for several embedders, in one write. */
   async cacheTogether(vectors: Map<string, CachedVector[]>): Promise<void> {
     await this.writeCache([...vectors].flatMap(([embedder, made]) => cacheRecords(embedder, made)));
+    // A long document fills the cache long before a commit, and so does a change of embedders. An
+    // open save is followed by the upkeep anyway. A program's first upkeep deletes files that no
+    // version names, so none starts here beside a write that does not hold the step lock.
+    if (this.cacheAdded > LOOKUP_ROWS && this.slot && !this.pending) this.upkeepSoon();
   }
 
   /** As `cacheVectors`, at the same time as the commit of the open save, which writes their rows. */

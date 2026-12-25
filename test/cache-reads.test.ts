@@ -41,7 +41,7 @@ async function filled(t: TestContext, rows: number) {
 test("a write of new vectors reads as much of a large vector cache as of a small one", {
   skip: process.platform !== "linux" && "the bytes a process reads are counted by Linux alone",
 }, async (t) => {
-  /** What the write itself reads beside its lookup, in the middle one of five. */
+  /** What the middle one of five writes reads beside its lookup, which the next test counts too. */
   const costs = async (rows: number) => {
     const { store } = await filled(t, rows);
     let lookup = 0;
@@ -70,6 +70,47 @@ test("a write of new vectors reads as much of a large vector cache as of a small
   t.diagnostic(`${small} bytes at 20,000 rows, ${large} at 80,000`);
   // The number of a file or a version can have a digit more.
   assert.ok(large <= small + 1024, `${large} bytes at 80,000 rows, ${small} at 20,000`);
+});
+
+test("a cache that grows before any document is committed is read no more at each write", {
+  skip: process.platform !== "linux" && "the bytes a process reads are counted by Linux alone",
+  timeout: 300_000,
+}, async (t) => {
+  /** The rows that wait outside the indexes at the end, and all that a write reads, its lookup too. */
+  const costs = async (rows: number) => {
+    // The indexes are made with the first rows, and the documents table never is.
+    const { store, cache } = await filled(t, 100);
+    await store.ledger(true);
+    /** Writes as a step does, and waits for the upkeep that this makes due. */
+    const write = async (count: number) => {
+      const held = await store.hold();
+      const before = bytesRead();
+      await store.cacheVectors(EMBEDDER, vectors(count));
+      const read = bytesRead() - before;
+      await held.release();
+      await store["idle"]();
+      return read;
+    };
+    const outside = async () => {
+      const [index] = await cache.listIndices();
+      return (await cache.indexStats(index!.name))!.numUnindexedRows;
+    };
+    for (let i = 0; i < 10; i++) await write(rows / 10);
+    const left = await outside();
+    assert.ok(left <= 500, `${left} rows outside the indexes at ${rows}`);
+    // As many as the upkeep leaves there, less those that are written below.
+    if (left < 450) await write(450 - left);
+    // What a lookup reads by the index is in memory after this: the rest is the scan of those rows.
+    await store.cachedVectors(EMBEDDER, vectors(500));
+    const writes: number[] = [];
+    for (let i = 0; i < 5; i++) writes.push(await write(8));
+    assert.ok((await outside()) >= 450);
+    return writes.sort((a, b) => a - b)[2]!;
+  };
+  const [small, large] = [await costs(20_000), await costs(80_000)];
+  t.diagnostic(`${small} bytes at 20,000 rows, ${large} at 80,000`);
+  // The scan is of 450 to 500 rows at both sizes, in one file more or less.
+  assert.ok(large <= small + 16_384, `${large} bytes at 80,000 rows, ${small} at 20,000`);
 });
 
 test("a lookup in the vector cache goes through its index", async (t) => {

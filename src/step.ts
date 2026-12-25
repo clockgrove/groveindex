@@ -65,9 +65,9 @@ import { heardOtherwise, hearing, markOf } from "./transcriber.ts";
 /** The documents one step takes. A save waits for at most one step of another's work. */
 const STEP_DOCUMENTS = 64;
 /**
- * A job's finished vectors go to the vector cache in groups: once those that wait took this long to
- * make together, which is the most a killed program leaves to be made again. A step makes two such
- * groups at most, and commits.
+ * A job's finished vectors go to the vector cache in groups: before those that wait and the next
+ * document or span take longer than this to make together, which is about the most a killed program
+ * leaves to be made again. A step makes two such groups at most, and commits.
  */
 const CACHE_WORK_MS = 2000;
 /** How often a document of a job is tried before it has failed. */
@@ -321,8 +321,11 @@ export class FolderSaves {
   private uncached: { seq: number; resets: number; vectors: StagedWrites["vectors"] }[] = [];
   /** How long the documents of `uncached` took to make together, by this clock. */
   private uncachedMs = 0;
-  /** Whether the step of the jobs has written a group of them, and whether it has made its last one. */
-  private group = { written: false, last: false };
+  /**
+   * Whether the step of the jobs has written a group of them, whether it has made its last one, and
+   * the longest that one document or span took it.
+   */
+  private group = { written: false, last: false, longestMs: 0 };
   /** The long document that such a step ended in, for the next one: its first `spans` are in the vector cache. */
   private halfway?: {
     seq: number;
@@ -1271,7 +1274,7 @@ export class FolderSaves {
             const began = performance.now();
             const files = new Map<string, QueueFile>();
             let bytes = 0;
-            this.group = { written: false, last: false };
+            this.group = { written: false, last: false, longestMs: 0 };
             for (const row of rows) {
               // The rest is made in the next steps: what is made stays in memory for the commit.
               if (bytes > this.documentLimit || this.group.last) break;
@@ -1759,7 +1762,7 @@ export class FolderSaves {
       for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];
     };
     // A long source is embedded span by span. The vectors of those that ended go to the vector
-    // cache in groups too, so a step that is cut off repeats one group and one span at most.
+    // cache in groups too, so a step that is cut off repeats about one group at most.
     const versions = {
       format: host.transcriber ? `1+${host.transcriber.id}@${host.transcriber.revision}` : "1",
       embedder: host.spaces.map(embedderKey).join(","),
@@ -1784,7 +1787,8 @@ export class FolderSaves {
         await done(span.staged.vectors);
         for (const [embedder, vectors] of span.staged.vectors)
           await store.cacheVectors(embedder, [...vectors.values()]);
-        if (job && this.group.last && i + 1 < spans.length) {
+        // Also after the last span: the document's own text is embedded once these are written.
+        if (job && this.group.last) {
           this.halfway = { seq: row.seq, resets, prepared, counts, spans: i + 1 };
           return undefined;
         }
@@ -1835,8 +1839,9 @@ export class FolderSaves {
 
   /**
    * Keeps the vectors that `ms` of work made of the waiting save `seq` for the folder's vector
-   * cache. Those that wait are written once they took long enough to make. The second time that is
-   * so in a step, the step ends instead, and writes them before its commit.
+   * cache. Those that wait are written before the work on one more, as long as the step's longest,
+   * could pass the limit. The second time that is so in a step, the step ends instead, and writes
+   * them before its commit.
    */
   private async cache(seq: number, vectors: StagedWrites["vectors"], ms: number) {
     if (![...vectors.values()].some((cached) => cached.size)) return;
@@ -1844,7 +1849,9 @@ export class FolderSaves {
     this.uncachedMs += ms;
     // What a hosted model made was paid for, however short the work.
     if (this.host.hosted) return this.cacheMade();
-    if (this.uncachedMs <= CACHE_WORK_MS) return;
+    this.group.longestMs = Math.max(this.group.longestMs, ms);
+    // The next one can take as long, and a kill in it would lose it with those that wait.
+    if (this.uncachedMs + this.group.longestMs <= CACHE_WORK_MS) return;
     if (this.group.written) this.group.last = true;
     else {
       this.group.written = true;
