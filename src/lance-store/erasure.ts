@@ -194,7 +194,11 @@ export abstract class LanceErasure extends LanceBeside {
     await Promise.all(
       [...Map.groupBy(paths, (path) => path.split("/")[0]!)].map(async ([folder, table]) => {
         const name = folder.replace(/\.lance$/, "");
-        const t = await this.table(name, "read").catch(() => undefined);
+        // The writer before can have dropped it. One that cannot be opened may still have rows.
+        const t = await this.table(name, "read").then(
+          (found) => found ?? ("gone" as const),
+          () => undefined,
+        );
         // A version goes before the files it names. One that stays keeps those of its table alone.
         const { versions = [], others = [] } = Object.groupBy(table, (path) =>
           path.includes("/_versions/") ? "versions" : "others",

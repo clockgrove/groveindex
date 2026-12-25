@@ -263,7 +263,8 @@ export class FolderCopy {
   private readonly shows?: (versions: Map<string, number>) => void;
   /** Told when each publish begins, and through what it answers when that is over. */
   private readonly published?: () => (seconds?: number) => void;
-  private readonly onPublished?: OnPublished;
+  /** Told what each publish of the copy sent, once it is over. A server sets it on an open one too. */
+  onPublished?: OnPublished;
   /** The mark of the record that was last told. */
   private shown?: string;
   /** What the other programs of the folder were last told. */
@@ -420,7 +421,7 @@ export class FolderCopy {
         format: FOLDER_FORMAT_VERSION,
         onFailure: (error) => this.failed(error),
         ...(this.published && { onPublish: this.published }),
-        ...(this.onPublished && { onPublished: this.onPublished }),
+        onPublished: (sent) => this.onPublished?.(sent),
         ...(this.takeOver && { takeOver: { url: this.takeOver.url } }),
       });
       try {

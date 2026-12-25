@@ -12,28 +12,33 @@ export interface Optimized {
  * The rows outside the index of `column`, all that have a vector when it has none yet. Without a
  * column, those outside the text index, or the first index of a table without one.
  */
-async function rowsBehind(t: Lance.Table, column?: string): Promise<number> {
+async function rowsBehind(t: Lance.Table, column?: string): Promise<number | undefined> {
   const all = await t.listIndices();
   const index =
     column === undefined
       ? (all.find(({ columns }) => columns[0] === "_searchText") ?? all[0])
       : all.find(({ columns }) => columns.includes(column));
-  if (index) return (await t.indexStats(index.name))?.numUnindexedRows ?? 0;
+  if (index) return (await t.indexStats(index.name))?.numUnindexedRows;
   return column === undefined ? 0 : t.countRows(`array_element(${column}, 1) IS NOT NULL`);
 }
 
 /**
  * Runs one piece of an upkeep and adds it to `did`, unless it changed nothing, as when the work
- * answers false. One `optimize` can
- * do several kinds of work: it counts as the `kind` it was called for, if it did that.
+ * answers false. One `optimize` can do several kinds of work: it counts as the `kind` it was called
+ * for, if it did that. No row waits in a table that is `gone`. Without `t`, nothing is known of them.
  */
 export async function noted(
   did: UpkeepWork[],
-  { kind, table, t, column }: { kind: WorkKind; table: string; t?: Lance.Table; column?: string },
+  {
+    kind,
+    table,
+    t,
+    column,
+  }: { kind: WorkKind; table: string; t?: Lance.Table | "gone"; column?: string },
   work: () => Promise<Optimized | boolean | undefined | void>,
 ): Promise<void> {
   // What the log says must not end an upkeep.
-  const behind = t && (await rowsBehind(t, column).catch(() => undefined));
+  const behind = t === "gone" ? 0 : t && (await rowsBehind(t, column).catch(() => undefined));
   const began = performance.now();
   const add = (kind: WorkKind, failed?: true) =>
     did.push({

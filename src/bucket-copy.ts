@@ -606,7 +606,7 @@ async function send<T>(
 /**
  * Uploads under a name that must be new. A name that is taken must hold as many bytes. With
  * `check`, an earlier try may have uploaded the file, so the name is looked at first. Answers
- * whether it had to be uploaded.
+ * whether this call uploaded it: false when the file was there, also when only a refusal says so.
  */
 export async function create(
   bucket: Bucket,
@@ -694,6 +694,7 @@ export async function create(
   } catch (error) {
     if (!refused(error)) throw error;
     same(await there());
+    return false;
   }
   return true;
 }

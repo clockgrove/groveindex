@@ -4,7 +4,7 @@
  */
 import type { GroveIndexClient } from "../../src/client.ts";
 import { stepsOf, still } from "./proof.ts";
-import { type Save, slowest } from "./slow.ts";
+import { type Save, saySlowest } from "./slow.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -29,7 +29,8 @@ const LAST = 1_000;
 
 /**
  * Loads short notes in jobs of 200, one job after the other. With `server`, says from the server's
- * metrics where the time of the last 1,000 went, and from its log what ran beside the slowest jobs.
+ * metrics where the time of the last 1,000 went, and from its log what ran beside the slowest jobs:
+ * also when the load fails, with the job that did.
  */
 export async function load(
   client: GroveIndexClient,
@@ -52,43 +53,60 @@ export async function load(
   const saves: Save[] = [];
   const last = Math.max(0, documents - (server?.last ?? LAST));
   let before: string | undefined;
-  while (loaded < documents && Date.now() - start < limitMs) {
-    if (loaded === last) before = await server?.metrics();
-    // A job ends where the last documents begin.
-    const size = Math.min(200, (loaded < last ? last : documents) - loaded);
-    const began = Date.now();
-    const { job } = await client.submit({
-      documents: Array.from({ length: size }, (_, i) => ({
-        id: `short-${loaded + i}`,
-        markdown: `# Note ${loaded + i}\n\nA short note about a lantern, number ${loaded + i}.`,
-      })),
-    });
-    let status = await client.job(job);
-    while (status.outcome === "running") {
-      await sleep(500);
-      status = await client.job(job);
-    }
-    if (status.outcome !== "committed") throw new Error(`A job ended ${status.outcome}.`);
+  /** The job under way: its documents, and when it was sent. */
+  let sent: { what: string; began: number } | undefined;
+  const ended = (failed?: true) => {
+    if (!sent) return;
     const at = Date.now();
-    saves.push({
-      what: `Documents ${loaded + 1} to ${loaded + size}`,
-      at,
-      ms: at - began,
-    });
-    loaded += size;
-    if (Math.floor(loaded / 1000) > Math.floor((loaded - size) / 1000))
-      log(`Loaded ${loaded} after ${seconds(Date.now() - start)}. ${await machine()}.`);
+    saves.push({ what: sent.what, at, ms: at - sent.began, ...(failed && { failed }) });
+    sent = undefined;
+  };
+  /** The metrics once the work of the jobs is over: before that, neither its time nor its line is there. */
+  const settled = (from: NonNullable<typeof server>) =>
+    still(from.metrics, from.stillMs ?? 20_000, 15 * 60_000);
+  const saySlow = async (from: NonNullable<typeof server>) => {
+    log("\nThe slowest jobs, and what the server's log says ran beside each:\n");
+    await saySlowest(saves, from.work, log);
+  };
+  try {
+    while (loaded < documents && Date.now() - start < limitMs) {
+      if (loaded === last) before = await server?.metrics();
+      // A job ends where the last documents begin.
+      const size = Math.min(200, (loaded < last ? last : documents) - loaded);
+      sent = { what: `Documents ${loaded + 1} to ${loaded + size}`, began: Date.now() };
+      const { job } = await client.submit({
+        documents: Array.from({ length: size }, (_, i) => ({
+          id: `short-${loaded + i}`,
+          markdown: `# Note ${loaded + i}\n\nA short note about a lantern, number ${loaded + i}.`,
+        })),
+      });
+      let status = await client.job(job);
+      while (status.outcome === "running") {
+        await sleep(500);
+        status = await client.job(job);
+      }
+      if (status.outcome !== "committed") throw new Error(`A job ended ${status.outcome}.`);
+      ended();
+      loaded += size;
+      if (Math.floor(loaded / 1000) > Math.floor((loaded - size) / 1000))
+        log(`Loaded ${loaded} after ${seconds(Date.now() - start)}. ${await machine()}.`);
+    }
+    if (loaded < documents) throw new Error(`Only ${loaded} of ${documents} were loaded.`);
+  } catch (error) {
+    ended(true);
+    if (server) {
+      await settled(server).catch((why) => log(`The server's work was not waited for: ${why}`));
+      await saySlow(server);
+    }
+    throw error;
   }
   const took = Date.now() - start;
-  if (loaded < documents) throw new Error(`Only ${loaded} of ${documents} were loaded.`);
   if (server) {
-    // Before the job's work is over, neither its time nor its line is there.
-    const after = await still(server.metrics, server.stillMs ?? 20_000, 15 * 60_000);
+    const after = await settled(server);
     const told = documents - last;
     log(`\nWhere the time of the last ${told} documents went. The steps overlap:\n`);
     for (const line of stepsOf(before!, after, told)) log(line);
-    log("\nThe slowest jobs, and what the server's log says ran beside each:\n");
-    for (const line of slowest(saves, await server.work())) log(line);
+    await saySlow(server);
   }
   return {
     line: `Load: ${documents} notes of one sentence in ${(took / 60_000).toFixed(1)} min, ${Math.round(took / loaded)} ms for each.`,

@@ -1,15 +1,30 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  ListMultipartUploadsCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+  S3ServiceException,
+} from "@aws-sdk/client-s3";
+import { create } from "../src/bucket-copy.ts";
+import { copyBucket } from "../src/folder-copy.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
-import type { StoreSpec } from "../src/open-store.ts";
+import { openStore, type StoreSpec } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
+import { slots } from "../src/several.ts";
 import type { UpkeepWork } from "../src/telemetry.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -28,12 +43,13 @@ const documents = (count: number, from = 0) =>
     fields: { colour: "vermilion" },
   }));
 
-async function served(t: TestContext, store: StoreSpec) {
+/** Serves the index of a folder, or one that is open already. */
+async function served(t: TestContext, from: StoreSpec | LocalIndex) {
   const lines: string[] = [];
   const server = await startServer({
-    store,
-    embedder: new ScriptedEmbedder(),
-    fields: { colour: "string" },
+    ...(from instanceof LocalIndex
+      ? { indexes: [from] }
+      : { store: from, embedder: new ScriptedEmbedder(), fields: { colour: "string" } }),
     keys,
     log: (line) => lines.push(line),
   });
@@ -133,75 +149,99 @@ it("tells the kinds of an upkeep's work apart, and nothing of an upkeep that cha
   assert.ok(told.length > 1, "it ran again");
 });
 
+it("gives no waiting rows for a table that is gone, and none at all when they cannot be counted", async (t) => {
+  const dir = await tempDir("work-log-gone");
+  cleanupLast(t, dir);
+  const store = await LanceStore.open(dir, { embedders: [new ScriptedEmbedder()], fields: {} });
+  t.after(() => store.close());
+  await store.cacheVectors("/c/e", [{ sha256: "h", view: "", vec: new Float32Array([1, 0]) }]);
+  const told: UpkeepWork[] = [];
+  store.onUpkeep = (_ms, work) => told.push(...work);
+  // What a takeover leaves of a table that the writer before had dropped, and of one that is there.
+  const kept = async (path: string) => {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), "rows");
+    const db = new DatabaseSync(join(dir, "ledger.db"));
+    db.prepare("INSERT INTO kept VALUES (?, 1)").run(path);
+    db.close();
+  };
+  await kept("gone.lance/data/1.lance");
+  await store.erase();
+  assert.deepEqual(
+    told.map(({ kind, table, behind }) => ({ kind, table, behind })),
+    [{ kind: "versions", table: "gone", behind: 0 }],
+  );
+
+  told.length = 0;
+  await kept("vectors.lance/data/old.lance");
+  const table = (await store["table"]("vectors", "read"))!;
+  t.mock.method(table, "listIndices", async () => {
+    throw new Error("unreadable");
+  });
+  await store.erase();
+  const [vectors] = told;
+  assert.equal(vectors!.table, "vectors");
+  assert.ok(!("behind" in vectors!));
+});
+
 /**
- * Stands in for a bucket, as pull requests test without a real one: it keeps objects by name and
+ * Stands in for a bucket, as pull requests test without a real one. It answers the commands of the
+ * S3 client in its place, so no request is written or read here: it keeps objects by name and
  * honours the conditions of a write. `slow` answers how long a write of this object takes, and
  * `down` whether it fails.
  */
-async function bucket(t: TestContext) {
+function bucket(t: TestContext) {
   const objects = new Map<string, Buffer>();
   const put: { key: string; bytes: number }[] = [];
   const state = { slow: (_key: string) => 0, down: (_key: string) => false };
+  const $metadata = {};
   const tag = (body: Buffer) => `"${createHash("md5").update(body).digest("hex")}"`;
-  const server = createServer(async (request, response) => {
-    const url = new URL(request.url!, "http://bucket");
-    const key = decodeURIComponent(url.pathname).split("/").slice(2).join("/");
-    const held = objects.get(key);
-    let body: Buffer = Buffer.concat(await request.toArray());
-    const refused = (status: number, code: string) =>
-      response.writeHead(status).end(`<Error><Code>${code}</Code></Error>`);
-    if (url.searchParams.has("list-type")) {
-      const prefix = url.searchParams.get("prefix") ?? "";
-      const found = [...objects].filter(([name]) => name.startsWith(prefix));
-      const items = found.map(
-        ([name, { length }]) =>
-          `<Contents><Key>${name}</Key><Size>${length}</Size><LastModified>${new Date().toISOString()}</LastModified></Contents>`,
-      );
-      return void response.end(
-        `<ListBucketResult><IsTruncated>false</IsTruncated>${items.join("")}</ListBucketResult>`,
-      );
+  const refused = (name: string, httpStatusCode: number) =>
+    new S3ServiceException({ name, $fault: "client", $metadata: { httpStatusCode } });
+  const answer = async (command: unknown) => {
+    if (command instanceof ListObjectsV2Command) {
+      const { Prefix = "" } = command.input;
+      const found = [...objects].filter(([name]) => name.startsWith(Prefix));
+      const LastModified = new Date();
+      const Contents = found.map(([Key, { length }]) => ({ Key, Size: length, LastModified }));
+      return { $metadata, IsTruncated: false, Contents };
     }
-    if (url.searchParams.has("uploads"))
-      return void response.end("<ListMultipartUploadsResult></ListMultipartUploadsResult>");
-    if (request.method === "PUT") {
-      const { "if-match": match, "if-none-match": none } = request.headers;
-      if ((match && (!held || match !== tag(held))) || (none && held))
-        return void refused(412, "PreconditionFailed");
-      if (request.headers["content-encoding"]?.includes("aws-chunked")) {
-        // Pieces of a hexadecimal length, a line's end and the bytes, up to one of none.
-        const pieces: Buffer[] = [];
-        for (let at = 0; ; ) {
-          const end = body.indexOf("\r\n", at);
-          const size = Number.parseInt(body.subarray(at, end).toString(), 16);
-          if (!size) break;
-          pieces.push(body.subarray(end + 2, end + 2 + size));
-          at = end + 2 + size + 2;
-        }
-        body = Buffer.concat(pieces);
-      }
-      await sleep(state.slow(key));
-      if (state.down(key)) return void refused(500, "InternalError");
-      objects.set(key, body);
-      put.push({ key, bytes: body.length });
-      return void response.writeHead(200, { etag: tag(body) }).end();
+    if (command instanceof ListMultipartUploadsCommand) return { $metadata };
+    if (command instanceof PutObjectCommand) {
+      const { Key: key, Body, IfMatch, IfNoneMatch } = command.input;
+      const body = typeof Body === "string" ? Buffer.from(Body) : await buffer(Body as Readable);
+      await sleep(state.slow(key!));
+      if (state.down(key!)) throw refused("InternalError", 500);
+      const held = objects.get(key!);
+      if ((IfMatch && (!held || IfMatch !== tag(held))) || (IfNoneMatch && held))
+        throw refused("PreconditionFailed", 412);
+      objects.set(key!, body);
+      put.push({ key: key!, bytes: body.length });
+      return { $metadata, ETag: tag(body) };
     }
-    if (request.method === "DELETE") {
-      objects.delete(key);
-      return void response.writeHead(204).end();
+    if (command instanceof DeleteObjectCommand) {
+      objects.delete(command.input.Key!);
+      return { $metadata };
     }
-    if (!held) return void refused(404, "NoSuchKey");
-    response.writeHead(200, { etag: tag(held), "content-length": held.length });
-    response.end(request.method === "HEAD" ? undefined : held);
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => server.close());
+    if (command instanceof HeadObjectCommand || command instanceof GetObjectCommand) {
+      const held = objects.get(command.input.Key!);
+      if (!held) throw refused("NoSuchKey", 404);
+      const found = { $metadata, ETag: tag(held), ContentLength: held.length };
+      return command instanceof HeadObjectCommand
+        ? found
+        : {
+            ...found,
+            Body: Object.assign(Readable.from([held], { objectMode: false }), {
+              transformToByteArray: async () => held,
+            }),
+          };
+    }
+    throw new Error(`The stand-in for a bucket knows no ${(command as object).constructor.name}.`);
+  };
+  t.mock.method(S3Client.prototype, "send", answer);
   const copy = {
     uri: "s3://lanternbucket/copy",
-    options: {
-      endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-      region: "auto",
-    },
+    options: { region: "auto" },
     credentialsEnv: { accessKeyId: "ID", secretAccessKey: "KEY" },
     env: { ID: "a", KEY: "b" },
     savedInCopy: true,
@@ -210,7 +250,7 @@ async function bucket(t: TestContext) {
 }
 
 it("logs a line for a publish that took more than 2 seconds, with no content", async (t) => {
-  const s3 = await bucket(t);
+  const s3 = bucket(t);
   const dir = await tempDir("work-log-publish");
   cleanupLast(t, dir);
   const { put, logged } = await served(t, { dir, copy: s3.copy });
@@ -248,7 +288,7 @@ it("logs a line for a publish that took more than 2 seconds, with no content", a
 });
 
 it("logs one line for a publish that was tried again, over all of its tries", async (t) => {
-  const s3 = await bucket(t);
+  const s3 = bucket(t);
   const dir = await tempDir("work-log-again");
   cleanupLast(t, dir);
   const { put, logged } = await served(t, { dir, copy: s3.copy });
@@ -264,4 +304,35 @@ it("logs one line for a publish that was tried again, over all of its tries", as
   assert.ok(tries > 1, line);
   // What each try sent, those that failed included.
   assert.equal(files, s3.put.filter(({ key }) => key !== "copy/current").length);
+});
+
+it("logs a slow publish of an index that was open before its server", async (t) => {
+  const s3 = bucket(t);
+  const dir = await tempDir("work-log-open");
+  cleanupLast(t, dir);
+  const embedder = new ScriptedEmbedder();
+  const fields = { colour: "string" } as const;
+  const store = await openStore({ dir, copy: s3.copy }, { embedder, fields });
+  const index = await LocalIndex.open({ store, embedder, fields, dir });
+  t.after(() => index.close());
+  const { put, logged } = await served(t, index);
+  await put({ documents: documents(1) });
+  s3.state.slow = (key) => (key.includes("/data/") ? 2_100 : 0);
+  await put({ documents: documents(1, 1) });
+  s3.state.slow = () => 0;
+  // The save is one publish. What an upkeep changed beside it can be another.
+  assert.ok(logged("publish").length > 0, "the save was answered after its publish");
+});
+
+it("counts no file for uploaded that a publish finds in the bucket", async (t) => {
+  const s3 = bucket(t);
+  const place = copyBucket(s3.copy);
+  t.after(() => place.close());
+  const from = Buffer.from("rows");
+  const upload = { key: "a.lance/data/1.lance", size: from.length, from };
+  const o = { slot: slots(1) };
+  assert.equal(await create(place, upload, o), true);
+  assert.equal(await create(place, upload, o), false, "the bucket refused it");
+  assert.equal(await create(place, upload, { ...o, check: true }), false);
+  assert.equal(s3.put.length, 1);
 });

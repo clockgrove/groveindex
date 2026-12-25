@@ -333,7 +333,7 @@ One upkeep can do several things, each an entry of `work`:
 | `kind` | `indexes`: took new rows into the table's indexes, or built an index of its vectors. `merge`: merged its files. `erasure`: wrote it again without what was removed, its indexes included. `versions`: deleted its old versions. A merge and a deletion also take new rows into the indexes, and a merge deletes old versions. |
 | `table` | The documents table, or `vectors`, the cache of vectors. |
 | `latencyMs` | The time this took. |
-| `behind` | The rows that waited outside the table's index before it. |
+| `behind` | The rows that waited outside the table's index before it: 0 for a table that is gone, whose last files it deleted. Left out when they could not be counted. |
 | `failed` | `true` when it broke off, most often because a save came between. Part of it may be done. The next upkeep does the rest. |
 
 ```json

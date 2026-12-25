@@ -493,6 +493,8 @@ export class Tenant {
               const store = index.lanceStore!;
               store.onBeside = o.onBeside;
               store.onUpkeep = o.onUpkeep;
+              // The copy of an index that was opened before the server has no hook yet.
+              if (store.copy) store.copy.onPublished = o.onPublished;
               store.onUndeleted = o.onUndeleted;
               if (o.onDamage)
                 store.onDamage = (table) => {

@@ -3,17 +3,38 @@
 /** A save as its caller timed it. */
 export interface Save {
   what: string;
-  /** When it was answered. */
+  /** When it was answered, or failed. */
   at: number;
   ms: number;
+  /** Whether it failed, `ms` after it was sent. */
+  failed?: boolean;
 }
 
 /**
- * Gives the slowest saves, the slowest first, each with the server's `upkeep` and `publish` lines
- * whose work overlapped it. A line is written when its work is over.
+ * Says which saves were the slowest and what ran beside each, by what `read` gives of the server's
+ * log. A log that cannot be read is told as that, and ends nothing.
  */
-export function slowest(saves: Save[], log: string, most = 10): string[] {
-  const work = log.split("\n").flatMap((line) => {
+export async function saySlowest(
+  saves: Save[],
+  read: () => Promise<string>,
+  say: (line: string) => void,
+): Promise<void> {
+  let log: string | undefined;
+  try {
+    log = await read();
+  } catch (error) {
+    say(`The server's log could not be read, so what ran beside these saves is unknown: ${error}`);
+  }
+  for (const line of slowest(saves, log)) say(line);
+}
+
+/**
+ * Gives the saves that failed and then the slowest, the slowest first, each with the server's
+ * `upkeep` and `publish` lines whose work overlapped it. A line is written when its work is over.
+ * Without a log it says nothing of what ran beside them.
+ */
+export function slowest(saves: Save[], log: string | undefined, most = 10): string[] {
+  const work = (log ?? "").split("\n").flatMap((line) => {
     // The first line can be cut short, and the server prints some plain ones.
     if (!line.startsWith("{") || !line.endsWith("}")) return [];
     const { time, event, latencyMs } = JSON.parse(line);
@@ -22,12 +43,14 @@ export function slowest(saves: Save[], log: string, most = 10): string[] {
     return [{ line, from: to - latencyMs, to }];
   });
   return saves
-    .toSorted((a, b) => b.ms - a.ms)
+    .toSorted((a, b) => Number(!!b.failed) - Number(!!a.failed) || b.ms - a.ms)
     .slice(0, most)
-    .flatMap(({ what, at, ms }) => {
+    .flatMap(({ what, at, ms, failed }) => {
       const beside = work.filter(({ from, to }) => from <= at && to >= at - ms);
+      const save = `${what} ${failed ? "failed after" : "in"} ${ms} ms, ${failed ? "ended" : "answered"} at ${new Date(at).toISOString()}`;
+      if (log === undefined) return [save];
       return [
-        `${what} in ${ms} ms, answered at ${new Date(at).toISOString()}`,
+        save,
         ...(beside.length
           ? beside.map(({ line }) => `  ${line}`)
           : ["  Beside it: nothing logged."]),
