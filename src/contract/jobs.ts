@@ -32,7 +32,7 @@ export interface IngestJobStatus {
   total: number;
   /** Processed, and waiting for the writer to publish them. */
   embedded: number;
-  /** Published. `removed` of them were removals. */
+  /** Published: where a save waits for the index's copy in a bucket, those the copy has. `removed` of them were removals. */
   committed: number;
   removed: number;
   failed: number;

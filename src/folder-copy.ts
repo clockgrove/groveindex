@@ -251,6 +251,8 @@ export class FolderCopy {
   readonly savedInCopy: boolean;
   /** Told the version of each table that the copy holds, each time that is known anew. */
   private readonly shows?: (versions: Map<string, number>) => void;
+  /** Told when each publish begins, and through what it answers when that is over. */
+  private readonly published?: () => (seconds?: number) => void;
   /** The mark of the record that was last told. */
   private shown?: string;
   /** What the other programs of the folder were last told. */
@@ -261,7 +263,9 @@ export class FolderCopy {
     ledger: Ledger,
     settings: CopySettings,
     shows?: (versions: Map<string, number>) => void,
+    published?: () => (seconds?: number) => void,
   ) {
+    this.published = published;
     this.dir = dir;
     this.ledger = ledger;
     this.bucket = copyBucket(settings);
@@ -287,9 +291,10 @@ export class FolderCopy {
     ledger: Ledger,
     settings: CopySettings,
     shows?: (versions: Map<string, number>) => void,
+    published?: () => (seconds?: number) => void,
   ): Promise<FolderCopy> {
     if (existsSync(join(dir, RESTORING))) await clearRestoring(dir);
-    const own = new FolderCopy(dir, ledger, settings, shows);
+    const own = new FolderCopy(dir, ledger, settings, shows, published);
     const landed = () => ledger.marks().landed !== undefined;
     try {
       await own.connect();
@@ -402,6 +407,7 @@ export class FolderCopy {
         bucket: this.bucket,
         format: FOLDER_FORMAT_VERSION,
         onFailure: (error) => this.failed(error),
+        ...(this.published && { onPublish: this.published }),
         ...(this.takeOver && { takeOver: { url: this.takeOver.url } }),
       });
       try {

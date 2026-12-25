@@ -103,6 +103,17 @@ export abstract class LanceUpkeep extends LanceErasure {
    * under the step lock.
    */
   private async tend(now = false): Promise<void> {
+    const over = this.onBeside?.("upkeep");
+    const took: { seconds?: number } = {};
+    try {
+      await this.tendOnce(now, took);
+    } finally {
+      over?.(took.seconds);
+    }
+  }
+
+  /** As `tend`. Notes in `took` how long it worked, when it had something to do. */
+  private async tendOnce(now: boolean, took: { seconds?: number }): Promise<void> {
     if (!(await this.ledger())) return;
     // Media that was sent and that no job came to name, here and in the folder's copy.
     await (await import("../parts.ts")).sweepParts(this.dir);
@@ -123,7 +134,8 @@ export abstract class LanceUpkeep extends LanceErasure {
     // Another call does it.
     if (!held) return alone?.release();
     const turn: Turn = { held };
-    this.worked.since = performance.now();
+    const began = performance.now();
+    this.worked.since = began;
     try {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
@@ -183,6 +195,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
+      took.seconds = (performance.now() - began) / 1000;
       this.worked.ms = this.workedMs;
       this.worked.since = undefined;
       turn.held?.release();
