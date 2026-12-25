@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { noBucket } from "./helpers/bucket.ts";
+import { tempDir } from "./helpers/fixture.ts";
 import { ids, note, place, refused } from "./helpers/saved-in-copy.ts";
 import { until } from "./helpers/until.ts";
 
@@ -111,4 +112,29 @@ test("a save is refused in time while the bucket takes requests and never answer
   const next = await serve();
   assert.deepEqual(await ids(next.client), ["answered", "doubtful"]);
   await next.stop();
+});
+
+test("a server lost in its first publish is followed by one on an empty disk, and other objects stay", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, serve, current, hold } = await place(t);
+  const point = hold((path) => path.endsWith("/current"));
+  const dir = await tempDir("first");
+  const starting = serve([], dir).catch(() => {});
+  await point.arrived;
+  // The next server has a folder of its own, and the first one's swap comes too late.
+  const server = await serve();
+  await server.client.put(note("a"));
+  const { mark } = (await current())!;
+  point.release();
+  await starting;
+  assert.equal((await current())!.mark, mark);
+  await server.stop();
+
+  // The files of a copy whose record is lost are not those of a first publish.
+  await s3.put("other/ledger/old.base", Buffer.from("old"));
+  await assert.rejects(serve([], undefined, "other"));
+  assert.ok((await fetch(`${s3.url}/other/ledger/old.base`)).ok);
+  assert.equal((await fetch(`${s3.url}/copy/probe/first`)).status, 404);
 });
