@@ -1683,6 +1683,7 @@ async function fill(
   ];
   await each(works, (work, stop) => work(stop));
   for (const file of queue) tables.wanted.set(file, undefined);
+<<<<<<< /home/kirk/work/scratch/gi-471/tmp/o
 
   await place(bucket, dir, tables, slot);
   if (!keep) {
@@ -1693,6 +1694,18 @@ async function fill(
   await rename(part, join(dir, "ledger.db"));
 }
 
+=======
+
+  await place(bucket, dir, tables, slot);
+  if (!keep) {
+    const left = await unnamed(dir, record, tables);
+    for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
+    for (const path of left.files) await rm(join(dir, path));
+  }
+  await rename(part, join(dir, "ledger.db"));
+}
+
+>>>>>>> /home/kirk/work/scratch/gi-471/tmp/t
 /** Builds the ledger that a record names in the file `part`, and answers the queue files it names. */
 async function buildLedger(
   bucket: Bucket,

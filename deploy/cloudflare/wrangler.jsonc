@@ -62,7 +62,7 @@
     // "GROVEINDEX_SPEECH": "",
     // true lets hosted services keep data under their own retention terms.
     // "GROVEINDEX_ALLOW_RETENTION": "",
-    // For Workers AI through Cloudflare AI Gateway.
+    // For an embedder or reranker of the cloudflare route (Cloudflare AI Gateway).
     // "CLOUDFLARE_ACCOUNT_ID": "",
     // "CLOUDFLARE_GATEWAY_ID": "",
     // The index is a folder on the server's disk, and this is its copy in the bucket.
