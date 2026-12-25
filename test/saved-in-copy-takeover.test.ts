@@ -54,6 +54,10 @@ test("a follower takes the copy over when told: no search fails, and no answered
 
   // Searches of the new server all the while, and saves to the old one until it is refused.
   let searching = true;
+  // Also when the test fails: a search that a stopped server refuses at once would go on for ever.
+  t.after(() => {
+    searching = false;
+  });
   const failed: unknown[] = [];
   let searches = 0;
   const search = (async () => {
