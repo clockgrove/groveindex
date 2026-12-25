@@ -7,6 +7,8 @@
  * the times, and `--soak <minutes>` works that long. `--changes <minutes>` changes fields that long. `--load <documents>` loads that many short notes. `--awake <minutes>` checks that the full image is
  * always on, and leaves it without requests that long. `--region ENAM` keeps the container in one of
  * Cloudflare's regions, and stops the run when the bucket is in another. `--awake` makes its own there.
+ * `--here` runs the server in Docker on this machine instead, with the processors and memory of the
+ * size and this machine's disk.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
  */
 import { type ChildProcess, execFile, spawn, spawnSync } from "node:child_process";
@@ -35,12 +37,15 @@ import { load, restarted } from "./restart.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { BESIDE, idOf, queries, sentences } from "./collection.ts";
+import { ServerHere } from "./here.ts";
 import { besideLookup, type Lookup, lookups } from "./lookups.ts";
 import { changing, filtered, guarded, killed, loaded, removal, repaired } from "./proof.ts";
 import { restore } from "../../src/bucket-copy.ts";
 import { copyBucket } from "../../src/folder-copy.ts";
 import { FOLDER_FORMAT_VERSION } from "../../src/index-format.ts";
 import { type Quality, quality, vectorsOf } from "./quality.ts";
+import { inNumbers, type SizeInNumbers, sizeOf } from "./size.ts";
+import { values as settingsOf } from "../../deploy/cloudflare/src/plan.ts";
 import { THROUGH, type Timings } from "./src/index.ts";
 
 const root = join(import.meta.dirname, "../..");
@@ -48,10 +53,6 @@ const root = join(import.meta.dirname, "../..");
 export const SIZES: Record<Image, string[]> = {
   full: ["standard-2", "standard-3", "standard-4"],
   slim: ["basic", "standard-1", "standard-2"],
-};
-/** Cloudflare's sizes, as a deploy can also give them: each part on its own. */
-const SIZE_IN_NUMBERS: Record<string, object | undefined> = {
-  "standard-2": { vcpu: 1, memoryMib: 6144, diskMb: 12_000 },
 };
 /** Where the caller's Worker runs for a region of the server: Cloudflare takes the place nearest to it. */
 const CALLER_BESIDE: Record<string, string | undefined> = {
@@ -70,6 +71,9 @@ const DRIVER = `${NAME}-driver`;
 export const PREFIX = `groveindex-bench/proof-${NAME}`;
 /** The always-on check's own bucket, beside the ones that keep the collections. */
 const AWAKE_BUCKET = `${NAME}-awake`;
+
+const imageOf = (image: Image) =>
+  `ghcr.io/clockgrove/groveindex:${packageVersion}${image === "slim" ? "-slim" : ""}`;
 
 export function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -117,7 +121,12 @@ export const smallest = (rows: Row[], image: Image): string | undefined =>
 /** The template's settings with the bench's own over them. */
 export function serverConfig(
   template: string,
-  o: { size: string; bucket: string; vars: Record<string, string>; region?: string },
+  o: {
+    size: string | SizeInNumbers;
+    bucket: string;
+    vars: Record<string, string>;
+    region?: string;
+  },
 ) {
   const config = JSON.parse(template.replace(/^\s*\/\/.*$/gm, ""));
   config.name = SERVER;
@@ -276,11 +285,14 @@ async function main() {
       short: { type: "boolean", default: false },
       changes: { type: "string", default: "0" },
       region: { type: "string" },
+      here: { type: "boolean", default: false },
     },
   });
   const [documents, count] = [values.documents, values.queries].map(Number) as [number, number];
   const images = values.images.split(" ") as Image[];
   const sizesOf = (image: Image) => (values.size === "every" ? SIZES[image] : [values.size]);
+  if (values.here && (values.proof || [values.soak, values.awake, values.load].some(Number)))
+    throw new Error("A server on this machine is only measured.");
   const account = required("CLOUDFLARE_ACCOUNT_ID");
   const token = required("CLOUDFLARE_API_TOKEN");
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
@@ -292,12 +304,15 @@ async function main() {
   };
   await cp(join(root, "deploy/cloudflare"), dir, { recursive: true });
   await cp(join(import.meta.dirname, "src/server.js"), join(dir, "src/bench.js"));
+  await cp(join(import.meta.dirname, "src/ask.ts"), join(dir, "src/ask.ts"));
   run(dir, "npm", ["ci", "--ignore-scripts"]);
+  const own = values.here ? new ServerHere(SERVER, dir) : undefined;
   let tail: ChildProcess | undefined;
   const follow = () => {
     tail = followed(dir);
   };
   const removeAll = async () => {
+    if (own) return own.end();
     tail?.kill();
     for (const failure of await remove(wrangler, { account, token })) {
       console.error(failure);
@@ -356,11 +371,13 @@ async function main() {
   const benchKey = randomBytes(32).toString("hex");
 
   let driver = "";
+  /** Reaches the caller's Worker. */
+  let reach: typeof fetch = fetch;
   /** The airport code of the place where the caller's Worker ran, when Cloudflare placed it. */
   let caller: string | undefined;
   const call = async <T>(path: string, body?: unknown): Promise<T> => {
     const ask = async () => {
-      const response = await fetch(`${driver}${path}`, {
+      const response = await reach(`${driver}${path}`, {
         method: "POST",
         headers: { authorization: `Bearer ${benchKey}` },
         ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -380,7 +397,7 @@ async function main() {
   async function deploy(image: Image, size: string, collection?: string) {
     const template = await readFile(join(root, "deploy/cloudflare/wrangler.jsonc"), "utf8");
     const config = serverConfig(template, {
-      size,
+      size: sizeOf(size),
       bucket,
       region: values.region,
       vars: {
@@ -407,6 +424,28 @@ async function main() {
       AWS_SECRET_ACCESS_KEY: required("AWS_SECRET_ACCESS_KEY"),
       ...(image === "slim" && { GROVEINDEX_EMBEDDER_KEY: token }),
     };
+    const keys = {
+      BENCH_KEY: benchKey,
+      SIGNING_KEY_ID: signing.entry.keyId,
+      SIGNING_KEY: signing.secret,
+      API_KEY: api.secret,
+      WRITE_KEY: writer.secret,
+      METRICS_KEY: metrics.secret,
+    };
+    const vars = {
+      SERVER_LOCATION: (await bucketPlace()).toLowerCase(),
+      ...(collection && { COLLECTION: collection }),
+    };
+    if (own) {
+      await own.start({
+        image: imageOf(image),
+        size: inNumbers(size),
+        settings: settingsOf({ ...config.vars, ...secrets }),
+      });
+      driver = "http://here";
+      reach = own.worker({ ...keys, ...vars });
+      return;
+    }
     await writeFile(join(dir, "secrets.json"), JSON.stringify(secrets), { mode: 0o600 });
     deployServer();
     const bindings = {
@@ -417,10 +456,7 @@ async function main() {
       ...(CALLER_BESIDE[values.region ?? ""] && {
         placement: { region: CALLER_BESIDE[values.region ?? ""] },
       }),
-      vars: {
-        SERVER_LOCATION: (await bucketPlace()).toLowerCase(),
-        ...(collection && { COLLECTION: collection }),
-      },
+      vars,
       services: [{ binding: "API", service: SERVER }],
       durable_objects: {
         bindings: [
@@ -428,14 +464,6 @@ async function main() {
           { name: "GROVEINDEX_ROUTER", class_name: "GroveIndexRouter", script_name: SERVER },
         ],
       },
-    };
-    const keys = {
-      BENCH_KEY: benchKey,
-      SIGNING_KEY_ID: signing.entry.keyId,
-      SIGNING_KEY: signing.secret,
-      API_KEY: api.secret,
-      WRITE_KEY: writer.secret,
-      METRICS_KEY: metrics.secret,
     };
     await writeFile(join(dir, "driver.json"), JSON.stringify(bindings));
     await writeFile(join(dir, "driver-secrets.json"), JSON.stringify(keys), { mode: 0o600 });
@@ -777,6 +805,10 @@ async function main() {
 
   /** Where Cloudflare runs the container and keeps the bucket: a long way between them costs time. */
   async function place(size: string) {
+    if (own) {
+      placed.push(`| \`${size}\` | this machine | ${await bucketPlace()} |`);
+      return;
+    }
     const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
     const all: { id: string; name: string }[] = JSON.parse(listed.slice(listed.indexOf("[")));
     const id = all.find((c) => c.name.startsWith(SERVER))?.id;
@@ -793,7 +825,7 @@ async function main() {
     const headers = new Headers(init?.headers);
     headers.set("x-authorization", headers.get("authorization") ?? "");
     headers.set("authorization", `Bearer ${benchKey}`);
-    return fetch(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
+    return reach(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
   };
 
   /** Reads a download of the published copy of the server's index. */
@@ -898,8 +930,6 @@ async function main() {
         fetch: watched(through),
       });
       if (Number(values.awake)) {
-        const numbers = SIZE_IN_NUMBERS[size];
-        if (!numbers) throw new Error(`Its numbers are not here: ${size}`);
         await awake(
           {
             client,
@@ -915,7 +945,7 @@ async function main() {
             log: say,
           },
           Number(values.awake),
-          numbers,
+          inNumbers(size),
         );
         return;
       }
@@ -982,32 +1012,31 @@ async function main() {
     }
   }
 
-  let own: ReturnType<typeof bucketAt> | undefined;
+  let copy: ReturnType<typeof bucketAt> | undefined;
   try {
     if (!Number(values.awake)) await bucketPlace();
-    const image = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
     await writeFile(
       join(dir, "Dockerfile"),
-      `FROM ${image} AS full\nFROM ${image}-slim AS slim\nFROM full\n`,
+      `FROM ${imageOf("full")} AS full\nFROM ${imageOf("slim")} AS slim\nFROM full\n`,
     );
     if (Number(values.awake)) return await prove(values.size, "full");
     if (values.proof || Number(values.soak) || Number(values.load))
       return await prove(values.size, images[0]!);
-    own = bucketAt(PREFIX);
+    copy = bucketAt(PREFIX);
     say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
     say("| --- | --- | --- | --- | --- | --- | --- |");
     for (const kind of images) {
       for (const size of sizesOf(kind)) {
         // The copy is taken once the size before is gone, as its server wrote to it.
         if (driver) await removeAll();
-        await own.empty();
-        if (!(await own.fill(prefixOf(kind, documents))))
+        await copy.empty();
+        if (!(await copy.fill(prefixOf(kind, documents))))
           throw new Error(`The ${kind} image's collection is not in the bucket: run build.ts.`);
         await deploy(kind, size);
         await ready();
         console.log(`The ${kind} image on ${size}: ${await call<string>("/machine")}`);
         // Before the rest: a kill waits until no removal is open.
-        await whenKilled(size, own);
+        await whenKilled(size, copy);
         if (size === sizesOf(kind)[0]) {
           const done = Object.entries(await call<Record<string, string>>("/put"));
           const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
@@ -1021,7 +1050,7 @@ async function main() {
         const [l50, l95] = [50, 95].map((p) => like && percentile(like.ms, p));
         rows.push({ image: kind, size, words: w95, ...(l95 !== undefined && { like: l95 }) });
         say(
-          `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${caller ?? words.colo ?? ""} |`,
+          `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${own ? "this machine" : (caller ?? words.colo ?? "")} |`,
         );
         await explain("words", size);
         if (like) await explain("like", size);
@@ -1061,7 +1090,7 @@ async function main() {
       say(line);
   } finally {
     await removeAll();
-    await own?.empty();
+    await copy?.empty();
     await removeBucket();
     await rm(dir, { recursive: true, force: true });
   }
