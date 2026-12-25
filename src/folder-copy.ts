@@ -50,6 +50,8 @@ export type CopySettings = ObjectStoreSettings & {
 const LOOK_MS = 1_000;
 /** How long a save waits for the copy: with its other work, less than a proxy waits for an answer. */
 const CONFIRM_MS = 60_000;
+/** One save's wait for the copy: when it ends, set as it begins. All that the save waits for shares it. */
+export type CopyWait = { until?: number };
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -375,7 +377,7 @@ export class FolderCopy {
    * call. While the bucket cannot be reached this waits, and the publish is tried again. Fails
    * with `store_locked` when another server has taken the copy over: nothing is then confirmed.
    */
-  async confirmed(): Promise<void> {
+  async confirmed(wait?: CopyWait): Promise<void> {
     if (!this.savedInCopy || later.getStore()) return;
     this.admit();
     this.reaching++;
@@ -392,10 +394,9 @@ export class FolderCopy {
       }
     })();
     // The publish goes on after the caller's time is up: its save is then in the copy later.
-    const limit = AbortSignal.timeout(CONFIRM_MS);
-    const late = Promise.withResolvers<never>();
-    const stop = () =>
-      late.reject(
+    await this.inTime(
+      sent,
+      () =>
         new GroveIndexError(
           "unavailable",
           "The index's copy in the bucket did not confirm the save in time. It may still be kept.",
@@ -403,15 +404,28 @@ export class FolderCopy {
             hint: "Send it again, or run the command again: that is safe, and it is answered once the copy has it.",
           },
         ),
-      );
+      wait,
+    );
+  }
+
+  /** Answers with `work`, or fails when the save's time is up or its caller has gone. `work` goes on. */
+  private async inTime(
+    work: Promise<void>,
+    late: () => GroveIndexError,
+    wait: CopyWait = {},
+  ): Promise<void> {
+    wait.until ??= performance.now() + CONFIRM_MS;
+    const limit = AbortSignal.timeout(Math.max(0, Math.ceil(wait.until - performance.now())));
+    const over = Promise.withResolvers<never>();
+    const stop = () => over.reject(late());
     limit.addEventListener("abort", stop, { once: true });
     const ended = endSignal();
     if (ended?.aborted) stop();
     ended?.addEventListener("abort", stop, { once: true });
-    sent.catch(() => {});
-    late.promise.catch(() => {});
+    work.catch(() => {});
+    over.promise.catch(() => {});
     try {
-      await staged("copy", () => Promise.race([sent, late.promise]));
+      await staged("copy", () => Promise.race([work, over.promise]));
     } finally {
       limit.removeEventListener("abort", stop);
       ended?.removeEventListener("abort", stop);
@@ -420,14 +434,30 @@ export class FolderCopy {
 
   /**
    * Where a save waits for the copy: answers when the copy holds these parts, which a job is about
-   * to name. They go beside publishes, so no other save waits for them.
+   * to name. They go beside publishes, so no other save waits for them. When the save's time is up
+   * they are still sent, and the same save sent again goes on from there.
    */
-  async ahead(parts: { key: string; from: string }[]): Promise<void> {
+  async ahead(parts: { key: string; from: string }[], wait?: CopyWait): Promise<void> {
     if (!this.savedInCopy || !parts.length) return;
     this.admit();
-    const copy = await this.connect();
-    this.admit();
-    await copy.ahead.send(parts);
+    const sent = (async () => {
+      const copy = await this.connect();
+      this.admit();
+      await copy.ahead.send(parts);
+    })();
+    await this.inTime(
+      sent,
+      () =>
+        new GroveIndexError(
+          "unavailable",
+          "The index's copy in the bucket did not take the document's media in time.",
+          {
+            hint: "Send it again: what the copy has is not sent twice.",
+            details: { unconfirmed: true },
+          },
+        ),
+      wait,
+    );
   }
 
   /** Lets the copy go of parts sent ahead whose job never came. Not once the copy was lost. */
