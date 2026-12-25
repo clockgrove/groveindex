@@ -323,8 +323,17 @@ export async function measureImages(
 export const filled = (lines: string[]): string[] =>
   /^\|( -+:? \|)+$/.test(lines.at(-1) ?? "") ? [] : lines;
 
-/** What a server's metrics say one search took on average, between two readings of them. */
-export function perSearch(before: string, after: string) {
+/** The spaces that embed an image's searches, by the names its server's metrics give them. */
+const SPACES: Record<Image, string[]> = {
+  full: [MODEL_MANIFEST.id, TEXT_MANIFEST.id, CLAP_MANIFEST.id],
+  slim: [`${HOSTED.route}/${HOSTED.vendor}/${HOSTED.model}`],
+};
+
+/**
+ * What a server's metrics say one search took on average, between two readings of them, in
+ * milliseconds. `spaces` are those the server embeds with.
+ */
+export function perSearch(before: string, after: string, spaces: string[]) {
   const [from, to] = [samplesOf(before), samplesOf(after)];
   const grew = (name: string) => (to.get(name) ?? 0) - (from.get(name) ?? 0);
   const request = "groveindex_request_duration_seconds";
@@ -332,6 +341,15 @@ export function perSearch(before: string, after: string) {
   const mean = (sum: number) => (sum * 1000) / searches;
   return {
     server: mean(grew(`${request}_sum{operation="find"}`)),
+    /** Of the whole process, so more than one processor's worth where several work at once. */
+    processor: mean(grew("process_cpu_seconds_total")),
+    /** What each model took to embed the searches, by the name of its space. */
+    models: Object.fromEntries(
+      spaces.flatMap((space) => {
+        const spent = grew(`groveindex_find_embed_duration_seconds_sum{space="${space}"}`);
+        return spent > 0 ? [[space, mean(spent)]] : [];
+      }),
+    ) as Record<string, number>,
     stages: Object.fromEntries(
       STAGES.map((stage) => [
         stage,
@@ -339,6 +357,38 @@ export function perSearch(before: string, after: string) {
       ]),
     ) as Record<(typeof STAGES)[number], number>,
   };
+}
+
+type Spent = ReturnType<typeof perSearch>;
+
+/**
+ * The rows that say where a search's time went, alone and among several. What a search takes longer
+ * among several than alone, it waited.
+ */
+export function explanation(
+  what: string,
+  runs: { alone: Run; together: Run & { concurrency: number } },
+): string[] {
+  const { alone, together } = runs;
+  const row = ({ p50, spent }: Run, concurrency: number, waiting: string) => {
+    const models = Object.entries(spent.models).map(([space, ms]) => `${space} ${Math.round(ms)}`);
+    const cells = [
+      p50,
+      models.join(", ") || "none",
+      ...STAGES.map((stage) => Math.round(spent.stages[stage])),
+      Math.round(spent.server),
+      Math.round(spent.processor),
+      waiting,
+    ];
+    return `| ${what} | ${concurrency} | ${cells.join(" | ")} |`;
+  };
+  const waited = Math.round(together.spent.server - alone.spent.server);
+  return [row(together, together.concurrency, String(waited)), row(alone, 1, "")];
+}
+interface Run {
+  /** The median as the caller saw it. */
+  p50: number;
+  spent: Spent;
 }
 
 export interface Row {
@@ -367,10 +417,11 @@ export function named(rows: Row[], image: Image): string[] {
   const own = rows.filter((r) => r.image === image);
   const kinds = own.some((r) => r.like !== undefined) ? "words and with a picture" : "words";
   const [size, words] = [interactive(rows, image), smallest(rows, image)];
+  const sizes = own.map((r) => `\`${r.size}\``).join(", ");
   const gaps = own.map((r) => `\`${r.size}\` misses it for ${misses(r).join(" and ")}`);
   return [
     `Interactive ceiling, 95% of searches by ${kinds} within ${INTERACTIVE_MS} ms, ${image} image: ${size ? `the smallest measured size that meets it is \`${size}\`` : `no measured size meets it. ${gaps.join("; ")}`}.`,
-    `95% of searches by words within ${CEILING_MS} ms, ${image} image: ${words ? `the smallest measured size is \`${words}\`` : "no measured size"}.`,
+    `95% of searches by words within ${CEILING_MS} ms, ${image} image: ${words ? `the smallest is \`${words}\`` : "none"} of the measured sizes ${sizes}.`,
   ];
 }
 
@@ -695,7 +746,7 @@ async function main() {
         ...(collection && { GROVEINDEX_COLLECTION: collection }),
         ...(exact && { GROVEINDEX_EXACT_VECTORS: "true" }),
         ...(image === "slim" && {
-          GROVEINDEX_EMBEDDER: `${HOSTED.route}/${HOSTED.vendor}/${HOSTED.model}`,
+          GROVEINDEX_EMBEDDER: SPACES.slim[0]!,
           CLOUDFLARE_ACCOUNT_ID: account,
           CLOUDFLARE_GATEWAY_ID: required("CLOUDFLARE_GATEWAY_ID"),
         }),
@@ -827,12 +878,9 @@ async function main() {
     return result;
   }
 
-  /**
-   * Where a search's time goes, with several at once and alone. What only several at once spend was
-   * mostly waiting for a processor.
-   */
+  /** Where a search's time goes, with several at once and alone. */
   async function explain(kind: "words" | "like", image: Image, size: string) {
-    for (const concurrency of [CONCURRENCY, 1]) {
+    const measured = async (concurrency: number) => {
       const before = await call<string>("/metrics");
       const { ms, errors } = await call<Timings>("/find", {
         queries: queries(kind, count + 4 * BATCH, lines).slice(
@@ -843,12 +891,13 @@ async function main() {
         retries: 0,
       });
       if (errors[0] !== undefined) throw new Error(errors[0]);
-      const spent = perSearch(before, await call<string>("/metrics"));
-      const cells = [...STAGES.map((s) => spent.stages[s]), spent.server];
-      explained(
-        `| ${image} | \`${size}\` | ${kind} | ${concurrency} | ${percentile(ms, 50)} | ${cells.map((n) => (n === undefined ? "" : Math.round(n))).join(" | ")} |`,
-      );
-    }
+      const spent = perSearch(before, await call<string>("/metrics"), SPACES[image]);
+      return { concurrency, p50: percentile(ms, 50), spent };
+    };
+    const together = await measured(CONCURRENCY);
+    const alone = await measured(1);
+    for (const line of explanation(`${image} | \`${size}\` | ${kind}`, { alone, together }))
+      explained(line);
   }
 
   /** Searches by words again, with other words, while one note after the other is put. */
@@ -1163,10 +1212,10 @@ async function main() {
   const puts: string[] = [];
   const details = [
     "",
-    "Mean milliseconds per search. Stages can overlap.",
+    "Mean milliseconds per search. Models and stages can overlap. `Processor` is what the server's process used, and `Waiting` what a search took longer in the server than one alone.",
     "",
-    `| Image | Size | Search | At once | Caller p50 | ${STAGES.join(" | ")} | Server |`,
-    `|${" --- |".repeat(STAGES.length + 6)}`,
+    `| Image | Size | Search | At once | Caller p50 | By model | ${STAGES.join(" | ")} | Server | Processor | Waiting |`,
+    `|${" --- |".repeat(STAGES.length + 9)}`,
   ];
   /** Printed at once too: a later size that fails must not take it along. */
   const explained = (line: string) => {

@@ -27,6 +27,7 @@ import { lookups } from "../bench/container/lookups.ts";
 import { percentile } from "../bench/container/percentile.ts";
 import { startMs, woken } from "../bench/container/restart.ts";
 import {
+  explanation,
   interactive,
   longest,
   named,
@@ -333,6 +334,36 @@ it("names the smallest size that meets the ceiling", () => {
   assert.equal(smallest(rows, "slim"), undefined);
 });
 
+it("says where a search's time went by model, stage, processor and waiting", () => {
+  const metrics = (n: number, s: { find: number; text: number; pictures: number; cpu: number }) =>
+    [
+      `groveindex_request_duration_seconds_count{operation="find"} ${n}`,
+      `groveindex_request_duration_seconds_sum{operation="find"} ${s.find}`,
+      `groveindex_find_stage_duration_seconds_sum{stage="words"} ${s.find / 2}`,
+      `groveindex_find_embed_duration_seconds_sum{space="text-model"} ${s.text}`,
+      `groveindex_find_embed_duration_seconds_sum{space="picture-model"} ${s.pictures}`,
+      'groveindex_find_embed_duration_seconds_sum{space="sound-model"} 3',
+      `process_cpu_seconds_total ${s.cpu}`,
+    ].join("\n");
+  const start = metrics(10, { find: 1, text: 1, pictures: 1, cpu: 50 });
+  const spent = (after: string) =>
+    perSearch(start, after, ["text-model", "picture-model", "sound-model"]);
+  const together = spent(metrics(20, { find: 5, text: 1.5, pictures: 2, cpu: 51 }));
+  const alone = spent(metrics(20, { find: 2, text: 1.2, pictures: 1.3, cpu: 50.9 }));
+  // A model that embedded nothing in between is left out.
+  assert.deepEqual(Object.keys(alone.models), ["text-model", "picture-model"]);
+  assert.deepEqual(
+    explanation("`standard-2` | words", {
+      together: { concurrency: 4, p50: 420, spent: together },
+      alone: { p50: 130, spent: alone },
+    }),
+    [
+      "| `standard-2` | words | 4 | 420 | text-model 50, picture-model 100 | 0 | 200 | 0 | 0 | 0 | 0 | 400 | 100 | 300 |",
+      "| `standard-2` | words | 1 | 130 | text-model 20, picture-model 30 | 0 | 50 | 0 | 0 | 0 | 0 | 100 | 90 |  |",
+    ],
+  );
+});
+
 it("counts a server's requests to its bucket between two readings of its metrics", () => {
   const read = (get: number, list?: number) =>
     [
@@ -360,11 +391,11 @@ it("names the smallest size within the interactive ceiling, or how far each is f
   assert.equal(interactive(rows, "full"), undefined);
   assert.deepEqual(named(rows, "full"), [
     "Interactive ceiling, 95% of searches by words and with a picture within 1000 ms, full image: no measured size meets it. `standard-2` misses it for words by 808 ms and picture by 7717 ms; `standard-4` misses it for picture by 136 ms.",
-    "95% of searches by words within 500 ms, full image: the smallest measured size is `standard-4`.",
+    "95% of searches by words within 500 ms, full image: the smallest is `standard-4` of the measured sizes `standard-2`, `standard-4`.",
   ]);
   assert.deepEqual(named(rows, "slim"), [
     "Interactive ceiling, 95% of searches by words within 1000 ms, slim image: the smallest measured size that meets it is `standard-1`.",
-    "95% of searches by words within 500 ms, slim image: no measured size.",
+    "95% of searches by words within 500 ms, slim image: none of the measured sizes `basic`, `standard-1`.",
   ]);
 });
 
@@ -378,7 +409,10 @@ it("says which size reaches the ceiling for each kind of search, and by how much
     "One image `like`, 1,000,000 documents, the full image: no size measured has a p95 within 1000 ms. The nearest, `standard-4`, is 250 ms over.",
   ]);
   assert.deepEqual(verdicts(rows, "slim", 1_000_000), []);
-  assert.match(named(rows, "full")[1]!, /within 500 ms.* is `standard-4`\.$/);
+  assert.match(
+    named(rows, "full")[1]!,
+    /within 500 ms.* is `standard-4` of the measured sizes `standard-2`, `standard-4`\.$/,
+  );
 });
 
 it("counts the requests of the measured searches alone, for each of them, with the memory after", async () => {
@@ -776,9 +810,25 @@ it("times searches of a server through the caller's Worker", async (t) => {
     assert.deepEqual(errors, [], name);
     for (const [i, found] of ids.entries()) assert.equal(wrong(found, i), undefined, name);
   }
-  const { server, stages } = perSearch(before, await (await call("/metrics")).text());
+  const { server, processor, models, stages } = perSearch(
+    before,
+    await (await call("/metrics")).text(),
+    spaces.map(({ id }) => id),
+  );
   assert.ok(server > 0 && stages.embed > 0 && stages.words > 0 && stages.vectors > 0);
   assert.ok(stages.rows <= server);
+  assert.ok(processor > 0);
+  // The searches are of words alone, and each scripted space embeds them.
+  assert.deepEqual(Object.keys(models).sort(), spaces.map(({ id }) => id).sort());
+  assert.ok(Object.values(models).every((ms) => ms > 0 && ms <= server));
+  const pictures = await (await call("/metrics")).text();
+  await call("/find", { queries: queries("like", 2, lines), concurrency: 1, retries: 0 });
+  const like = perSearch(
+    pictures,
+    await (await call("/metrics")).text(),
+    spaces.map(({ id }) => id),
+  );
+  assert.deepEqual(Object.keys(like.models), [spaces[0]!.id]);
   const put = (await (await call("/put")).json()) as Record<string, string>;
   assert.match(put.Markdown!, /^\d+ ms$/);
   // Only a machine that can start the sandbox reads files.

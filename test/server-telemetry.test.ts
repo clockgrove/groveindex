@@ -211,6 +211,12 @@ it("opens /metrics to a metrics credential alone", async (t) => {
       samples.get(`groveindex_find_stage_duration_seconds_count{stage="${stage}"}`)! >= 1,
       stage,
     );
+  const { id } = new ScriptedEmbedder();
+  assert.equal(
+    samples.get(`groveindex_find_embed_duration_seconds_count{space="${id}"}`),
+    1,
+    "the put's own embedding is not a search's",
+  );
 });
 
 it("reports the memory and the caches, and the stages of a find", async (t) => {
