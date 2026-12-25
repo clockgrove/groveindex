@@ -60,11 +60,9 @@ The index folder must be on a disk attached to the machine, not a network drive:
 
 ### A limit for the folder
 
-By default the index folder may take the whole disk. `--disk-limit <bytes>`, or `GROVEINDEX_DISK_LIMIT`, sets the most it may take. Everything in the folder counts: the index, replaced files that wait to go, waiting jobs and media sent in parts. A save that would pass the limit is refused with `disk_full` as on a full disk, also while other saves are still being written, and `status` counts the bytes left under the limit as free. While a part of the folder cannot be read, saves are refused too, as its size is then not known. A folder `lost+found` at its root does not count. Set it well above the size of the index, as the folder needs the room described above, and at least 4 MiB for its ledger.
+By default the index folder may take the whole disk. `--disk-limit <bytes>`, or `GROVEINDEX_DISK_LIMIT`, sets the most it may take. Everything in the folder counts: the index, replaced files that wait to go, waiting jobs and media sent in parts. A save that would take the folder past the limit is refused with `disk_full`; searches and removals go on. What the folder holds is counted when the save asks, so saves at the same time can pass the limit together. While a part of the folder cannot be read, saves are refused too. A folder `lost+found` at its root does not count. `status` counts the bytes left under the limit as free. Set it well above the size of the index, as the folder needs the room described above, and at least 4 MiB for its ledger.
 
-A removal goes through at the limit too, and can pass it until its replaced files are gone.
-
-The limit also holds for an index that a server gets from its [copy in a bucket](#a-copy-in-a-bucket). When the index does not fit, the server does not start, and ends with `disk_full`: raise the limit. With `--follow` or `--take-over`, a server that follows also needs room for the new files of each version beside those it replaces, which stay 2 minutes for running searches. It answers from the last version it has while such files can still make room, and ends with `disk_full` when none can. It takes the index over only when the ledger and the waiting jobs have room too; else the writer stays the writer, and what was saved in the moment of the takeover can pass the limit. [`gidx adopt`](cli.md#gidx-adopt) has no limit. Models and temporary files are outside the folder and do not count.
+The limit refuses saves and nothing else. A removal can pass it until its replaced files are gone. A server with a [copy in a bucket](#a-copy-in-a-bucket) starts, follows and takes over with the whole index also when that is larger than the limit, and then takes no saves until there is room. Models and temporary files are outside the folder and do not count.
 
 ## Back up and restore
 
@@ -154,7 +152,7 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 
 **A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy did not confirm; the last of them may be in it. It still answers searches. Stop it, and send the writes to the new server. Files it was uploading at that moment can stay in the bucket until the new server next completes a removal.
 
-**A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. Each start needs an empty folder. After the writer resets its index, a follower answers from the new index as soon as the copy holds it.
+**A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. It deletes a replaced file 2 minutes after the copy names it no more, and leaves [`removal`](privacy.md#removed-documents) out of its status: ask the writer. Each start needs an empty folder. After the writer resets its index, a follower answers from the new index as soon as the copy holds it.
 
 ### A disk that does not outlive the server
 
@@ -230,7 +228,7 @@ From 1.0, a release opens, writes and hands back what the release before it wrot
 
 ## Logs
 
-The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, and one, `damaged`, when the server finds [its index damaged](#a-damaged-index). Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
+The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, one, `damaged`, when the server finds [its index damaged](#a-damaged-index), and one, `undeleted`, when it [could not delete a replaced file](privacy.md#removed-documents), with the error's kind in `failure`. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
 
 A line never holds query text, a document's id or content, a file name, or a credential. An `unready` line holds the error's message, which can name the index folder, an embedder or a bucket. A collection the server does not have is left out, because its name is the caller's text.
 
@@ -253,7 +251,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 
 | Field | On | What it is |
 | --- | --- | --- |
-| `event` | both | `request`, `step`, `elsewhere`, `unready` or `damaged`. |
+| `event` | both | `request`, `step`, `elsewhere`, `unready`, `damaged` or `undeleted`. |
 | `requestId` | request | A new id, also returned in the `X-Request-Id` response header. |
 | `tenant` | both | Always `default`. |
 | `keyId` | request | The API key's id. |
@@ -267,7 +265,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `computeS` | step | Time spent converting, transcribing and embedding. |
 | `status` | request | The HTTP status. |
 | `outcome` | both | `ok`, or an [error code](errors.md). A step reports the last document that failed in it. |
-| `failure` | both | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
+| `failure` | both, undeleted | What broke, when the server answers `internal`, a step could not write the index or a file could not be deleted: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
 | `reason` | unready | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md). |
 | `table`, `repair` | damaged | The damaged table, and whether the server ends to be started again and repaired. |
 | `message` | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code. |

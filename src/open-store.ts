@@ -166,7 +166,7 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
     const { takeOver, toRepair, wasRestored } = await import("./folder-copy.ts");
     if (copied.takeOver) repaired = await toRepair(dir, copied);
     else if (copied.savedInCopy || (await wasRestored(dir, copied)))
-      repaired = await takeOver(dir, { ...copied, ...(diskLimit !== undefined && { diskLimit }) });
+      repaired = await takeOver(dir, copied);
   }
   const store = await LanceStore.open(dir, {
     embedders: [o.embedder, ...(o.spaces ?? [])],

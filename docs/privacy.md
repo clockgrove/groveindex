@@ -91,6 +91,8 @@ This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 
 `index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since` is when the oldest removal with copies left was made. It is absent while the [copy in a bucket](operations.md#a-copy-in-a-bucket) still has files of earlier removals to delete, or may have, as after a start on an empty disk. It is also absent while a server that took the index over still has files on its disk from when it stood by. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
 
+On a server that takes over or follows a copy, a replaced file that could not be deleted is not tried again by itself. The log says so once, and `removal` is `complete: false` with an `error` that says why. Let the server's account delete files in the folder, then start the server again.
+
 - **A server** does both steps on its own and looks every 30 seconds, so it takes about 5 minutes.
 - **In code or at the command line**, a later write does them, or `index.finishRemoval()`. `gidx erase` does both at once, for removals and for earlier versions of saved documents, without waiting for searches, which can then fail.
 

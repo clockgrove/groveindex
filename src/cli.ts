@@ -1415,7 +1415,7 @@ export function build(io: Io): Command {
             ? "every copy is gone"
             : r.rebuild
               ? `copies can be left in the tables of earlier embedders: rebuild ${r.rebuild.join(", ")}`
-              : `copies are left${r.since ? ` from ${r.since}` : ""}`,
+              : `copies are left${r.since ? ` from ${r.since}` : ""}${r.error ? `: ${r.error.message}` : ""}`,
         );
       } finally {
         await closeIndex(index);
@@ -1715,6 +1715,7 @@ export function build(io: Io): Command {
               : s.removal && !s.removal.complete && !s.removal.rebuild
                 ? ["copies left of removed documents"]
                 : []),
+            ...(s.removal?.error ? [s.removal.error.message] : []),
             ...(s.removal?.rebuild
               ? [`left in the tables of earlier embedders: rebuild ${s.removal.rebuild.join(", ")}`]
               : []),

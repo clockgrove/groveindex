@@ -131,16 +131,6 @@ export abstract class LanceCommits extends LanceIndexes {
 
   /** What was gathered leaves the save only once it is written, so a failed commit loses nothing. */
   private async write(changes: Changes): Promise<void> {
-    const room: { free?: () => void } = {};
-    try {
-      await this.writeIn(room, changes);
-    } finally {
-      room.free?.();
-    }
-  }
-
-  /** Writes what was gathered, and leaves in `room` what lets go of the room it took for the rows. */
-  private async writeIn(room: { free?: () => void }, changes: Changes): Promise<void> {
     if (!changes.empty || changes.removals.size) this.writes();
     const removals = [...changes.removals.values()];
     const recorded = () => {
@@ -150,13 +140,9 @@ export abstract class LanceCommits extends LanceIndexes {
     // The erasure of a removal looks once for what its record names. So a vector that this save's
     // own record names is in the cache before the record is, or it could come after that look.
     if (changes.vectors.length && (changes.empty || namesOne(removals, changes.vectors))) {
-      const free = await this.room(sizeOfAll(changes.vectors));
-      try {
-        const cached = changes.vectors.splice(0);
-        await staged("cache", () => this.mergeInto("vectors", cached));
-      } finally {
-        free();
-      }
+      await this.room(sizeOfAll(changes.vectors));
+      const cached = changes.vectors.splice(0);
+      await staged("cache", () => this.mergeInto("vectors", cached));
     }
     if (changes.empty && !removals.length) return;
     const ledger = await this.ledger(true);
@@ -192,7 +178,7 @@ export abstract class LanceCommits extends LanceIndexes {
     const cached = [...changes.vectors];
     // What a removal writes, such as the record that a sync ends with, goes through on a full disk.
     if (cached.length || records.some(({ _row }) => _row === "part" || _row === "document"))
-      room.free = await this.room(sizeOfAll(records) + sizeOfAll(cached));
+      await this.room(sizeOfAll(records) + sizeOfAll(cached));
     const t = await this.table(name, records.length ? "write" : "modify");
     if (!t) return written();
     if (records.length) await this.beforeRows(t, ledger);

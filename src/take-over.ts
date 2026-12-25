@@ -23,7 +23,7 @@ import {
   swap,
   takesOver,
 } from "./bucket-copy.ts";
-import { privateFolder, syncFolders } from "./durable.ts";
+import { deleted, privateFolder, syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   ADOPTING,
@@ -42,6 +42,42 @@ import { ownFolder } from "./ledger-lock.ts";
 export const SILENT_MS = 30_000;
 /** The longest time between two reads over which the count goes on. */
 const GAP_MS = 5_000;
+
+/** The files and folders that a follower keeps for its searches after the copy names them no more. */
+export class Leftovers {
+  /** When each was first seen so: never, for one that could not be deleted. */
+  private readonly since = new Map<string, number>();
+  private failure?: unknown;
+
+  /** Takes over what the copy does not name now. */
+  seen(paths: string[], now: number): void {
+    const unnamed = new Set(paths);
+    for (const path of this.since.keys()) if (!unnamed.has(path)) this.since.delete(path);
+    for (const path of unnamed) if (!this.since.has(path)) this.since.set(path, now);
+  }
+
+  /** Deletes what has been kept for `keepMs`, each once, and answers what a delete failed with. */
+  async drop(dir: string, now: number, keepMs: number): Promise<unknown> {
+    let failed: unknown;
+    for (const [path, since] of this.since) {
+      if (now - since < keepMs) continue;
+      try {
+        await deleted(join(dir, path));
+        this.since.delete(path);
+      } catch (error) {
+        failed ??= error;
+        this.since.set(path, Number.POSITIVE_INFINITY);
+      }
+    }
+    if (failed !== undefined) this.failure = failed;
+    return failed;
+  }
+
+  /** What the last such delete failed with, while its file or folder is there. */
+  get undeleted(): unknown {
+    return [...this.since.values()].includes(Number.POSITIVE_INFINITY) ? this.failure : undefined;
+  }
+}
 
 /**
  * How long this server has seen the record it holds unchanged. Only reads that succeed count, and

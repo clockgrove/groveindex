@@ -2,7 +2,13 @@
 import { randomUUID } from "node:crypto";
 import { cachePrefix } from "../embedder.ts";
 import { PARTS } from "../documents-table.ts";
-import { fingerprint, REPLACED_KEEP_MS, type Removal, type RemovalStatus } from "../removal.ts";
+import {
+  fingerprint,
+  REPLACED_KEEP_MS,
+  type Removal,
+  type RemovalStatus,
+  undeletable,
+} from "../removal.ts";
 import type { Row } from "../store.ts";
 import { FORGET_BATCH, sqlList, vectorColumns } from "./rows.ts";
 import { KEEP_VERSIONS_MS, behind } from "./compact.ts";
@@ -152,6 +158,11 @@ export abstract class LanceRemovals extends LanceRecords {
     await this.recordRemoval(removal);
   }
 
+  /** Why the last try to delete the files of `Ledger.kept` failed. The upkeep makes no other. */
+  protected undeleted?: unknown;
+  /** Told of each such failure. */
+  onUndeleted?: (error: unknown) => void;
+
   async removal(): Promise<RemovalStatus> {
     const ledger = await this.ledger();
     const since = ledger?.oldestRemoval();
@@ -164,11 +175,13 @@ export abstract class LanceRemovals extends LanceRecords {
     const behind = ledger?.copied() && (base || taken || ledger.deletes().length);
     // Nor is it of files from when this folder was a follower's, which can hold what was removed
     // at any time before.
-    const unknown = behind || ledger?.keeps();
+    const keeps = ledger?.keeps();
+    const unknown = behind || keeps;
     return {
       complete: erased && !unknown,
       ...(since !== undefined && !unknown && { since: new Date(since).toISOString() }),
       ...(waiting.length && { rebuild: waiting.sort() }),
+      ...(keeps && this.undeleted !== undefined && { error: undeletable(this.undeleted) }),
       ...this.copy?.backups?.holding(erased ? ledger!.erased() : undefined),
     };
   }

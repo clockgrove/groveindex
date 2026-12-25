@@ -102,6 +102,8 @@ export interface TenantOptions
    * whether the copy is fit for one.
    */
   onDamage?: (table: string, repair?: () => Promise<boolean>) => void;
+  /** @internal Told when a replaced file could not be deleted from the index folder. */
+  onUndeleted?: (error: unknown) => void;
   /** Told when each upkeep of the folder and each publish of its copy begins and is over, on its writer. */
   onBeside?: OnBeside;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
@@ -386,7 +388,7 @@ export class Tenant {
           const { Follower } = await import("./folder-copy.ts");
           tenant.follower = await Follower.start(
             dir,
-            { ...store.copy, ...(store.diskLimit !== undefined && { diskLimit: store.diskLimit }) },
+            store.copy,
             ended,
             () => {
               for (const index of [tenant.owned, tenant.other])
@@ -476,6 +478,7 @@ export class Tenant {
               tenant.working.set(index, jobs);
               const store = index.lanceStore!;
               store.onBeside = o.onBeside;
+              store.onUndeleted = o.onUndeleted;
               if (o.onDamage)
                 store.onDamage = (table) => {
                   const { copy } = store;
@@ -498,6 +501,7 @@ export class Tenant {
           (index) => (index instanceof LocalIndex && index.lanceStore) || [],
         );
       if (follower) {
+        follower.onUndeleted = o.onUndeleted;
         for (const store of followed()) {
           store.follows = follower;
           if (o.onDamage)

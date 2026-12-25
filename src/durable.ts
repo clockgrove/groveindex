@@ -1,4 +1,4 @@
-import { mkdir, open, readdir, stat, statfs } from "node:fs/promises";
+import { mkdir, open, readdir, rm, stat, statfs } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 import type * as Lance from "@lancedb/lancedb";
@@ -79,6 +79,10 @@ export async function privateFolder(dir: string): Promise<void> {
       await mkdir(dir, { recursive: true });
     });
 }
+
+/** Deletes a file or folder. One that another program holds open for a moment is tried a few times. */
+export const deleted = (path: string): Promise<void> =>
+  rm(path, { recursive: true, force: true, maxRetries: 3 });
 
 /** The free bytes of the disk that holds `dir`, for a program that is not root. */
 export async function freeBytes(dir: string): Promise<number> {

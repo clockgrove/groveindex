@@ -7,6 +7,10 @@ import { readFormat } from "./ready.ts";
 import { identity } from "./describe.ts";
 import { isFresh } from "./freshness.ts";
 import { removal } from "./upkeep.ts";
+import { undeletable } from "../removal.ts";
+
+const undeletedOf = (error: unknown) =>
+  error === undefined ? undefined : { complete: false, error: undeletable(error) };
 
 export async function readStatus(index: IndexState, options?: StatusOptions): Promise<IndexStatus> {
   const engine = await index.engine.status();
@@ -40,8 +44,9 @@ export async function readStatus(index: IndexState, options?: StatusOptions): Pr
     index.folderStore?.copy?.status() ??
     index.standby?.() ??
     (index.takingOver ? { writer: false, lacking: 0, publishing: true } : undefined);
-  // A server that stands by lacks the ledger, which knows what is left to erase.
-  const removed = index.standby ? undefined : await removal(index);
+  // A server that follows a copy lacks the ledger, which knows what is left to erase.
+  const follows = index.keptStore?.follows;
+  const removed = follows || index.standby ? undeletedOf(follows?.undeleted) : await removal(index);
   const backup = index.folderStore?.copy?.backups?.status();
   return {
     collection: index.collection,

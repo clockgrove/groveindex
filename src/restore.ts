@@ -100,7 +100,9 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
     });
   const { here, bytes } = await shared(dir, manifest);
   // The ledger is built from its base, and cut into another one.
-  const free = await store.room(bytes + 2 * manifest.record.ledger.size);
+  await store.room(bytes + 2 * manifest.record.ledger.size, false);
+  const alone = holderLock(dir, RESTORING);
+  o.begun(kept.id);
 
   const held: { release(): unknown }[] = [];
   const letGo = async () => {
@@ -111,14 +113,11 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
   let copy: BucketCopy | undefined;
   let signs: ReturnType<RestoreOptions["signs"]> | undefined;
   let sent = false;
-  let alone: ReturnType<typeof holderLock> | undefined;
   try {
-    alone = holderLock(dir, RESTORING);
-    o.begun(kept.id);
     // Saves go on while the files come.
     await mkdir(beside, { recursive: true });
     await linked(dir, beside, here);
-    await fill(backups.view(manifest), beside, manifest.record, { mark: token }).finally(free);
+    await fill(backups.view(manifest), beside, manifest.record, { mark: token });
     signal.throwIfAborted();
     // It can hold the table of a change of embedders beside the one that counted then.
     target = store.like(beside);
@@ -193,9 +192,8 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
     own?.close();
     ledger.restoring = false;
     await letGo();
-    free();
-    if (alone) await rm(beside, { recursive: true, force: true }).catch(() => {});
-    alone?.release();
+    await rm(beside, { recursive: true, force: true }).catch(() => {});
+    alone.release();
   }
 }
 

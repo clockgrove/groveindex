@@ -2,12 +2,11 @@
 import { CANARY_VIEW } from "../canary.ts";
 import { cachePrefix } from "../embedder.ts";
 import { PARTS } from "../documents-table.ts";
-import { syncFolders } from "../durable.ts";
+import { deleted, syncFolders } from "../durable.ts";
 import { BESIDE } from "../ledger.ts";
 import { tryLock } from "../ledger-lock.ts";
 import { fingerprint, type Removal, type RemovalStatus } from "../removal.ts";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type EraseOptions } from "../store.ts";
 import { FORGET_BATCH, cacheOwner, sqlString, vectorColumns } from "./rows.ts";
@@ -118,7 +117,7 @@ export abstract class LanceErasure extends LanceBeside {
   async eraseDue(): Promise<boolean> {
     await this.commit();
     const ledger = await this.ledger();
-    if (ledger?.keeps(Date.now() - KEEP_VERSIONS_MS)) return true;
+    if (this.undeleted === undefined && ledger?.keeps(Date.now() - KEEP_VERSIONS_MS)) return true;
     const next = ledger?.nextErasures() ?? [];
     return (await this.notRebuilding(next)).some(this.ripe) || (await this.leftover()).length > 0;
   }
@@ -155,19 +154,41 @@ export abstract class LanceErasure extends LanceBeside {
   /**
    * Deletes the files that this folder kept as a follower, for searches from before it became the
    * writer. The caller holds the upkeep lock, so no table is dropped and made again meanwhile.
+   *
+   * A failure is told and keeps no other erasure waiting. Only a new start or `now` tries again.
    */
   private async dropKept(now = false): Promise<void> {
+    if (this.undeleted !== undefined && !now) return;
     const ledger = await this.ledger();
     const paths = ledger?.kept(now ? undefined : Date.now() - KEEP_VERSIONS_MS) ?? [];
     if (!paths.length) return;
     // A version goes before the files it names.
-    const versions = paths.filter((path) => path.includes("/_versions/"));
-    for (const path of new Set([...versions, ...paths]))
-      await rm(join(this.dir, path), { force: true });
-    // Else a power cut can bring a file back that nothing lists any more.
-    for (const folder of new Set(paths.map((path) => dirname(join(this.dir, path)))))
-      if (existsSync(folder)) await syncFolders(folder, folder);
-    ledger!.unkept(paths);
+    const { versions = [], others = [] } = Object.groupBy(paths, (path) =>
+      path.includes("/_versions/") ? "versions" : "others",
+    );
+    const gone: string[] = [];
+    const failures: unknown[] = [];
+    for (const group of [versions, others]) {
+      if (failures.length) break;
+      await Promise.all(
+        group.map((path) =>
+          deleted(join(this.dir, path)).then(
+            () => gone.push(path),
+            (error) => failures.push(error),
+          ),
+        ),
+      );
+    }
+    try {
+      // Else a power cut can bring a file back that nothing lists any more.
+      for (const folder of new Set(gone.map((path) => dirname(join(this.dir, path)))))
+        if (existsSync(folder)) await syncFolders(folder, folder);
+      ledger!.unkept(gone);
+    } catch (error) {
+      failures.push(error);
+    }
+    this.undeleted = failures[0];
+    if (failures.length) this.onUndeleted?.(failures[0]);
   }
 
   /**

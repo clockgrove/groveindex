@@ -8,6 +8,7 @@ import { LanceStore } from "../src/lance-store.ts";
 import { Ledger } from "../src/ledger.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { Leftovers } from "../src/take-over.ts";
 import { readApart } from "./helpers/erased.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
@@ -86,6 +87,67 @@ test("a removal names no time while files from before a takeover or files of the
   const left = await removal();
   assert.equal(left?.complete, false);
   assert.ok(left.since! <= at);
+});
+
+test("a file that cannot be deleted is told once, is not tried again by the upkeep, and stops no erasure", {
+  skip:
+    (process.platform === "win32" || process.getuid?.() === 0) &&
+    "needs a folder whose files this process may not delete",
+}, async (t) => {
+  const dir = await tempDir("kept-files");
+  cleanupLast(t, dir);
+  const store = await LanceStore.open(dir, { embedders: [new ScriptedEmbedder()], fields: {} });
+  t.after(() => store.close());
+  await store.cacheVectors("/c/e", [{ sha256: "h", view: "", vec: new Float32Array([1, 0]) }]);
+  const [stuck, free] = ["gone.lance/data/1.lance", "other.lance/data/2.lance"];
+  for (const file of [stuck, free]) {
+    await mkdir(join(dir, file, ".."), { recursive: true });
+    await writeFile(join(dir, file), "rows");
+  }
+  list(dir, [stuck, free]);
+  const told: unknown[] = [];
+  store.onUndeleted = (error) => told.push(error);
+  await chmod(join(dir, stuck, ".."), 0o500);
+  assert.equal(await store.eraseDue(), true);
+  const { complete, error } = await store.erase();
+  assert.equal(complete, false);
+  assert.match(error!.message, /could not be deleted \(EACCES\)/);
+  assert.doesNotMatch(error!.message, /lance/);
+  assert.equal(existsSync(join(dir, free)), false);
+  assert.equal(await store.eraseDue(), false);
+  await store.erase();
+  assert.equal(told.length, 1);
+  assert.deepEqual((await store.removal()).error, error);
+  // `gidx erase` tries it again, and so does a new start.
+  await chmod(join(dir, stuck, ".."), 0o700);
+  assert.deepEqual(await store.erase({ now: true }), { complete: true });
+  assert.equal(existsSync(join(dir, stuck)), false);
+});
+
+test("a follower deletes what its copy names no more after its time, and tries a failure once", {
+  skip:
+    (process.platform === "win32" || process.getuid?.() === 0) &&
+    "needs a folder whose files this process may not delete",
+}, async (t) => {
+  const dir = await tempDir("kept-files");
+  cleanupLast(t, dir);
+  for (const name of ["a", "b"]) {
+    await mkdir(join(dir, name));
+    await writeFile(join(dir, name, "1.lance"), "rows");
+  }
+  const leftovers = new Leftovers();
+  leftovers.seen(["a/1.lance", "b"], 0);
+  assert.equal(await leftovers.drop(dir, 9, 10), undefined);
+  assert.ok(existsSync(join(dir, "b")), "searches may still read it");
+  await chmod(join(dir, "a"), 0o500);
+  assert.equal(((await leftovers.drop(dir, 10, 10)) as { code: string }).code, "EACCES");
+  assert.equal(existsSync(join(dir, "b")), false);
+  leftovers.seen(["a/1.lance"], 20);
+  assert.equal(await leftovers.drop(dir, 1_000, 10), undefined);
+  assert.equal((leftovers.undeleted as { code: string }).code, "EACCES");
+  await chmod(join(dir, "a"), 0o700);
+  leftovers.seen([], 1_001);
+  assert.equal(leftovers.undeleted, undefined);
 });
 
 test("a file that cannot be read for a check of its bytes fails the check", () => {
