@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -166,4 +167,43 @@ test("a document's text is whole after a change from an embedder of passages", a
   const rows = await s.store().rowsOf("default", ["birds"], ["next"]);
   const [own] = rows.filter(({ text }) => text === markdown);
   assert.ok(own?.[s.store().columnOf("next")]);
+});
+
+test("an erasure compares the tables whole while saves go on", async (t) => {
+  const s = await changing(t);
+  await s.index().put([
+    { id: "a", markdown: "The zebrafish secret." },
+    { id: "b", markdown: "The walrus secret." },
+  ]);
+  await s.tenant.controlReindex("start");
+  await s.reaches("switched");
+  const store = s.store();
+  const [old] = await store.aside();
+  await s.index().remove(["a"]);
+  const stamps = store["stamps"].bind(store);
+  const whole: boolean[] = [];
+  t.mock.method(
+    store,
+    "stamps" as never,
+    (async (...args: Parameters<typeof stamps>) => {
+      if (args[1]) return stamps(...args);
+      whole.push(store["slot"] !== undefined);
+      const found = await stamps(...args);
+      // A document is replaced after it was compared.
+      if (whole.length === 2) await s.index().put({ id: "b", markdown: "Something else." });
+      return found;
+    }) as never,
+  );
+  const local = s.tenant.indexes.get("default") as LocalIndex;
+  assert.deepEqual(await local.finishRemoval({ now: true }), { complete: true });
+  assert.deepEqual(whole, [false, false]);
+  // Neither the removed document nor the replaced text is left in the table before.
+  const files = await readdir(join(store.dir, `${old}.lance`), {
+    recursive: true,
+    withFileTypes: true,
+  });
+  for (const file of files.filter((entry) => entry.isFile())) {
+    const bytes = await readFile(join(file.parentPath, file.name));
+    assert.ok(!bytes.includes("secret"), file.name);
+  }
 });
