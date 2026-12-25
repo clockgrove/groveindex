@@ -1818,6 +1818,7 @@ export async function adopt(
       ledger.mark("landed", mark);
       ledger.mark("taken", mark);
       ledger.mark("queue", JSON.stringify(ledger.files()));
+      for (const removal of from.record.erasures ?? []) ledger.erasure(removal.id, removal);
     });
   } finally {
     ledger.close();

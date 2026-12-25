@@ -175,6 +175,52 @@ test("an erasure recorded while a publish reads the tables is in the ledger of w
   assert.equal((await taken()).own.erasures().length, 4);
 });
 
+test("the next publish drops the erasures that the record carried, and a handover takes them", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy, ledger, restored } = await folderWithCopy(t);
+  const { options } = copy as unknown as { options: { afterCut?: () => Promise<void> } };
+  const removal: Removal = {
+    id: "one",
+    at: 1,
+    rewrittenAt: 0,
+    vectors: ["a"],
+    media: [],
+    unused: false,
+  };
+  const during = () => {
+    options.afterCut = async () => {
+      options.afterCut = undefined;
+      ledger.erasure("one", removal);
+    };
+  };
+  const open = async (dir: string) => {
+    const own = new Ledger(dir);
+    t.after(() => own.close());
+    return own.erasures();
+  };
+  during();
+  await copy.publish();
+  assert.deepEqual((await bucket.current()).erasures, [removal]);
+  await copy.publish();
+  assert.equal((await bucket.current()).erasures, undefined);
+  assert.deepEqual(await open((await restored()).dir), [removal]);
+
+  ledger.erasure("one");
+  await copy.publish();
+  // Something to publish, with the erasure recorded beside it.
+  ledger.next();
+  during();
+  await copy.publish();
+  // A folder whose ledger is there already gets them too.
+  const { dir, applied } = await restored();
+  const before = new Ledger(dir);
+  before.erasure("one");
+  before.close();
+  assert.ok(await adopt(bucket, dir, { format, applied }));
+  assert.deepEqual(await open(dir), [removal]);
+});
+
 test("a publish cuts the ledger again when an erasure went a step on while it read the tables", {
   skip: noBucket,
 }, async (t) => {
