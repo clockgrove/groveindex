@@ -17,6 +17,7 @@ const S3rver: new (options: {
       bucket: string,
       options: { delimiter?: string; prefix?: string },
     ): Promise<{ objects: { key: string }[]; commonPrefixes: string[] }>;
+    deleteObject(bucket: string, key: string): Promise<void>;
   };
 } = createRequire(import.meta.url)("@20minutes/s3rver");
 
@@ -32,8 +33,25 @@ export async function startS3(t: TestContext) {
   });
   // S3rver 5.0.4 prunes nested keys before discovering their common prefixes.
   // Lance tables contain only nested objects. Group the emulator's actual keys instead.
-  const list = server.store.listObjects.bind(server.store);
-  server.store.listObjects = async (bucket, options) => {
+  const { store } = server;
+  const listOnce = store.listObjects.bind(store);
+  // It looks at each file after it has found them all, and fails if one was deleted since.
+  const list: typeof listOnce = async (...args) => {
+    for (;;) {
+      try {
+        return await listOnce(...args);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  };
+  // It clears folders that are left empty, and fails if another delete was faster.
+  const remove = store.deleteObject.bind(store);
+  store.deleteObject = (...args) =>
+    remove(...args).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  store.listObjects = async (bucket, options) => {
     const { delimiter, prefix = "" } = options;
     if (delimiter !== "/") return list(bucket, options);
     const result = await list(bucket, { ...options, delimiter: "" });
