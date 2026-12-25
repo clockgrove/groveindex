@@ -23,6 +23,7 @@ export interface DriverEnv {
       failures(): Promise<string>;
       files(): Promise<string>;
       kill(): Promise<void>;
+      damage(): Promise<string>;
     };
   };
   /** The one that decides which of them serves. */
@@ -209,6 +210,8 @@ export default {
         case "/kill":
           await (await serverOf(env)).kill();
           return Response.json({});
+        case "/damage":
+          return Response.json(await (await serverOf(env)).damage());
         case "/route":
           return Response.json((await routerOf(env).route()) ?? null);
         case "/lose":

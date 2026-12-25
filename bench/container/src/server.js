@@ -59,6 +59,15 @@ export class GroveIndexServer extends Server {
     this.ctx.container.signal(9);
   }
 
+  /** Deletes the newest data file of the documents table, and answers its name. */
+  async damage() {
+    const script = `cd /data && file=$(ls -t documents_*.lance/data/* | head -1) && rm "$file" && echo "$file"`;
+    const process = await this.ctx.container.exec(["sh", "-c", script], { stderr: "ignore" });
+    const file = new TextDecoder().decode((await process.output()).stdout).trim();
+    if (!file) throw new Error("No data file was deleted.");
+    return file;
+  }
+
   /** Counts the alarm's looks. */
   async alarm() {
     const { kv } = this.ctx.storage;
