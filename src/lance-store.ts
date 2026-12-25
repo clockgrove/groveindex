@@ -893,7 +893,7 @@ export class LanceStore implements Store {
     // close a table in use. A table is freed when the last read lets go of it. The lists are new
     // ones: a read that is opening a table puts it in the list it began with.
     this.tables = new Map();
-    this.stored = new Set();
+    this.stored = new WeakMap();
     this.db = undefined;
     this.usage = undefined;
     shared = undefined;
@@ -1093,7 +1093,6 @@ export class LanceStore implements Store {
       return this.openTable(name);
     }
     this.tables.delete(name);
-    if (name === this.layout.rowsName) this.stored.clear();
     // A table the folder has had and no reset dropped, as LanceDB says of one it cannot find:
     // reported as damage when it is gone altogether or has no version left. One that lost the
     // folder of its versions is made again.
@@ -1539,13 +1538,17 @@ export class LanceStore implements Store {
         );
   }
 
-  /** Declared fields the rows are known to have a column for, so that a search need not ask. */
-  private stored = new Set<string>();
+  /**
+   * Declared fields a table of rows is known to have a column for, so that a search need not ask.
+   * The version searches read gets a new column later than the one a save writes.
+   */
+  private stored = new WeakMap<Lance.Table, Set<string>>();
 
   /** The declared fields the rows have no column for yet: no document has set them. */
   private async missing(t: Lance.Table, layout = this.layout): Promise<string[]> {
     const declared = Object.keys(layout.fields);
-    const { stored } = this;
+    const stored = this.stored.get(t) ?? new Set();
+    this.stored.set(t, stored);
     if (declared.every((name) => stored.has(name))) return [];
     const typesOf = (schema: Arrow.Schema) =>
       new Map(schema.fields.map((f) => [f.name, String(f.type)]));
@@ -1569,7 +1572,7 @@ export class LanceStore implements Store {
   /** Adds the columns of declared fields the rows lack. Returns whether there were any. */
   private async addFields(t: Lance.Table, layout = this.layout): Promise<boolean> {
     // Recovery can have put the table back to before an interrupted change.
-    this.stored.clear();
+    this.stored.delete(t);
     const missing = await this.missing(t, layout);
     if (!missing.length) return false;
     // LanceDB cannot read the schema its own client sends for this, so the types are given in SQL.
