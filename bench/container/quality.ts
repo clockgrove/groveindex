@@ -146,10 +146,16 @@ async function searched(
 export async function quality(o: Quality, searches = 40): Promise<string> {
   const topic = (value: string): FilterTerm => ({ field: "topic", op: "=", value });
   const part = (value: string): FilterTerm => ({ field: "part", op: "=", value });
+  const tenth = (i: number): FilterTerm => ({
+    field: "part",
+    op: "in",
+    value: Array.from({ length: 10 }, (_, k) => String((i + k) % 100)),
+  });
   // Only texts have a topic.
   const all: [string, boolean, (i: number) => FilterTerm[], media?: boolean][] = [
     ["No filter", false, () => [], true],
     ["1% at random", false, (i) => [part(String(i % 100))], true],
+    ["10% at random", false, (i) => [tenth(i)], true],
     // Its texts lie together, and the words of every other search are about something else.
     ["One topic", false, (i) => [topic(String((i * 7) % TOPICS))]],
     [
@@ -236,5 +242,6 @@ export async function quality(o: Quality, searches = 40): Promise<string> {
 
 function holds(id: string, { field, op, value }: FilterTerm): boolean {
   const held = field === "topic" ? topicOf(id) : partOf(id);
+  if (op === "in") return value.includes(held);
   return op === "=" ? held === value : held !== value;
 }

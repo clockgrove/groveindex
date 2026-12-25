@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { connect } from "@lancedb/lancedb";
@@ -13,6 +16,7 @@ import {
   queries,
   sentences,
 } from "../bench/container/collection.ts";
+import { ServerHere } from "../bench/container/here.ts";
 import { lookups } from "../bench/container/lookups.ts";
 import {
   percentile,
@@ -22,6 +26,7 @@ import {
   serverConfig,
   smallest,
 } from "../bench/container/run.ts";
+import { inNumbers, sizeOf } from "../bench/container/size.ts";
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
 import { cosine } from "../src/embedder.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
@@ -116,6 +121,60 @@ it("deploys the template with its own name, size, bucket and settings", async ()
   assert.equal(config.r2_buckets[0].bucket_name, "b");
   assert.equal(config.vars.GROVEINDEX_SPEECH, "none");
   assert.equal(config.vars.GROVEINDEX_COPY_REGION, "auto");
+});
+
+it("takes a size by its name or in numbers", () => {
+  assert.equal(sizeOf("standard-4"), "standard-4");
+  assert.deepEqual(sizeOf("8/24576/40000"), { vcpu: 8, memoryMib: 24_576, diskMb: 40_000 });
+  assert.deepEqual(inNumbers("standard-2"), { vcpu: 1, memoryMib: 6144, diskMb: 12_000 });
+  for (const wrong of ["standard-9", "8/24576", "8/a/40000", "8/24576/40000/1", "8/24576/10"])
+    assert.throws(() => sizeOf(wrong), /is not one of/, wrong);
+});
+
+it("reaches a server in Docker on this machine as a deployed one", {
+  skip: process.platform === "win32" && "its docker is a shell script",
+}, async (t) => {
+  const asked: string[] = [];
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    asked.push(`${request.method} ${request.url} ${request.headers.authorization} ${body}`);
+    response.end("{}");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  // Says where the server is, and writes down what it is asked.
+  const script = `#!/bin/sh\necho "$@" >> "${bin}/said"\n[ "$1" = port ] && echo 127.0.0.1:${port}\nexit 0\n`;
+  await writeFile(join(bin, "docker"), script, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+  });
+  const here = new ServerHere("bench-here", bin);
+  await here.start({
+    image: "an-image",
+    size: inNumbers("standard-4"),
+    settings: [["GROVEINDEX_COPY", "s3://a/b"]],
+  });
+  assert.equal(await readFile(join(bin, "server.env"), "utf8"), "GROVEINDEX_COPY=s3://a/b\n");
+  const reach = here.worker({ BENCH_KEY: "bench" } as Parameters<ServerHere["worker"]>[0]);
+  const answer = await reach("http://here/through/v1/find?a=b", {
+    method: "POST",
+    headers: { authorization: "Bearer bench", "x-authorization": "Bearer key" },
+    body: "a body",
+  });
+  assert.equal(await answer.text(), "{}");
+  assert.deepEqual(asked, ["POST /v1/find?a=b Bearer key a body"]);
+  await here.end();
+  const said = (await readFile(join(bin, "said"), "utf8")).trim().split("\n");
+  const started = said.find((line) => line.startsWith("run "))!;
+  assert.match(started, /--cpus 4 --memory 12288m --memory-swap 12288m .* an-image$/);
+  assert.equal(said.at(-1), "volume rm --force bench-here");
 });
 
 it("removes the server's container and both Workers, and says what it could not", async () => {
