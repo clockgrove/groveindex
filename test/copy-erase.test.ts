@@ -568,6 +568,71 @@ test("a server that saves in its copy has a clean folder when a removal is compl
   assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 31);
 });
 
+test("a server that saves in its copy deletes a replaced file after two minutes, once no search reads it", {
+  timeout,
+}, async (t) => {
+  const { dir, copy, open } = await place(t);
+  const { index, store } = await open(dir, { ...copy, savedInCopy: true });
+  t.after(() => index.close());
+  await index.put(ordinary);
+  const { rowsName } = store["layout"];
+  const files = () => readdir(join(dir, `${rowsName}.lance`, "data"));
+  const [replaced] = await files();
+  const letGo = Promise.withResolvers<void>();
+  const began = Promise.withResolvers<void>();
+  const search = store.published(async () => {
+    began.resolve();
+    await letGo.promise;
+    return (await store["table"](rowsName, "read"))!.countRows();
+  });
+  await began.promise;
+  // LanceDB dates its versions by its own clock, and the upkeep keeps those of the same second.
+  await sleep(1100);
+  const before = Date.now();
+  await index.put(ordinary.map((doc) => ({ ...doc, markdown: `${doc.markdown}, again` })));
+  t.mock.timers.enable({ apis: ["Date"], now: before + 60 * 60_000 });
+  await store.optimize();
+  assert.ok((await files()).includes(replaced!), "a search that began before may read it");
+  letGo.resolve();
+  assert.ok((await search) > 0);
+  // Two minutes before now, the version with this file was the newest.
+  t.mock.timers.setTime(before + 120_000);
+  await store.optimize();
+  assert.ok((await files()).includes(replaced!), "it was replaced less than two minutes ago");
+  t.mock.timers.setTime(before + 60 * 60_000);
+  await sleep(1100);
+  await index.put({ id: "later", markdown: "one more note about bridges" });
+  await store.optimize();
+  assert.ok(!(await files()).includes(replaced!), "nothing reads it");
+  assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 31);
+});
+
+test("a removal whose rewrite lost to a save lets a search by example take the lock", {
+  timeout,
+}, async (t) => {
+  const { dir, copy, open } = await place(t);
+  const { index, store } = await open(dir, { ...copy, savedInCopy: true });
+  t.after(() => index.close());
+  await index.put([...ordinary, { id: "removed", markdown: WORD }]);
+  await index.remove("removed");
+  const letGo = Promise.withResolvers<void>();
+  // As a search that records a paid embedder's terms does.
+  const search = store.published(async () => {
+    await letGo.promise;
+    await (await store.hold()).release();
+  });
+  const rewrite = store["rewrite"].bind(store);
+  let tries = 0;
+  t.mock.method(store as unknown as { rewrite(): Promise<void> }, "rewrite", async () => {
+    if (++tries === 1) throw new Error("Retryable commit conflict for version 9");
+    letGo.resolve();
+    await rewrite();
+  });
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  await search;
+  assert.equal(tries, 2);
+});
+
 test("the earlier version of a document saved again waits for a removal's rewrite, or for a day", {
   timeout,
 }, async (t) => {
