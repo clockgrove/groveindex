@@ -19,6 +19,8 @@ export async function place(t: TestContext) {
   const env = {
     AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
     AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
+    // Not one that is set where the tests run.
+    AWS_SESSION_TOKEN: undefined,
   };
   const serve = async (flags: string[] = [], on?: string, place = "copy") => {
     const copy = ["--copy", `${s3.root}/${place}`, "--copy-endpoint", s3.endpoint];

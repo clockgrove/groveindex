@@ -151,8 +151,8 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 
 Where the disk goes with the server, as in a container, start it with `--saved-in-copy`. The copy is then what stays:
 
-- **A save, a patch, a removal and a job** are answered once the copy has them: the files are uploaded, and one small record in the bucket, `current`, is changed to name them. A small save changes it once. While the bucket cannot be reached or does not answer, searches go on and a write waits up to 60 seconds for the copy. It then gets 503 `unavailable`: it may still be kept, and sending it again is safe. The client library and `gidx index --server` send such a `sync` again themselves, for up to 10 minutes.
-- **The media of a document sent [in parts](server.md#media-in-parts)** is in the bucket before the job that names it is answered, a file for each part. It is uploaded beside other saves, which do not wait for it. It counts toward the 60 seconds a write waits. A request that ended meanwhile is sent again and goes on: what the bucket has is not uploaded twice, and one job results. The parts leave the bucket when their job is done, cancelled or replaced, and those of a request that never became a job once the server no longer keeps their bytes. The server's disk keeps a job's parts as long: they are deleted with the job.
+- **A save, a patch, a removal and a job** are answered once the copy has them: the files are uploaded, and one small record in the bucket, `current`, is changed to name them. A small save changes it once. While the bucket cannot be reached or does not answer, searches go on and a write waits for the copy until 45 seconds after its request came, what it waited for before counted in. A write that comes to wait for the copy only after 40 seconds or more waits 5 seconds for it, but not past 57 seconds after its request, so that a caller or a proxy that waits a minute has the answer before it gives up. One that comes to it after a minute or more has a caller that waits longer, and waits 45 seconds. It then gets 503 `unavailable`: it may still be kept, and sending it again is safe. The client library and `gidx index --server` send such a `sync` again themselves, for up to 10 minutes.
+- **The media of a document sent [in parts](server.md#media-in-parts)** is in the bucket before the job that names it is answered, a file for each part. It is uploaded beside other saves, which do not wait for it. It counts toward the 45 seconds a write waits. A request that ended meanwhile is sent again and goes on: what the bucket has is not uploaded twice, and one job results. The parts leave the bucket when their job is done, cancelled or replaced, and those of a request that never became a job once the server no longer keeps their bytes. The server's disk keeps a job's parts as long: they are deleted with the job.
 - **A search** shows a document only once the copy has it, so it never shows what a lost disk would take away again.
 - **A start** takes the copy over and then makes the folder what the copy holds. What the folder held beside that was never answered, and is discarded. A removal that was not finished goes on from what the copy records of it, so a start with none open writes no file of the index again. The server answers searches as soon as the folder is complete. It publishes the ledger again with the first write or [snapshot](#snapshots), a scheduled one that is due at the start included, or else after 10 seconds, and then deletes what the server before left in the bucket. Until that is done, `removal` is not complete. A folder that another program has open is refused with `store_locked`, and that program goes on. A folder that holds another index than the bucket is refused with `store_settings_invalid`, and nothing in either is changed: each index has an id, which its folder and its copy both hold. With no copy in the bucket yet, the folder is published as it is.
 - **A server that another one took the copy from** notices at its next save. That save and every later one is refused with `store_locked`, and everything it had answered is in the copy. A save it was still sending may be in the copy too: sending it again to the new server is safe.
@@ -325,6 +325,8 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_ingest_staging_bytes` | gauge | | Size of the processed documents waiting to be committed. |
 | `groveindex_ingest_commit_lag_seconds` | histogram | | Time each document waited between being processed and committed. |
 | `groveindex_ingest_steps_total` | counter | `outcome` | Job steps run. |
+| `groveindex_ingest_stage_duration_seconds` | histogram | `stage` | Time of one stage of a job's step, and of the folder's work beside it, [below](#where-the-time-of-a-job-goes). |
+| `groveindex_ingest_stage_running` | gauge | `stage` | Upkeeps (`upkeep`) and publishes (`copy`) of the folder that are not over. Their time is counted once they are. |
 | `groveindex_ingest_backpressure_pauses_total` | counter | | Times a job paused because the store could not be written or an embedder limited its rate. |
 | `process_cpu_seconds_total` | counter | | Processor time the server's process has used, in seconds. |
 | `process_resident_memory_bytes` | gauge | | Memory the server's process holds. Processes it starts to convert files are not counted. |
@@ -335,6 +337,26 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_store_up` | gauge | | 0 when the store did not answer this scrape. The ledger metrics are then missing. |
 
 The ledger metrics cover every collection in the store and are read from it on each scrape.
+
+### Where the time of a job goes
+
+The stages of `groveindex_ingest_stage_duration_seconds`. Some hold others, and `upkeep` and `copy` run beside the rest, so they do not add up to the time of the job:
+
+| Stage | What it is |
+| --- | --- |
+| `queue` | Took documents from the queue, and read what the index holds of them. |
+| `make` | Made one document ready to be written: `convert`, `embed` and the writes of the vector cache between documents included. |
+| `convert` | Read one document from the queue and converted it. |
+| `embed` | One embedder call. |
+| `cache` | Wrote finished vectors to the vector cache. |
+| `lock` | Waited for the folder's lock, which saves and other programs also take. |
+| `commit` | One commit, with the stages below and its `cache` write included. |
+| `read` | Read again what the index holds of the documents to commit. |
+| `room` | Checked the room on the disk. |
+| `documents` | Wrote the documents table. |
+| `ledger` | Wrote the folder's ledger, which holds the queue. |
+| `upkeep` | One upkeep of the folder: it merges files, writes the indexes and erases what was removed. Saves start it too. |
+| `copy` | One publish of the folder's copy in a bucket. Saves start it too. |
 
 What to watch:
 

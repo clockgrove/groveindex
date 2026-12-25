@@ -28,6 +28,8 @@ export abstract class LanceUpkeep extends LanceErasure {
   protected lookTimer?: NodeJS.Timeout;
   /** An upkeep that had to run alone did not get the step lock. The next one runs, due or not. */
   private putOff = false;
+  /** That one lost a commit too, though it held the saves off while it wrote rows again. */
+  private lostAgain = false;
 
   /**
    * Starts a folder's upkeep beside its saves and searches when some is due. Nothing waits for it:
@@ -167,6 +169,17 @@ export abstract class LanceUpkeep extends LanceErasure {
    * under the step lock.
    */
   private async tend(now = false): Promise<void> {
+    const over = this.onBeside?.("upkeep");
+    const took: { seconds?: number } = {};
+    try {
+      await this.tendOnce(now, took);
+    } finally {
+      over?.(took.seconds);
+    }
+  }
+
+  /** As `tend`. Notes in `took` how long it worked, when it had something to do. */
+  private async tendOnce(now: boolean, took: { seconds?: number }): Promise<void> {
     if (!(await this.ledger())) return;
     // Media that was sent and that no job came to name, here and in the folder's copy.
     await (await import("../parts.ts")).sweepParts(this.dir);
@@ -196,7 +209,8 @@ export abstract class LanceUpkeep extends LanceErasure {
       return alone?.release();
     }
     const turn: Turn = { held };
-    this.worked.since = performance.now();
+    const began = performance.now();
+    this.worked.since = began;
     try {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
@@ -244,16 +258,27 @@ export abstract class LanceUpkeep extends LanceErasure {
       for (const name of outgrown) if (!t || name !== rowsName) await this.pruneHeld(name, cutoff);
       // The copy takes the new files now, so that the files they replace can go.
       if ((t || outgrown.length) && this.copy?.savedInCopy) this.copy.soon();
-      if (erasing) await this.eraseNow(turn, {}, alone);
-      this.lostUpkeep = false;
+      if (erasing) {
+        // An erasure builds every index again, which takes long in a large index: the saves wait
+        // for its short steps only, unless that was not enough.
+        const briefly = alone !== undefined && !this.lostAgain;
+        if (briefly) {
+          await alone!.release();
+          alone = undefined;
+        }
+        await this.eraseNow(turn, {}, alone, briefly);
+      }
+      this.lostUpkeep = this.lostAgain = false;
     } catch (error) {
       // Whatever ended it, it may have left files that no version names.
       this.untidy = true;
       this.lookDue = true;
       if (!isConflict(error)) throw error;
+      this.lostAgain = this.lostUpkeep;
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
+      took.seconds = (performance.now() - began) / 1000;
       this.worked.ms = this.workedMs;
       this.worked.since = undefined;
       // What it replaced goes too, also when nothing changes any more.

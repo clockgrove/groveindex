@@ -134,6 +134,8 @@ describe("proved through a server", { concurrency: true, timeout: 900_000, skip 
     const o = { ...(await deployed(t)), log: (line: string) => lines.push(line) };
     assert.match(await loaded(o, 70), /^Load: 70 notes/);
     assert.ok(lines.some((line) => line.includes("embed_duration_seconds")));
+    const published = lines.find((line) => line.startsWith("| Publishing to the bucket"));
+    assert.ok(Number(published?.split("|")[2]) > 0, published);
     for (const line of lines) t.diagnostic(line);
   });
   test("a kill loses no answered write", async (t) => {

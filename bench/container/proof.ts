@@ -106,24 +106,123 @@ export async function removal(o: Deployed, waitMs = 15 * 60_000): Promise<string
   return `Removal: answered after ${answered}, complete after ${complete}. No object of ${(await o.names()).length} holds its ${vectors ? "text or its vector" : "text"}.`;
 }
 
-/** The sums of a server's histograms, by name and labels. */
-const sums = (text: string) =>
+/** The server's own samples, by name and labels. */
+const samplesOf = (text: string) =>
   new Map(
     text.split("\n").flatMap((line): [string, number][] => {
-      const found = /^(groveindex_\w+?)_(sum|count)(\{[^}]*\})? (\S+)$/.exec(line);
-      return found ? [[`${found[1]}${found[3] ?? ""} ${found[2]}`, Number(found[4])]] : [];
+      const found = /^(groveindex_\w+(?:\{[^}]*\})?) (\S+)$/.exec(line);
+      return found ? [[found[1]!, Number(found[2])]] : [];
     }),
   );
 
-/** Loads short notes in one job, and says from the server's own metrics where the time went. */
-export async function loaded(o: Deployed, documents = 100): Promise<string> {
+/** The sums of a server's histograms, by name and labels. */
+const sums = (text: string) =>
+  new Map(
+    [...samplesOf(text)].flatMap(([key, value]): [string, number][] => {
+      const found = /^(\w+?)_(sum|count)(\{.*)?$/.exec(key);
+      return found ? [[`${found[1]}${found[3] ?? ""} ${found[2]}`, value]] : [];
+    }),
+  );
+
+/** What a job does, and the stages of the server's metric that say how long it took. */
+const STEPS: [what: string, stages: string[]][] = [
+  ["Reading and converting", ["convert"]],
+  ["Embedding", ["embed"]],
+  ["Writing the vector cache", ["cache"]],
+  ["Commits, with their part of the cache and the ledger", ["commit"]],
+  ["Waiting for the lock (the lease)", ["lock"]],
+  ["Taking documents from the queue", ["queue"]],
+  ["Writing the ledger, which holds the queue", ["ledger"]],
+  ["Upkeep, beside it", ["upkeep"]],
+  ["Publishing to the bucket, beside it", ["copy"]],
+];
+/** What the server does beside a job, and goes on with after it. Each is timed once it is over. */
+const BESIDE = ["upkeep", "copy"];
+/** Which of these the server is still at, or has yet to do. */
+const unfinished = (metrics: string) => {
+  const samples = samplesOf(metrics);
+  return BESIDE.filter((name) => {
+    const running = samples.get(`groveindex_ingest_stage_running{stage="${name}"}`);
+    if (running === undefined)
+      throw new Error(`The server's metrics do not say whether its ${name} is over.`);
+    return running > 0;
+  });
+};
+const stageOf = (name: string) => `groveindex_ingest_stage_duration_seconds{stage="${name}"}`;
+
+/**
+ * The table of where the time of a job went, from the server's metrics before and after it. The
+ * row of a step that is not over says so, as its time is not in it.
+ */
+export function stepsOf(before: string, after: string, documents: number): string[] {
+  const [from, to] = [sums(before), sums(after)];
+  const grew = (stages: string[], kind: string) =>
+    stages.reduce((sum, stage) => {
+      const key = `${stageOf(stage)} ${kind}`;
+      return sum + (to.get(key) ?? 0) - (from.get(key) ?? 0);
+    }, 0);
+  // A server without the metric would give a table of zeros.
+  if (!grew(["commit"], "count"))
+    throw new Error("The server's metrics name no commit of the job.");
+  const open = unfinished(after);
+  return [
+    "| Step | Times | Seconds in all | ms for each document |",
+    "| --- | ---: | ---: | ---: |",
+    ...STEPS.map(([what, stages]) => {
+      const total = grew(stages, "sum");
+      const name = stages.some((stage) => open.includes(stage))
+        ? `${what}: INCOMPLETE, one is not over`
+        : what;
+      return `| ${name} | ${grew(stages, "count")} | ${total.toFixed(2)} | ${((1000 * total) / documents).toFixed(1)} |`;
+    }),
+  ];
+}
+
+/**
+ * The metrics once no upkeep and no publish has run for `stillMs`: both go on after the job. After
+ * `limitMs` they are given as they are.
+ */
+async function still(
+  metrics: () => Promise<string>,
+  stillMs: number,
+  limitMs: number,
+): Promise<string> {
+  const beside = (text: string) => {
+    const all = sums(text);
+    return BESIDE.map((name) => all.get(`${stageOf(name)} count`) ?? 0).join();
+  };
+  const start = Date.now();
+  let text = await metrics();
+  for (let since = start; Date.now() - since < stillMs && Date.now() - start < limitMs; ) {
+    await sleep(Math.min(2_000, stillMs));
+    const now = await metrics();
+    // One that is at work is timed only once it is over, however long that takes.
+    if (unfinished(now).length || beside(now) !== beside(text)) since = Date.now();
+    text = now;
+  }
+  return text;
+}
+
+/**
+ * Loads short notes in one job, and says from the server's own metrics where the time went. Waits
+ * for the upkeep and the publishes that the job started, up to `limitMs`: the table and the line
+ * name those that are not over by then.
+ */
+export async function loaded(
+  o: Pick<Deployed, "client" | "metrics" | "log">,
+  documents = 100,
+  stillMs = 20_000,
+  limitMs = 15 * 60_000,
+): Promise<string> {
   const { client, metrics, log = console.log } = o;
-  const before = sums(await metrics());
+  const first = await metrics();
+  const before = sums(first);
   const start = Date.now();
   const { job } = await client.submit({
     documents: Array.from({ length: documents }, (_, i) => ({
       id: `loaded-${i}`,
-      markdown: `# Note ${i}\n\nA short note about a lantern, number ${i}.`,
+      // No text of `load`: its documents would find their vectors in the cache.
+      markdown: `# Step ${i}\n\nA short line about a harbour, number ${i}.`,
     })),
   });
   const submitted = seconds(start);
@@ -136,7 +235,12 @@ export async function loaded(o: Deployed, documents = 100): Promise<string> {
   }
   const whole = Date.now() - start;
   assert.equal(status.outcome, "committed");
-  const after = sums(await metrics());
+  const last = await still(metrics, stillMs, limitMs);
+  const after = sums(last);
+  log("");
+  log(`Where the time of a job of ${documents} went. The steps overlap, so they do not add up:`);
+  log("");
+  for (const line of stepsOf(first, last, documents)) log(line);
   log("");
   log("| What, in the server's metrics | Times | Seconds in all | Mean ms |");
   log("| --- | ---: | ---: | ---: |");
@@ -153,7 +257,9 @@ export async function loaded(o: Deployed, documents = 100): Promise<string> {
   for (const { name, times, total } of spent.slice(0, 20))
     log(`| ${name} | ${times} | ${total.toFixed(1)} | ${((1000 * total) / times).toFixed(0)} |`);
   log("");
-  return `Load: ${documents} notes, submitted after ${submitted}, all committed after ${(whole / 1000).toFixed(1)} s, ${Math.round(whole / documents)} ms for each.`;
+  const open = unfinished(last);
+  const missing = open.length ? ` Incomplete: not over, and not timed: ${open.join(", ")}.` : "";
+  return `Load: ${documents} notes, submitted after ${submitted}, all committed after ${(whole / 1000).toFixed(1)} s, ${Math.round(whole / documents)} ms for each.${missing}`;
 }
 
 /** Kills the server in an index build, in a merge of files, in writes at chance moments, in a patch, in an ingest job and in a removal. Its index must be new. */

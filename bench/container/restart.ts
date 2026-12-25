@@ -7,6 +7,21 @@ import type { GroveIndexClient } from "../../src/client.ts";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
+/** The time agreed for a load, and the one load it is agreed for: on the size the docs recommend. */
+const AGREED = { documents: 10_000, size: "standard-2", image: "full", ms: 10 * 60_000 };
+
+/** What is wrong with the time a load took, if anything. Any other load than the agreed one has no limit. */
+export function tooSlow(
+  load: { documents: number; size: string; image: string },
+  tookMs: number,
+): string | undefined {
+  const agreed =
+    load.documents === AGREED.documents && load.size === AGREED.size && load.image === AGREED.image;
+  if (!agreed || tookMs <= AGREED.ms) return undefined;
+  const minutes = (ms: number) => (ms / 60_000).toFixed(1);
+  return `The load of ${load.documents} documents took ${minutes(tookMs)} min, over the agreed ${minutes(AGREED.ms)}.`;
+}
+
 /** Loads short notes in jobs of 200, one job after the other. */
 export async function load(
   client: GroveIndexClient,
@@ -14,7 +29,7 @@ export async function load(
   log: (line: string) => void,
   machine: () => Promise<string>,
   limitMs = 100 * 60_000,
-): Promise<string> {
+): Promise<{ line: string; tookMs: number }> {
   const start = Date.now();
   let loaded = 0;
   while (loaded < documents && Date.now() - start < limitMs) {
@@ -36,7 +51,10 @@ export async function load(
   }
   const took = Date.now() - start;
   if (loaded < documents) throw new Error(`Only ${loaded} of ${documents} were loaded.`);
-  return `Load: ${documents} notes of one sentence in ${(took / 60_000).toFixed(1)} min, ${Math.round(took / loaded)} ms for each.`;
+  return {
+    line: `Load: ${documents} notes of one sentence in ${(took / 60_000).toFixed(1)} min, ${Math.round(took / loaded)} ms for each.`,
+    tookMs: took,
+  };
 }
 
 /** How long the download of an index of this size may take: 10 MB a second is a slow one. */

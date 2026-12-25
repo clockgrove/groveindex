@@ -11,6 +11,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer, configFile, keys } from "./helpers/access.ts";
 import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { killedInJob } from "./helpers/killed-server.ts";
 import { ids, note, place, refused } from "./helpers/saved-in-copy.ts";
 import { serveEnv } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
@@ -145,6 +146,17 @@ test("a job makes at most two requests to the bucket for each short document, an
   await server.stop();
 });
 
+test("a server lost with its disk inside a job loses none of its documents", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { serve } = await place(t);
+  await killedInJob(async () => {
+    const { client, lose } = await serve();
+    return { client, kill: lose };
+  });
+});
+
 test("searches go on while the first save with a new field waits for its copy", {
   timeout,
   skip: noBucket,
@@ -269,6 +281,40 @@ test("a server that took the copy over answers searches before its first publish
   await next.lose();
   const third = await serve();
   assert.deepEqual(await ids(third.client), ["a", "b", "c"]);
+  await third.stop();
+});
+
+test("a save after a takeover is answered while the bucket still deletes what nothing names", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, serve } = await place(t);
+  const first = await serve();
+  await first.client.put(note("a"));
+  await first.lose();
+  // What the lost server sent and never named.
+  const stray = "copy/ledger/stray.base.1";
+  await s3.put(stray, Buffer.from("x"));
+
+  const begun = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  t.after(() => held.resolve());
+  s3.onDelete(async (path) => {
+    if (path !== `/${stray}`) return;
+    begun.resolve();
+    await held.promise;
+  });
+  const next = await serve();
+  await begun.promise;
+  await next.client.put(note("b"));
+  assert.deepEqual(await ids(next.client), ["a", "b"]);
+  const there = async () => (await fetch(`${s3.url}/${stray}`)).ok;
+  assert.equal(await there(), true);
+  held.resolve();
+  await until(async () => !(await there()));
+  await next.lose();
+  const third = await serve();
+  assert.deepEqual(await ids(third.client), ["a", "b"]);
   await third.stop();
 });
 

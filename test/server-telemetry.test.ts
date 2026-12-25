@@ -15,6 +15,7 @@ import { LocalIndex } from "../src/local.ts";
 import { mintToken } from "../src/token.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { bearer, keys } from "./helpers/access.ts";
+import { until } from "./helpers/until.ts";
 
 type Line = Record<string, unknown> & {
   usage: Record<string, number>;
@@ -249,6 +250,50 @@ it("reports the memory and the caches, and the stages of a find", async (t) => {
   if (process.platform === "linux") assert.ok(memory("native") > 0 && memory("files") > 0);
   await close();
   assert.ok(logged().some((line) => line.event === "step"));
+});
+
+it("counts where the time of a job goes, by stage, and its upkeep", async (t) => {
+  const dir = await tempDir("telemetry-job");
+  cleanupLast(t, dir);
+  const { call, metrics } = await served(t, { dir });
+  const scrape = async () =>
+    parse(await (await call("/metrics", undefined, metrics.secret)).text());
+  const stage = (samples: Samples, name: string, kind = "count") =>
+    samples.get(`groveindex_ingest_stage_duration_seconds_${kind}{stage="${name}"}`) ?? 0;
+
+  // A caller's own save is no step of a job.
+  await call("/v1/collections/a/put", { documents: { id: "one", markdown: "a cobalt harbour" } });
+  assert.equal(stage(await scrape(), "commit"), 0);
+
+  // More passages than an upkeep leaves outside the text index.
+  const markdown = Array.from({ length: 8 }, (_, i) => `# Part ${i}\n\nAn amber line.`).join(
+    "\n\n",
+  );
+  const documents = Array.from({ length: 100 }, (_, i) => ({ id: `n-${i}`, markdown }));
+  await call("/v1/collections/a/put", { job: true, documents });
+  let samples: Samples = new Map();
+  await until(async () => {
+    samples = await scrape();
+    return (
+      samples.get("groveindex_ingest_commit_lag_seconds_count") === documents.length &&
+      stage(samples, "upkeep") > 0
+    );
+  });
+  // Its upkeep is over once its time is counted.
+  assert.equal(samples.get('groveindex_ingest_stage_running{stage="copy"}'), 0);
+  await until(
+    async () => (await scrape()).get('groveindex_ingest_stage_running{stage="upkeep"}') === 0,
+  );
+  assert.equal(stage(samples, "convert"), documents.length);
+  assert.equal(stage(samples, "make"), documents.length);
+  const steps = samples.get('groveindex_ingest_steps_total{outcome="ok"}');
+  assert.equal(stage(samples, "commit"), steps);
+  for (const name of ["queue", "embed", "cache", "lock", "read", "room", "documents", "ledger"])
+    assert.ok(stage(samples, name) > 0, name);
+  // A stage that holds another took at least as long.
+  const took = (name: string) => stage(samples, name, "sum");
+  assert.ok(took("make") >= took("convert") + took("embed"));
+  assert.ok(took("commit") >= took("documents"));
 });
 
 it("counts each request to the copy's bucket by its operation", async (t) => {
