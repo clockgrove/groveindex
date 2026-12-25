@@ -14,7 +14,6 @@ import {
 import { readFetch, readOptions } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type CredentialsEnv, credentialValues, settingsInvalid } from "./open-store.ts";
-import { OWN, own } from "./own.ts";
 
 export interface BlobSourceSettings {
   /** A folder path, file:///root, https://host/base or s3://bucket[/prefix]. */
@@ -36,7 +35,6 @@ export type BlobRead =
 
 /** Media by hash, from `openBlobSource`. */
 export interface BlobSource {
-  readonly [OWN]: "blob source";
   /** The source's URI, without credentials. */
   readonly uri: string;
   /** Reads `<root>/sha256/<hex>`, verified against its hash by the store. */
@@ -243,7 +241,7 @@ export async function openBlobSourceOver(
     throw cause;
   }
 
-  return own<BlobSource>("blob source", {
+  return {
     uri: settings.uri,
     async read(hex, limits) {
       checkHash(hex);
@@ -277,5 +275,5 @@ export async function openBlobSourceOver(
         });
       }
     },
-  });
+  };
 }

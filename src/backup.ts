@@ -18,6 +18,7 @@ import {
 import {
   type Bucket,
   buildLedger,
+  readable,
   create,
   type Current,
   download,
@@ -34,6 +35,7 @@ import {
 } from "./bucket-copy.ts";
 import type { BackupStatus, Snapshot, SnapshotRef, Snapshots } from "./contract/backup.ts";
 import { GroveIndexError } from "./errors.ts";
+import { FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { lock } from "./ledger-lock.ts";
 import { ERASED, type Ledger } from "./ledger.ts";
 import type { RemovalStatus } from "./removal.ts";
@@ -496,7 +498,8 @@ export class Backups {
     for (let before: string | undefined; ; ) {
       const now = await readCurrent(source.bucket, signal);
       if (!now) throw new GroveIndexError("unavailable", "The index has no copy to back up yet.");
-      const { record } = now;
+      // A later release can have taken the index over meanwhile.
+      const { record } = readable(now, FOLDER_FORMAT_VERSION);
       let erased = 0;
       try {
         const { wanted, manifests } = await tablesOf(source.bucket, record, slot, signal);

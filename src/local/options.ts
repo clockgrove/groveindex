@@ -1,3 +1,4 @@
+import type { BlobSourceSettings } from "../blob-source.ts";
 import type { Reranker } from "../rerank.ts";
 import type { Embedder } from "../embedder.ts";
 import type { SearchIndexOptions } from "../find.ts";
@@ -30,6 +31,8 @@ export interface LocalIndexOptions {
   fields: Fields;
   /** Where the rows live; `{ dir }` when absent. */
   store?: StoreSpec;
+  /** Where a job reads a document given by its `sha256`: `<root>/sha256/<hex>`. */
+  blobSource?: BlobSourceSettings;
   /** When given, find refreshes the collection from it first, never waiting for another writer. */
   source?: Source;
   /**

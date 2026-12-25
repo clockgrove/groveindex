@@ -835,7 +835,10 @@ export function build(io: Io): Command {
     return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
   };
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
-    const status = await (wait ? waitForJob(index, id) : index.job(id));
+    // To show a local index's job starts no work, which the command would then wait for.
+    const shown = () =>
+      index instanceof LocalIndex ? index.job(id, { start: false }) : index.job(id);
+    const status = await (wait ? waitForJob(index, id) : shown());
     print(g, status, jobLines(status).join("\n"));
     if (wait) refuseFailed(status.errors);
   };
