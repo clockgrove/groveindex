@@ -369,7 +369,6 @@ async function notReady(
   });
   if (tenant.indexes.size === 0) return waiting("starting");
   try {
-    await tenant.follow();
     return await tenant.turned(async () => {
       for (const index of tenant.indexes.values()) {
         const reason =

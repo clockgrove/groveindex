@@ -687,6 +687,8 @@ export class Tenant {
   /** Runs a call again when the index was changed to other embedders meanwhile. */
   async turned<T>(work: () => Promise<T>): Promise<T> {
     for (;;) {
+      // The table before still answers a list or a get, without the saves since the change.
+      await this.follow();
       const before = this.owned;
       try {
         return await work();
