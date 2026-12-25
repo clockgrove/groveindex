@@ -27,8 +27,8 @@ export {
   type Embedder,
   type EmbedderInput,
   type JobEmbedding,
+  type JobEmbeddingStatus,
   type JobSegment,
-  type JobStatus,
   type LocalEndpoint,
   cosine,
   normalize,
@@ -75,6 +75,7 @@ export {
 } from "./keys.ts";
 export { type LocalTextOptions, localTextEmbedder } from "./local-endpoint.ts";
 export type { LocalIndexOptions } from "./local.ts";
+export type { RecordedDocument } from "./local/options.ts";
 export { type FfmpegLookup, resolveFfmpeg } from "./media.ts";
 export {
   CLAP_MANIFEST,
@@ -172,7 +173,6 @@ export {
   type Provenance,
   type Scalar,
   type SidecarFields,
-  type SourceRow,
   checkFields,
 } from "./store.ts";
 export {

@@ -126,3 +126,16 @@ test("offline CLI signs structured read claims with the generated Ed25519 key", 
     jti: "id1",
   });
 });
+
+test("--collection is refused where a key or token takes --collections", async () => {
+  for (const command of [
+    ["keys", "new"],
+    ["signing-keys", "new", "--max-token-lifetime", "300"],
+    ["token", "--private-key", "none.pem", "--key-id", "k", "--expires-at", "1"],
+  ]) {
+    let error = "";
+    const io = { stdout: () => assert.fail("printed a key"), stderr: (s: string) => (error += s) };
+    assert.equal(await main([...command, "--collection", "photos"], io), 1);
+    assert.match(error, /Give --collections <name>/);
+  }
+});
