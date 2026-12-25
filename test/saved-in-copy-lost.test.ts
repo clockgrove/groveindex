@@ -19,11 +19,7 @@ test("a server lost at any point of a save loses nothing it has answered", {
     answered.push(id);
   };
   await save("first");
-  // How many files a save sends to the bucket, `current` last.
-  const sent = s3.puts.length;
   await save("second");
-  const files = s3.puts.length - sent;
-  assert.ok(files >= 2);
 
   /** Loses the server, starts the next on an empty disk, and checks what it holds. */
   const lost = async (id: string, landed: boolean) => {
@@ -39,15 +35,21 @@ test("a server lost at any point of a save loses nothing it has answered", {
     await save(`after-${id}`);
   };
 
-  // Before each file of the save reaches the bucket, the change of `current` included.
-  for (let nth = 1; nth <= files; nth++) {
+  // Before each file of the save reaches the bucket, the change of `current` included. It is the
+  // last, and not every save sends as many before it.
+  let last = false;
+  for (let nth = 1; !last; nth++) {
     const id = `lost-${nth}`;
-    const point = hold((_, n) => n === nth);
+    const point = hold((path, n) => {
+      last = path.endsWith("/current");
+      return last || n === nth;
+    });
     const saving = server.client.put(note(id)).catch(() => {});
     await point.arrived;
     await lost(id, false);
     point.release();
     await saving;
+    if (last) assert.ok(nth >= 2, "a save sends files before `current`");
   }
 
   // After `current` has changed, and before the answer.

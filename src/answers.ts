@@ -246,6 +246,12 @@ export const ANSWERS = {
       })
       .optional()
       .describe("The index's copy in a bucket, when it keeps one."),
+    newerWork: z
+      .object({ documents: count, formats: z.array(count) })
+      .optional()
+      .describe(
+        "Waiting documents that a later version queued in a format this server does not read. They stay waiting for a version that does.",
+      ),
     disk: z.object({ freeBytes: z.number(), low: z.boolean() }).optional(),
     builtFrom,
     fresh: z.boolean(),

@@ -1,26 +1,34 @@
 import { configFile } from "./access.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { join } from "node:path";
 import type { TestContext } from "node:test";
 
 export async function serveCli(t: TestContext, flags: string[], env: NodeJS.ProcessEnv = {}) {
   return (await serveProcess(t, flags, env)).url;
 }
 
-export async function serveProcess(t: TestContext, flags: string[], env: NodeJS.ProcessEnv) {
+/** `root` is the folder of the package that serves, when it is another release's. */
+export async function serveProcess(
+  t: TestContext,
+  flags: string[],
+  env: NodeJS.ProcessEnv,
+  root = ".",
+) {
   const config = await configFile();
   return start(
     t,
     ["--config", config, "--port", "0", "--embedder", "scripted", "--json", ...flags],
     env,
+    root,
   );
 }
 
 /** Serves with no setting on the command line. */
 export const serveEnv = (t: TestContext, env: NodeJS.ProcessEnv) => start(t, ["--json"], env);
 
-async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv) {
-  const child = spawn(process.execPath, ["src/gidx.ts", "serve", ...flags], {
+async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv, root = ".") {
+  const child = spawn(process.execPath, [join(root, "src/gidx.ts"), "serve", ...flags], {
     env: { ...process.env, ...env },
   });
   const closed = once(child, "close");

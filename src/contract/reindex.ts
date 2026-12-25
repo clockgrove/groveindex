@@ -2,8 +2,7 @@
 import type { PendingResult, Price } from "./sync.ts";
 
 /** `start` and `back` build the other set's table and switch to it once it is whole, `switch` does with documents missing, `finish` drops the table that no longer counts. */
-export const REINDEX_ACTIONS = ["start", "switch", "back", "finish"] as const;
-export type ReindexAction = (typeof REINDEX_ACTIONS)[number];
+export type ReindexAction = "start" | "switch" | "back" | "finish";
 
 type Space = { id: string; revision: string };
 
