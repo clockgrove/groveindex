@@ -6,14 +6,14 @@ This page explains each idea once. The [library reference](library.md) has the e
 
 A document is one searchable thing: a photo, a sound file, a note. It has:
 
-| Part      | What it is                                                                                   |
-| --------- | -------------------------------------------------------------------------------------------- |
-| `id`      | Your key for it, unique in its collection. A folder file's id is its `/`-separated path.     |
-| `uri`     | Where it lives. Hits return it.                                                              |
+| Part | What it is |
+| --- | --- |
+| `id` | Your key for it, unique in its collection. A folder file's id is its `/`-separated path. |
+| `uri` | Where it lives. Hits return it. |
 | `version` | An opaque string that changes whenever the content changes. A sync compares it to skip work. |
-| `text`    | Full-text indexed and embedded. When absent, the values of its non-number fields are used.   |
-| `fields`  | Values of the collection's declared fields, for filtering.                                   |
-| views     | The parts that get embedded (below).                                                         |
+| `text` | Full-text indexed and embedded. When absent, the values of its non-number fields are used. |
+| `fields` | Values of the collection's declared fields, for filtering. |
+| views | The parts that get embedded (below). |
 
 A hit never carries a file path. On the local backend, `localPaths(ids)` maps ids back to the source's paths.
 
@@ -21,24 +21,24 @@ A hit never carries a file path. On the local backend, `localPaths(ids)` maps id
 
 A document has one or more views. Each view is embedded and ranked on its own, and a hit reports the view that matched best.
 
-| View kind    | Holds                                                                   |
-| ------------ | ----------------------------------------------------------------------- |
-| `image`      | Encoded image bytes. A still image has one view, `""`.                  |
-| `audio`      | Encoded audio bytes, such as one 10-second window.                      |
-| `video`      | Encoded video bytes. Only a space whose embedder takes video embeds it. |
-| `transcript` | Text a transcriber heard in an audio view, with its time.               |
-| `text`       | A passage of text, such as a section of a note.                         |
+| View kind | Holds |
+| --- | --- |
+| `image` | Encoded image bytes. A still image has one view, `""`. |
+| `audio` | Encoded audio bytes, such as one 10-second window. |
+| `video` | Encoded video bytes. Only a space whose embedder takes video embeds it. |
+| `transcript` | Text a transcriber heard in an audio view, with its time. |
+| `text` | A passage of text, such as a section of a note. |
 
 A view can carry an anchor that says where in the document it lies. The hit returns it, so a caller can open the right place.
 
-| Anchor                  | Means                      |
-| ----------------------- | -------------------------- |
-| `{ startS, endS }`      | A time span, in seconds    |
-| `{ page, bbox? }`       | A page, optionally a box   |
-| `{ section: string[] }` | A heading path             |
-| `{ sheet, range }`      | A spreadsheet range        |
-| `{ slide }`             | A slide number             |
-| `{ fragment }`          | A fragment id, as in a URL |
+| Anchor | Means |
+| --- | --- |
+| `{ startS, endS }` | A time span, in seconds |
+| `{ page, bbox? }` | A page, optionally a box |
+| `{ section: string[] }` | A heading path |
+| `{ sheet, range }` | A spreadsheet range |
+| `{ slide }` | A slide number |
+| `{ fragment }` | A fragment id, as in a URL |
 
 Inside an email's attachment, any of these also carries `attachment: string[]`, the attachment names, outermost first. An attachment's text with no place of its own is `{ section: [], attachment }`.
 
@@ -46,12 +46,12 @@ Inside an email's attachment, any of these also carries `attachment: string[]`, 
 
 A collection declares its fields up front, each with a type:
 
-| Type      | Values            | Filters                                                                 |
-| --------- | ----------------- | ----------------------------------------------------------------------- |
-| `string`  | one string        | `=`, `!=`, `<`, `>`, `in`                                               |
-| `number`  | one finite number | `=`, `!=`, `<`, `>`, `<=`, `>=`, `in`                                   |
+| Type | Values | Filters |
+| --- | --- | --- |
+| `string` | one string | `=`, `!=`, `<`, `>`, `in` |
+| `number` | one finite number | `=`, `!=`, `<`, `>`, `<=`, `>=`, `in` |
 | `strings` | a list of strings | `=` in a `where` expression (`has` as a term): the list holds the value |
-| `version` | one string        | as `string`, but `<` and `>` compare as versions, so `"2"` < `"10"`     |
+| `version` | one string | as `string`, but `<` and `>` compare as versions, so `"2"` < `"10"` |
 
 A field name starts with a letter and holds only letters, digits and `_`. It cannot start with `vec_` or reuse a fixed column (`key`, `tree`, `id`, `uri`, `path`, `sha256`, `view`, `viewKind`, `viewAnchor`, `text`, `fields`, `provenance`, `metadata`). Besides your fields, a filter can name `id`, `uri`, `path` and `view`. The `in` operator exists only in structured terms, not in `where` expressions.
 
@@ -81,15 +81,15 @@ The default local index uses [Bekko](models.md) for text and transcripts. It emb
 
 GroveIndex pins these local models and checks each download by hash.
 
-| Model                                                             | Loader          | Role                                                                                                      | Installed by                                 |
-| ----------------------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| SigLIP2 base (`siglip2-base`, 768 dimensions)                     | `loadSiglip2`   | `embedder`: images and word queries for images                                                            | `gidx setup`                                 |
-| Bekko (`bekko-embedding-v1-a25m`, 384 dimensions)                 | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries                                               | `gidx setup`                                 |
-| BGE base (`bge-base-en-v1.5`, 768 dimensions, English)            | none            | [the words of a search](hosted.md#words-embedded-on-the-server) beside `cloudflare/baai/bge-base-en-v1.5` | the server images                            |
-| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten documents                                                                    | `gidx setup`                                 |
-| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)         | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound                                               | `gidx setup`                                 |
-| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech`    | `transcriber`: speech to `transcript` views, one per sentence                                             | `gidx setup`                                 |
-| Whisper large-v3-turbo (`whisper-large-v3-turbo`)                 | `loadSpeech`    | `transcriber`: speech to `transcript` views                                                               | `gidx setup --speech whisper-large-v3-turbo` |
+| Model | Loader | Role | Installed by |
+| --- | --- | --- | --- |
+| SigLIP2 base (`siglip2-base`, 768 dimensions) | `loadSiglip2` | `embedder`: images and word queries for images | `gidx setup` |
+| Bekko (`bekko-embedding-v1-a25m`, 384 dimensions) | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries | `gidx setup` |
+| BGE base (`bge-base-en-v1.5`, 768 dimensions, English) | none | [the words of a search](hosted.md#words-embedded-on-the-server) beside `cloudflare/baai/bge-base-en-v1.5` | the server images |
+| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`) | `loadReranker` | `reranker` for the first ten documents | `gidx setup` |
+| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions) | `loadClap` | an entry in `spaces`: audio and text, so words find a sound | `gidx setup` |
+| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech` | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup` |
+| Whisper large-v3-turbo (`whisper-large-v3-turbo`) | `loadSpeech` | `transcriber`: speech to `transcript` views | `gidx setup --speech whisper-large-v3-turbo` |
 
 The default `gidx` index requires Bekko. An index made with another text model must be rebuilt. `gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. [Recordings are taken to be in English](models.md#the-language-of-recordings), or another European language, unless you choose Whisper, which transcribes in the collection's `language` or detects each recording's. Parakeet cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 
@@ -103,13 +103,13 @@ These rules guard cost and privacy:
 
 A query's inputs are its words and each example in `like`. Each input produces one or more rankings, called signals:
 
-| Signal           | Ranks by                                                                                                                      |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `words-image`    | The words' vector against image views                                                                                         |
-| `words-audio`    | The words' vector against audio views                                                                                         |
-| `words-text`     | The words' vector against text and transcript views, including the document's own text, in each space that indexes text views |
-| `words-fulltext` | Full-text match on each document's text                                                                                       |
-| `example`        | An example's vector against image and audio views                                                                             |
+| Signal | Ranks by |
+| --- | --- |
+| `words-image` | The words' vector against image views |
+| `words-audio` | The words' vector against audio views |
+| `words-text` | The words' vector against text and transcript views, including the document's own text, in each space that indexes text views |
+| `words-fulltext` | Full-text match on each document's text |
+| `example` | An example's vector against image and audio views |
 
 Words bring the four `words-*` signals, per space where a space applies. An example brings an `example` signal in each space it has a vector in. Vector signals also name their `space`, and an example signal names the example's position in `like`.
 
@@ -175,13 +175,13 @@ An index without a source is fresh once any sync has run, unless it is given an 
 
 Each document records where it came from:
 
-| Origin          | Written by                                              |
-| --------------- | ------------------------------------------------------- |
-| `"push"`        | `put`                                                   |
-| `"folder"`      | `gidx index` and `folderSource`                         |
-| `"web"`         | `gidx index --url-file` or `--sitemap`, and `webSource` |
-| your own string | a `Source` with an `origin`                             |
-| `"source"`      | a `Source` without one                                  |
+| Origin | Written by |
+| --- | --- |
+| `"push"` | `put` |
+| `"folder"` | `gidx index` and `folderSource` |
+| `"web"` | `gidx index --url-file` or `--sitemap`, and `webSource` |
+| your own string | a `Source` with an `origin` |
+| `"source"` | a `Source` without one |
 
 A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `conflict`. A rebuild keeps other origins' documents unless the embedders changed or the tables that hold them are damaged. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). A [capture service](cli.md#capture-pages-with-a-service) can take the pages in place of the local browser.
 
@@ -206,10 +206,10 @@ The cache of vectors is a table of its own. The vendor jobs and the ingest jobs 
 
 The full-text index and a B-tree on each of these columns are built by the first write to a table.
 
-| Table          | Columns                                                                               |
-| -------------- | ------------------------------------------------------------------------------------- |
-| Documents      | `tree`, `key`, `id`, `uri`, `path`, `sha256`, `viewKind`, the kind of row, the origin |
-| Cached vectors | `embedder`, `sha256`                                                                  |
+| Table | Columns |
+| --- | --- |
+| Documents | `tree`, `key`, `id`, `uri`, `path`, `sha256`, `viewKind`, the kind of row, the origin |
+| Cached vectors | `embedder`, `sha256` |
 
 A source lookup combines the collection (`tree`) and path. A cache lookup combines the collection, embedder and content hash, then selects the requested view. The same content in two collections is embedded once for each. A cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. A batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
 
@@ -240,11 +240,11 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 `index.status()` reports the record in `format`, and `gidx status` shows the same values.
 
-| Field               | Meaning                                       |
-| ------------------- | --------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 5.  |
-| `groveIndexVersion` | The last writer's GroveIndex version.         |
-| `lanceVersion`      | The last writer's `@lancedb/lancedb` version. |
+| Field | Meaning |
+| --- | --- |
+| `formatVersion` | The index format. GroveIndex reads format 5. |
+| `groveIndexVersion` | The last writer's GroveIndex version. |
+| `lanceVersion` | The last writer's `@lancedb/lancedb` version. |
 
 An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both.
 

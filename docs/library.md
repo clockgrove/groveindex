@@ -20,40 +20,40 @@ const index = await openIndex({
 
 ### Local options
 
-| Option          | Required | What it is                                                                                                                                                                                                                                                         |
-| --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dir`           | yes      | The backend's folder. It holds, by default, the LanceDB store.                                                                                                                                                                                                     |
-| `embedder`      | yes      | The first space. It takes images and text.                                                                                                                                                                                                                         |
-| `fields`        | yes      | The collection's declared fields, `{ name: type }`.                                                                                                                                                                                                                |
-| `collection`    |          | The collection's name. Default `"default"`.                                                                                                                                                                                                                        |
-| `spaces`        |          | More embedders, one space each, with distinct ids.                                                                                                                                                                                                                 |
-| `pictureOdds`   |          | The factor on the picture model's match odds when a words search [mixes its rankings](concepts.md#how-a-search-ranks); 10 when absent. A higher factor brings pictures without text ahead of documents more readily, so a library of mostly pictures may raise it. |
-| `reranker`      |          | The local cross-encoder for the [first ten documents](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order.                                                                   |
-| `transcriber`   |          | Turns the audio of changed documents into `transcript` views.                                                                                                                                                                                                      |
-| `language`      |          | The language of the collection's speech. Without it, the transcriber finds each recording's.                                                                                                                                                                       |
-| `store`         |          | Where the rows live: `{ dir }`, with an optional [`copy`](#stores) in a bucket, or `{ memory: true }`, exact and in memory, for tests and tiny collections. Default `{ dir }`.                                                                                     |
-| `convertWith`   |          | Ids of the converters that convert a folder's documents, besides those a call names. A hosted converter runs only when named here or in the call.                                                                                                                  |
-| `blobSource`    |          | Where a [job](#ingest-jobs) reads a document given by its `sha256`: the settings `openBlobSource` takes, such as `{ uri: "/data/media" }`.                                                                                                                         |
-| `source`        |          | When given, `find` refreshes from it first and never waits for another writer.                                                                                                                                                                                     |
-| `unchanged`     |          | For an index without a `source`: given the recorded documents, whether what they came from is unchanged. `fresh` reports the answer.                                                                                                                               |
-| `readOnly`      |          | Never write. `find` reports whether the store is fresh for the source.                                                                                                                                                                                             |
-| `bodyLimit`     |          | The most bytes a pushed document's body may have. Default 256 MiB (`DEFAULT_BODY_LIMIT`).                                                                                                                                                                          |
-| `lockTimeoutMs` |          | How long a write waits for its turn in an index folder before `store_locked`. Default 60,000.                                                                                                                                                                      |
-| `onProgress`    |          | `(done, total) => void`, called as a refresh from `source` embeds documents.                                                                                                                                                                                       |
+| Option | Required | What it is |
+| --- | --- | --- |
+| `dir` | yes | The backend's folder. It holds, by default, the LanceDB store. |
+| `embedder` | yes | The first space. It takes images and text. |
+| `fields` | yes | The collection's declared fields, `{ name: type }`. |
+| `collection` | | The collection's name. Default `"default"`. |
+| `spaces` | | More embedders, one space each, with distinct ids. |
+| `pictureOdds` | | The factor on the picture model's match odds when a words search [mixes its rankings](concepts.md#how-a-search-ranks); 10 when absent. A higher factor brings pictures without text ahead of documents more readily, so a library of mostly pictures may raise it. |
+| `reranker` | | The local cross-encoder for the [first ten documents](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order. |
+| `transcriber` | | Turns the audio of changed documents into `transcript` views. |
+| `language` | | The language of the collection's speech. Without it, the transcriber finds each recording's. |
+| `store` | | Where the rows live: `{ dir }`, with an optional [`copy`](#stores) in a bucket, or `{ memory: true }`, exact and in memory, for tests and tiny collections. Default `{ dir }`. |
+| `convertWith` | | Ids of the converters that convert a folder's documents, besides those a call names. A hosted converter runs only when named here or in the call. |
+| `blobSource` | | Where a [job](#ingest-jobs) reads a document given by its `sha256`: the settings `openBlobSource` takes, such as `{ uri: "/data/media" }`. |
+| `source` | | When given, `find` refreshes from it first and never waits for another writer. |
+| `unchanged` | | For an index without a `source`: given the recorded documents, whether what they came from is unchanged. `fresh` reports the answer. |
+| `readOnly` | | Never write. `find` reports whether the store is fresh for the source. |
+| `bodyLimit` | | The most bytes a pushed document's body may have. Default 256 MiB (`DEFAULT_BODY_LIMIT`). |
+| `lockTimeoutMs` | | How long a write waits for its turn in an index folder before `store_locked`. Default 60,000. |
+| `onProgress` | | `(done, total) => void`, called as a refresh from `source` embeds documents. |
 
 With `backend: "local"` it returns a `LocalIndex`, which adds `close()` and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done, and await that: `close()` ends the calls in progress, which fail with `unavailable`, and waits only for a write that is being committed and for the document a job is at. A write that failed this way is not made later.
 
 ### Server options
 
-| Option       | Required | What it is                                                                                   |
-| ------------ | -------- | -------------------------------------------------------------------------------------------- |
-| `url`        | yes      | The server's base URL.                                                                       |
-| `key`        | yes      | An API key or a [signed token](access.md#signed-tokens), given by value.                     |
-| `collection` |          | The served collection. Default `"default"`.                                                  |
-| `fetch`      |          | Used for every request in place of the global `fetch`.                                       |
-| `retries`    |          | How often a request that is safe to repeat is tried again. Default 3.                        |
-| `embedder`   |          | When given, this process embeds and sends vectors, never media. Otherwise the server embeds. |
-| `spaces`     |          | More spaces after `embedder`. With `embedder`, they must match the server's.                 |
+| Option | Required | What it is |
+| --- | --- | --- |
+| `url` | yes | The server's base URL. |
+| `key` | yes | An API key or a [signed token](access.md#signed-tokens), given by value. |
+| `collection` | | The served collection. Default `"default"`. |
+| `fetch` | | Used for every request in place of the global `fetch`. |
+| `retries` | | How often a request that is safe to repeat is tried again. Default 3. |
+| `embedder` | | When given, this process embeds and sends vectors, never media. Otherwise the server embeds. |
+| `spaces` | | More spaces after `embedder`. With `embedder`, they must match the server's. |
 
 `backend: "server"` opens the [GroveIndex client](#the-groveindex-client), which in Node also reads a document's `file` before sending it.
 
@@ -110,25 +110,25 @@ export default {
 
 A local index and the client have the same methods. Except for the library-only `signal`, their inputs and results survive a JSON round trip.
 
-| Method                                            | Returns                         | What it does                                                                                                                                                                                                                                             |
-| ------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `find(query)`                                     | `FindResult`                    | Ranks documents by words, examples or both, narrowed by filters                                                                                                                                                                                          |
-| `put(documents, options?)`                        | `PutResult`                     | Indexes documents you hand over, by id                                                                                                                                                                                                                   |
-| `patch(selector, fields)`                         | `{ patched, queued }`           | Sets declared fields on documents of any origin without converting or embedding. Documents a job has yet to index get them too, and `queued` counts those.                                                                                               |
-| `remove(selector)`                                | `{ removed, queued, at, job? }` | Removes pushed documents by id or filter, or with `{ all: true }` the whole collection. Documents a job has yet to index are taken back too, and `queued` counts those. `job` is there while the index's copy in a bucket does not have the removal yet. |
-| `outliers({ ids })`                               | `OutliersResult`                | The listed documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty.                                                                                       |
-| `status({ checkDrift? })`                         | `IndexStatus`                   | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift`                                                                                                                              |
-| `collections(options?)`                           | `CollectionInfo[]`              | The collections in the store this index lives in, as `listCollections` lists them; a client asks the server's `GET /v1/collections`                                                                                                                      |
-| `describe(options?)`                              | `IndexDescription`              | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields                                                                                                                                                                 |
-| `warm(options?)`                                  | `{}`                            | Opens existing tables and loads the query models used by the collection’s spaces                                                                                                                                                                         |
-| `sync(request)`                                   | `SyncResult`                    | One step of a sync. `syncSource` drives it.                                                                                                                                                                                                              |
-| `pending(request)`                                | `PendingResult`                 | Counts what a sync would embed, per space, without embedding                                                                                                                                                                                             |
-| `heldViews({ views, kind? })`                     | `{ views }`                     | Which view hashes of one kind (`image` default, or `audio`) already have vectors                                                                                                                                                                         |
-| `heldDocuments({ ids, where?, filter? })`         | `{ ids, queued }`               | Which of these documents are indexed, and which of the others [wait to be](#which-documents-are-indexed)                                                                                                                                                 |
-| `submit(request)`                                 | `IngestJobStatus`               | Records an [ingest job](#ingest-jobs) for documents given inline, by URL or by hash                                                                                                                                                                      |
-| `job(id)`, `controlJob(id, action)`               | `IngestJobStatus`               | Reads a job, or applies `"pause"`, `"resume"` or `"cancel"` to it. An unknown job is `not_found`.                                                                                                                                                        |
-| `reindex()`, `controlReindex(action)`             | `ReindexPlan`, `ReindexStatus`  | On a client: what [a change of the server's embedder](operations.md#change-the-embedder) takes, or `"start"`, `"switch"`, `"back"` and `"finish"`                                                                                                        |
-| `exampleVector(example, space?, { embedQuery? })` | `number[] \| null`              | The vector an example ranks by in one space, or `null` when there is none. A hosted space embeds an image or audio example only with `embedQuery: true`; otherwise it answers from stored vectors.                                                       |
+| Method | Returns | What it does |
+| --- | --- | --- |
+| `find(query)` | `FindResult` | Ranks documents by words, examples or both, narrowed by filters |
+| `put(documents, options?)` | `PutResult` | Indexes documents you hand over, by id |
+| `patch(selector, fields)` | `{ patched, queued }` | Sets declared fields on documents of any origin without converting or embedding. Documents a job has yet to index get them too, and `queued` counts those. |
+| `remove(selector)` | `{ removed, queued, at, job? }` | Removes pushed documents by id or filter, or with `{ all: true }` the whole collection. Documents a job has yet to index are taken back too, and `queued` counts those. `job` is there while the index's copy in a bucket does not have the removal yet. |
+| `outliers({ ids })` | `OutliersResult` | The listed documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty. |
+| `status({ checkDrift? })` | `IndexStatus` | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift` |
+| `collections(options?)` | `CollectionInfo[]` | The collections in the store this index lives in, as `listCollections` lists them; a client asks the server's `GET /v1/collections` |
+| `describe(options?)` | `IndexDescription` | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields |
+| `warm(options?)` | `{}` | Opens existing tables and loads the query models used by the collection’s spaces |
+| `sync(request)` | `SyncResult` | One step of a sync. `syncSource` drives it. |
+| `pending(request)` | `PendingResult` | Counts what a sync would embed, per space, without embedding |
+| `heldViews({ views, kind? })` | `{ views }` | Which view hashes of one kind (`image` default, or `audio`) already have vectors |
+| `heldDocuments({ ids, where?, filter? })` | `{ ids, queued }` | Which of these documents are indexed, and which of the others [wait to be](#which-documents-are-indexed) |
+| `submit(request)` | `IngestJobStatus` | Records an [ingest job](#ingest-jobs) for documents given inline, by URL or by hash |
+| `job(id)`, `controlJob(id, action)` | `IngestJobStatus` | Reads a job, or applies `"pause"`, `"resume"` or `"cancel"` to it. An unknown job is `not_found`. |
+| `reindex()`, `controlReindex(action)` | `ReindexPlan`, `ReindexStatus` | On a client: what [a change of the server's embedder](operations.md#change-the-embedder) takes, or `"start"`, `"switch"`, `"back"` and `"finish"` |
+| `exampleVector(example, space?, { embedQuery? })` | `number[] \| null` | The vector an example ranks by in one space, or `null` when there is none. A hosted space embeds an image or audio example only with `embedQuery: true`; otherwise it answers from stored vectors. |
 
 ### Which documents are indexed
 
@@ -176,30 +176,30 @@ const result = await index.find({
 });
 ```
 
-| Query key     | What it is                                                                                                                                                                                                                                |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `words`       | Words to search by.                                                                                                                                                                                                                       |
-| `like`        | One example or a list. See the table below.                                                                                                                                                                                               |
-| `where`       | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                                                                                                                            |
-| `filter`      | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list).                                                                                                     |
-| `mode`        | `"hybrid"` (default) [mixes full text and vectors by score](concepts.md#how-a-search-ranks). `"keyword"` uses only full text. `"vector"` uses only vectors. There are no per-signal weights.                                              |
-| `minScore`    | Keep scores at or above this number. Scores depend on which rankings participate.                                                                                                                                                         |
-| `passages`    | List up to this many matching passages of each hit, 1 to 20, in its `passages`.                                                                                                                                                           |
-| `context`     | The most characters of text around its matches each hit returns, up to 200,000, in its `context`. Absent or 0, none. See [context](concepts.md#context).                                                                                  |
-| `include`     | Pass `["documentText"]` to request the whole document text in addition to the passage.                                                                                                                                                    |
-| `cursor`      | The previous page's `nextCursor`.                                                                                                                                                                                                         |
-| `collections` | Taken only by `POST /v1/find` (the client's `findCollections`), which searches these collection names. A collection's own `find` refuses it.                                                                                              |
-| `limit`       | The most hits per page. Default 20, or 10 with `context`, or the server maximum if smaller.                                                                                                                                               |
-| `embedQuery`  | `false` leaves the words out of every embedder; `true` also sends an example picture or recording to a hosted space. Left out, a space is named in `spacesLeftOut`. `embedWords: false` on `openIndex` turns the words off for the index. |
+| Query key | What it is |
+| --- | --- |
+| `words` | Words to search by. |
+| `like` | One example or a list. See the table below. |
+| `where` | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find). |
+| `filter` | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
+| `mode` | `"hybrid"` (default) [mixes full text and vectors by score](concepts.md#how-a-search-ranks). `"keyword"` uses only full text. `"vector"` uses only vectors. There are no per-signal weights. |
+| `minScore` | Keep scores at or above this number. Scores depend on which rankings participate. |
+| `passages` | List up to this many matching passages of each hit, 1 to 20, in its `passages`. |
+| `context` | The most characters of text around its matches each hit returns, up to 200,000, in its `context`. Absent or 0, none. See [context](concepts.md#context). |
+| `include` | Pass `["documentText"]` to request the whole document text in addition to the passage. |
+| `cursor` | The previous page's `nextCursor`. |
+| `collections` | Taken only by `POST /v1/find` (the client's `findCollections`), which searches these collection names. A collection's own `find` refuses it. |
+| `limit` | The most hits per page. Default 20, or 10 with `context`, or the server maximum if smaller. |
+| `embedQuery` | `false` leaves the words out of every embedder; `true` also sends an example picture or recording to a hosted space. Left out, a space is named in `spacesLeftOut`. `embedWords: false` on `openIndex` turns the words off for the index. |
 
 In a caller's `filter`, a document without the field matches `!=` for every field type. In a key's or token's base filter a missing value fails every comparison, `!=` included; see [base filters](access.md#base-filters).
 
-| Example              | Means                                             |
-| -------------------- | ------------------------------------------------- |
-| `{ id }`             | An indexed document with an image or audio view   |
-| `{ uri }`            | The same, by its URI                              |
-| `{ image }`          | Encoded image bytes, base64                       |
-| `{ audio }`          | Encoded audio bytes, base64                       |
+| Example | Means |
+| --- | --- |
+| `{ id }` | An indexed document with an image or audio view |
+| `{ uri }` | The same, by its URI |
+| `{ image }` | Encoded image bytes, base64 |
+| `{ audio }` | Encoded audio bytes, base64 |
 | `{ vector, space? }` | A vector in a space (the first space when absent) |
 
 A text-only document given as `{ id }` or `{ uri }`, such as a pushed markdown note, is `invalid_input`. All `where` and `filter` terms must hold. `FindResult` is `{ hits, fresh, indexes, nextCursor?, spacesLeftOut?, reranked? }`, where `indexes` gives each index's `collection`, `backend`, `fresh` and `builtFrom`.
@@ -208,20 +208,20 @@ A text-only document given as `{ id }` or `{ uri }`, such as a pushed markdown n
 
 Each hit (`IndexHit`) has:
 
-| Key                       | What it is                                                                                                   |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `collection`, `id`, `uri` | Which document                                                                                               |
-| `rank`, `score`           | Its place and score (the raw score for a single ranking in a local search)                                   |
-| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)                        |
-| `anchor`                  | Where that view lies, when anchored                                                                          |
-| `fields`                  | The document's field values                                                                                  |
-| `text`                    | The matched view's passage, when available                                                                   |
-| `passages`                | When requested, the document's matching passages: `{ view, media, anchor?, text?, score }`                   |
-| `context`                 | When requested, the text around the document's best passages, in reading order: a list of `{ text, offset }` |
-| `documentText`            | Whole document text, when requested and available                                                            |
-| `provenance`              | `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client`                   |
-| `metadata`                | What a pushed document or source attached                                                                    |
-| `signals`                 | Each ranking that placed it: `{ signal, space?, example?, rank, score }`                                     |
+| Key | What it is |
+| --- | --- |
+| `collection`, `id`, `uri` | Which document |
+| `rank`, `score` | Its place and score (the raw score for a single ranking in a local search) |
+| `view`, `media` | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`) |
+| `anchor` | Where that view lies, when anchored |
+| `fields` | The document's field values |
+| `text` | The matched view's passage, when available |
+| `passages` | When requested, the document's matching passages: `{ view, media, anchor?, text?, score }` |
+| `context` | When requested, the text around the document's best passages, in reading order: a list of `{ text, offset }` |
+| `documentText` | Whole document text, when requested and available |
+| `provenance` | `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client` |
+| `metadata` | What a pushed document or source attached |
+| `signals` | Each ranking that placed it: `{ signal, space?, example?, rank, score }` |
 
 Keyword mode requires words and rejects `like`. Vector mode requires words, examples or both.
 
@@ -269,12 +269,12 @@ Pass a nonempty set of declared fields to `patch`. It preserves other fields, me
 
 A `PutDocument` has an `id` and exactly one body:
 
-| Body                    | What it is                                                                                                     |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `markdown`              | The text, as [markdown](documents.md#how-a-document-arrives)                                                   |
-| `bytes` and `mediaType` | File bytes, base64, and their media type                                                                       |
-| `file`                  | A path the calling process reads. A server never reads a path a request names.                                 |
-| `document`              | A canonical document in GroveConvert's format, checked against its JSON Schema (see [Documents](documents.md)) |
+| Body | What it is |
+| --- | --- |
+| `markdown` | The text, as [markdown](documents.md#how-a-document-arrives) |
+| `bytes` and `mediaType` | File bytes, base64, and their media type |
+| `file` | A path the calling process reads. A server never reads a path a request names. |
+| `document` | A canonical document in GroveConvert's format, checked against its JSON Schema (see [Documents](documents.md)) |
 
 Optional keys: `uri` (defaults to `sourceUri`, then `id`), `fields` (declared ones only), `metadata`, `assetBytes` (with `document`: the base64 bytes of its extracted assets, by asset id), `screenshot` (a base64 image, indexed as an extra view), `collection` (must match the index's), `via`, `sourceUri` and `retrievedAt`. Any other key is `invalid_input`.
 
@@ -298,11 +298,11 @@ const { outcome, committed, failed, errors } = await waitForJob(index, job);
 
 `submit({ documents, runId?, client?, transcriber? })` takes documents as `put` does, or by `url` or `sha256`, and returns the job's status as soon as every document is recorded. `transcriber` allows a paid or off-machine transcriber to run on their audio.
 
-| Call                                                    | What it does                                                                                                                                                     |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `index.job(id)`                                         | The `IngestJobStatus`: its `outcome`, its price, documents counted by state, an error for each that failed, and `unread?`, the same list a written `put` answers |
-| `index.controlJob(id, "pause" \| "resume" \| "cancel")` | Pauses, resumes or cancels it. Documents already committed stay                                                                                                  |
-| `waitForJob(index, id, { signal? })`                    | Resolves once it is `committed`, `failed`, `cancelled` or `paused`                                                                                               |
+| Call | What it does |
+| --- | --- |
+| `index.job(id)` | The `IngestJobStatus`: its `outcome`, its price, documents counted by state, an error for each that failed, and `unread?`, the same list a written `put` answers |
+| `index.controlJob(id, "pause" \| "resume" \| "cancel")` | Pauses, resumes or cancels it. Documents already committed stay |
+| `waitForJob(index, id, { signal? })` | Resolves once it is `committed`, `failed`, `cancelled` or `paused` |
 
 A client's `put` of 64 documents or more is a job too: it answers only `{ job }`.
 
@@ -321,31 +321,31 @@ A server goes on with its jobs [by itself](server.md#warm-up-and-health).
 
 ### Mapped formats
 
-| Export                              | What it does                                                                                                                                                                                   |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fromFormat(format, result, opts?)` | Maps a tool result in a given format to `PutDocument[]`. Options: `fetchScreenshot`, `limit`. An unknown format or a result of the wrong shape is `invalid_input`.                             |
-| `PUT_FORMATS`                       | The formats a caller can give: `firecrawl` and `workiq`                                                                                                                                        |
-| `FORMAT_FIELDS`                     | The fields the mapped documents use: `title`, `description`, `language`, `etag`, `contentType`, `sensitivityLabel` (strings) and `statusCode` (number). An index that puts them declares them. |
-| `fetchPublicImage(url, opts?)`      | Downloads an image from a public `https` address and returns it base64. No redirects; options `limit` and `timeoutMs` (30 s, for the whole download).                                          |
+| Export | What it does |
+| --- | --- |
+| `fromFormat(format, result, opts?)` | Maps a tool result in a given format to `PutDocument[]`. Options: `fetchScreenshot`, `limit`. An unknown format or a result of the wrong shape is `invalid_input`. |
+| `PUT_FORMATS` | The formats a caller can give: `firecrawl` and `workiq` |
+| `FORMAT_FIELDS` | The fields the mapped documents use: `title`, `description`, `language`, `etag`, `contentType`, `sensitivityLabel` (strings) and `statusCode` (number). An index that puts them declares them. |
+| `fetchPublicImage(url, opts?)` | Downloads an image from a public `https` address and returns it base64. No redirects; options `limit` and `timeoutMs` (30 s, for the whole download). |
 
 [Agent push](agents.md) has the mappings.
 
 ## Sync from a source
 
-| Export                                                                                               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `syncSource(index, source, options?)`                                                                | Lists the source, then loads and sends only what the index asks for. When a server queues the work, it waits for the jobs, counts the documents that failed in `failed` and lists them in `errors`; with `wait: false` against an index that queues it returns `{ jobs, leftOut?, unread? }` (`SourceSyncQueued`) instead of the written answer. The return type is `SourceSyncResult`. Options: `rebuild`, `batch` (documents per request, default 64), `transcriber`, `wait`. |
-| `waitForJob(index, job, { signal? })`                                                                | Resolves with the job's status once it has ended or been paused                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `pendingSource(index, source, options?)`                                                             | Counts what `syncSource` would embed, sending hashes and text, never media bytes. Option: `rebuild`.                                                                                                                                                                                                                                                                                                                                                                            |
-| `folderSource(dir, { ffmpeg?, env?, sceneThreshold?, frameEveryS? })`                                | A plain folder as a `Source`, as `gidx index` reads it. `sceneThreshold` (default 0.4, above 0 and below 1) and `frameEveryS` (default 10) choose a video's frames, as `--scene-threshold` and `--frame-every` do.                                                                                                                                                                                                                                                              |
-| `folderSource(dir, { stateDir?, converters?, convertWith?, onConvert? })`                            | Converts every file that is not an image, audio or video through GroveConvert, as [Documents](documents.md#documents-in-a-folder) says. `stateDir` holds the conversion cache and ledger (in memory when absent), `converters` adds converters such as a hosted one, `convertWith` names the converters to use, and `onConvert(path, converter)` is called once per file actually converted.                                                                                    |
-| `indexFolder(index, folder, options?)`                                                               | Syncs the folder into the index, converting with the converters `options.convertWith` and the collection's `convertWith` name.                                                                                                                                                                                                                                                                                                                                                  |
-| `pendingFolder(index, folder, options?)`                                                             | A `PendingResult` with `conversion`, counted before any conversion: `files` and `pages` to convert, `hosted` by converter with its `files`, `pages` and `price` (`{ usd }` or `"unknown"`), and the `ids`. Nothing is converted or sent.                                                                                                                                                                                                                                        |
-| `folderStatus(index, folder, options?)`                                                              | The index's `IndexStatus`, whose `conversion` lists the `converters` that can run here, those `missing` (with their install command), `warnings` and `stale` conversions (`converter_revised`).                                                                                                                                                                                                                                                                                 |
-| `feedSource({ feeds?, opml?, cacheDir, publicOnly?, ffmpeg?, env?, sceneThreshold?, frameEveryS? })` | Podcast feeds (URLs, or the path of an OPML file) as a `Source`, as [`gidx index --feed`](cli.md#podcast-feeds) reads them. Enclosures and transcripts are cached under `cacheDir`; `publicOnly` fetches only public `https` addresses.                                                                                                                                                                                                                                         |
-| `FEED_FIELDS`                                                                                        | The feed source's fields: `feed`, `published`, `duration`, `enclosureType`, `media`                                                                                                                                                                                                                                                                                                                                                                                             |
-| `FOLDER_FIELDS`                                                                                      | The folder's fields: `folder`, `name`, `ext`, `size`, `media`, and from a saved public hit's sidecar `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator`, and `FORMAT_FIELDS`                                                                                                                                                                                                                                                            |
-| `sha256Hex(data)`                                                                                    | The lower-case hex sha256 of bytes or a string                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Export | What it does |
+| --- | --- |
+| `syncSource(index, source, options?)` | Lists the source, then loads and sends only what the index asks for. When a server queues the work, it waits for the jobs, counts the documents that failed in `failed` and lists them in `errors`; with `wait: false` against an index that queues it returns `{ jobs, leftOut?, unread? }` (`SourceSyncQueued`) instead of the written answer. The return type is `SourceSyncResult`. Options: `rebuild`, `batch` (documents per request, default 64), `transcriber`, `wait`. |
+| `waitForJob(index, job, { signal? })` | Resolves with the job's status once it has ended or been paused |
+| `pendingSource(index, source, options?)` | Counts what `syncSource` would embed, sending hashes and text, never media bytes. Option: `rebuild`. |
+| `folderSource(dir, { ffmpeg?, env?, sceneThreshold?, frameEveryS? })` | A plain folder as a `Source`, as `gidx index` reads it. `sceneThreshold` (default 0.4, above 0 and below 1) and `frameEveryS` (default 10) choose a video's frames, as `--scene-threshold` and `--frame-every` do. |
+| `folderSource(dir, { stateDir?, converters?, convertWith?, onConvert? })` | Converts every file that is not an image, audio or video through GroveConvert, as [Documents](documents.md#documents-in-a-folder) says. `stateDir` holds the conversion cache and ledger (in memory when absent), `converters` adds converters such as a hosted one, `convertWith` names the converters to use, and `onConvert(path, converter)` is called once per file actually converted. |
+| `indexFolder(index, folder, options?)` | Syncs the folder into the index, converting with the converters `options.convertWith` and the collection's `convertWith` name. |
+| `pendingFolder(index, folder, options?)` | A `PendingResult` with `conversion`, counted before any conversion: `files` and `pages` to convert, `hosted` by converter with its `files`, `pages` and `price` (`{ usd }` or `"unknown"`), and the `ids`. Nothing is converted or sent. |
+| `folderStatus(index, folder, options?)` | The index's `IndexStatus`, whose `conversion` lists the `converters` that can run here, those `missing` (with their install command), `warnings` and `stale` conversions (`converter_revised`). |
+| `feedSource({ feeds?, opml?, cacheDir, publicOnly?, ffmpeg?, env?, sceneThreshold?, frameEveryS? })` | Podcast feeds (URLs, or the path of an OPML file) as a `Source`, as [`gidx index --feed`](cli.md#podcast-feeds) reads them. Enclosures and transcripts are cached under `cacheDir`; `publicOnly` fetches only public `https` addresses. |
+| `FEED_FIELDS` | The feed source's fields: `feed`, `published`, `duration`, `enclosureType`, `media` |
+| `FOLDER_FIELDS` | The folder's fields: `folder`, `name`, `ext`, `size`, `media`, and from a saved public hit's sidecar `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator`, and `FORMAT_FIELDS` |
+| `sha256Hex(data)` | The lower-case hex sha256 of bytes or a string |
 
 `folderSource` reads [JSON sidecars](cli.md#gidx-index) beside files. Extra fields travel in `SourceDocument.sidecar` and appear in a hit's `fields`. `syncSource(index, folderSource(root))` reports malformed JSON, invalid fields and clashes with built-in fields in the result’s `leftOut` array and still indexes the file. When listing directly, pass `onLeftOut` to `folderSource` or call `list(undefined, onLeftOut)` to collect sidecar diagnostics. Without either callback, `folderSource(root).list()` throws `invalid_input` for malformed sidecar JSON.
 
@@ -397,30 +397,30 @@ const { capture } = await pendingSource(index, source); // { service, pages, pri
 await syncSource(index, source);
 ```
 
-| Export                        | What it does                                                                                                                                                                                                                                                                     |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `webSource(options)`          | The source. `WebSourceOptions`: `urls`, `urlFile`, `sitemap`, `capture` (a factory) or `captureWith` (a service) with its `retention` and `isIndexed`, `stateDir`, `viewport`, `robots`, `force`, `fetch`, `maxTiles` and `onSkip` (called with each skipped `{ url, reason }`). |
-| `WEB_FIELDS`, `WEB_ORIGIN`    | The fields (`title`, `host`, `finalUrl`, `capturedAt`) and the origin (`"web"`)                                                                                                                                                                                                  |
-| `Capture`                     | The renderer contract: `id`, `capture(url, { viewport })` returning a `CapturedPage` (`finalUrl`, `status`, `headers`, `html`, `title`, a `viewport` PNG and a `fullPage` PNG), and an optional `close()`. Any renderer can plug in.                                             |
-| `playwrightCapture(options)`  | A `Capture` on Playwright. Options: `channel`, `connect`, `connectOverCDP`, `timeoutMs`. A browser that cannot be launched or reached is `browser_missing`.                                                                                                                      |
-| `ScriptedCapture`             | A `Capture` that renders nothing, for offline runs and tests                                                                                                                                                                                                                     |
-| `setupWeb(options)`           | Installs the Chromium headless shell, or records a `channel`, `connect` or `connectOverCDP` choice, in `<stateDir>/web/browser.json`                                                                                                                                             |
-| `readBrowserChoice(stateDir)` | The recorded choice, `{}` when none                                                                                                                                                                                                                                              |
-| `defaultStateDir()`           | The state folder: `GROVEINDEX_STATE`, then `$XDG_CACHE_HOME/groveindex`, then `%LOCALAPPDATA%\groveindex` on Windows, then `~/.cache/groveindex`                                                                                                                                 |
+| Export | What it does |
+| --- | --- |
+| `webSource(options)` | The source. `WebSourceOptions`: `urls`, `urlFile`, `sitemap`, `capture` (a factory) or `captureWith` (a service) with its `retention` and `isIndexed`, `stateDir`, `viewport`, `robots`, `force`, `fetch`, `maxTiles` and `onSkip` (called with each skipped `{ url, reason }`). |
+| `WEB_FIELDS`, `WEB_ORIGIN` | The fields (`title`, `host`, `finalUrl`, `capturedAt`) and the origin (`"web"`) |
+| `Capture` | The renderer contract: `id`, `capture(url, { viewport })` returning a `CapturedPage` (`finalUrl`, `status`, `headers`, `html`, `title`, a `viewport` PNG and a `fullPage` PNG), and an optional `close()`. Any renderer can plug in. |
+| `playwrightCapture(options)` | A `Capture` on Playwright. Options: `channel`, `connect`, `connectOverCDP`, `timeoutMs`. A browser that cannot be launched or reached is `browser_missing`. |
+| `ScriptedCapture` | A `Capture` that renders nothing, for offline runs and tests |
+| `setupWeb(options)` | Installs the Chromium headless shell, or records a `channel`, `connect` or `connectOverCDP` choice, in `<stateDir>/web/browser.json` |
+| `readBrowserChoice(stateDir)` | The recorded choice, `{}` when none |
+| `defaultStateDir()` | The state folder: `GROVEINDEX_STATE`, then `$XDG_CACHE_HOME/groveindex`, then `%LOCALAPPDATA%\groveindex` on Windows, then `~/.cache/groveindex` |
 
 Pages that a tool of your own has captured reach GroveIndex through `put` (hand over the `markdown` and a `screenshot`), or as the tool's JSON piped into `gidx put`.
 
 A `Source` has:
 
-| Member                 | Required | What it does                                                                                            |
-| ---------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
-| `list()`               | yes      | Every document, cheaply: `id`, `uri`, `path`, `version`, `text?`, `fields?`, `provenance?`, `metadata?` |
-| `load(doc)`            | yes      | One document's `bytes` and `views`, read only when the index asks                                       |
-| `origin`               |          | The origin its documents carry. Default `"source"`. `"push"` is reserved.                               |
-| `head()`               |          | The commit the source is on, recorded as `builtFrom.head`                                               |
-| `changedSince(commit)` |          | Whether anything it covers changed since that commit                                                    |
-| `clean()`              |          | `false` when it has uncommitted changes; a sync then fails with `source_unclean`                        |
-| `decoders()`           |          | The audio decoders `load` uses, for `status()`                                                          |
+| Member | Required | What it does |
+| --- | --- | --- |
+| `list()` | yes | Every document, cheaply: `id`, `uri`, `path`, `version`, `text?`, `fields?`, `provenance?`, `metadata?` |
+| `load(doc)` | yes | One document's `bytes` and `views`, read only when the index asks |
+| `origin` | | The origin its documents carry. Default `"source"`. `"push"` is reserved. |
+| `head()` | | The commit the source is on, recorded as `builtFrom.head` |
+| `changedSince(commit)` | | Whether anything it covers changed since that commit |
+| `clean()` | | `false` when it has uncommitted changes; a sync then fails with `source_unclean` |
+| `decoders()` | | The audio decoders `load` uses, for `status()` |
 
 A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, sha256?, read?, size? }`. `kind` defaults to `image`. A view of a long recording can give `read` in place of its bytes, with `kind`, `sha256` and `size`: a function that reads the bytes, the same ones each time it is called. The index then holds only the views it is working on. The [recipes](recipes.md#index-your-own-catalog) show a full source.
 
@@ -428,10 +428,10 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 ## Search across indexes
 
-| Export                       | What it does                                                                                                                                                                                                                                                                                                                                                                                               |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Export | What it does |
+| --- | --- |
 | `findAcross(indexes, query)` | One query over several indexes, local or on a server, merged per signal by score, then fused by rank per input and across inputs. A single index mixes its words' signals by score, which is anchored in that index, so several indexes fuse by rank. Ties break by the order the indexes are given, then each index's own order. They must describe the same spaces, or it fails with `embedder_changed`. |
-| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                                                                                                                            |
+| `fuseHits(lists, k?)` | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id. |
 
 The indexes must have the same spaces: the same embedders at the same revisions, whichever machine each index is on. `findAcross` checks this before it searches. A server's index works with a key or token that sees only some documents. Such a credential cannot read an example's vector, so an example must be one that another of the indexes holds, or a `{ vector }`.
 
@@ -476,20 +476,20 @@ The model keeps its device choice after the callback returns. Use `withDevice("a
 
 All spaces in a local index share passage boundaries and formatting. `openIndex` accepts at most one `passageModel` across `embedder` and `spaces`. Hosted embedders all share one, which counts characters, so they work together but not beside a local passage encoder.
 
-| Export                                         | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `loadSiglip2(modelsDir)`                       | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `loadTextModel(modelsDir)`                     | Bekko (`bekko-embedding-v1-a25m`, 384 dimensions). Add it to `spaces` for [contextual text and transcript search](models.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `loadReranker(modelsDir)`                      | Loads the MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`). Pass it as `reranker` to `openIndex`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `loadClap(modelsDir)`                          | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `loadSpeech(id, modelsDir)`                    | The speech model `id` names, run by [GroveConvert](https://github.com/clockgrove/groveconvert): `parakeet-tdt-0.6b-v3` or `whisper-large-v3-turbo`. Pass it as `transcriber`. `model_missing` until set up. Parakeet covers [European languages](models.md#the-language-of-recordings); Whisper detects most others. `chooseSpeech(modelsDir, id)` records the choice `gidx` loads, and `chosenSpeech(modelsDir)` reads it: the default, Parakeet, when none is recorded, `invalid_input` when the record cannot be read or names no speech model.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `ScriptedEmbedder(dimension?, { paid? })`      | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `ScriptedAudioEmbedder(dimension?, { paid? })` | Deterministic audio and text for tests. A WAV's samples are read as character codes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `ScriptedTranscriber({ segmentS? })`           | Deterministic transcriber for tests. Each line of a recording's heard text is one segment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `hostedEmbedder(options)`                      | A paid embedder served by a hosted route: `{ route, vendor, model, key: { keyEnv } \| { profile }, dimension?, region?, baseUrl?, countTokens?, jobs?: { pollIntervalMs?, timeoutMs? }, dataCollection?, provider?, onUsage? }`. `dataCollection: "deny"` and `provider` (OpenRouter's provider slug to pin; default the one listed, required for a model not listed) apply to `openrouter` only; its models are in [OpenRouter embedding models](openrouter.md). `embedder.usage` lists the last 1000 successful requests, oldest first, as `{ route, vendor, model, input, count, promptTokens?, cost?, isByok? }`; `cost` and `isByok` are what OpenRouter reports. `onUsage` is called with each; an error it throws reaches the caller as thrown and stops the call, with that request already in `usage`. Its id is `<route>/<vendor>/<model>`. `profile` is for `bedrock` only, which needs `region` and sends to `baseUrl` when given, else to the region's runtime host. When the model takes documents it also has `embedDocuments(pages)` for page images. See [Use a hosted embedder](hosted.md). |
-| `hostedEmbedder(...).spent()`                  | What its requests cost: `{ requests, usd, billedUnits }`. `requests` counts the requests that returned. `usd` sums the cost the Gateway (`providerMetadata.gateway.cost`) or OpenRouter (`usage.cost`) reports in each response, and is `"unknown"` when any request reported none, as on every other route. `billedUnits` sums the units Cohere reports (`inputTokens`, `imageTokens`). Nothing is estimated.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `inputsOf(embedder)`                           | What an embedder takes: its `inputs`, else what its methods provide                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `normalize(vector)`, `cosine(a, b)`            | Vector helpers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Export | What it is |
+| --- | --- |
+| `loadSiglip2(modelsDir)` | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up. |
+| `loadTextModel(modelsDir)` | Bekko (`bekko-embedding-v1-a25m`, 384 dimensions). Add it to `spaces` for [contextual text and transcript search](models.md). |
+| `loadReranker(modelsDir)` | Loads the MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`). Pass it as `reranker` to `openIndex`. |
+| `loadClap(modelsDir)` | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up. |
+| `loadSpeech(id, modelsDir)` | The speech model `id` names, run by [GroveConvert](https://github.com/clockgrove/groveconvert): `parakeet-tdt-0.6b-v3` or `whisper-large-v3-turbo`. Pass it as `transcriber`. `model_missing` until set up. Parakeet covers [European languages](models.md#the-language-of-recordings); Whisper detects most others. `chooseSpeech(modelsDir, id)` records the choice `gidx` loads, and `chosenSpeech(modelsDir)` reads it: the default, Parakeet, when none is recorded, `invalid_input` when the record cannot be read or names no speech model. |
+| `ScriptedEmbedder(dimension?, { paid? })` | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text. |
+| `ScriptedAudioEmbedder(dimension?, { paid? })` | Deterministic audio and text for tests. A WAV's samples are read as character codes. |
+| `ScriptedTranscriber({ segmentS? })` | Deterministic transcriber for tests. Each line of a recording's heard text is one segment. |
+| `hostedEmbedder(options)` | A paid embedder served by a hosted route: `{ route, vendor, model, key: { keyEnv } \| { profile }, dimension?, region?, baseUrl?, countTokens?, jobs?: { pollIntervalMs?, timeoutMs? }, dataCollection?, provider?, onUsage? }`. `dataCollection: "deny"` and `provider` (OpenRouter's provider slug to pin; default the one listed, required for a model not listed) apply to `openrouter` only; its models are in [OpenRouter embedding models](openrouter.md). `embedder.usage` lists the last 1000 successful requests, oldest first, as `{ route, vendor, model, input, count, promptTokens?, cost?, isByok? }`; `cost` and `isByok` are what OpenRouter reports. `onUsage` is called with each; an error it throws reaches the caller as thrown and stops the call, with that request already in `usage`. Its id is `<route>/<vendor>/<model>`. `profile` is for `bedrock` only, which needs `region` and sends to `baseUrl` when given, else to the region's runtime host. When the model takes documents it also has `embedDocuments(pages)` for page images. See [Use a hosted embedder](hosted.md). |
+| `hostedEmbedder(...).spent()` | What its requests cost: `{ requests, usd, billedUnits }`. `requests` counts the requests that returned. `usd` sums the cost the Gateway (`providerMetadata.gateway.cost`) or OpenRouter (`usage.cost`) reports in each response, and is `"unknown"` when any request reported none, as on every other route. `billedUnits` sums the units Cohere reports (`inputTokens`, `imageTokens`). Nothing is estimated. |
+| `inputsOf(embedder)` | What an embedder takes: its `inputs`, else what its methods provide |
+| `normalize(vector)`, `cosine(a, b)` | Vector helpers |
 
 To plug in your own model, implement `Embedder`:
 
@@ -530,13 +530,13 @@ A `Transcriber` is `{ id, revision, paid, leavesMachine, transcribe(audio, { lan
 
 ## Model setup
 
-| Export                                                                  | What it does                                                                                                              |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `setupModel({ modelsDir, manifest?, download?, onProgress? })`          | Downloads each missing file of one model into `<modelsDir>/<manifest id>`, checking its pinned sha256. Returns `{ dir }`. |
-| `modelIsInstalled(modelsDir, manifest?)`                                | `true` when every file is present with its pinned hash                                                                    |
-| `modelFolder(modelsDir, manifest?)`                                     | `<modelsDir>/<manifest id>`, such as `<modelsDir>/siglip2-base`                                                           |
-| `pinnedDownload(modelsDir, { fetch? })`                                 | The default downloader. Tries each URL in order, stops on a hash mismatch, skips a file already present.                  |
-| `MODEL_MANIFEST`, `TEXT_MANIFEST`, `RERANKER_MANIFEST`, `CLAP_MANIFEST` | Each model's pinned repository, revision, files, sizes and hashes. `manifest` defaults to `MODEL_MANIFEST` (SigLIP2).     |
+| Export | What it does |
+| --- | --- |
+| `setupModel({ modelsDir, manifest?, download?, onProgress? })` | Downloads each missing file of one model into `<modelsDir>/<manifest id>`, checking its pinned sha256. Returns `{ dir }`. |
+| `modelIsInstalled(modelsDir, manifest?)` | `true` when every file is present with its pinned hash |
+| `modelFolder(modelsDir, manifest?)` | `<modelsDir>/<manifest id>`, such as `<modelsDir>/siglip2-base` |
+| `pinnedDownload(modelsDir, { fetch? })` | The default downloader. Tries each URL in order, stops on a hash mismatch, skips a file already present. |
+| `MODEL_MANIFEST`, `TEXT_MANIFEST`, `RERANKER_MANIFEST`, `CLAP_MANIFEST` | Each model's pinned repository, revision, files, sizes and hashes. `manifest` defaults to `MODEL_MANIFEST` (SigLIP2). |
 
 `installSpeechModel({ modelsDir, model?, onProgress?, signal? })` downloads what is missing of a speech model, the default unless `model` names another, and checks each file's pinned sha256.
 
@@ -575,8 +575,8 @@ Pass your own `download` (a `Download`: `(file: PinnedDownload) => Promise<strin
 
 ## Stores
 
-| Export                | What it does                                                       |
-| --------------------- | ------------------------------------------------------------------ |
+| Export | What it does |
+| --- | --- |
 | `checkFields(fields)` | Returns the declaration, or `invalid_input` for a bad name or type |
 
 A store is a folder, `{ dir, copy? }`, or `{ memory: true }`. The folder's `copy` is `{ uri, options?, credentialsEnv?, env? }`, with an `s3://bucket/prefix` address as `uri`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field is `store_settings_invalid`, and an unset variable `credential_missing`. A copy is never opened with credentials it finds on the machine by itself.
@@ -593,11 +593,11 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. `I
 
 ## Server and blob source
 
-| Export                     | What it does                                                                                                                                                                                                                                                                                                                                                                                               |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, fetch(request), warm(), takeOver(), close() }`. `warm()` loads the models, after which [waiting jobs go on](server.md#warm-up-and-health). `takeOver()` makes a server that follows a copy its writer. With `listen: false` it opens no port and answers only through `fetch`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options. |
-| `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }`                                                                                                                                  |
-| `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                                                                                                                                                 |
+| Export | What it does |
+| --- | --- |
+| `startServer(options)` | Serves indexes over HTTP. Returns `{ url, fetch(request), warm(), takeOver(), close() }`. `warm()` loads the models, after which [waiting jobs go on](server.md#warm-up-and-health). `takeOver()` makes a server that follows a copy its writer. With `listen: false` it opens no port and answers only through `fetch`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options. |
+| `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
+| `blobKey(sha256)` | `sha256/<hex>`, the key a blob lives under |
 
 Give `startServer` either open `indexes` or a `store` to open. The server closes the index it opens. You close any indexes you supplied. Multiple indexes must be local collections opened on the same store root. The API key selects the only tenant, `default`. The collection name defaults independently to `default`.
 
@@ -620,17 +620,17 @@ With a `blobSource`, HTTP `put` accepts `{ id, sha256, mediaType }` in place of 
 
 ## Public image, audio and video search
 
-| Export                                                                           | What it does                                                                                                                                                                                                                                                                    |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Export | What it does |
+| --- | --- |
 | `searchPublic(query, { embedder?, audioEmbedder?, ffmpeg?, providers, fetch? })` | Searches providers by words and ranks the hits here: images and video posters with `embedder`, audio previews with `audioEmbedder` (an embedder of the audio–text space). The one the media kind needs is required unless `dryRun`. `ffmpeg` decodes previews that are not WAV. |
-| `fusePublic(indexHits, publicHits, limit?)`                                      | One list of index and public hits by Reciprocal Rank Fusion, each tagged `source: "index"` or `"public"`                                                                                                                                                                        |
-| `publicProviders({ env? })`                                                      | All five providers: Openverse, Wikimedia Commons, Unsplash, Pexels and Pixabay                                                                                                                                                                                                  |
-| `openverseProvider({ env?, baseUrl? })`, `commonsProvider({ env?, apiUrl? })`    | One provider each                                                                                                                                                                                                                                                               |
-| `unsplashProvider`, `pexelsProvider`, `pixabayProvider`                          | One keyed provider each, taking `{ env?, baseUrl? }`. The key is read from `env` (default `process.env`).                                                                                                                                                                       |
-| `savePublic(hit, { folder, providers, fetch? })`                                 | Copies a hit into `<folder>/public/<provider>/` with its sidecar, as `gidx save-public` does (an image hit's image, an audio hit's clip, a video hit's poster), and returns `{ id, path, fields, calls }`. It does not index.                                                   |
-| `LICENCES`, `SITE_LICENCES`, `isLicence`, `normaliseLicence`                     | The Creative Commons codes, the site licences (`unsplash`, `pexels`, `pixabay`) and the parser                                                                                                                                                                                  |
-| `PUBLIC_USER_AGENT`, `providerFetch`                                             | For writing a provider of your own                                                                                                                                                                                                                                              |
-| `PUBLIC_MEDIA`                                                                   | The media kinds: `image`, `audio` and `video`                                                                                                                                                                                                                                   |
+| `fusePublic(indexHits, publicHits, limit?)` | One list of index and public hits by Reciprocal Rank Fusion, each tagged `source: "index"` or `"public"` |
+| `publicProviders({ env? })` | All five providers: Openverse, Wikimedia Commons, Unsplash, Pexels and Pixabay |
+| `openverseProvider({ env?, baseUrl? })`, `commonsProvider({ env?, apiUrl? })` | One provider each |
+| `unsplashProvider`, `pexelsProvider`, `pixabayProvider` | One keyed provider each, taking `{ env?, baseUrl? }`. The key is read from `env` (default `process.env`). |
+| `savePublic(hit, { folder, providers, fetch? })` | Copies a hit into `<folder>/public/<provider>/` with its sidecar, as `gidx save-public` does (an image hit's image, an audio hit's clip, a video hit's poster), and returns `{ id, path, fields, calls }`. It does not index. |
+| `LICENCES`, `SITE_LICENCES`, `isLicence`, `normaliseLicence` | The Creative Commons codes, the site licences (`unsplash`, `pexels`, `pixabay`) and the parser |
+| `PUBLIC_USER_AGENT`, `providerFetch` | For writing a provider of your own |
+| `PUBLIC_MEDIA` | The media kinds: `image`, `audio` and `video` |
 
 A `PublicQuery` is `{ words, media?, like?, providers?, limit?, licences?, dryRun?, embedQuery? }`. With a paid (hosted) `embedder` (or `audioEmbedder` for `audio`), `searchPublic` is `invalid_input` before any request unless `embedQuery` is set, since it would send the words, every thumbnail or preview, and the example to that embedder. `words` is required. `media` is `image` (the default), `audio` or `video`: Openverse searches images and audio, Commons images and video, the keyed providers images only; naming a provider that does not search the kind is `invalid_input`. `like` (`{ image }`, `{ audio }` or `{ vector }`) only re-ranks; `{ audio }` fits only `audio`, `{ image }` only `image` and `video`. `limit` defaults to 10. A provider that is paid or has a key is called only when `providers` names it, and a named one whose key is not set fails with `credential_missing`. `dryRun` checks the query and fills `planned` without any request or embedding.
 

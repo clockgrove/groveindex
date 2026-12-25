@@ -10,9 +10,9 @@ Three probes need no credential: `GET /healthz` answers 200 while the process is
 
 The server works within the memory the process may use: the container's memory limit, or the machine's memory when that is lower or no limit is set. Two settings take a share of it.
 
-| Setting                 | Variable                 | Default                  | What it bounds                                                                                                   |
-| ----------------------- | ------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `--cache-limit <bytes>` | `GROVEINDEX_CACHE_LIMIT` | A quarter of that memory | The LanceDB caches, shared by every store in the process.                                                        |
+| Setting | Variable | Default | What it bounds |
+| --- | --- | --- | --- |
+| `--cache-limit <bytes>` | `GROVEINDEX_CACHE_LIMIT` | A quarter of that memory | The LanceDB caches, shared by every store in the process. |
 | `--body-budget <bytes>` | `GROVEINDEX_BODY_BUDGET` | An eighth of that memory | The request bodies held at once. In code: `cacheLimit` and `bodyBudget` of [`startServer`](server.md#from-code). |
 
 One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. So may the text of a file that the server reads. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size. Pictures, sound and video that reach a job [in parts](server.md#media-in-parts), or that an index in the same process reads a view at a time, do not count: they are kept in files beside the job, and one part may be as large as one document.
@@ -23,14 +23,14 @@ Both settings take a positive integer of bytes. Anything else stops the start wi
 
 Files, recordings and web pages are read in processes beside the server. The limits leave each up to about 1.8 GiB:
 
-| What is read                 | Memory it takes |
-| ---------------------------- | --------------: |
-| PDF of a few pages           |         0.3 GiB |
-| PDF of 50 pages with figures |         0.6 GiB |
-| Sound, 90 minutes            |          12 MiB |
-| HD video                     |         0.2 GiB |
-| 4K video                     |  0.5 to 0.9 GiB |
-| Web page                     |  0.2 to 0.7 GiB |
+| What is read | Memory it takes |
+| --- | ---: |
+| PDF of a few pages | 0.3 GiB |
+| PDF of 50 pages with figures | 0.6 GiB |
+| Sound, 90 minutes | 12 MiB |
+| HD video | 0.2 GiB |
+| 4K video | 0.5 to 0.9 GiB |
+| Web page | 0.2 to 0.7 GiB |
 
 One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. A recording is decoded half an hour at a time, and others may come in between, also while it is transcribed and embedded. Whatever its length, its sound takes about 0.4 GiB on top: up to 173 MB in `/tmp`, which may be in memory, and the rest in the server. The file itself stays on disk, so it may be larger than 2 GiB. Sound whose channels or sample rate change midway takes up to 0.7 GB in `/tmp`, and FFmpeg up to 1.6 GiB. Past about 90 minutes such a recording fails alone with `decode_failed`: convert it to one format first. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait. One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
 
@@ -44,9 +44,9 @@ A body counts against the budget as its bytes arrive, until its response is read
 
 On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does this, as a process sent SIGTERM there is ended at once. A new request, on a connection already open too, gets 503 `unavailable` with `Connection: close`, health probes included, so `/readyz` fails. Requests in progress, and the document each collection's jobs are at, may finish for up to the stop timeout. What is not done then is ended: a job's document stays queued and the next server makes it again, from the vectors that were already made. The server then closes the remaining connections, gives the upkeep and the last publish to a [copy in a bucket](#a-copy-in-a-bucket) up to 5 seconds, releases the store and exits with code 0. The same signal sent again ends the process at once.
 
-| Setting               | Variable                  | Default | What it bounds                                                                                           |
-| --------------------- | ------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
-| `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long the work in progress may finish, from 0 to 600000. 0 ends it at once. In code: `stopTimeoutMs`. |
+| Setting | Variable | Default | What it bounds |
+| --- | --- | --- | --- |
+| `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000 | How long the work in progress may finish, from 0 to 600000. 0 ends it at once. In code: `stopTimeoutMs`. |
 
 `server.close()` from the library drains the same way. Give the container a stop grace period at least 8 seconds longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`, and its [update script](deploy.md#update-without-a-gap) stops a server only after another one has its traffic.
 
@@ -242,43 +242,43 @@ A line never holds query text, a document's id or content, a file name, or a cre
 }
 ```
 
-| Field               | On               | What it is                                                                                                                                                                                                                       |
-| ------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `event`             | both             | `request`, `step`, `elsewhere`, `unready` or `damaged`.                                                                                                                                                                          |
-| `requestId`         | request          | A new id, also returned in the `X-Request-Id` response header.                                                                                                                                                                   |
-| `tenant`            | both             | Always `default`.                                                                                                                                                                                                                |
-| `keyId`             | request          | The API key's id.                                                                                                                                                                                                                |
-| `kid`, `sub`, `jti` | request          | A [signed token](access.md#signed-tokens)'s signing key and claims.                                                                                                                                                              |
-| `job`               | step             | The job's id.                                                                                                                                                                                                                    |
-| `operation`         | request          | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `reindex`, `reindex-start`, `reindex-switch`, `reindex-back`, `reindex-finish`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`. |
-| `collection`        | both             | The collection, when the path names one.                                                                                                                                                                                         |
-| `collections`       | request          | The collections a find over several named.                                                                                                                                                                                       |
-| `hits`              | request          | Hits returned, for a find.                                                                                                                                                                                                       |
-| `latencyMs`         | both             | Time taken.                                                                                                                                                                                                                      |
-| `computeS`          | step             | Time spent converting, transcribing and embedding.                                                                                                                                                                               |
-| `status`            | request          | The HTTP status.                                                                                                                                                                                                                 |
-| `outcome`           | both             | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                                                                                                                         |
-| `failure`           | both             | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out.                                         |
-| `reason`            | unready          | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md).                                                             |
-| `table`, `repair`   | damaged          | The damaged table, and whether the server ends to be started again and repaired.                                                                                                                                                 |
-| `message`           | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code.                                                                                                                                      |
-| `usage`             | both             | The units used, below.                                                                                                                                                                                                           |
+| Field | On | What it is |
+| --- | --- | --- |
+| `event` | both | `request`, `step`, `elsewhere`, `unready` or `damaged`. |
+| `requestId` | request | A new id, also returned in the `X-Request-Id` response header. |
+| `tenant` | both | Always `default`. |
+| `keyId` | request | The API key's id. |
+| `kid`, `sub`, `jti` | request | A [signed token](access.md#signed-tokens)'s signing key and claims. |
+| `job` | step | The job's id. |
+| `operation` | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `reindex`, `reindex-start`, `reindex-switch`, `reindex-back`, `reindex-finish`, `part`, `put-part`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`. |
+| `collection` | both | The collection, when the path names one. |
+| `collections` | request | The collections a find over several named. |
+| `hits` | request | Hits returned, for a find. |
+| `latencyMs` | both | Time taken. |
+| `computeS` | step | Time spent converting, transcribing and embedding. |
+| `status` | request | The HTTP status. |
+| `outcome` | both | `ok`, or an [error code](errors.md). A step reports the last document that failed in it. |
+| `failure` | both | What broke, when the server answers `internal` or a step could not write the index: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
+| `reason` | unready | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md). |
+| `table`, `repair` | damaged | The damaged table, and whether the server ends to be started again and repaired. |
+| `message` | unready, damaged | The same in words: for `unready`, the error's own message when the reason is an error code. |
+| `usage` | both | The units used, below. |
 
 Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search or a save each of its stages. Stages can overlap. Those of a search are in the [metrics](#metrics). Those of a save:
 
-| Stage       | What the save did                                                      |
-| ----------- | ---------------------------------------------------------------------- |
-| `convert`   | Read and converted what was sent.                                      |
-| `read`      | Read what the index holds of its documents.                            |
-| `room`      | Checked the room on the disk.                                          |
-| `turn`      | Waited for the saves of other callers.                                 |
-| `lock`      | Waited for the folder's lock, which jobs and other programs also take. |
-| `make`      | Cut the documents and ran the models, `embed` included.                |
-| `ledger`    | Wrote the folder's ledger.                                             |
-| `documents` | Wrote the documents table.                                             |
-| `cache`     | Wrote the vector cache.                                                |
-| `copy`      | Waited for the folder's copy in a bucket, where saves wait for it.     |
-| `upkeep`    | Ran beside the folder's upkeep for this long.                          |
+| Stage | What the save did |
+| --- | --- |
+| `convert` | Read and converted what was sent. |
+| `read` | Read what the index holds of its documents. |
+| `room` | Checked the room on the disk. |
+| `turn` | Waited for the saves of other callers. |
+| `lock` | Waited for the folder's lock, which jobs and other programs also take. |
+| `make` | Cut the documents and ran the models, `embed` included. |
+| `ledger` | Wrote the folder's ledger. |
+| `documents` | Wrote the documents table. |
+| `cache` | Wrote the vector cache. |
+| `copy` | Waited for the folder's copy in a bucket, where saves wait for it. |
+| `upkeep` | Ran beside the folder's upkeep for this long. |
 
 When saves are written together, the time of the write is in one of them, and the others have it in `turn`.
 
@@ -286,15 +286,15 @@ A field with no value is left out.
 
 `usage` leaves out units that are zero:
 
-| Unit               | What it counts                                                                                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queries`          | Finds and ranks.                                                                                                                                              |
-| `documents`        | Documents written, patched or removed. A job's documents count in the step that commits them.                                                                 |
-| `texts`, `images`  | Texts and images embedded, counted once in each space. Content already in the vector cache is not embedded again.                                             |
-| `audioS`, `videoS` | Seconds of audio and video embedded, where the length is known.                                                                                               |
-| `transcribedS`     | Seconds of audio transcribed.                                                                                                                                 |
-| `pages`            | Pages of the paged documents processed.                                                                                                                       |
-| `price`            | `{ "usd": n }` as the [hosted embedder](hosted.md)'s service reported it, or `"unknown"` when any of its responses reported none. Absent without hosted work. |
+| Unit | What it counts |
+| --- | --- |
+| `queries` | Finds and ranks. |
+| `documents` | Documents written, patched or removed. A job's documents count in the step that commits them. |
+| `texts`, `images` | Texts and images embedded, counted once in each space. Content already in the vector cache is not embedded again. |
+| `audioS`, `videoS` | Seconds of audio and video embedded, where the length is known. |
+| `transcribedS` | Seconds of audio transcribed. |
+| `pages` | Pages of the paged documents processed. |
+| `price` | `{ "usd": n }` as the [hosted embedder](hosted.md)'s service reported it, or `"unknown"` when any of its responses reported none. Absent without hosted work. |
 
 ## Metrics
 
@@ -310,27 +310,27 @@ The configuration holds only a hash of the secret. Without `metricsKeys`, `/metr
 
 Metrics are for running the server, not for billing. Counters start at zero with the process. No label names a caller, a collection or a document.
 
-| Metric                                        | Type      | Labels                 | What it is                                                                                                                                                                                                             |
-| --------------------------------------------- | --------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `groveindex_requests_total`                   | counter   | `operation`, `outcome` | Requests answered.                                                                                                                                                                                                     |
-| `groveindex_request_duration_seconds`         | histogram | `operation`            | Time to answer.                                                                                                                                                                                                        |
-| `groveindex_embed_duration_seconds`           | histogram | `input`                | Time of each embedder call, retries included.                                                                                                                                                                          |
-| `groveindex_embed_retries_total`              | counter   |                        | Requests sent again after Cloudflare's embedding service refused or failed one.                                                                                                                                        |
-| `groveindex_find_stage_duration_seconds`      | histogram | `stage`                | Time of one stage of a find: `embed` the query, find by `words`, find by `vectors`, read the `rows` of the results, `rerank` them, and check `freshness`. Stages can overlap, and time waiting for a processor counts. |
-| `groveindex_write_queue_depth`                | gauge     |                        | Writes in progress in an index folder, and writes that wait for their turn elsewhere.                                                                                                                                  |
-| `groveindex_ingest_items`                     | gauge     | `state`                | Documents `queued`, which wait to be written, and those that `failed` in the last 30 days. Every save goes through the ledger, so a direct `put` counts too.                                                           |
-| `groveindex_ingest_oldest_item_age_seconds`   | gauge     |                        | Age of the oldest document not yet settled.                                                                                                                                                                            |
-| `groveindex_ingest_staging_bytes`             | gauge     |                        | Size of the processed documents waiting to be committed.                                                                                                                                                               |
-| `groveindex_ingest_commit_lag_seconds`        | histogram |                        | Time each document waited between being processed and committed.                                                                                                                                                       |
-| `groveindex_ingest_steps_total`               | counter   | `outcome`              | Job steps run.                                                                                                                                                                                                         |
-| `groveindex_ingest_backpressure_pauses_total` | counter   |                        | Times a job paused because the store could not be written or an embedder limited its rate.                                                                                                                             |
-| `process_cpu_seconds_total`                   | counter   |                        | Processor time the server's process has used, in seconds.                                                                                                                                                              |
-| `process_resident_memory_bytes`               | gauge     |                        | Memory the server's process holds. Processes it starts to convert files are not counted.                                                                                                                               |
-| `groveindex_memory_bytes`                     | gauge     | `kind`                 | What that memory is: `heap` and `heap_used` of JavaScript, `external` and the `array_buffers` in it, and on Linux `native` memory and mapped `files`.                                                                  |
-| `groveindex_index_bytes`                      | gauge     | `index`                | Files of the `text` indexes and the `vectors` indexes of every collection, when the server last loaded them.                                                                                                           |
-| `groveindex_cache_limit_bytes`                | gauge     | `cache`                | What the `index` cache and the `metadata` cache may hold.                                                                                                                                                              |
-| `groveindex_cache_bytes`                      | gauge     |                        | What both caches hold now.                                                                                                                                                                                             |
-| `groveindex_store_up`                         | gauge     |                        | 0 when the store did not answer this scrape. The ledger metrics are then missing.                                                                                                                                      |
+| Metric | Type | Labels | What it is |
+| --- | --- | --- | --- |
+| `groveindex_requests_total` | counter | `operation`, `outcome` | Requests answered. |
+| `groveindex_request_duration_seconds` | histogram | `operation` | Time to answer. |
+| `groveindex_embed_duration_seconds` | histogram | `input` | Time of each embedder call, retries included. |
+| `groveindex_embed_retries_total` | counter | | Requests sent again after Cloudflare's embedding service refused or failed one. |
+| `groveindex_find_stage_duration_seconds` | histogram | `stage` | Time of one stage of a find: `embed` the query, find by `words`, find by `vectors`, read the `rows` of the results, `rerank` them, and check `freshness`. Stages can overlap, and time waiting for a processor counts. |
+| `groveindex_write_queue_depth` | gauge | | Writes in progress in an index folder, and writes that wait for their turn elsewhere. |
+| `groveindex_ingest_items` | gauge | `state` | Documents `queued`, which wait to be written, and those that `failed` in the last 30 days. Every save goes through the ledger, so a direct `put` counts too. |
+| `groveindex_ingest_oldest_item_age_seconds` | gauge | | Age of the oldest document not yet settled. |
+| `groveindex_ingest_staging_bytes` | gauge | | Size of the processed documents waiting to be committed. |
+| `groveindex_ingest_commit_lag_seconds` | histogram | | Time each document waited between being processed and committed. |
+| `groveindex_ingest_steps_total` | counter | `outcome` | Job steps run. |
+| `groveindex_ingest_backpressure_pauses_total` | counter | | Times a job paused because the store could not be written or an embedder limited its rate. |
+| `process_cpu_seconds_total` | counter | | Processor time the server's process has used, in seconds. |
+| `process_resident_memory_bytes` | gauge | | Memory the server's process holds. Processes it starts to convert files are not counted. |
+| `groveindex_memory_bytes` | gauge | `kind` | What that memory is: `heap` and `heap_used` of JavaScript, `external` and the `array_buffers` in it, and on Linux `native` memory and mapped `files`. |
+| `groveindex_index_bytes` | gauge | `index` | Files of the `text` indexes and the `vectors` indexes of every collection, when the server last loaded them. |
+| `groveindex_cache_limit_bytes` | gauge | `cache` | What the `index` cache and the `metadata` cache may hold. |
+| `groveindex_cache_bytes` | gauge | | What both caches hold now. |
+| `groveindex_store_up` | gauge | | 0 when the store did not answer this scrape. The ledger metrics are then missing. |
 
 The ledger metrics cover every collection in the store and are read from it on each scrape.
 
