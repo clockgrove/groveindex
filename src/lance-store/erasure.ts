@@ -2,11 +2,12 @@
 import { CANARY_VIEW } from "../canary.ts";
 import { cachePrefix } from "../embedder.ts";
 import { PARTS } from "../documents-table.ts";
+import { deleted, syncFolders } from "../durable.ts";
 import { BESIDE } from "../ledger.ts";
 import { tryLock } from "../ledger-lock.ts";
 import { fingerprint, type Removal, type RemovalStatus } from "../removal.ts";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type EraseOptions } from "../store.ts";
 import { FORGET_BATCH, cacheOwner, sqlString, vectorColumns } from "./rows.ts";
 import { KEEP_VERSIONS_MS, type Turn, isConflict } from "./compact.ts";
@@ -115,7 +116,10 @@ export abstract class LanceErasure extends LanceBeside {
 
   async eraseDue(): Promise<boolean> {
     await this.commit();
-    const next = (await this.ledger())?.nextErasures() ?? [];
+    const ledger = await this.ledger();
+    if (this.undeleted.error === undefined && ledger?.keeps(Date.now() - KEEP_VERSIONS_MS))
+      return true;
+    const next = ledger?.nextErasures() ?? [];
     return (await this.notRebuilding(next)).some(this.ripe) || (await this.leftover()).length > 0;
   }
 
@@ -149,6 +153,48 @@ export abstract class LanceErasure extends LanceBeside {
   }
 
   /**
+   * Deletes the files that this folder kept as a follower, for searches from before it became the
+   * writer. The caller holds the upkeep lock, so no table is dropped and made again meanwhile.
+   *
+   * A failure is told and keeps no other erasure waiting. Only a new start or `now` tries again.
+   */
+  private async dropKept(now = false): Promise<void> {
+    if (this.undeleted.error !== undefined && !now) return;
+    const ledger = await this.ledger();
+    const paths = ledger?.kept(now ? undefined : Date.now() - KEEP_VERSIONS_MS) ?? [];
+    if (!paths.length) return;
+    const gone: string[] = [];
+    const failures: unknown[] = [];
+    /** Answers whether every one of them is gone. */
+    const drop = async (group: string[]) => {
+      const tries = await Promise.allSettled(group.map((path) => deleted(join(this.dir, path))));
+      const failed = tries.flatMap((one) => (one.status === "rejected" ? [one.reason] : []));
+      gone.push(...group.filter((_, i) => tries[i]!.status === "fulfilled"));
+      failures.push(...failed);
+      return !failed.length;
+    };
+    await Promise.all(
+      [...Map.groupBy(paths, (path) => path.split("/")[0]).values()].map(async (table) => {
+        // A version goes before the files it names. One that stays keeps those of its table alone.
+        const { versions = [], others = [] } = Object.groupBy(table, (path) =>
+          path.includes("/_versions/") ? "versions" : "others",
+        );
+        if (await drop(versions)) await drop(others);
+      }),
+    );
+    try {
+      // Else a power cut can bring a file back that nothing lists any more.
+      for (const folder of new Set(gone.map((path) => dirname(join(this.dir, path)))))
+        if (existsSync(folder)) await syncFolders(folder, folder);
+      ledger!.unkept(gone);
+    } catch (error) {
+      failures.push(error);
+    }
+    this.undeleted.error = failures[0];
+    if (failures.length) this.onUndeleted?.(failures[0]);
+  }
+
+  /**
    * `alone` is the step lock, when the caller holds it: it is let go once the files are written.
    * With `briefly` it is taken for the steps alone that a save can win a conflict with.
    */
@@ -159,6 +205,7 @@ export abstract class LanceErasure extends LanceBeside {
     briefly = false,
   ): Promise<RemovalStatus> {
     await this.commit();
+    await this.dropKept(options.now);
     await this.leaveEarlier(await this.leftover());
     let held = await this.removals();
     const freeOf = async (all: Removal[]) => (options.now ? all : await this.notRebuilding(all));

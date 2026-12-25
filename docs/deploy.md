@@ -39,6 +39,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_BLOB_SOURCE` | no | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket |
 | `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION` | no | That bucket's endpoint and region. Only with a source |
 | `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET` | no | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory) |
+| `GROVEINDEX_DISK_LIMIT` | no | The most bytes the index folder may take. [Disk space](operations.md#a-limit-for-the-folder) |
 | `GROVEINDEX_STOP_TIMEOUT` | no | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping) |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | yes | The credentials of the `s3://` copy and blob source |
 

@@ -594,7 +594,7 @@ export class Reindex {
         "The last change of embedders is not finished: its earlier table is still kept.",
         "Drop that table with `gidx reindex --finish`, or go back to it with `--back`.",
       );
-    const disk = await store.disk();
+    const disk = await store.disk(false);
     // The way back finds its table there, and needs room to write it again at most.
     const neededBytes = (await store.besideBytes(layout)) / (back ? 2 : 1);
     if (disk && disk.freeBytes < neededBytes)
@@ -837,7 +837,7 @@ export class Reindex {
       for (const [tree, group] of Map.groupBy(lacking, (of) => of.tree))
         for (let i = 0; i < group.length; i += BATCH) {
           if (!(await this.goes())) return 0;
-          if ((await store.disk())?.low)
+          if ((await store.disk(false))?.low)
             throw new GroveIndexError("disk_full", "The disk is almost full.", {
               hint: "Give the index a larger disk. The job then goes on.",
             });

@@ -219,11 +219,12 @@ export abstract class LanceTables extends LanceShown {
     )
       throw new Error(`Not found: ${folder}/_versions`);
     if (mode !== "write") return undefined;
+    await rm(folder, { recursive: true, force: true });
+    // The removed tables are gone from the disk before new ones take their place, and before the
+    // ledger forgets the files of theirs that it lists to delete.
+    await syncFolders(this.dir, this.dir);
     // For a copy of the folder: a table of this name that it holds is another one.
     (await this.bare()).dropped([name]);
-    await rm(folder, { recursive: true, force: true });
-    // The removed tables are gone from the disk before new ones take their place.
-    await syncFolders(this.dir, this.dir);
     // A deleted store folder leaves the connection pointing at nothing; connect afresh.
     this.db = undefined;
     const t = await (await this.connection()).createEmptyTable(name, this.schemas(name, layout), {

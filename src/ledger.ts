@@ -55,6 +55,11 @@ export const LOCAL = {
   deletes: "name TEXT PRIMARY KEY",
   /** This folder's own mark, which a folder restored from its copy does not get. */
   home: "mark TEXT NOT NULL",
+  /**
+   * Files that this folder had as a follower and that its index did not name when it became the
+   * writer, and when that was. Searches from before may read them for a while.
+   */
+  kept: "path TEXT PRIMARY KEY, since INTEGER NOT NULL",
   /** Parts sent to the copy ahead of the job that names them, and whether each is there. */
   ahead: "name TEXT PRIMARY KEY, done INTEGER NOT NULL",
   /** The erasures written since a publish cut the ledger, and whether one was rewritten or done. */
@@ -1327,14 +1332,38 @@ export class Ledger {
 
   /**
    * States that a reset dropped these tables, for the folder's copy: only a table named here leaves
-   * the copy. A table that is merely missing never does.
+   * the copy. A table that is merely missing never does. Their files are gone from the disk by now.
    */
   dropped(names: string[]) {
     this.write(() => {
+      // They went with the table, and a new one of its name can have files of the same names.
+      for (const name of names)
+        this.all(
+          "DELETE FROM kept WHERE substr(path, 1, ?1) = ?2",
+          name.length + 7,
+          `${name}.lance/`,
+        );
       if (!this.copied() || !names.length) return;
       const before: string[] = JSON.parse(this.marks().dropped ?? "[]");
       this.mark("dropped", JSON.stringify([...new Set([...before, ...names])]));
     });
+  }
+
+  /** The files still here from when this folder was a follower's: all, or those since before `before`. */
+  kept(before = Number.MAX_SAFE_INTEGER): string[] {
+    return this.all("SELECT path FROM kept WHERE since < ? ORDER BY path", before).map(({ path }) =>
+      String(path),
+    );
+  }
+
+  /** Whether `kept` names any. */
+  keeps(before = Number.MAX_SAFE_INTEGER): boolean {
+    return this.get("SELECT 1 FROM kept WHERE since < ? LIMIT 1", before) !== undefined;
+  }
+
+  /** States that these files are deleted. */
+  unkept(paths: string[]) {
+    this.write(() => this.all(`DELETE FROM kept WHERE path IN ${IN}`, JSON.stringify(paths)));
   }
 
   /** The change files not yet published, in order. Each is one transaction. */

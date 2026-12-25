@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { sep } from "node:path";
+import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
+import type { Current } from "../src/bucket-copy.ts";
+import { Follower } from "../src/folder-copy.ts";
+import type { LanceStore } from "../src/lance-store.ts";
+import type { LocalIndex } from "../src/local.ts";
+import { openIndex } from "../src/open-index.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
+import { filesOf, forms } from "./helpers/erased.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
+
+const WORD = "zebrafishpassphrase";
+
+/** The files of a folder that hold the word, as it is or in base64. */
+async function holding(dir: string): Promise<string[]> {
+  const wanted = forms(Buffer.from(WORD));
+  return (await filesOf(dir))
+    .filter(({ bytes }) => wanted.some((form) => bytes.includes(form)))
+    .map(({ name }) => name);
+}
+
+test("a server that took the copy over says a removal is complete only once no file it kept as a follower holds the document", {
+  timeout: 300_000,
+  skip: noBucket,
+}, async (t) => {
+  const s3 = await throughBucket(t);
+  const copy = {
+    uri: `${s3.root}/copy`,
+    options: { endpoint: s3.endpoint },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey },
+  };
+  const open = async (dir: string, how: { copy?: typeof copy; readOnly?: true }) =>
+    (await openIndex({
+      backend: "local",
+      dir,
+      store: { dir, ...(how.copy && { copy: how.copy }) },
+      collection: "notes",
+      embedder: new ScriptedEmbedder(),
+      fields: {},
+      ...(how.readOnly && { readOnly: true }),
+    })) as LocalIndex;
+  const found = async (index: LocalIndex) =>
+    (await index.find({ words: "bridges", limit: 50 })).hits.length;
+  const old = await tempDir("takeover-erase");
+  // As `--index /data/` names it.
+  const dir = (await tempDir("takeover-erase")) + sep;
+  cleanupLast(t, old);
+  cleanupLast(t, dir);
+  const notes = Array.from({ length: 30 }, (_, i) => ({
+    id: `note-${i}`,
+    markdown: `an ordinary note ${i} about bridges`,
+  }));
+
+  const writer = await open(old, { copy });
+  t.after(() => writer.close());
+  const published = () => (writer as unknown as { store: LanceStore }).store.copy!.reach(true);
+  await writer.put([...notes, { id: "secret", markdown: `${WORD} about bridges` }]);
+  assert.ok(await published());
+
+  let next: LocalIndex | undefined;
+  const follower = await Follower.start(
+    dir,
+    copy,
+    () => {},
+    () => next?.reopen(),
+  );
+  t.after(() => follower.close());
+  next = await open(dir, { readOnly: true });
+  const following = next;
+  t.after(() => following.close());
+  assert.ok((await holding(dir)).length > 0);
+
+  // The removal is complete on the writer, and the follower shows the index without the document.
+  await writer.remove(["secret"]);
+  for (let looks = 0; !(await writer.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes");
+  assert.ok(await published());
+  assert.deepEqual(await holding(old), []);
+  const { tables } = (await (await fetch(`${s3.url}/copy/current`)).json()) as Current;
+  await until(async () => isDeepStrictEqual(follower.applied.record.tables, tables));
+  assert.equal(await found(following), notes.length);
+  assert.ok((await holding(dir)).length > 0, "it keeps the replaced files for its searches");
+  await writer.close();
+
+  await follower.takeOver();
+  await following.becomeWriter(copy);
+  assert.ok((await holding(dir)).length > 0, "searches may still read them");
+  // It cannot tell when the document was removed, so it names no time.
+  assert.deepEqual((await following.status()).removal, { complete: false });
+  assert.equal((await following.finishRemoval()).complete, false);
+  await following.close();
+
+  // Also after a restart, and for as long as a search can read them.
+  const again = await open(dir, { copy });
+  t.after(() => again.close());
+  assert.equal((await again.finishRemoval()).complete, false);
+  assert.ok((await holding(dir)).length > 0);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 121_000 });
+  assert.deepEqual(await again.finishRemoval(), { complete: true });
+  assert.deepEqual(await holding(dir), []);
+  assert.equal(await found(again), notes.length);
+  await again.put({ id: "later", markdown: "one more note about bridges" });
+  assert.equal(await found(again), notes.length + 1);
+});

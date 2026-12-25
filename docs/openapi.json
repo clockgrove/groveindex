@@ -3049,6 +3049,23 @@
                 "description": "The place of the snapshots could not be read, so any may hold some.",
                 "type": "boolean",
                 "const": true
+              },
+              "error": {
+                "description": "Why a file that can hold some could not be deleted from the server's disk.",
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "Stable. A later server may send a code this version does not define; accept it."
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "hint": {
+                    "type": "string"
+                  }
+                },
+                "required": ["code", "message"]
               }
             },
             "required": ["complete"]

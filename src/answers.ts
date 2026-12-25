@@ -317,6 +317,9 @@ export const ANSWERS = {
           .literal(true)
           .optional()
           .describe("The place of the snapshots could not be read, so any may hold some."),
+        error: problem
+          .optional()
+          .describe("Why a file that can hold some could not be deleted from the server's disk."),
       })
       .optional(),
     backup: z
