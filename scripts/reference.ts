@@ -1,6 +1,8 @@
 /**
  * Writes docs/reference.md: every export of the package root with its declaration, as the compiler
- * emits it. `node scripts/reference.ts`; test/reference.test.ts fails when the page is out of date.
+ * emits it. The pull request that sets a release's version runs `node scripts/reference.ts`, and no
+ * other one: ci.yml there, and release.yml, run it with `--check`, which fails when the page is out
+ * of date.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +11,7 @@ import { isAbsolute, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(import.meta.dirname, "..");
-export const PAGE = join(root, "docs/reference.md");
+const PAGE = join(root, "docs/reference.md");
 
 export interface Declaration {
   name: string;
@@ -160,7 +162,7 @@ export function page(exports: Declaration[]): string {
   const parts = [
     "# Library reference",
     "",
-    "Every export of `@clockgrove/groveindex`, as TypeScript declares it. [Use the library](library.md) explains how they work together. `pnpm reference` writes this page.",
+    "Every export of `@clockgrove/groveindex`, as TypeScript declares it. [Use the library](library.md) explains how they work together. `pnpm reference` writes this page for each release.",
   ];
   for (const [title, places] of SECTIONS) {
     const here = exports
@@ -183,4 +185,11 @@ export function page(exports: Declaration[]): string {
   });
 }
 
-if (import.meta.main) writeFileSync(PAGE, page(readExports().exports));
+if (import.meta.main) {
+  const now = page(readExports().exports);
+  if (!process.argv.includes("--check")) writeFileSync(PAGE, now);
+  else if (readFileSync(PAGE, "utf8") !== now) {
+    console.error("docs/reference.md is out of date: run `pnpm reference` and commit the page.");
+    process.exitCode = 1;
+  }
+}

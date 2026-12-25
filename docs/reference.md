@@ -1,6 +1,6 @@
 # Library reference
 
-Every export of `@clockgrove/groveindex`, as TypeScript declares it. [Use the library](library.md) explains how they work together. `pnpm reference` writes this page.
+Every export of `@clockgrove/groveindex`, as TypeScript declares it. [Use the library](library.md) explains how they work together. `pnpm reference` writes this page for each release.
 
 ## Open an index
 
