@@ -11,6 +11,15 @@ class GroveIndexClient implements Index {
   constructor(o: GroveIndexClientOptions);
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   collections(options?: ReadOptions): Promise<CollectionInfo[]>;
+  /** The snapshots of the server's index, the newest first. */
+  snapshots(options?: ReadOptions): Promise<Snapshots>;
+  /**
+   * Has the server take a snapshot of its index, and answers the id once that has begun.
+   * `snapshots` lists it once it is whole. It is kept `keepDays`, or as long as the server says.
+   */
+  takeSnapshot(options?: { keepDays?: number }): Promise<string>;
+  /** Deletes a snapshot. */
+  deleteSnapshot(id: string): Promise<void>;
   describe(options?: ReadOptions): Promise<IndexDescription>;
   status(options?: StatusOptions): Promise<IndexStatus>;
   /**
@@ -801,6 +810,8 @@ interface IndexStatus {
       message: string;
     };
   };
+  /** The index's snapshots, on the server that takes them. */
+  backup?: BackupStatus;
   /**
    * Waiting documents that a later release queued in a format this one does not read, and those
    * formats. They stay waiting until a release that reads them runs on the index.
@@ -3190,6 +3201,13 @@ interface RemovalStatus {
   complete: boolean;
   /** When the oldest removal with a copy left was made. Every earlier one is complete. */
   since?: string;
+  /**
+   * The snapshots that can still hold removed documents, on a server that takes them. Each goes at
+   * its `until`. `complete` is about the index and its copy alone.
+   */
+  backups?: SnapshotRef[];
+  /** Set when the place of the snapshots could not be read, so any of them may hold some. */
+  backupsUnread?: true;
 }
 ```
 
@@ -3225,6 +3243,15 @@ type StoreSpec =
       copy?: ObjectStoreSettings & {
         env?: Record<string, string | undefined>;
         savedInCopy?: boolean;
+        /**
+         * Another place in a bucket, for snapshots of the index: one every `everyMs`, each kept
+         * for `keepMs`, 30 days when absent.
+         */
+        backup?: ObjectStoreSettings & {
+          env?: Record<string, string | undefined>;
+          everyMs?: number;
+          keepMs?: number;
+        };
       };
     };
 ```
@@ -4116,7 +4143,26 @@ interface TenantOptions
    * server downloads the copy, answers searches from it and keeps up with its writer.
    */
   follow?: boolean;
-  /** Told when the copy can no longer be followed, as after a reset. A new start restores it. */
+  /**
+   * Has a second server take the index over by itself once the one that writes it is silent. Every
+   * server of the index has this setting, and which of them writes is settled at its start. A
+   * save waits for the copy. `url` is where the other servers reach this one, to pass on what only
+   * the writer can answer. It is passed on with the caller's credential, and only to an address
+   * that `peers` holds. With `false`, the servers of the index no longer do this once this one, as
+   * a follower, has taken the index over.
+   */
+  takeOver?:
+    | {
+        url?: string;
+        peers?: string[];
+      }
+    | false;
+  /** Told once a server that followed the copy writes it. */
+  onWriting?: () => void;
+  /**
+   * Told when this server cannot go on and must be started again: the copy can no longer be
+   * followed, as after a reset, or another server took it over from this one (`conflict`).
+   */
   onFollowEnd?: (error: unknown) => void;
 }
 ```

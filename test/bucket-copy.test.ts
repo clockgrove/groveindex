@@ -37,6 +37,7 @@ import {
   adopt,
   type Bucket,
   BucketCopy,
+  claim,
   type Current,
   Replaced,
   restore,
@@ -47,6 +48,7 @@ import type { Removal } from "../src/removal.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { until as untilTrue } from "./helpers/until.ts";
 
 const format = 1;
 
@@ -125,6 +127,92 @@ async function folderWithCopy(
   };
   return { bucket, copy, restored, ...folder };
 }
+
+test("a writer shows that it lives once it is open, and in the try after a failed one once that sends a file", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy: before, work, dir, ledger } = await folderWithCopy(t);
+  await before.publish();
+  await before.close();
+  const mark = async () => (await bucket.current()).mark;
+  const changes = async (from: string) => untilTrue(async () => (await mark()) !== from, 20_000);
+  let passed = 0;
+  const go = Promise.withResolvers<void>();
+  const slow = failing(bucket, async (command, key) => {
+    if (command !== "PutObjectCommand" || !key.includes(".lance/") || !passed++) return false;
+    await go.promise;
+    return false;
+  });
+  let failures = 0;
+  const copy = await BucketCopy.open({
+    dir,
+    ledger,
+    bucket: slow,
+    format,
+    retryMs: 1,
+    takeOver: {},
+    onFailure: () => void failures++,
+    afterCut: async () => {
+      if (!failures) throw new Error("a passing error");
+    },
+  });
+  t.after(() => copy.close());
+  t.after(() => go.resolve());
+  const landed = await mark();
+  await copy.pulse(async () => true);
+  const opened = await mark();
+  assert.notEqual(opened, landed);
+
+  await work();
+  const published = copy.publish();
+  await changes(opened);
+  await changes(await mark());
+  assert.equal(failures, 1);
+  assert.ok(passed > 1);
+  go.resolve();
+  await published;
+});
+
+test("a writer that shows that it lives goes on writing while it deletes from its copy", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy: before, work, dir, ledger } = await folderWithCopy(t);
+  await before.publish();
+  await before.close();
+  // The sign lands, and its reply is held and then lost: until then only its own note tells of it.
+  const landed = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  t.after(() => go.resolve());
+  let held = false;
+  const send = async (command: { input: { Key?: string } }, options?: object) => {
+    const answer = await bucket.client.send(command as never, options as never);
+    if (held || !(command instanceof PutObjectCommand) || !command.input.Key!.endsWith("/current"))
+      return answer;
+    held = true;
+    landed.resolve();
+    await go.promise;
+    throw new Error("the reply was lost");
+  };
+  const client = { send } as unknown as S3Client;
+  const failures: unknown[] = [];
+  const onFailure = (error: unknown) => void failures.push(error);
+  const copy = await BucketCopy.open({
+    ...{ dir, ledger, format, onFailure, takeOver: {} },
+    bucket: { ...bucket, client },
+  });
+  t.after(() => copy.close());
+  const sign = copy.pulse(async () => true);
+  await landed.promise;
+  assert.equal((await bucket.current()).mark, ledger.marks().pulse);
+  ledger.toDelete(["queue/unnamed"]);
+  await copy.deleted();
+  go.resolve();
+  await sign;
+  assert.equal((await bucket.current()).mark, ledger.marks().landed);
+  await work();
+  await copy.publish();
+  assert.deepEqual(failures, []);
+});
 
 test("an erasure recorded while a publish reads the tables is in the ledger of whoever takes the copy", {
   skip: noBucket,
@@ -212,12 +300,13 @@ test("the next publish drops the erasures that the record carried, and a handove
   ledger.next();
   during();
   await copy.publish();
-  // A folder whose ledger is there already gets them too.
+  // A folder that takes over from a ledger it had gets them too.
   const { dir, applied } = await restored();
   const before = new Ledger(dir);
   before.erasure("one");
   before.close();
-  assert.ok(await adopt(bucket, dir, { format, applied }));
+  const taken = await claim(bucket, applied);
+  await restore(bucket, dir, { format, mark: taken!.record.mark, keep: true });
   assert.deepEqual(await open(dir), [removal]);
 });
 
@@ -526,13 +615,14 @@ test("a planned handover from a record that is behind is refused, and lands afte
   const follower = await restored();
   await work();
   await copy.publish();
-  assert.equal(await adopt(bucket, follower.dir, { format, applied: follower.applied }), undefined);
+  assert.equal(await claim(bucket, follower.applied), undefined);
   // A folder that a program has open is not restored.
   const open = new Ledger(follower.dir);
   await assert.rejects(restore(bucket, follower.dir, { format }), { code: "store_locked" });
   open.close();
   const applied = await restore(bucket, follower.dir, { format });
-  const taken = await adopt(bucket, follower.dir, { format, applied });
+  const taken = await claim(bucket, applied);
+  await restore(bucket, follower.dir, { format, mark: taken!.record.mark, keep: true });
   assert.deepEqual(await stateOf(follower.dir), await stateOf(dir));
   const ledger = new Ledger(follower.dir);
   t.after(() => ledger.close());

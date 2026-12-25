@@ -5,11 +5,12 @@
  * another's mark in the bucket was replaced: it publishes nothing more and takes no saves.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { S3Client } from "@aws-sdk/client-s3";
 import {
   type Applied,
@@ -17,39 +18,74 @@ import {
   askRepair,
   type Bucket,
   BucketCopy,
+  claim,
   follow,
   holdsOlderIndex,
   OWN,
+  otherSetting,
+  readable,
   readCurrent,
   repairAsked,
   repairDone,
   Replaced,
+  restoreOwned,
+  takesOver,
   versionsOf,
+  type Writing,
 } from "./bucket-copy.ts";
+import { Backups } from "./backup.ts";
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
-import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
+import {
+  ADOPTING,
+  FOLDER_FORMAT_VERSION,
+  FOLLOWING,
+  PUBLISHED,
+  REPAIRING,
+  repairNoted,
+  TRIED,
+} from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
-import { type Held, ownFolder } from "./ledger-lock.ts";
 import { staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
+import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
+import { anotherIndex, pulsing, Silence } from "./take-over.ts";
+
+/** Where snapshots are kept, how often one is taken by itself, and for how long each is kept. */
+export type BackupSettings = PlaceSettings & { everyMs?: number; keepMs?: number };
+
+type PlaceSettings = ObjectStoreSettings & { env?: Record<string, string | undefined> };
 
 /** Where a folder's copy is kept: an `s3://bucket/prefix` address, its endpoint and credentials. */
-export type CopySettings = ObjectStoreSettings & {
-  env?: Record<string, string | undefined>;
+export type CopySettings = PlaceSettings & {
   /**
    * A save is in the copy before it is answered, and a search shows it only then. For a disk that
    * does not outlive its server: a start takes the copy over and makes the folder what it holds.
    */
   savedInCopy?: boolean;
+  /** Set where a second server takes the copy over by itself: every save then waits for the copy. */
+  takeOver?: Writing & {
+    /** Whether this server can save now. One that cannot sends no sign of life. */
+    able: () => Promise<boolean>;
+    /** Told once another server has taken the copy over from this one. */
+    onReplaced: (error: unknown) => void;
+  };
+  /** A takeover by this server, which has no `takeOver`, ends that others take over by themselves. */
+  endsTakeOver?: boolean;
+  /** Where the program that publishes the copy keeps snapshots of it, and how often it takes one. */
+  backup?: BackupSettings;
 };
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
 /** How long a save waits for the copy: with its other work, less than a proxy waits for an answer. */
 const CONFIRM_MS = 60_000;
+/** How often a takeover tries to swap `current` before a writer that keeps changing it. */
+const CLAIMS = 20;
+/** How long a takeover downloads before its swap, to have less left after it. */
+const CATCH_UP_MS = 10_000;
 /** One save's wait for the copy: when it ends, set as it begins. All that the save waits for shares it. */
 export type CopyWait = { until?: number };
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
@@ -59,7 +95,7 @@ const KEEP_MS = 2 * 60_000;
 const quiet = { trace() {}, debug() {}, info() {}, warn() {}, error() {} };
 
 /** The bucket a copy's settings name. One client serves the program's whole life. */
-export function copyBucket(settings: CopySettings): Bucket & { close(): void } {
+export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { close(): void } {
   const options = storageOptions(settings, settings.env ?? process.env);
   let root: URL | undefined;
   let endpoint: URL | undefined;
@@ -75,9 +111,12 @@ export function copyBucket(settings: CopySettings): Bucket & { close(): void } {
       endpoint?.protocol !== "https:" &&
       !(endpoint?.protocol === "http:" && local))
   )
-    throw settingsInvalid("The copy needs an s3://bucket/prefix address and an https endpoint.", {
-      uri: settings.uri,
-    });
+    throw settingsInvalid(
+      `The ${what} needs an s3://bucket/prefix address and an https endpoint.`,
+      {
+        uri: settings.uri,
+      },
+    );
   const prefix = decodeURIComponent(root.pathname).replace(/^\/+|\/+$/g, "");
   const client = new S3Client({
     ...(options.endpoint && { endpoint: options.endpoint, forcePathStyle: true }),
@@ -95,6 +134,29 @@ export function copyBucket(settings: CopySettings): Bucket & { close(): void } {
     target: (key) => ({ Bucket: root.hostname, Key: prefix ? `${prefix}/${key}` : key }),
     close: () => client.destroy(),
   };
+}
+
+/** Whether one of two places lies in the other. */
+function within(a: PlaceSettings, b: PlaceSettings): boolean {
+  const root = ({ uri }: PlaceSettings) => {
+    let whole = decodeURIComponent(uri);
+    while (whole.endsWith("/")) whole = whole.slice(0, -1);
+    return `${whole}/`;
+  };
+  if ((a.options?.endpoint ?? "") !== (b.options?.endpoint ?? "")) return false;
+  return root(a).startsWith(root(b)) || root(b).startsWith(root(a));
+}
+
+/** The place of a copy's snapshots, when the settings name one. */
+function backupBucket(settings: CopySettings): ReturnType<typeof copyBucket> | undefined {
+  if (!settings.backup) return undefined;
+  const { everyMs: _every, keepMs: _keep, ...place } = settings.backup;
+  if (within(settings, place))
+    throw settingsInvalid(
+      "Snapshots and the copy need a place of their own each, not one inside the other.",
+      { copy: settings.uri, backup: place.uri },
+    );
+  return copyBucket({ env: settings.env, ...place }, "place for snapshots");
 }
 
 /** What `status()` says of a folder's copy. */
@@ -118,6 +180,9 @@ export class FolderCopy {
   private readonly dir: string;
   private readonly ledger: Ledger;
   private readonly bucket: ReturnType<typeof copyBucket>;
+  /** The snapshots of the copy, where this program takes them. */
+  backups?: Backups;
+  private backupBucket?: { close(): void };
   private opened?: Promise<BucketCopy>;
   private copy?: BucketCopy;
   /** Set once another folder's mark was found in the bucket. */
@@ -127,12 +192,18 @@ export class FolderCopy {
   private readonly doubts = new Set<() => void>();
   private reaching = 0;
   private timer?: NodeJS.Timeout;
+  private signs?: NodeJS.Timeout;
+  /** Says that this server runs, while others go by what it has published. */
+  private serving?: Held;
+  private readonly takeOver?: CopySettings["takeOver"];
   /** Whether a save is answered, and shown by a search, only once the copy has it. */
   readonly savedInCopy: boolean;
   /** Told the version of each table that the copy holds, each time that is known anew. */
   private readonly shows?: (versions: Map<string, number>) => void;
   /** The mark of the record that was last told. */
   private shown?: string;
+  /** What the other programs of the folder were last told. */
+  private said?: string;
 
   private constructor(
     dir: string,
@@ -143,6 +214,7 @@ export class FolderCopy {
     this.dir = dir;
     this.ledger = ledger;
     this.bucket = copyBucket(settings);
+    this.takeOver = settings.takeOver;
     this.savedInCopy = settings.savedInCopy === true;
     this.shows = settings.savedInCopy ? shows : undefined;
   }
@@ -206,6 +278,16 @@ export class FolderCopy {
       // From here on every save is counted until the copy has it, the first one included.
       if (!ledger.copied()) ledger.mark("base", randomUUID());
     }
+    if (own.takeOver) {
+      try {
+        own.serving = serveFolder(dir);
+      } catch (error) {
+        own.close();
+        throw error;
+      }
+      own.signs = setInterval(() => void own.sign(), LOOK_MS);
+      own.signs.unref();
+    } else rmSync(join(dir, PUBLISHED), { force: true });
     if (own.savedInCopy) {
       try {
         await own.confirmed();
@@ -214,9 +296,35 @@ export class FolderCopy {
         throw error;
       }
     }
+    if (settings.backup) {
+      try {
+        own.backups = own.backup(settings, settings.backup);
+      } catch (error) {
+        own.close();
+        throw error;
+      }
+      own.backups.start();
+    }
     own.timer = setInterval(() => own.look(), LOOK_MS);
     own.timer.unref();
     return own;
+  }
+
+  private backup(settings: CopySettings, { everyMs, keepMs }: BackupSettings): Backups {
+    const bucket = backupBucket(settings)!;
+    this.backupBucket = bucket;
+    return new Backups({
+      bucket,
+      ...(everyMs !== undefined && { everyMs }),
+      ...(keepMs !== undefined && { keepMs }),
+      source: {
+        dir: this.dir,
+        ledger: this.ledger,
+        bucket: this.bucket,
+        admit: () => this.admit(),
+        reach: () => this.reach(),
+      },
+    });
   }
 
   /** The bucket's copy, opened once the bucket can be reached, and whether this folder writes it. */
@@ -228,6 +336,7 @@ export class FolderCopy {
         bucket: this.bucket,
         format: FOLDER_FORMAT_VERSION,
         onFailure: (error) => this.failed(error),
+        ...(this.takeOver && { takeOver: { url: this.takeOver.url } }),
       });
       try {
         if (!(await copy.writes())) this.replaced = true;
@@ -245,9 +354,21 @@ export class FolderCopy {
   }
 
   private failed(error: unknown) {
-    if (error instanceof Replaced) this.replaced = true;
-    else this.failure = error;
+    if (error instanceof Replaced) {
+      if (!this.replaced) this.takeOver?.onReplaced(error);
+      this.replaced = true;
+    } else this.failure = error;
     for (const told of this.doubts) told();
+  }
+
+  /** On a timer where a second server takes over by itself: the sign of life, when one is due. */
+  private async sign() {
+    try {
+      if (!this.replaced) await this.copy?.pulse(this.takeOver!.able);
+    } catch (error) {
+      // One that did not get through is sent again at its next time.
+      if (error instanceof Replaced) this.failed(error);
+    }
   }
 
   /** Whether another server has taken the copy over. */
@@ -368,7 +489,15 @@ export class FolderCopy {
   private show(copy: BucketCopy) {
     const { record } = copy;
     if (!record || !this.shows) return;
-    this.shows(versionsOf(record));
+    const versions = versionsOf(record);
+    const said = JSON.stringify([...versions]);
+    if (this.takeOver && said !== this.said) {
+      const file = join(this.dir, PUBLISHED);
+      writeFileSync(`${file}.part`, said, { flush: true });
+      renameSync(`${file}.part`, file);
+      this.said = said;
+    }
+    this.shows(versions);
     this.shown = record.mark;
   }
 
@@ -527,11 +656,15 @@ export class FolderCopy {
    */
   async close(): Promise<void> {
     clearInterval(this.timer);
+    clearInterval(this.signs);
     this.closing.abort();
     this.opened?.then((copy) => copy.close()).catch(() => {});
-    const ended = this.copy?.close();
+    const ended = Promise.all([this.copy?.close(), this.backups?.close()]);
     this.bucket.close();
+    this.backupBucket?.close();
     await ended;
+    if (this.serving) rmSync(join(this.dir, PUBLISHED), { force: true });
+    this.serving?.release();
   }
 }
 
@@ -584,10 +717,19 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
   }
 }
 
-/** In a folder that was found damaged, until a start has restored it and read all of it. */
-const REPAIRING = "repairing";
-/** What that file holds once a start restored every file and the folder was still damaged. */
-const TRIED = "still damaged";
+/**
+ * Whether the index was found damaged and no server has read it whole since. The copy can be
+ * damaged itself, so the one that writes it now is to read all of it before it is ready.
+ */
+export async function toRepair(dir: string, settings: CopySettings): Promise<boolean> {
+  if ((await repairNoted(dir)) !== undefined) return true;
+  const bucket = copyBucket(settings);
+  try {
+    return await repairAsked(bucket);
+  } finally {
+    bucket.close();
+  }
+}
 
 const lostRace = () =>
   new GroveIndexError("conflict", "Another server took the index's copy over at the same moment.");
@@ -616,10 +758,11 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
         );
       return false;
     }
+    if (takesOver(now.record)) throw otherSetting(true);
     await mkdir(dir, { recursive: true });
     // Before the swap: a server that runs on this folder would be refused its saves by it.
     held = await ownFolder(dir);
-    const noted = await readFile(join(dir, REPAIRING), "utf8").catch(() => undefined);
+    const noted = await repairNoted(dir);
     const repair = noted !== undefined || (await repairAsked(bucket));
     const fresh = repair && noted !== TRIED;
     if (existsSync(join(dir, "ledger.db"))) {
@@ -629,13 +772,7 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
         // only once a publish of this index has landed. A folder that nothing was saved to has none.
         const { index, landed } = ledger.marks();
         if (ledger.last() > 0 && (!index || index !== now.record.index))
-          throw new GroveIndexError(
-            "store_settings_invalid",
-            `The bucket holds another index than the folder ${dir}. Nothing was changed.`,
-            {
-              hint: `To keep the folder's index, give --copy ${landed ? "the place it had before: its copy is there" : "a prefix that holds nothing"}. To use the bucket's index, give --index an empty folder.`,
-            },
-          );
+          throw anotherIndex(dir, landed);
       } finally {
         ledger.close();
       }
@@ -653,7 +790,8 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
 /**
  * A follower: a folder that holds the tables of a copy and only reads. It downloads what each new
  * record of the bucket names and switches when that is complete, so a server on the folder answers
- * searches a moment behind the writer. It never publishes and never takes the copy over.
+ * searches a moment behind the writer. It never publishes. It takes the copy over when it is told,
+ * and by itself where the servers of the index have that setting.
  */
 export class Follower {
   private readonly bucket: ReturnType<typeof copyBucket>;
@@ -667,26 +805,44 @@ export class Follower {
   private dir!: string;
   private running?: Promise<void>;
   private taken = false;
+  private claiming = false;
+  private readonly writing?: Writing;
+  /** Whether a takeover by this server ends that the servers of the index take over by themselves. */
+  private ends = false;
+  private readonly silence = new Silence();
+  /** Told when the writer has been silent for so long that this server takes the copy over. */
+  private onSilence?: () => void;
 
-  private constructor(bucket: ReturnType<typeof copyBucket>) {
+  private constructor(bucket: ReturnType<typeof copyBucket>, writing?: Writing) {
     this.bucket = bucket;
+    this.writing = writing;
   }
 
   /**
    * Makes the folder what the copy is now, then follows it. `reset` is told when a table of the
    * folder was replaced by a new one of its name, or is gone, as after the writer's reset: a
    * program that has the table open opens it again. `ended` is told when the copy can no longer
-   * be followed.
+   * be followed. Where a server takes over by itself, `onSilence` is told each time the writer has
+   * been silent for long enough.
    */
   static async start(
     dir: string,
     settings: CopySettings,
     ended: (error: unknown) => void,
     reset: () => void = () => {},
+    onSilence?: () => void,
   ): Promise<Follower> {
     if (existsSync(join(dir, "ledger.db"))) throw noFolder(dir, "follow a copy");
-    const follower = new Follower(copyBucket(settings));
+    // It takes snapshots once it writes, so a wrong place for them is refused now.
+    backupBucket(settings)?.close();
+    const { takeOver } = settings;
+    const follower = new Follower(copyBucket(settings), takeOver && { url: takeOver.url });
+    follower.ends = settings.endsTakeOver === true;
     try {
+      if (takeOver) {
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, FOLLOWING), "");
+      }
       const format = FOLDER_FORMAT_VERSION;
       follower.applied = (await follow(follower.bucket, dir, { format }))!;
     } catch (error) {
@@ -696,21 +852,31 @@ export class Follower {
     follower.dir = dir;
     follower.ended = ended;
     follower.reset = reset;
-    follower.running = follower.run(dir, ended, reset);
+    follower.onSilence = onSilence;
+    follower.follow();
     return follower;
   }
 
-  private async run(dir: string, ended: (error: unknown) => void, reset: () => void) {
+  private async run(dir: string) {
     const { signal } = this.closed;
+    this.silence.broken();
     const pause = () => sleep(LOOK_MS, undefined, { signal, ref: false }).catch(() => {});
     for (await pause(); !signal.aborted; await pause()) {
       try {
         const format = FOLDER_FORMAT_VERSION;
+        const sent = performance.now();
         const next = await follow(this.bucket, dir, { format, from: this.applied, closed: signal });
         const now = performance.now();
         if (next) {
+          this.silence.broken();
+          const on = takesOver(this.applied.record);
           this.applied = { record: next.record, etag: next.etag };
-          if (next.reset) reset();
+          // The setting was turned off. A server that has it is not one of this index's.
+          if (this.writing && on && !takesOver(next.record)) throw otherSetting(false);
+          if (next.reset) this.reset();
+        } else if (this.silence.unchanged(sent, now) && takesOver(this.applied.record))
+          this.onSilence?.();
+        if (next?.unnamed) {
           const unnamed = new Set(next.unnamed);
           for (const path of this.stale.keys()) if (!unnamed.has(path)) this.stale.delete(path);
           for (const path of unnamed) if (!this.stale.has(path)) this.stale.set(path, now);
@@ -722,39 +888,139 @@ export class Follower {
         }
       } catch (error) {
         if (signal.aborted) return;
+        this.silence.broken();
         // A bucket that cannot be reached is asked again.
-        if (error instanceof GroveIndexError && error.code !== "unavailable") return ended(error);
+        if (error instanceof GroveIndexError && error.code !== "unavailable")
+          return this.ended(error);
       }
     }
   }
 
+  /** Why the last try to take the copy over failed, while this server goes on following. */
+  failure?: { code: string; message: string };
+
+  /** Whether the servers of the index take it over by themselves. */
+  get standsBy(): boolean {
+    return this.writing !== undefined;
+  }
+
+  /** Where the server that writes the index can be reached, when it says so. */
+  get writer(): string | undefined {
+    return this.claiming ? undefined : this.applied.record.writer;
+  }
+
+  /** Makes the folder what the copy is now. Once `limit` ends, it is left with what it has. */
+  private async catchUp(limit?: AbortSignal): Promise<void> {
+    const format = FOLDER_FORMAT_VERSION;
+    const { applied: from } = this;
+    const next = await follow(this.bucket, this.dir, { format, from, closed: limit }).catch(
+      (error) => {
+        if (!limit?.aborted) throw error;
+        return undefined;
+      },
+    );
+    if (next) this.applied = { record: next.record, etag: next.etag };
+    if (next?.reset) this.reset();
+  }
+
   /**
-   * The planned handover: makes the folder the writer of the copy it followed, and ends the
-   * following. The swap goes out under the tag of the record the folder holds, so it is refused
-   * when the writer published since; the folder then catches up and asks again. So the new writer
-   * never holds less than what was confirmed. The folder gets the copy's ledger last.
+   * Makes the folder the writer of the copy it followed, ends the following, and says whether it
+   * did. The swap comes first: from then on the writer before confirms nothing, so the folder
+   * catches up to exactly the record that was swapped, however busy that writer was. So the new
+   * writer never holds less than what was confirmed. The folder gets the copy's ledger last.
+   *
+   * It ends however busy the writer is: a try is two small requests, there are `CLAIMS` of them at
+   * most, and what is downloaded after the swap is one record that nobody changes any more.
+   *
+   * With `silent`, because the writer has been silent, the swap goes out under the tag of the
+   * record this folder holds, once. One that is refused shows that a writer is there.
    */
-  async takeOver(): Promise<void> {
-    if (this.taken) return;
+  async takeOver(silent = false): Promise<boolean> {
+    if (this.taken) return true;
+    this.claiming = true;
     this.closed.abort(new GroveIndexError("unavailable", "The follower was closed."));
     await this.running;
     const format = FOLDER_FORMAT_VERSION;
+    const { bucket, dir, writing } = this;
+    // In place while the folder is neither a second server's nor completely the writer's.
+    const began = join(dir, ADOPTING);
+    const ending = new AbortController();
+    this.closed = ending;
+    let own: Applied | undefined;
+    let signs: ReturnType<typeof pulsing> | undefined;
+    let held: Held | undefined;
     try {
-      while (!(await adopt(this.bucket, this.dir, { format, applied: this.applied }))) {
-        const next = await follow(this.bucket, this.dir, { format, from: this.applied });
-        if (next) this.applied = { record: next.record, etag: next.etag };
-        if (next?.reset) this.reset();
+      held = await ownFolder(dir);
+      // What is here already need not be waited for once the writer before is refused.
+      if (!silent) await this.catchUp(AbortSignal.timeout(CATCH_UP_MS));
+      for (let tries = silent ? 1 : CLAIMS; !own && tries > 0; tries--) {
+        const now = readable(await readCurrent(bucket), format);
+        if (!writing && !this.ends && takesOver(now.record)) throw otherSetting(true);
+        if (!silent || now.etag === this.applied.etag) own = await claim(bucket, now, writing);
       }
+      if (!own && silent) {
+        held.release();
+        this.follow();
+        return false;
+      }
+      if (!own)
+        throw new GroveIndexError(
+          "store_locked",
+          `The writer changed the copy before each of ${CLAIMS} tries to take it over.`,
+          { hint: "Nothing was changed. Try it again, or stop the writer first." },
+        );
+      if (writing) {
+        signs = pulsing(bucket, own, ending.signal);
+        await writeFile(began, "");
+        await syncFolders(dir, dir);
+      }
+      await this.catchUp();
+      if (!isDeepStrictEqual(this.applied.record.tables, own.record.tables)) throw new Replaced();
+      const { mark } = own.record;
+      await restoreOwned(bucket, dir, {
+        format,
+        mark: writing ? () => mark : mark,
+        keep: true,
+      });
+      // At once: a search of this server opens the ledger from here on.
+      held.release();
+      if (signs) {
+        own = await signs.stop();
+        const ledger = new Ledger(dir);
+        ledger.mark("landed", own.record.mark);
+        ledger.close();
+      }
+      for (const name of [ADOPTING, FOLLOWING]) await rm(join(dir, name), { force: true });
+      if (writing) await syncFolders(dir, dir);
     } catch (error) {
-      // It follows again, and the next call goes on from here.
-      this.closed = new AbortController();
-      this.running = this.run(this.dir, this.ended, this.reset);
-      throw error instanceof GroveIndexError
-        ? error
-        : new GroveIndexError("unavailable", "The copy could not be taken over.", { cause: error });
+      held?.release();
+      await signs?.stop().catch(() => {});
+      const failed =
+        error instanceof GroveIndexError
+          ? error
+          : new GroveIndexError("unavailable", "The copy could not be taken over.", {
+              cause: error,
+            });
+      this.failure = shown(failed);
+      // With the ledger in place the folder is no follower's any more: a new start sorts it out.
+      if (existsSync(join(dir, "ledger.db"))) this.ended(failed);
+      else {
+        await rm(began, { force: true });
+        // It follows again, and the next call goes on from here.
+        this.follow();
+      }
+      throw failed;
     }
+    this.failure = undefined;
     this.taken = true;
     this.bucket.close();
+    return true;
+  }
+
+  private follow() {
+    this.claiming = false;
+    this.closed = new AbortController();
+    this.running = this.run(this.dir);
   }
 
   /** Stops following. Answers once nothing is written to the folder any more. */

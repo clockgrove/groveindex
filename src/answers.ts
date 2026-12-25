@@ -1,6 +1,7 @@
 /** The shape of each answer the server gives, for the OpenAPI document. */
 import { z } from "zod";
 import type { CollectionInfo } from "./collections.ts";
+import type { Snapshot, Snapshots } from "./contract/backup.ts";
 import type { IndexDescription } from "./contract/description.ts";
 import type { ListResult, PatchResult, PutResult, StoredDocument } from "./contract/documents.ts";
 import type { FindResult, OutliersResult } from "./contract/find.ts";
@@ -30,6 +31,20 @@ const code = z
   .describe("Stable. A later server may send a code this version does not define; accept it.");
 const problem = z.object({ code, message: z.string(), hint: z.string().optional() });
 const itemErrors = z.array(z.object({ id: z.string(), error: problem }));
+
+const snapshot: z.ZodType<Snapshot> = z.object({
+  id: z.string(),
+  at: z.string().describe("When the state it holds was read."),
+  until: z.string().describe("When it is deleted. The newest stays until there is another."),
+  bytes: count,
+  scheduled: z.boolean(),
+});
+export const SNAPSHOTS_ANSWER: z.ZodType<Snapshots> = z.object({
+  snapshots: z.array(snapshot).describe("The newest first."),
+  making: z.string().optional().describe("The one that is being taken."),
+  error: problem.optional().describe("Why the last try to take or delete one failed."),
+});
+export const SNAPSHOT_ANSWER = z.object({ id: z.string() });
 
 const indexFreshness = z.object({
   collection: z.string(),
@@ -236,7 +251,29 @@ export const ANSWERS = {
     embedder,
     recordedEmbedder: revision.extend({ dimension: count }).nullable(),
     documents: count,
-    removal: z.object({ complete: z.boolean(), since: z.string().optional() }).optional(),
+    removal: z
+      .object({
+        complete: z.boolean().describe("Whether the index and its copy are free of them."),
+        since: z.string().optional(),
+        backups: z
+          .array(z.object({ id: z.string(), at: z.string(), until: z.string().optional() }))
+          .optional()
+          .describe("The snapshots that can still hold removed documents, until each is deleted."),
+        backupsUnread: z
+          .literal(true)
+          .optional()
+          .describe("The place of the snapshots could not be read, so any may hold some."),
+      })
+      .optional(),
+    backup: z
+      .object({
+        last: snapshot.optional(),
+        next: z.string().optional().describe("When the server takes the next one."),
+        making: z.string().optional().describe("The one that is being taken."),
+        error: problem.optional().describe("Why the last try to take or delete one failed."),
+      })
+      .optional()
+      .describe("The index's snapshots, on a server that takes them."),
     copy: z
       .object({
         writer: z.boolean().describe("Whether this server writes the copy."),

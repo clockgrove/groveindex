@@ -1,4 +1,5 @@
 /** The OpenAPI document of the `/v1` contract, generated from the schemas the server checks. */
+import { SNAPSHOT_SCHEMA } from "./backup-routes.ts";
 import { z } from "zod";
 import {
   ANSWERS,
@@ -7,6 +8,8 @@ import {
   ERROR_ANSWER,
   JOB_ANSWER,
   QUEUED_ANSWERS,
+  SNAPSHOT_ANSWER,
+  SNAPSHOTS_ANSWER,
   WRITTEN_ANSWERS,
 } from "./answers.ts";
 import {
@@ -15,6 +18,7 @@ import {
   FIND_PATH,
   JOB_ACTIONS,
   OPENAPI_PATH,
+  SNAPSHOTS_PATH,
   type Operation,
   OPERATIONS,
 } from "./routes.ts";
@@ -99,6 +103,33 @@ export function openApi(): Json {
     },
     [OPENAPI_PATH]: {
       get: operation("openapi", "This document", json({ type: "object" })),
+    },
+    [SNAPSHOTS_PATH]: {
+      get: operation(
+        "snapshots",
+        "The snapshots of the index",
+        json(ref("Snapshots", SNAPSHOTS_ANSWER)),
+      ),
+      post: {
+        operationId: "takeSnapshot",
+        summary: "Take a snapshot of the index",
+        requestBody: { content: json(ref("SnapshotRequest", SNAPSHOT_SCHEMA)) },
+        responses: {
+          "202": {
+            description: "It is being taken; the list of snapshots has it once it is whole",
+            content: json(ref("SnapshotTaken", SNAPSHOT_ANSWER)),
+          },
+          default: error,
+        },
+      },
+    },
+    [`${SNAPSHOTS_PATH}/{id}`]: {
+      parameters: [inPath("id")],
+      delete: operation(
+        "deleteSnapshot",
+        "Delete a snapshot",
+        json(ref("SnapshotTaken", SNAPSHOT_ANSWER)),
+      ),
     },
     [FIND_PATH]: {
       post: operation(

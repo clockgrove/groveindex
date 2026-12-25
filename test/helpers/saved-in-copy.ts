@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { type TestContext } from "node:test";
 import type { Current } from "../../src/bucket-copy.ts";
 import { GroveIndexClient } from "../../src/client.ts";
@@ -80,3 +81,16 @@ export const refused = async (work: Promise<unknown>) => {
   assert.ok(error instanceof GroveIndexError, "the write was refused");
   return error;
 };
+
+/** The files of the documents table's rows, the largest first. */
+export async function dataFiles(dir: string) {
+  const table = (await readdir(dir)).find((name) => name.startsWith("documents_"))!;
+  const files = (await readdir(join(dir, table, "data"))).map((name) => ({
+    key: `${table}/data/${name}`,
+    path: join(dir, table, "data", name),
+  }));
+  const sized = await Promise.all(
+    files.map(async (f) => ({ ...f, size: (await stat(f.path)).size })),
+  );
+  return sized.sort((a, b) => b.size - a.size);
+}
