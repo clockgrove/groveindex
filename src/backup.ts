@@ -13,6 +13,8 @@ import { DatabaseSync } from "node:sqlite";
 import {
   type Bucket,
   buildLedger,
+  checked,
+  copyName,
   readable,
   create,
   type Current,
@@ -53,12 +55,40 @@ const BATCH = 100;
 /** How long a snapshot that nobody finishes keeps others from being deleted. */
 const ABANDONED_MS = 24 * 60 * 60_000;
 export const KEEP_MS = 30 * 24 * 60 * 60_000;
+/**
+ * The most bytes of a snapshot's manifest, which is read into memory whole. It takes about 300 for
+ * each file that it names: those of the tables, one for each commit since the ledger's base was cut,
+ * and those of each job that waits. There is room for 800,000. The tables of 1,000,000 documents
+ * have far fewer, and a new base is cut before the commits take more bytes than the last one.
+ */
+const MANIFEST_BYTES = 256 * 2 ** 20;
 const [FIRST_RETRY_MS, LAST_RETRY_MS] = [60_000, 60 * 60_000];
 
 /** What a snapshot's manifest holds: the kept `current`, and each file's object and size. */
 export interface Manifest {
   record: Current;
   files: Record<string, [key: string, size: number]>;
+}
+
+const damaged = () =>
+  new GroveIndexError("store_corrupt", "The manifest of a snapshot in the bucket is damaged.");
+
+/** Reads a snapshot's manifest, and answers it once it names files as a copy does. */
+async function readManifest(bucket: Bucket, key: string, closed?: AbortSignal): Promise<Manifest> {
+  const bytes = await get(bucket, key, closed, MANIFEST_BYTES);
+  let manifest: Partial<Manifest> | null;
+  try {
+    manifest = JSON.parse(bytes.toString());
+  } catch {
+    throw damaged();
+  }
+  const record = checked(manifest?.record, damaged);
+  const files = manifest?.files ?? {};
+  for (const [name, file] of Object.entries(files)) {
+    copyName(name);
+    if (typeof file?.[0] !== "string" || !Number.isSafeInteger(file[1])) throw damaged();
+  }
+  return { record, files };
 }
 
 interface Kept {
@@ -144,7 +174,7 @@ export interface Picked {
 /** A snapshot of a place that no server of its index has open. */
 export async function readSnapshot({ bucket }: Place, id: string): Promise<Picked> {
   const kept = chosen((await readRecord<BackupRecord>(bucket, BACKUPS))?.record, id);
-  return { kept, manifest: JSON.parse((await get(bucket, kept.manifest)).toString()) };
+  return { kept, manifest: await readManifest(bucket, kept.manifest) };
 }
 
 export interface BackupOptions {
@@ -317,7 +347,7 @@ export class Backups {
   private async manifest({ manifest }: Pick<Kept, "manifest">, signal: AbortSignal) {
     let held = this.manifests.get(manifest);
     if (!held) {
-      held = JSON.parse((await get(this.o.bucket, manifest, signal)).toString()) as Manifest;
+      held = await readManifest(this.o.bucket, manifest, signal);
       this.manifests.set(manifest, held);
     }
     return held;

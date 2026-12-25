@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { readS3Object } from "../src/s3-request.ts";
+import { readS3Object, TooLarge } from "../src/s3-request.ts";
 import { noBucket, throughBucket } from "./helpers/bucket.ts";
 
 async function bucket(t: TestContext) {
@@ -34,4 +34,7 @@ test("a read whose connection drops is sent again, and one that keeps failing ha
   }
   s3.drop("GET", "/a", "before", 3);
   await assert.rejects(read("a"), { code: "unavailable" });
+  // One that is larger than the caller takes is not read.
+  await root.client.send(new PutObjectCommand({ ...root.target("b"), Body: "x".repeat(1025) }));
+  await assert.rejects(read("b"), TooLarge);
 });

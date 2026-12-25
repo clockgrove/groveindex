@@ -41,6 +41,9 @@ class Dropped extends GroveIndexError {
   }
 }
 
+/** An object that is larger than what it is read for can be. */
+export class TooLarge extends Error {}
+
 const status = (error: unknown) =>
   error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
 
@@ -90,6 +93,8 @@ export async function readS3Object(
     if (!Body || !("destroy" in Body)) throw new Error("Missing S3 object body");
     if (!ETag || ContentLength === undefined || ContentLength > limit || abortSignal.aborted) {
       Body.destroy();
+      if (ContentLength !== undefined && ContentLength > limit)
+        throw new TooLarge("Invalid S3 object");
       throw new Error("Invalid S3 object");
     }
     const abort = () => Body.destroy(abortSignal.reason);
