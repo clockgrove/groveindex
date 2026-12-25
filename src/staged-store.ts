@@ -13,8 +13,10 @@ export interface StagedWrites {
 
 /**
  * A view of a store that reads through and keeps writes in memory, so a document can be converted
- * and embedded without the writer. Only a vendor job's record goes to the store at once, through
- * `write`: a job already submitted is polled after a crash, never sent again.
+ * and embedded without the writer. Only a vendor job's record goes to the store at once, in the
+ * ledger: a job already submitted is polled after a crash, never sent again. The vectors of a
+ * settled one go with it through `write`, which holds the step lock: they are written to a table,
+ * where an erasure deletes the files that no version names yet.
  */
 export function stagedStore(
   base: Store,
@@ -31,7 +33,7 @@ export function stagedStore(
           job.sha256 === v.sha256 && (v.view === job.view || v.view.startsWith(`${job.view}#s`)),
       ),
     );
-    if (made.length) await base.cacheVectors(embedder, made);
+    if (made.length) await write(() => base.cacheVectors(embedder, made));
   };
   const store: Store = {
     format: () => base.format(),
@@ -75,19 +77,17 @@ export function stagedStore(
       staged.vectors.set(embedder, mine);
     },
     jobs: (embedder, keys) => base.jobs(embedder, keys),
-    recordJobs: (embedder, jobs: JobRecord[]) =>
-      write(async () => {
-        await keep(
-          embedder,
-          jobs.filter((job) => job.segments),
-        );
-        await base.recordJobs(embedder, jobs);
-      }),
-    removeJobs: (embedder, keys) =>
-      write(async () => {
-        await keep(embedder, keys);
-        await base.removeJobs(embedder, keys);
-      }),
+    async recordJobs(embedder, jobs: JobRecord[]) {
+      await keep(
+        embedder,
+        jobs.filter((job) => job.segments),
+      );
+      await base.recordJobs(embedder, jobs);
+    },
+    async removeJobs(embedder, keys) {
+      await keep(embedder, keys);
+      await base.removeJobs(embedder, keys);
+    },
     recordBuiltFrom: refuse,
     remove: refuse,
     removeSources: refuse,
