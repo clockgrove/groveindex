@@ -332,19 +332,26 @@ const named = (filter: FilterTerm[] = []) =>
   );
 
 /**
- * Compacts a filesystem table, brings its indexes up to date and removes the versions replaced
- * before `KEEP_VERSIONS_MS`. With `lazily`, only once the rows outside the first index pass a
- * quarter of those in it, so many small writes rewrite an amount of data proportional to the table.
+ * Compacts the table in `folder`, brings its indexes up to date and deletes the versions made before
+ * `replacedBefore`. With `lazily`, only once the rows outside the first index pass a quarter of
+ * those in it, so many small writes rewrite an amount of data proportional to the table; until then
+ * the versions go when they take a quarter of what the table does.
  */
 async function compact(
   t: Lance.Table,
+  folder: string,
+  replacedBefore: number,
   lazily = false,
-  replacedBefore = Date.now() - KEEP_VERSIONS_MS,
 ): Promise<void> {
   if (lazily) {
     const [index] = await t.listIndices();
     const stats = index && (await t.indexStats(index.name));
-    if (stats && !behind(stats)) return;
+    if (stats && !behind(stats)) {
+      // Each deletion also takes the new rows into the indexes, so it waits for enough to delete.
+      const { totalBytes } = await t.stats();
+      if ((await folderBytes(folder)) > 1.25 * totalBytes) await pruneTable(t, replacedBefore);
+      return;
+    }
   }
   await pastNoVectors(t, () =>
     t.optimize({
@@ -421,13 +428,15 @@ const fullDisk = (dir: string, free: number, needed: number) =>
     details: { path: dir, freeBytes: free, neededBytes: needed },
   });
 
-/** Deletes the versions replaced before `cutoff` and changes nothing else. */
-async function pruneTable(t: Lance.Table, cutoff: number): Promise<void> {
+/**
+ * Deletes the versions made before `cutoff`, and merges no files. With `alone`, also the files that
+ * no version names, which a write that was cut off leaves: the caller is then the only writer.
+ */
+async function pruneTable(t: Lance.Table, cutoff: number, alone = false): Promise<void> {
   await pastNoVectors(t, () =>
     t.optimize({
       cleanupOlderThan: new Date(cutoff),
-      // A write that was cut off leaves files no version names. The caller is the only writer.
-      deleteUnverified: true,
+      deleteUnverified: alone,
       // No fragment is this small, so none is merged.
       compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
     }),
@@ -467,7 +476,7 @@ export class LanceStore implements Store {
   /** The handles searches read through, each at the version it was last moved to. */
   private readonly shown = new Map<
     string,
-    { t: Lance.Table; version?: number; at?: number; moving: Promise<void> }
+    { t: Lance.Table; version?: number; moving: Promise<void> }
   >();
   private readonly showing = new AsyncLocalStorage<true>();
 
@@ -484,13 +493,13 @@ export class LanceStore implements Store {
       () => {},
       () => {},
     );
-    this.reads.add(over);
+    this.reads.set(over, new Map(this.pins));
     void over.then(() => this.reads.delete(over));
     return read;
   }
 
-  /** The reads of callers that are running, where they see what the folder's copy holds. */
-  private readonly reads = new Set<Promise<void>>();
+  /** The reads of callers that are running and see what the folder's copy holds, each with what it held as they began. */
+  private readonly reads = new Map<Promise<void>, Map<string, number>>();
 
   /** The table at the version the copy holds, or nothing when the copy does not hold it. */
   private async shownTable(name: string): Promise<Lance.Table | undefined> {
@@ -512,7 +521,6 @@ export class LanceStore implements Store {
       if (version === undefined || own.version === version) return;
       await own.t.checkout(version);
       own.version = version;
-      own.at = undefined;
     });
     const moved = own.moving;
     own.moving = moved.catch(() => {});
@@ -521,20 +529,24 @@ export class LanceStore implements Store {
   }
 
   /**
-   * The upkeep deletes no version made at or after this time: the versions searches read, which
-   * stay until the copy holds a newer one.
+   * The versions of a table, the oldest first, and the first of those that stay: the one in place
+   * at `cutoff`, which was replaced later, or an older one that searches read. LanceDB itself goes
+   * by when a version was made, not by when it was replaced.
    */
-  private async keptFrom(cutoff: number): Promise<number> {
-    for (const name of this.pins?.keys() ?? []) {
-      const held = (await this.shownTable(name)) && this.shown.get(name)!;
-      if (!held) continue;
-      held.at ??= (await held.t.listVersions())
-        .find(({ version }) => version === held.version)
-        ?.timestamp.getTime();
-      // A second less: a version made in the same moment stays.
-      cutoff = Math.min(cutoff, (held.at ?? 0) - 1000);
-    }
-    return cutoff;
+  private async staying(name: string, t: Lance.Table, cutoff: number) {
+    // Before the versions are listed: a search that begins later reads these or newer ones. Of a
+    // table that the copy does not hold yet, every version stays.
+    const read = this.pins ? [this.pins.get(name) ?? 0] : [];
+    for (const held of this.reads.values()) read.push(...[held.get(name) ?? []].flat());
+    const versions = (await t.listVersions())
+      .map(({ version, timestamp }) => ({ version, at: timestamp.getTime() }))
+      .sort((a, b) => a.version - b.version);
+    const inPlace = versions.findLast(({ at }) => at <= cutoff)?.version ?? 0;
+    const first = Math.min(inPlace, ...read);
+    // The clock may have been set back between two versions, and a second less keeps those made in
+    // the same moment.
+    const times = versions.filter(({ version }) => version >= first).map(({ at }) => at);
+    return { versions, first, before: Math.max(0, Math.min(...times) - 1000) };
   }
 
   private book?: Promise<Ledger>;
@@ -649,8 +661,12 @@ export class LanceStore implements Store {
     return lock(this.dir, name, { timeoutMs: this.lockTimeoutMs, signal });
   }
 
-  /** The step lock this store holds, if it does. */
-  private slot?: { held: Held };
+  /** The step lock this store holds. Two while a long write breathes and the upkeep has it. */
+  private readonly slots: { held: Held }[] = [];
+
+  private get slot(): { held: Held } | undefined {
+    return this.slots.at(-1);
+  }
 
   /**
    * Takes the folder's step lock, which the operating system holds: one program writes at a time,
@@ -699,10 +715,11 @@ export class LanceStore implements Store {
 
   private took(held: Held) {
     const slot = { held };
-    this.slot = slot;
+    this.slots.push(slot);
     return {
       release: async () => {
-        if (this.slot === slot) this.slot = undefined;
+        const at = this.slots.indexOf(slot);
+        if (at >= 0) this.slots.splice(at, 1);
         slot.held.release();
       },
     };
@@ -765,16 +782,28 @@ export class LanceStore implements Store {
     return stored;
   }
 
-  /** The bytes of the documents table and of its indexes, as last measured. */
+  /** The bytes of the documents table, its indexes included, and of its indexes, as last measured. */
   private usage?: { table: number; indexes: number };
 
+  /** What is in use, without the replaced files that wait to go. */
   private async measured() {
-    const root = join(this.dir, `${this.layout.rowsName}.lance`);
-    this.usage ??= {
-      table: await folderBytes(root),
-      indexes: await folderBytes(join(root, "_indices")),
-    };
+    this.usage ??= await this.inUse().catch(async () => {
+      // LanceDB cannot say: all that is there, which is never less.
+      const root = this.folderOf(this.layout.rowsName);
+      return { table: await folderBytes(root), indexes: await folderBytes(join(root, "_indices")) };
+    });
     return this.usage;
+  }
+
+  private async inUse() {
+    const t = await this.table(this.layout.rowsName, "read");
+    if (!t) return { table: 0, indexes: 0 };
+    let indexes = 0;
+    for (const { name, sizeBytes } of await t.listIndices()) {
+      if (sizeBytes === undefined) throw new Error(`LanceDB gives no size for the index ${name}.`);
+      indexes += sizeBytes;
+    }
+    return { table: (await t.stats()).totalBytes, indexes };
   }
 
   private free(): Promise<number> {
@@ -797,7 +826,12 @@ export class LanceStore implements Store {
   async roomNow(bytes: number): Promise<void> {
     const needed = bytes + LEDGER_ROOM + (await this.measured()).indexes;
     const free = await this.free();
-    if (free < needed) throw fullDisk(this.dir, free, needed);
+    this.short = free < needed;
+    if (!this.short) return;
+    // What is replaced makes room, now or once it has waited long enough.
+    this.upkeepSoon();
+    this.tendLater();
+    throw fullDisk(this.dir, free, needed);
   }
 
   /** The disk's free bytes, and whether they are fewer than one upkeep of the table can need. */
@@ -1951,6 +1985,13 @@ export class LanceStore implements Store {
   private tendTimer?: NodeJS.Timeout;
   /** The last upkeep lost a commit to a save. The next one runs alone. */
   private lostUpkeep = false;
+  /**
+   * An upkeep that failed, or a program that was killed, may have left files that no version names.
+   * The next upkeep deletes them first. So does a program's first one.
+   */
+  private untidy = true;
+  /** A save was refused for want of room: the upkeep deletes what it can, due or not. */
+  private short = false;
   private closed = false;
 
   /**
@@ -2003,21 +2044,47 @@ export class LanceStore implements Store {
 
   private readonly resting = new AbortController();
 
-  /** The upkeep's wait for the step lock, which a drop of tables ends. */
-  private yielding?: AbortController;
+  /** The upkeep's waits for the step lock, which a drop of tables ends. */
+  private readonly yielding = new Set<AbortController>();
+  private quieting = 0;
+
+  /**
+   * The step lock for the upkeep, apart from any save of this store that holds it. A drop of tables
+   * holds it and waits for the upkeep, so it ends this wait. The lock alone: finishing a reset is a
+   * step's work, and it waits for the upkeep.
+   */
+  private async stepLock(): Promise<{ release(): Promise<void> }> {
+    const yields = new AbortController();
+    if (this.quieting) yields.abort();
+    this.yielding.add(yields);
+    const ended = endSignal();
+    try {
+      const signal = AbortSignal.any([
+        yields.signal,
+        this.resting.signal,
+        ...(ended ? [ended] : []),
+      ]);
+      return this.took(await this.waited("step", signal));
+    } finally {
+      this.yielding.delete(yields);
+    }
+  }
 
   /**
    * Runs what closes and deletes tables with no upkeep at them: this store's has ended, and the
    * upkeep lock keeps another program's out.
    */
   private async quiet<T>(work: () => Promise<T>): Promise<T> {
-    this.yielding?.abort();
-    await this.idle();
-    const turn = await lock(this.dir, "upkeep", { timeoutMs: this.lockTimeoutMs });
+    this.quieting++;
+    let turn: Held | undefined;
     try {
+      for (const wait of this.yielding) wait.abort();
+      await this.idle();
+      turn = await lock(this.dir, "upkeep", { timeoutMs: this.lockTimeoutMs });
       return await work();
     } finally {
-      turn.release();
+      turn?.release();
+      this.quieting--;
     }
   }
 
@@ -2051,42 +2118,61 @@ export class LanceStore implements Store {
     this.copy?.forgetAhead();
     const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
     const erasing = await this.eraseDue();
-    if (!behind && !erasing) return;
-    // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. It gives up
-    // when this store holds the step lock itself, or comes to need the tables to itself. The step
-    // lock is always the first of the two: a drop of tables holds it and waits for the upkeep's.
+    if (!behind && !erasing && !this.short) return;
+    // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
+    // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
     let alone: { release(): Promise<void> } | undefined;
-    if (this.lostUpkeep) {
-      this.yielding = new AbortController();
+    if (this.lostUpkeep || this.untidy)
       try {
-        if (this.slot) this.yielding.abort();
-        // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
-        const signal = AbortSignal.any([this.yielding.signal, this.resting.signal]);
-        alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs, signal }));
+        alone = await this.stepLock();
       } catch {
-        return;
-      } finally {
-        this.yielding = undefined;
+        if (this.lostUpkeep) return;
       }
-    }
     this.turn = tryLock(this.dir, "upkeep");
     // Another program's call does it.
     if (!this.turn) return alone?.release();
     try {
-      if (behind) {
-        const cutoff = await this.keptFrom(Date.now() - KEEP_VERSIONS_MS);
-        for (const column of await this.vectorsDue(behind))
-          await behind.createIndex(column, { config: this.vectorIndex(), replace: true });
-        await compact(behind, false, cutoff);
-        const cache = await this.table("vectors", "read");
-        if (cache) await compact(cache, !now, cutoff);
+      const { rowsName } = this.layout;
+      const cutoff = Date.now() - KEEP_VERSIONS_MS;
+      const cache = await this.table("vectors", "read");
+      if (alone && this.untidy) {
+        const documents = await this.table(rowsName, "read");
+        if (documents)
+          await pruneTable(
+            documents,
+            (await this.staying(rowsName, documents, cutoff)).before,
+            true,
+          );
+        if (cache)
+          await pruneTable(cache, (await this.staying("vectors", cache, cutoff)).before, true);
+        this.untidy = false;
+        // Only a call that lost to a save keeps the saves waiting for all of its work.
+        if (!this.lostUpkeep) await alone.release();
+      }
+      const t = behind ?? (this.short ? await this.table(rowsName, "read") : undefined);
+      if (t) {
+        this.usage = undefined;
+        // An upkeep can write the whole table again. Without the room for that it only deletes.
+        const low = (await this.disk())?.low;
+        const { before } = await this.staying(rowsName, t, cutoff);
+        if (low) await pruneTable(t, before);
+        else {
+          for (const column of await this.vectorsDue(t))
+            await t.createIndex(column, { config: this.vectorIndex(), replace: true });
+          await compact(t, this.folderOf(rowsName), before);
+        }
+        const cached = cache && (await this.staying("vectors", cache, cutoff)).before;
+        if (cache && low) await pruneTable(cache, cached!);
+        else if (cache) await compact(cache, this.folderOf("vectors"), cached!, !now);
         this.usage = undefined;
         // The copy takes the merged files now, so that the files they replace can go.
         if (this.copy?.savedInCopy) this.copy.soon();
       }
-      if (erasing) await this.erase();
+      if (erasing) await this.erase({}, alone);
       this.lostUpkeep = false;
     } catch (error) {
+      // Whatever ended it, it may have left files that no version names.
+      this.untidy = true;
       if (!isConflict(error)) throw error;
       this.lostUpkeep = true;
       this.tendAgain = true;
@@ -2094,6 +2180,10 @@ export class LanceStore implements Store {
       this.letGo();
       await alone?.release();
     }
+  }
+
+  private folderOf(name: string): string {
+    return join(this.dir, `${name}.lance`);
   }
 
   /** What removing documents still has to do, the oldest first. */
@@ -2266,28 +2356,32 @@ export class LanceStore implements Store {
    * First every file that held a removed document is written again without it, for several removals
    * together. The replaced files go once no search can be reading them.
    */
-  async erase(options: EraseOptions = {}): Promise<RemovalStatus> {
-    if (this.turn) return this.eraseNow(options);
+  async erase(
+    options: EraseOptions = {},
+    alone?: { release(): Promise<void> },
+  ): Promise<RemovalStatus> {
+    if (this.turn) return this.eraseNow(options, alone);
     // One upkeep call runs per folder. A caller that holds the step lock never waits for it.
     this.turn = this.slot ? tryLock(this.dir, "upkeep") : await this.waited("upkeep");
     if (!this.turn) return this.removal();
     try {
       return await this.eraseNow(options);
     } catch (error) {
+      this.untidy = true;
       if (!isConflict(error) || this.slot) throw error;
     } finally {
       this.letGo();
     }
     // A save won the commit. This try runs alone, and takes the step lock first, as every holder
     // of both does.
-    const alone = await this.hold();
+    const held = await this.hold();
     this.turn = tryLock(this.dir, "upkeep");
     try {
       if (!this.turn) return await this.removal();
-      return await this.eraseNow(options);
+      return await this.eraseNow(options, held);
     } finally {
       this.letGo();
-      await alone.release();
+      await held.release();
     }
   }
 
@@ -2304,16 +2398,12 @@ export class LanceStore implements Store {
    * the step lock first, so when it is not free the upkeep's is given up and taken again after it.
    * `false` when another program's upkeep came between.
    */
-  private async alone(): Promise<{ release(): Promise<void> } | false | undefined> {
-    if (this.slot) return undefined;
+  private async alone(): Promise<{ release(): Promise<void> } | false> {
     const free = await this.tryHold();
     if (free) return free;
     const held = this.turn !== undefined;
     this.letGo();
-    // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
-    const ended = endSignal();
-    const signal = ended ? AbortSignal.any([ended, this.resting.signal]) : this.resting.signal;
-    const alone = this.took(await this.waited("step", signal));
+    const alone = await this.stepLock();
     if (!held) return alone;
     this.turn = tryLock(this.dir, "upkeep");
     if (this.turn) return alone;
@@ -2322,7 +2412,11 @@ export class LanceStore implements Store {
     return false;
   }
 
-  private async eraseNow(options: EraseOptions = {}): Promise<RemovalStatus> {
+  /** `alone` is the step lock, when the caller holds it: it is let go once the files are written. */
+  private async eraseNow(
+    options: EraseOptions = {},
+    alone?: { release(): Promise<void> },
+  ): Promise<RemovalStatus> {
     await this.commit();
     const held = await this.removals();
     const free = options.now ? held : await this.notRebuilding(held);
@@ -2336,7 +2430,12 @@ export class LanceStore implements Store {
       await this.trimQueue();
       await this.settleLedger(due);
       await this.rewrite();
-      const rewrittenAt = Date.now();
+      // No earlier than its last versions, also when the clock was set back meanwhile.
+      const made = [Date.now()];
+      for (const name of await this.tablesHeld())
+        for (const v of await (await this.table(name, "read"))!.listVersions())
+          made.push(v.timestamp.getTime());
+      const rewrittenAt = Math.max(...made);
       await this.batch(async () => {
         for (const removal of due) {
           Object.assign(removal, { rewrittenAt, vectors: [], media: [] });
@@ -2344,6 +2443,8 @@ export class LanceStore implements Store {
         }
       });
     }
+    // What follows waits for running searches, and one by example can need the step lock.
+    await alone?.release();
     const cutoff = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
     if (done.length === 0 && !o.now) return removalStatus(held);
@@ -2584,42 +2685,41 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Deletes every table version replaced before `cutoff`, and the files only they used: at least
-   * those from before `rewritten`, or none. Answers whether it is through. Where searches read what
-   * the copy holds, they move to a version from after `rewritten` first.
+   * Deletes every table version replaced before `cutoff`, and the files only they used. Answers
+   * whether every version from before `rewritten` is gone, and deletes nothing while one has to
+   * stay. Where searches read what the copy holds, they move to a version from after it first.
    */
   private async prune(cutoff: number, rewritten: number): Promise<boolean> {
     for (let round = 0; round < PRUNE_ROUNDS; round++) {
       if (this.pins && !(await this.copy?.reach())) return false;
-      const shown = new Map(this.pins);
       // Every later search reads these versions or newer ones. This waits without the step lock,
       // which a search by example can need.
-      await Promise.all(this.reads);
+      await Promise.all(this.reads.keys());
       // Files no version names are deleted here, so no write may be in flight.
       const alone = await this.alone();
       if (alone === false) return false;
       try {
-        const cutoffs = new Map<string, number>();
-        for (const name of await this.tablesHeld())
-          cutoffs.set(name, await this.cutoffOf(name, shown.get(name), cutoff));
-        if ([...cutoffs.values()].some((at) => at < Math.min(cutoff, rewritten))) continue;
-        for (const [name, at] of cutoffs) await pruneTable((await this.table(name, "read"))!, at);
+        const cutoffs = new Map<Lance.Table, number>();
+        let left = false;
+        for (const name of await this.tablesHeld()) {
+          const t = (await this.table(name, "read"))!;
+          const { versions, first, before } = await this.staying(name, t, cutoff);
+          const newest = versions.at(-1)!.version;
+          // No save commits meanwhile, and LanceDB always keeps the newest version.
+          const at = first >= newest ? cutoff : before;
+          // The rewrite's last version, or a later one: those before it can hold what was removed.
+          const clean = versions.findLast((v) => v.at <= rewritten)?.version ?? 0;
+          left ||= versions.some((v) => v.version < clean && v.at >= at);
+          cutoffs.set(t, at);
+        }
+        if (left) continue;
+        for (const [t, at] of cutoffs) await pruneTable(t, at, true);
         return true;
       } finally {
-        await alone?.release();
+        await alone.release();
       }
     }
     return false;
-  }
-
-  /** `cutoff`, or an earlier time that keeps the version of this table that searches read. */
-  private async cutoffOf(name: string, shown: number | undefined, cutoff: number): Promise<number> {
-    const t = (await this.table(name, "read"))!;
-    // LanceDB always keeps the newest version.
-    if (shown === undefined || (await t.version()) === shown) return cutoff;
-    const at = (await t.listVersions()).find(({ version }) => version === shown)?.timestamp;
-    // A second less: the time that LanceDB compares with is taken a little later.
-    return Math.min(cutoff, (at?.getTime() ?? 0) - 1000);
   }
 
   async reset(o: { keepVectors: boolean; tree?: string }): Promise<void> {
