@@ -358,7 +358,7 @@ describe("Cloudflare Workers AI", () => {
   }
 });
 
-describe("Google's model through Cloudflare AI Gateway", () => {
+describe("Vendor models through Cloudflare AI Gateway", () => {
   const google = {
     ...options,
     vendor: "google",
@@ -390,6 +390,27 @@ describe("Google's model through Cloudflare AI Gateway", () => {
     // biome-ignore lint/suspicious/noExplicitAny: a request body is free-form JSON
     const picture: any = await calls[1]!.json();
     assert.equal(picture.content.parts[0].inlineData.data, image.toString("base64"));
+  });
+
+  it("sends OpenAI's request to the gateway, with the Cloudflare token only", async () => {
+    const { calls, fetch } = replay({
+      status: 200,
+      body: {
+        object: "list",
+        model: "text-embedding-3-large",
+        data: [{ object: "embedding", index: 0, embedding: [1, ...Array(255).fill(0)] }],
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      },
+    });
+    const model = "text-embedding-3-large";
+    const client = hostedEmbedder({ ...google, vendor: "openai", model, dimension: 256, fetch });
+    assert.equal((await client.embedTexts(["a"]))[0]!.length, 256);
+    const [call] = calls;
+    assert.equal(call!.url, "https://gateway.ai.cloudflare.com/v1/acct/test-gw/openai/embeddings");
+    assert.equal(call!.headers.get("cf-aig-authorization"), "Bearer fixture-token");
+    assert.equal(call!.headers.has("authorization"), false);
+    const { input, dimensions } = (await call!.json()) as { input: string[]; dimensions: number };
+    assert.deepEqual([input, dimensions], [["a"], 256]);
   });
 
   it("needs provider terms, said before anything is sent", () => {

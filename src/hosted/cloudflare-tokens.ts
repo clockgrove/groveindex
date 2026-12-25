@@ -40,3 +40,39 @@ export function cloudflareTokenCounter(model: string): (text: string) => number 
     }
   };
 }
+
+/**
+ * The texts, the longest cut to one length where the request around them would hold more than `limit`
+ * tokens. Jev publishes no tokenizer, so Qwen's counts for it.
+ */
+export function fitTexts(
+  texts: string[],
+  limit: number,
+  request: (texts: string[]) => string,
+): string[] {
+  // A token is at least one byte.
+  if (Buffer.byteLength(request(texts)) <= limit) return texts;
+  const count = cloudflareTokenCounter("qwen3-embedding-0.6b");
+  const size = (text: string) => count(JSON.stringify(text));
+  const sizes = texts.map(size);
+  let left = limit - count(request(texts.map(() => "")));
+  let most = Number.POSITIVE_INFINITY;
+  const ascending = sizes.toSorted((a, b) => a - b);
+  for (const [i, tokens] of ascending.entries()) {
+    const share = Math.floor(left / (ascending.length - i));
+    if (tokens > share) {
+      most = share;
+      break;
+    }
+    left -= tokens;
+  }
+  return texts.map((text, i) => {
+    let cut = text;
+    for (let tokens = sizes[i]!; tokens > most && cut !== ""; tokens = size(cut)) {
+      const length = Math.min(cut.length - 1, Math.floor((cut.length * most) / tokens));
+      // Not between the halves of one character.
+      cut = cut.slice(0, Math.max(0, length)).replace(/[\uD800-\uDBFF]$/, "");
+    }
+    return cut || " ";
+  });
+}

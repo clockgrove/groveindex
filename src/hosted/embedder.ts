@@ -19,6 +19,7 @@ import {
 } from "./catalog.ts";
 import { pricesFor } from "./prices.ts";
 import {
+  cloudflareIds,
   type HostedInput,
   loadRoute,
   type Retention,
@@ -267,21 +268,7 @@ class Hosted implements HostedEmbedder {
           );
         }
       }
-      const identifier = (name: string) => {
-        const value = (options.env ?? process.env)[name];
-        if (!value)
-          throw new GroveIndexError(
-            "credential_missing",
-            `the environment variable ${name} is not set`,
-          );
-        if (!/^[a-zA-Z0-9_-]+$/.test(value))
-          throw new GroveIndexError("invalid_input", `invalid Cloudflare identifier in ${name}`);
-        return value;
-      };
-      this.#cloudflare = {
-        accountId: identifier(options.accountIdEnv ?? "CLOUDFLARE_ACCOUNT_ID"),
-        gatewayId: identifier(options.gatewayIdEnv ?? "CLOUDFLARE_GATEWAY_ID"),
-      };
+      this.#cloudflare = cloudflareIds(options, options.env ?? process.env);
     }
     const dimension = options.dimension ?? known?.dims;
     if (dimension === undefined) {
