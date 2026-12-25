@@ -108,6 +108,28 @@ Where the disk goes with the server, as in a container, start it with `--saved-i
 - **A server that another one took the copy from** notices at its next save. That save and every later one is refused with `store_locked`, and everything it had answered is in the copy. A save it was still sending may be in the copy too: sending it again to the new server is safe.
 - **A follower** started with `--follow --saved-in-copy` takes the copy over when it gets `SIGUSR2`, which needs Linux or macOS, and goes on answering searches meanwhile. It takes over from the record it holds, so it holds every save the writer before has answered, and that writer's later saves are refused. A server that follows nothing goes on as it is when it gets the signal. `GET /writez` answers 200 from a server that takes saves, and 503 from a follower.
 
+### Two servers, one that takes over
+
+With `--take-over`, two servers keep one index: one writes it, the other answers searches and takes over by itself when the first is lost. Each runs on a host of its own, with a folder of its own and the same copy:
+
+```sh
+# On host a. On host b, --own-url names host b.
+gidx serve --config server.json --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com \
+  --take-over --own-url https://a.internal.example.com
+```
+
+- **Send requests to either server.** The one that stands by answers searches from its own disk, a moment behind the writer. It passes saves, jobs, parts and `/mcp` on to the writer, with the caller's own credential, at the address the writer gave as `--own-url`. So use an https address there, or a private network. Without that address, or while there is no writer, such a request gets 409 `store_locked` with `Retry-After`, and nothing was done: the client library sends it again.
+- **A save** is answered once the copy has it, as with [`--saved-in-copy`](#a-disk-that-does-not-outlive-the-server). So a takeover loses no save that was answered. One that was on its way may be kept, and sending it again is safe.
+- **The writer shows that it lives** by changing one small record in the bucket at least every 5 seconds. When that record has not changed for 30 seconds, the other server takes the index over, and saves go on once it has. A writer sends no such sign while its models are not loaded, its disk is full or it cannot publish, so it is replaced then too. A server that cannot reach the bucket replaces nobody.
+- **A server that was replaced**, as after a pause or while it was cut off, confirms nothing more. It ends with exit code 75. Have a supervisor start it again after any exit, as Docker's `restart: unless-stopped` does.
+- **A start needs no decision.** The server that wrote the index goes on writing it, if no other has taken it over. Any other stands by, and drops what its folder held of this index that the copy never confirmed. A folder with the documents of another index is refused.
+- **Status.** On the server that stands by, `copy.writer` is false, `copy.error` says why its last takeover failed, and `removal` is left out: ask the writer. `GET /writez` answers 200 from the writer alone.
+- **Another program on the writer's folder** can search it and finds what the copy holds. Its saves are refused with `store_locked`: send them to the server.
+
+A step of the writer that hangs, while the server itself goes on, is not noticed: no other server takes over. The writer's `/readyz` and its [metrics](#metrics) show it. Restart it then.
+
+To turn this on, start the server that writes the index with `--take-over`, then the second one. From then on a server without the setting is refused, and so is a version of GroveIndex that does not know it. To turn it off, stop both servers and run [`gidx adopt`](cli.md#gidx-adopt) with an empty folder. To hand the index over at a moment you choose, as before an update, send `SIGUSR2` to the server that stands by.
+
 A copy that needs a feature this version does not know is refused with `index_format_unsupported`, and is not taken over. So is a bucket that holds an index as earlier versions kept it there, written by LanceDB itself: build the index again under an empty prefix.
 
 The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.

@@ -13,6 +13,12 @@ lock=.update.lock
 phase=before
 
 say() { echo "$*" >&2; }
+# With two servers that take the index over by themselves, the other one answers meanwhile.
+if grep -q '^GROVEINDEX_TAKE_OVER=true' .env 2>/dev/null; then
+  say "This index has a second server on another host. Update one host at a time instead:"
+  say "docker compose up --detach, and the other host once this one answers /readyz."
+  exit 1
+fi
 compose() { docker compose --profile update "$@"; }
 in_proxy() { compose exec -T proxy "$@"; }
 container() { compose ps --all --quiet "$1" | head -n 1; }
