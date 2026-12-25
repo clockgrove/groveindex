@@ -450,30 +450,31 @@ export async function firstRead(
 ): Promise<{ from: { lists: Hit[][]; depths: number[]; fetched: number[] }; tops: number[] }> {
   const mixes = rankings.length > 1 && rankings.some((r) => r.signal === "words-fulltext");
   const scored = mixes ? scoredWords(words) : [];
-  const [lists, tops] = await Promise.all([
-    rankedLists(asked, rankings, fields),
-    Promise.all(scored.map((text) => topScore(asked, text, fields))),
+  // A store that cannot tell a score alone ranks the words in the same pass over the rows.
+  const alone = asked.every(
+    (s) => s.store.topScore && !s.filter.some((t) => versionOrder(t, fields)),
+  );
+  const ranked = alone
+    ? []
+    : scored.map((text): Ranking => ({ query: { text, limit: 1 }, signal: "words-fulltext" }));
+  const [lists, scores] = await Promise.all([
+    rankedLists(asked, [...rankings, ...ranked], fields),
+    alone ? Promise.all(scored.map((text) => topScore(asked, text))) : undefined,
   ]);
   return {
     from: {
-      lists,
+      lists: lists.slice(0, rankings.length),
       depths: rankings.map(() => pool),
       fetched: rankings.map((r) => r.query.limit),
     },
-    tops,
+    tops: scores ?? lists.slice(rankings.length).map((list) => list[0]?.score ?? 0),
   };
 }
 
 /** The best keyword score of these words in any of the stores. */
-async function topScore(asked: Searched[], text: string, fields: Fields): Promise<number> {
+async function topScore(asked: Searched[], text: string): Promise<number> {
   const best = await Promise.all(
-    asked.map(async (s) => {
-      if (s.store.topScore && !s.filter.some((t) => versionOrder(t, fields)))
-        return staged("words", () => s.store.topScore!(text, s.filter));
-      const one: Ranking = { query: { text, limit: 1 }, signal: "words-fulltext" };
-      const [list] = await rankedLists([s], [one], fields);
-      return list?.[0]?.score ?? 0;
-    }),
+    asked.map(({ store, filter }) => staged("words", () => store.topScore!(text, filter))),
   );
   return Math.max(0, ...best);
 }

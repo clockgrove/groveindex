@@ -2042,34 +2042,17 @@ export class LanceStore implements Store {
     return this.change((changes) => changes.put([builtRecord(tree, built)]));
   }
 
-  /** The build records of the version a table was last read at, each `_record` or nothing. */
-  private readonly builds = new WeakMap<
-    Lance.Table,
-    { version: number; held: Map<string, Promise<string | undefined>> }
-  >();
-
-  /** Every search asks for it twice, and it changes only with a build. */
   async builtFrom(tree: string): Promise<BuiltFrom | undefined> {
     const t = await this.table(this.layout.rowsName, "read");
     checkDeadline();
-    if (!t) return undefined;
-    // Asked before the read, so what is kept is of this version or a newer one.
-    const version = await t.version();
-    let kept = this.builds.get(t);
-    if (kept?.version !== version) this.builds.set(t, (kept = { version, held: new Map() }));
-    const { held } = kept;
-    let record = held.get(tree);
-    if (!record) {
-      record = (async () => {
-        const where = `key = ${sqlString(builtKey(tree))}`;
-        const [row] = await t.query().where(where).select(["_record"]).toArray();
-        return row?._record as string | undefined;
-      })();
-      held.set(tree, record);
-      record.catch(() => held.delete(tree));
-    }
-    const _record = await record;
-    return _record === undefined ? undefined : toBuilt({ _record });
+    const [held] = t
+      ? await t
+          .query()
+          .where(`key = ${sqlString(builtKey(tree))}`)
+          .select(["_record"])
+          .toArray()
+      : [];
+    return held ? toBuilt(held) : undefined;
   }
 
   async sources(tree: string): Promise<SourceRow[]> {
