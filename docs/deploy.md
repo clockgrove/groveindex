@@ -240,7 +240,7 @@ The Durable Object keeps the image, the size and the `vars` its server was start
 
 **To change the embedder,** deploy with `GROVEINDEX_NEXT_EMBEDDER` and its key beside the embedder in use, and follow [the same steps](#change-the-embedder) as on a Docker host, with a deploy in place of `./update.sh`. A deploy that changes only `GROVEINDEX_EMBEDDER` fails after 10 minutes, as its server never gets ready on the index.
 
-An update costs a second Container, from its start until the old one has stopped: a few minutes, or 10 for one that fails. For `standard-2` that is 1 to 2 cents. The rest of the time there is only one.
+An update costs a second Container, from its start until the old one has stopped: a few minutes, or 10 for one that fails. For `standard-4` that is 1 to 7 cents. The rest of the time there is only one.
 
 ### Choose a region
 
@@ -284,9 +284,9 @@ The button runs the same `npm run deploy`, so the server is asked for in the are
 
 ### Size and cost
 
-`SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-2` by default, which holds the full image. The slim image also fits `basic`. Change it and deploy again, and the server is replaced. A large index needs more processors to answer fast: with 100,000 documents and four searches at a time, 95% of the searches by words took up to about 1.8 seconds on `standard-2` and 0.5 on `standard-4` ([all sizes measured](bench.md#measured-on-cloudflare)).
+`SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-4` by default, the size we recommend for the full image. The full image needs at least `standard-2`, and the slim image also fits `basic`. Change it and deploy again, and the server is replaced. A large index needs more processors to answer fast: with 100,000 documents and four searches at a time, 95% of the searches by words took up to about 1.8 seconds on `standard-2` and 0.5 on `standard-4` ([all sizes measured](bench.md#measured-on-cloudflare)).
 
-For quick searches with the full image take `standard-4`. Of the sizes measured it is the smallest on which 95% of searches by words were answered within 500 ms for every number of documents, with four searches at a time. `standard-2` stays within that up to about 1,000 documents. [Measured](bench.md#measured-on-cloudflare) on 2026-12-24, in milliseconds:
+Of the sizes measured `standard-4` is the smallest on which 95% of searches by words were answered within 500 ms for every number of documents, with four searches at a time. `standard-2` stays within that up to about 1,000 documents. [Measured](bench.md#measured-on-cloudflare) on 2026-12-24, in milliseconds:
 
 | Documents | `standard-2`, 95% within | `standard-2`, one at a time | `standard-4`, 95% within | `standard-4`, one at a time |
 | ---: | ---: | ---: | ---: | ---: |
@@ -374,7 +374,7 @@ An app that is a Worker already can run the server itself, and call it without a
      "version_metadata": { "binding": "GROVEINDEX_DEPLOY" },
      "vars": {
        "GROVEINDEX_SETTINGS": {
-         "SERVER_SIZE": "standard-2",
+         "SERVER_SIZE": "standard-4",
          "SERVER_LOCATION": "wnam",
          "GROVEINDEX_COPY": "s3://my-index/index",
          "GROVEINDEX_COPY_ENDPOINT": "https://<account id>.r2.cloudflarestorage.com",

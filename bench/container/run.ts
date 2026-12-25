@@ -630,7 +630,7 @@ async function main() {
       soak: { type: "string", default: "0" },
       awake: { type: "string", default: "0" },
       load: { type: "string", default: "0" },
-      size: { type: "string", default: "standard-2" },
+      size: { type: "string", default: "standard-4" },
       short: { type: "boolean", default: false },
       changes: { type: "string", default: "0" },
       region: { type: "string" },

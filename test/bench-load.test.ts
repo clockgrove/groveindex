@@ -178,7 +178,7 @@ test("the table gives what the job added, for each document", () => {
 
 test("a load of 10,000 documents fails above 10 minutes, and any other load has no limit", () => {
   const minute = 60_000;
-  const agreed = { documents: 10_000, size: "standard-2", image: "full" };
+  const agreed = { documents: 10_000, size: "standard-4", image: "full" };
   assert.equal(tooSlow(agreed, 10 * minute), undefined);
   assert.match(tooSlow(agreed, 10.5 * minute)!, /took 10\.5 min, over the agreed 10\.0/);
   for (const other of [

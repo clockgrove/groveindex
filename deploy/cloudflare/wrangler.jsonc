@@ -39,7 +39,7 @@
   "vars": {
     // The Container's size: a name of Cloudflare's, or processors, memory and disk each on their own:
     // { "vcpu": 1, "memoryMib": 6144, "diskMb": 20000 }. The full image needs standard-2 or more.
-    "SERVER_SIZE": "standard-2",
+    "SERVER_SIZE": "standard-4",
     // Where the bucket is made, and with it the server. A bucket that is there already decides.
     "SERVER_LOCATION": "wnam",
     // Every GROVEINDEX_* value that is not empty reaches the server, and so do the bucket's credentials
