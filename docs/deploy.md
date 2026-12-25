@@ -275,7 +275,7 @@ Disk and memory can also be sized apart. Give each part a number of its own in p
 "SERVER_SIZE": { "vcpu": 1, "memoryMib": 6144, "diskMb": 20000 }
 ```
 
-Cloudflare allows [at most](https://developers.cloudflare.com/containers/platform/limits/) 8 processors, 24 GiB of memory and 40 GB of disk, and raises that on request. The image counts toward the disk.
+Cloudflare allows [at most](https://developers.cloudflare.com/containers/platform/limits/) 8 processors, 24 GiB of memory and 40 GB of disk, and raises that on request. The image counts toward the disk, and the index needs [more than its own size](operations.md#disk-space).
 
 On a GitHub runner with 16 GB of memory, the full image was ready 4.7 seconds after its start, with an empty index. After a first save and search the container used 2.6 GiB of memory.
 
