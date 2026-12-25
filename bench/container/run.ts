@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { GroveIndexClient, mintToken } from "../../src/client.ts";
 import {
@@ -753,6 +753,21 @@ async function main() {
     for (const one of asked) say(await quality({ ...one, find, lines, log: say }));
   }
 
+  /** Writes down what a damaged index's folder and its copy hold, before both are removed. */
+  async function keepFiles(copy: ReturnType<typeof bucketAt>) {
+    const failed = (error: unknown) => `Not listed: ${error}`;
+    const folder = await call<string>("/files").catch(failed);
+    const failures = await call<string>("/failures").catch(failed);
+    const objects = await copy.list().catch(failed);
+    for (const line of folder.split("\n").filter((line) => /^(newest|missing|Not)/.test(line)))
+      say(redacted(line));
+    if (!values.out) return;
+    const listed =
+      typeof objects === "string" ? objects : objects.map((o) => `${o.bytes} ${o.path}`).join("\n");
+    const all = `${failures}\n\nThe folder:\n${folder}\n\nThe copy:\n${listed}\n`;
+    writeFileSync(join(dirname(values.out), "files.txt"), redacted(all));
+  }
+
   /** Checks and a long run against the deployed server, on an index of their own that is removed after. */
   async function prove(size: string, image: Image) {
     const objects = bucketAt(PREFIX);
@@ -836,6 +851,9 @@ async function main() {
       }
       await place(size);
       for (const line of placed) say(line);
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "store_corrupt") await keepFiles(objects);
+      throw error;
     } finally {
       await removeAll();
       await objects.empty();

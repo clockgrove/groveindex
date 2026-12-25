@@ -10,7 +10,7 @@ import { PartsAhead } from "../src/parts-copy.ts";
 import { sha256Hex } from "../src/source.ts";
 import { syncSource } from "../src/sync-source.ts";
 import { bearer } from "./helpers/access.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { gidx } from "./helpers/gidx.ts";
 import { picture, pictures } from "./helpers/pictures.ts";
@@ -22,13 +22,13 @@ const PART = /\/queue\/[0-9a-f]{64}\.[0-9a-f]{16}\.[0-9a-f-]{36}$/;
 
 /** A bucket and a server whose saves wait for its copy there. */
 async function place(t: TestContext) {
-  const s3 = await startConditionalS3(t);
+  const s3 = await throughBucket(t);
   const dir = await tempDir("parts-in-copy");
   cleanupLast(t, dir);
   const server = await serveProcess(
     t,
     [
-      ...["--index", dir, "--copy", `s3://${s3.bucket}/copy`, "--copy-endpoint", s3.endpoint],
+      ...["--index", dir, "--copy", `${s3.root}/copy`, "--copy-endpoint", s3.endpoint],
       "--saved-in-copy",
     ],
     {
@@ -64,7 +64,9 @@ async function place(t: TestContext) {
   };
   /** The parts the bucket holds. */
   const kept = async () => {
-    const reply = await fetch(`${s3.endpoint}/${s3.bucket}?list-type=2&prefix=copy/queue/`);
+    const reply = await fetch(
+      `${s3.endpoint}/${s3.bucket}?list-type=2&prefix=${s3.prefix}/copy/queue/`,
+    );
     return [...(await reply.text()).matchAll(/<Key>([^<]+)<\/Key>/g)]
       .map(([, key]) => key!)
       .filter((key) => PART.test(key));
@@ -90,6 +92,7 @@ const recording = () =>
 
 test("a small save is answered while a document's parts go to the bucket, and they leave it with the job", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { client, uploaded, hold, kept } = await place(t);
   const parts = hold();
@@ -117,6 +120,7 @@ test("a small save is answered while a document's parts go to the bucket, and th
 
 test("a request that ended while its parts went to the bucket goes on when it is sent again", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { dir, client, sent, uploaded, hold } = await place(t);
   const parts = hold();
@@ -156,6 +160,7 @@ const listed = {
 
 test("a sync that the copy does not confirm in time goes on by itself, and is made once", {
   timeout,
+  skip: noBucket,
   concurrency: true,
 }, async (t) => {
   await Promise.all([

@@ -5,13 +5,13 @@ import { tryLock } from "../src/ledger-lock.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const note = (id: string) => ({ id, markdown: `${id} is a note about a lantern` });
 
 async function opened(t: TestContext, copied: boolean) {
-  const s3 = copied ? await startConditionalS3(t) : undefined;
+  const s3 = copied ? await throughBucket(t) : undefined;
   const dir = await tempDir("close");
   t.after(() => cleanup(dir));
   const embedder = new ScriptedEmbedder();
@@ -23,7 +23,7 @@ async function opened(t: TestContext, copied: boolean) {
         dir,
         ...(s3 && {
           copy: {
-            uri: `s3://${s3.bucket}/copy`,
+            uri: `${s3.root}/copy`,
             options: { endpoint: s3.endpoint },
             credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
             env: { KEY: s3.credentials.accessKeyId, SECRET: s3.credentials.secretAccessKey },
@@ -41,7 +41,9 @@ const beside = async (dir: string) =>
   (await readdir(dir)).filter((name) => /-(wal|shm|journal)$/.test(name));
 
 for (const copied of [false, true])
-  test(`a close ends the calls in progress${copied ? " of a folder with a copy" : ""}, and leaves no file open`, async (t) => {
+  test(`a close ends the calls in progress${copied ? " of a folder with a copy" : ""}, and leaves no file open`, {
+    skip: copied && noBucket,
+  }, async (t) => {
     const { dir, embedder, open } = await opened(t, copied);
     const index = await open();
     await index.put(note("before"));

@@ -25,6 +25,9 @@ permissions:
 jobs:
   suite:
     uses: ./.github/workflows/release-suite.yml
+    secrets:
+      BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
+      BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
 
   bench:
     name: ${{ matrix.name }}

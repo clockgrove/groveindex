@@ -11,15 +11,15 @@ import {
   type Deployed,
 } from "../bench/container/proof.ts";
 import { growing, type Sample, soak, watched } from "../bench/container/soak.ts";
-import { GroveIndexClient } from "../src/client.ts";
+import { GroveIndexClient, GroveIndexError } from "../src/client.ts";
 import { createKey, createMetricsKey } from "../src/keys.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveEnv } from "./helpers/serve.ts";
 
 /** A server whose saves are in its copy in a bucket, and that starts again on an empty disk when it is killed, as a container does. */
 async function deployed(t: TestContext): Promise<Deployed> {
-  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+  const { bucket, prefix, root, endpoint, region, credentials } = await throughBucket(t);
   const key = createKey({ scope: "write", label: "" });
   const metricsKey = createMetricsKey();
   const disks: string[] = [];
@@ -31,7 +31,7 @@ async function deployed(t: TestContext): Promise<Deployed> {
       GROVEINDEX_EMBEDDER: "scripted",
       GROVEINDEX_PORT: "0",
       GROVEINDEX_INDEX: join(disks.at(-1)!, "index"),
-      GROVEINDEX_COPY: `s3://${bucket}/index`,
+      GROVEINDEX_COPY: `${root}/index`,
       GROVEINDEX_COPY_ENDPOINT: endpoint,
       GROVEINDEX_COPY_REGION: region,
       GROVEINDEX_SAVED_IN_COPY: "true",
@@ -60,11 +60,15 @@ async function deployed(t: TestContext): Promise<Deployed> {
       server = await start();
     },
     names: async () => {
-      const page = await s3.send(new ListObjectsV2Command({ Bucket: bucket }));
-      return (page.Contents ?? []).map((o) => o.Key!);
+      const page = await s3.send(
+        new ListObjectsV2Command({ Bucket: bucket, Prefix: `${prefix}/` }),
+      );
+      return (page.Contents ?? []).map((o) => o.Key!.slice(prefix.length + 1));
     },
-    read: async (Key) => {
-      const { Body } = await s3.send(new GetObjectCommand({ Bucket: bucket, Key }));
+    read: async (name) => {
+      const { Body } = await s3.send(
+        new GetObjectCommand({ Bucket: bucket, Key: `${prefix}/${name}` }),
+      );
       return Buffer.from(await Body!.transformToByteArray());
     },
     metrics: async () =>
@@ -78,7 +82,8 @@ async function deployed(t: TestContext): Promise<Deployed> {
 }
 
 // Each has a server of its own, so they run together. They take five minutes: a removal waits on purpose.
-const skip = !process.env.GROVEINDEX_TEST_PROOFS && "run daily; set GROVEINDEX_TEST_PROOFS=1";
+const skip =
+  (!process.env.GROVEINDEX_TEST_PROOFS && "run daily; set GROVEINDEX_TEST_PROOFS=1") || noBucket;
 describe("proved through a server", { concurrency: true, timeout: 900_000, skip }, () => {
   test("a removed document leaves the bucket", async (t) => {
     t.diagnostic(await removal(await deployed(t)));
@@ -144,6 +149,7 @@ test("a long run names what keeps growing", () => {
 
 test("a long run keeps the number of documents and samples the server", {
   timeout: 300_000,
+  skip: noBucket,
 }, async (t) => {
   const { client } = await deployed(t);
   const samples = await soak({
@@ -160,6 +166,27 @@ test("a long run keeps the number of documents and samples the server", {
   assert.ok(samples.every((s) => s.memory === 5 && s.parts.native === 3 && s.errors === 0));
   const { documents } = await client.list({ limit: 1000 });
   assert.equal(documents.length, 20);
+});
+
+test("a long run stops at the first answer that says the index is damaged", async () => {
+  const damaged = new GroveIndexError("store_corrupt", "The index is damaged.");
+  let asked = 0;
+  const fails = async () => {
+    asked++;
+    throw damaged;
+  };
+  const run = soak({
+    client: { find: fails, put: fails, remove: fails } as unknown as GroveIndexClient,
+    metrics: async () => "",
+    stored: async () => ({ objects: 1, bytes: 1, versions: 1 }),
+    minutes: 0.01,
+    documents: 0,
+    every: 0.1,
+    pause: 1,
+    log: () => {},
+  });
+  await assert.rejects(run, damaged);
+  assert.ok(asked <= 5, "each of the four searchers and the writer asks once at most");
 });
 
 test("a long run logs a failed attempt with what the server answered", async () => {
