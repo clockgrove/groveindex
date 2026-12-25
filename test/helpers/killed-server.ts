@@ -80,6 +80,7 @@ export async function killedAt(
     second,
     () => expected.write(["note-0"], 0, () => second.remote.remove(["note-0"])),
     () => put(second.remote),
+    2_000,
   );
   const third = await start();
   await expected.write(["note-0"], 0, () => untilUnlocked(() => third.remote.remove(["note-0"])));
