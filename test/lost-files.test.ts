@@ -6,11 +6,13 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PNG } from "pngjs";
-import type { Embedder } from "../src/embedder.ts";
+import { cacheKey, type Embedder } from "../src/embedder.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { tryLock } from "../src/ledger-lock.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { sha256Hex } from "../src/source.ts";
+import type { JobRecord } from "../src/store.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 const timeout = 120_000;
@@ -33,7 +35,7 @@ const idsOf = async (index: LocalIndex) =>
   (await index.list({})).documents.map(({ id }) => id).sort();
 
 /** The scripted embedder, with pictures sent as jobs. */
-function withJobs(on: { submit?: () => void; poll?: () => void }): Embedder {
+function withJobs(on: { submit?: () => void; poll?: () => Promise<void> }): Embedder {
   const scripted = new ScriptedEmbedder();
   const media = new Map<string, Uint8Array>();
   return {
@@ -53,7 +55,7 @@ function withJobs(on: { submit?: () => void; poll?: () => void }): Embedder {
         return job;
       },
       poll: async (job) => {
-        on.poll?.();
+        await on.poll?.();
         const [vector] = await scripted.embedImages([media.get(job)!]);
         return { status: "ready", segments: [{ vector: vector! }] };
       },
@@ -159,22 +161,23 @@ test("a job's id is recorded while another program holds the step lock", {
   timeout,
 }, async (t) => {
   let held: ReturnType<typeof tryLock>;
-  const recorded: number[] = [];
+  const recorded: JobRecord[][] = [];
+  const sent = picture("pictured");
+  const sha256 = sha256Hex(Buffer.from(sent.bytes, "base64"));
   const embedder = withJobs({
     submit: () => {
       held = tryLock(dir, "step");
       assert.ok(held);
     },
-    // Nothing is polled before the id is recorded.
-    poll: () => {
-      recorded.push(record.mock.callCount());
+    // A restart now finds the job by this record, and does not send it again.
+    poll: async () => {
+      recorded.push(await store.jobs(cacheKey("default", embedder), [{ sha256, view: "" }]));
       held!.release();
     },
   });
   const { dir, store, index } = await open(t, embedder);
-  const record = t.mock.method(store, "recordJobs");
-  await index.put(picture("pictured"));
-  assert.deepEqual(recorded, [1]);
+  await index.put(sent);
+  assert.deepEqual(recorded, [[{ sha256, view: "", job: "job0" }]]);
   assert.deepEqual(await idsOf(index), ["pictured"]);
 });
 

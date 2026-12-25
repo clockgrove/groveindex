@@ -74,6 +74,8 @@ export interface Soak {
 
 const SEARCHERS = 4;
 const LOAD = 200;
+/** Milliseconds the last sample waits for a server that starts again, as it does to repair its index. */
+const RESTART = 300_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const p95 = (times: number[]) =>
   [...times].sort((a, b) => a - b)[Math.max(0, Math.ceil(times.length * 0.95) - 1)] ?? 0;
@@ -245,17 +247,22 @@ export async function soak(o: Soak): Promise<Sample[]> {
   const samples: Sample[] = [];
   let last = { cpu: Number.NaN, embed: Number.NaN, embeds: Number.NaN };
   let state: Pick<Sample, "restarts" | "damaged"> = { restarts: 0 };
-  /** Asks the server for it. What it said last stands while it does not answer. */
-  const asked = async () => {
-    const answer = await client.status().catch((error) => {
-      errors++;
-      log(`An error at minute ${((Date.now() - began) / 60_000).toFixed(1)}: ${error}`);
-    });
-    if (!answer) return state;
-    const restarts = (answer.server?.restarts ?? 0) - before;
-    return (state = { restarts, ...(answer.damaged && { damaged: answer.damaged.table }) });
+  /** Asks the server for it, for so long. What it said last stands when it does not answer. */
+  const asked = async (wait: number) => {
+    for (const start = Date.now(); ; await sleep(1_000)) {
+      const answer = await client.status().catch((error) => {
+        errors++;
+        log(`An error at minute ${((Date.now() - began) / 60_000).toFixed(1)}: ${error}`);
+      });
+      if (answer) {
+        const restarts = (answer.server?.restarts ?? 0) - before;
+        return (state = { restarts, ...(answer.damaged && { damaged: answer.damaged.table }) });
+      }
+      if (Date.now() - start >= wait) return state;
+    }
   };
-  const sampler = async () => {
+  /** The last sample comes after the work has ended, so it has what the last requests met. */
+  const sampler = async (work: Promise<unknown>) => {
     log("");
     log(
       "| Minute | Memory MB | JS heap | Buffers | Native | Files | Caches | Processor | Embed | Objects | MB stored | Versions and files of each table | Search p95 | Write p95 | Found p95 | Search longest | Write longest | Errors | Restarts |",
@@ -263,9 +270,12 @@ export async function soak(o: Soak): Promise<Sample[]> {
     log(
       "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     );
-    while (Date.now() < until) {
+    for (let over = false; !over; ) {
       await sleep(Math.min(every * 1_000, Math.max(0, until - Date.now())));
-      const [text, stored, run] = await Promise.all([o.metrics(), o.stored(), asked()]);
+      over = Date.now() >= until;
+      if (over) await work;
+      const run = await asked(over ? RESTART : 0);
+      const [text, stored] = await Promise.all([o.metrics(), o.stored()]);
       const memory = Number(/^process_resident_memory_bytes (\S+)$/m.exec(text)?.[1]);
       const parts = Object.fromEntries(
         PARTS.map((kind) => [
@@ -306,11 +316,11 @@ export async function soak(o: Soak): Promise<Sample[]> {
       log(row(sample));
     }
   };
-  await Promise.all([
+  const work = Promise.all([
     ...Array.from({ length: SEARCHERS }, (_, own) => searcher(own)),
     writer(),
-    sampler(),
   ]);
+  await Promise.all([work, sampler(work)]);
   return samples;
 }
 

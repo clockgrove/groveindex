@@ -46,6 +46,7 @@ import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-
 import { settled } from "./portable.ts";
 import { slots } from "./several.ts";
 import { canonicalizePut, checkId, readPut } from "./push.ts";
+import { locked } from "./reindex.ts";
 import type { Removal } from "./removal.ts";
 import {
   documentMeta,
@@ -1695,14 +1696,7 @@ export class FolderSaves {
     )
       return unread.length ? { ...none, unread } : "unchanged";
 
-    const { store, staged } = stagedStore(base, async (write) => {
-      const lock = await host.store.hold();
-      try {
-        await write();
-      } finally {
-        await lock.release();
-      }
-    });
+    const { store, staged } = stagedStore(base, (write) => locked(host.store, write));
     for (const [embedder, vectors] of this.canaries)
       await store.cacheVectors(embedder, [...vectors.values()]);
     if (seed) {

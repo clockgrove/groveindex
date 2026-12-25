@@ -187,7 +187,12 @@ async function mediaOf(blobs: BlobSource, sha256: string): Promise<Uint8Array> {
   });
 }
 
-const locked = async <T>(store: LanceStore, work: () => Promise<T>, signal?: AbortSignal) => {
+/** Does the work with the step lock of the store held. */
+export const locked = async <T>(
+  store: LanceStore,
+  work: () => Promise<T>,
+  signal?: AbortSignal,
+) => {
   const held = await store.hold(signal ? { signal } : {});
   try {
     return await work();
