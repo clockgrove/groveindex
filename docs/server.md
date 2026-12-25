@@ -86,7 +86,7 @@ Hosted embedders run only when named. A `find` sends its words to a hosted space
 
 ## Call it
 
-Except for the two health probes, every request needs `Authorization: Bearer <credential>` with an API key or [signed token](access.md#signed-tokens). A missing or invalid credential gets 401 `unauthorized`. An expired token gets 401 `token_expired`.
+Except for the three [health probes](#warm-up-and-health), every request needs `Authorization: Bearer <credential>` with an API key or [signed token](access.md#signed-tokens). A missing or invalid credential gets 401 `unauthorized`. An expired token gets 401 `token_expired`.
 
 ```sh
 curl -s http://127.0.0.1:7700/v1/collections/default/find \
@@ -114,7 +114,7 @@ The results are ranked together, as [`findAcross`](library.md#search-across-inde
 
 ## Read deadlines
 
-For `find`, `outliers`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `held-documents`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
+For `find`, `outliers`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `held-documents`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections`, `GET /v1/capabilities` and `GET /v1/reindex`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
 
 The budget is a nonnegative integer in milliseconds. Zero expires immediately. If time runs out, the server returns HTTP 504 with code `deadline_exceeded` and no partial result.
 

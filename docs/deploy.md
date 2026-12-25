@@ -21,7 +21,7 @@ Keep `secret` for the client. Put `entry` in the server's `GROVEINDEX_CONFIG_JSO
 
 ## Settings
 
-Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `GROVEINDEX_` and the flag's name in capitals, so `--copy-endpoint` is `GROVEINDEX_COPY_ENDPOINT`. An empty variable counts as unset, and a flag on the command line wins. These are the ones a deploy usually sets:
+Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `GROVEINDEX_` and the flag's name in capitals, so `--copy-endpoint` is `GROVEINDEX_COPY_ENDPOINT`. An on/off flag takes `true` or `false`, and one named `--no-…` leaves out the `NO_`: `--no-embed-words` is `GROVEINDEX_EMBED_WORDS=false`. A repeatable flag takes its values with commas between them. An empty variable counts as unset, and a flag on the command line wins. These are the ones a deploy usually sets:
 
 | Variable | Secret | What it is |
 | --- | --- | --- |
@@ -187,7 +187,7 @@ git clone https://github.com/clockgrove/groveindex
 cd groveindex/deploy/cloudflare
 ```
 
-Every setting above is a variable in its `wrangler.jsonc`, and every secret is listed in `.dev.vars.example`. Set `GROVEINDEX_COPY_ENDPOINT` to `https://<account id>.r2.cloudflarestorage.com`, then:
+Every setting above can be a variable in its `wrangler.jsonc`, and every secret is listed in `.dev.vars.example`. Set `GROVEINDEX_COPY_ENDPOINT` to `https://<account id>.r2.cloudflarestorage.com`, then:
 
 ```sh
 npm install

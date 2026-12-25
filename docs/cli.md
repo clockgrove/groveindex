@@ -37,7 +37,7 @@ Every command takes these. Put them before or after the command name.
 | `--frame-every <seconds>` | `10` | The longest gap between kept video frames, so a still shot still yields frames. |
 | `--language <code>` | detected per document | The language of the collection's speech, such as `fr`. Without it, Whisper detects each recording's. A language the speech model does not know is reported, and its words are not indexed. |
 | `--speech <id>` | the recorded choice, else `parakeet-tdt-0.6b-v3` | The [speech model](models.md#the-language-of-recordings): `parakeet-tdt-0.6b-v3`, for English and other European languages, or `whisper-large-v3-turbo` for any other. At `gidx setup` it records the choice in `<models>/speech.json` and installs that model; on other commands it picks the model for that run. |
-| `--allow-retention` | off | Let a hosted model run under its provider's retention terms (`"provider-terms"`): the hosted embedder (`--embedder`), the hosted space (`--space`), the hosted converters `index --convert-with` names and the capture service `index --capture-with` names. Without it, a hosted model that needs it fails with a message naming `--allow-retention`. |
+| `--allow-retention` | off | Let a hosted model run under its provider's retention terms (`"provider-terms"`): the hosted embedder (`--embedder`, and `--next-embedder` of `serve`), the hosted space (`--space`), the hosted reranker (`--reranker`), the hosted converters `index --convert-with` names and the capture service `index --capture-with` names. Without it, a hosted model that needs it fails with a message naming `--allow-retention`. |
 | `--no-embed-words` | words are sent | Never send a search's words to a hosted embedder unless the request asks (`--embed-query`). `GROVEINDEX_EMBED_WORDS=false` does the same for `gidx serve`. |
 | `--json` | off | Print JSON. Errors go to stderr as JSON. |
 | `-V`, `--version` | | Print the version. |
@@ -353,9 +353,14 @@ Opens existing tables and loads the query models for the selected collection. Us
 gidx status
 ```
 
+It prints lines such as these:
+
 ```text
 collection: default
 backend: local
+formatVersion: 5
+groveIndexVersion: <version>
+lanceVersion: <version>
 embedder: siglip2-base <revision>
 documents: 3
 fresh: true
@@ -636,7 +641,7 @@ gidx serve --config server.json --folder ~/photos --port 7700
 gidx --server http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. It makes the index folder when there is none, and ends with `store_settings_invalid` when it cannot make or write it. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `reindex`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. It makes the index folder when there is none, and ends with `store_settings_invalid` when it cannot make or write it. The API key selects the only tenant, `default`. The server uses the index in `--index` (default `<folder>/.gidx`), and in it the collection `--collection` names. `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `reindex`, `patch`, `remove`, `get`, `list`, `snapshot`, `snapshots`, `restore` and `mcp` work against it with `--server`. The server embeds.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -662,10 +667,10 @@ The server prints its address and runs until SIGINT or SIGTERM. It makes the ind
 | `--blob-region <name>` | none | An `s3://` source's region. |
 | `--blob-credential <field=VARIABLE>` | none | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable. |
 | `--copy <url>` | none | Keep a [copy of the index folder in a bucket](operations.md#a-copy-in-a-bucket): an `s3://bucket/prefix` URL. |
-| `--copy-endpoint <url>` | none | The copy's endpoint, for an S3-compatible store such as R2. |
+| `--copy-endpoint <url>` | none | The copy's endpoint, for an S3-compatible store such as R2. It must be `https`, or `http` on this machine. |
 | `--copy-region <region>` | none | The copy's region. |
 | `--copy-credential <field=VARIABLE>` | the AWS variables | A credential field of the copy (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable. |
-| `--follow` | off | Follow the copy and only read: download it into the empty folder `--index` names, keep up with it, and answer searches from it. Needs `--copy`. |
+| `--follow` | off | Follow the copy and only read: download it into the folder `--index` names, which holds no index of its own, keep up with it, and answer searches from it. Needs `--copy`. |
 | `--saved-in-copy` | off | For a [disk that does not outlive the server](operations.md#a-disk-that-does-not-outlive-the-server): answer a save once the copy has it, show it in searches only then, and start by taking the copy over. Needs `--copy`. |
 | `--take-over` | off | Run [two servers of one index](operations.md#two-servers-one-that-takes-over), each with this flag: one writes, the other answers searches and takes over by itself when the first is lost. Needs `--copy`, and answers a save once the copy has it. |
 | `--own-url <url>` | none | With `--take-over`: where the other server reaches this one, to pass on what only the writer answers. |
@@ -750,9 +755,9 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | `find-public`, `mcp --public` | Openverse app credentials, for higher rate limits |
 | `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY` | `find-public`, `save-public`, `mcp --public` | The key of each keyed provider, read only when it is named |
 | `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `find-public`, `save-public`, `mcp --public` | Other endpoints for the providers, such as a test server |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `serve`, `adopt` | Default credentials of the copy |
-| the names given to `--copy-credential` | `serve`, `adopt` | Explicit credentials of the copy |
-| the names given to `--backup-credential` | `serve` | Explicit credentials of the snapshots' place |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `serve`, `adopt`, `restore` | Default credentials of the copy |
+| the names given to `--copy-credential` | `serve`, `adopt`, `restore` | Explicit credentials of the copy |
+| the names given to `--backup-credential` | `serve`, `restore` | Explicit credentials of the snapshots' place |
 | the names given to `--blob-credential` | `serve` | `s3://` blob source credentials |
 
 ## Output and errors
