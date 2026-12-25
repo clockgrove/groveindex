@@ -1,6 +1,6 @@
 import { modelSession, SESSION_OPTIONS } from "./device.ts";
 import { resolve } from "node:path";
-import { viewSamples } from "./media.ts";
+import { viewSamples, WINDOW_S } from "./media.ts";
 import type { Embedder } from "./embedder.ts";
 import { normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -64,7 +64,8 @@ export async function loadClap(
     async embedAudio(clips) {
       const out: Float32Array[] = [];
       for (const bytes of clips) {
-        const { samples } = await viewSamples(bytes);
+        // The model hears this much. Of more, its processor would take a random part each time.
+        const { samples } = await viewSamples(bytes, WINDOW_S);
         const inputs = await processor(samples);
         const res = await session.run(({ audioModel }) => audioModel(inputs));
         out.push(...rows(res.audio_embeds));
