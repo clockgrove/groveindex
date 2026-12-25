@@ -23,7 +23,7 @@ import { findAcross } from "./find-across.ts";
 import type { FolderSaves } from "./step.ts";
 import { confirmedLater, type CopySettings, type Follower } from "./folder-copy.ts";
 import { ownUrl } from "./pass-on.ts";
-import { GroveIndexError } from "./errors.ts";
+import { GroveIndexError, isDamage } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
@@ -209,14 +209,24 @@ export class Tenant {
   /**
    * Whether this server could take a save now: its models are loaded and its disk has room. One that
    * reads the whole index after a repair counts as able, also when it finds the copy itself damaged:
-   * another server would get the same files.
+   * another server would get the same files. With `damaged`, damaged files are no hindrance either:
+   * only the server that writes the index repairs it, or takes a rebuild.
    */
-  private async able(): Promise<boolean> {
+  private async able(damaged = false): Promise<boolean> {
     if (this.stopped || !this.indexes.size) return false;
     for (const index of this.indexes.values())
       if (index instanceof LocalIndex) {
         const { lanceStore } = index;
-        if (!lanceStore?.unproven && (await index.unready())) return false;
+        const unready = async () => {
+          try {
+            return await index.unready();
+          } catch (error) {
+            const code = error instanceof GroveIndexError && error.code;
+            if (damaged && (isDamage(error) || code === "store_corrupt")) return undefined;
+            throw error;
+          }
+        };
+        if (!lanceStore?.unproven && (await unready())) return false;
         if (!(await lanceStore?.hasRoom())) return false;
       }
     return true;
@@ -226,7 +236,7 @@ export class Tenant {
   private async standIn(): Promise<void> {
     if (this.promoting || !this.promote) return;
     try {
-      if (await this.able()) await this.takeOver(true);
+      if (await this.able(true)) await this.takeOver(true);
     } catch {
       // The status says why, and the count to the next try has begun.
     }
