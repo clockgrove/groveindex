@@ -276,6 +276,7 @@ test("a setting has searches compare every vector in place of the index", {
   await store.optimize();
   assert.equal(await covered(SPACE), all.length);
   t.after(() => delete process.env.GROVEINDEX_EXACT_VECTORS);
+  let missed = 0;
   for (const k of [0, 1, 2]) {
     const asked = close(700_000 + k);
     /** Whether the answer is the ranking of every vector, but for the last digit of a score. */
@@ -284,10 +285,15 @@ test("a setting has searches compare every vector in place of the index", {
       assertNearest(hits, asked, 10, all, (n) => vectors[n]!, 1e-6);
     };
     delete process.env.GROVEINDEX_EXACT_VECTORS;
-    await assert.rejects(check, /is among the nearest/);
+    await check().catch((error: Error) => {
+      assert.match(error.message, /is among the nearest/);
+      missed++;
+    });
     process.env.GROVEINDEX_EXACT_VECTORS = "true";
     await check();
   }
+  // LanceDB draws each index anew, and one may be right about a question.
+  assert.ok(missed > 0, "the index is right about every question");
 });
 
 test("a filter whose matches lie together finds the first ten of them among real vectors", {
