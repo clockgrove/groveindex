@@ -1,0 +1,110 @@
+/** Merging a table's files and deleting its old versions. */
+import { folderBytes } from "../durable.ts";
+import { type Held } from "../ledger-lock.ts";
+import type * as Lance from "@lancedb/lancedb";
+import { VECTOR_COLUMN_PREFIX } from "../store.ts";
+
+/** The rows a compacted fragment aims for. A small write rewrites fragments below it, not the table. */
+export const FRAGMENT_ROWS = 8192;
+/** How long a replaced version stays on disk, for the reads still using it. */
+export const KEEP_VERSIONS_MS = 2 * 60_000;
+
+/** The rows that may always wait outside an index, however small it is. */
+const WAITING_ROWS = 1000;
+
+/**
+ * Whether an index has fallen behind: the rows outside it pass a share of those in it. Searches
+ * compare those rows one by one, so they are found all the same.
+ */
+export const behind = (
+  stats: { numIndexedRows: number; numUnindexedRows: number },
+  waiting = WAITING_ROWS,
+  share = 1 / 4,
+) => stats.numUnindexedRows > Math.max(waiting, stats.numIndexedRows * share);
+
+/**
+ * Compacts the table in `folder`, brings its indexes up to date and deletes the versions made before
+ * `replacedBefore`. With `lazily`, only once the rows outside the first index pass a quarter of
+ * those in it, so many small writes rewrite an amount of data proportional to the table; until then
+ * the versions go when they take a quarter of what the table does.
+ */
+export async function compact(
+  t: Lance.Table,
+  folder: string,
+  replacedBefore: number,
+  lazily = false,
+): Promise<void> {
+  if (lazily) {
+    const [index] = await t.listIndices();
+    const stats = index && (await t.indexStats(index.name));
+    if (stats && !behind(stats)) {
+      // Each deletion also takes the new rows into the indexes, so it waits for enough to delete.
+      const { totalBytes } = await t.stats();
+      if ((await folderBytes(folder)) > 1.25 * totalBytes) await pruneTable(t, replacedBefore);
+      return;
+    }
+  }
+  await pastNoVectors(t, () =>
+    t.optimize({
+      cleanupOlderThan: new Date(replacedBefore),
+      compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
+    }),
+  );
+}
+
+/**
+ * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
+ * temporary file it did not write. The upkeep then runs again with one such row among them.
+ */
+async function pastNoVectors(t: Lance.Table, upkeep: () => Promise<unknown>): Promise<void> {
+  try {
+    await upkeep();
+  } catch (error) {
+    if (!foundNoVectors(error)) throw error;
+    for (const { columns } of await t.listIndices())
+      if (columns[0]!.startsWith(VECTOR_COLUMN_PREFIX)) await touchVector(t, columns[0]!);
+    await upkeep();
+  }
+}
+
+const foundNoVectors = (error: unknown) =>
+  error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
+
+/** Writes one row again that has a vector, so the rows the index has yet to cover include one. */
+async function touchVector(t: Lance.Table, column: string): Promise<void> {
+  const [row] = await t
+    .query()
+    .where(`${column} IS NOT NULL`)
+    .withRowId()
+    .select(["key"])
+    .limit(1)
+    .toArray();
+  if (row) await t.update({ where: `_rowid = ${row._rowid}`, valuesSql: { key: "key" } });
+}
+
+export const isConflict = (error: unknown) =>
+  error instanceof Error &&
+  /Retryable commit conflict|preempted by concurrent/i.test(error.message);
+
+/**
+ * The folder's upkeep lock as one call holds it, or nothing while that call gives it up. It is
+ * never kept on the store: another call there would go on under a lock that is not its own.
+ */
+export interface Turn {
+  held: Held | undefined;
+}
+
+/**
+ * Deletes the versions made before `cutoff`, and merges no files. With `alone`, also the files that
+ * no version names, which a write that was cut off leaves: the caller is then the only writer.
+ */
+export async function pruneTable(t: Lance.Table, cutoff: number, alone = false): Promise<void> {
+  await pastNoVectors(t, () =>
+    t.optimize({
+      cleanupOlderThan: new Date(cutoff),
+      deleteUnverified: alone,
+      // No fragment is this small, so none is merged.
+      compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
+    }),
+  );
+}
