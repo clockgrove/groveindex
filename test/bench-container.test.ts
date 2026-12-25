@@ -164,6 +164,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
       getByName: () => ({
         state: async () => ({ running: false }),
         machine: async () => "",
+        failures: async () => "",
         kill: async () => {},
       }),
     },

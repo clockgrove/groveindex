@@ -640,6 +640,8 @@ Measured on 2026-12-24 with the full image, with the server and its bucket asked
 |   100,000 | `standard-2` |         1,481 |             1,808 |                  424 |         2,329 |             8,717 |                  675 |
 |   100,000 | `standard-4` |           382 |               462 |                  163 |           833 |             1,136 |                  276 |
 
+The slim image on `standard-2`, with 10,000 documents and Cloudflare's own text model: words 416 in the median, 510 for 95% and 140 one at a time. Beside such searches 45 notes, put one after the other, were answered within 3,122 in the median and 4,179 for 95%. Each of them is embedded through AI Gateway.
+
 **After a kill.** The server's process was killed once in each run, with nothing else going on. Seconds from the kill to the first search by words that was answered, and to the first save. The new server downloads the index in that time:
 
 | Documents | Index in the bucket | Size         | First search | First save |

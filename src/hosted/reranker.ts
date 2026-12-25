@@ -17,7 +17,7 @@ interface HostedRerankerInfo {
   provider?: string;
 }
 
-/** The hosted rerankers, by `<route>/<vendor>/<model>`. */
+/** The hosted rerankers with known settings, by `<route>/<vendor>/<model>`. Any other reranking model can be named too. */
 export const HOSTED_RERANKERS = {
   "gateway/typesafe-ai/jev-1.16.0": { kind: "decision", zeroRetention: true },
   "gateway/voyage/rerank-3": { kind: "reranking", zeroRetention: false },
@@ -32,17 +32,17 @@ export const HOSTED_RERANKERS = {
   "openrouter/cohere/rerank-5-fast": { kind: "reranking", zeroRetention: true, provider: "cohere" },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
-export type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
-
-/** Every name `hostedReranker` takes. */
-export const RERANKER_NAMES = Object.keys(HOSTED_RERANKERS) as HostedRerankerName[];
-
 const KEY_ENV = {
   gateway: "AI_GATEWAY_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
 } as const;
 
 type RerankerRoute = keyof typeof KEY_ENV;
+
+/** Any reranking model of a route, or a decision model in `HOSTED_RERANKERS`. */
+export type HostedRerankerName = `gateway/${string}/${string}` | `openrouter/${string}/${string}`;
+
+const NAME = /^(gateway|openrouter)\/([^/\s]+\/[^/\s]+)$/;
 
 export interface HostedRerankerOptions {
   /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`. */
@@ -187,8 +187,7 @@ const openrouter: Score = async (call, query, texts) => {
     call.fetch,
   );
   const provider = {
-    only: [call.provider as string],
-    allowFallbacks: false,
+    ...(call.provider !== undefined && { only: [call.provider], allowFallbacks: false }),
     ...(call.retention === "zero" && { zdr: true }),
   };
   // `call.fetch` retries; the SDK's own retries have no limit but time.
@@ -222,14 +221,18 @@ export function hostedReranker(
   name: HostedRerankerName,
   options: HostedRerankerOptions = {},
 ): Reranker {
-  if (!RERANKER_NAMES.includes(name)) {
+  const [, named, model] = NAME.exec(name) ?? [];
+  if (!model) {
     throw new GroveIndexError("invalid_input", `There is no hosted reranker "${name}".`, {
-      details: { known: RERANKER_NAMES },
+      hint: "Name one as gateway/<vendor>/<model> or openrouter/<vendor>/<model>.",
+      details: { known: Object.keys(HOSTED_RERANKERS) },
     });
   }
-  const info: HostedRerankerInfo = HOSTED_RERANKERS[name];
-  const route = name.slice(0, name.indexOf("/")) as RerankerRoute;
-  const model = name.slice(route.length + 1);
+  const route = named as RerankerRoute;
+  const listed: Record<string, HostedRerankerInfo> = HOSTED_RERANKERS;
+  const info: HostedRerankerInfo = Object.hasOwn(listed, name)
+    ? listed[name]!
+    : { kind: "reranking", zeroRetention: true };
   const retention = options.retention ?? "zero";
   if (retention !== "zero" && retention !== "provider-terms") {
     throw new GroveIndexError("invalid_input", 'retention must be "zero" or "provider-terms"');
