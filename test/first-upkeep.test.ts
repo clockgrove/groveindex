@@ -116,6 +116,38 @@ for (const low of [false, true])
     );
   });
 
+test("a first upkeep that only a refused save makes due leaves no backlog to its hold of the step lock", {
+  timeout: 120_000,
+}, async (t) => {
+  let free = Number.MAX_SAFE_INTEGER;
+  const { store, dir, stray, table, outside } = await killed(t, {
+    rows: 100,
+    words: 5,
+    freeBytes: async () => free,
+  });
+  free = (await store["measured"]()).table;
+  assert.equal((await store.disk())?.low, true);
+  assert.equal(await store["behindIndex"](), undefined);
+  assert.equal(await store["behindCache"](), undefined);
+  store["short"] = true;
+  const waiting = await outside();
+  const optimize = table.optimize.bind(table);
+  const calls: { rows: number; locked: boolean }[] = [];
+  t.mock.method(table, "optimize", async (o: Parameters<typeof optimize>[0]) => {
+    const lock = tryLock(dir, "step");
+    lock?.release();
+    calls.push({ rows: await outside(), locked: !lock });
+    return optimize(o);
+  });
+  store.upkeepSoon();
+  await store.idle();
+  assert.deepEqual(calls.slice(0, 2), [
+    { rows: waiting, locked: false },
+    { rows: 0, locked: true },
+  ]);
+  assert.ok(!existsSync(stray));
+});
+
 /** Has the first call of the vector cache's `optimize`, or each one, fail like this. */
 async function failCache(t: TestContext, store: LanceStore, message: string, once: boolean) {
   const cache = (await store["table"]("vectors", "read"))!;

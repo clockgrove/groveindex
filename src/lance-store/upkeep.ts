@@ -26,6 +26,9 @@ interface Took {
 /** The least time between two looks for replaced files when some wait for a reader or for more changes. */
 const LOOK_GAP_MS = 30_000;
 
+/** So few rows outside the indexes that taking them in under the step lock is no more than a save's. */
+const FEW_ROWS = 64;
+
 export abstract class LanceUpkeep extends LanceErasure {
   // Defined by the subjects that build on this one.
   abstract suspect(error: unknown): Promise<boolean>;
@@ -173,6 +176,16 @@ export abstract class LanceUpkeep extends LanceErasure {
     return undefined;
   }
 
+  /** Whether more rows of any table wait outside an index than a save in between would bring. */
+  private async outsideIndexes(): Promise<boolean> {
+    for (const name of await this.tablesHeld()) {
+      const t = (await this.table(name, "read"))!;
+      for (const index of await t.listIndices())
+        if (((await t.indexStats(index.name))?.numUnindexedRows ?? 0) > FEW_ROWS) return true;
+    }
+    return false;
+  }
+
   /** Runs a folder's upkeep now, due or not, unless another program is at it. */
   private async tendNow(): Promise<void> {
     await this.commit();
@@ -230,8 +243,9 @@ export abstract class LanceUpkeep extends LanceErasure {
       return;
     // An upkeep that deletes also takes the rows that wait into the indexes, which can be long work.
     // So the first one does that beside the saves, and leaves little for its hold of the step lock.
-    // After a save that was refused for want of room it deletes at once, unless many rows wait.
-    const first = this.starting && !this.lostUpkeep && !!(!this.short || behind || uncovered);
+    // After a save that was refused for want of room it deletes at once if hardly a row waits.
+    const first =
+      this.starting && !this.lostUpkeep && (!this.short || (await this.outsideIndexes()));
     if (first) {
       const held = tryLock(this.dir, "upkeep");
       if (!held) return this.leaveLook(outgrown);
