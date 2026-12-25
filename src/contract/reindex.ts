@@ -6,8 +6,8 @@ export type ReindexAction = "start" | "switch" | "back" | "finish";
 
 export interface ReindexStatus {
   /**
-   * `none`: nothing was built. `building`: the job fills the new table. `paused`: by hand, or
-   * `blocked` says why. `missing`: everything is there but the documents `missing` counts.
+   * `none`: nothing was built. `building`: the job fills the new table. `paused`: by hand,
+   * as a restored snapshot had it under way, or `blocked` says why. `missing`: everything is there but the documents `missing` counts.
    * `switched`: searches read the new table, and the one before is kept for `back`.
    */
   state: "none" | "building" | "paused" | "missing" | "switched";

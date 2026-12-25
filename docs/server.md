@@ -142,7 +142,7 @@ After starting the server, poll `/readyz` until it returns 200. Count all attemp
 
 A server goes on with the waiting [jobs](#ingest-jobs) and the index's upkeep once it is ready or gets a request with a valid key, whichever comes first. So a server that starts beside another one on the same index, and never becomes ready, changes nothing. A server that opens its own store begins to load its models while the store opens, so an index that is downloaded from its copy does not hold them up. `gidx serve` loads the models itself, tries again until that succeeds, and prints what keeps it from being ready. From code, call `await server.warm()`, and call it again when it fails.
 
-A server started with other embedders, to rebuild the index with them, is not ready until then and still takes requests: send a [`sync`](#sync-modes) with `rebuild: true`.
+A server started with other embedders, to rebuild the index with them, is not ready until then and still takes requests: send a [`sync`](#sync-modes) with `rebuild: true`. To change embedders [without a gap](operations.md#change-the-embedder), name the new one as `--next-embedder`.
 
 ## Query caps
 
@@ -223,6 +223,16 @@ The answer names the `job`. These routes need an unfiltered write key:
 Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/collections/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `not_found`.
 
 A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plus `needed` while content is still wanted); a written answer is 200. Sending the same `runId` and documents again returns the same job while its result stands; a new `runId` runs again, and fetches URLs again. `runId` is not an idempotency key. `requestId` is only the id in the request log and the `X-Request-Id` header. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
+
+These routes [change the embedder](operations.md#change-the-embedder) of the whole index, and need a write key with no filter and no collections:
+
+| Route                     | What it does                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| `GET /v1/reindex`         | How far it is, and what it takes: missing documents, price and disk. Spends nothing |
+| `POST /v1/reindex/start`  | Builds the table of the next embedder beside the one in use                         |
+| `POST /v1/reindex/switch` | Switches with documents still missing                                               |
+| `POST /v1/reindex/back`   | Goes back to the embedder from before the switch                                    |
+| `POST /v1/reindex/finish` | Drops the table that searches no longer read                                        |
 
 The store holds the queue and the record, in the folder's [ledger](concepts.md#the-ingest-ledger); no other database or queue service is involved. A job's status can be read for at least 30 days after it was sent. If a process dies while it works on a document, the next one goes on at once.
 

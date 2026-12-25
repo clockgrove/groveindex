@@ -219,6 +219,7 @@ test("a server changes its embedders while it takes saves, and goes back", async
     low: false,
   }));
   await assert.rejects(tenant.controlReindex("start"), { code: "disk_full" });
+});
 
 test("a state from the middle of a build goes on as that, without what was removed since", async (t) => {
   const root = await tempDir("reindex-restored");
@@ -233,6 +234,13 @@ test("a state from the middle of a build goes on as that, without what was remov
   await first.index.put(["heron", "zebrafish"].map((id) => ({ id, markdown: `a ${id} here` })));
   const layout = first.store.layoutOf([next]);
   // The job that fills the table can be in a copy without the mark of the table.
+  const job = { to: [next], table: layout.rowsName, open: true };
+  (await first.store.ledger(true)).queue({
+    job: "build",
+    collection: "default",
+    documents: [],
+    details: { reindex: job },
+  });
   await fill(first.store, layout);
   assert.deepEqual(await first.store.aside(), [layout.rowsName]);
   await first.index.close();
@@ -249,6 +257,11 @@ test("a state from the middle of a build goes on as that, without what was remov
     false,
   );
   assert.deepEqual(await then.store.aside(), [layout.rowsName]);
+  // Nothing is spent on a build that was asked for before the restore.
+  assert.deepEqual(
+    [ledgers.now, ledgers.then].map((ledger) => ledger.job("build")!.control),
+    [undefined, "paused"],
+  );
   assert.equal((await then.store.removal()).complete, false);
   assert.deepEqual(await then.index.finishRemoval({ now: true }), { complete: true });
   for (const table of [then.store.documentsTable, layout.rowsName])

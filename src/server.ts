@@ -51,6 +51,8 @@ import {
   checkBody,
   FIND_SCHEMA,
   OPENAPI_PATH,
+  REINDEX_ACTIONS,
+  REINDEX_PATH,
   SNAPSHOTS_PATH,
   type Capabilities,
   type Operation,
@@ -309,7 +311,7 @@ function asked(path: string, method = "POST") {
   if (path === FIND_PATH) return { operation: "find" };
   if (path === OPENAPI_PATH) return { operation: "openapi" };
   const [, name, rest = ""] = /^\/v1\/(?:collections\/([^/]+)\/)?(.+)$/.exec(path) ?? [];
-  const [op = "", , action] = rest.split("/");
+  const [op = "", second = "", action] = rest.split("/");
   const collection = name === undefined ? undefined : decoded(name);
   if (name === undefined && op === "snapshots")
     return {
@@ -325,6 +327,8 @@ function asked(path: string, method = "POST") {
         : "job",
       collection,
     };
+  if (name === undefined && op === "reindex")
+    return { operation: REINDEX_ACTIONS.some((a) => a === second) ? `reindex-${second}` : op };
   if (name !== undefined && op === "parts")
     return { operation: method === "PUT" ? "put-part" : "part", collection };
   return { operation: name !== undefined && isOperation(op) ? op : "unknown", collection };
@@ -586,7 +590,14 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     if (!permits(c.var.key, "jobs", c.req.param("collection"))) return forbidden();
     await next();
   });
-  for (const path of ["/v1/jobs/*", SNAPSHOTS_PATH, `${SNAPSHOTS_PATH}/*`, "/mcp"])
+  // What concerns the whole index is for a credential that is held to no part of it.
+  for (const path of [
+    "/v1/jobs/*",
+    `${REINDEX_PATH}/*`,
+    SNAPSHOTS_PATH,
+    `${SNAPSHOTS_PATH}/*`,
+    "/mcp",
+  ])
     app.use(path, async (c, next) => {
       const key = c.var.key;
       if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
@@ -669,16 +680,17 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       tenant.standsBy &&
       (isOperation(op)
         ? rules[op] === "write"
-        : /^(job|(put-)?part$|mcp$|((take|delete|restore)-)?snapshots?$)/.test(op));
+        : /^(job|(put-)?part$|mcp$|((take|delete|restore)-)?snapshots?$|reindex)/.test(op));
     return passes ? passOn(c.req.raw, tenant.writer, tenant.peers) : next();
   });
-  app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
+  app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH, REINDEX_PATH], async (c) => {
     const value = c.req.query("deadlineMs");
     if (value !== undefined && !/^\d+$/.test(value)) {
       return fail("invalid_input", "deadlineMs must be a nonnegative integer.", 400);
     }
     const deadlineMs = value === undefined ? undefined : Number(value);
     return withDeadline({ deadlineMs, signal: c.req.raw.signal }, async () => {
+      if (c.req.path === REINDEX_PATH) return c.json(await c.var.tenant.reindex(readOptions()));
       if (c.req.path === CAPABILITIES_PATH) {
         return c.json({
           version: packageVersion,
@@ -702,6 +714,22 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         return c.json({ collections });
       });
     });
+  });
+  const refuseFollower = () => {
+    if (tenant.follows)
+      throw new GroveIndexError(
+        "store_locked",
+        "This server follows an index's copy and takes no writes.",
+        {
+          hint: "Send writes to the server that writes the index.",
+        },
+      );
+  };
+  app.post(`${REINDEX_PATH}/:action`, async (c) => {
+    const action = REINDEX_ACTIONS.find((known) => known === c.req.param("action"));
+    if (!action) return fail("not_found", "No such route.", 404);
+    refuseFollower();
+    return c.json(await c.var.tenant.controlReindex(action));
   });
   const jobs = async (
     c: { var: { tenant: Tenant } },
@@ -934,14 +962,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     // Even configuration-only reads must check the root, inside the tenant's read slot.
     const format = raw.format?.bind(raw);
     const writes = op === "sync" || op === "put" || op === "patch" || op === "remove";
-    if (writes && tenant.follows)
-      throw new GroveIndexError(
-        "store_locked",
-        "This server follows an index's copy and takes no writes.",
-        {
-          hint: "Send writes to the server that writes the index.",
-        },
-      );
+    if (writes) refuseFollower();
     if (format && writes) {
       await tenant.write(raw, format);
     }

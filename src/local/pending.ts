@@ -1,9 +1,9 @@
 /** What a sync would do, and its price. */
 import { checkDeadline, type ReadOptions } from "../deadline.ts";
 import type { PendingResult, Price, SyncRequest } from "../contract/sync.ts";
-import { hostedOf } from "../embedder.ts";
+import { type Embedder, hostedOf } from "../embedder.ts";
 import { pricesFor, priceOf, type Units } from "../hosted/prices.ts";
-import { type Changes, pendingWork, type PendingWork } from "../indexer.ts";
+import { type Changes, type Measure, pendingWork, type PendingWork } from "../indexer.ts";
 import type { Source } from "../source.ts";
 import type { IndexState } from "./state.ts";
 import { documents, originOf, pushed, checkListing } from "./sent.ts";
@@ -58,17 +58,20 @@ export function pendingOf(
     fields: index.o.fields,
     tree: index.collection,
     ...(rebuild !== undefined && { rebuild }),
-    measure: (e) => {
-      if (!hostedOf(e)) return undefined;
-      const count = (e as { countTokens?: (text: string) => number }).countTokens;
-      return count ? { tokens: count } : {};
-    },
+    measure,
   });
 }
 
+/** How to measure the work of a hosted embedder. */
+export function measure(e: Embedder): Measure | undefined {
+  if (!hostedOf(e)) return undefined;
+  const count = (e as { countTokens?: (text: string) => number }).countTokens;
+  return count ? { tokens: count } : {};
+}
+
 export function priced(
-  index: IndexState,
-  work: PendingWork,
+  index: Pick<IndexState, "spaces">,
+  work: Pick<PendingWork, "spaces">,
 ): Pick<PendingResult, "spaces" | "price"> {
   const spaces: PendingResult["spaces"] = work.spaces.map(({ measured, ...w }) => {
     const e = index.spaces.find((x) => x.id === w.space);

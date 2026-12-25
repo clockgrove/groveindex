@@ -32,7 +32,8 @@ import { type LanceStore, retired } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
 import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
-import { neededBytes, Reindex } from "./reindex.ts";
+import { reindexPlan } from "./local/reindex-plan.ts";
+import { Reindex } from "./reindex.ts";
 import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, operate, Operation, operation } from "./telemetry.ts";
@@ -454,6 +455,7 @@ export class Tenant {
         if (index instanceof LocalIndex && index.lanceStore) tenant.stores.add(index.lanceStore);
       }
       tenant.onStep = o.onStep;
+      if (o.onFollowEnd) tenant.ended = o.onFollowEnd;
       await tenant.openOther(o);
       if (tenant.follows) await tenant.follow();
       else if (await tenant.changed()) await tenant.turn();
@@ -487,7 +489,7 @@ export class Tenant {
       await work();
       const { follower } = tenant;
       if (follower?.standsBy)
-        for (const index of tenant.indexes.values())
+        for (const index of [...tenant.indexes.values(), ...(tenant.other ? [tenant.other] : [])])
           (index as LocalIndex).standBy(() => ({
             writer: false,
             lacking: 0,
@@ -496,12 +498,15 @@ export class Tenant {
           }));
       if (copy?.savedInCopy)
         tenant.promote = async (silent) => {
-          const indexes = [...tenant.indexes.values()] as LocalIndex[];
+          const all = () => [...tenant.indexes.values()] as LocalIndex[];
+          const indexes = [...all(), ...(tenant.other ? [tenant.other] : [])];
           for (const index of indexes) index.takingOver = true;
           try {
             if (!(await tenant.follower!.takeOver(silent))) return;
             try {
-              for (const index of indexes) await index.becomeWriter(copy!);
+              // The writer before may have changed its embedders last.
+              await tenant.follow();
+              for (const index of all()) await index.becomeWriter(copy!);
             } catch (error) {
               // The folder is the writer's, and this server is not: its next start is.
               if (o.takeOver) o.onFollowEnd?.(error);
@@ -532,6 +537,7 @@ export class Tenant {
   /** Has the jobs and the upkeep of the indexes run here. */
   private work: () => Promise<void> = async () => {};
   private onStep?: TenantOptions["onStep"];
+  private ended: (error?: unknown) => void = () => {};
   /** Set while new writes wait for a change of embedders, until that is done. */
   private calm?: Promise<void>;
 
@@ -578,9 +584,15 @@ export class Tenant {
       ...(onStep && { onStep: (job, op) => onStep(collection, job, op) }),
       calm: () => this.calmed(),
       switched: async () => {
-        await this.turn();
-        await this.work();
-        this.begin();
+        try {
+          await this.turn();
+          await this.work();
+          this.begin();
+        } catch (error) {
+          // The index has changed, and this server cannot write it: its next start does.
+          if (!this.stopped) this.ended(error);
+          throw error;
+        }
       },
     });
   }
@@ -639,8 +651,10 @@ export class Tenant {
 
   /** On a server that follows a copy: turns to the other embedders once the writer has. */
   async follow(): Promise<boolean> {
+    const before = this.owned;
     if (!this.follows || !(await this.changed())) return false;
-    this.swap();
+    // Another request can have turned meanwhile.
+    if (this.owned === before) this.swap();
     return true;
   }
 
@@ -694,14 +708,7 @@ export class Tenant {
       withDeadline(options, async () => {
         const { store, reindex } = this.changing();
         const status = await reindex.status();
-        const next = this.other?.spaces;
-        const { freeBytes = 0 } = (await store.disk()) ?? {};
-        return {
-          ...status,
-          spaces: [],
-          price: { usd: 0 },
-          disk: { neededBytes: next ? await neededBytes(store, next) : 0, freeBytes },
-        };
+        return reindexPlan(store, this.other?.spaces ?? [], status);
       }),
     );
   }

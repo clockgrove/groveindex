@@ -45,6 +45,8 @@ class GroveIndexClient implements Index {
   submit(request: IngestRequest): Promise<IngestJobStatus>;
   job(id: string, options?: ReadOptions): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  reindex(options?: ReadOptions): Promise<ReindexPlan>;
+  controlReindex(action: ReindexAction): Promise<ReindexStatus>;
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   remove(selector: RemoveSelector): Promise<RemoveResult>;
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
@@ -678,6 +680,13 @@ interface Index {
    */
   job(id: string): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  /**
+   * What building the index for the server's next embedders would take, or how far that is. Asking
+   * spends nothing. It covers every collection of the server's index.
+   */
+  reindex?(options?: ReadOptions): Promise<ReindexPlan>;
+  /** Starts a change of embedders, switches with documents missing, goes back, or drops the old table. */
+  controlReindex?(action: ReindexAction): Promise<ReindexStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   /**
@@ -1164,8 +1173,8 @@ interface ReindexPlan extends ReindexStatus {
 ```ts
 interface ReindexStatus {
   /**
-   * `none`: nothing was built. `building`: the job fills the new table. `paused`: by hand, or
-   * `blocked` says why. `missing`: everything is there but the documents `missing` counts.
+   * `none`: nothing was built. `building`: the job fills the new table. `paused`: by hand,
+   * as a restored snapshot had it under way, or `blocked` says why. `missing`: everything is there but the documents `missing` counts.
    * `switched`: searches read the new table, and the one before is kept for `back`.
    */
   state: "none" | "building" | "paused" | "missing" | "switched";
