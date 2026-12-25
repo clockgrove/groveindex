@@ -7,6 +7,7 @@
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { GroveIndexError } from "./errors.ts";
+import { type Held, shareFolder } from "./ledger-lock.ts";
 import type { Removal } from "./removal.ts";
 import type { FieldValue, JobRecord } from "./store.ts";
 
@@ -193,9 +194,20 @@ export class Ledger {
   /** Work marked done in the open transaction, and whether each is a removal. */
   private settledNow: [seq: number, removal: number][] = [];
 
-  /** Opens the ledger of the folder `dir`, making it when there is none. */
-  constructor(dir: string) {
-    this.db = new DatabaseSync(join(dir, "ledger.db"), { timeout: BUSY_MS });
+  private readonly shared?: Held;
+
+  /**
+   * Opens the ledger of the folder `dir`, making it when there is none. With `owned`, the caller holds
+   * the folder alone.
+   */
+  constructor(dir: string, { owned = false } = {}) {
+    if (!owned) this.shared = shareFolder(dir, BUSY_MS);
+    try {
+      this.db = new DatabaseSync(join(dir, "ledger.db"), { timeout: BUSY_MS });
+    } catch (error) {
+      this.shared?.release();
+      throw error;
+    }
     try {
       for (const [name, value] of Object.entries(SETTINGS)) {
         patiently(() => this.db.exec(`PRAGMA ${name} = ${value}`));
@@ -210,7 +222,7 @@ export class Ledger {
         this.db.exec(`CREATE TABLE IF NOT EXISTS ${name}(${columns})`);
       for (const index of INDEXES) this.db.exec(`CREATE INDEX IF NOT EXISTS ${index}`);
     } catch (error) {
-      this.db.close();
+      this.close();
       if (UNREADABLE.includes((error as { errcode?: number }).errcode ?? 0))
         throw new GroveIndexError("store_corrupt", `The ledger in ${dir} is damaged.`, {
           hint: "Nothing was changed. Where the index has a copy in a bucket, go back to it with a new, empty folder: give that to `gidx serve --saved-in-copy`, or to `gidx adopt` for a copy that follows in the background. Else restore a backup.",
@@ -222,6 +234,7 @@ export class Ledger {
 
   close() {
     this.db.close();
+    this.shared?.release();
   }
 
   private all(sql: string, ...values: SQLInputValue[]) {
