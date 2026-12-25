@@ -41,10 +41,11 @@ import { type CollectionInfo, listCollections } from "./collections.ts";
 import { damaged, GroveIndexError } from "./errors.ts";
 import { builtByOthers, outliers, SearchIndex } from "./find.ts";
 import type { CopySettings } from "./folder-copy.ts";
-import { LanceStore } from "./lance-store.ts";
+import { LanceStore, retired } from "./lance-store.ts";
 import type { FolderSaves, StepOptions } from "./step.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openStore } from "./open-store.ts";
+import type { Embedder } from "./embedder.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import type { LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
@@ -128,6 +129,11 @@ export class LocalIndex implements Index {
     return this.state.store;
   }
 
+  /** Its embedders, one for each space. */
+  get spaces(): Embedder[] {
+    return this.state.spaces;
+  }
+
   /** The store when it is LanceDB's. */
   get lanceStore(): LanceStore | undefined {
     return this.store instanceof LanceStore ? this.store : undefined;
@@ -146,6 +152,7 @@ export class LocalIndex implements Index {
    */
   /** Waits until the folder's copy in a bucket has every save made here, where saves wait for it. */
   async confirmed(): Promise<void> {
+    if (this.lanceStore?.retired) throw retired();
     await this.state.folderStore?.copy?.confirmed();
   }
 
@@ -167,15 +174,33 @@ export class LocalIndex implements Index {
     this.state.standby = says;
   }
 
-  async becomeWriter(copy: CopySettings): Promise<void> {
+  async becomeWriter(copy?: CopySettings): Promise<void> {
     const { store } = this;
     if (!(store instanceof LanceStore))
       throw invalid("Only an index in a folder publishes a copy.");
-    store.unproven = await (await import("./folder-copy.ts")).toRepair(store.dir, copy);
-    await store.publishTo(copy);
+    store.retired = false;
+    if (copy) {
+      store.unproven = await (await import("./folder-copy.ts")).toRepair(store.dir, copy);
+      await store.publishTo(copy);
+    }
     this.state.standby = undefined;
     this.state.o.readOnly = false;
     this.state.engine.becomeWriter();
+  }
+
+  /**
+   * Makes it one that only reads its folder, once the server writes that with other embedders. A
+   * save that still waits for the copy here is not confirmed: the new writer publishes it.
+   */
+  async becomeReader(): Promise<void> {
+    const { store } = this;
+    if (!(store instanceof LanceStore)) return;
+    store.retired = true;
+    await this.stopJobs();
+    await store.copy?.close();
+    store.copy = undefined;
+    this.state.o.readOnly = true;
+    this.state.engine.becomeReader();
   }
 
   /** The most bytes of one document it takes. */

@@ -23,7 +23,9 @@ export async function readHeldViews(
     return { views: [] };
   }
   let held = new Set(hashes);
-  for (const space of taking) {
+  // While a reindex goes on, the bytes are needed too where its embedders lack a vector.
+  const next = index.folderStore?.reindex?.forSaves() ?? [];
+  for (const space of [...taking, ...next.filter((e) => inputsOf(e).includes(kind))]) {
     checkDeadline();
     const hits = await index.store.cachedVectors(
       cacheKey(index.collection, space),

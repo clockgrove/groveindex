@@ -31,6 +31,7 @@ import { FOLDER_FORMAT_VERSION, RESTORED, RESTORING } from "./index-format.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { type Held, holderEnded, holderLock, lock } from "./ledger-lock.ts";
 import { Ledger } from "./ledger.ts";
+import type { ReindexDetails } from "./reindex.ts";
 import type { Removal } from "./removal.ts";
 import { listS3Objects } from "./s3-request.ts";
 import { slots } from "./several.ts";
@@ -76,7 +77,7 @@ export class Uncertain extends GroveIndexError {
 
 const otherEmbedders = () =>
   new GroveIndexError("embedder_changed", "The snapshot is of other embedders or fields.", {
-    hint: "Start the server with the embedders and fields the index had then, and restore it there.",
+    hint: "Start the server with the embedders and fields the index had then, or go back to them with `gidx reindex --back` while their table is kept. Then restore it.",
   });
 
 /**
@@ -322,6 +323,10 @@ export async function settle(
     // What the index was still erasing goes on: the files can have it again.
     for (const removal of now.ledger.erasures<Removal>())
       then.ledger.erasure(removal.id, { ...removal, rewrittenAt: 0 });
+
+    // A change of embedders that was going on then embeds nothing until somebody resumes it.
+    const build = then.ledger.reindexing<ReindexDetails>();
+    if (build?.details.reindex.open) then.ledger.steer(build.job, "paused");
 
     const waited = then.ledger.waiting();
     const waits = new Set(accepted.map(({ seq }) => seq));

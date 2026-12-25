@@ -3,6 +3,7 @@ import { AsyncResource } from "node:async_hooks";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
 import {
   checkedQuery,
@@ -19,16 +20,20 @@ import type { PutResult } from "./contract/documents.ts";
 import type { FindQuery, FindResult } from "./contract/find.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
+import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { RemoveSelector } from "./contract/removal.ts";
+import { type ReadOptions, withDeadline } from "./deadline.ts";
 import { findAcross } from "./find-across.ts";
 import type { FolderSaves } from "./step.ts";
 import { confirmedLater, type CopySettings, type Follower } from "./folder-copy.ts";
 import { serverUrl } from "./pass-on.ts";
 import { GroveIndexError, isDamage } from "./errors.ts";
-import type { LanceStore } from "./lance-store.ts";
+import { type LanceStore, retired } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
 import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
+import { reindexPlan } from "./local/reindex-plan.ts";
+import { Reindex } from "./reindex.ts";
 import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, operate, Operation, operation } from "./telemetry.ts";
@@ -101,6 +106,11 @@ export interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /**
+   * The embedder to change to, in place of `embedder`, or the one before the change. The server
+   * uses whichever of the two the index records.
+   */
+  nextEmbedder?: SurfaceOptions["embedder"];
   /** Fields the store's collection declares besides the built-in ones. */
   fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
@@ -167,6 +177,13 @@ export function copyOf(settings: CopySettings): CopySettings {
   const { backup, credentialsEnv } = copy;
   return { ...copy, ...(backup && { backup: { credentialsEnv, env: copy.env, ...backup } }) };
 }
+
+const sameSpaces = (a: { id: string; revision: string }[], b: typeof a) =>
+  a.length === b.length &&
+  a.every((x) => b.some((y) => x.id === y.id && x.revision === y.revision));
+
+/** How long a write waits for a change of embedders that is being completed. */
+const CALM_MS = 60_000;
 
 /** How long a server that stops still waits for the upkeep and the last publish to the copy. */
 const LAST_MS = 5_000;
@@ -368,11 +385,14 @@ export class Tenant {
             dir,
             store.copy,
             ended,
-            () => tenant.owned instanceof LocalIndex && tenant.owned.reopen(),
+            () => {
+              for (const index of [tenant.owned, tenant.other])
+                if (index instanceof LocalIndex) index.reopen();
+            },
             () => void tenant.standIn(),
           );
           copy = store.copy;
-        }
+        } else if ("dir" in store) tenant.copy = store.copy;
         tenant.owned = await openSurfaceIndex(
           {
             folder: dir,
@@ -434,6 +454,12 @@ export class Tenant {
       for (const index of tenant.indexes.values()) {
         if (index instanceof LocalIndex && index.lanceStore) tenant.stores.add(index.lanceStore);
       }
+      tenant.onStep = o.onStep;
+      if (o.onFollowEnd) tenant.ended = o.onFollowEnd;
+      await tenant.openOther(o);
+      if (tenant.follows) await tenant.follow();
+      else if (await tenant.changed()) await tenant.turn();
+      else tenant.watch();
       const work = () =>
         serverScope(
           async () => {
@@ -453,15 +479,17 @@ export class Tenant {
             }
             tenant.background = AsyncResource.bind(() => {
               for (const jobs of tenant.working.values()) jobs.start();
+              for (const store of tenant.stores) store.reindex?.drive();
               tenant.tend();
             });
           },
           { timeoutMs: o.documentTimeoutMs },
         );
+      tenant.work = work;
       await work();
       const { follower } = tenant;
       if (follower?.standsBy)
-        for (const index of tenant.indexes.values())
+        for (const index of [...tenant.indexes.values(), ...(tenant.other ? [tenant.other] : [])])
           (index as LocalIndex).standBy(() => ({
             writer: false,
             lacking: 0,
@@ -470,12 +498,15 @@ export class Tenant {
           }));
       if (copy?.savedInCopy)
         tenant.promote = async (silent) => {
-          const indexes = [...tenant.indexes.values()] as LocalIndex[];
+          const all = () => [...tenant.indexes.values()] as LocalIndex[];
+          const indexes = [...all(), ...(tenant.other ? [tenant.other] : [])];
           for (const index of indexes) index.takingOver = true;
           try {
             if (!(await tenant.follower!.takeOver(silent))) return;
             try {
-              for (const index of indexes) await index.becomeWriter(copy!);
+              // The writer before may have changed its embedders last.
+              await tenant.follow();
+              for (const index of all()) await index.becomeWriter(copy!);
             } catch (error) {
               // The folder is the writer's, and this server is not: its next start is.
               if (o.takeOver) o.onFollowEnd?.(error);
@@ -485,6 +516,8 @@ export class Tenant {
             for (const index of indexes) index.takingOver = false;
           }
           tenant.follower = undefined;
+          tenant.copy = copy;
+          tenant.watch();
           // The jobs that wait and the upkeep are this server's from here on.
           await work();
           tenant.begin();
@@ -495,6 +528,205 @@ export class Tenant {
       await tenant.close();
       throw error;
     }
+  }
+
+  /** The index with the other embedders that the settings name. It opens the same folder, and only reads. */
+  private other?: LocalIndex;
+  /** The folder's copy, on the server that writes it. */
+  private copy?: CopySettings;
+  /** Has the jobs and the upkeep of the indexes run here. */
+  private work: () => Promise<void> = async () => {};
+  private onStep?: TenantOptions["onStep"];
+  private ended: (error?: unknown) => void = () => {};
+  /** Set while new writes wait for a change of embedders, until that is done. */
+  private calm?: Promise<void>;
+
+  private async openOther(o: TenantOptions) {
+    const { owned } = this;
+    if (o.nextEmbedder === undefined || !(owned instanceof LocalIndex) || !owned.lanceStore) return;
+    const { dir } = owned.lanceStore;
+    const { collection, spaces, models, speech, language, convertWith } = o;
+    const { reranker, rerankWith, embedWords, nextEmbedder: embedder } = o;
+    const given = { collection, spaces, models, speech, language, convertWith };
+    const other = (await openSurfaceIndex(
+      { ...given, reranker, rerankWith, embedWords, folder: dir, index: dir, embedder },
+      {
+        store: { dir },
+        fields: o.fields,
+        bodyLimit: defaultDocumentLimit(),
+        readOnly: true,
+        idle: true,
+      },
+    )) as LocalIndex;
+    if (sameSpaces(owned.spaces, other.spaces)) await other.close();
+    else this.other = other;
+  }
+
+  /** Whether the index records the other set of embedders. */
+  private async changed(): Promise<boolean> {
+    const { owned, other } = this;
+    if (!other || !(owned instanceof LocalIndex)) return false;
+    return sameSpaces(await owned.lanceStore!.embedders(), other.spaces);
+  }
+
+  /** The change of embedders, in the server that writes the index. */
+  private watch() {
+    const { owned, other, blobs, onStep } = this;
+    if (!(owned instanceof LocalIndex) || !owned.durable) return;
+    const { collection } = owned;
+    const store = owned.lanceStore!;
+    store.reindex = new Reindex({
+      store,
+      collection,
+      current: owned.spaces,
+      ...(other && { next: other.spaces }),
+      ...(blobs && { blobs }),
+      ...(onStep && { onStep: (job, op) => onStep(collection, job, op) }),
+      calm: () => this.calmed(),
+      switched: async () => {
+        try {
+          await this.turn();
+          await this.work();
+          this.begin();
+        } catch (error) {
+          // The index has changed, and this server cannot write it: its next start does.
+          if (!this.stopped) this.ended(error);
+          throw error;
+        }
+      },
+    });
+  }
+
+  /** Holds new writes back until the answer is called. Those in progress go on. */
+  private async calmed(): Promise<() => void> {
+    // The first search after the switch finds its models loaded.
+    await this.other?.warm();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.calm = promise;
+    for (const jobs of this.working.values()) jobs.still(true);
+    return () => {
+      this.calm = undefined;
+      for (const jobs of this.working.values()) jobs.still(false);
+      resolve();
+    };
+  }
+
+  /** Serves the index with the other embedders in place of this one. */
+  private swap() {
+    const before = this.owned as LocalIndex;
+    const after = this.other!;
+    this.owned = after;
+    this.other = before;
+    this.indexes.set(before.collection, after);
+    this.stores.delete(before.lanceStore!);
+    this.stores.add(after.lanceStore!);
+  }
+
+  /**
+   * Turns to the table that counts now. Until it is this server's to write, searches read the one
+   * before where they can, and wait otherwise.
+   */
+  private async turn(): Promise<void> {
+    const before = this.owned as LocalIndex;
+    const jobs = this.working.get(before);
+    clearTimeout(this.erasing);
+    // What is under way there ends unsaved, and is made again with the new embedders.
+    await jobs?.cut();
+    const store = before.lanceStore!;
+    store.reindex = undefined;
+    store.onDamage = undefined;
+    await before.becomeReader();
+    const after = this.other!;
+    // A table that was dropped and built again has the name of the one it may have open.
+    after.reopen();
+    for (let tries = 0; ; tries++)
+      try {
+        await after.becomeWriter(this.copy);
+        break;
+      } catch (error) {
+        const passes = error instanceof GroveIndexError && error.code !== "unavailable";
+        // The bucket cannot be reached: no save is taken until it is.
+        if (this.stopped || passes || !this.calm) throw error;
+        await sleep(Math.min(30_000, 1000 * 2 ** tries), undefined, { ref: false });
+      }
+    this.swap();
+    this.working.delete(before);
+    this.watch();
+  }
+
+  /** On a server that follows a copy: turns to the other embedders once the writer has. */
+  async follow(): Promise<boolean> {
+    const before = this.owned;
+    if (!this.follows || !(await this.changed())) return false;
+    // Another request can have turned meanwhile.
+    if (this.owned === before) this.swap();
+    return true;
+  }
+
+  /** Runs a call again when the index was changed to other embedders meanwhile. */
+  async turned<T>(work: () => Promise<T>): Promise<T> {
+    for (;;) {
+      const before = this.owned;
+      try {
+        return await work();
+      } catch (error) {
+        if (!this.other || !(error instanceof GroveIndexError)) throw error;
+        // It has switched, and the other index is about to take this one's place.
+        if (before instanceof LocalIndex && before.lanceStore?.retired) await this.ready();
+        if (this.owned !== before && ["embedder_changed", "unavailable"].includes(error.code))
+          continue;
+        if (error.code !== "embedder_changed") throw error;
+        if (!(await this.follow())) await this.ready();
+        if (this.owned === before) throw error;
+      }
+    }
+  }
+
+  /** Waits while a change of embedders holds the writes back. */
+  private async ready(): Promise<void> {
+    if (!this.calm) return;
+    const over = new AbortController();
+    const late = sleep(CALM_MS, undefined, { signal: over.signal }).then(() => {
+      throw new GroveIndexError("unavailable", "The server is changing its embedders.", {
+        details: { retryAfterMs: 1000 },
+      });
+    });
+    late.catch(() => {});
+    try {
+      while (this.calm) await Promise.race([this.calm, late]);
+    } finally {
+      over.abort();
+    }
+  }
+
+  private changing(): { store: LanceStore; reindex: Reindex } {
+    const store = this.owned instanceof LocalIndex ? this.owned.lanceStore : undefined;
+    if (!store?.reindex)
+      throw new GroveIndexError(
+        "invalid_input",
+        "Only a server that writes an index in a folder can change its embedders.",
+      );
+    return { store, reindex: store.reindex };
+  }
+
+  /** What a change to the other embedders would do, or how it stands. Spends nothing. */
+  async reindex(options?: ReadOptions): Promise<ReindexPlan> {
+    return this.read(() =>
+      withDeadline(options, async () => {
+        const { store, reindex } = this.changing();
+        const status = await reindex.status();
+        return reindexPlan(store, this.other?.spaces ?? [], status);
+      }),
+    );
+  }
+
+  /** Starts, switches, goes back or finishes the change of embedders. */
+  async controlReindex(action: ReindexAction): Promise<ReindexStatus> {
+    this.admit();
+    const { reindex } = this.changing();
+    if (action === "switch") return reindex.anyway();
+    if (action === "finish") return reindex.finish();
+    return reindex.start(action === "back");
   }
 
   /**
@@ -555,7 +787,11 @@ export class Tenant {
    * those made at the same time share a commit. A write to any other store takes its turn.
    */
   async write<T>(index: Index, work: () => Promise<T>): Promise<T> {
-    if (!this.working.has(index)) return this.queued(work);
+    await this.ready();
+    if (!this.working.has(index)) {
+      if (index === this.other) throw retired();
+      return this.queued(work);
+    }
     this.admit();
     this.saving++;
     try {
@@ -673,99 +909,114 @@ export class Tenant {
   }
 
   served(index: Index, beforeRead?: () => Promise<unknown>): Index & ExampleSearch {
-    const reported = <T>(work: () => Promise<T>) =>
-      index instanceof LocalIndex ? index.reported(work) : work();
-    const collection = () => [...this.indexes].find(([, held]) => held === index)?.[0] ?? "";
+    // A change of embedders puts another index in this one's place.
+    const at = (): Index =>
+      this.other && (index === this.owned || index === this.other) ? this.owned! : index;
+    const collection = () => [...this.indexes].find(([, held]) => held === at())?.[0] ?? "";
     const read = <T>(work: () => Promise<T>) =>
       this.read(async () => {
         await beforeRead?.();
-        return work();
+        return this.turned(work);
+      });
+    const saved = <T>(work: (index: Index) => Promise<T>) =>
+      this.turned(() => {
+        const now = at();
+        return this.saved(() => work(now), now);
+      });
+    /** What goes through the ledger, and is confirmed there. */
+    const queued = <T>(work: (index: Index, jobs?: FolderSaves) => Promise<T>) =>
+      this.turned(async () => {
+        await this.ready();
+        const now = at();
+        const jobs = this.jobsOf(now);
+        const run = () => work(now, jobs);
+        return jobs && now instanceof LocalIndex ? now.reported(run) : run();
       });
     return own<Index & ExampleSearch>("index", {
       format: index.format?.bind(index),
-      warm: (options) => read(() => index.warm(options)),
-      describe: (options) => read(() => index.describe(options)),
-      collections: (options) => read(() => index.collections(options)),
-      status: (options) => read(() => index.status(options)),
-      pending: (request) => read(() => index.pending(request)),
-      heldViews: (request) => read(() => index.heldViews(request)),
+      warm: (options) => read(() => at().warm(options)),
+      describe: (options) => read(() => at().describe(options)),
+      collections: (options) => read(() => at().collections(options)),
+      status: (options) => read(() => at().status(options)),
+      pending: (request) => read(() => at().pending(request)),
+      heldViews: (request) => read(() => at().heldViews(request)),
       get: (request) =>
         read(async () => {
           checkFilter(this.caps, request);
-          const found = await index.get(request);
+          const found = await at().get(request);
           return found && withoutPaths(found);
         }),
       list: (request) =>
         read(async () => {
           checkFilter(this.caps, request);
-          const { documents, ...rest } = await index.list(request);
+          const { documents, ...rest } = await at().list(request);
           return { ...rest, documents: documents.map((found) => withoutPaths(found)) };
         }),
       hasMedia: (request) =>
         read(async () => {
           checkFilter(this.caps, request);
-          return (await index.hasMedia?.(request)) ?? false;
+          return (await at().hasMedia?.(request)) ?? false;
         }),
       findWithExamples: (query, examples, resolve) =>
         read(async () => {
           const q = checkedQuery(this.caps, query);
           const like = await resolveExamples(this.caps, examples, resolve);
-          return queried(index.find({ ...q, like }));
+          return queried(at().find({ ...q, like }));
         }),
       find: (query) =>
         read(() => {
-          return queried(index.find(checkedQuery(this.caps, query)));
+          return queried(at().find(checkedQuery(this.caps, query)));
         }),
       exampleVector: (...args) =>
         read(() => {
           checkLike(this.caps, args[0]);
           checkFilter(this.caps, args[2]);
-          return index.exampleVector(...args);
+          return at().exampleVector(...args);
         }),
       outliers: (request) =>
         read(() => {
           operation()?.add("queries", 1);
           checkFilter(this.caps, request);
           checkOutliers(this.caps, request.ids);
-          return index.outliers(request);
+          return at().outliers(request);
         }),
       sync: async (request) => {
-        const jobs = this.jobsOf(index);
-        const result = await (jobs
-          ? reported(() => jobs.sync(request))
-          : this.saved(() => index.sync(request), index));
+        await this.ready();
+        const result = await (this.jobsOf(at())
+          ? queued((_, jobs) => jobs!.sync(request))
+          : saved((index) => index.sync(request)));
         if (!("job" in result)) used(result.written);
         return result;
       },
       put: async (documents, options) => {
-        const jobs = this.jobsOf(index);
-        if (!jobs || [documents].flat().length < LARGE_PUT) {
-          const result = await this.saved(() => index.put(documents, options), index);
+        await this.ready();
+        if (!this.jobsOf(at()) || [documents].flat().length < LARGE_PUT) {
+          const result = await saved((index) => index.put(documents, options));
           if (!("job" in result)) used(result.writtenIds.length);
           return result;
         }
-        const { job } = await reported(() => jobs.submit({ documents, ...options }));
+        const { job } = await queued((_, jobs) => jobs!.submit({ documents, ...options }));
         return queuedPut(job);
       },
       submit: async (request) => {
-        const jobs = this.jobsOf(index);
-        if (!jobs)
+        await this.ready();
+        if (!this.jobsOf(at()))
           throw new GroveIndexError("invalid_input", "This collection has no ingest jobs.", {
             hint: "Keep the store in a folder.",
           });
-        return reported(() => jobs.submit(request));
+        return queued((_, jobs) => jobs!.submit(request));
       },
       job: async (id) => known(await this.job(id, collection())),
       controlJob: async (id, action) => known(await this.job(id, collection(), action)),
       patch: async (selector, fields) => {
         checkSelector(selector);
-        const result = await this.saved(() => index.patch(selector, fields), index);
+        const result = await saved((index) => index.patch(selector, fields));
         used(result.patched);
         return result;
       },
       remove: async (selector) => {
         checkSelector(selector);
-        const result = await this.saved(() => index.remove(selector), index);
+        const result = await saved((index) => index.remove(selector));
         used(result.removed);
         return result;
       },
@@ -784,11 +1035,13 @@ export class Tenant {
   async close(): Promise<void> {
     this.stop();
     this.ending.abort();
+    await Promise.all([...this.stores].map((store) => store.reindex?.stop()));
     await Promise.all([...this.working.values()].map((jobs) => jobs.cut()));
     await Promise.all([...this.working.keys()].map((index) => (index as LocalIndex).stopJobs()));
     await Promise.all([this.draining, this.idle.promise]);
     try {
       await this.follower?.close();
+      await this.other?.close();
       if (this.owned instanceof LocalIndex) await this.owned.close({ lastMs: LAST_MS });
       else if (this.owned) await closeIndex(this.owned);
     } finally {

@@ -6,7 +6,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
-  // Picks the image: slim when GROVEINDEX_EMBEDDER names a hosted embedder, else full.
+  // Picks the image: slim when GROVEINDEX_EMBEDDER, and the next one if it is set, are hosted, else full.
   "build": { "command": "node select-image.ts" },
   // Starts the server after a deploy, begins an update, and has the server looked after should its
   // Durable Object's alarm be lost.
@@ -53,6 +53,8 @@
     // A hosted embedder, <route>/<vendor>/<model>. Without it: the full image's local models.
     // "GROVEINDEX_EMBEDDER": "",
     // "GROVEINDEX_EMBEDDER_DIMENSION": "",
+    // The embedder to change to without a gap: see `gidx reindex`.
+    // "GROVEINDEX_NEXT_EMBEDDER": "",
     // A second, text space from a hosted embedder.
     // "GROVEINDEX_SPACE": "",
     // "GROVEINDEX_SPACE_DIMENSION": "",

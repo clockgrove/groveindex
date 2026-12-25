@@ -19,6 +19,7 @@ import type {
 } from "./documents.ts";
 import type { Example, FindQuery, FindResult, OutliersRequest, OutliersResult } from "./find.ts";
 import type { IngestJobAction, IngestJobStatus, IngestRequest } from "./jobs.ts";
+import type { ReindexAction, ReindexPlan, ReindexStatus } from "./reindex.ts";
 import type { RemoveResult, RemoveSelector } from "./removal.ts";
 import type { IndexStatus, StatusOptions } from "./status.ts";
 import type {
@@ -74,6 +75,13 @@ export interface Index {
    */
   job(id: string): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  /**
+   * What building the index for the server's next embedders would take, or how far that is. Asking
+   * spends nothing. It covers every collection of the server's index.
+   */
+  reindex?(options?: ReadOptions): Promise<ReindexPlan>;
+  /** Starts a change of embedders, switches with documents missing, goes back, or drops the old table. */
+  controlReindex?(action: ReindexAction): Promise<ReindexStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   /**

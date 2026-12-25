@@ -45,6 +45,8 @@ class GroveIndexClient implements Index {
   submit(request: IngestRequest): Promise<IngestJobStatus>;
   job(id: string, options?: ReadOptions): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  reindex(options?: ReadOptions): Promise<ReindexPlan>;
+  controlReindex(action: ReindexAction): Promise<ReindexStatus>;
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   remove(selector: RemoveSelector): Promise<RemoveResult>;
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
@@ -678,6 +680,13 @@ interface Index {
    */
   job(id: string): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  /**
+   * What building the index for the server's next embedders would take, or how far that is. Asking
+   * spends nothing. It covers every collection of the server's index.
+   */
+  reindex?(options?: ReadOptions): Promise<ReindexPlan>;
+  /** Starts a change of embedders, switches with documents missing, goes back, or drops the old table. */
+  controlReindex?(action: ReindexAction): Promise<ReindexStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   /**
@@ -1138,13 +1147,34 @@ interface ReadOptions {
 }
 ```
 
+### ReindexAction
+
+```ts
+/** `start` and `back` build the other set's table and switch to it once it is whole, `switch` does with documents missing, `finish` drops the table that no longer counts. */
+type ReindexAction = "start" | "switch" | "back" | "finish";
+```
+
+### ReindexPlan
+
+```ts
+/** What a build would do. Asking spends nothing. */
+interface ReindexPlan extends ReindexStatus {
+  spaces: PendingResult["spaces"];
+  price: Price;
+  disk: {
+    neededBytes: number;
+    freeBytes: number;
+  };
+}
+```
+
 ### ReindexStatus
 
 ```ts
 interface ReindexStatus {
   /**
-   * `none`: nothing was built. `building`: the job fills the new table. `paused`: by hand, or
-   * `blocked` says why. `missing`: everything is there but the documents `missing` counts.
+   * `none`: nothing was built. `building`: the job fills the new table. `paused`: by hand,
+   * as a restored snapshot had it under way, or `blocked` says why. `missing`: everything is there but the documents `missing` counts.
    * `switched`: searches read the new table, and the one before is kept for `back`.
    */
   state: "none" | "building" | "paused" | "missing" | "switched";
@@ -4173,6 +4203,11 @@ interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /**
+   * The embedder to change to, in place of `embedder`, or the one before the change. The server
+   * uses whichever of the two the index records.
+   */
+  nextEmbedder?: SurfaceOptions["embedder"];
   /** Fields the store's collection declares besides the built-in ones. */
   fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */

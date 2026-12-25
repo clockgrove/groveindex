@@ -7,7 +7,7 @@
  * Writers hold the folder's step lock. Reads never create, repair or write anything.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
 import {
   connectFolder,
@@ -61,6 +61,7 @@ import { TableReads, versionRead } from "./table-reads.ts";
 import { defaultCacheLimit } from "./memory.ts";
 import { tellingWords } from "./common-words.ts";
 import { plainWords, queryText } from "./portable.ts";
+import type { Reindex } from "./reindex.ts";
 import {
   checkFormat,
   ADOPTING,
@@ -311,6 +312,17 @@ const sizeOfAll = (records: Record<string, unknown>[]) =>
 const pathsWhere = (tree: string, paths: string[]) =>
   `tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`;
 
+/** Documents by collection, as many at a time as a filter names. */
+export function* pagesOf(all: Map<string, string[]>): Iterable<{ tree: string; paths: string[] }> {
+  for (const [tree, paths] of all)
+    for (let i = 0; i < paths.length; i += FORGET_BATCH)
+      yield { tree, paths: paths.slice(i, i + FORGET_BATCH) };
+}
+
+/** 16 bytes that tell values apart, as a string of as many characters. */
+const digest = (values: unknown[]) =>
+  createHash("sha256").update(JSON.stringify(values)).digest().toString("latin1", 0, 16);
+
 const MEDIA_KINDS: readonly string[] = ["image", "audio", "video"];
 
 /**
@@ -418,6 +430,15 @@ const present = (v: unknown) => v !== null && v !== undefined;
 const plainValue = (v: unknown): unknown =>
   typeof v === "object" && v !== null ? Array.from(v as Iterable<unknown>) : v;
 
+/** Why a store that another took over from confirms nothing. */
+export const retired = () =>
+  new GroveIndexError("unavailable", "The server changed its embedders meanwhile.", {
+    hint: "Send it again: what is there already is not written twice.",
+  });
+
+/** What the key and the view of a part of a clip end with, when an embedder's job cut it. */
+export const SEGMENT = /#s\d+\.\d+$/;
+
 const vectorColumns = async (t: Lance.Table) =>
   (await t.schema()).fields
     .map(({ name }) => name)
@@ -517,7 +538,7 @@ export class LanceStore implements Store {
   readonly pendingHashes: NonNullable<Store["pendingHashes"]> = new WeakMap();
   readonly dir: string;
   private readonly m: LanceModules;
-  private readonly layout: ReturnType<typeof tableLayout>;
+  readonly layout: ReturnType<typeof tableLayout>;
   private db: Lance.Connection | undefined;
   private tables = new Map<string, Lance.Table>();
   /**
@@ -560,7 +581,8 @@ export class LanceStore implements Store {
 
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
-    if (!this.copy) this.showOthers();
+    // One that was switched away from shows what it did, until the other has its place.
+    if (!this.copy && !this.retired) this.showOthers();
     if (!this.pins) return work();
     const read = this.showing.run(true, work);
     const over = read.then(
@@ -868,8 +890,8 @@ export class LanceStore implements Store {
   }
 
   /** Whether searches of this folder read this store's table, and not one of other embedders. */
-  async counts(): Promise<boolean> {
-    return ((await this.recorded())?.table ?? this.documentsTable) === this.documentsTable;
+  async counts(name = this.documentsTable): Promise<boolean> {
+    return ((await this.recorded())?.table ?? this.documentsTable) === name;
   }
 
   /** Every document of every collection, with the number of the save that wrote it. */
@@ -1420,7 +1442,9 @@ export class LanceStore implements Store {
     const ledger = await this.ledger(true);
     const numbers = this.numbering.getStore();
     if (numbers?.strict) await this.yieldToNewer(changes, numbers.seq, ledger);
-    const seq = numbers?.seq ?? ledger.next();
+    // Each commit outside the queue takes a number that no row has, which tells `since` of it.
+    const next = changes.empty || (numbers && !numbers.strict) ? ledger.last() : ledger.next();
+    const seq = numbers?.seq ?? next;
     // Before the rows go: a kill after the commit must not leave their copies unrecorded.
     if (removals.length || changes.removesDocuments) {
       const files = ledger.write(() => {
@@ -2040,6 +2064,19 @@ export class LanceStore implements Store {
     return tableLayout({ embedders, fields: this.layout.fields });
   }
 
+  /**
+   * Whether this table, which is not the recorded embedders', is one that a reindex switched away
+   * from. The folder of a server that follows a copy has no ledger to say so. Its writer writes
+   * the recorded embedders' table alone.
+   */
+  async left(): Promise<boolean> {
+    if (!existsSync(join(this.dir, "ledger.db"))) return true;
+    return (await this.bare()).facts(BESIDE).includes(this.layout.rowsName);
+  }
+
+  /** Set once the server writes the folder with other embedders, through another store. */
+  retired = false;
+
   /** The tables of a reindex: every one that is marked and there, but the one that counts. */
   async aside(): Promise<string[]> {
     if (!existsSync(join(this.dir, "ledger.db"))) return [];
@@ -2082,42 +2119,60 @@ export class LanceStore implements Store {
             const value = plainValue(row[column]);
             return present(value) ? [[column, value]] : [];
           });
-          ofFields.set(key, values.length ? sha256Hex(JSON.stringify(values)) : "");
+          ofFields.set(key, values.length ? digest(values) : "");
         } else {
           const { origin, version, sha256, meta } = toSource(row);
-          const stamp = sha256Hex(JSON.stringify([origin, version, sha256, meta, row._seq ?? 0]));
+          const stamp = digest([origin, version, sha256, meta, row._seq ?? 0]);
           found.set(key, { tree: row.tree, path: row.path, stamp });
         }
       }
     }
-    for (const [key, document] of found) document.stamp += ofFields.get(key) ?? "";
+    for (const [key, document] of found) {
+      const values = ofFields.get(key);
+      if (values) document.stamp = digest([document.stamp, values]);
+    }
     return found;
   }
 
   /**
    * How a table beside this one differs from it: the documents it lacks or has otherwise, and
-   * those it has too much. `total` counts this table's.
+   * those it has too much. `total` counts this table's. With `only`, by collection, it reads and
+   * compares just those documents.
    */
-  async differences(name: string): Promise<{ total: number; lacking: Stamped[]; over: Stamped[] }> {
-    const [own, other] = [await this.stamps(this.layout.rowsName), await this.stamps(name)];
-    return {
-      total: own.size,
-      lacking: [...own].flatMap(([key, d]) => (other.get(key)?.stamp === d.stamp ? [] : [d])),
-      over: [...other].flatMap(([key, d]) => (own.has(key) ? [] : [d])),
-    };
+  async differences(
+    name: string,
+    only?: Map<string, string[]>,
+  ): Promise<{ total: number; lacking: Stamped[]; over: Stamped[] }> {
+    const all = { total: 0, lacking: [] as Stamped[], over: [] as Stamped[] };
+    for (const of of only ? pagesOf(only) : [undefined]) {
+      const own = await this.stamps(this.layout.rowsName, of);
+      const other = await this.stamps(name, of);
+      all.total += own.size;
+      for (const [key, d] of own) if (other.get(key)?.stamp !== d.stamp) all.lacking.push(d);
+      for (const [key, d] of other) if (!own.has(key)) all.over.push(d);
+    }
+    return all;
   }
 
-  /** Every row of these documents of a collection, without its vectors. */
-  async rowsOf(tree: string, paths: string[]): Promise<Record<string, unknown>[]> {
+  /** Every row of these documents of a collection, with the vectors of `spaces` alone. */
+  async rowsOf(
+    tree: string,
+    paths: string[],
+    spaces: string[] = [],
+  ): Promise<Record<string, unknown>[]> {
     const t = await this.table(this.layout.rowsName, "read");
     if (!t) return [];
-    return this.withoutVectors(t, pathsWhere(tree, paths));
+    return this.rowsWith(t, pathsWhere(tree, paths), spaces.map(vectorColumn));
   }
 
-  private async withoutVectors(t: Lance.Table, where: string): Promise<Record<string, unknown>[]> {
+  private async rowsWith(
+    t: Lance.Table,
+    where: string,
+    vectors: string[] = [],
+  ): Promise<Record<string, unknown>[]> {
     const columns = (await t.schema()).fields
       .map(({ name }) => name)
-      .filter((name) => !name.startsWith(VECTOR_COLUMN_PREFIX));
+      .filter((name) => !name.startsWith(VECTOR_COLUMN_PREFIX) || vectors.includes(name));
     const rows: Record<string, unknown>[] = [];
     for await (const batch of t.query().where(where).select(columns)) {
       checkDeadline();
@@ -2130,6 +2185,82 @@ export class LanceStore implements Store {
   /** The column a vector of the space `id` goes to. */
   columnOf(id: string): string {
     return vectorColumn(id);
+  }
+
+  /** The table's number of commits, which says whether anything was written since. */
+  async written(): Promise<number> {
+    const t = await this.table(this.layout.rowsName, "read");
+    return t ? t.version() : 0;
+  }
+
+  /** The number of documents, of every collection. */
+  async documents(): Promise<number> {
+    const t = await this.table(this.layout.rowsName, "read");
+    return t ? t.countRows("_row = 'document'") : 0;
+  }
+
+  /** The change of embedders that this program works on. */
+  reindex?: Reindex;
+
+  /**
+   * The media of a documents table that has no vector in a space that takes it: the names of its
+   * parts, each with its document. `takes` has the ids of the spaces for each kind of view.
+   */
+  async withoutVector(
+    name: string,
+    takes: Record<string, string[]>,
+    only?: { tree: string; paths: string[] },
+  ): Promise<Map<string, { tree: string; path: string }>> {
+    const lacking = new Map<string, { tree: string; path: string }>();
+    const t = await this.table(name, "read");
+    const spaces = [...new Set(Object.values(takes).flat())];
+    if (!t || !spaces.length) return lacking;
+    const held = new Set((await t.schema()).fields.map((field) => field.name));
+    const known = spaces.filter((id) => held.has(vectorColumn(id)));
+    const segments = new Set<string>();
+    const query = t
+      .query()
+      .where(
+        `${only ? `${pathsWhere(only.tree, only.paths)} AND ` : ""}_row = 'part' AND viewKind IN (${sqlList(Object.keys(takes))})`,
+      )
+      .select(
+        new Map([
+          ...["key", "tree", "path", "viewKind"].map((column) => [column, column] as const),
+          ...known.map((id, i) => [`has${i}`, `${vectorColumn(id)} IS NOT NULL`] as const),
+        ]),
+      );
+    const names = new Map<string, Set<string>>();
+    for await (const batch of query)
+      for (const row of batch) {
+        const has = known.filter((_, i) => row[`has${i}`]);
+        // A part of a clip that a job cut has the vector for the whole.
+        const whole = String(row.key).replace(SEGMENT, "");
+        if (whole !== row.key) {
+          for (const id of has) segments.add(`${whole}\0${id}`);
+          continue;
+        }
+        const lacks = (takes[row.viewKind] ?? []).filter((id) => !has.includes(id));
+        if (!lacks.length) continue;
+        lacking.set(whole, { tree: row.tree, path: row.path });
+        names.set(whole, new Set(lacks));
+      }
+    for (const [key, lacks] of names)
+      if ([...lacks].every((id) => segments.has(`${key}\0${id}`))) lacking.delete(key);
+    return lacking;
+  }
+
+  /**
+   * The bytes a table for `layout` can take beside this one: with its other columns as they are,
+   * and twice, as an upkeep writes a table again before the files it replaces go.
+   */
+  async besideBytes(layout: TableLayout): Promise<number> {
+    const t = await this.table(this.layout.rowsName, "read");
+    if (!t) return 0;
+    const parts = await t.countRows("_row = 'part'");
+    const vectors = ({ spaces }: TableLayout) =>
+      4 * parts * spaces.reduce((sum, { dimension }) => sum + dimension, 0);
+    const rest = Math.max(0, (await this.measured()).table - vectors(this.layout));
+    return 2 * (rest + vectors(layout));
   }
 
   /** Marks a table as one that a reindex fills, before it has rows. The caller holds the step lock. */
@@ -2297,7 +2428,7 @@ export class LanceStore implements Store {
    */
   async switchTo(layout: TableLayout, records: EmbedderRecord[]): Promise<void> {
     const own = await this.table(this.layout.rowsName, "read");
-    const built = own ? await this.withoutVectors(own, "_row = 'built'") : [];
+    const built = own ? await this.rowsWith(own, "_row = 'built'") : [];
     const t = (await this.table(layout.rowsName, "write", layout))!;
     const ledger = await this.ledger(true);
     await this.beforeRows(t, ledger, layout);
@@ -2342,7 +2473,10 @@ export class LanceStore implements Store {
       this.settled.add(tree);
       return false;
     }
-    for (const name of names) if (name !== own && (await holds(name))) return true;
+    const aside = await this.aside();
+    // The table of a reindex can hold what this one lost since, and is no other index's.
+    const others = aside.includes(own) ? names : names.filter((name) => !aside.includes(name));
+    for (const name of others) if (name !== own && (await holds(name))) return true;
     return false;
   }
 

@@ -20,7 +20,8 @@ if (inR2 && store && bucket && store !== bucket) {
   process.exit(1);
 }
 const embedder = String(vars.GROVEINDEX_EMBEDDER ?? "");
-const image = embedder === "" || embedder === "siglip2" ? "full" : "slim";
+const local = embedder === "" || [embedder, vars.GROVEINDEX_NEXT_EMBEDDER].includes("siglip2");
+const image = local ? "full" : "slim";
 const dockerfile = readFileSync("Dockerfile", "utf8");
 const chosen = dockerfile.replace(/^FROM (full|slim)$/m, `FROM ${image}`);
 if (chosen !== dockerfile) writeFileSync("Dockerfile", chosen);
