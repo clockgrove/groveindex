@@ -3,7 +3,7 @@ import { folderBytes } from "../durable.ts";
 import { tryLock } from "../ledger-lock.ts";
 import { endSignal, finishChanges } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
-import { operate, Operation, spent, type UpkeepWork } from "../telemetry.ts";
+import { failureOf, operate, Operation, spent, type UpkeepWork } from "../telemetry.ts";
 import type * as Lance from "@lancedb/lancedb";
 import {
   KEEP_VERSIONS_MS,
@@ -367,10 +367,11 @@ export abstract class LanceUpkeep extends LanceErasure {
 
   /**
    * Takes the rows that wait into the indexes of every table, beside the saves. Where that loses to
-   * a save and many rows still wait, it is done again, also beside the saves. A table where it
-   * fails, or loses each time, keeps no other from its turn, and does not end the upkeep: the
-   * deletion under the step lock comes next. It clears what the failure left, makes room on a full
-   * disk, and does the same work again. If it fails too, its error is the upkeep's.
+   * a save and many rows still wait, or they cannot be counted, it is done again, also beside the
+   * saves. A table where it fails, or loses each time, keeps no other from its turn, and does not
+   * end the upkeep: the deletion under the step lock comes next. It clears what the failure left,
+   * makes room on a full disk, and does the same work again. If it fails too, its error is the
+   * upkeep's.
    */
   private async indexFirst(did: UpkeepWork[]): Promise<void> {
     const cutoff = Date.now() - KEEP_VERSIONS_MS;
@@ -382,8 +383,23 @@ export abstract class LanceUpkeep extends LanceErasure {
         } catch (error) {
           // The log's entry for it says that it failed.
           if (!isConflict(error) || tries === BESIDE_TRIES) break;
-          if (!(await this.manyOutside(name).catch(() => false))) break;
+          if (!(await this.manyLeft(did, name))) break;
         }
+  }
+
+  /**
+   * As `manyOutside`, after a lost commit. Rows that cannot be counted may be many, so they are not
+   * left to the hold of the step lock. The log is told why they could not.
+   */
+  private async manyLeft(did: UpkeepWork[], table: string): Promise<boolean> {
+    const began = performance.now();
+    try {
+      return await this.manyOutside(table);
+    } catch (error) {
+      const ms = performance.now() - began;
+      did.push({ kind: "indexes", table, ms, failed: true, failure: failureOf(error) });
+      return true;
+    }
   }
 
   /** Another program's upkeep is at work, which may not look for replaced files. */

@@ -209,3 +209,41 @@ test("a first upkeep that loses to a save tries again beside the saves, and in t
     assert.equal(await outside(), 0);
   }
 });
+
+test("a first upkeep that loses to a save and cannot count the rows left tries again beside the saves, and says why", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, dir, rowsName, stray, table, outside, told } = await killed(t, {
+    rows: 600,
+    words: 5,
+  });
+  const waiting = await outside();
+  const optimize = table.optimize.bind(table);
+  const calls: { rows: number; locked: boolean }[] = [];
+  t.mock.method(table, "optimize", async (o: Parameters<typeof optimize>[0]) => {
+    const lock = tryLock(dir, "step");
+    lock?.release();
+    calls.push({ rows: await outside(), locked: !lock });
+    if (calls.length > 1) return optimize(o);
+    const unread = t.mock.method(table, "indexStats", async () => {
+      unread.mock.restore();
+      throw Object.assign(new Error("read of a secret note failed"), { code: "EIO" });
+    });
+    throw new Error("Retryable commit conflict for version 9");
+  });
+  store.upkeepSoon();
+  await store.idle();
+  assert.deepEqual(calls.slice(0, 3), [
+    { rows: waiting, locked: false },
+    { rows: waiting, locked: false },
+    { rows: 0, locked: true },
+  ]);
+  assert.ok(!existsSync(stray));
+  const [lost, uncounted, done] = told[0]!.filter(({ table }) => table === rowsName);
+  assert.equal(lost!.failed, true);
+  assert.equal(lost!.failure, undefined);
+  assert.equal(uncounted!.behind, undefined);
+  assert.equal(uncounted!.failure?.kind, "EIO");
+  assert.ok(!JSON.stringify(uncounted).includes("secret"));
+  assert.equal(done!.failed, undefined);
+});
