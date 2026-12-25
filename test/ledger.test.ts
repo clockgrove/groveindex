@@ -213,6 +213,10 @@ test("a copy is a base and the outbox's changes, of keyed tables only", (t) => {
   other.queue({ job: "three", collection: "c", documents: [{ id: "b", kind: "remove" }] });
   other.done([4]);
   assert.deepEqual(ledger.unpublishedRemovals(), [{ seq: 4, n: 5 }]);
+  assert.deepEqual(
+    ["two", "three"].map((job) => ledger.unpublishedOf(job)),
+    [1, 1],
+  );
   ledger.published(5);
   assert.deepEqual(ledger.unpublishedRemovals(), []);
   assert.equal(other.outbox().length, 0);

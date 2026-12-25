@@ -100,6 +100,7 @@ export async function killedInJob(
   await first.kill();
 
   const second = await start();
+  // Where a save waits for a copy in a bucket, only what the copy has counts: the kill can take the disk.
   const begun = async () => (await second.client.job(job)).committed > 0;
   await until(begun, 120_000);
   await second.kill();
