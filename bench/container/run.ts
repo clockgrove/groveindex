@@ -649,7 +649,8 @@ async function main() {
   const wrangler = (args: string[]) =>
     run(dir, process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args]);
   const deployServer = () => {
-    const deploy = () => run(dir, process.execPath, ["deploy.ts", "--secrets-file", "secrets.json"]);
+    const deploy = () =>
+      run(dir, process.execPath, ["deploy.ts", "--secrets-file", "secrets.json"]);
     let said: string;
     try {
       said = deploy();
