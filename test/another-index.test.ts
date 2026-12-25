@@ -23,8 +23,6 @@ test("a start never replaces a folder's index with another one", {
     await server.closed;
     return held;
   };
-  const another = /another index/;
-
   /** The folder as a first publish leaves it that was killed before its swap landed. */
   const killed = (dir: string) => {
     const ledger = new Ledger(dir);
@@ -46,7 +44,7 @@ test("a start never replaces a folder's index with another one", {
   await alone.closed;
   killed(dir);
   const before = await current();
-  await assert.rejects(serve([], dir), another);
+  await assert.rejects(serve([], dir), /another index.*a prefix that holds nothing/);
   assert.deepEqual(await current(), before);
   assert.deepEqual(await onDisk(dir), ["own"]);
 
@@ -55,7 +53,7 @@ test("a start never replaces a folder's index with another one", {
   await elsewhere.client.put(note("more"));
   elsewhere.child.kill("SIGKILL");
   await elsewhere.closed;
-  await assert.rejects(serve([], dir), another);
+  await assert.rejects(serve([], dir), /another index.*the place it had before/);
   assert.deepEqual(await current(), before);
   assert.deepEqual(await onDisk(dir), ["more", "own"]);
 

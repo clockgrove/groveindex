@@ -547,13 +547,13 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<voi
       try {
         // Another index's documents are somebody's, and are not replaced. The id is in the bucket
         // only once a publish of this index has landed. A folder that nothing was saved to has none.
-        const { index } = ledger.marks();
+        const { index, landed } = ledger.marks();
         if (ledger.last() > 0 && (!index || index !== now.record.index))
           throw new GroveIndexError(
             "store_settings_invalid",
             `The bucket holds another index than the folder ${dir}. Nothing was changed.`,
             {
-              hint: "To keep the folder's index, give --copy a prefix that holds nothing. To use the bucket's index, give --index an empty folder.",
+              hint: `To keep the folder's index, give --copy ${landed ? "the place it had before: its copy is there" : "a prefix that holds nothing"}. To use the bucket's index, give --index an empty folder.`,
             },
           );
       } finally {
