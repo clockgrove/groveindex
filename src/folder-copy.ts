@@ -30,6 +30,7 @@ import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
+import { type Held, ownFolder } from "./ledger-lock.ts";
 import { staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
@@ -530,18 +531,25 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
   // The folder is adopted once its ledger is restored. Until then this file says that
   // an adopt began, and the command starts again on such a folder.
   const began = join(dir, ADOPTING);
-  if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
-    throw noFolder(dir, "take a copy over");
+  const refuse = () => {
+    if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
+      throw noFolder(dir, "take a copy over");
+  };
+  refuse();
   const bucket = copyBucket(settings);
+  let held: Held | undefined;
   try {
     await mkdir(dir, { recursive: true });
+    held = await ownFolder(dir);
+    refuse();
     await writeFile(began, "");
     await syncFolders(dir, dir);
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION });
+    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, owned: true });
     if (!applied) throw lostRace();
     await rm(began);
     return applied;
   } finally {
+    held?.release();
     bucket.close();
   }
 }
@@ -564,6 +572,7 @@ const lostRace = () =>
  */
 export async function takeOver(dir: string, settings: CopySettings): Promise<boolean> {
   const bucket = copyBucket(settings);
+  let held: Held | undefined;
   try {
     const now = await readCurrent(bucket);
     if (!now) {
@@ -577,11 +586,14 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
         );
       return false;
     }
+    await mkdir(dir, { recursive: true });
+    // Before the swap: a server that runs on this folder would be refused its saves by it.
+    held = await ownFolder(dir);
     const noted = await readFile(join(dir, REPAIRING), "utf8").catch(() => undefined);
     const repair = noted !== undefined || (await repairAsked(bucket));
     const fresh = repair && noted !== TRIED;
     if (existsSync(join(dir, "ledger.db"))) {
-      const ledger = new Ledger(dir);
+      const ledger = new Ledger(dir, { owned: true });
       try {
         // Another index's documents are somebody's, and are not replaced. The id is in the bucket
         // only once a publish of this index has landed. A folder that nothing was saved to has none.
@@ -598,10 +610,12 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
         ledger.close();
       }
     }
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, fresh });
+    const format = FOLDER_FORMAT_VERSION;
+    const applied = await adopt(bucket, dir, { format, fresh, owned: true });
     if (!applied) throw lostRace();
     return repair;
   } finally {
+    held?.release();
     bucket.close();
   }
 }
