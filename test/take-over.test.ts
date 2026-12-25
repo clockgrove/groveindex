@@ -132,7 +132,9 @@ test("the second server answers for a writer that lives, takes over from one tha
       answered.push(`save-${i}`);
     }
   })().catch(() => {});
-  await sleep(3_000);
+  await until(async () => answered.length > 3);
+  // In the middle of a later save.
+  await sleep(1_000);
   first.child.kill("SIGKILL");
   await saves;
   assert.ok(answered.length > 3);
