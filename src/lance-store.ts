@@ -2813,7 +2813,8 @@ export class LanceStore implements Store {
     const drop = new Set<string>();
     const known = [FORMAT_TABLE, this.layout.rowsName, "vectors"];
     for (const name of known) {
-      if (!present.includes(name) || drop.has(name) || !(await this.isDamaged(name))) continue;
+      if (!present.includes(name) || drop.has(name)) continue;
+      if (!(await this.isDamaged(name)) && !(await this.strays(name))) continue;
       if (name === FORMAT_TABLE) for (const every of present) drop.add(every);
       else drop.add(name);
     }
@@ -2877,6 +2878,9 @@ export class LanceStore implements Store {
     if (!this.onDamage || this.closed) return false;
     if (!damage && code !== "store_corrupt" && code !== "index_format_unsupported") return false;
     if (this.unproven || this.damage !== undefined) return this.damage !== undefined;
+    // An index of another format is no damage, and nothing is written to it.
+    if (code === "index_format_unsupported" && !(await lacksFile(this.folderOf(FORMAT_TABLE))))
+      return false;
     // A lost file is found by its name. One that cannot be read is found by reading everything.
     this.looking ??= this.look(damage && !/not found/i.test(error.message))
       .then((table) => {
@@ -2892,12 +2896,14 @@ export class LanceStore implements Store {
   /** Reads all of a folder that was restored after damage. Fails when it is damaged again. */
   private async prove(): Promise<void> {
     this.damage = await this.look(true);
-    if (this.damage !== undefined)
+    if (this.damage !== undefined) {
+      await this.copy?.unrepaired().catch(() => {});
       throw new GroveIndexError(
         "store_corrupt",
         "The index was restored from its copy in the bucket and is still damaged.",
         { hint: this.remedy, details: { table: this.damage } },
       );
+    }
     await this.copy?.repaired();
     this.unproven = false;
   }
@@ -2934,8 +2940,14 @@ export class LanceStore implements Store {
       if (await newest(join(this.dir, folder))) names.add(folder.slice(0, -".lance".length));
     for (const name of dropping) names.delete(name);
     for (const name of names) if (await lacksFile(this.folderOf(name), pins.get(name))) return name;
+    for (const name of names) if (await this.strays(name)) return name;
     if (read) for (const name of names) if (await this.isDamaged(name)) return name;
     return undefined;
+  }
+
+  /** Whether a table is not the one that the folder's copy holds. Unknown while the bucket is away. */
+  private strays(name: string): Promise<boolean> {
+    return this.copy?.strays(name).catch(() => false) ?? Promise.resolve(false);
   }
 
   /** Reads all of a table and its indexes. */

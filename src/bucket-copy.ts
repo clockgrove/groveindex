@@ -561,15 +561,18 @@ export async function probe(bucket: Bucket) {
 
 /** Every file a record names but its queue files, which only the ledger's rows name. */
 async function namesOf(bucket: Bucket, { tables, ledger }: Current, slot: Slot) {
+  /** The hash of each manifest. */
+  const manifests = new Map<string, string>();
   const names = new Set([ledger.base]);
   for (let n = 1; n <= ledger.changes; n++) names.add(`${ledger.base}.${n}`);
   await each(Object.values(tables), async (key, stop) => {
     names.add(key);
     const table = key.slice(0, key.indexOf("/"));
-    for (const { path } of manifestFiles(await slot(() => get(bucket, key, stop))).files)
-      names.add(`${table}/${path}`);
+    const bytes = await slot(() => get(bucket, key, stop));
+    manifests.set(key, sha256(bytes));
+    for (const { path } of manifestFiles(bytes).files) names.add(`${table}/${path}`);
   });
-  return names;
+  return { names, manifests };
 }
 
 /** The LanceDB name of a manifest that a record names. */
@@ -597,6 +600,8 @@ const noLinks = (cause: unknown) =>
     "The index folder's file system makes no hard links, which publishing to a bucket needs.",
     { hint: "Keep the whole index folder on one file system that supports hard links.", cause },
   );
+
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 async function hashOf(path: string) {
   const hash = createHash("sha256");
@@ -629,8 +634,11 @@ const ledgerFile = (dir: string) => {
   return `${dev}:${ino}`;
 };
 
-/** What this folder last landed: the record, every file it names, and the queue files among them. */
-type Last = Applied & { names: Set<string>; queue: string[] };
+/**
+ * What this folder last landed: the record, every file it names, the queue files among them, and
+ * the hash of each manifest.
+ */
+type Last = Applied & { names: Set<string>; queue: string[]; manifests: Map<string, string> };
 
 /** The publishing side of a folder's copy: publish and tidy, one at a time across every program. */
 export class BucketCopy {
@@ -846,12 +854,51 @@ export class BucketCopy {
     // A swap that was being sent when the program was killed has landed.
     if (marks.sending && now.record.mark === marks.sending) this.landed(now.record);
     else if (now.record.mark !== marks.landed) throw new Replaced();
-    const names = await namesOf(bucket, now.record, this.uploads);
+    const { names, manifests } = await namesOf(bucket, now.record, this.uploads);
     const queue: string[] = JSON.parse(marks.queue ?? "[]");
     // While a swap is in doubt, the list can name queue files that never went up.
     if (!marks.sending) for (const file of queue) names.add(file);
-    this.last = { ...now, names, queue };
+    this.last = { ...now, names, queue, manifests };
     return this.last;
+  }
+
+  /**
+   * Whether a table of the folder is not the one that was published, with later saves or without:
+   * it lost the published version, or has another one of its number. LanceDB opens the version
+   * before a lost one, and gives the lost one's number to the next save.
+   */
+  private async strayed(table: string, last: Last | undefined): Promise<boolean> {
+    // A table made again after a reset can have a version of the old one's number: it is
+    // another table, and never taken for the published one.
+    const dropped: string[] = JSON.parse(this.options.ledger.marks().dropped ?? "[]");
+    const published = dropped.includes(table) ? undefined : last?.record.tables[table];
+    if (!last || !published) return false;
+    const folder = join(this.options.dir, `${table}.lance`);
+    const manifest = await newest(folder);
+    if (!manifest) return false;
+    if (versionOf(manifest) < versionOf(manifestOf(published))) return true;
+    try {
+      const bytes = await readFile(join(folder, "_versions", manifestOf(published)));
+      return sha256(bytes) !== last.manifests.get(published);
+    } catch (error) {
+      // The upkeep deletes old versions.
+      if (code(error) === "ENOENT") return false;
+      throw error;
+    }
+  }
+
+  /** Whether a table of the folder is not the one that the copy holds, or a later version of it. */
+  strays(table: string): Promise<boolean> {
+    return this.during(
+      (async () => {
+        const held = await lock(this.options.dir, "publish", { signal: this.closed.signal });
+        try {
+          return await this.strayed(table, await this.load());
+        } finally {
+          held.release();
+        }
+      })(),
+    );
   }
 
   /**
@@ -1037,26 +1084,25 @@ export class BucketCopy {
     // Read before the folder is: a table that a reset drops meanwhile fails this try.
     const dropped: string[] = JSON.parse(marks.dropped ?? "[]");
     const tables: Record<string, string> = {};
+    const manifests = new Map<string, string>();
     let changed = false;
     for (const folder of (await readdir(dir)).filter((name) => name.endsWith(".lance")).sort()) {
       const table = folder.slice(0, -".lance".length);
       for (let missed: string | undefined; ; ) {
         const manifest = await newest(join(dir, folder));
         if (!manifest) break;
-        // A table made again after a reset can have a version of the old one's number: it is
-        // another table, and never taken for the published one.
-        const published = dropped.includes(table) ? undefined : last?.record.tables[table];
-        if (published?.startsWith(`${folder}/_versions/${manifest}.`)) {
-          tables[table] = published;
-          for (const name of last!.names) if (name.startsWith(`${folder}/`)) names.add(name);
-          break;
-        }
-        // LanceDB opens the version before one whose manifest is lost, which lacks its saves.
-        if (published && versionOf(manifest) < versionOf(manifestOf(published)))
+        if (await this.strayed(table, last))
           throw new GroveIndexError(
             "store_corrupt",
             `The table ${table} lost the version that its copy holds.`,
           );
+        const published = dropped.includes(table) ? undefined : last?.record.tables[table];
+        if (published?.startsWith(`${folder}/_versions/${manifest}.`)) {
+          tables[table] = published;
+          manifests.set(published, last!.manifests.get(published)!);
+          for (const name of last!.names) if (name.startsWith(`${folder}/`)) names.add(name);
+          break;
+        }
         try {
           const content = await readFile(join(dir, folder, "_versions", manifest));
           const files = manifestFiles(content).files;
@@ -1070,6 +1116,7 @@ export class BucketCopy {
               `The table ${table} has a file that is not of its size: ${cut.key}.`,
             );
           tables[table] = `${folder}/_versions/${manifest}.${id}`;
+          manifests.set(tables[table], sha256(content));
           for (const name of [...listed, tables[table]]) names.add(name);
           uploads.push(...fresh, { key: tables[table], size: content.length, from: content });
           changed = true;
@@ -1160,7 +1207,7 @@ export class BucketCopy {
     // never be named again.
     const garbage = [...(last?.names ?? []), ...queue].filter((name) => !names.has(name));
     this.landed(record, { queue: files, garbage, again, base, dropped });
-    this.last = { record, etag: now!.etag, names, queue: files };
+    this.last = { record, etag: now!.etag, names, queue: files, manifests };
     this.sent.clear();
     return false;
   }
@@ -1313,7 +1360,7 @@ export class BucketCopy {
         // With no swap in doubt, the ledger's list of the copy's queue files is exact.
         const queue: string[] = JSON.parse(marks.queue ?? "[]");
         const named = new Set([CURRENT, ...queue, ...this.ahead.names()]);
-        for (const name of await namesOf(bucket, now.record, this.uploads)) named.add(name);
+        for (const name of (await namesOf(bucket, now.record, this.uploads)).names) named.add(name);
         // Only what a copy writes is deleted: an object of any other name is somebody else's.
         const unnamed = listed.filter((key) => !named.has(key) && OWN.test(key));
         await each(unnamed, (key) => this.deletes(() => dropS3Object(bucket, key, signal)), signal);

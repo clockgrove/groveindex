@@ -72,6 +72,14 @@ test("a server that finds its index damaged ends, and its next start repairs it 
       for (const name of (await readdir(versions)).sort().slice(0, 2))
         await rm(join(versions, name));
     },
+    // The next save gets the number of the lost version, before anything misses that one.
+    "without its newest version, and saved to": async () => {
+      const { path } = (await dataFiles(dir))[0]!;
+      const versions = join(path, "../../_versions");
+      const [newest] = (await readdir(versions)).filter((name) => /^\d/.test(name)).sort();
+      await rm(join(versions, newest!));
+      await refused(server.client.put(note("unanswered")));
+    },
     "without its format": () => rm(join(dir, "index_format.lance"), { recursive: true }),
   };
   for (const [how, harm] of Object.entries(harms)) {
@@ -138,16 +146,50 @@ test("a server whose copy is damaged too stays up, not ready, and says so", {
     assert.match(error.hint!, /copy in the bucket is damaged too/);
     await sleep(1_000);
     assert.equal(next.child.exitCode, null);
-    if (!at) {
-      // A rebuild makes it an index that can be used again, and its copy too.
-      await next.client.sync({ origin: "source", documents: [], rebuild: true });
-      await until(async () => (await fetch(`${next.url}/readyz`)).status === 200);
-      assert.equal((await object("copy/repair")).status, 404);
-      await next.client.put(note("new"));
-      assert.deepEqual(await ids(next.client), ["new"]);
+    // A start after that does not download it all again: the files are the ones that were there.
+    const inodes = async () =>
+      Promise.all((await dataFiles(next.dir)).map(({ path }) => stat(path).then(({ ino }) => ino)));
+    if (at) {
+      const before = await inodes();
+      await next.stop();
+      const again = await serve([], at);
+      await until(async () =>
+        (await (await fetch(`${again.url}/readyz`)).text()).includes("store_corrupt"),
+      );
+      assert.deepEqual(await inodes(), before);
+      await again.stop();
+      continue;
     }
+    // A rebuild makes it an index that can be used again, and its copy too.
+    await next.client.sync({ origin: "source", documents: [], rebuild: true });
+    await until(async () => (await fetch(`${next.url}/readyz`)).status === 200);
+    assert.equal((await object("copy/repair")).status, 404);
+    await next.client.put(note("new"));
+    assert.deepEqual(await ids(next.client), ["new"]);
     await next.stop();
   }
+});
+
+test("a damaged folder is restored also when a server elsewhere started first", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, serve } = await place(t);
+  const first = await serve();
+  await first.client.put(["a", "b"].map(note));
+  for (const { path, size } of await dataFiles(first.dir))
+    await writeFile(path, Buffer.alloc(size, "junk"));
+  assert.equal((await damageOf(first)).found.repair, true);
+  await first.closed;
+  const ready = (url: string) => until(async () => (await fetch(`${url}/readyz`)).status === 200);
+  const other = await serve();
+  await ready(other.url);
+  assert.equal((await objects(s3.url)("copy/repair")).status, 404);
+  await other.stop();
+  const back = await serve([], first.dir);
+  await ready(back.url);
+  assert.equal((await back.client.find({ words: "lantern" })).hits.length, 2);
+  await back.stop();
 });
 
 test("a copy that lacks a file repairs nothing: the server goes on and says what to do", {
