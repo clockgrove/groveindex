@@ -587,8 +587,9 @@ export class Tenant {
         idle: true,
       },
     )) as LocalIndex;
-    if (sameSpaces(owned.spaces, other.spaces)) await other.close();
-    else this.other = other;
+    if (sameSpaces(owned.spaces, other.spaces)) return void (await other.close());
+    other.lanceStore!.sharesUndeleted(owned.lanceStore);
+    this.other = other;
   }
 
   /** Whether the index records the other set of embedders. */

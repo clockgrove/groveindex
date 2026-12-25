@@ -8,9 +8,11 @@ import type { GroveIndexError } from "../src/errors.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { Tenant } from "../src/tenant.ts";
 import { bearer, configFile } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveEnv } from "./helpers/serve.ts";
+import { until } from "./helpers/until.ts";
 
 const MIB = 2 ** 20;
 
@@ -101,6 +103,40 @@ test("the limit refuses saves alone: no download, and no server that is to take 
   await assert.rejects(store.room(1), { code: "disk_full" });
   await store.room(1, false);
   assert.equal(await store.hasRoom(), true);
+});
+
+test("the limit refuses no change of embedders, forth or back", { timeout: 120_000 }, async (t) => {
+  const dir = await tempDir("disk-limit");
+  cleanupLast(t, dir);
+  const embedder = (id: string) => Object.assign(new ScriptedEmbedder(8), { id }) as never;
+  const open = (diskLimit?: number) =>
+    Tenant.open({
+      store: { dir, ...(diskLimit && { diskLimit }) },
+      models: join(dir, "models"),
+      embedder: embedder("old"),
+      nextEmbedder: embedder("next"),
+    });
+  const roomy = await open();
+  const put = (tenant: Tenant, id: string) =>
+    tenant.served(tenant.indexes.get("default")!).put({ id, markdown: `${id} is a note` });
+  await put(roomy, "a");
+  await roomy.close();
+  const tenant = await open(1000);
+  t.after(() => tenant.close());
+  tenant.begin();
+  await assert.rejects(put(tenant, "b"), { code: "disk_full" });
+  const { disk } = await tenant.reindex();
+  assert.ok(disk.freeBytes > disk.neededBytes);
+  const recorded = async () => (await tenant.indexes.get("default")!.status()).recordedEmbedder?.id;
+  for (const [action, to] of [
+    ["start", "next"],
+    ["back", "old"],
+  ] as const) {
+    await tenant.controlReindex(action);
+    await until(async () => (await tenant.reindex()).state === "switched");
+    assert.equal(await recorded(), to);
+    await assert.rejects(put(tenant, "b"), { code: "disk_full" });
+  }
 });
 
 test("a folder that cannot be measured takes no save under a limit", {

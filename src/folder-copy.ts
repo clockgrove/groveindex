@@ -1251,8 +1251,11 @@ export class Follower {
         return undefined;
       },
     );
-    if (next) this.applied = { record: next.record, etag: next.etag };
-    if (next?.reset) this.reset();
+    if (!next) return;
+    this.applied = { record: next.record, etag: next.etag };
+    // A takeover that fails goes on following, and the record can name again what was to go.
+    if (next.unnamed) this.leftovers.seen(next.unnamed, performance.now());
+    if (next.reset) this.reset();
   }
 
   /**

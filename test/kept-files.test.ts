@@ -9,8 +9,10 @@ import { Ledger } from "../src/ledger.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { Leftovers } from "../src/take-over.ts";
+import { Tenant } from "../src/tenant.ts";
 import { readApart } from "./helpers/erased.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
 
 /** Lists files in the ledger of a folder, as a takeover does. */
 function list(dir: string, paths: string[], since = 1) {
@@ -99,12 +101,14 @@ test("a file that cannot be deleted is told once, is not tried again by the upke
   const store = await LanceStore.open(dir, { embedders: [new ScriptedEmbedder()], fields: {} });
   t.after(() => store.close());
   await store.cacheVectors("/c/e", [{ sha256: "h", view: "", vec: new Float32Array([1, 0]) }]);
-  const [stuck, free] = ["gone.lance/data/1.lance", "other.lance/data/2.lance"];
-  for (const file of [stuck, free]) {
+  // A version that stays keeps the files it names, and those of no other table.
+  const stuck = "gone.lance/_versions/1.manifest";
+  const [named, free] = ["gone.lance/data/1.lance", "other.lance/data/2.lance"];
+  for (const file of [stuck, named, free]) {
     await mkdir(join(dir, file, ".."), { recursive: true });
     await writeFile(join(dir, file), "rows");
   }
-  list(dir, [stuck, free]);
+  list(dir, [stuck, named, free]);
   const told: unknown[] = [];
   store.onUndeleted = (error) => told.push(error);
   await chmod(join(dir, stuck, ".."), 0o500);
@@ -114,6 +118,7 @@ test("a file that cannot be deleted is told once, is not tried again by the upke
   assert.match(error!.message, /could not be deleted \(EACCES\)/);
   assert.doesNotMatch(error!.message, /lance/);
   assert.equal(existsSync(join(dir, free)), false);
+  assert.ok(existsSync(join(dir, named)));
   assert.equal(await store.eraseDue(), false);
   await store.erase();
   assert.equal(told.length, 1);
@@ -121,6 +126,46 @@ test("a file that cannot be deleted is told once, is not tried again by the upke
   // `gidx erase` tries it again, and so does a new start.
   await chmod(join(dir, stuck, ".."), 0o700);
   assert.deepEqual(await store.erase({ now: true }), { complete: true });
+  for (const file of [stuck, named]) assert.equal(existsSync(join(dir, file)), false);
+});
+
+test("a change of embedders forgets no file that could not be deleted", {
+  skip:
+    (process.platform === "win32" || process.getuid?.() === 0) &&
+    "needs a folder whose files this process may not delete",
+}, async (t) => {
+  const dir = await tempDir("kept-files");
+  cleanupLast(t, dir);
+  const embedder = (id: string) => Object.assign(new ScriptedEmbedder(8), { id }) as never;
+  const told: unknown[] = [];
+  const tenant = await Tenant.open({
+    store: { dir },
+    models: join(dir, "models"),
+    embedder: embedder("old"),
+    nextEmbedder: embedder("next"),
+    onUndeleted: (error) => told.push(error),
+  });
+  t.after(() => tenant.close());
+  const index = () => tenant.indexes.get("default") as LocalIndex;
+  await tenant.served(index()).put({ id: "a", markdown: "a note" });
+  const stuck = "gone.lance/data/1.lance";
+  await mkdir(join(dir, stuck, ".."), { recursive: true });
+  await writeFile(join(dir, stuck), "rows");
+  list(dir, [stuck]);
+  await chmod(join(dir, stuck, ".."), 0o500);
+  t.after(() => chmod(join(dir, stuck, ".."), 0o700).catch(() => {}));
+  const before = index();
+  const { error } = await before.lanceStore!.erase();
+  assert.ok(error);
+  tenant.begin();
+  await tenant.controlReindex("start");
+  await until(async () => (await tenant.reindex()).state === "switched");
+  assert.notEqual(index(), before);
+  assert.deepEqual((await index().status()).removal, { complete: false, error });
+  assert.equal(await index().lanceStore!.eraseDue(), false);
+  assert.equal(told.length, 1);
+  await chmod(join(dir, stuck, ".."), 0o700);
+  assert.equal((await index().lanceStore!.erase({ now: true })).error, undefined);
   assert.equal(existsSync(join(dir, stuck)), false);
 });
 

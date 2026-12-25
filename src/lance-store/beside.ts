@@ -232,7 +232,7 @@ export abstract class LanceBeside extends LanceRewrite {
       );
       if (!whole.length) continue;
       const records = whole.flatMap((document) => document.records);
-      await this.room(sizeOfAll(records));
+      await this.room(sizeOfAll(records), false);
       const ledger = await this.ledger(true);
       // The state that a server went on from can have the job that fills the table, and not its mark.
       if (!ledger.facts(BESIDE).includes(layout.rowsName)) await this.markBeside(layout);

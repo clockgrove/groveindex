@@ -159,7 +159,11 @@ export abstract class LanceRemovals extends LanceRecords {
   }
 
   /** Why the last try to delete the files of `Ledger.kept` failed. The upkeep makes no other. */
-  protected undeleted?: unknown;
+  protected undeleted: { error?: unknown } = {};
+  /** Shares that with the store of the same folder that a change of embedders turns to. */
+  sharesUndeleted(other: LanceRemovals): void {
+    this.undeleted = other.undeleted;
+  }
   /** Told of each such failure. */
   onUndeleted?: (error: unknown) => void;
 
@@ -181,7 +185,8 @@ export abstract class LanceRemovals extends LanceRecords {
       complete: erased && !unknown,
       ...(since !== undefined && !unknown && { since: new Date(since).toISOString() }),
       ...(waiting.length && { rebuild: waiting.sort() }),
-      ...(keeps && this.undeleted !== undefined && { error: undeletable(this.undeleted) }),
+      ...(keeps &&
+        this.undeleted.error !== undefined && { error: undeletable(this.undeleted.error) }),
       ...this.copy?.backups?.holding(erased ? ledger!.erased() : undefined),
     };
   }
