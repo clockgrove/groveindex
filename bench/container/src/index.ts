@@ -23,6 +23,7 @@ export interface DriverEnv {
       state(): Promise<object>;
       machine(): Promise<string>;
       failures(): Promise<string>;
+      work(): Promise<string>;
       files(): Promise<string>;
       kill(): Promise<void>;
       damage(): Promise<string>;
@@ -176,11 +177,22 @@ async function put(env: DriverEnv): Promise<Record<string, string>> {
   return results;
 }
 
-/**
- * Puts one note and searches for it until it is found. Both times count from the put, and `timing`
- * is the server's own account of it.
- */
-async function add(env: DriverEnv, id: string) {
+/** A put of one note, by the clock of the Worker that made it. */
+export interface Added {
+  /** When the put was sent. */
+  began: number;
+  /** Milliseconds until it was answered, or failed. */
+  put: number;
+  /** Milliseconds from the put to the first search that found the note. */
+  found: number;
+  /** The server's own account of the put. */
+  timing: string | null;
+}
+/** One that failed has no `found`, and `saved` says whether that was only after the put. */
+export type FailedAdd = Omit<Added, "found"> & { saved: boolean; error: string };
+
+/** Puts one note and searches for it until it is found. A failure is answered with its times too. */
+async function add(env: DriverEnv, id: string): Promise<Added | FailedAdd> {
   let timing: string | null = null;
   const client = new GroveIndexClient({
     url: URL_BASE,
@@ -193,15 +205,20 @@ async function add(env: DriverEnv, id: string) {
     },
   });
   const word = `quillon${id.replaceAll("-", "")}`;
-  const start = Date.now();
-  await client.put({ id, markdown: `# Harbour\n\nThe ${word} ferry leaves at dusk.` });
-  const put = Date.now() - start;
-  const saved = timing;
-  for (;;) {
-    const { hits } = await client.find({ words: word, mode: "keyword" });
-    const found = Date.now() - start;
-    if (hits.some((hit) => hit.id === id)) return { put, found, timing: saved };
-    if (found > 60_000) throw new Error("The note was not found in a minute.");
+  const began = Date.now();
+  let save: Omit<Added, "found"> | undefined;
+  try {
+    await client.put({ id, markdown: `# Harbour\n\nThe ${word} ferry leaves at dusk.` });
+    save = { began, put: Date.now() - began, timing };
+    for (;;) {
+      const { hits } = await client.find({ words: word, mode: "keyword" });
+      const found = Date.now() - began;
+      if (hits.some((hit) => hit.id === id)) return { ...save, found };
+      if (found > 60_000) throw new Error("The note was not found in a minute.");
+    }
+  } catch (error) {
+    const failed = save ?? { began, put: Date.now() - began, timing };
+    return { ...failed, saved: save !== undefined, error: describe(error) };
   }
 }
 
@@ -267,6 +284,8 @@ export default {
           return Response.json(await (await serverOf(env)).machine());
         case "/failures":
           return Response.json(await (await serverOf(env)).failures());
+        case "/work":
+          return Response.json(await (await serverOf(env)).work());
         case "/files":
           return Response.json(await (await serverOf(env)).files());
         case "/warm":

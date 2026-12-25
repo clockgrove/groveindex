@@ -230,7 +230,7 @@ A release opens, writes and hands back what the release before it wrote: the ind
 
 ## Logs
 
-The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. An `elsewhere` line comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, one, `damaged`, when the server finds [its index damaged](#a-damaged-index), and one, `undeleted`, when it [could not delete a replaced file](privacy.md#removed-documents), with the error's kind in `failure`. A [restore of a snapshot](#restore-a-snapshot) ends with one, `restored` or `restore-failed`. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first, as plain text, and a plain line when it takes a copy over: "This server now writes the index's copy." From the library, pass `log` to `startServer` to take the lines yourself.
+The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. An `elsewhere` line comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, one, `damaged`, when the server finds [its index damaged](#a-damaged-index), and one, `undeleted`, when it [could not delete a replaced file](privacy.md#removed-documents), with the error's kind in `failure`. A [restore of a snapshot](#restore-a-snapshot) ends with one, `restored` or `restore-failed`. An `upkeep` line comes after each upkeep of the folder that changed something, and a `publish` line after each publish to the [copy in a bucket](#a-copy-in-a-bucket) that took more than 2 seconds: they say [what ran beside a slow save](#what-ran-beside-a-slow-save). Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first, as plain text, and a plain line when it takes a copy over: "This server now writes the index's copy." From the library, pass `log` to `startServer` to take the lines yourself.
 
 A line never holds query text, a document's id or content, a file name, or a credential. An `unready` line holds the error's message, which can name the index folder, an embedder or a bucket. A collection the server does not have is left out, because its name is the caller's text.
 
@@ -253,7 +253,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 
 | Field | On | What it is |
 | --- | --- | --- |
-| `event` | both | `request`, `step`, `elsewhere`, `unready`, `damaged`, `undeleted`, `restored` or `restore-failed`. |
+| `event` | both | `request`, `step`, `upkeep`, `publish`, `elsewhere`, `unready`, `damaged`, `undeleted`, `restored` or `restore-failed`. |
 | `requestId` | request | A new id, also returned in the `X-Request-Id` response header. |
 | `tenant` | both | Always `default`. |
 | `keyId` | request | The API key's id. |
@@ -263,7 +263,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `collection` | both | The collection, when the path names one. |
 | `collections` | request | The collections a find over several named. |
 | `hits` | request | Hits returned, for a find. |
-| `latencyMs` | both | Time taken. |
+| `latencyMs` | both, upkeep, publish | Time taken. |
 | `computeS` | step | Time spent converting, transcribing and embedding. |
 | `status` | request | The HTTP status. |
 | `outcome` | both | `ok`, or an [error code](errors.md). A step reports the last document that failed in it. |
@@ -273,6 +273,9 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `restore`, `snapshot` | restored, restore-failed | The id of the restore and, once it is made, of its snapshot. |
 | `region`, `location`, `wantedRegion`, `restarts` | elsewhere | As in `server` of the status. |
 | `message` | unready, damaged, restored | The same in words: for `unready`, the error's own message when the reason is an error code. |
+| `work` | upkeep | What it did, below. |
+| `files`, `bytes`, `largest`, `tries` | publish | What it uploaded, below. |
+| `failed` | upkeep, publish | `true` when the work broke off, below. |
 | `usage` | both | The units used, below. |
 
 Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search or a save each of its stages. Stages can overlap. Those of a search are in the [metrics](#metrics). Those of a save:
@@ -306,6 +309,45 @@ A field with no value is left out.
 | `transcribedS` | Seconds of audio transcribed. |
 | `pages` | Pages of the paged documents processed. |
 | `price` | `{ "usd": n }` as the [hosted embedder](hosted.md)'s service reported it, or `"unknown"` when any of its responses reported none. Absent without hosted work. |
+
+### What ran beside a slow save
+
+Saves go on beside the folder's upkeep and the publishes of its copy, and share the processor, the disk and the network with them. Where saves wait for the copy, a slow publish makes them slow by itself. Such work began `latencyMs` before the `time` of its line:
+
+```json
+{
+  "time": "2026-01-05T09:31:40.112Z",
+  "event": "upkeep",
+  "latencyMs": 9120,
+  "work": [
+    { "kind": "indexes", "table": "documents_…", "latencyMs": 7480, "behind": 640 },
+    { "kind": "merge", "table": "vectors", "latencyMs": 1590, "behind": 212 }
+  ]
+}
+```
+
+One upkeep can do several things, each an entry of `work`:
+
+| Field | What it is |
+| --- | --- |
+| `kind` | `indexes`: took new rows into the table's indexes, or built an index of its vectors. `merge`: merged its files. `erasure`: wrote it again without what was removed, its indexes included. `versions`: deleted its old versions. A merge and a deletion also take new rows into the indexes, and a merge deletes old versions. |
+| `table` | The documents table, or `vectors`, the cache of vectors. |
+| `latencyMs` | The time this took. |
+| `behind` | The rows that waited outside the table's index before it: 0 for a table that is gone, whose last files it deleted. Left out when they could not be counted. |
+| `failed` | `true` when it broke off, most often because a save came between. Part of it may be done. The next upkeep does the rest. |
+
+```json
+{
+  "time": "2026-01-05T09:32:27.904Z",
+  "event": "publish",
+  "latencyMs": 45210,
+  "files": 41,
+  "bytes": 734003200,
+  "largest": { "kind": "index", "bytes": 402653184 }
+}
+```
+
+`files` and `bytes` are what the publish uploaded, without the small record that then names the files. The `kind` of the largest one is `data` (a table's rows), `index`, `manifest` (the list of a table's files), `ledger`, or `queue` (media of waiting jobs). `largest` is left out when nothing was uploaded. A publish that is tried again has one line, once it has landed: its time covers every try and the pauses between them, and `tries` says how many there were. `failed` is `true` on one that was given up, as when the server stops.
 
 ## Metrics
 

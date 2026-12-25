@@ -59,6 +59,7 @@ import { PartsAhead } from "./parts-copy.ts";
 import type { Restored } from "./contract/backup.ts";
 import type { Removal } from "./removal.ts";
 import { slots } from "./several.ts";
+import type { CopiedKind, OnPublished, Published } from "./telemetry.ts";
 
 /** A bucket, or a place below a prefix in one. */
 export interface Bucket {
@@ -604,7 +605,8 @@ async function send<T>(
 
 /**
  * Uploads under a name that must be new. A name that is taken must hold as many bytes. With
- * `check`, an earlier try may have uploaded the file, so the name is looked at first.
+ * `check`, an earlier try may have uploaded the file, so the name is looked at first. Answers
+ * whether this call uploaded it: false when the file was there, also when only a refusal says so.
  */
 export async function create(
   bucket: Bucket,
@@ -615,7 +617,7 @@ export async function create(
     check,
     sent: told,
   }: { slot: Slot; closed?: AbortSignal; check?: boolean; sent?: () => void },
-) {
+): Promise<boolean> {
   const { client } = bucket;
   const { key, size } = upload;
   const to = bucket.target(key);
@@ -636,18 +638,23 @@ export async function create(
   };
   if (check) {
     const found = await there();
-    if (found !== undefined) return same(found);
+    if (found !== undefined) {
+      same(found);
+      return false;
+    }
   }
   try {
-    if (size <= PART)
-      return void (await slot(() =>
+    if (size <= PART) {
+      await slot(() =>
         send(upload, 0, size, closed, (Body, abortSignal) =>
           client.send(
             new PutObjectCommand({ ...to, Body, ContentLength: size, IfNoneMatch: "*" }),
             { abortSignal },
           ),
         ),
-      ));
+      );
+      return true;
+    }
     const start = new CreateMultipartUploadCommand(to);
     const { UploadId } = await slot(() =>
       repeatable((abortSignal) => client.send(start, { abortSignal }), closed),
@@ -687,7 +694,9 @@ export async function create(
   } catch (error) {
     if (!refused(error)) throw error;
     same(await there());
+    return false;
   }
+  return true;
 }
 
 /**
@@ -843,12 +852,22 @@ export interface BucketCopyOptions {
    * seconds it took, its wait for another one's lock left out: none when it did not get that far.
    */
   onPublish?: () => (seconds?: number) => void;
+  /** Told what each publish sent, once it has landed or was given up. */
+  onPublished?: OnPublished;
   /** The restore that this folder publishes. */
   restored?: Restored;
   /** Set where a second server takes over by itself. */
   takeOver?: Writing;
   /** For tests: awaited by a publish once its ledger is cut, before it reads the tables. */
   afterCut?: () => Promise<void>;
+}
+
+/** What a file of the copy is, by its name there. */
+function kindOf(key: string): CopiedKind {
+  if (key.startsWith("ledger/")) return "ledger";
+  if (key.startsWith("queue/")) return "queue";
+  if (key.includes(".lance/_versions/")) return "manifest";
+  return key.includes(".lance/_indices/") ? "index" : "data";
 }
 
 /** Which file the folder's ledger is. Another one in its place is another folder. */
@@ -884,6 +903,8 @@ export class BucketCopy {
   private looked = Number.NEGATIVE_INFINITY;
   /** Whether the try that runs has sent something that no later one sends again. */
   private moved = false;
+  /** What the publish that runs has sent, in all of its tries. */
+  private carried?: { began: number } & Pick<Published, "tries" | "files" | "bytes" | "largest">;
   private publishFailure?: unknown;
   private deleteFailure?: unknown;
   private readonly closed = new AbortController();
@@ -904,9 +925,9 @@ export class BucketCopy {
       dir,
       ledger,
       closed: this.closed.signal,
-      create: (upload, check) => {
+      create: async (upload, check) => {
         this.atHome();
-        return create(bucket, upload, { slot: this.uploads, closed: this.closed.signal, check });
+        await create(bucket, upload, { slot: this.uploads, closed: this.closed.signal, check });
       },
     });
   }
@@ -1044,6 +1065,8 @@ export class BucketCopy {
         const { signal } = this.closed;
         const held = await lock(this.options.dir, "publish", { signal, timeoutMs });
         const began = performance.now();
+        this.carried ??= { began, tries: 0, files: 0, bytes: 0 };
+        this.carried.tries++;
         try {
           while (await this.attempt());
         } finally {
@@ -1051,6 +1074,7 @@ export class BucketCopy {
           held.release();
         }
         this.publishFailure = undefined;
+        this.tell();
         callers.resolve();
         pause = first;
         void this.during(this.sweep());
@@ -1060,6 +1084,7 @@ export class BucketCopy {
           !(error instanceof GroveIndexError) ||
           ["unavailable", "store_locked"].includes(error.code);
         if (this.closed.signal.aborted || !passes) {
+          this.tell(true);
           callers.reject(this.closed.signal.aborted ? this.closed.signal.reason : error);
           continue;
         }
@@ -1081,6 +1106,23 @@ export class BucketCopy {
       }
     }
     this.running = false;
+  }
+
+  /** Tells what the publish that ran has sent. */
+  private tell(failed = false) {
+    if (!this.carried) return;
+    const { began, ...sent } = this.carried;
+    this.carried = undefined;
+    const ms = performance.now() - began;
+    this.options.onPublished?.({ ms, ...sent, ...(failed && { failed }) });
+  }
+
+  private count({ key, size: bytes }: Upload) {
+    const { carried } = this;
+    if (!carried) return;
+    carried.files++;
+    carried.bytes += bytes;
+    if (bytes > (carried.largest?.bytes ?? -1)) carried.largest = { kind: kindOf(key), bytes };
   }
 
   /** The record this folder last landed, read again when another program of the folder swapped. */
@@ -1565,7 +1607,8 @@ export class BucketCopy {
           const sent = () => {
             if (!upload.key.includes(id)) this.moved = true;
           };
-          await create(bucket, upload, { slot: this.uploads, closed: stop, check, sent });
+          const o = { slot: this.uploads, closed: stop, check, sent };
+          if (await create(bucket, upload, o)) this.count(upload);
           this.sent.add(upload.key);
           sent();
         },

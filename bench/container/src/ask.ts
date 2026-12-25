@@ -1,5 +1,17 @@
 /** Shell scripts that ask the machine of a running server about it. */
 
+/** The last lines of the server's log that match. Fails when the log cannot be read, not when none do. */
+const logged = (pattern: string, most: number, log: string) => `found=$(grep -E '${pattern}' ${log})
+  status=$?
+  [ $status -le 1 ] || exit $status
+  printf '%s\\n' "$found" | tail -n ${most}`;
+
+const LOG = "/tmp/server.log";
+/** The log's lines of upkeeps and slow publishes. */
+export const work = (log = LOG) => logged('"event":"(upkeep|publish)"', 5000, log);
+/** The last requests that failed, as the server logged them: request, id and reason. */
+export const failures = (log = LOG) => logged('"failure":', 5, log);
+
 /** The index folder's files, newest first, how many data files each table has, and those its newest version names in vain. */
 export const FILES = `cd /data
   find . -name '*.lance' -type d | while read -r table; do

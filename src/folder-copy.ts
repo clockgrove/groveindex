@@ -56,7 +56,7 @@ import {
 } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
 import { copyRequests } from "./metrics.ts";
-import { operation, staged } from "./telemetry.ts";
+import { type OnPublished, operation, staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
@@ -92,6 +92,8 @@ export type CopySettings = PlaceSettings & {
   };
   /** A takeover by this server, which has no `takeOver`, ends that others take over by themselves. */
   endsTakeOver?: boolean;
+  /** Told what each publish of the copy sent, once it is over. */
+  onPublished?: OnPublished;
   /** Where the program that publishes the copy keeps snapshots of it, and how often it takes one. */
   backup?: BackupSettings;
 };
@@ -261,6 +263,8 @@ export class FolderCopy {
   private readonly shows?: (versions: Map<string, number>) => void;
   /** Told when each publish begins, and through what it answers when that is over. */
   private readonly published?: () => (seconds?: number) => void;
+  /** Told what each publish of the copy sent, once it is over. A server sets it on an open one too. */
+  onPublished?: OnPublished;
   /** The mark of the record that was last told. */
   private shown?: string;
   /** What the other programs of the folder were last told. */
@@ -278,6 +282,7 @@ export class FolderCopy {
     this.ledger = ledger;
     this.bucket = copyBucket(settings);
     this.takeOver = settings.takeOver;
+    this.onPublished = settings.onPublished;
     this.savedInCopy = settings.savedInCopy === true;
     this.shows = settings.savedInCopy ? shows : undefined;
   }
@@ -416,6 +421,7 @@ export class FolderCopy {
         format: FOLDER_FORMAT_VERSION,
         onFailure: (error) => this.failed(error),
         ...(this.published && { onPublish: this.published }),
+        onPublished: (sent) => this.onPublished?.(sent),
         ...(this.takeOver && { takeOver: { url: this.takeOver.url } }),
       });
       try {
@@ -522,6 +528,7 @@ export class FolderCopy {
           },
           publish: () => this.reach(),
           signs: () => this.copy!.signs(),
+          ...(this.onPublished && { onPublished: this.onPublished }),
           ...(this.takeOver && { takeOver: { url: this.takeOver.url } }),
           signal,
         }),

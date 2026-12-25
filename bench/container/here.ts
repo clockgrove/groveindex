@@ -105,6 +105,11 @@ export class ServerHere {
               .filter((line) => line.includes('"failure":'))
               .slice(-5)
               .join("\n"),
+          work: async () =>
+            (await docker("logs", this.name))
+              .split("\n")
+              .filter((line) => /"event":"(upkeep|publish)"/.test(line))
+              .join("\n"),
           files: () => ask(FILES),
           kill: () => this.kill(),
           damage: async () => {

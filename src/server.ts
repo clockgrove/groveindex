@@ -152,8 +152,14 @@ function invalidBodyMessage(issues: Issue[]): string {
   return `Unknown key "${found.key}"${where ? where : " in the request body"}.`;
 }
 
+/** A publish that took longer than this gets a line in the log. */
+const SLOW_PUBLISH_MS = 2_000;
+
 export interface ServerOptions
-  extends Omit<TenantOptions, "onStep" | "onDamage" | "onUndeleted" | "onBeside"> {
+  extends Omit<
+    TenantOptions,
+    "onStep" | "onDamage" | "onUndeleted" | "onBeside" | "onUpkeep" | "onPublished"
+  > {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */
@@ -522,6 +528,30 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     },
     onUndeleted: (error) => log({ event: "undeleted", failure: failureOf(error) }),
     onBeside: (stage) => metrics.beside(stage),
+    onUpkeep: (ms, work) =>
+      log({
+        event: "upkeep",
+        latencyMs: Math.round(ms),
+        work: work.map(({ kind, table, ms, behind, failed }) => ({
+          kind,
+          table,
+          latencyMs: Math.round(ms),
+          behind,
+          failed,
+        })),
+      }),
+    onPublished: ({ ms, tries, files, bytes, largest, failed }) => {
+      if (ms <= SLOW_PUBLISH_MS) return;
+      log({
+        event: "publish",
+        latencyMs: Math.round(ms),
+        tries: tries > 1 ? tries : undefined,
+        files,
+        bytes,
+        largest,
+        failed,
+      });
+    },
     onStep: (collection, job, op) => {
       metrics.step(op);
       log({
