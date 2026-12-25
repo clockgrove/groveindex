@@ -47,7 +47,16 @@ export const LOCAL = {
   resets: "name TEXT PRIMARY KEY, value INTEGER NOT NULL",
 } as const;
 
+const of = (field: keyof Removal) => `json_extract(record, '$.${field}')`;
+/** What an erasure waits for: 2 may wait for a rebuild, 1 holds only earlier versions and wrote nothing yet. */
+const WAITS = `(CASE WHEN ${of("rebuilding")} IS NOT NULL THEN 2
+  WHEN ${of("replaced")} AND ${of("rewrittenAt")} = 0 THEN 1 ELSE 0 END)`;
+/** When it was made or its files were written again, whichever is later. */
+const LAST = `max(${of("at")}, ${of("rewrittenAt")})`;
+
 const INDEXES = [
+  `erasures_next ON erasures(${WAITS}, ${LAST})`,
+  `erasures_since ON erasures(${of("at")}) WHERE ${of("replaced")} IS NULL`,
   "documents_waiting ON documents(collection, id) WHERE state = 'waiting'",
   "documents_order ON documents(seq) WHERE state = 'waiting'",
   "documents_file ON documents(file) WHERE state = 'waiting'",
@@ -315,6 +324,34 @@ export class Ledger {
     return this.all("SELECT record FROM erasures ORDER BY rowid").map(({ record }) =>
       parsed(record),
     );
+  }
+
+  /**
+   * The erasures of which one is due when any is: the oldest of each kind of waiting, and every one
+   * that a rebuild may hold back. Read without the lists that a record holds.
+   */
+  nextErasures(): Pick<Removal, "at" | "rewrittenAt" | "replaced" | "rebuilding">[] {
+    const fields = (["at", "rewrittenAt", "replaced", "rebuilding"] as const)
+      .map((field) => `${of(field)} AS ${field}`)
+      .join(", ");
+    const oldest = `SELECT ${fields} FROM erasures WHERE ${WAITS} = ? ORDER BY ${LAST}`;
+    return [
+      ...[0, 1].flatMap((waits) => this.all(`${oldest} LIMIT 1`, waits)),
+      ...this.all(oldest, 2),
+    ].map(({ at, rewrittenAt, replaced, rebuilding }) => ({
+      at: Number(at),
+      rewrittenAt: Number(rewrittenAt),
+      ...(replaced ? { replaced: true as const } : {}),
+      ...(rebuilding !== null && { rebuilding: String(rebuilding) }),
+    }));
+  }
+
+  /** When the oldest removal that is still to erase was made. The earlier version of a document that was saved again is not one. */
+  oldestRemoval(): number | undefined {
+    const row = this.get(
+      `SELECT ${of("at")} AS at FROM erasures WHERE ${of("replaced")} IS NULL ORDER BY ${of("at")} LIMIT 1`,
+    );
+    return row && Number(row.at);
   }
 
   /** Records what an erasure has to do, or with no record that it is done. */

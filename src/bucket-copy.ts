@@ -1399,7 +1399,7 @@ export class BucketCopy {
       await beating.stop();
       const marks = ledger.marks();
       const now = await readCurrent(bucket, signal);
-      if (now?.record.mark !== marks.landed) return false;
+      if (!now || now.record.mark !== marks.landed) return false;
       beating = this.beating();
       // A part goes to the copy ahead of its job beside publishes, and is listed under this lock:
       // what is listed by now is named below, and what comes later is sent after these deletes.
