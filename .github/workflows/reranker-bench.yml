@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       reranker:
-        description: One reranker by its full name, or all
+        description: Rerankers by their full names with spaces between, or all
         default: all
 
 concurrency:
@@ -52,7 +52,7 @@ jobs:
           AI_GATEWAY_API_KEY: ${{ startsWith(matrix.reranker, 'gateway/') && secrets.AI_GATEWAY_API_KEY || '' }}
           OPENROUTER_API_KEY: ${{ startsWith(matrix.reranker, 'openrouter/') && secrets.OPENROUTER_API_KEY || '' }}
         run: |
-          if [ "$ONLY" != all ] && [ "$ONLY" != "$RERANKER" ]; then
+          if [ "$ONLY" != all ] && [[ " $ONLY " != *" $RERANKER "* ]]; then
             echo "Not asked for."
             exit 0
           fi
