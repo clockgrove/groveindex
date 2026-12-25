@@ -108,6 +108,8 @@ const TIDY_MS = 60_000;
  * files it no longer names, or of every file that nothing names.
  */
 type Until = "landed" | "deleted" | "tidied";
+/** How far the publish after a save has to be: a removal can have to wait for the deletes too. */
+export type Confirmed = Exclude<Until, "tidied">;
 
 /** The client reports a failed upload through its error. Its own lines on the console say it twice. */
 const quiet = { trace() {}, debug() {}, info() {}, warn() {}, error() {} };
@@ -246,8 +248,8 @@ export class FolderCopy {
    *
    * With `savedInCopy` the bucket must answer, and `shows` is told what the copy holds then and
    * after every publish. The folder is published before the start is over, unless it was just made
-   * what the copy holds: its own base of the ledger then comes with the first save, or after a
-   * while without one, and the deletes after it beside the searches.
+   * what the copy holds: its own base of the ledger then comes with the first save or snapshot, or
+   * after a while without one, and the deletes after it beside the searches.
    */
   static async open(
     dir: string,
@@ -581,9 +583,9 @@ export class FolderCopy {
     await this.notFirst();
     this.show(copy);
     if (until === "tidied") return this.tidied(copy);
-    if (base === undefined && !this.untidy(taken)) return true;
-    if (until === "landed") this.tidySoon(copy, base !== undefined);
-    else await this.tidied(copy);
+    if (base !== undefined || this.untidy(taken)) this.tidySoon(copy, base !== undefined);
+    // Also those that another publish began: its base can hold this caller's work.
+    if (until === "deleted") await this.tidying;
     return true;
   }
 
@@ -597,23 +599,24 @@ export class FolderCopy {
     );
   }
 
-  /** The deletes that go on beside the saves that asked for them. */
+  /** The deletes that go on beside the saves that asked for them. A removal can wait for them. */
   private tidying?: Promise<void>;
   private tidyAgain = false;
 
   /** Has the deletes go on beside the caller. With `anew`, those that run do not count for it. */
   private tidySoon(copy: BucketCopy, anew: boolean) {
     this.tidyAgain ||= anew;
-    this.tidying ??= (async () => {
+    if (this.tidying) return;
+    this.tidying = (async () => {
       do {
         this.tidyAgain = false;
         await this.tidied(copy);
       } while (this.tidyAgain);
-    })()
-      .catch((error) => this.failed(error))
-      .finally(() => {
-        this.tidying = undefined;
-      });
+    })().finally(() => {
+      this.tidying = undefined;
+    });
+    // Whoever waits for them gets the error too.
+    this.tidying.catch((error) => this.failed(error));
   }
 
   /** Has the copy let go of every file that nothing names, and answers whether it could. */
@@ -696,10 +699,16 @@ export class FolderCopy {
    * Where a save waits for the copy: answers once the copy holds everything committed before the
    * call. While the bucket cannot be reached this waits, and the publish is tried again. Fails
    * with `store_locked` when another server has taken the copy over: nothing is then confirmed.
-   * With `until`, it also waits for the deletes that follow.
+   * With `deleted`, it also waits for the deletes that follow. In `confirmedLater` it only notes
+   * how far the caller there has to wait.
    */
-  async confirmed(wait?: CopyWait, until: Until = "landed"): Promise<void> {
-    if (!this.savedInCopy || later.getStore()) return;
+  async confirmed(wait?: CopyWait, until: Confirmed = "landed"): Promise<void> {
+    if (!this.savedInCopy) return;
+    const put = later.getStore();
+    if (put) {
+      if (until === "deleted") put.until = until;
+      return;
+    }
     this.admit();
     this.reaching++;
     const sent = (async () => {
@@ -860,14 +869,20 @@ export class FolderCopy {
   }
 }
 
-const later = new AsyncLocalStorage<true>();
+const later = new AsyncLocalStorage<{ until: Confirmed }>();
 
 /**
  * Runs a write whose caller waits for the folder's copy itself, after it: with `FolderCopy.confirmed`,
  * once the write has left a queue that others wait in. Writes that end together then share one
- * change of the copy.
+ * change of the copy. `until` is how far that wait has to go.
  */
-export const confirmedLater = <T>(write: () => Promise<T>): Promise<T> => later.run(true, write);
+export async function confirmedLater<T>(
+  write: () => Promise<T>,
+): Promise<{ result: T; until: Confirmed }> {
+  const put: { until: Confirmed } = { until: "landed" };
+  const result = await later.run(put, write);
+  return { result, until: put.until };
+}
 
 const noFolder = (dir: string, what: string) =>
   new GroveIndexError(

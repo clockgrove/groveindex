@@ -225,6 +225,44 @@ test("a server that took the copy over answers searches before its first publish
   await third.stop();
 });
 
+test("a removal of a document that a restore left out is answered once the bucket has let go of its name", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, serve } = await place(t);
+  const backup = ["--backup", `${s3.root}/backup`];
+  const first = await serve(backup);
+  await first.client.put(note("kept"));
+  const id = await first.client.takeSnapshot();
+  await until(async () => (await first.client.snapshots()).snapshots.some((s) => s.id === id));
+  await first.client.put(note("left-out"));
+  await first.client.restoreSnapshot(id);
+  await first.closed;
+
+  const second = await serve(backup);
+  await second.client.put(note("later"));
+  await until(async () => (await second.client.status()).removal?.complete === true);
+  const deleting = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  s3.onDelete(async () => {
+    deleting.resolve();
+    await held.promise;
+  });
+  let answered = false;
+  const removing = second.client.remove(["left-out"]).then(() => {
+    answered = true;
+  });
+  await deleting.promise;
+  // The new base has landed, and the old one still names the document.
+  await sleep(1_000);
+  assert.equal(answered, false);
+  assert.equal((await second.client.status()).removal?.complete, false);
+  held.resolve();
+  await removing;
+  assert.deepEqual((await second.client.status()).removal?.complete, true);
+  await second.stop();
+});
+
 test("a server on another place for the index is one of its own beside the first, and goes back to an older index", {
   timeout,
   skip: noBucket,
