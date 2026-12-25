@@ -1061,10 +1061,13 @@ async function main() {
         await whileChanging(size);
         console.log(`At the end: ${await call<string>("/machine")}`);
         await place(size);
-        // A request sent again makes its search slow, so the times above are read with this count.
-        const again = /^groveindex_embed_retries_total (\d+)$/m.exec(
-          await call<string>("/metrics"),
+        const metrics = await call<string>("/metrics");
+        const held = Number(/^process_resident_memory_bytes (\S+)$/m.exec(metrics)?.[1]);
+        puts.push(
+          `Memory of the server on \`${size}\` (${kind}) at the end: ${Math.round(held / 1e6)} MB.`,
         );
+        // A request sent again makes its search slow, so the times above are read with this count.
+        const again = /^groveindex_embed_retries_total (\d+)$/m.exec(metrics);
         puts.push(`Embedding requests sent again on \`${size}\` (${kind}): ${again?.[1]}.`);
         if (size !== sizesOf(kind)[0]) continue;
         // A server serves one collection, so the other needs a server of its own on the same index.
