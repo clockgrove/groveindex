@@ -104,13 +104,15 @@ it("a server without a copy goes on, and its status and errors say what to do", 
   await client.put([{ id: "a", markdown: "a granite bridge" }]);
   assert.equal((await client.status()).damaged, undefined);
   const table = (await readdir(index)).find((name) => name.startsWith("documents_"))!;
-  const data = join(index, table, "data");
-  for (const name of await readdir(data)) await rm(join(data, name));
-  const failure = { code: "store_corrupt", hint: /gidx index --rebuild/ };
+  // Searches read the text's index, and the status does not.
+  const indexes = join(index, table, "_indices");
+  for (const entry of await readdir(indexes, { recursive: true, withFileTypes: true }))
+    if (entry.isFile()) await rm(join(entry.parentPath, entry.name));
   let damaged: { table: string; hint: string } | undefined;
   await until(async () => {
-    await assert.rejects(client.get({ id: "a" }), failure);
-    damaged = (await client.status().catch(() => undefined))?.damaged;
+    const failure = { code: "store_corrupt", hint: /gidx index --rebuild/ };
+    await assert.rejects(client.find({ words: "granite" }), failure);
+    ({ damaged } = await client.status());
     return damaged !== undefined;
   });
   assert.equal(`${damaged!.table}.lance`, table);
