@@ -4,6 +4,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { percentile } from "../bench/container/percentile.ts";
 import { changing } from "../bench/container/proof.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -31,12 +32,12 @@ try {
     );
   console.log(`${(await index.status()).documents} documents of three passages`);
   const { answered, visible } = await changing({ client: index }, ids, "part", minutes);
-  const at = (times: number[], p: number) =>
-    `${times.toSorted((a, b) => a - b)[Math.ceil((p / 100) * times.length) - 1]} ms`;
   console.log(`| ${visible.length} patches | Median | 95% within | Longest |`);
   console.log("| --- | ---: | ---: | ---: |");
   for (const [label, times] of Object.entries({ Answered: answered, Visible: visible }))
-    console.log(`| ${label} | ${[50, 95, 100].map((p) => at(times, p)).join(" | ")} |`);
+    console.log(
+      `| ${label} | ${[50, 95, 100].map((p) => `${percentile(times, p)} ms`).join(" | ")} |`,
+    );
 } finally {
   await index.close();
   await rm(root, { recursive: true, force: true });
