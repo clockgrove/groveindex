@@ -771,7 +771,8 @@ test("a refresh that began before a save or a removal does not undo it", { timeo
   began = first.ledger.last();
   const again = first.index.sync(listing("again"));
   await until(async () => first.ledger.last() > began);
-  assert.equal((await second.index.remove({ all: true })).removed, 1);
+  // It takes what is there then: the first batch, and the document from before.
+  assert.equal((await second.index.sync({ documents: [] })).removed, 65);
   await again;
   assert.deepEqual(await texts(), ["again"]);
   assert.equal((await ids(first.index)).length, 65);
