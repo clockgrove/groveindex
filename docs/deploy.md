@@ -50,7 +50,7 @@ That model is for English only. For other languages, set these before you load d
 - `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
 - `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
 
-The local text model of the full image reads other languages; its reranker reads English only. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
+The local text model of the full image reads other languages. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
 
 ## The language of recordings
 
@@ -94,7 +94,7 @@ Searches and saves go on during the update:
 2. Once it is ready, the proxy sends it every new request. The first server answers the requests it has, finishes its step and stops.
 3. The first server starts again with the new settings. Once it is ready it gets the requests back, and the second one stops the same way.
 
-A search never waits for a server to start. A save can wait while the other server finishes its step. A document that a stopping server does not finish within 30 seconds is indexed again by the other one. With the index in a bucket, a save can fail with `store_locked` until the other server has stopped; send it again.
+A search never waits for a server to start. A save can wait while the other server finishes its step. A document that a stopping server does not finish within 30 seconds is indexed again by the other one.
 
 A new version that does not get ready gets no request. The script shows its last log lines, removes it and ends with an error, while the server before it goes on answering. That is the case when the server exits, when its models do not load, when it cannot read the [index format](concepts.md#index-format), and when it [uses another embedder](#change-the-embedder) than the index was built with. A server has 10 minutes to get ready before the script gives it up; set `GROVEINDEX_START_PERIOD` to change that, such as `20m`.
 
@@ -103,6 +103,7 @@ A new version that does not get ready gets no request. The script shows its last
 - **After a restart of the machine during an update**, the first server alone answers. It runs the old version or the new one, or does not run at all if the restart came while it was being replaced. Run the script again then too.
 - **The index stays the same.** The script refuses a changed `GROVEINDEX_DATA`, `GROVEINDEX_INDEX` or `GROVEINDEX_COLLECTION`.
 - **The machine needs memory for two servers** during an update.
+- **With `GROVEINDEX_SAVED_IN_COPY`** two servers cannot share the index, as each start takes it over. The script then says that the new version did not get ready, and the first server goes on. Update with `docker compose up --detach groveindex`: nothing is answered until the new server is ready.
 - **The proxy's settings**, the domain and the ports, need `docker compose up --detach --wait`. That command also applies a new image, but nothing answers until the new server is ready.
 
 ### Change the embedder
@@ -168,8 +169,6 @@ npm run deploy -- --secrets-file secrets.env
 
 The deploy creates the bucket, the Durable Objects and the Container. It needs no dashboard, and running it again [updates them](#updates). The server then starts by itself, which can take 15 minutes, or at once with the first request that carries a key: [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
 
-An index that an earlier version of the template kept in the bucket, written there by LanceDB itself, is refused when the server starts, with `index_format_unsupported`: use an empty bucket or another prefix in `GROVEINDEX_COPY`, and send the documents again.
-
 The Worker checks the key or token of every request before it passes it on. Without one the answer is 401.
 
 ### Always on
@@ -177,6 +176,7 @@ The Worker checks the key or token of every request before it passes it on. With
 The server runs until you delete it. The Durable Object looks after it with an alarm every minute, a cron trigger sets that alarm again should it be lost, and:
 
 - **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server takes the index over in the bucket and downloads it; nothing that was answered is lost with the old disk. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. A large index takes longer to download: in [our runs](bench.md#measured-on-cloudflare) of the full image on `standard-2`, the first search was answered 20 seconds after a kill with 1,000 documents, 53 with 10,000 and 94 with 100,000. On `standard-4` it was 18, 17 and 44 seconds.
+- **It repairs a damaged index.** A server that finds a file of its index missing or unreadable ends, and the next one [restores the index from the bucket](operations.md#a-damaged-index).
 - **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes, or when you deploy a change. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
 
 No request can stop the server. `status` answers `server`: in `restarts`, how many times it stopped by itself and was started again since the last update, and in `region` and `location`, where it runs.

@@ -190,6 +190,19 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
       assert.equal(syncs.length, 3);
       assert.deepEqual([sent.length, uploaded().length, jobs()], [3, 3, 1]);
     }),
+    t.test("from the client, while its parts are on their way", async (t) => {
+      const { client, syncs, uploaded, hold, jobs } = await place(t);
+      const parts = hold();
+      const syncing = syncSource(client(undefined, 3), recording());
+      await parts.arrived;
+      setTimeout(parts.release, 65_000);
+      const done = await syncing;
+      assert.equal(done.written, 1);
+      assert.equal(done.errors, undefined);
+      // The listing, the document, and the document again.
+      assert.equal(syncs.length, 3);
+      assert.deepEqual([new Set(uploaded()).size, jobs()], [3, 1]);
+    }),
     t.test("with rebuild, which empties the index once", async (t) => {
       const { client, syncs, busy, jobs } = await place(t);
       await busy();

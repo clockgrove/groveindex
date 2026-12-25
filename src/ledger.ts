@@ -7,8 +7,10 @@
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { GroveIndexError } from "./errors.ts";
+import { type Held, shareFolder } from "./ledger-lock.ts";
 import type { Removal } from "./removal.ts";
 import type { FieldValue, JobRecord } from "./store.ts";
+import { spent } from "./telemetry.ts";
 
 /** The tables a copy of the ledger carries. A change file needs each to have a primary key. */
 export const COPIED = {
@@ -39,6 +41,8 @@ export const LOCAL = {
   home: "mark TEXT NOT NULL",
   /** Parts sent to the copy ahead of the job that names them, and whether each is there. */
   ahead: "name TEXT PRIMARY KEY, done INTEGER NOT NULL",
+  /** The erasures written since a publish cut the ledger, and whether one was rewritten or done. */
+  erasing: "n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, went INTEGER NOT NULL",
   /** Work that is done here and not yet in the copy, with the outbox number that carries each. */
   unpublished: "seq INTEGER PRIMARY KEY, n INTEGER NOT NULL, removal INTEGER NOT NULL",
   /** The waiting saves that a caller's program is preparing, and which program. */
@@ -147,6 +151,8 @@ const parsed = (text: unknown) => (text == null ? undefined : JSON.parse(String(
 const IN = "(SELECT value FROM json_each(?))";
 
 const SQLITE_BUSY = 5;
+/** SQLITE_CORRUPT and SQLITE_NOTADB. */
+const UNREADABLE = [11, 26];
 const isBusy = (error: unknown) => (error as { errcode?: number }).errcode === SQLITE_BUSY;
 /** `store_locked` for a transaction that another program's outlasted, else the error itself. */
 const locked = (error: unknown) =>
@@ -189,9 +195,20 @@ export class Ledger {
   /** Work marked done in the open transaction, and whether each is a removal. */
   private settledNow: [seq: number, removal: number][] = [];
 
-  /** Opens the ledger of the folder `dir`, making it when there is none. */
-  constructor(dir: string) {
-    this.db = new DatabaseSync(join(dir, "ledger.db"), { timeout: BUSY_MS });
+  private readonly shared?: Held;
+
+  /**
+   * Opens the ledger of the folder `dir`, making it when there is none. With `owned`, the caller holds
+   * the folder alone.
+   */
+  constructor(dir: string, { owned = false } = {}) {
+    if (!owned) this.shared = shareFolder(dir, BUSY_MS);
+    try {
+      this.db = new DatabaseSync(join(dir, "ledger.db"), { timeout: BUSY_MS });
+    } catch (error) {
+      this.shared?.release();
+      throw error;
+    }
     try {
       for (const [name, value] of Object.entries(SETTINGS)) {
         patiently(() => this.db.exec(`PRAGMA ${name} = ${value}`));
@@ -206,13 +223,19 @@ export class Ledger {
         this.db.exec(`CREATE TABLE IF NOT EXISTS ${name}(${columns})`);
       for (const index of INDEXES) this.db.exec(`CREATE INDEX IF NOT EXISTS ${index}`);
     } catch (error) {
-      this.db.close();
+      this.close();
+      if (UNREADABLE.includes((error as { errcode?: number }).errcode ?? 0))
+        throw new GroveIndexError("store_corrupt", `The ledger in ${dir} is damaged.`, {
+          hint: "Nothing was changed. Where the index has a copy in a bucket, go back to it with a new, empty folder: give that to `gidx serve --saved-in-copy`, or to `gidx adopt` for a copy that follows in the background. Else restore a backup.",
+          cause: error,
+        });
       throw locked(error);
     }
   }
 
   close() {
     this.db.close();
+    this.shared?.release();
   }
 
   private all(sql: string, ...values: SQLInputValue[]) {
@@ -230,6 +253,7 @@ export class Ledger {
   write<T>(work: () => Sync<T>): T {
     if (this.open) return work();
     this.settledNow = [];
+    const began = performance.now();
     const sessions = Object.keys(COPIED).map((table) => this.db.createSession({ table }));
     try {
       this.db.exec("BEGIN IMMEDIATE");
@@ -254,6 +278,7 @@ export class Ledger {
     } finally {
       this.open = false;
       for (const session of sessions) session.close();
+      spent("ledger", began);
     }
   }
 
@@ -355,7 +380,7 @@ export class Ledger {
   }
 
   /** Records what an erasure has to do, or with no record that it is done. */
-  erasure(id: string, record?: unknown) {
+  erasure(id: string, record?: Removal) {
     this.write(() => {
       if (record === undefined) this.all("DELETE FROM erasures WHERE id = ?", id);
       else
@@ -364,16 +389,35 @@ export class Ledger {
           id,
           JSON.stringify(record),
         );
-      this.all(
-        `INSERT INTO counter VALUES ('erasures', 1)
-         ON CONFLICT (name) DO UPDATE SET value = value + 1`,
-      );
+      if (this.copied())
+        this.all(
+          "INSERT OR REPLACE INTO erasing(id, went) VALUES (?, ?)",
+          id,
+          Number(!record || record.rewrittenAt > 0),
+        );
     });
   }
 
-  /** How often an erasure was recorded, changed or dropped: a publish sees by it whether one was since its cut. */
-  erasureWrites(): number {
-    return Number(this.get("SELECT value FROM counter WHERE name = 'erasures'")?.value ?? 0);
+  /** The number of the last write of an erasure, which a publish notes when it cuts the ledger. */
+  lastErasing(): number {
+    return Number(this.get("SELECT ifnull(max(n), 0) AS n FROM erasing")?.n);
+  }
+
+  /**
+   * The erasures recorded or added to after the write `n`, as they are now. Nothing when one was
+   * rewritten or done since: its record then no longer says all that a ledger from before needs.
+   */
+  erasuresSince(n: number): Removal[] | undefined {
+    if (this.get("SELECT 1 FROM erasing WHERE n > ? AND went = 1", n)) return undefined;
+    return this.all(
+      "SELECT record FROM erasing JOIN erasures USING (id) WHERE n > ? ORDER BY n",
+      n,
+    ).map(({ record }) => parsed(record));
+  }
+
+  /** Forgets the writes of erasures up to `n`: the copy's ledger has them. */
+  dropErasing(n: number) {
+    this.write(() => this.all("DELETE FROM erasing WHERE n <= ?", n));
   }
 
   /** The state of each of these numbers that the ledger still holds. */

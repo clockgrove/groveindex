@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -14,12 +14,15 @@ import { S3Client } from "@aws-sdk/client-s3";
 import {
   type Applied,
   adopt,
+  askRepair,
   type Bucket,
   BucketCopy,
   follow,
   holdsOlderIndex,
   OWN,
   readCurrent,
+  repairAsked,
+  repairDone,
   Replaced,
   versionsOf,
 } from "./bucket-copy.ts";
@@ -27,10 +30,11 @@ import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
+import { type Held, ownFolder } from "./ledger-lock.ts";
+import { staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
-import type { Removal } from "./removal.ts";
 
 /** Where a folder's copy is kept: an `s3://bucket/prefix` address, its endpoint and credentials. */
 export type CopySettings = ObjectStoreSettings & {
@@ -46,6 +50,8 @@ export type CopySettings = ObjectStoreSettings & {
 const LOOK_MS = 1_000;
 /** How long a save waits for the copy: with its other work, less than a proxy waits for an answer. */
 const CONFIRM_MS = 60_000;
+/** One save's wait for the copy: when it ends, set as it begins. All that the save waits for shares it. */
+export type CopyWait = { until?: number };
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -371,7 +377,7 @@ export class FolderCopy {
    * call. While the bucket cannot be reached this waits, and the publish is tried again. Fails
    * with `store_locked` when another server has taken the copy over: nothing is then confirmed.
    */
-  async confirmed(): Promise<void> {
+  async confirmed(wait?: CopyWait): Promise<void> {
     if (!this.savedInCopy || later.getStore()) return;
     this.admit();
     this.reaching++;
@@ -388,10 +394,9 @@ export class FolderCopy {
       }
     })();
     // The publish goes on after the caller's time is up: its save is then in the copy later.
-    const limit = AbortSignal.timeout(CONFIRM_MS);
-    const late = Promise.withResolvers<never>();
-    const stop = () =>
-      late.reject(
+    await this.inTime(
+      sent,
+      () =>
         new GroveIndexError(
           "unavailable",
           "The index's copy in the bucket did not confirm the save in time. It may still be kept.",
@@ -399,15 +404,28 @@ export class FolderCopy {
             hint: "Send it again, or run the command again: that is safe, and it is answered once the copy has it.",
           },
         ),
-      );
+      wait,
+    );
+  }
+
+  /** Answers with `work`, or fails when the save's time is up or its caller has gone. `work` goes on. */
+  private async inTime(
+    work: Promise<void>,
+    late: () => GroveIndexError,
+    wait: CopyWait = {},
+  ): Promise<void> {
+    wait.until ??= performance.now() + CONFIRM_MS;
+    const limit = AbortSignal.timeout(Math.max(0, Math.ceil(wait.until - performance.now())));
+    const over = Promise.withResolvers<never>();
+    const stop = () => over.reject(late());
     limit.addEventListener("abort", stop, { once: true });
     const ended = endSignal();
     if (ended?.aborted) stop();
     ended?.addEventListener("abort", stop, { once: true });
-    sent.catch(() => {});
-    late.promise.catch(() => {});
+    work.catch(() => {});
+    over.promise.catch(() => {});
     try {
-      await Promise.race([sent, late.promise]);
+      await staged("copy", () => Promise.race([work, over.promise]));
     } finally {
       limit.removeEventListener("abort", stop);
       ended?.removeEventListener("abort", stop);
@@ -416,20 +434,86 @@ export class FolderCopy {
 
   /**
    * Where a save waits for the copy: answers when the copy holds these parts, which a job is about
-   * to name. They go beside publishes, so no other save waits for them.
+   * to name. They go beside publishes, so no other save waits for them. When the save's time is up
+   * they are still sent, and the same save sent again goes on from there.
    */
-  async ahead(parts: { key: string; from: string }[]): Promise<void> {
+  async ahead(parts: { key: string; from: string }[], wait?: CopyWait): Promise<void> {
     if (!this.savedInCopy || !parts.length) return;
     this.admit();
-    const copy = await this.connect();
-    this.admit();
-    await copy.ahead.send(parts);
+    const sent = (async () => {
+      const copy = await this.connect();
+      this.admit();
+      await copy.ahead.send(parts);
+    })();
+    await this.inTime(
+      sent,
+      () =>
+        new GroveIndexError(
+          "unavailable",
+          "The index's copy in the bucket did not take the document's media in time.",
+          {
+            hint: "Send it again: what the copy has is not sent twice.",
+            details: { unconfirmed: true },
+          },
+        ),
+      wait,
+    );
   }
 
   /** Lets the copy go of parts sent ahead whose job never came. Not once the copy was lost. */
   forgetAhead() {
     if (this.replaced || !this.copy) return;
     if (this.copy.ahead.orphans()) this.soon();
+  }
+
+  private readonly closing = new AbortController();
+
+  /**
+   * After a table of the folder was found damaged: asks the next start to restore every file from
+   * the copy, and answers once the bucket has the request. False when the copy cannot repair the
+   * folder: it lacks a file itself, or another server writes it. While the bucket cannot be reached
+   * this waits.
+   */
+  async askRepair(table: string): Promise<boolean> {
+    const { signal } = this.closing;
+    for (let pause = LOOK_MS; !signal.aborted; pause = Math.min(2 * pause, CONFIRM_MS)) {
+      try {
+        const copy = await this.connect();
+        if (this.replaced || !(await copy.complete())) return false;
+        // The bucket's request ends with the first server that is whole. This one is for the folder.
+        await writeFile(join(this.dir, REPAIRING), "").catch(() => {});
+        await askRepair(this.bucket, table, signal);
+        return true;
+      } catch (error) {
+        if (error instanceof Replaced) this.failed(error);
+        if (
+          error instanceof GroveIndexError &&
+          !["unavailable", "store_locked"].includes(error.code)
+        )
+          return false;
+      }
+      await sleep(pause, undefined, { signal, ref: false }).catch(() => {});
+    }
+    return false;
+  }
+
+  /** The folder was restored and found whole. */
+  async repaired(): Promise<void> {
+    await repairDone(this.bucket);
+    await rm(join(this.dir, REPAIRING), { force: true });
+  }
+
+  /**
+   * The folder was restored and is still damaged. Its next start downloads only what it lacks:
+   * all of it again would be as damaged.
+   */
+  unrepaired(): Promise<void> {
+    return writeFile(join(this.dir, REPAIRING), TRIED);
+  }
+
+  /** Whether a table of the folder is not the one that the copy holds, or a later version of it. */
+  async strays(table: string): Promise<boolean> {
+    return !this.replaced && (await this.connect()).strays(table);
   }
 
   /** Publishes after the answer. */
@@ -443,6 +527,7 @@ export class FolderCopy {
    */
   async close(): Promise<void> {
     clearInterval(this.timer);
+    this.closing.abort();
     this.opened?.then((copy) => copy.close()).catch(() => {});
     const ended = this.copy?.close();
     this.bucket.close();
@@ -473,62 +558,51 @@ const noFolder = (dir: string, what: string) =>
  * copy over at the same moment.
  */
 export async function adoptCopy(dir: string, settings: CopySettings): Promise<Applied> {
-  // The folder is adopted once the erasure below is recorded. Until then this file says that
+  // The folder is adopted once its ledger is restored. Until then this file says that
   // an adopt began, and the command starts again on such a folder.
   const began = join(dir, ADOPTING);
-  if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
-    throw noFolder(dir, "take a copy over");
+  const refuse = () => {
+    if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
+      throw noFolder(dir, "take a copy over");
+  };
+  refuse();
   const bucket = copyBucket(settings);
+  let held: Held | undefined;
   try {
     await mkdir(dir, { recursive: true });
+    held = await ownFolder(dir);
+    refuse();
     await writeFile(began, "");
     await syncFolders(dir, dir);
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION });
+    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, owned: true });
     if (!applied) throw lostRace();
-    finishRemovals(dir, applied);
     await rm(began);
     return applied;
   } finally {
+    held?.release();
     bucket.close();
   }
 }
 
+/** In a folder that was found damaged, until a start has restored it and read all of it. */
+const REPAIRING = "repairing";
+/** What that file holds once a start restored every file and the folder was still damaged. */
+const TRIED = "still damaged";
+
 const lostRace = () =>
   new GroveIndexError("conflict", "Another server took the index's copy over at the same moment.");
-
-/**
- * What a folder that took a copy over still owes. The ledger it restored names every removal that
- * is left to erase, with one exception: a removal that reached the tables of the record's publish
- * after its ledger was cut. The record says whether that can be, and then the first upkeep writes
- * every file again that still holds removed rows, and what no document uses leaves the caches.
- * The writer before kept its list of the copy's files to delete on its own disk, so the first
- * publish of this folder also deletes what the record does not name.
- */
-function finishRemovals(dir: string, { record }: Applied) {
-  const ledger = new Ledger(dir);
-  try {
-    ledger.write(() => {
-      if (record.ahead !== false) {
-        const id = randomUUID();
-        const whole = { id, at: Date.now(), rewrittenAt: 0, vectors: [], media: [], unused: true };
-        ledger.erasure(id, whole satisfies Removal);
-      }
-      ledger.mark("taken", record.mark);
-    });
-    ledger.checkpoint();
-  } finally {
-    ledger.close();
-  }
-}
 
 /**
  * The start of a server whose saves are in the copy before they are answered. Where the bucket
  * holds a copy, the swap comes first, so a server that wrote it before publishes nothing more;
  * then the folder is made what the copy holds, and what it held beside that is discarded: none of
  * it was confirmed. Where the bucket holds no copy, the folder stays as it is and is published.
+ * Answers whether the server before found the index damaged: every file is then downloaded again,
+ * unless that was done already and did not help.
  */
-export async function takeOver(dir: string, settings: CopySettings): Promise<void> {
+export async function takeOver(dir: string, settings: CopySettings): Promise<boolean> {
   const bucket = copyBucket(settings);
+  let held: Held | undefined;
   try {
     const now = await readCurrent(bucket);
     if (!now) {
@@ -540,10 +614,16 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<voi
             hint: "Build the index again: give an empty bucket or another prefix, and send the documents again.",
           },
         );
-      return;
+      return false;
     }
+    await mkdir(dir, { recursive: true });
+    // Before the swap: a server that runs on this folder would be refused its saves by it.
+    held = await ownFolder(dir);
+    const noted = await readFile(join(dir, REPAIRING), "utf8").catch(() => undefined);
+    const repair = noted !== undefined || (await repairAsked(bucket));
+    const fresh = repair && noted !== TRIED;
     if (existsSync(join(dir, "ledger.db"))) {
-      const ledger = new Ledger(dir);
+      const ledger = new Ledger(dir, { owned: true });
       try {
         // Another index's documents are somebody's, and are not replaced. The id is in the bucket
         // only once a publish of this index has landed. A folder that nothing was saved to has none.
@@ -560,10 +640,12 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<voi
         ledger.close();
       }
     }
-    const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION });
+    const format = FOLDER_FORMAT_VERSION;
+    const applied = await adopt(bucket, dir, { format, fresh, owned: true });
     if (!applied) throw lostRace();
-    finishRemovals(dir, applied);
+    return repair;
   } finally {
+    held?.release();
     bucket.close();
   }
 }
@@ -657,9 +739,8 @@ export class Follower {
     this.closed.abort(new GroveIndexError("unavailable", "The follower was closed."));
     await this.running;
     const format = FOLDER_FORMAT_VERSION;
-    let own: Applied | undefined;
     try {
-      while (!(own = await adopt(this.bucket, this.dir, { format, applied: this.applied }))) {
+      while (!(await adopt(this.bucket, this.dir, { format, applied: this.applied }))) {
         const next = await follow(this.bucket, this.dir, { format, from: this.applied });
         if (next) this.applied = { record: next.record, etag: next.etag };
         if (next?.reset) this.reset();
@@ -672,7 +753,6 @@ export class Follower {
         ? error
         : new GroveIndexError("unavailable", "The copy could not be taken over.", { cause: error });
     }
-    finishRemovals(this.dir, own);
     this.taken = true;
     this.bucket.close();
   }

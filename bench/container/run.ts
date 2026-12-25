@@ -3,7 +3,7 @@
  * `node bench/container/run.ts [--documents 100000] [--queries 200] [--out file]`.
  * It deploys two Workers, the template's and the caller beside it, and removes both and the server's
  * container at the end. Each run measures a copy of the kept collection. `--remove` only removes what the run of `BENCH_NAME` left, its own index
- * included. `--proof` checks removal, filters and kills on one size and image in place of
+ * included. `--proof` checks removal, filters, kills and the repair of a damaged index on one size and image in place of
  * the times, and `--soak <minutes>` works that long. `--changes <minutes>` changes fields that long. `--load <documents>` loads that many short notes. `--awake <minutes>` checks that the full image is
  * always on, and leaves it without requests that long. `--region ENAM` keeps the container in one of
  * Cloudflare's regions, and stops the run when the bucket is in another. `--awake` makes its own there.
@@ -33,7 +33,7 @@ import { load, restarted } from "./restart.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { idOf, queries, sentences } from "./collection.ts";
-import { changing, filtered, guarded, killed, loaded, removal } from "./proof.ts";
+import { changing, filtered, guarded, killed, loaded, removal, repaired } from "./proof.ts";
 import { restore } from "../../src/bucket-copy.ts";
 import { copyBucket } from "../../src/folder-copy.ts";
 import { FOLDER_FORMAT_VERSION } from "../../src/index-format.ts";
@@ -473,7 +473,7 @@ async function main() {
   const BATCH = 20;
   /** Enough for a 95% that is not the slowest one. */
   const PUTS = 40;
-  type Added = { put: number; found: number };
+  type Added = { put: number; found: number; timing: string | null };
 
   async function timed(kind: "words" | "like", skip = 0): Promise<Timings & { colo?: string }> {
     const all = queries(kind, skip + count + BATCH, lines).slice(skip);
@@ -557,6 +557,8 @@ async function main() {
       );
       adds.push(`| \`${size}\` | ${cells.join(" | ")} | ${rest.length} | ${first.put} ms |`);
       console.log(adds.at(-1));
+      for (const { put, timing } of added.toSorted((a, b) => b.put - a.put))
+        console.log(`Put in ${put} ms: ${timing}`);
     } finally {
       searching = false;
       if (ids.length) await call("/remove", { ids });
@@ -565,7 +567,11 @@ async function main() {
 
   /** Changes a field of 1% of the documents each minute. */
   async function whileChanging(size: string) {
-    const client = new GroveIndexClient({ url: driver, key: writer.secret, fetch: through });
+    const client = new GroveIndexClient({
+      url: driver,
+      key: writer.secret,
+      fetch: watched(through),
+    });
     const ids = Array.from({ length: documents }, (_, n) => idOf(n));
     let working = true;
     // Of the server itself: its whole disk, the image included, and the index folder on it.
@@ -834,6 +840,7 @@ async function main() {
           kill: async () => {
             await call("/kill");
           },
+          damage: () => call<string>("/damage"),
           names: async () => (await objects.list()).map(({ path }) => path),
           read: objects.read,
           vectors: async (id: string) =>
@@ -858,6 +865,7 @@ async function main() {
           () => removal(deployed),
           () => filtered(deployed, values.short ? 2 : 15),
           () => guarded(deployed),
+          () => repaired(deployed),
         ])
           say(await check());
       }

@@ -37,6 +37,7 @@ import type { JobHost } from "./ingest-jobs.ts";
 import { resolveIngestSource } from "./ingest-source.ts";
 import { Parts, partWent, queuedDocument } from "./parts.ts";
 import { ingestSpans } from "./ingest-spans.ts";
+import type { CopyWait } from "./folder-copy.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
 import { type Held, holderEnded, holderLock, tryLock } from "./ledger-lock.ts";
@@ -55,7 +56,7 @@ import {
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, EmbedderRecord, FieldValue, Row, SourceRow, Store } from "./store.ts";
-import { failureOf, operate, Operation, operation } from "./telemetry.ts";
+import { failureOf, operate, Operation, operation, spent, staged } from "./telemetry.ts";
 import { heardOtherwise, hearing, markOf } from "./transcriber.ts";
 
 /** The documents one step takes. A save waits for at most one step of another's work. */
@@ -277,6 +278,16 @@ export class FolderSaves {
   private readonly took = new Map<number, { row: Waiting; taken: Taken }>();
   /** One caller of this program at a time asks for the step lock: the others learn from it. */
   private readonly asking = slots(1);
+
+  /** Runs a caller's work in its turn, and notes how long it waited for that. */
+  private turn(turns: ReturnType<typeof slots>, work: () => Promise<void>): Promise<void> {
+    const began = performance.now();
+    return turns(() => {
+      spent("turn", began);
+      return work();
+    });
+  }
+
   private blocked?: IngestJobStatus["blocked"];
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
@@ -430,8 +441,8 @@ export class FolderSaves {
   }
 
   /** Where a save waits for the folder's copy: answers once the copy holds what was written. */
-  private async confirmed(): Promise<void> {
-    await this.host.store.copy?.confirmed();
+  private async confirmed(wait?: CopyWait): Promise<void> {
+    await this.host.store.copy?.confirmed(wait);
   }
 
   /** Refuses a write once another server has taken over the folder's copy in a bucket. */
@@ -543,15 +554,16 @@ export class FolderSaves {
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
   async sync(request: SyncRequest): Promise<SyncResult> {
+    const wait: CopyWait = {};
     for (;;) {
       try {
         const origin = this.host.originOf(request);
         const before = this.unconfirmed.get(origin);
         const known = before && Date.now() < before.until && before.callId === request.callId;
-        const result = known ? before.result : await this.syncNow(request);
+        const result = known ? before.result : await this.syncNow(request, wait);
         this.unconfirmed.delete(origin);
         try {
-          await this.confirmed();
+          await this.confirmed(wait);
         } catch (error) {
           if (!(error instanceof GroveIndexError) || error.code !== "unavailable") throw error;
           const until = Date.now() + UNCONFIRMED_MS;
@@ -572,7 +584,7 @@ export class FolderSaves {
     }
   }
 
-  private async syncNow(given: SyncRequest): Promise<SyncResult> {
+  private async syncNow(given: SyncRequest, wait: CopyWait): Promise<SyncResult> {
     const { host } = this;
     this.admit();
     // A document that names a part this collection does not hold is listed without its content.
@@ -636,9 +648,14 @@ export class FolderSaves {
     }
     const finish = needed.length ? undefined : { origin, head: request.head ?? "" };
     if (works.length) {
-      const job = await this.enqueue(works, file, { ...(finish && { finish }) }, undefined, [
-        ...new Set(parts),
-      ]);
+      const job = await this.enqueue(
+        works,
+        file,
+        { ...(finish && { finish }) },
+        undefined,
+        [...new Set(parts)],
+        wait,
+      );
       return {
         job,
         ...(needed.length && { needed }),
@@ -691,6 +708,7 @@ export class FolderSaves {
     details: Details,
     runId?: string,
     parts: string[] = [],
+    wait?: CopyWait,
   ): Promise<string> {
     const ledger = await this.ledger();
     const { collection } = this;
@@ -717,7 +735,7 @@ export class FolderSaves {
       // A save is refused before it is confirmed. A removal always goes through.
       if (named) await this.host.store.room(2 * bytes.byteLength);
       // Where a save waits for the folder's copy, its parts are there before the job is recorded.
-      await this.host.store.copy?.ahead(this.parts.sources(parts));
+      await this.host.store.copy?.ahead(this.parts.sources(parts), wait);
       const name = named ? await this.host.store.queueFile(bytes) : undefined;
       await this.parts.name(parts);
       // A job that ends deletes its parts where the ledger stops naming them: so they are here.
@@ -1059,6 +1077,7 @@ export class FolderSaves {
         else wait = Math.max(1, next - Date.now());
       } catch (error) {
         if (this.stopping.signal.aborted) return;
+        void this.host.store.suspect(error);
         this.blocked = shown(
           error instanceof GroveIndexError
             ? error
@@ -1133,6 +1152,8 @@ export class FolderSaves {
                 if (this.stopping.signal.aborted || endSignal()?.aborted) break;
                 // A reset dropped the tables it read: it is made again, and no try is counted.
                 if (ledger.resets() !== taken.resets) continue;
+                // The index is damaged, which is no fault of the document either.
+                if (await store.suspect(error)) throw error;
                 await this.failed(ledger, row, error);
               }
             }
@@ -1217,14 +1238,16 @@ export class FolderSaves {
       };
       let wrote = false;
       if (mine().length < only.length)
-        await this.asking(async () => {
+        await this.turn(this.asking, async () => {
           if (mine().length === only.length) return;
           const held = await store.hold({ signal: this.stopping.signal });
           try {
             // Oldest first, as many as a step takes, until this caller's are among them.
             while (!mine().length) {
               const waiting = [...this.waited].filter((seq) => !this.took.has(seq));
-              const taken = await this.take(ledger, asked, [...new Set([...only, ...waiting])]);
+              const taken = await staged("read", () =>
+                this.take(ledger, asked, [...new Set([...only, ...waiting])]),
+              );
               if (!taken?.rows.some(({ seq }) => !this.took.has(seq))) break;
               for (const row of taken.rows) this.took.set(row.seq, { row, taken });
             }
@@ -1243,7 +1266,7 @@ export class FolderSaves {
       if (puts.length)
         // The callers' saves are made one after another, beside the one step of the jobs: the
         // models hold the work of two steps at most.
-        await this.callers(async () => {
+        await this.turn(this.callers, async () => {
           const began = performance.now();
           const files = new Map<string, QueueFile>();
           for (const { row, taken } of puts) {
@@ -1253,7 +1276,9 @@ export class FolderSaves {
             try {
               made.set(
                 row.seq,
-                await asSave(() => outside(() => this.make(row, files, taken.known, false))),
+                await staged("make", () =>
+                  asSave(() => outside(() => this.make(row, files, taken.known, false))),
+                ),
               );
             } catch (error) {
               // Ended with the index or by its caller, which is no fault of the document.
@@ -1273,7 +1298,7 @@ export class FolderSaves {
         return only.some((seq) => states.get(seq) === "waiting" && this.took.has(seq));
       };
       if (!wrote)
-        await this.asking(async () => {
+        await this.turn(this.asking, async () => {
           if (!left()) return;
           const held = await store.hold();
           try {
@@ -1291,7 +1316,7 @@ export class FolderSaves {
 
   /** The commit of a step's rows, and what goes through on a full disk when it fails. */
   private async committed(ledger: Ledger, taken: Taken, made: Map<number, Made | "unchanged">) {
-    const { rows, read } = await this.ready(ledger, taken, made);
+    const { rows, read } = await staged("read", () => this.ready(ledger, taken, made));
     try {
       await finishChanges(() => this.commit(ledger, rows, made, read));
     } catch (error) {

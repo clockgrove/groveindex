@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { COPIED, Ledger, type Work } from "../src/ledger.ts";
-import { lock, tryLock } from "../src/ledger-lock.ts";
+import { lock, ownFolder, shareFolder, tryLock } from "../src/ledger-lock.ts";
 import type { Removal } from "../src/removal.ts";
 import { cleanupLast } from "./helpers/fixture.ts";
 
@@ -27,6 +27,51 @@ const put = (id: string): Work => ({ id, kind: "put", fields: { title: id } });
 const seqs = (ledger: Ledger) => ledger.take(64).map(({ seq }) => seq);
 const dump = (db: DatabaseSync) =>
   JSON.stringify(Object.keys(COPIED).map((name) => db.prepare(`SELECT * FROM ${name}`).all()));
+
+test("a damaged ledger is refused, with what to do, and stays as it is", (t) => {
+  const { dir, open } = folder(t);
+  const path = join(dir, "ledger.db");
+  writeFileSync(path, "junk".repeat(2_000));
+  assert.throws(open, { code: "store_corrupt", hint: /new, empty folder/ });
+  assert.equal(readFileSync(path, "utf8"), "junk".repeat(2_000));
+});
+
+test("a folder is replaced only while no program has its ledger open, and opened only after it", async (t) => {
+  const { dir, open } = folder(t);
+  const inUse = { code: "store_locked", message: /Another program has the index folder/ };
+  const [one, two] = [new Ledger(dir), new Ledger(dir)];
+  two.close();
+  await assert.rejects(ownFolder(dir), inUse);
+  // One that is about to end is waited for.
+  const owning = ownFolder(dir);
+  await sleep(100);
+  one.close();
+  const held = await owning;
+  assert.throws(() => shareFolder(dir, 0), { code: "store_locked", message: /being replaced/ });
+  new Ledger(dir, { owned: true }).close();
+  held.release();
+
+  // A killed program frees it, and so does one of the version before, which shares no lock.
+  const path = join(dir, "ledger.db");
+  const program = `import { DatabaseSync } from "node:sqlite";
+    const { Ledger } = await import(${JSON.stringify(import.meta.resolve("../src/ledger.ts"))});
+    globalThis.held = process.argv[1] === "old"
+      ? new DatabaseSync(${JSON.stringify(path)})
+      : new Ledger(${JSON.stringify(dir)});
+    if (process.argv[1] === "old") held.exec("BEGIN; SELECT * FROM counter");
+    console.log("open");
+    setInterval(() => {}, 1_000);`;
+  for (const version of ["new", "old"]) {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", program, version]);
+    t.after(() => child.kill("SIGKILL"));
+    await once(child.stdout, "data");
+    await assert.rejects(ownFolder(dir), inUse);
+    child.kill("SIGKILL");
+    await once(child, "exit");
+    (await ownFolder(dir)).release();
+  }
+  open();
+});
 
 test("work for one id is taken in order, and a removal cancels its waiting saves", (t) => {
   const { dir, open } = folder(t);
@@ -270,7 +315,15 @@ test("the oldest erasure is found without reading the others", (t) => {
   const ledger = open();
   const [day, now] = [24 * 60 * 60_000, Date.now()];
   const record = (id: string, o: Partial<Removal>) =>
-    ledger.erasure(id, { id, at: now, rewrittenAt: 0, vectors: [id], media: [], ...o });
+    ledger.erasure(id, {
+      id,
+      at: now,
+      rewrittenAt: 0,
+      vectors: [id],
+      media: [],
+      unused: false,
+      ...o,
+    });
   ledger.write(() => {
     for (let n = 0; n < 500; n++) {
       record(`removed-${n}`, { at: now - n });
@@ -306,4 +359,41 @@ test("the oldest erasure is found without reading the others", (t) => {
   for (const { detail } of plans) assert.match(String(detail), /USING INDEX erasures_/);
   for (const id of ["rebuilt", "rewritten"]) ledger.erasure(id);
   assert.equal(ledger.oldestRemoval(), now - 499);
+});
+
+test("a publish learns which erasures were written since its cut, and when one went a step on", (t) => {
+  const { open } = folder(t);
+  const ledger = open();
+  const removal = (id: string): Removal => ({
+    id,
+    at: 1,
+    rewrittenAt: 0,
+    vectors: [],
+    media: [],
+    unused: false,
+  });
+  const since = (n: number) => ledger.erasuresSince(n)?.map(({ id }) => id);
+  // A folder without a copy keeps no list.
+  ledger.erasure("early", removal("early"));
+  assert.equal(ledger.lastErasing(), 0);
+
+  ledger.mark("base", "b1");
+  ledger.erasure("one", removal("one"));
+  const cut = ledger.lastErasing();
+  assert.deepEqual(since(cut), []);
+  ledger.erasure("two", removal("two"));
+  ledger.erasure("one", { ...removal("one"), vectors: ["v"] });
+  assert.deepEqual(since(cut), ["two", "one"]);
+  ledger.erasure("two", { ...removal("two"), rewrittenAt: 2 });
+  assert.equal(since(cut), undefined);
+  const next = ledger.lastErasing();
+  assert.deepEqual(since(next), []);
+  ledger.erasure("two");
+  assert.equal(since(next), undefined);
+  const last = ledger.lastErasing();
+  ledger.dropErasing(last);
+  // The numbers go on after the list was emptied.
+  ledger.erasure("three", removal("three"));
+  assert.ok(ledger.lastErasing() > last);
+  assert.deepEqual(since(last), ["three"]);
 });

@@ -60,7 +60,8 @@ import { join, resolve } from "node:path";
 import type * as Arrow from "apache-arrow";
 import { arrowTable } from "./arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
-import { damaged, GroveIndexError, isDamage } from "./errors.ts";
+import { damaged, GroveIndexError, isDamage, REBUILD } from "./errors.ts";
+import { lacksFile, newest } from "./lance-files.ts";
 import { defaultCacheLimit } from "./memory.ts";
 import { tellingWords } from "./common-words.ts";
 import { plainWords, queryText } from "./portable.ts";
@@ -85,6 +86,7 @@ import {
   resetOriginPaths,
   VECTOR_COLUMN_PREFIX,
 } from "./store.ts";
+import { operate, Operation, spent, staged } from "./telemetry.ts";
 import { HEARD, heardMark } from "./transcriber.ts";
 import { compileFilter } from "./where.ts";
 import type {
@@ -499,7 +501,9 @@ export class LanceStore implements Store {
   /** Has this program publish the folder's copy in a bucket. */
   async publishTo(settings: CopySettings): Promise<void> {
     const { FolderCopy } = await import("./folder-copy.ts");
-    this.copy = await FolderCopy.open(this.dir, await this.ledger(true), settings, (versions) =>
+    // A copy that is damaged itself does not end the start: `warm` then says so.
+    const ledger = await (this.unproven ? this.bare() : this.ledger(true));
+    this.copy = await FolderCopy.open(this.dir, ledger, settings, (versions) =>
       this.show(versions),
     );
   }
@@ -710,7 +714,7 @@ export class LanceStore implements Store {
    */
   async hold(o: { signal?: AbortSignal } = {}): Promise<{ release(): Promise<void> }> {
     await mkdir(this.dir, { recursive: true });
-    const held = this.took(await this.waited("step", o.signal));
+    const held = this.took(await staged("lock", () => this.waited("step", o.signal)));
     try {
       await this.finishDrops();
     } catch (error) {
@@ -876,7 +880,7 @@ export class LanceStore implements Store {
     await mkdir(this.dir, { recursive: true });
     // Media that was sent and that no job came to name makes way first.
     const { withRoom } = await import("./parts.ts");
-    await withRoom(this.dir, () => this.roomNow(bytes));
+    await staged("room", () => withRoom(this.dir, () => this.roomNow(bytes)));
   }
 
   /** As `room`, of the disk as it is. */
@@ -1010,6 +1014,7 @@ export class LanceStore implements Store {
   }
 
   async warm(signal?: AbortSignal): Promise<void> {
+    if (this.unproven) await this.prove();
     for (const name of [this.layout.rowsName, "vectors"]) {
       checkDeadline();
       signal?.throwIfAborted();
@@ -1152,10 +1157,15 @@ export class LanceStore implements Store {
     this.tables.delete(name);
     // A table the folder has had and no reset dropped, as LanceDB says of one it cannot find:
     // reported as damage when it is gone altogether or has no version left. One that lost the
-    // folder of its versions is made again.
-    if ((versions !== undefined || !existsSync(folder)) && (await this.has(name)))
+    // folder of its versions is made again, unless a copy in a bucket would get the empty table.
+    if (
+      (await this.has(name)) &&
+      (versions !== undefined || !existsSync(folder) || (await this.bare()).copied())
+    )
       throw new Error(`Not found: ${folder}/_versions`);
     if (mode !== "write") return undefined;
+    // For a copy of the folder: a table of this name that it holds is another one.
+    (await this.bare()).dropped([name]);
     await rm(folder, { recursive: true, force: true });
     // The removed tables are gone from the disk before new ones take their place.
     await syncFolders(this.dir, this.dir);
@@ -1261,7 +1271,8 @@ export class LanceStore implements Store {
     // own record names is in the cache before the record is, or it could come after that look.
     if (changes.vectors.length && (changes.empty || namesOne(removals, changes.vectors))) {
       await this.room(sizeOfAll(changes.vectors));
-      await this.mergeInto("vectors", changes.vectors.splice(0));
+      const cached = changes.vectors.splice(0);
+      await staged("cache", () => this.mergeInto("vectors", cached));
     }
     if (changes.empty && !removals.length) return;
     const ledger = await this.ledger(true);
@@ -1336,14 +1347,15 @@ export class LanceStore implements Store {
     const cache = cached.length ? await this.table("vectors", "write") : undefined;
     // Both have ended when this answers, also when one fails: nothing is written without the lock.
     const [saved, kept] = await Promise.allSettled([
-      save(),
-      cache && this.mergeRows(cache, "vectors", cached),
+      staged("documents", save),
+      cache && staged("cache", () => this.mergeRows(cache, "vectors", cached)),
     ]);
     // Damage fails the save, or nobody would hear of it. Any other failure of the cache does not:
     // the documents have their vectors themselves, and a cache that lacks some costs a rebuild time.
     const hidden =
       kept.status === "rejected" && (saved.status === "rejected" || !isDamage(kept.reason));
     if (hidden) {
+      this.untidy = true;
       const error = damaged(kept.reason) as { code?: unknown } | undefined;
       const code = typeof error?.code === "string" ? error.code : "unknown";
       console.warn(`vectors: could not write ${cached.length} cached vectors (${code})`);
@@ -2111,18 +2123,40 @@ export class LanceStore implements Store {
     if (this.closed) return;
     this.tendAgain = true;
     // It outlives the call that found it due.
-    this.tending ??= finishChanges(async () => {
-      try {
-        while (this.tendAgain && !this.closed) {
-          this.tendAgain = false;
-          await this.tend();
+    this.tending ??= finishChanges(() =>
+      // Nor does what it does count as that call's.
+      operate(new Operation(), async () => {
+        try {
+          while (this.tendAgain && !this.closed) {
+            this.tendAgain = false;
+            await this.tend();
+          }
+        } catch (error) {
+          // What is left to do is still due at the next look.
+          void this.suspect(error);
+        } finally {
+          this.tending = undefined;
         }
-      } catch {
-        // What is left to do is still due at the next look.
-      } finally {
-        this.tending = undefined;
-      }
-    });
+      }),
+    );
+  }
+
+  /** When the upkeep that runs began its work, and how long those before it worked together. */
+  private readonly worked = { since: undefined as number | undefined, ms: 0 };
+  private get workedMs(): number {
+    const { since, ms } = this.worked;
+    return ms + (since === undefined ? 0 : performance.now() - since);
+  }
+
+  /** Runs a save, and notes in its operation how long this program's upkeep worked beside it. */
+  async beside<T>(save: () => Promise<T>): Promise<T> {
+    const before = this.workedMs;
+    try {
+      return await save();
+    } finally {
+      const ms = this.workedMs - before;
+      if (ms > 0) spent("upkeep", performance.now() - ms);
+    }
   }
 
   /** After a write to a folder: what it gathered is committed, and the upkeep starts if due. */
@@ -2245,6 +2279,7 @@ export class LanceStore implements Store {
     // Another call does it.
     if (!held) return alone?.release();
     const turn: Turn = { held };
+    this.worked.since = performance.now();
     try {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
@@ -2291,6 +2326,8 @@ export class LanceStore implements Store {
       this.lostUpkeep = true;
       this.tendAgain = true;
     } finally {
+      this.worked.ms = this.workedMs;
+      this.worked.since = undefined;
       turn.held?.release();
       await alone?.release();
     }
@@ -2908,13 +2945,16 @@ export class LanceStore implements Store {
    * them again, and every table when that is the format record. The caller holds the write lock.
    */
   async dropDamaged(): Promise<void> {
+    // What is written from here on is looked at anew.
+    this.damage = undefined;
     const present = (await readdir(this.dir).catch(() => []))
       .filter((name) => name.endsWith(".lance"))
       .map((name) => name.slice(0, -6));
     const drop = new Set<string>();
     const known = [FORMAT_TABLE, this.layout.rowsName, "vectors"];
     for (const name of known) {
-      if (!present.includes(name) || drop.has(name) || !(await this.isDamaged(name))) continue;
+      if (!present.includes(name) || drop.has(name)) continue;
+      if (!(await this.isDamaged(name)) && !(await this.strays(name))) continue;
       if (name === FORMAT_TABLE) for (const every of present) drop.add(every);
       else drop.add(name);
     }
@@ -2943,6 +2983,111 @@ export class LanceStore implements Store {
       this.db = undefined;
     };
     await this.quiet(remove);
+  }
+
+  /**
+   * Told once when a file of a table is lost or unreadable. A server that writes the index sets it,
+   * and without it nothing looks.
+   */
+  onDamage?: (table: string) => void;
+  /** The table whose files were found damaged. */
+  damage?: string;
+  /** Set by a start that restored a damaged folder from its copy, until all of it was read. */
+  unproven = false;
+  private looking?: Promise<string | undefined>;
+
+  /** What to do with the index when it is damaged. */
+  get remedy(): string {
+    if (!this.copy) return REBUILD;
+    const rebuild = `${REBUILD[0]!.toLowerCase()}${REBUILD.slice(1)}`;
+    if (this.unproven && this.damage !== undefined)
+      return `Its copy in the bucket is damaged too. Restore a backup, or ${rebuild}`;
+    if (this.copy.savedInCopy)
+      return `\`gidx serve\` repairs it from its copy in the bucket and starts again: send the request again in a moment. If this stays, the copy cannot be used either: restore a backup, or ${rebuild}`;
+    return `To go back to its copy in the bucket, stop the server and run \`gidx adopt\` with a new, empty folder: the saves that \`copy.lacking\` of the status counts are lost. Or ${rebuild}`;
+  }
+
+  /**
+   * Called with what a read, a save or the upkeep failed with. When that can come from a damaged
+   * file, this looks at the files themselves: a reader whose old version is gone finds the newest
+   * one whole. Answers whether the index is damaged.
+   */
+  async suspect(error: unknown): Promise<boolean> {
+    const code = error instanceof GroveIndexError ? error.code : undefined;
+    const damage = isDamage(error);
+    if (!this.onDamage || this.closed) return false;
+    if (!damage && code !== "store_corrupt" && code !== "index_format_unsupported") return false;
+    if (this.unproven || this.damage !== undefined) return this.damage !== undefined;
+    // An index of another format is no damage, and nothing is written to it.
+    if (code === "index_format_unsupported" && !(await lacksFile(this.folderOf(FORMAT_TABLE))))
+      return false;
+    // A lost file is found by its name. One that cannot be read is found by reading everything.
+    this.looking ??= this.look(damage && !/not found/i.test(error.message))
+      .then((table) => {
+        if (table !== undefined && !this.closed) this.onDamage?.((this.damage = table));
+        return table;
+      })
+      .finally(() => {
+        this.looking = undefined;
+      });
+    return (await this.looking.catch(() => undefined)) !== undefined;
+  }
+
+  /** Reads all of a folder that was restored after damage. Fails when it is damaged again. */
+  private async prove(): Promise<void> {
+    this.damage = await this.look(true);
+    if (this.damage !== undefined) {
+      await this.copy?.unrepaired().catch(() => {});
+      throw new GroveIndexError(
+        "store_corrupt",
+        "The index was restored from its copy in the bucket and is still damaged.",
+        { hint: this.remedy, details: { table: this.damage } },
+      );
+    }
+    await this.copy?.repaired();
+    this.unproven = false;
+  }
+
+  /** The first table with a file that is lost, or with `read` also with one that cannot be read. */
+  private async look(read: boolean): Promise<string | undefined> {
+    let found: string | undefined;
+    // It is nobody's call, and reads what the folder holds.
+    await this.showing.exit(() =>
+      finishChanges(async () => {
+        // Only the upkeep and a drop of tables delete files, and both hold this lock.
+        const timeoutMs = Number.POSITIVE_INFINITY;
+        const held = await lock(this.dir, "upkeep", { timeoutMs, signal: this.resting.signal });
+        try {
+          found = await this.damaged(read);
+        } finally {
+          held.release();
+        }
+      }),
+    );
+    return found;
+  }
+
+  private async damaged(read: boolean): Promise<string | undefined> {
+    const ledger = await this.bare();
+    const dropping = ledger.facts(DROPPING);
+    const dropped = [...dropping, ...(JSON.parse(ledger.marks().dropped ?? "[]") as string[])];
+    const pins = new Map([...(this.pins ?? [])].filter(([name]) => !dropped.includes(name)));
+    const folders = (await readdir(this.dir)).filter((name) => name.endsWith(".lance"));
+    const names = new Set([...pins.keys(), ...ledger.facts(HAS)]);
+    if (folders.length || names.size) names.add(FORMAT_TABLE);
+    // A table that is being made has no version yet.
+    for (const folder of folders)
+      if (await newest(join(this.dir, folder))) names.add(folder.slice(0, -".lance".length));
+    for (const name of dropping) names.delete(name);
+    for (const name of names) if (await lacksFile(this.folderOf(name), pins.get(name))) return name;
+    for (const name of names) if (await this.strays(name)) return name;
+    if (read) for (const name of names) if (await this.isDamaged(name)) return name;
+    return undefined;
+  }
+
+  /** Whether a table is not the one that the folder's copy holds. Unknown while the bucket is away. */
+  private strays(name: string): Promise<boolean> {
+    return this.copy?.strays(name).catch(() => false) ?? Promise.resolve(false);
   }
 
   /** Reads all of a table and its indexes. */

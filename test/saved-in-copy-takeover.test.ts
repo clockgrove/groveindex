@@ -14,6 +14,29 @@ import { until } from "./helpers/until.ts";
 
 const timeout = 600_000;
 
+test("a second server on the folder of a running one is refused, and the running one goes on", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { serve, current } = await place(t);
+  const server = await serve();
+  await server.client.put(note("a"));
+  const { mark } = (await current())!;
+  await assert.rejects(serve([], server.dir), /program has the index folder .* open/);
+  const { mark: after } = (await current())!;
+  await server.client.put(note("b"));
+  assert.equal(after, mark);
+  assert.deepEqual(await ids(server.client), ["a", "b"]);
+
+  // A killed server holds nothing: the next one starts on its folder at once.
+  server.child.kill("SIGKILL");
+  await server.closed;
+  const next = await serve([], server.dir);
+  await next.client.put(note("c"));
+  assert.deepEqual(await ids(next.client), ["a", "b", "c"]);
+  await next.stop();
+});
+
 const noSignal = process.platform === "win32" && "Windows has no SIGUSR2 to tell a server with";
 
 test("a follower takes the copy over when told: no search fails, and no answered save is lost", {
@@ -31,6 +54,10 @@ test("a follower takes the copy over when told: no search fails, and no answered
 
   // Searches of the new server all the while, and saves to the old one until it is refused.
   let searching = true;
+  // Also when the test fails: a search that a stopped server refuses at once would go on for ever.
+  t.after(() => {
+    searching = false;
+  });
   const failed: unknown[] = [];
   let searches = 0;
   const search = (async () => {

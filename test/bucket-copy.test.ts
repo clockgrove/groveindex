@@ -32,6 +32,7 @@ import {
   S3Client,
   S3ServiceException,
 } from "@aws-sdk/client-s3";
+import * as lancedb from "@lancedb/lancedb";
 import {
   adopt,
   type Bucket,
@@ -40,7 +41,9 @@ import {
   Replaced,
   restore,
 } from "../src/bucket-copy.ts";
+import { versionOf } from "../src/lance-files.ts";
 import { COPIED, Ledger } from "../src/ledger.ts";
+import type { Removal } from "../src/removal.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -122,6 +125,135 @@ async function folderWithCopy(
   };
   return { bucket, copy, restored, ...folder };
 }
+
+test("an erasure recorded while a publish reads the tables is in the ledger of whoever takes the copy", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy, ledger } = await folderWithCopy(t);
+  const { options } = copy as unknown as { options: { afterCut?: () => Promise<void> } };
+  const removal = (id: string): Removal => ({
+    id,
+    at: 1,
+    rewrittenAt: 0,
+    vectors: [`${id}-vector`],
+    media: [],
+    unused: false,
+    ids: { notes: [`${id}-document`] },
+  });
+  const taken = async () => {
+    const dir = await tempDir("taken");
+    cleanupLast(t, dir);
+    await adopt(bucket, dir, { format });
+    const own = new Ledger(dir);
+    t.after(() => own.close());
+    return { dir, own };
+  };
+  const byId = (all: Removal[]) => all.sort((a, b) => a.id.localeCompare(b.id));
+  ledger.erasure("before", removal("before"));
+  ledger.erasure("grows", removal("grows"));
+  const grown = { ...removal("grows"), vectors: ["one", "two"] };
+  options.afterCut = async () => {
+    ledger.erasure("grows", grown);
+    ledger.erasure("new", removal("new"));
+  };
+  await copy.publish();
+  // Only what the ledger in the copy lacks.
+  assert.deepEqual((await bucket.current()).erasures, [grown, removal("new")]);
+
+  // The first taker is killed before it publishes, so the next one finds them too.
+  const open = [removal("before"), grown, removal("new")];
+  assert.deepEqual(byId((await taken()).own.erasures()), open);
+  const { dir, own } = await taken();
+  assert.deepEqual(byId(own.erasures()), open);
+
+  // Once a ledger with them is in the copy, the record has none.
+  const next = await BucketCopy.open({ dir, ledger: own, bucket, format });
+  t.after(() => next.close());
+  own.erasure("later", removal("later"));
+  await next.publish();
+  assert.equal((await bucket.current()).erasures, undefined);
+  assert.equal((await taken()).own.erasures().length, 4);
+});
+
+test("the next publish drops the erasures that the record carried, and a handover takes them", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy, ledger, restored } = await folderWithCopy(t);
+  const { options } = copy as unknown as { options: { afterCut?: () => Promise<void> } };
+  const removal: Removal = {
+    id: "one",
+    at: 1,
+    rewrittenAt: 0,
+    vectors: ["a"],
+    media: [],
+    unused: false,
+  };
+  const during = () => {
+    options.afterCut = async () => {
+      options.afterCut = undefined;
+      ledger.erasure("one", removal);
+    };
+  };
+  const open = async (dir: string) => {
+    const own = new Ledger(dir);
+    t.after(() => own.close());
+    return own.erasures();
+  };
+  during();
+  await copy.publish();
+  assert.deepEqual((await bucket.current()).erasures, [removal]);
+  await copy.publish();
+  assert.equal((await bucket.current()).erasures, undefined);
+  assert.deepEqual(await open((await restored()).dir), [removal]);
+
+  ledger.erasure("one");
+  await copy.publish();
+  // Something to publish, with the erasure recorded beside it.
+  ledger.next();
+  during();
+  await copy.publish();
+  // A folder whose ledger is there already gets them too.
+  const { dir, applied } = await restored();
+  const before = new Ledger(dir);
+  before.erasure("one");
+  before.close();
+  assert.ok(await adopt(bucket, dir, { format, applied }));
+  assert.deepEqual(await open(dir), [removal]);
+});
+
+test("a publish cuts the ledger again when an erasure went a step on while it read the tables", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy, ledger, restored } = await folderWithCopy(t);
+  const { options } = copy as unknown as { options: { afterCut?: () => Promise<void> } };
+  const removal: Removal = {
+    id: "one",
+    at: 1,
+    rewrittenAt: 0,
+    vectors: ["a"],
+    media: [],
+    unused: false,
+  };
+  const steps = [
+    () => ledger.erasure("one", { ...removal, rewrittenAt: 2, vectors: [] }),
+    () => ledger.erasure("one"),
+  ];
+  let cuts = 0;
+  options.afterCut = async () => {
+    cuts++;
+    // It is recorded and rewritten between one cut and the next, then done between two more.
+    ledger.erasure("one", removal);
+    steps.shift()?.();
+    if (!steps.length) options.afterCut = async () => void cuts++;
+  };
+  const before = bucket.swaps();
+  await copy.publish();
+  assert.deepEqual([cuts, bucket.swaps() - before], [3, 1]);
+  assert.equal((await bucket.current()).erasures, undefined);
+  const own = new Ledger((await restored()).dir);
+  t.after(() => own.close());
+  assert.deepEqual(own.erasures(), []);
+});
 
 test("a folder is published and restored, and an idle folder sends nothing", {
   skip: noBucket,
@@ -405,7 +537,8 @@ test("a planned handover from a record that is behind is refused, and lands afte
   const ledger = new Ledger(follower.dir);
   t.after(() => ledger.close());
   const { mark: landed, index } = taken!.record;
-  assert.deepEqual(ledger.marks(), { landed, index, queue: '["queue/request-2"]' });
+  const queue = '["queue/request-2"]';
+  assert.deepEqual(ledger.marks(), { landed, taken: landed, index, queue });
   await work();
   await assert.rejects(copy.publish(), Replaced);
 });
@@ -872,6 +1005,46 @@ test("a table folder that is missing or half there fails the publish, and nothin
       /not there/,
     );
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
+});
+
+test("a damaged version never replaces the good one of the copy", { skip: noBucket }, async (t) => {
+  const { bucket, copy, dir, work } = await folderWithCopy(t);
+  await copy.publish();
+  const good = (await bucket.current()).tables;
+  const files = () => readdir(join(dir, "documents.lance/data"));
+  const versions = () => readdir(join(dir, "documents.lance/_versions"));
+  const held = await files();
+  const oldest = (await versions())
+    .filter((name) => /^\d/.test(name))
+    .sort()
+    .at(-1)!;
+  await work();
+  const fresh = (await files()).find((name) => !held.includes(name))!;
+  const path = join(dir, "documents.lance/data", fresh);
+  const bytes = await readFile(path);
+  await truncate(path, bytes.length >> 1);
+  await assert.rejects(copy.publish(), { code: "store_corrupt", message: /not of its size/ });
+  await rm(path);
+  await assert.rejects(copy.publish(), { code: "store_corrupt", message: /lacks a file/ });
+  // LanceDB opens an older version when the newest are lost, and gives their numbers to other saves.
+  const published = Number(versionOf(good.documents!.match(/\d+\.manifest/)![0]));
+  const [last] = (await versions()).filter((name) => good.documents!.includes(name));
+  for (const name of await versions())
+    if (/^\d/.test(name) && name <= last!) await rm(join(dir, "documents.lance/_versions", name));
+  const db = await lancedb.connect(dir);
+  const older = await db.openTable("documents");
+  for (const more of [0, 1]) {
+    await older.delete(`id = 'd${20 + more}'`);
+    assert.equal(await older.version(), published + more);
+    await assert.rejects(copy.publish(), { code: "store_corrupt", message: /lost the version/ });
+    assert.equal(await copy.strays("documents"), true);
+  }
+  older.close();
+  for (const name of await versions())
+    if (name !== oldest) await rm(join(dir, "documents.lance/_versions", name));
+  await assert.rejects(copy.publish(), { code: "store_corrupt", message: /lost the version/ });
+  assert.deepEqual((await bucket.current()).tables, good);
+  assert.equal(await copy.complete(), true);
 });
 
 test("an erase, then a kill before the publish: the next program's publish leaves the id in no file", {
