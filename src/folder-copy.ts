@@ -20,10 +20,12 @@ import {
   type Bucket,
   BucketCopy,
   claim,
+  FIRST,
   follow,
   holdsOlderIndex,
   OWN,
   otherSetting,
+  putFirst,
   readable,
   readCurrent,
   repairAsked,
@@ -57,7 +59,7 @@ import { staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
-import { listS3Objects } from "./s3-request.ts";
+import { dropS3Object, listS3Objects } from "./s3-request.ts";
 import { anotherIndex, pulsing, Silence } from "./take-over.ts";
 
 /** Where snapshots are kept, how often one is taken by itself, and for how long each is kept. */
@@ -192,6 +194,8 @@ export class FolderCopy {
   private copy?: BucketCopy;
   /** Set once another folder's mark was found in the bucket. */
   private replaced = false;
+  /** Whether the place can still say that no publish has landed there. */
+  private first = true;
   private failure?: unknown;
   /** Told at the first failure of the publish they wait for. */
   private readonly doubts = new Set<() => void>();
@@ -265,18 +269,25 @@ export class FolderCopy {
     }
     if (!landed()) {
       try {
-        // A folder that began its first publish and was killed finds its own files there.
+        // A folder that began its first publish and was killed finds its own files there. So may
+        // one with a new disk, whose place says that no publish has landed there.
         const began = ledger.copied();
+        let first = false;
+        let other: string | undefined;
         for await (const { key } of listS3Objects(own.bucket, "")) {
-          if (began ? OWN.test(key) : key.startsWith("probe/")) continue;
+          if (key === FIRST) first = true;
+          else if (!OWN.test(key)) other = key;
+          else if (!began && !key.startsWith("probe/")) other ??= key;
+        }
+        if (other !== undefined && !(first && OWN.test(other)))
           throw new GroveIndexError(
             "store_settings_invalid",
-            `The place for the copy holds objects that are not this index's, such as ${key}.`,
+            `The place for the copy holds objects that are not this index's, such as ${other}.`,
             {
               hint: "Give --copy a prefix that holds nothing: the copy deletes what it does not name.",
             },
           );
-        }
+        if (!first && !began) await putFirst(own.bucket);
       } catch (error) {
         own.close();
         throw error;
@@ -525,27 +536,45 @@ export class FolderCopy {
     }
   }
 
-  private async publish(thorough: boolean): Promise<void> {
+  /** Once the place holds a copy, this one or another. What fails here is done by the next publish. */
+  private async notFirst() {
+    if (this.first)
+      await dropS3Object(this.bucket, FIRST).then(
+        () => (this.first = false),
+        () => {},
+      );
+  }
+
+  /** Answers whether the copy has let go of all that nothing names, where that was asked for. */
+  private async publish(thorough: boolean): Promise<boolean> {
     const copy = await this.connect();
     if (this.replaced) throw new Replaced();
     // After an erasure the copy gets a new base, and lets go of every file nothing names. So it
     // does after a takeover, of what the writer before still had to delete.
     const { base, taken } = this.ledger.marks();
-    await copy.publish();
+    try {
+      await copy.publish();
+    } catch (error) {
+      if (error instanceof Replaced) await this.notFirst();
+      throw error;
+    }
+    await this.notFirst();
     this.show(copy);
-    if (!thorough && base === undefined && taken === undefined) return;
+    if (!thorough && base === undefined && taken === undefined) return true;
     await copy.deleted();
     // Nothing is deleted while another swap may hold: the next publish asks again.
-    if ((await copy.tidy()) && taken !== undefined) this.ledger.mark("taken", undefined);
+    const tidied = await copy.tidy();
+    if (tidied && taken !== undefined) this.ledger.mark("taken", undefined);
     // The published changes leave the file beside the ledger with this.
     this.ledger.checkpoint();
+    return tidied || !thorough;
   }
 
   /**
    * Publishes everything committed before the call, and answers whether the copy has it. False
    * when the folder was replaced, and at the first failure: the publish is then tried again with
    * growing pauses, with no other call. With `thorough`, the copy has also let go of every file
-   * that nothing names, unfinished uploads included.
+   * that nothing names, unfinished uploads included: false when it could not tell which those are.
    */
   async reach(thorough = false): Promise<boolean> {
     if (this.replaced) return false;
@@ -558,9 +587,9 @@ export class FolderCopy {
     ended?.addEventListener("abort", told, { once: true });
     this.reaching++;
     const landed = this.publish(thorough).then(
-      () => {
+      (done) => {
         this.failure = undefined;
-        return true;
+        return done;
       },
       (error) => {
         this.failed(error);

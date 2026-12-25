@@ -550,7 +550,7 @@ interface FindQuery extends ReadOptions {
 interface FindResult {
   nextCursor?: string;
   hits: IndexHit[];
-  /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
+  /** Set when a hosted reranker was asked, which it is only where it can change the page; with `error`, it failed and the hits keep the order they had without it. */
   reranked?: {
     by: string;
     error?: string;

@@ -18,6 +18,7 @@ import syncFs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { spawn } from "node:child_process";
 import {
@@ -43,6 +44,7 @@ import {
   restore,
 } from "../src/bucket-copy.ts";
 import { versionOf } from "../src/lance-files.ts";
+import { lock } from "../src/ledger-lock.ts";
 import { BESIDE, COPIED, Ledger } from "../src/ledger.ts";
 import type { Removal } from "../src/removal.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
@@ -766,6 +768,27 @@ test("a commit during a publish is not counted as published before the swap that
   assert.deepEqual(ledger.outbox(), []);
   await restore(bucket, to, { format });
   assert.deepEqual(await stateOf(to), source);
+});
+
+test("a wait for the publish lock is no failure, which would end the sign of life, and a bucket that is away is", async (t) => {
+  const { dir, ledger } = await copiedFolder(t);
+  const away = async () => {
+    throw new Error("away");
+  };
+  const client = { send: away } as unknown as S3Client;
+  const bucket = { client, target: (Key: string) => ({ Bucket: "b", Key }) };
+  const Copy = BucketCopy as unknown as new (options: object) => BucketCopy;
+  const copy = new Copy({ dir, ledger, bucket, format, takeOver: {} });
+  const held = await lock(dir, "publish");
+  const publishing = copy.publish().catch(() => {});
+  const now = performance.now.bind(performance);
+  t.mock.method(performance, "now", () => now() + 120_000);
+  await sleep(500);
+  assert.equal(copy.failure, undefined);
+  held.release();
+  await untilTrue(async () => copy.failure !== undefined);
+  await copy.close();
+  await publishing;
 });
 
 test("tidy leaves the probe of a server that is starting, and deletes one that was left", {

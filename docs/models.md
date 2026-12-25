@@ -77,7 +77,7 @@ On the `cloudflare` route:
 
 A hosted reranker reads up to four passages of each of the first 20 documents. The [document bench](bench.md#rerankers) has their scores: those of the `gateway` and `cloudflare` routes put the right document and place first for 88% to 93% of its 335 questions, against 80% without a reranker. Nearly all of that is won on questions in other words than the document's.
 
-Each words search sends the query and up to 80 passages, with their titles and headings, to the route and is billed to your key. In the library, pass `hostedReranker("gateway/typesafe-ai/jev-1.16.0")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`; `cloudflare` needs no package.
+A words search sends the query and up to 80 passages, with their titles and headings, to the route and is billed to your key. A page past the first 20 documents, a lone passage and `mode: "keyword"` send nothing. In the library, pass `hostedReranker("gateway/typesafe-ai/jev-1.16.0")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`; `cloudflare` needs no package.
 
 A result names the service in `reranked.by`. When it fails or takes more than five seconds, `reranked.error` says so and the hits keep the order they had without it.
 
