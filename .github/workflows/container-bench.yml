@@ -82,8 +82,11 @@ on:
       size:
         description: The container size, or every size that holds an image
         type: choice
-        options: [standard-2, basic, standard-1, every]
+        options: [standard-2, standard-3, basic, standard-1, every]
         default: standard-2
+      change_minutes:
+        description: Minutes for which a field of 1% of the documents is changed each minute, or 0 for 10 (1 when short)
+        default: "0"
       copy:
         description: Only prove and time the copy of a folder index, in a bucket made for the run
         type: boolean
@@ -223,7 +226,8 @@ jobs:
         timeout-minutes: 180
         env:
           SIZE: ${{ inputs.size }}
-        run: node bench/container/run.ts $SHORT ${REGION:+--region "$REGION"} --images "$IMAGES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+          CHANGES: ${{ inputs.change_minutes || '0' }}
+        run: node bench/container/run.ts $SHORT --changes "$CHANGES" ${REGION:+--region "$REGION"} --images "$IMAGES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Check a deployed server
         if: ${{ !inputs.remove_only && (inputs.proof || inputs.soak_minutes != '0' || inputs.awake_minutes != '0') }}

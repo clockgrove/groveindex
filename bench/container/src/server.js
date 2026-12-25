@@ -46,6 +46,7 @@ export class GroveIndexServer extends Server {
       echo "processors $(nproc)"
       awk '/MemTotal/ { print "memory " int($2 / 1024) " MiB" }' /proc/meminfo
       df -Pm /data | awk 'NR == 2 { print "disk " $2 " MiB, free " $4 " MiB" }'
+      echo "index $(du -sm /data 2>/dev/null | cut -f1) MiB"
       for p in $(grep -la 'gid[x]' /proc/[0-9]*/cmdline); do
         awk -v up="$(cut -d. -f1 /proc/uptime)" '{ print "server up " up - int($22 / 100) " s" }' "\${p%cmdline}stat"
       done 2>/dev/null | sort -k3 -n | tail -1`;
