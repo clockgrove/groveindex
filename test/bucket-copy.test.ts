@@ -173,6 +173,47 @@ test("a writer shows that it lives once it is open, and in the try after a faile
   await published;
 });
 
+test("a writer that shows that it lives goes on writing while it deletes from its copy", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy: before, work, dir, ledger } = await folderWithCopy(t);
+  await before.publish();
+  await before.close();
+  // The sign lands, and its reply is held and then lost: until then only its own note tells of it.
+  const landed = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  t.after(() => go.resolve());
+  let held = false;
+  const send = async (command: { input: { Key?: string } }, options?: object) => {
+    const answer = await bucket.client.send(command as never, options as never);
+    if (held || !(command instanceof PutObjectCommand) || !command.input.Key!.endsWith("/current"))
+      return answer;
+    held = true;
+    landed.resolve();
+    await go.promise;
+    throw new Error("the reply was lost");
+  };
+  const client = { send } as unknown as S3Client;
+  const failures: unknown[] = [];
+  const onFailure = (error: unknown) => void failures.push(error);
+  const copy = await BucketCopy.open({
+    ...{ dir, ledger, format, onFailure, takeOver: {} },
+    bucket: { ...bucket, client },
+  });
+  t.after(() => copy.close());
+  const sign = copy.pulse(async () => true);
+  await landed.promise;
+  assert.equal((await bucket.current()).mark, ledger.marks().pulse);
+  ledger.toDelete(["queue/unnamed"]);
+  await copy.deleted();
+  go.resolve();
+  await sign;
+  assert.equal((await bucket.current()).mark, ledger.marks().landed);
+  await work();
+  await copy.publish();
+  assert.deepEqual(failures, []);
+});
+
 test("an erasure recorded while a publish reads the tables is in the ledger of whoever takes the copy", {
   skip: noBucket,
 }, async (t) => {

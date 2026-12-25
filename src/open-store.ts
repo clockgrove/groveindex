@@ -116,6 +116,15 @@ export type StoreSpec =
         savedInCopy?: boolean;
         /** @internal */
         takeOver?: import("./folder-copy.ts").CopySettings["takeOver"];
+        /**
+         * Another place in a bucket, for snapshots of the index: one every `everyMs`, each kept
+         * for `keepMs`, 30 days when absent.
+         */
+        backup?: ObjectStoreSettings & {
+          env?: Record<string, string | undefined>;
+          everyMs?: number;
+          keepMs?: number;
+        };
       };
     };
 

@@ -94,7 +94,9 @@ To compare an index with your own records, `index.list({ limit: 1000, offset })`
 
 A rebuild with a paid embedder keeps the vectors it needs again until it ends, for up to a day. What they came from counts as removed only after that.
 
-Backups, snapshots, undelete tools and a bucket's own versioning are outside GroveIndex's reach.
+**[Snapshots](operations.md#snapshots)** the server took keep what they held. `removal.backups` lists those that can still hold a removed document: the `id` of each, when it was taken and `until` when it is kept. `complete` is about the index and its copy alone. `backupsUnread` is set when the place of the snapshots could not be read, so any of them may hold some. To clear them sooner, delete them with [`gidx snapshots --delete`](cli.md#gidx-snapshots). That can leave none, so take a new one first.
+
+Other backups, undelete tools and a bucket's own versioning are outside GroveIndex's reach.
 
 ## Deleted files
 

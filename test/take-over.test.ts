@@ -39,7 +39,14 @@ async function host(t: TestContext, real: ReturnType<typeof realBucket>) {
   const url = `http://127.0.0.1:${port}`;
   const peers: string[] = [];
   const start = async (flags?: string[], env: Record<string, string> = {}) => {
-    flags ??= ["--take-over", "--own-url", url, ...peers.flatMap((peer) => ["--peer", peer])];
+    const backup = ["--backup", `${s3.root}/backup`];
+    flags ??= [
+      ...backup,
+      "--take-over",
+      "--own-url",
+      url,
+      ...peers.flatMap((peer) => ["--peer", peer]),
+    ];
     const copy = ["--copy", `${s3.root}/copy`, "--copy-endpoint", s3.endpoint];
     return serveProcess(t, ["--index", dir, ...copy, "--port", String(port), ...flags], {
       AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
@@ -130,6 +137,10 @@ test("the second server answers for a writer that lives, takes over from one tha
   assert.deepEqual([await a.writes(), await b.writes()], [false, true]);
   assert.equal(existsSync(join(a.dir, "ledger.db")), false);
   await until(async () => (await ids(a.client)).includes("after"));
+  // The one that writes now takes the snapshots, also when the other one is asked.
+  const id = await a.client.takeSnapshot();
+  await until(async () => (await a.client.snapshots()).snapshots.some((kept) => kept.id === id));
+  assert.equal((await b.client.status()).backup?.last?.id, id);
   assert.deepEqual(await kept(a), [...answered, "after"].sort());
 });
 

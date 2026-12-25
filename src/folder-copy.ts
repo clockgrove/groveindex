@@ -33,6 +33,7 @@ import {
   versionsOf,
   type Writing,
 } from "./bucket-copy.ts";
+import { Backups } from "./backup.ts";
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -52,9 +53,13 @@ import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./ope
 import { listS3Objects } from "./s3-request.ts";
 import { anotherIndex, pulsing, Silence } from "./take-over.ts";
 
+/** Where snapshots are kept, how often one is taken by itself, and for how long each is kept. */
+export type BackupSettings = PlaceSettings & { everyMs?: number; keepMs?: number };
+
+type PlaceSettings = ObjectStoreSettings & { env?: Record<string, string | undefined> };
+
 /** Where a folder's copy is kept: an `s3://bucket/prefix` address, its endpoint and credentials. */
-export type CopySettings = ObjectStoreSettings & {
-  env?: Record<string, string | undefined>;
+export type CopySettings = PlaceSettings & {
   /**
    * A save is in the copy before it is answered, and a search shows it only then. For a disk that
    * does not outlive its server: a start takes the copy over and makes the folder what it holds.
@@ -69,6 +74,8 @@ export type CopySettings = ObjectStoreSettings & {
   };
   /** A takeover by this server, which has no `takeOver`, ends that others take over by themselves. */
   endsTakeOver?: boolean;
+  /** Where the program that publishes the copy keeps snapshots of it, and how often it takes one. */
+  backup?: BackupSettings;
 };
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
@@ -88,7 +95,7 @@ const KEEP_MS = 2 * 60_000;
 const quiet = { trace() {}, debug() {}, info() {}, warn() {}, error() {} };
 
 /** The bucket a copy's settings name. One client serves the program's whole life. */
-export function copyBucket(settings: CopySettings): Bucket & { close(): void } {
+export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { close(): void } {
   const options = storageOptions(settings, settings.env ?? process.env);
   let root: URL | undefined;
   let endpoint: URL | undefined;
@@ -104,9 +111,12 @@ export function copyBucket(settings: CopySettings): Bucket & { close(): void } {
       endpoint?.protocol !== "https:" &&
       !(endpoint?.protocol === "http:" && local))
   )
-    throw settingsInvalid("The copy needs an s3://bucket/prefix address and an https endpoint.", {
-      uri: settings.uri,
-    });
+    throw settingsInvalid(
+      `The ${what} needs an s3://bucket/prefix address and an https endpoint.`,
+      {
+        uri: settings.uri,
+      },
+    );
   const prefix = decodeURIComponent(root.pathname).replace(/^\/+|\/+$/g, "");
   const client = new S3Client({
     ...(options.endpoint && { endpoint: options.endpoint, forcePathStyle: true }),
@@ -124,6 +134,25 @@ export function copyBucket(settings: CopySettings): Bucket & { close(): void } {
     target: (key) => ({ Bucket: root.hostname, Key: prefix ? `${prefix}/${key}` : key }),
     close: () => client.destroy(),
   };
+}
+
+/** Whether one of two places lies in the other. */
+function within(a: PlaceSettings, b: PlaceSettings): boolean {
+  const root = ({ uri }: PlaceSettings) => `${decodeURIComponent(uri).replace(/\/+$/, "")}/`;
+  if ((a.options?.endpoint ?? "") !== (b.options?.endpoint ?? "")) return false;
+  return root(a).startsWith(root(b)) || root(b).startsWith(root(a));
+}
+
+/** The place of a copy's snapshots, when the settings name one. */
+function backupBucket(settings: CopySettings): ReturnType<typeof copyBucket> | undefined {
+  if (!settings.backup) return undefined;
+  const { everyMs: _every, keepMs: _keep, ...place } = settings.backup;
+  if (within(settings, place))
+    throw settingsInvalid(
+      "Snapshots and the copy need a place of their own each, not one inside the other.",
+      { copy: settings.uri, backup: place.uri },
+    );
+  return copyBucket({ env: settings.env, ...place }, "place for snapshots");
 }
 
 /** What `status()` says of a folder's copy. */
@@ -147,6 +176,9 @@ export class FolderCopy {
   private readonly dir: string;
   private readonly ledger: Ledger;
   private readonly bucket: ReturnType<typeof copyBucket>;
+  /** The snapshots of the copy, where this program takes them. */
+  backups?: Backups;
+  private backupBucket?: { close(): void };
   private opened?: Promise<BucketCopy>;
   private copy?: BucketCopy;
   /** Set once another folder's mark was found in the bucket. */
@@ -260,9 +292,35 @@ export class FolderCopy {
         throw error;
       }
     }
+    if (settings.backup) {
+      try {
+        own.backups = own.backup(settings, settings.backup);
+      } catch (error) {
+        own.close();
+        throw error;
+      }
+      own.backups.start();
+    }
     own.timer = setInterval(() => own.look(), LOOK_MS);
     own.timer.unref();
     return own;
+  }
+
+  private backup(settings: CopySettings, { everyMs, keepMs }: BackupSettings): Backups {
+    const bucket = backupBucket(settings)!;
+    this.backupBucket = bucket;
+    return new Backups({
+      bucket,
+      ...(everyMs !== undefined && { everyMs }),
+      ...(keepMs !== undefined && { keepMs }),
+      source: {
+        dir: this.dir,
+        ledger: this.ledger,
+        bucket: this.bucket,
+        admit: () => this.admit(),
+        reach: () => this.reach(),
+      },
+    });
   }
 
   /** The bucket's copy, opened once the bucket can be reached, and whether this folder writes it. */
@@ -597,8 +655,9 @@ export class FolderCopy {
     clearInterval(this.signs);
     this.closing.abort();
     this.opened?.then((copy) => copy.close()).catch(() => {});
-    const ended = this.copy?.close();
+    const ended = Promise.all([this.copy?.close(), this.backups?.close()]);
     this.bucket.close();
+    this.backupBucket?.close();
     await ended;
     if (this.serving) rmSync(join(this.dir, PUBLISHED), { force: true });
     this.serving?.release();
@@ -770,6 +829,8 @@ export class Follower {
     onSilence?: () => void,
   ): Promise<Follower> {
     if (existsSync(join(dir, "ledger.db"))) throw noFolder(dir, "follow a copy");
+    // It takes snapshots once it writes, so a wrong place for them is refused now.
+    backupBucket(settings)?.close();
     const { takeOver } = settings;
     const follower = new Follower(copyBucket(settings), takeOver && { url: takeOver.url });
     follower.ends = settings.endsTakeOver === true;

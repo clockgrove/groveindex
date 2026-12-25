@@ -2398,6 +2398,7 @@ export class LanceStore implements Store {
     if (!ledger.checkpoint()) return this.tendLater();
     ledger.write(() => {
       for (const id of ids) ledger.erasure(id);
+      if (removals.some((r) => !r.replaced)) ledger.completed();
       // The change that drops the record names them too, so a copy gets a new base instead.
       ledger.rebase();
     });
@@ -2508,10 +2509,12 @@ export class LanceStore implements Store {
   async removal(): Promise<RemovalStatus> {
     const ledger = await this.ledger();
     const since = ledger?.oldestRemoval();
-    if (since !== undefined) return { complete: false, since: new Date(since).toISOString() };
+    const backups = this.copy?.backups;
+    if (since !== undefined)
+      return { complete: false, since: new Date(since).toISOString(), ...backups?.holding() };
     // A copy in a bucket still holds them until its new base has landed and its old files are deleted.
     const behind = ledger?.copied() && (ledger.marks().base || ledger.deletes().length);
-    return { complete: !behind };
+    return { complete: !behind, ...backups?.holding(ledger!.erased()) };
   }
 
   /**

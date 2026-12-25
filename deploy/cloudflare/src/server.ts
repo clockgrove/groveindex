@@ -34,7 +34,7 @@ const SERVING = "x-groveindex-serving";
 const HANDED = "x-groveindex-handed";
 /** The requests that only the server that writes the index answers. */
 const WRITERS =
-  /^\/mcp$|\/(sync|put|patch|remove|pending|held-views)$|\/collections\/[^/]+\/parts\/|\/jobs\//;
+  /^\/mcp$|^\/v1\/snapshots(\/|$)|\/(sync|put|patch|remove|pending|held-views)$|\/collections\/[^/]+\/parts\/|\/jobs\//;
 
 /** Whether a plan's servers take the index over by themselves, so that two of them run. */
 const isPair = (plan: Plan | undefined) => plan?.settings.GROVEINDEX_TAKE_OVER === "true";

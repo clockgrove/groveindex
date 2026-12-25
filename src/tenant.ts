@@ -1,3 +1,4 @@
+import type { Backups } from "./backup.ts";
 import { AsyncResource } from "node:async_hooks";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -159,6 +160,13 @@ export function serverStore<
   };
 }
 
+/** A copy and the place of its snapshots, which takes the copy's credentials when it has none. */
+function copyOf(settings: CopySettings): CopySettings {
+  const copy = serverStore(settings);
+  const { backup, credentialsEnv } = copy;
+  return { ...copy, ...(backup && { backup: { credentialsEnv, env: copy.env, ...backup } }) };
+}
+
 /** How long a server that stops still waits for the upkeep and the last publish to the copy. */
 const LAST_MS = 5_000;
 
@@ -196,6 +204,18 @@ export class Tenant {
     for (const index of this.indexes.values())
       if (index instanceof LocalIndex && index.replaced) return false;
     return true;
+  }
+
+  /** The snapshots of the index, on the server that takes them. */
+  get backups(): Backups {
+    if (this.follows)
+      throw new GroveIndexError("store_locked", "This server only follows an index's copy.", {
+        hint: "Ask the server that writes the index.",
+      });
+    for (const store of this.stores) if (store.copy?.backups) return store.copy.backups;
+    throw new GroveIndexError("invalid_input", "This server keeps no snapshots.", {
+      hint: "Start it with --copy and --backup.",
+    });
   }
 
   /** The addresses this server passes requests on to. */
@@ -310,7 +330,7 @@ export class Tenant {
             ? {
                 ...given,
                 copy: {
-                  ...serverStore(given.copy),
+                  ...copyOf(given.copy),
                   ...(takeOver && { savedInCopy: true, takeOver }),
                   ...(o.takeOver === false && { endsTakeOver: true }),
                 },

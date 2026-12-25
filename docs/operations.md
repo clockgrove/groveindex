@@ -78,6 +78,26 @@ Restore a folder's backup into a folder and a bucket's into a bucket. To make a 
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
 
+## Snapshots
+
+A server that keeps a [copy in a bucket](#a-copy-in-a-bucket) can also keep snapshots: earlier states of the index, each whole, in another place in a bucket.
+
+```sh
+gidx serve --config server.json --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com \
+  --backup s3://other-bucket/snapshots --backup-every 24h --backup-keep 30d
+```
+
+- **The place** needs a prefix of its own that holds nothing else, not inside the copy's nor around it. For the loss of a bucket or an account, use another one: `--backup-endpoint`, `--backup-region` and `--backup-credential` name it, and what they leave out is the copy's. One place holds the snapshots of one index. The bucket needs no versioning.
+- **When.** With `--backup-every` the server takes one that often, and a restart does not change when the next is due. [`gidx snapshot`](cli.md#gidx-snapshot) takes one at once. With [two servers](#two-servers-one-that-takes-over), give both the same place: the one that writes the index takes them.
+- **What is in it.** All tables, the ingest jobs and the documents they wait with, as they were at one moment. Everything answered before the snapshot began is in it. Searches and saves go on meanwhile.
+- **Its size.** The first snapshot sends the whole index. Each later one sends only the files that are new since, and shares the others.
+- **How long.** Each is deleted after `--backup-keep`, with the files that no other snapshot has. The newest one stays until there is another.
+- **When it fails,** as while a bucket cannot be reached, the server tries again after a minute, then after growing pauses of up to an hour. It goes on with the files already sent. A snapshot is listed only once every file of it is there.
+- **Status.** `backup` in the index's status holds `last`, the newest snapshot, `next`, when the server takes another, `making`, the id of one being taken, and `error` when the last try failed.
+- **Removed documents** stay in the snapshots taken before. [`removal`](privacy.md#removed-documents) names them.
+
+[`gidx snapshots`](cli.md#gidx-snapshots) lists them and deletes one. Over HTTP it is [`/v1/snapshots`](server.md#snapshots).
+
 ## A copy in a bucket
 
 A server on a host keeps its index in a folder on the host's disk. With [`--copy`](cli.md#gidx-serve) it also keeps a copy of the folder in a bucket, so that a lost disk loses nothing that was saved long enough ago to be copied.
@@ -120,7 +140,7 @@ gidx serve --config server.json --index /data --copy s3://bucket/index --copy-en
   --take-over --own-url https://a.internal.example.com --peer https://b.internal.example.com
 ```
 
-- **Send requests to either server.** The one that stands by answers searches from its own disk, a moment behind the writer. It passes saves, jobs, parts and `/mcp` on to the writer, with the caller's own credential, at the address the writer gave as `--own-url`. It does so only when that is one of its own `--peer` addresses. Use https: plain http is fine only on a private network, where nobody else can read what the servers send each other. Without these addresses, or while there is no writer, such a request gets 409 `store_locked` with `Retry-After`, and nothing was done: the client library sends it again.
+- **Send requests to either server.** The one that stands by answers searches from its own disk, a moment behind the writer. It passes saves, jobs, parts, snapshots and `/mcp` on to the writer, with the caller's own credential, at the address the writer gave as `--own-url`. It does so only when that is one of its own `--peer` addresses. Use https: plain http is fine only on a private network, where nobody else can read what the servers send each other. Without these addresses, or while there is no writer, such a request gets 409 `store_locked` with `Retry-After`, and nothing was done: the client library sends it again.
 - **A save** is answered once the copy has it, as with [`--saved-in-copy`](#a-disk-that-does-not-outlive-the-server). So a takeover loses no save that was answered. One that was on its way may be kept, and sending it again is safe.
 - **The writer shows that it lives** by changing one small record in the bucket at least every 5 seconds. When that record has not changed for 30 seconds, the other server takes the index over, and saves go on once it has. A writer sends no such sign while its models are not loaded, its disk is full or it cannot publish, so it is replaced then too. A server that cannot reach the bucket replaces nobody.
 - **A server that was replaced**, as after a pause or while it was cut off, confirms nothing more. It ends with exit code 75. Have a supervisor start it again after any exit, as Docker's `restart: unless-stopped` does.
