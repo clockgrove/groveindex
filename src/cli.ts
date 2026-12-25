@@ -301,6 +301,9 @@ function ownRun(o: ServeFlags, env: NodeJS.ProcessEnv = process.env): ServerRun 
   return Object.keys(run).length ? run : undefined;
 }
 
+/** What a server exits with to be started again, when its next start repairs the index. */
+const DAMAGED_EXIT = 75;
+
 /** The entries of the server's configuration. */
 const SERVER_CONFIG = [
   "keys",
@@ -393,6 +396,10 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
         ended.resolve();
       },
     }),
+    onDamaged: () => {
+      process.exitCode = DAMAGED_EXIT;
+      ended.resolve();
+    },
     collection: o.collection,
     embedder: o.embedder,
     spaces: o.textEndpoint ? [await localTextEmbedder(o.textEndpoint)] : o.spaces,
@@ -1748,7 +1755,9 @@ let stoppedServing = false;
 
 /** Runs the command this process was started with, and sets what it exits with. */
 export async function run(): Promise<void> {
-  process.exitCode = await main(process.argv.slice(2));
+  const code = await main(process.argv.slice(2));
+  // A server that ended by itself has set its own.
+  if (code) process.exitCode = code;
   // A model that was at work when the server stopped does not hold the process.
   if (stoppedServing) setTimeout(() => process.exit(), 500).unref();
 }

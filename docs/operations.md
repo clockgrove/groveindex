@@ -110,6 +110,18 @@ Where the disk goes with the server, as in a container, start it with `--saved-i
 
 A copy that needs a feature this version does not know is refused with `index_format_unsupported`, and is not taken over. So is a bucket that holds an index as earlier versions kept it there, written by LanceDB itself: build the index again under an empty prefix.
 
+### A damaged index
+
+When a read, a save or the upkeep fails on a file of a table, the server looks at the files themselves. When one of the newest version is missing or unreadable, it logs one line with `"event":"damaged"`. What follows depends on the copy:
+
+- **With `--saved-in-copy`** the copy holds every answered save, so the server repairs the index. It checks that the bucket has every file of the copy, leaves a note of the damage beside it and in the folder, answers `unavailable` from then on and exits with code 75. Docker and Cloudflare start it again. That start downloads every file, whatever the disk holds, and `/readyz` answers 200 once the whole index was read and is whole. Jobs that were accepted go on, and removals that were not finished are finished. A save that was not answered may be lost: send it again.
+- **When the copy is damaged too,** the server stays up and does not start again and again. If the copy lacks a file, nothing is replaced. If the index is still damaged after the repair, `/readyz` stays 503 and the log says `store_corrupt`. Another start on the same folder does not download everything again. Restore a [backup](#back-up-and-restore), or rebuild the index.
+- **With a copy that follows in the background,** nothing is replaced by itself, as the copy can lack the last saves. Stop the server and run [`gidx adopt`](cli.md#gidx-adopt) with a new, empty folder: the saves that `copy.lacking` counts are lost. Or rebuild the index.
+- **When the folder's `ledger.db` is damaged,** a start is refused with `store_corrupt`, and nothing is changed: without it the server cannot tell whose index the folder holds. With `--saved-in-copy`, start with a new, empty folder.
+- **Without a copy,** restore a backup or [rebuild the index](errors.md).
+
+`damaged` in the status holds the table and what to do. A table that lacks a file, or has one cut short, is not published: the copy keeps the last whole version.
+
 The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.
 
 ## Logs
