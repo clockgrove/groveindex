@@ -155,6 +155,7 @@ const sample = (minute: number, memory: number): Sample => ({
     write: 10,
     found: 10,
     errors: 0,
+    restarts: 0,
   },
   longest: { find: 1, write: 1 },
   parts: { heap_used: 1, array_buffers: 1, native: 1, files: 1 },
@@ -210,6 +211,7 @@ test("a long run keeps the number of documents and samples the server", {
   for (const s of samples) {
     assert.ok(s.memory > 0 && s.parts.native > 0);
     assert.equal(s.errors, 0);
+    assert.equal(s.restarts, 0);
     const tables = Object.values(s.tables);
     assert.ok(tables.some(({ versions, files }) => versions > 0 && files > versions));
   }
@@ -225,7 +227,10 @@ test("a long run stops at the first answer that says the index is damaged", asyn
     throw damaged;
   };
   const run = soak({
-    client: { find: fails, put: fails, remove: fails } as unknown as GroveIndexClient,
+    client: {
+      ...{ find: fails, put: fails, remove: fails },
+      status: async () => ({}),
+    } as unknown as GroveIndexClient,
     metrics: async () => "",
     stored: async () => ({ objects: 1, bytes: 1, tables: {} }),
     minutes: 0.01,
