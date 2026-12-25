@@ -55,7 +55,7 @@ export class GroveIndexError extends Error {
 const DAMAGE =
   /corrupt file|Invalid format|failed to fill whole buffer|Not found: .*\.lance|Invalid range \S+ for object|Dataset at path .* was not found/;
 // Where it knew a file's layout before the bytes changed, its decoder fails in many other ways.
-const DECODER = /\/lance-(encoding|file)-[^/]+\/src\/|task \d+ panicked with message/;
+const DECODER = /[/\\]lance-(encoding|file)-[^/\\]+[/\\]src[/\\]|task \d+ panicked with message/;
 
 /** Whether the database failed because a stored file is missing or unreadable. */
 export const isDamage = (error: unknown): error is Error =>
@@ -70,7 +70,7 @@ export const REBUILD = "Rebuild it: `gidx index --rebuild`, or a sync with `rebu
 /** `store_corrupt` for a database error that a damaged file caused, else the error itself. */
 export function damaged(error: unknown, hint = REBUILD): unknown {
   if (!isDamage(error)) return error;
-  const table = /([\w-]+)\.lance\//.exec(error.message)?.[1];
+  const table = /([\w-]+)\.lance[/\\]/.exec(error.message)?.[1];
   return new GroveIndexError(
     "store_corrupt",
     "The index is damaged: one of its files is missing or unreadable.",

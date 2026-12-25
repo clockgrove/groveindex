@@ -197,6 +197,8 @@ test("a takeover that was cut short is made again, and every server has the sett
   // The writer of an index turns the setting on, and no other server does.
   const plain = await a.start([]);
   await a.client.put(note("a"));
+  // Windows ends a program at once, so the copy must have the save by then.
+  await until(async () => (await a.client.status()).copy?.lacking === 0);
   plain.child.kill("SIGTERM");
   await ended(plain);
   await assert.rejects(b.start(), /do not take over by themselves/);
@@ -256,11 +258,19 @@ test("a server that finds its files damaged leaves the index to the other one, a
 }, async (t) => {
   const { a, b, first, second: standing } = await pair(t);
   const search = (of: typeof a) => of.client.find({ words: "lantern" }).catch(() => {});
-  const missed = (of: typeof a, server: typeof first) =>
-    until(async () => {
+  const missed = async (of: typeof a, server: typeof first) => {
+    let said = "";
+    for (const stream of [server.child.stdout, server.child.stderr])
+      stream.on("data", (chunk) => {
+        said += chunk;
+      });
+    await until(async () => {
       await search(of);
       return server.child.exitCode !== null;
+    }).catch((error) => {
+      throw new Error(`The server goes on, and says: ${said}`, { cause: error });
     });
+  };
   const repair = async () => (await fetch(`${a.s3.url}/copy/repair`)).status;
 
   // One that stands by gets its files again, and the writer goes on.
