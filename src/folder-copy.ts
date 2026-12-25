@@ -71,6 +71,10 @@ export type CopySettings = ObjectStoreSettings & {
 const LOOK_MS = 1_000;
 /** How long a save waits for the copy: with its other work, less than a proxy waits for an answer. */
 const CONFIRM_MS = 60_000;
+/** How often a takeover tries to swap `current` before a writer that keeps changing it. */
+const CLAIMS = 20;
+/** How long a takeover downloads before its swap, to have less left after it. */
+const CATCH_UP_MS = 10_000;
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -780,9 +784,16 @@ export class Follower {
     return this.claiming ? undefined : this.applied.record.writer;
   }
 
-  private async catchUp(): Promise<void> {
+  /** Makes the folder what the copy is now. Once `limit` ends, it is left with what it has. */
+  private async catchUp(limit?: AbortSignal): Promise<void> {
     const format = FOLDER_FORMAT_VERSION;
-    const next = await follow(this.bucket, this.dir, { format, from: this.applied });
+    const { applied: from } = this;
+    const next = await follow(this.bucket, this.dir, { format, from, closed: limit }).catch(
+      (error) => {
+        if (!limit?.aborted) throw error;
+        return undefined;
+      },
+    );
     if (next) this.applied = { record: next.record, etag: next.etag };
     if (next?.reset) this.reset();
   }
@@ -792,6 +803,9 @@ export class Follower {
    * did. The swap comes first: from then on the writer before confirms nothing, so the folder
    * catches up to exactly the record that was swapped, however busy that writer was. So the new
    * writer never holds less than what was confirmed. The folder gets the copy's ledger last.
+   *
+   * It ends however busy the writer is: a try is two small requests, there are `CLAIMS` of them at
+   * most, and what is downloaded after the swap is one record that nobody changes any more.
    *
    * With `silent`, because the writer has been silent, the swap goes out under the tag of the
    * record this folder holds, once. One that is refused shows that a writer is there.
@@ -810,15 +824,22 @@ export class Follower {
     let own: Applied | undefined;
     let signs: ReturnType<typeof pulsing> | undefined;
     try {
-      while (!own) {
-        if (!silent) await this.catchUp();
+      // What is here already need not be waited for once the writer before is refused.
+      if (!silent) await this.catchUp(AbortSignal.timeout(CATCH_UP_MS));
+      for (let tries = silent ? 1 : CLAIMS; !own && tries > 0; tries--) {
         const now = readable(await readCurrent(bucket), format);
         if (!silent || now.etag === this.applied.etag) own = await claim(bucket, now, writing);
-        if (!own && silent) {
-          this.follow();
-          return false;
-        }
       }
+      if (!own && silent) {
+        this.follow();
+        return false;
+      }
+      if (!own)
+        throw new GroveIndexError(
+          "store_locked",
+          `The writer changed the copy before each of ${CLAIMS} tries to take it over.`,
+          { hint: "Nothing was changed. Try it again, or stop the writer first." },
+        );
       if (writing) {
         signs = pulsing(bucket, own, ending.signal);
         await writeFile(began, "");

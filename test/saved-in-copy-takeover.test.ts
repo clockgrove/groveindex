@@ -200,12 +200,25 @@ test("a reset is in the copy with the save after it, also on a follower that too
     seen = await found(next).catch((error) => error);
     return String(seen) === "d";
   }, 20_000).catch(() => assert.fail(`the follower holds ${seen}`));
+
+  // A writer that saves before every try to take the copy over ends that call, and stays the writer.
+  let tries = 0;
+  let saving = false;
+  s3.onPut(async (path) => {
+    if (saving || !path.endsWith("/current")) return;
+    saving = true;
+    await first.index.put({ id: "busy", markdown: `${++tries} saves about a lantern` });
+    saving = false;
+  });
+  assert.equal((await refused(follower.takeOver())).code, "store_locked");
+  s3.onPut(undefined);
+  assert.equal(tries, 20);
   await first.index.close();
 
   await follower.takeOver();
   await next.becomeWriter(copy);
   await next.put(note("e"));
-  assert.deepEqual(await found(next), ["d", "e"]);
+  assert.deepEqual(await found(next), ["busy", "d", "e"]);
   await (next as unknown as { store: LanceStore }).store.reset({ keepVectors: false });
   await next.put(note("f"));
   assert.deepEqual(await found(next), ["f"]);
