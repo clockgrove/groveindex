@@ -278,7 +278,7 @@ Putting the same content again writes nothing; a changed document is replaced. [
 
 ## Build it into your app
 
-Any app indexes its own media through one `Index` contract, with its own fields to filter on. This puts two images, then finds by words with a filter. It expects `media/red-lantern.png` and `media/stone-bridge.png`. Save it as `shop.mts` in a project that has the package and run `node shop.mts`; the first run downloads SigLIP 2 into `.models`:
+Any app indexes its own media through one `Index`, with its own fields to filter on. This puts two images, then finds by words with a filter. It expects `media/red-lantern.png` and `media/stone-bridge.png`. Save it as `shop.mts` in a project that has the package and run `node shop.mts`; the first run downloads SigLIP 2 into `.models`:
 
 <!-- checked -->
 
@@ -311,7 +311,7 @@ Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` 
 1 red-lantern 1.0000
 ```
 
-The GroveIndex client runs the same contract [against a server](#run-a-server). `listCollections(store)` lists the collections in a store without opening an index, and `gidx collections` does the same from the command line. `searchPublic` searches public media apart from the index. See the [library reference](docs/library.md) and the [recipes](docs/recipes.md).
+The GroveIndex client has the same methods [against a server](#run-a-server). `listCollections(store)` lists the collections in a store without opening an index, and `gidx collections` does the same from the command line. `searchPublic` searches public media apart from the index. See the [library reference](docs/library.md) and the [recipes](docs/recipes.md).
 
 ## Share an index
 
@@ -520,7 +520,7 @@ Setup also installs FFmpeg (67 to 146 MB, by platform) and a headless browser (2
 | ------------------------------------------ | ----------------------------------------------------------------------- |
 | [Concepts](docs/concepts.md)               | Documents, views, fields, collections, spaces, freshness, origins       |
 | [Command line](docs/cli.md)                | Every `gidx` command, option, environment variable and output           |
-| [Library reference](docs/library.md)       | Every export, the `Index` contract, queries, hits and filters           |
+| [Library reference](docs/library.md)       | Every export, the `Index` methods, queries, hits and filters            |
 | [Documents](docs/documents.md)             | The canonical document format, text media types, anchors and assets     |
 | [Agent push](docs/agents.md)               | Put scrape, crawl, retrieve and blob results, or a saved result by path |
 | [Recipes](docs/recipes.md)                 | Your own catalog, agent push, serving, a bucket copy, public images     |

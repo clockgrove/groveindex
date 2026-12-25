@@ -58,6 +58,12 @@ With `backend: "local"` it returns a `LocalIndex`, which adds `close()`, [`jobs(
 
 A client holds no vendor key. The server embeds audio and its hosted spaces from its own environment, and `pending()` prices their image and audio work as a local index does. See [Audio and hosted spaces](server.md#audio-and-hosted-spaces).
 
+## What an app can write itself
+
+An app can pass its own `Embedder`, `Transcriber`, `Source`, `Capture`, `PublicProvider`, converter, `Download` and `fetch`.
+
+GroveIndex makes the rest: an index comes from `openIndex` or `GroveIndexClient`, a reranker from `loadReranker` or `hostedReranker`, and a blob source from `openBlobSource`. Any other is refused with `invalid_input`.
+
 ## The GroveIndex client
 
 `GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It has the same methods, results and errors as a local index. Its `sync` sends media to a server that keeps its index in a folder [in parts](server.md#media-in-parts), one part at a time. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
@@ -99,9 +105,9 @@ export default {
 - **Versions.** The client and the server tell each other their version. If they do not share a contract, the call fails with `version_unsupported`.
 - **Errors.** The server's errors arrive as the same `GroveIndexError`. A server that cannot be reached is `remote_failed`. A write that ends this way may have been done, or may be finished by the server's next write. Send it again: putting the same document or removing the same id twice changes nothing.
 
-## The Index contract
+## Index methods
 
-Every backend implements these methods. Except for the library-only `signal`, their inputs and results survive a JSON round trip.
+A local index and the client have the same methods. Except for the library-only `signal`, their inputs and results survive a JSON round trip.
 
 | Method                                            | Returns                   | What it does                                                                                                                                                                                       |
 | ------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -117,13 +123,11 @@ Every backend implements these methods. Except for the library-only `signal`, th
 | `sync(request)`                                   | `SyncResult`              | One step of a sync. `syncSource` drives it.                                                                                                                                                        |
 | `pending(request)`                                | `PendingResult`           | Counts what a sync would embed, per space, without embedding                                                                                                                                       |
 | `heldViews({ views, kind? })`                     | `{ views }`               | Which view hashes of one kind (`image` default, or `audio`) already have vectors                                                                                                                   |
-| `submit?(request)`                                | `IngestJobStatus`         | Records an [ingest job](#ingest-jobs) for documents given inline, by URL or by hash                                                                                                                |
-| `job?(id)`, `controlJob?(id, action)`             | `IngestJobStatus`         | Reads a job, or applies `"pause"`, `"resume"` or `"cancel"` to it. A custom backend may leave out the job methods.                                                                                 |
+| `submit(request)`                                 | `IngestJobStatus`         | Records an [ingest job](#ingest-jobs) for documents given inline, by URL or by hash                                                                                                                |
+| `job(id)`, `controlJob(id, action)`               | `IngestJobStatus`         | Reads a job, or applies `"pause"`, `"resume"` or `"cancel"` to it. An unknown job is `not_found`.                                                                                                  |
 | `exampleVector(example, space?, { embedQuery? })` | `number[] \| null`        | The vector an example ranks by in one space, or `null` when there is none. A hosted space embeds an image or audio example only with `embedQuery: true`; otherwise it answers from stored vectors. |
 
 ### Read deadlines and cancellation
-
-New methods on `Index` will be optional, as `submit`, `job` and `controlJob` are, so an existing backend keeps working. An unknown job is `not_found` from `job` and `controlJob`.
 
 Every read, local or through a client, accepts an optional `deadlineMs` (a nonnegative integer in milliseconds) and `signal` (an `AbortSignal`). Pass them on the request to `find`, `outliers`, `get`, `list`, `pending` and `heldViews`, in the options to `describe`, `collections`, `status` and `warm`, or in the third argument to `exampleVector`. The local `hasMedia` check takes the same request options. Pass the options directly to the local `format` and `ready` probes. The [HTTP `media` operation](server.md#read-media-by-hash) accepts `deadlineMs` in its POST body.
 

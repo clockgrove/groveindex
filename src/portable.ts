@@ -6,6 +6,7 @@ import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { SourceDocument, ViewKind } from "./source.ts";
 import type { Fields } from "./store.ts";
+import { checkOwn } from "./own.ts";
 
 /**
  * Text as full text reads it: letters and digits, with a space for all else, so that "song" finds
@@ -132,11 +133,11 @@ export async function settled(
 }
 
 /** Waits for a job of an index: it ended, or was paused. */
-export function waitForJob(
+export async function waitForJob(
   index: Index,
   job: string,
   options: { signal?: AbortSignal } = {},
 ): Promise<IngestJobStatus> {
-  if (!index.job) throw new GroveIndexError("invalid_input", "This index has no ingest jobs.");
-  return settled(() => index.job!(job), options);
+  checkOwn("index", index);
+  return settled(() => index.job(job), options);
 }

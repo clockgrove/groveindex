@@ -77,8 +77,11 @@ function declarations(source: string): Map<string, { text: string; isType: boole
     const body = lines
       .slice(start, i + 1)
       .join("\n")
-      // A private member, with its comment.
-      .replace(/^ {4}(?:\/\*\*(?:(?!\*\/)[\s\S])*\*\/\n {4})?(?:private |#private)[^\n]*\n/gm, "")
+      // A private member, with its comment, and the mark of what only GroveIndex makes.
+      .replace(
+        /^ {4}(?:\/\*\*(?:(?!\*\/)[\s\S])*\*\/\n {4})?(?:private |#private|(?:readonly |get )\[OWN\])[^\n]*\n/gm,
+        "",
+      )
       .replace(/^(export )?(declare )?/, "");
     const text = [...comment, body].join("\n");
     const before = found.get(name);

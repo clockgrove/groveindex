@@ -1,9 +1,17 @@
 import { RRF_K } from "./find.ts";
+import { OWN, own } from "./own.ts";
 
 export const RERANK_LIMIT = 10;
 
-/** Scores each text against the query; a higher score ranks first. */
+/** Scores each text against the query. */
+export type Scorer = (query: string, texts: string[]) => Promise<number[]>;
+
+/**
+ * A reranker from `loadReranker` or `hostedReranker`. It scores each text against the query; a
+ * higher score ranks first.
+ */
 export interface Reranker {
+  readonly [OWN]: "reranker";
   (query: string, texts: string[]): Promise<number[]>;
   /** How many of the leading documents it reorders; 10 when absent. */
   readonly documents?: number;
@@ -20,8 +28,16 @@ export interface Reranker {
   readonly hosted?: { readonly id: string };
 }
 
+/** Makes a reranker of a function that scores. */
+export const rerankerOf = (
+  score: Scorer,
+  settings: Partial<
+    Pick<Reranker, "documents" | "passages" | "headings" | "blend" | "hosted">
+  > = {},
+): Reranker => own<Reranker>("reranker", Object.assign(score, settings));
+
 /** The scores, one finite number per text; anything else is an error. */
-export async function scoresOf(classify: Reranker, query: string, texts: string[]) {
+export async function scoresOf(classify: Scorer, query: string, texts: string[]) {
   const scores = await classify(query, texts);
   if (scores.length !== texts.length || !scores.every(Number.isFinite))
     throw new Error("Invalid reranker scores");
@@ -32,7 +48,7 @@ export async function scoresOf(classify: Reranker, query: string, texts: string[
 export async function rerank<T extends { text?: string }>(
   query: string,
   groups: T[][],
-  classify: Reranker,
+  classify: Scorer & Pick<Reranker, "blend">,
 ): Promise<T[]> {
   if (!groups.length) return [];
   const flat = groups.flatMap((group, at) => group.map((item) => ({ at, item })));

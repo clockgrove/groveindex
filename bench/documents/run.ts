@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { syncSource } from "../../src/sync-source.ts";
 import type { Embedder } from "../../src/embedder.ts";
-import type { Reranker } from "../../src/rerank.ts";
+import { type Reranker, rerankerOf } from "../../src/rerank.ts";
 import { localTextEmbedder, type LocalTextOptions } from "../../src/local-endpoint.ts";
 import { folderSource } from "../../src/folder.ts";
 import { defaultModelsDir } from "../../src/paths.ts";
@@ -134,7 +134,7 @@ export async function run(
     // The search itself calls it, so what is measured is what a search does. Off, it keeps the order.
     ...(reranker && {
       // Without `hosted`, so that a service that fails stops the run instead of leaving the order.
-      rerankWith: Object.assign(
+      rerankWith: rerankerOf(
         async (query: string, texts: string[]) => {
           if (!reranking) return texts.map((_, i) => -i);
           const start = performance.now();
@@ -228,7 +228,7 @@ export async function run(
 /** Every limit reranks the same passages, so each is scored once. */
 function remembering(reranker: Reranker): Reranker {
   const scores = new Map<string, Promise<number[]>>();
-  return Object.assign(
+  return rerankerOf(
     (query: string, texts: string[]) => {
       const key = JSON.stringify([query, texts]);
       const known = scores.get(key) ?? reranker(query, texts);

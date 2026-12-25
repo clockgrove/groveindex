@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 import type { Embedder } from "../../src/embedder.ts";
 import { TEXT_MANIFEST } from "../../src/model-manifest.ts";
 import { defaultModelsDir } from "../../src/paths.ts";
-import type { Reranker } from "../../src/rerank.ts";
+import { type Reranker, rerankerOf } from "../../src/rerank.ts";
 import { ScriptedEmbedder } from "../../src/scripted.ts";
 import { setupModel } from "../../src/setup.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
@@ -160,7 +160,7 @@ export async function measure(
         embedder: o.embedder,
         ...(reranker && {
           // What the reranker says of itself, such as its language, decides what it is given.
-          rerankWith: Object.assign(
+          rerankWith: rerankerOf(
             async (query: string, texts: string[]) =>
               reranking ? reranker(query, texts) : texts.map((_, i) => -i),
             reranker,

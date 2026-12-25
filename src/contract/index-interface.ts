@@ -2,6 +2,7 @@
 import type { CollectionInfo } from "../collections.ts";
 import type { ReadOptions } from "../deadline.ts";
 import type { IndexFormat } from "../index-format.ts";
+import type { OWN } from "../own.ts";
 import type { PassageModel } from "../passages.ts";
 import type { FieldValue, FilterTerm } from "../store.ts";
 import type { IndexDescription } from "./description.ts";
@@ -28,7 +29,9 @@ import type {
   SyncResult,
 } from "./sync.ts";
 
+/** An index from `openIndex` or `GroveIndexClient`. */
 export interface Index {
+  readonly [OWN]: "index";
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
   /** @internal Local source preparation only. Never sent to a server. */
@@ -63,11 +66,11 @@ export interface Index {
   status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
-  /** Records a durable job for documents given inline, by URL or by hash. Absent without a queue. */
-  submit?(request: IngestRequest): Promise<IngestJobStatus>;
+  /** Records a durable job for documents given inline, by URL or by hash. */
+  submit(request: IngestRequest): Promise<IngestJobStatus>;
   /** A job's state, or a `not_found` error for an unknown one. */
-  job?(id: string): Promise<IngestJobStatus>;
-  controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
+  job(id: string): Promise<IngestJobStatus>;
+  controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   /**

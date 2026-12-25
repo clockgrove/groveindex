@@ -895,7 +895,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         });
         const large = given.length >= LARGE_PUT && raw instanceof LocalIndex && raw.durable;
         if (job || runId !== undefined || large || given.some((d) => "url" in d)) {
-          const { job } = await index.submit!({
+          const { job } = await index.submit({
             documents: given,
             ...options,
             ...(runId !== undefined && { runId }),
