@@ -283,7 +283,7 @@ The button runs the same `npm run deploy`, so the server is asked for in the are
 
 ### Size and cost
 
-`SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-2` by default, which holds the full image. The slim image also fits `basic`. Change it and deploy again, and the server is replaced.
+`SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-2` by default, which holds the full image. The slim image also fits `basic`. Change it and deploy again, and the server is replaced. A large index needs more processors to answer fast: with 100,000 documents and four searches at a time, 95% of the searches by words took up to about 1.8 seconds on `standard-2` and 0.5 on `standard-4` ([all sizes measured](bench.md#measured-on-cloudflare)).
 
 The size sets the largest document the server takes, because reading a large text takes about ten times its size in memory. It also sets the price. A month is for a server that runs all of it:
 
