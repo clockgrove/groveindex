@@ -360,16 +360,18 @@ async function notReady(
   if (tenant.indexes.size === 0) return waiting("starting");
   try {
     await tenant.follow();
-    for (const index of tenant.indexes.values()) {
-      const reason =
-        index instanceof LocalIndex
-          ? await index.unready()
-          : (await index.ready?.())
-            ? undefined
-            : "store";
-      if (reason) return waiting(reason);
-    }
-    return undefined;
+    return await tenant.turned(async () => {
+      for (const index of tenant.indexes.values()) {
+        const reason =
+          index instanceof LocalIndex
+            ? await index.unready()
+            : (await index.ready?.())
+              ? undefined
+              : "store";
+        if (reason) return waiting(reason);
+      }
+      return undefined;
+    });
   } catch (error) {
     if (error instanceof GroveIndexError) return { error };
     return { error: new GroveIndexError("internal", "The index could not be read.") };

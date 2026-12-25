@@ -35,8 +35,14 @@ import {
   VECTOR_TAG,
   vecKey,
 } from "./indexer.ts";
-import { type LanceStore, SEGMENT, type Stamped, type TableLayout } from "./lance-store.ts";
-import type { Ledger } from "./ledger.ts";
+import {
+  type LanceStore,
+  pagesOf,
+  SEGMENT,
+  type Stamped,
+  type TableLayout,
+} from "./lance-store.ts";
+import type { Ledger, Mark } from "./ledger.ts";
 import { tryLock } from "./ledger-lock.ts";
 import { passages } from "./passages.ts";
 import { plainWords } from "./portable.ts";
@@ -56,6 +62,10 @@ const RETRY_MS = 60_000;
 /** How long new saves are held back at most while the last ones are taken over. */
 const CALM_MS = 30_000;
 
+/** Saves are held back once what was written meanwhile takes less than this to catch up with. */
+const CATCH_UP_MS = 3_000;
+/** The new documents that searches compare one by one before the new table's indexes take them in. */
+const UNINDEXED = 1000;
 const present = (v: unknown) => v !== null && v !== undefined;
 const shown = ({ id, revision }: { id: string; revision: string }) => ({ id, revision });
 const anchorOf = (record: Held) =>
@@ -345,7 +355,6 @@ export interface ReindexDetails {
 
 /** How the two tables compare. */
 interface Look {
-  documents: number;
   lacking: number;
   /** The documents without a vector for some of their media, by collection. */
   missing: Map<string, Set<string>>;
@@ -391,8 +400,13 @@ export class Reindex {
   private looked?: Look;
   /** The commit of the serving table up to which everything that can be made is there. */
   private filled?: number;
-  /** The new table's search indexes have all its rows, but for the last saves'. */
+  /** What the ledger said when the tables were last compared. Without it all of both is. */
+  private mark?: Mark;
+  /** The documents written since their media was last looked for. Without it all of them are looked at. */
+  private unchecked?: Map<string, string[]>;
+  /** The new table's search indexes have all its rows, but for `unindexed` documents. */
   private indexed = false;
+  private unindexed = 0;
   private canaries = false;
   /** Whether a build goes on in this program. */
   building = false;
@@ -502,8 +516,8 @@ export class Reindex {
       ledger.queue({ job: randomUUID(), collection, documents: [], details });
       await store.markBeside(layout);
     });
-    this.looked = undefined;
-    this.filled = undefined;
+    this.looked = this.filled = this.mark = this.unchecked = undefined;
+    this.indexed = false;
     await store.copy?.confirmed();
     this.drive();
     return this.status();
@@ -642,7 +656,8 @@ export class Reindex {
             ? error
             : { code: "unavailable", message: "The other table could not be written." };
         this.blocked = { code, message };
-        this.calmed();
+        // After the switch no save goes to this table any more: they wait for the other.
+        if (!store.retired) this.calmed();
         wait = Math.min(RETRY_MS, 1000 * 2 ** failures++);
       } finally {
         working?.release();
@@ -686,12 +701,16 @@ export class Reindex {
       });
       this.canaries = true;
     }
+    // It switched, and what follows a switch failed.
+    if (await store.counts(layout.rowsName)) return this.turn();
     const seen = await store.written();
     if (this.filled !== seen) {
+      const whole = !this.mark;
       const began = performance.now();
-      const { total, lacking, over } = await store.differences(layout.rowsName);
+      const ledger = await store.ledger(true);
+      const { mark, written } = await locked(store, async () => ledger.since(this.mark), signal);
+      const { lacking, over } = await store.differences(layout.rowsName, written);
       const looked: Look = {
-        documents: total,
         lacking: lacking.length,
         missing: this.looked?.missing ?? new Map(),
         at: Date.now(),
@@ -728,22 +747,31 @@ export class Reindex {
           looked.lacking -= batch.length;
           store.copy?.soon();
         }
-      if (lacking.length || over.length) {
-        // The last saves are few: a search compares them one by one until the next upkeep.
-        this.indexed &&= this.held !== undefined;
-        return 0;
-      }
-      if (!this.indexed) {
+      // From here on only what is written after the mark can differ.
+      this.mark = mark;
+      if (!written) this.unchecked = undefined;
+      else if (this.unchecked)
+        for (const [tree, paths] of written)
+          this.unchecked.set(tree, [...new Set([...(this.unchecked.get(tree) ?? []), ...paths])]);
+      this.unindexed += lacking.length;
+      // Until what is written in the meantime is little, no save is held back for it.
+      const much = whole || performance.now() - began > CATCH_UP_MS;
+      if (!this.held && much && (lacking.length || over.length)) return 0;
+      // The last saves are few: a search compares them one by one until the next upkeep.
+      if (!this.held && this.unindexed > (this.indexed ? UNINDEXED : -1)) {
         if (!(await store.indexBeside(layout))) return LOOK_MS;
         this.indexed = true;
+        this.unindexed = 0;
         store.copy?.soon();
       }
-      looked.missing = await this.missing(true);
-      this.filled = seen;
+      looked.missing = await this.missing(true, this.unchecked);
+      this.unchecked = new Map();
+      if (!lacking.length && !over.length) this.filled = seen;
+      else if (this.held) return 0;
     }
     if (this.looked!.missing.size && !(await this.job())?.anyway) {
       this.calmed();
-      // To compare again reads both tables, which must not become all that the disk does.
+      // To compare again reads the tables, which must not become all that the disk does.
       return Math.max(LOOK_MS, 10 * this.looked!.tookMs);
     }
     if (!this.held) {
@@ -755,22 +783,25 @@ export class Reindex {
       await store.switchTo(layout, next.map(embedderRecord));
       // In the same hold, so that no step that waits for the lock writes to this table any more.
       store.retired = true;
-      this.note(await store.ledger(true), { open: false });
       return true;
     });
-    if (!switched) {
-      if (Date.now() < this.held.until) return 0;
-      // Writes go on that were there before: they are let through, and it is tried again.
-      this.calmed();
-      return CALM_MS;
-    }
+    if (switched) return this.turn();
+    if (Date.now() < this.held.until) return 0;
+    // Writes go on that were there before: they are let through, and it is tried again.
+    this.calmed();
+    return CALM_MS;
+  }
+
+  /** Has the program serve the table that counts now. The saves wait until it does. */
+  private async turn(): Promise<undefined> {
+    this.store.retired = true;
+    this.note(await this.store.ledger(true), { open: false });
     this.building = false;
     try {
       await this.o.switched();
     } finally {
       this.calmed();
     }
-    return undefined;
   }
 
   /** The ids of the spaces that take each kind of media. */
@@ -784,30 +815,39 @@ export class Reindex {
   }
 
   /** The documents whose media lacks a vector in the later table, and had one in the earlier. */
-  private async missing(building: boolean): Promise<Look["missing"]> {
+  private async missing(building: boolean, only?: Map<string, string[]>): Promise<Look["missing"]> {
     const { current, next } = this.o;
     const found: Look["missing"] = new Map();
     if (!next) return found;
+    // What is not looked at stands as it was found.
+    if (only)
+      for (const [tree, paths] of this.looked!.missing) {
+        const again = new Set(only.get(tree));
+        const others = new Set([...paths].filter((path) => !again.has(path)));
+        if (others.size) found.set(tree, others);
+      }
     const own = [this.store.layout.rowsName, this.takes(current)] as const;
     const other = [this.layout!.rowsName, this.takes(next)] as const;
     const [later, earlier] = building ? [other, own] : [own, other];
-    const before = await this.store.withoutVector(...earlier);
-    for (const [key, { tree, path }] of await this.store.withoutVector(...later)) {
-      if (before.has(key)) continue;
-      const paths = found.get(tree) ?? new Set();
-      found.set(tree, paths.add(path));
+    for (const of of only ? pagesOf(only) : [undefined]) {
+      const before = await this.store.withoutVector(...earlier, of);
+      for (const [key, { tree, path }] of await this.store.withoutVector(...later, of)) {
+        if (before.has(key)) continue;
+        const paths = found.get(tree) ?? new Set();
+        found.set(tree, paths.add(path));
+      }
     }
     return found;
   }
 
   private async look(building: boolean): Promise<Look> {
     const began = performance.now();
-    const { total, lacking } = building
+    const { lacking } = building
       ? await this.store.differences(this.layout!.rowsName)
-      : { total: await this.store.documents(), lacking: [] };
+      : { lacking: [] };
     const missing = lacking.length ? new Map() : await this.missing(building);
     const tookMs = performance.now() - began;
-    this.looked = { documents: total, lacking: lacking.length, missing, at: Date.now(), tookMs };
+    this.looked = { lacking: lacking.length, missing, at: Date.now(), tookMs };
     return this.looked;
   }
 
@@ -816,8 +856,9 @@ export class Reindex {
     const { current, next } = this.o;
     const job = await this.job();
     const named = { from: current.map(shown), ...(next && { to: next.map(shown) }) };
+    const documents = await this.store.documents();
     if (!job?.open && !(await this.store.aside()).length)
-      return { state: "none", ...named, documents: await this.store.documents(), done: 0 };
+      return { state: "none", ...named, documents, done: 0 };
     const building = job?.open === true && job.table === this.layout?.rowsName;
     let look = this.looked;
     // A comparison reads the whole table: it is made again only after ten times as long.
@@ -835,8 +876,8 @@ export class Reindex {
             : "building",
       ...named,
       ...(job?.open && { job: job.job }),
-      documents: look.documents,
-      done: look.documents - look.lacking,
+      documents,
+      done: Math.max(0, documents - look.lacking),
       ...(ids.length && { missing: { documents: ids.length, ids: ids.slice(0, 100) } }),
       ...(blocked && { blocked }),
     };

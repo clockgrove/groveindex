@@ -37,6 +37,13 @@ export const COPIED = {
  */
 export const LEDGERS_READ: readonly Readonly<Record<string, string>>[] = [COPIED];
 
+/** How far the work of the ledger was settled at one moment. */
+export interface Mark {
+  last: number;
+  resets: number;
+  waiting: number[];
+}
+
 /** This folder's own book-keeping, which no copy carries. */
 export const LOCAL = {
   /** The changes of each transaction since the folder had a copy, until they are published. */
@@ -631,6 +638,39 @@ export class Ledger {
   /** How often a reset or a rebuild has dropped tables: work prepared across one is judged again. */
   resets(): number {
     return Number(this.get("SELECT value FROM resets WHERE name = 'resets'")?.value ?? 0);
+  }
+
+  /**
+   * Which documents were written since `mark` was made, by collection, and the mark for the next
+   * time. Nothing is said of them without a mark, or when the ledger cannot tell: a write outside
+   * the queue has a number that no row has, and rows are forgotten and lose their ids. The caller
+   * holds the step lock, so that no commit is without its note here.
+   */
+  since(mark?: Mark): { mark: Mark; written?: Map<string, string[]> } {
+    return this.write(() => {
+      const last = this.last();
+      const resets = this.resets();
+      const waiting = this.all(
+        "SELECT seq FROM documents WHERE state = 'waiting' ORDER BY seq",
+      ).map(({ seq }) => Number(seq));
+      const now = { last, resets, waiting };
+      if (!mark || mark.resets !== resets) return { mark: now };
+      const waited = new Set(mark.waiting);
+      const settled = this.all(
+        "SELECT seq, collection, id FROM documents WHERE state <> 'waiting' AND seq >= ?",
+        mark.waiting[0] ?? mark.last + 1,
+      ).filter(({ seq }) => Number(seq) > mark.last || waited.has(Number(seq)));
+      const wait = waiting.filter((seq) => seq > mark.last || waited.has(seq)).length;
+      const all = mark.waiting.length + last - mark.last;
+      if (settled.length + wait !== all || settled.some(({ id }) => id === ""))
+        return { mark: now };
+      const written = new Map<string, Set<string>>();
+      for (const { collection, id } of settled) {
+        const ids = written.get(String(collection)) ?? new Set();
+        written.set(String(collection), ids.add(String(id)));
+      }
+      return { mark: now, written: new Map([...written].map(([tree, ids]) => [tree, [...ids]])) };
+    });
   }
 
   /** Counts a reset or a rebuild that drops tables. */

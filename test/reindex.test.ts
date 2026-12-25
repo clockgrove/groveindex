@@ -4,7 +4,8 @@ import { cp, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { LanceStore, TableLayout } from "../src/lance-store.ts";
+import { LanceStore, type TableLayout } from "../src/lance-store.ts";
+import { Ledger } from "../src/ledger.ts";
 import { LocalIndex } from "../src/local.ts";
 import { Remake, unfilled } from "../src/reindex.ts";
 import { settle } from "../src/restore.ts";
@@ -187,6 +188,26 @@ test("a server changes its embedders while it takes saves, and goes back", async
   await index().put({ id: "later", markdown: "A walrus came later." });
   await index().remove(["note"]);
   await assert.rejects(tenant.controlReindex("start"), { code: "conflict" });
+  const { lanceStore } = tenant.indexes.get("default") as LocalIndex;
+  const ledger = (await lanceStore!.ledger())!;
+  const describe = ledger.describe.bind(ledger);
+  let failed = false;
+  t.mock.method(ledger, "describe", (...args: Parameters<typeof describe>) => {
+    const { reindex } = args[1] as { reindex?: { open: boolean } };
+    if (failed || !reindex || reindex.open) return describe(...args);
+    failed = true;
+    throw new Error("The disk is full.");
+  });
+  // What is held back depends on the last saves, not on the size of the index.
+  const reads: { held: boolean; whole: boolean }[] = [];
+  for (const name of ["differences", "withoutVector"] as const) {
+    const read = LanceStore.prototype[name] as (...args: unknown[]) => unknown;
+    t.mock.method(LanceStore.prototype, name, function (this: LanceStore, ...args: unknown[]) {
+      const held = this.reindex?.["held"] !== undefined;
+      reads.push({ held, whole: args[name === "differences" ? 1 : 2] === undefined });
+      return read.apply(this, args);
+    });
+  }
   await tenant.controlReindex("back");
   // Every save that is answered while it changes is there after it.
   const saved: string[] = [];
@@ -196,6 +217,13 @@ test("a server changes its embedders while it takes saves, and goes back", async
     saved.push(id);
   }
   await reaches("switched");
+  // The note that it switched failed at first: the saves waited, and none was refused.
+  assert.ok(failed);
+  assert.ok(reads.some(({ held }) => held));
+  assert.deepEqual(
+    reads.filter(({ held, whole }) => held && whole),
+    [],
+  );
   assert.equal(await finds("walrus"), "later");
   const { documents } = await index().list({ limit: 1000 });
   assert.deepEqual(
@@ -219,6 +247,34 @@ test("a server changes its embedders while it takes saves, and goes back", async
     low: false,
   }));
   await assert.rejects(tenant.controlReindex("start"), { code: "disk_full" });
+});
+
+test("the ledger names what was written since, or says that it cannot", async (t) => {
+  const dir = await tempDir("since");
+  cleanupLast(t, dir);
+  const ledger = new Ledger(dir);
+  t.after(() => ledger.close());
+  const queue = (...ids: string[]) =>
+    ledger.queue({
+      job: ids.join(),
+      collection: "default",
+      documents: ids.map((id) => ({ id, kind: "put" as const })),
+    }).seqs;
+  const [early] = queue("early", "waits");
+  const { mark } = ledger.since();
+  const [late] = queue("late", "later");
+  ledger.done([late!, early!]);
+  const next = ledger.since(mark);
+  assert.deepEqual(next.written, new Map([["default", ["early", "late"]]]));
+  assert.deepEqual(ledger.since(next.mark).written, new Map());
+  // A write outside the queue, a table that was dropped, and a removed document's name.
+  ledger.next();
+  assert.equal(ledger.since(next.mark).written, undefined);
+  const { mark: after } = ledger.since();
+  ledger.dropping();
+  assert.equal(ledger.since(after).written, undefined);
+  ledger.erase("default", ["late"]);
+  assert.equal(ledger.since(mark).written, undefined);
 });
 
 test("a state from the middle of a build goes on as that, without what was removed since", async (t) => {

@@ -7,7 +7,7 @@
  * Writers hold the folder's step lock. Reads never create, repair or write anything.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
 import {
   connectFolder,
@@ -311,6 +311,17 @@ const sizeOfAll = (records: Record<string, unknown>[]) =>
 const pathsWhere = (tree: string, paths: string[]) =>
   `tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`;
 
+/** Documents by collection, as many at a time as a filter names. */
+export function* pagesOf(all: Map<string, string[]>): Iterable<{ tree: string; paths: string[] }> {
+  for (const [tree, paths] of all)
+    for (let i = 0; i < paths.length; i += FORGET_BATCH)
+      yield { tree, paths: paths.slice(i, i + FORGET_BATCH) };
+}
+
+/** 16 bytes that tell values apart, as a string of as many characters. */
+const digest = (values: unknown[]) =>
+  createHash("sha256").update(JSON.stringify(values)).digest().toString("latin1", 0, 16);
+
 const MEDIA_KINDS: readonly string[] = ["image", "audio", "video"];
 
 /**
@@ -569,7 +580,8 @@ export class LanceStore implements Store {
 
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
-    if (!this.copy) this.showOthers();
+    // One that was switched away from shows what it did, until the other has its place.
+    if (!this.copy && !this.retired) this.showOthers();
     if (!this.pins) return work();
     const read = this.showing.run(true, work);
     const over = read.then(
@@ -877,8 +889,8 @@ export class LanceStore implements Store {
   }
 
   /** Whether searches of this folder read this store's table, and not one of other embedders. */
-  async counts(): Promise<boolean> {
-    return ((await this.recorded())?.table ?? this.documentsTable) === this.documentsTable;
+  async counts(name = this.documentsTable): Promise<boolean> {
+    return ((await this.recorded())?.table ?? this.documentsTable) === name;
   }
 
   /** Every document of every collection, with the number of the save that wrote it. */
@@ -1374,7 +1386,9 @@ export class LanceStore implements Store {
     const ledger = await this.ledger(true);
     const numbers = this.numbering.getStore();
     if (numbers?.strict) await this.yieldToNewer(changes, numbers.seq, ledger);
-    const seq = numbers?.seq ?? ledger.next();
+    // Each commit outside the queue takes a number that no row has, which tells `since` of it.
+    const next = changes.empty || (numbers && !numbers.strict) ? ledger.last() : ledger.next();
+    const seq = numbers?.seq ?? next;
     // Before the rows go: a kill after the commit must not leave their copies unrecorded.
     if (removals.length || changes.removesDocuments) {
       const files = ledger.write(() => {
@@ -2038,29 +2052,39 @@ export class LanceStore implements Store {
             const value = plainValue(row[column]);
             return present(value) ? [[column, value]] : [];
           });
-          ofFields.set(key, values.length ? sha256Hex(JSON.stringify(values)) : "");
+          ofFields.set(key, values.length ? digest(values) : "");
         } else {
           const { origin, version, sha256, meta } = toSource(row);
-          const stamp = sha256Hex(JSON.stringify([origin, version, sha256, meta, row._seq ?? 0]));
+          const stamp = digest([origin, version, sha256, meta, row._seq ?? 0]);
           found.set(key, { tree: row.tree, path: row.path, stamp });
         }
       }
     }
-    for (const [key, document] of found) document.stamp += ofFields.get(key) ?? "";
+    for (const [key, document] of found) {
+      const values = ofFields.get(key);
+      if (values) document.stamp = digest([document.stamp, values]);
+    }
     return found;
   }
 
   /**
    * How a table beside this one differs from it: the documents it lacks or has otherwise, and
-   * those it has too much. `total` counts this table's.
+   * those it has too much. `total` counts this table's. With `only`, by collection, it reads and
+   * compares just those documents.
    */
-  async differences(name: string): Promise<{ total: number; lacking: Stamped[]; over: Stamped[] }> {
-    const [own, other] = [await this.stamps(this.layout.rowsName), await this.stamps(name)];
-    return {
-      total: own.size,
-      lacking: [...own].flatMap(([key, d]) => (other.get(key)?.stamp === d.stamp ? [] : [d])),
-      over: [...other].flatMap(([key, d]) => (own.has(key) ? [] : [d])),
-    };
+  async differences(
+    name: string,
+    only?: Map<string, string[]>,
+  ): Promise<{ total: number; lacking: Stamped[]; over: Stamped[] }> {
+    const all = { total: 0, lacking: [] as Stamped[], over: [] as Stamped[] };
+    for (const of of only ? pagesOf(only) : [undefined]) {
+      const own = await this.stamps(this.layout.rowsName, of);
+      const other = await this.stamps(name, of);
+      all.total += own.size;
+      for (const [key, d] of own) if (other.get(key)?.stamp !== d.stamp) all.lacking.push(d);
+      for (const [key, d] of other) if (!own.has(key)) all.over.push(d);
+    }
+    return all;
   }
 
   /** Every row of these documents of a collection, with the vectors of `spaces` alone. */
@@ -2118,6 +2142,7 @@ export class LanceStore implements Store {
   async withoutVector(
     name: string,
     takes: Record<string, string[]>,
+    only?: { tree: string; paths: string[] },
   ): Promise<Map<string, { tree: string; path: string }>> {
     const lacking = new Map<string, { tree: string; path: string }>();
     const t = await this.table(name, "read");
@@ -2128,7 +2153,9 @@ export class LanceStore implements Store {
     const segments = new Set<string>();
     const query = t
       .query()
-      .where(`_row = 'part' AND viewKind IN (${sqlList(Object.keys(takes))})`)
+      .where(
+        `${only ? `${pathsWhere(only.tree, only.paths)} AND ` : ""}_row = 'part' AND viewKind IN (${sqlList(Object.keys(takes))})`,
+      )
       .select(
         new Map([
           ...["key", "tree", "path", "viewKind"].map((column) => [column, column] as const),

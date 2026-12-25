@@ -622,12 +622,13 @@ export class Tenant {
     this.stores.add(after.lanceStore!);
   }
 
-  /** Turns to the table that counts now. Searches do at once, and writes once this has answered. */
+  /**
+   * Turns to the table that counts now. Until it is this server's to write, searches read the one
+   * before where they can, and wait otherwise.
+   */
   private async turn(): Promise<void> {
     const before = this.owned as LocalIndex;
     const jobs = this.working.get(before);
-    this.swap();
-    this.working.delete(before);
     clearTimeout(this.erasing);
     // What is under way there ends unsaved, and is made again with the new embedders.
     await jobs?.cut();
@@ -635,7 +636,9 @@ export class Tenant {
     store.reindex = undefined;
     store.onDamage = undefined;
     await before.becomeReader();
-    const after = this.owned as LocalIndex;
+    const after = this.other!;
+    // A table that was dropped and built again has the name of the one it may have open.
+    after.reopen();
     for (let tries = 0; ; tries++)
       try {
         await after.becomeWriter(this.copy);
@@ -646,6 +649,8 @@ export class Tenant {
         if (this.stopped || passes || !this.calm) throw error;
         await sleep(Math.min(30_000, 1000 * 2 ** tries), undefined, { ref: false });
       }
+    this.swap();
+    this.working.delete(before);
     this.watch();
   }
 
@@ -659,7 +664,7 @@ export class Tenant {
   }
 
   /** Runs a call again when the index was changed to other embedders meanwhile. */
-  private async turned<T>(work: () => Promise<T>): Promise<T> {
+  async turned<T>(work: () => Promise<T>): Promise<T> {
     for (;;) {
       const before = this.owned;
       try {
@@ -976,6 +981,7 @@ export class Tenant {
           return at().outliers(request);
         }),
       sync: async (request) => {
+        await this.ready();
         const result = await (this.jobsOf(at())
           ? queued((_, jobs) => jobs!.sync(request))
           : saved((index) => index.sync(request)));
@@ -983,6 +989,7 @@ export class Tenant {
         return result;
       },
       put: async (documents, options) => {
+        await this.ready();
         if (!this.jobsOf(at()) || [documents].flat().length < LARGE_PUT) {
           const result = await saved((index) => index.put(documents, options));
           if (!("job" in result)) used(result.writtenIds.length);
@@ -992,6 +999,7 @@ export class Tenant {
         return queuedPut(job);
       },
       submit: async (request) => {
+        await this.ready();
         if (!this.jobsOf(at()))
           throw new GroveIndexError("invalid_input", "This collection has no ingest jobs.", {
             hint: "Keep the store in a folder.",
