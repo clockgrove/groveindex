@@ -1200,15 +1200,18 @@ export class LanceStore implements Store {
     if (names.includes(FORMAT_TABLE)) {
       const { tables } = this;
       // Every table a call opens asks. The record is read again once its table has a new version.
+      const at = (t: Lance.Table) => versionRead(t, this.folderOf(FORMAT_TABLE));
       const open = tables.get(FORMAT_TABLE);
-      const version =
-        open && (await versionRead(open, this.folderOf(FORMAT_TABLE)).catch(() => undefined));
+      let version = open && (await at(open).catch(() => undefined));
       const known = this.formatRead;
       if (known && known.version === version && (known.written || mode === "read"))
         return { ...known.record };
-      const record = await checkFormat(await this.connection(), mode !== "read", tables);
-      if (version && tables === this.tables && tables.get(FORMAT_TABLE) === open)
-        this.formatRead = { version, record: { ...record }, written: mode !== "read" };
+      const writing = mode !== "read";
+      const record = await checkFormat(await this.connection(), writing, tables, async (t) => {
+        version = await at(t);
+      });
+      if (version && tables === this.tables)
+        this.formatRead = { version, record: { ...record }, written: writing };
       return record;
     }
     this.tables.delete(FORMAT_TABLE);
