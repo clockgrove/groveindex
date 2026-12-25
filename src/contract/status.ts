@@ -72,6 +72,11 @@ export interface IndexStatus {
   /** The index's snapshots, on the server that takes them. */
   backup?: BackupStatus;
   /**
+   * Waiting documents that a later release queued in a format this one does not read, and those
+   * formats. They stay waiting until a release that reads them runs on the index.
+   */
+  newerWork?: { documents: number; formats: number[] };
+  /**
    * Set once a server has found a file of a table missing or unreadable: the table, and what to do.
    * A server whose saves wait for the copy repairs the index itself, and has this only until then
    * or when the copy is damaged too.

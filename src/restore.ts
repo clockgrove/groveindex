@@ -20,6 +20,7 @@ import {
   each,
   fill,
   probe,
+  readable,
   readCurrent,
   swapRecord,
   type Writing,
@@ -80,6 +81,8 @@ export class Uncertain extends GroveIndexError {
 export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<void> {
   const { token, store, dir, ledger, bucket, backups, signal } = o;
   const { kept, manifest } = await backups.pick(id, signal);
+  // One that a later version took can be of a form that this one does not read.
+  readable({ record: manifest.record, etag: "" }, FOLDER_FORMAT_VERSION);
   const documents = Object.keys(manifest.record.tables).filter((t) => t.startsWith("documents_"));
   if (documents.length && !documents.includes(store.documentsTable))
     throw new GroveIndexError("embedder_changed", "The snapshot is of other embedders or fields.", {

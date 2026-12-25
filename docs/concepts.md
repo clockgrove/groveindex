@@ -267,4 +267,4 @@ A client and a server of the same major version work together whatever their min
 
 A release never shows an index it cannot read as empty. It stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
 
-From 1.0, a release opens every index written by an earlier release of the same major version. When a release changes how an index is stored, it raises the format version, so an earlier release refuses the index, even in a server that is already running. Update every GroveIndex that shares a store together.
+From 1.0, a release opens every index written by an earlier release of the same major version. When a release changes how an index is stored, it raises the format version, and the release before it already reads that format. So [two releases in a row can share an index](operations.md#two-releases-on-one-index), and an older one refuses it, even in a server that is already running.
