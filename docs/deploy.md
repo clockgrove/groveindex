@@ -197,7 +197,7 @@ The Durable Object keeps the image, the size and the `vars` its server was start
 
 **API keys** are checked twice. The Worker uses the deployed ones at once, so a key you took out stops working with the deploy. The server learns new keys when it is replaced: until the switch, a new key can get 401.
 
-**A new major version** (before 1.0, a new minor version) only works with a client of the same one: the others get `version_unsupported`. Your [own Worker](#in-your-own-worker) takes both in one deploy, so its client is the new one at once, while the old server still answers. Its searches fail until the new server takes over. If that update fails, they go on failing until you deploy the app's previous version. An update to any other version has no such gap.
+**A new major version** only works with a client of the same one: the others get `version_unsupported`. Your [own Worker](#in-your-own-worker) takes both in one deploy, so its client is the new one at once, while the old server still answers. Its searches fail until the new server takes over. If that update fails, they go on failing until you deploy the app's previous version. An update to any other version has no such gap.
 
 **A new place for the index.** When a deploy changes `GROVEINDEX_COPY` or its endpoint, the new server does not follow the old one: it starts on the new place by itself, with the index it finds there or an empty one. The old server answers and takes saves until the new one is ready, into the old place: a save made there in that time is not in the new index, so send it again after the switch.
 
