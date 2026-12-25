@@ -136,9 +136,21 @@ it("counts each object and list of a body against the budget", async (t) => {
   assert.equal(await status(150), 413);
   const held = hold(url);
   await new Promise((resolve) => setTimeout(resolve, 200));
-  assert.equal(await status(140), 429);
+  assert.equal(await status(105), 429);
   await held.finish();
-  assert.equal(await status(140), 400);
+  assert.equal(await status(105), 400);
+});
+
+it("counts the values of a body, and less for those of a list of numbers", async (t) => {
+  const url = await serve(t, { bodyBudget: 10_000 });
+  const status = async (values: string) =>
+    (await post(url, `{"collections":["notes"],"unknown":[${values}]}`)).status;
+  const numbers = "1.5,".repeat(400);
+  assert.equal(await status(`${numbers}0`), 400);
+  assert.equal(await status(`"a",${numbers}0`), 413);
+  assert.equal(await status(`${numbers}"a"`), 413);
+  assert.equal(await status(`${numbers}null`), 413);
+  assert.equal(await status(`"\\"${",:[".repeat(1000)}"`), 400);
 });
 
 it("rejects a body budget that is not a positive integer", async () => {

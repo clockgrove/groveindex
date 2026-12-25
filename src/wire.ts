@@ -281,10 +281,8 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   remove,
 };
 
-/** The issues of an invalid body that its answer names. */
+/** The issues of an invalid body that its answer names, and the unknown keys of one of them. */
 const NAMED_ISSUES = 10;
-/** The entries of a list or a record that are checked one by one, stopping at the first bad one. */
-const LARGE = 100;
 
 /** The parts of a schema's definition that hold others. */
 interface Definition {
@@ -297,8 +295,8 @@ interface Definition {
 }
 
 /**
- * The first bad entry of a long list or record in a body, or undefined. Zod reports every bad entry,
- * and a report takes hundreds of times the memory of the entry.
+ * The issues of the first bad entry of a list or record in a body, or none. Zod reports every bad
+ * entry, and a report takes hundreds of times the memory of the entry.
  */
 function badEntry(schema: z.ZodType, value: unknown, path: PropertyKey[]): z.core.$ZodIssue[] {
   const def = schema._zod.def as unknown as Definition;
@@ -322,18 +320,29 @@ function badEntry(schema: z.ZodType, value: unknown, path: PropertyKey[]): z.cor
   }
   const inner = def.type === "array" ? def.element : def.valueType;
   if (!inner || Array.isArray(value) !== (def.type === "array")) return [];
-  const keys = Object.keys(value);
+  // A list's own indexes, since naming them all takes more memory than the list.
+  const keys = Array.isArray(value) ? value.keys() : Object.keys(value);
   for (const key of keys) {
-    const entry = (value as Record<string, unknown>)[key];
-    const at = [...path, def.type === "array" ? Number(key) : key];
+    const entry = (value as Record<PropertyKey, unknown>)[key];
+    const at = [...path, key];
     const issues = badEntry(inner, entry, at);
     if (issues.length > 0) return issues;
-    if (keys.length <= LARGE) continue;
     const { error } = inner.safeParse(entry);
     if (error) return error.issues.map((issue) => ({ ...issue, path: [...at, ...issue.path] }));
   }
   return [];
 }
+
+/** An issue with no more unknown keys than an answer names. */
+function briefly(issue: z.core.$ZodIssue): z.core.$ZodIssue {
+  if (issue.code === "invalid_union")
+    return { ...issue, errors: issue.errors.map((branch) => branch.map(briefly)) as never };
+  if (issue.code !== "unrecognized_keys" || issue.keys.length <= NAMED_ISSUES) return issue;
+  const message = `${issue.keys.length} unrecognized keys`;
+  return { ...issue, keys: issue.keys.slice(0, NAMED_ISSUES), message };
+}
+
+const named = (issues: z.core.$ZodIssue[]) => issues.slice(0, NAMED_ISSUES).map(briefly);
 
 /** A request's body checked against its schema, or the first of its issues. */
 export function checkBody<T>(
@@ -341,7 +350,7 @@ export function checkBody<T>(
   json: unknown,
 ): { data: T; issues?: undefined } | { issues: z.core.$ZodIssue[] } {
   const bad = badEntry(schema, json, []);
-  if (bad.length > 0) return { issues: bad.slice(0, NAMED_ISSUES) };
+  if (bad.length > 0) return { issues: named(bad) };
   const { data, error } = schema.safeParse(json);
-  return error ? { issues: error.issues.slice(0, NAMED_ISSUES) } : { data: data as T };
+  return error ? { issues: named(error.issues) } : { data: data as T };
 }
