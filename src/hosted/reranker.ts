@@ -40,7 +40,7 @@ const KEY_ENV = {
 type RerankerRoute = keyof typeof KEY_ENV;
 
 /** Any reranking model of a route, or a decision model in `HOSTED_RERANKERS`. */
-export type HostedRerankerName = `${RerankerRoute}/${string}/${string}`;
+export type HostedRerankerName = `gateway/${string}/${string}` | `openrouter/${string}/${string}`;
 
 const NAME = /^(gateway|openrouter)\/([^/\s]+\/[^/\s]+)$/;
 

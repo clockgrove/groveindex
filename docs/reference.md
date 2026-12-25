@@ -2731,7 +2731,7 @@ interface HostedOptions {
 
 ```ts
 /** Any reranking model of a route, or a decision model in `HOSTED_RERANKERS`. */
-type HostedRerankerName = `${RerankerRoute}/${string}/${string}`;
+type HostedRerankerName = `gateway/${string}/${string}` | `openrouter/${string}/${string}`;
 ```
 
 ### HostedRerankerOptions
