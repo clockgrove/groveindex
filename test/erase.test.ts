@@ -6,6 +6,7 @@ import { connect } from "@lancedb/lancedb";
 import { main } from "../src/cli.ts";
 import { syncSource } from "../src/sync-source.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
+import { Ledger } from "../src/ledger.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -287,4 +288,22 @@ test("a removal covers the tables of earlier embedders", async (t) => {
   assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
   assert.deepEqual(await holding(["zebrafish", "lantern"], dir), []);
   assert.equal((await index.get({ id: "kept" }))?.id, "kept");
+});
+
+test("a removal names no time while the copy may still hold what was removed before it", async (t) => {
+  const dir = await tempDir("erase-taken");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({ dir, fields: {}, embedder: new ScriptedEmbedder() });
+  t.after(() => index.close());
+  await index.put({ id: "a", markdown: "a note" });
+  // As a start that took the copy over leaves it: what the writer before had to delete is not known.
+  const ledger = new Ledger(dir);
+  t.after(() => ledger.close());
+  ledger.mark("taken", "m1");
+  const { at } = await index.remove("a");
+  assert.deepEqual((await index.status()).removal, { complete: false });
+  ledger.mark("taken", undefined);
+  const { removal } = await index.status();
+  assert.equal(removal?.complete, false);
+  assert.ok(removal.since! <= at);
 });

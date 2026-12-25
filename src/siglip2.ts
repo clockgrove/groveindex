@@ -99,23 +99,24 @@ export async function loadSiglip2(
   const opts = { local_files_only: true };
   const tokenizer = await tjs.AutoTokenizer.from_pretrained(name, opts);
   const processor = await tjs.AutoProcessor.from_pretrained(name, opts);
-  const session = modelSession(modelsDir, "siglip2", async (device) => {
-    const textModel = await tjs.SiglipTextModel.from_pretrained(name, {
+  const words = modelSession<Tjs[string]>(modelsDir, "siglip2", (device) =>
+    tjs.SiglipTextModel.from_pretrained(name, {
       ...opts,
       device,
       session_options: SESSION_OPTIONS,
       dtype: "int8",
-    });
-    const visionModel = await tjs.SiglipVisionModel.from_pretrained(name, {
+    }),
+  );
+  // Most of the model, and a search by words does without it: loaded for the first picture.
+  const pictures = modelSession<Tjs[string]>(modelsDir, "siglip2", (device) =>
+    tjs.SiglipVisionModel.from_pretrained(name, {
       ...opts,
       device,
       session_options: SESSION_OPTIONS,
       dtype: "fp32",
-    });
-
-    return { textModel, visionModel };
-  });
-  await session.ready();
+    }),
+  );
+  await words.ready();
 
   const rows = (t: { data: Float32Array; dims: number[] }): Float32Array[] => {
     const dim = t.dims[t.dims.length - 1] as number;
@@ -127,6 +128,7 @@ export async function loadSiglip2(
     id: manifest.id,
     revision: manifest.revision,
     dimension,
+    warmMedia: () => pictures.ready(),
     async embedTexts(texts) {
       const inputs = tokenizer(texts, {
         padding: "max_length",
@@ -144,7 +146,7 @@ export async function loadSiglip2(
           ids[i * MAX_TEXT_TOKENS + j] = BigInt(id);
         });
       });
-      const out = await session.run(({ textModel }) => textModel(inputs));
+      const out = await words.run((model) => model(inputs));
       return rows(out.pooler_output ?? out.text_embeds);
     },
     async embedImages(images) {
@@ -173,7 +175,7 @@ export async function loadSiglip2(
         if (prepared.length < IMAGES_AT_ONCE && image < images.length - 1) continue;
         const inputs = { pixel_values: tjs.cat(prepared, 0) };
         prepared = [];
-        const out = await session.run(({ visionModel }) => visionModel(inputs));
+        const out = await pictures.run((model) => model(inputs));
         vectors.push(...rows(out.pooler_output ?? out.image_embeds));
       }
       return vectors;

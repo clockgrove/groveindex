@@ -127,6 +127,123 @@ test("aborting a remote read disconnects the HTTP request and cancels work on th
   await stopped.promise;
 });
 
+/** A local model in halves: the one for words, and the one for pictures. Each loads once `release`d. */
+function halves(name: string, text = false) {
+  const half = () => {
+    const begun = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    let times = 0;
+    let loaded = false;
+    return {
+      begun: begun.promise,
+      times: () => times,
+      loaded: () => loaded,
+      release: released.resolve,
+      load: async () => {
+        times++;
+        begun.resolve();
+        await released.promise;
+        loaded = true;
+      },
+    };
+  };
+  const [words, media] = [half(), half()];
+  const scripted = new ScriptedEmbedder();
+  const embedder = Object.assign(scripted, {
+    id: name,
+    ready: words.loaded,
+    warm: words.load,
+    warmMedia: media.load,
+    embedTexts: async (texts: string[]) => {
+      if (!words.loaded()) await words.load();
+      return ScriptedEmbedder.prototype.embedTexts.call(scripted, texts);
+    },
+    ...(text && { passageModel: { window: 100, count: (s: string) => s.length } }),
+  });
+  return { words, media, embedder };
+}
+
+test("a starting server loads the text model first, and answers a search by words while what embeds pictures loads", {
+  timeout: 60_000,
+}, async (t) => {
+  const dir = await tempDir("warm-words");
+  const pictures = halves("pictures");
+  const text = halves("text", true);
+  const o = {
+    folder: dir,
+    index: dir,
+    models: dir,
+    embedder: pictures.embedder,
+    spaces: [text.embedder],
+  };
+  const index = (await openSurfaceIndex(o, { store: { dir } })) as LocalIndex;
+  const server = await startServer({ indexes: [index], keys });
+  t.after(async () => {
+    for (const half of [pictures.words, pictures.media, text.media]) half.release();
+    await server.close();
+    await closeIndex(index);
+    await cleanup(dir);
+  });
+  // The text model loads with no other loaded before it.
+  await text.words.begun;
+  assert.equal(pictures.words.times(), 0);
+  text.words.release();
+  await pictures.words.begun;
+  assert.equal((await fetch(server.url + "/readyz")).status, 503);
+  assert.equal(pictures.media.times() + text.media.times(), 0);
+  pictures.words.release();
+  await server.warm();
+  assert.equal((await fetch(server.url + "/readyz")).status, 200);
+  await pictures.media.begun;
+  const client = await openClient({ url: server.url, keyVariable });
+  await client.put({ id: "a", markdown: "a note about a lantern" });
+  const { hits } = await client.find({ words: "lantern" });
+  assert.deepEqual(
+    hits.map(({ id }) => id),
+    ["a"],
+  );
+  assert.equal(pictures.media.loaded(), false);
+});
+
+test("what embeds pictures loads once, when a server is found ready, whoever warmed it", async (t) => {
+  const start = async (ready: boolean) => {
+    const dir = await tempDir("warm-media");
+    const model = halves("pictures");
+    model.words.release();
+    model.media.release();
+    const index = await LocalIndex.open({ dir, fields: {}, embedder: model.embedder });
+    if (!ready) Object.defineProperty(index.lanceStore!, "ready", { value: undefined });
+    const server = await startServer({ indexes: [index], keys });
+    t.after(async () => {
+      await server.close();
+      await index.close();
+      await cleanup(dir);
+    });
+    const probe = async () => (await fetch(server.url + "/readyz")).status;
+    return { server, probe, times: model.media.times };
+  };
+  const warmed = await start(true);
+  assert.equal(await warmed.probe(), 503);
+  const reply = await fetch(warmed.server.url + "/v1/collections/default/warm", {
+    method: "POST",
+    headers,
+    body: "{}",
+  });
+  assert.equal(reply.status, 200);
+  assert.equal(warmed.times(), 0);
+  assert.equal(await warmed.probe(), 200);
+  assert.equal(warmed.times(), 1);
+  await warmed.server.warm();
+  assert.equal(await warmed.probe(), 200);
+  assert.equal(warmed.times(), 1);
+
+  // A store that cannot say that it is ready keeps the server from being so.
+  const unready = await start(false);
+  await unready.server.warm();
+  assert.equal(await unready.probe(), 503);
+  assert.equal(unready.times(), 0);
+});
+
 test("a server with no store is live but unready", async (t) => {
   const server = await startServer({ indexes: [], keys });
   t.after(() => server.close());
