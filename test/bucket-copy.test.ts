@@ -881,7 +881,10 @@ test("the ledger goes up as a base and change files, with a new base at each of 
   await put("current", JSON.stringify({ ...fits, ledger: { ...fits.ledger, changes: 1 } }));
   await stops(/in their order/);
   await put("current", JSON.stringify({ ...fits, ledger: { ...fits.ledger, layout: "another" } }));
-  await stops(/tables/);
+  // Refused as a copy that this version does not read, before anything is taken over.
+  const unread = { code: "index_format_unsupported" };
+  await assert.rejects(adopt(bucket, to, { format }), unread);
+  assert.equal((await bucket.current()).mark, fits.mark);
 
   const baseWith = async (change: (db: DatabaseSync) => void) => {
     await writeFile(join(scratch, "changed.db"), whole);
