@@ -6,6 +6,7 @@ import { BESIDE } from "../ledger.ts";
 import { tryLock } from "../ledger-lock.ts";
 import { fingerprint, type Removal, type RemovalStatus } from "../removal.ts";
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type EraseOptions } from "../store.ts";
 import { FORGET_BATCH, cacheOwner, sqlString, vectorColumns } from "./rows.ts";
@@ -115,7 +116,9 @@ export abstract class LanceErasure extends LanceBeside {
 
   async eraseDue(): Promise<boolean> {
     await this.commit();
-    const next = (await this.ledger())?.nextErasures() ?? [];
+    const ledger = await this.ledger();
+    if (ledger?.keeps(Date.now() - KEEP_VERSIONS_MS)) return true;
+    const next = ledger?.nextErasures() ?? [];
     return (await this.notRebuilding(next)).some(this.ripe) || (await this.leftover()).length > 0;
   }
 
@@ -148,6 +151,21 @@ export abstract class LanceErasure extends LanceBeside {
     }
   }
 
+  /**
+   * Deletes the files that this folder kept as a follower, for searches from before it became the
+   * writer. The caller holds the upkeep lock, so no table is dropped and made again meanwhile.
+   */
+  private async dropKept(now = false): Promise<void> {
+    const ledger = await this.ledger();
+    const paths = ledger?.kept(now ? undefined : Date.now() - KEEP_VERSIONS_MS) ?? [];
+    if (!paths.length) return;
+    // A version goes before the files it names.
+    const versions = paths.filter((path) => path.includes("/_versions/"));
+    for (const path of new Set([...versions, ...paths]))
+      await rm(join(this.dir, path), { force: true });
+    ledger!.unkept(paths);
+  }
+
   /** `alone` is the step lock, when the caller holds it: it is let go once the files are written. */
   protected async eraseNow(
     turn: Turn,
@@ -155,6 +173,7 @@ export abstract class LanceErasure extends LanceBeside {
     alone?: { release(): Promise<void> },
   ): Promise<RemovalStatus> {
     await this.commit();
+    await this.dropKept(options.now);
     await this.leaveEarlier(await this.leftover());
     let held = await this.removals();
     const freeOf = async (all: Removal[]) => (options.now ? all : await this.notRebuilding(all));

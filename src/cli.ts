@@ -1707,7 +1707,9 @@ export function build(io: Io): Command {
             ...Object.entries(s.server ?? {}).map(([name, value]) => `server ${name}: ${value}`),
             ...(s.removal?.since
               ? [`copies left of what was removed since ${s.removal.since}`]
-              : []),
+              : s.removal && !s.removal.complete && !s.removal.rebuild
+                ? ["copies left of removed documents"]
+                : []),
             ...(s.removal?.rebuild
               ? [`left in the tables of earlier embedders: rebuild ${s.removal.rebuild.join(", ")}`]
               : []),

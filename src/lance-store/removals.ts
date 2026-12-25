@@ -159,9 +159,11 @@ export abstract class LanceRemovals extends LanceRecords {
     const erased = since === undefined && !over.length && !waiting.length;
     // A copy in a bucket still holds them until its new base has landed and its old files are deleted.
     const behind = ledger?.copied() && (ledger.marks().base || ledger.deletes().length);
+    // Files from when this folder was a follower's can hold what was removed at any time before.
+    const kept = ledger?.keeps() ?? false;
     return {
-      complete: erased && !behind,
-      ...(since !== undefined && { since: new Date(since).toISOString() }),
+      complete: erased && !behind && !kept,
+      ...(since !== undefined && !kept && { since: new Date(since).toISOString() }),
       ...(waiting.length && { rebuild: waiting.sort() }),
       ...this.copy?.backups?.holding(erased ? ledger!.erased() : undefined),
     };

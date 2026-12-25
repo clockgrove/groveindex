@@ -1741,7 +1741,7 @@ interface Restoring {
  * Makes the folder `dir` what `current` names, whatever it held: downloads what is missing, puts
  * each manifest back under its LanceDB name, deletes table files that are not named, and builds the
  * ledger from its base and change files. With `keep`, table files that are not named stay, for the
- * searches of a follower that still read them. `ledger.db` is moved into place last: a folder without it
+ * searches of a follower that still read them, and the ledger lists them for the upkeep. `ledger.db` is moved into place last: a folder without it
  * is not complete, and is restored again. With `mark`, the folder becomes the writer whose swap
  * carried that mark, and the restore fails when `current` no longer carries it. With `fresh`, no
  * file that is there is taken for whole: each is downloaded again. Answers the record it applied.
@@ -1920,12 +1920,36 @@ export async function fill(
   for (const file of queue) tables.wanted.set(file, undefined);
 
   await place(bucket, dir, tables, slot);
-  if (!keep) {
-    const left = await unnamed(dir, record, tables);
+  const left = await unnamed(dir, record, tables);
+  if (keep) await keepFor(dir, part, left);
+  else {
     for (const folder of left.folders) await rm(join(dir, folder), { recursive: true });
     for (const path of left.files) await rm(join(dir, path));
   }
   await rename(part, join(dir, "ledger.db"));
+}
+
+/** Names the files that stay for searches in the ledger `part`, so that the upkeep deletes them later. */
+async function keepFor(dir: string, part: string, left: { folders: string[]; files: string[] }) {
+  const paths = [...left.files];
+  for (const folder of left.folders)
+    for (const entry of await readdir(join(dir, folder), { recursive: true, withFileTypes: true }))
+      if (entry.isFile())
+        paths.push(
+          join(entry.parentPath, entry.name)
+            .slice(dir.length + 1)
+            .replaceAll("\\", "/"),
+        );
+  const db = new DatabaseSync(part);
+  try {
+    db.exec(`CREATE TABLE kept(${LOCAL.kept})`);
+    db.prepare("INSERT INTO kept SELECT value, ? FROM json_each(?)").run(
+      Date.now(),
+      JSON.stringify(paths),
+    );
+  } finally {
+    db.close();
+  }
 }
 
 /** Builds the ledger that a record names in the file `part`, and answers the queue files it names. */
