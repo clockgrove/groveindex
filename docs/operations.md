@@ -4,7 +4,7 @@ How to check that a GroveIndex [HTTP server](server.md) is healthy, read its log
 
 ## Health
 
-`GET /healthz`, `GET /readyz` and `GET /writez` need no credential and return an empty body. `/writez` returns 503 from a [follower](#a-copy-in-a-bucket), and 200 otherwise. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable, the index can be read, was built by the same embedders, and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
+Three probes need no credential: `GET /healthz` answers 200 while the process is up, `GET /readyz` once it can answer searches, and `GET /writez` while it takes saves. Otherwise they answer 503. [Warm-up and health](server.md#warm-up-and-health) has the details.
 
 ## Memory
 
@@ -63,7 +63,7 @@ The index folder must be on a disk attached to the machine, not a network drive:
 An index is its folder, and nothing outside it. A [copy in a bucket](#a-copy-in-a-bucket) is everything under its prefix. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
 1. **Stop the server** and wait until it has exited. In the Docker recipe, finish an interrupted [update](deploy.md#update-without-a-gap) first, or a second server can still write. A copy made while it writes can hold files from different moments, and may not open.
-2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. For R2, [set the AWS CLI up](deploy.md#back-up) first. Include every file and folder: the tables (`*.lance`), `ledger.db` and `queue/`.
+2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. For R2, [set the AWS CLI up](deploy.md#back-up) first. Include every file and folder.
 3. **Start the server.**
 
 To restore:
@@ -73,6 +73,8 @@ To restore:
 3. **Start the server**, of the same version or a later one that reads the [index format](concepts.md#index-format).
 
 Restore a folder's backup into a folder and a bucket's into a bucket. To make a folder from a copy in a bucket, use [`gidx adopt`](cli.md#gidx-adopt), not a file sync.
+
+**A server with `--copy`** takes no saves on a folder restored from an older backup: the folder no longer matches its copy, so each is refused with `store_locked`. Back up the bucket instead. To restore, copy the backup to an empty prefix, run `gidx adopt` with that prefix and an empty folder, and start the server on both.
 
 The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
 
@@ -106,9 +108,9 @@ Where the disk goes with the server, as in a container, start it with `--saved-i
 - **A search** shows a document only once the copy has it, so it never shows what a lost disk would take away again.
 - **A start** takes the copy over and then makes the folder what the copy holds. What the folder held beside that was never answered, and is discarded. A removal that was not finished goes on from what the copy records of it, so a start with none open writes no file of the index again. A folder that holds another index than the bucket is refused with `store_settings_invalid`, and nothing in either is changed: each index has an id, which its folder and its copy both hold. With no copy in the bucket yet, the folder is published as it is.
 - **A server that another one took the copy from** notices at its next save. That save and every later one is refused with `store_locked`, and everything it had answered is in the copy. A save it was still sending may be in the copy too: sending it again to the new server is safe.
-- **A follower** started with `--follow --saved-in-copy` takes the copy over when it gets `SIGUSR2`, which needs Linux or macOS, and goes on answering searches meanwhile. It takes over from the record it holds, so it holds every save the writer before has answered, and that writer's later saves are refused. A server that follows nothing goes on as it is when it gets the signal. `GET /writez` answers 200 from a server that takes saves, and 503 from a follower.
+- **A follower** started with `--follow --saved-in-copy` takes the copy over when it gets `SIGUSR2`, which needs Linux or macOS, and goes on answering searches meanwhile. It takes over from the record it holds, so it holds every save the writer before has answered, and that writer's later saves are refused. A server that follows nothing goes on as it is when it gets the signal. `GET /writez` then answers 200.
 
-A copy that needs a feature this version does not know is refused with `index_format_unsupported`, and is not taken over. So is a bucket that holds an index as earlier versions kept it there, written by LanceDB itself: build the index again under an empty prefix.
+A copy that needs a feature this version does not know is refused with `index_format_unsupported`, and is not taken over. So is a bucket that holds an index LanceDB itself wrote there: build the index again under an empty prefix.
 
 The copy is in the same form as the folder, and only GroveIndex reads it: download it with `gidx adopt` or a follower, not with a file sync.
 
