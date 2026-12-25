@@ -14,6 +14,11 @@ const fullDisk = (dir: string, free: number, needed: number) =>
     hint: "Free some space or grow the disk, then send the documents again. Searches and removals go on.",
     details: { path: dir, freeBytes: free, neededBytes: needed },
   });
+const overLimit = (dir: string, free: number, needed: number, limitBytes: number) =>
+  new GroveIndexError("disk_full", `The index folder ${dir} has almost reached its disk limit.`, {
+    hint: "Raise the limit or remove documents, then send the documents again. Searches and removals go on.",
+    details: { path: dir, freeBytes: free, neededBytes: needed, limitBytes },
+  });
 
 export abstract class LanceRoom extends LanceTables {
   // Defined by the subjects that build on this one.
@@ -44,12 +49,24 @@ export abstract class LanceRoom extends LanceTables {
     return { table: (await t.stats()).totalBytes, indexes };
   }
 
-  private free(): Promise<number> {
+  /** The bytes the folder may still take: what its disk has free, or less under its own limit. */
+  private async free(): Promise<number> {
+    return Math.min(await this.freeOnDisk(), await this.underLimit());
+  }
+
+  private freeOnDisk(): Promise<number> {
     return (this.options.freeBytes ?? freeBytes)(this.dir);
   }
 
+  private async underLimit(): Promise<number> {
+    const { diskLimit } = this.options;
+    if (diskLimit === undefined) return Number.POSITIVE_INFINITY;
+    return Math.max(0, diskLimit - (await folderBytes(this.dir)));
+  }
+
   /**
-   * Refuses a save of `bytes` with `disk_full` when the disk has no room for it beside the ledger
+   * Refuses a save of `bytes` with `disk_full` when the disk, or the folder's own limit, has no
+   * room for it beside the ledger
    * and what erasing a removal needs: the indexes are written again whole. A removal is never
    * refused.
    */
@@ -63,13 +80,17 @@ export abstract class LanceRoom extends LanceTables {
   /** As `room`, of the disk as it is. */
   async roomNow(bytes: number): Promise<void> {
     const needed = bytes + LEDGER_ROOM + (await this.measured()).indexes;
-    const free = await this.free();
+    const { diskLimit } = this.options;
+    const [onDisk, allowed] = [await this.freeOnDisk(), await this.underLimit()];
+    const free = Math.min(onDisk, allowed);
     this.short = free < needed;
     if (!this.short) return;
     // What is replaced makes room, now or once it has waited long enough.
     this.upkeepSoon();
     this.tendLater();
-    throw fullDisk(this.dir, free, needed);
+    throw diskLimit !== undefined && allowed < onDisk
+      ? overLimit(this.dir, free, needed, diskLimit)
+      : fullDisk(this.dir, free, needed);
   }
 
   /** Whether the disk has room for a small save. */

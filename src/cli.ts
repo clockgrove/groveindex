@@ -27,6 +27,7 @@ import type { ObjectStoreSettings } from "./open-store.ts";
 import { LocalIndex } from "./local.ts";
 import { GroveIndexClient } from "./client.ts";
 import { MAX_TEXT } from "./search-page.ts";
+import { privateFolder } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
@@ -383,6 +384,7 @@ interface ServeFlags extends BlobFlags, CopyFlags, BackupFlags {
   port?: string;
   allowRoot?: string[];
   bodyLimit?: string;
+  diskLimit?: string;
   cacheLimit?: string;
   bodyBudget?: string;
   stopTimeout?: string;
@@ -457,7 +459,10 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       `The server's configuration has an unknown entry "${unknown}".`,
       `It takes ${SERVER_CONFIG.join(", ")}.`,
     );
-  const store = { dir: indexFolderOf(o) };
+  const store = {
+    dir: indexFolderOf(o),
+    ...(o.diskLimit !== undefined && { diskLimit: parseCount("--disk-limit", o.diskLimit) }),
+  };
   const copy = copyOptions(o);
   const backup = backupOptions(o, copy);
   if (o.follow && !copy)
@@ -472,7 +477,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   // A server is ready on an empty folder, so it makes its own. A follower's is made as it follows.
   if (!o.follow)
     try {
-      await mkdir(store.dir, { recursive: true });
+      await (copy ? privateFolder(store.dir) : mkdir(store.dir, { recursive: true }));
       await access(store.dir, constants.R_OK | constants.W_OK | constants.X_OK);
     } catch (cause) {
       throw new GroveIndexError(
@@ -2011,6 +2016,10 @@ export function build(io: Io): Command {
     .option(
       "--body-budget <bytes>",
       "most bytes of request bodies held at once (default an eighth of the memory the process may use)",
+    )
+    .option(
+      "--disk-limit <bytes>",
+      "most bytes the index folder may take on the server's disk (default as many as the disk has room for)",
     )
     .option("--stop-timeout <ms>", "how long a stop waits for requests in progress (default 20000)")
     .option("--restarts <n>", "how often this server was started again, for status to answer")

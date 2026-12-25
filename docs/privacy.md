@@ -72,6 +72,10 @@ For [built-in web capture](server.md#web-capture), the server fetches the main d
 
 Standalone local conversion and browser capture, and MCP over stdio on macOS and Windows, run outside this sandbox. During standalone capture a web page can load additional resources.
 
+## The folder of a server
+
+A server searches the files in its [index folder](operations.md#a-copy-in-a-bucket). Nothing else serves them: there is no port or socket for the files, and the HTTP server answers a search only with a [credential](access.md). On Linux and macOS, a server with `--copy` makes a new index folder that only its own account can open, and so does `gidx adopt`. A folder that is already there keeps the access it has, so give one you make yourself the mode `0700`. On Windows a folder takes its access from the one above it. An administrator, and any program that runs as the server's account, can read the files.
+
 ## Removed documents
 
 `remove` takes documents out of search before it returns. The copies in the store go in two steps, at least 2 minutes apart, so that a search already running can finish:
@@ -79,13 +83,13 @@ Standalone local conversion and browser capture, and MCP over stdio on macOS and
 1. Every file and index that held the documents is written again without them. A folder does this with the removal itself.
 2. The replaced files are deleted.
 
-Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. With a [copy in a bucket](operations.md#a-copy-in-a-bucket), that includes every object and unfinished upload of the copy there. A [replaced server](operations.md#a-copy-in-a-bucket) can upload a file after that; it goes when the next removal completes. With [two servers](operations.md#two-servers-one-that-takes-over), the one that stands by deletes the files from its own disk some minutes later. A server that was lost keeps what its disk held until it starts again, so erase the disk of one that never will.
+Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. With a [copy in a bucket](operations.md#a-copy-in-a-bucket), that includes every object and unfinished upload of the copy there. A [replaced server](operations.md#a-copy-in-a-bucket) can upload a file after that; it goes when the next removal completes. With [two servers](operations.md#two-servers-one-that-takes-over), the one that stands by deletes the files from its own disk some minutes later. When it takes the index over before that, its `removal` is not complete, and has no `since`, until those files are gone. A server that was lost keeps what its disk held until it starts again, so erase the disk of one that never will.
 
 This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 
 **A document saved again or patched** is different. Search finds only the new version at once, but the earlier version's text and field values stay in the store's files until the next removal's rewrite takes it along, or for up to a day when there is none. It is not counted in `removal`. To clear it sooner, run [`gidx erase`](cli.md#gidx-erase), or remove the document and save it again.
 
-`index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since` is when the oldest removal with copies left was made. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
+`index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since`, when it is there, is when the oldest removal with copies left was made. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
 
 - **A server** does both steps on its own and looks every 30 seconds, so it takes about 5 minutes.
 - **In code or at the command line**, a later write does them, or `index.finishRemoval()`. `gidx erase` does both at once, for removals and for earlier versions of saved documents, without waiting for searches, which can then fail.

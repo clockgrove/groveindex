@@ -1,4 +1,4 @@
-import { open, readdir, stat, statfs } from "node:fs/promises";
+import { mkdir, open, readdir, stat, statfs } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 import type * as Lance from "@lancedb/lancedb";
@@ -60,18 +60,49 @@ export async function syncFolders(folder: string, top?: string): Promise<void> {
   }
 }
 
+/**
+ * Makes the folder `dir` when it is missing, for this process's account alone: nobody else on the
+ * machine can read it. A folder that is there keeps the access it has, and so do those above it.
+ * Windows has no such mode: there a folder takes its access from the one above.
+ */
+export async function privateFolder(dir: string): Promise<void> {
+  const make = () => mkdir(dir, { mode: 0o700 });
+  await make()
+    .catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      await mkdir(dirname(resolve(dir)), { recursive: true });
+      await make();
+    })
+    .catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+      // Fails when it is no folder.
+      await mkdir(dir, { recursive: true });
+    });
+}
+
 /** The free bytes of the disk that holds `dir`, for a program that is not root. */
 export async function freeBytes(dir: string): Promise<number> {
   const { bavail, bsize } = await statfs(dir);
   return bavail * bsize;
 }
 
-/** The bytes of the files under `dir`; 0 when there is none. */
+/** The bytes of the files under `dir`; 0 when there is none. A file with two names there counts once. */
 export async function folderBytes(dir: string): Promise<number> {
   let bytes = 0;
-  for (const entry of await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => []))
-    if (entry.isFile())
-      bytes += (await stat(join(entry.parentPath, entry.name)).catch(() => undefined))?.size ?? 0;
+  const linked = new Set<string>();
+  for (const entry of await readdir(dir, { withFileTypes: true, recursive: true }).catch(
+    () => [],
+  )) {
+    if (!entry.isFile()) continue;
+    const found = await stat(join(entry.parentPath, entry.name)).catch(() => undefined);
+    if (!found) continue;
+    if (found.nlink > 1) {
+      const file = `${found.dev}:${found.ino}`;
+      if (linked.has(file)) continue;
+      linked.add(file);
+    }
+    bytes += found.size;
+  }
   return bytes;
 }
 

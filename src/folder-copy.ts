@@ -37,7 +37,7 @@ import {
   type Writing,
 } from "./bucket-copy.ts";
 import { Backups } from "./backup.ts";
-import { syncFolders } from "./durable.ts";
+import { privateFolder, syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Restored } from "./contract/backup.ts";
 import type { LanceStore } from "./lance-store.ts";
@@ -831,7 +831,7 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
   const bucket = copyBucket(settings);
   let held: Held | undefined;
   try {
-    await mkdir(dir, { recursive: true });
+    await privateFolder(dir);
     held = await ownFolder(dir);
     refuse();
     await writeFile(began, "");
@@ -1025,10 +1025,8 @@ export class Follower {
     const follower = new Follower(copyBucket(settings), takeOver && { url: takeOver.url });
     follower.ends = settings.endsTakeOver === true;
     try {
-      if (takeOver) {
-        await mkdir(dir, { recursive: true });
-        await writeFile(join(dir, FOLLOWING), "");
-      }
+      await privateFolder(dir);
+      if (takeOver) await writeFile(join(dir, FOLLOWING), "");
       const format = FOLDER_FORMAT_VERSION;
       follower.applied = (await follow(follower.bucket, dir, { format }))!;
     } catch (error) {

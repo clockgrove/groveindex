@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -23,7 +23,7 @@ import {
   swap,
   takesOver,
 } from "./bucket-copy.ts";
-import { syncFolders } from "./durable.ts";
+import { privateFolder, syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   ADOPTING,
@@ -126,7 +126,7 @@ export async function partAtStart(
     }
   }
   if (!takesOver(record) && !follow) throw otherSetting(false);
-  await mkdir(dir, { recursive: true });
+  await privateFolder(dir);
   const held = await ownFolder(dir);
   try {
     await dropped(dir, { ledgered, damaged });

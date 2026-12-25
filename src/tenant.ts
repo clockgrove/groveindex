@@ -364,6 +364,7 @@ export class Tenant {
             : given;
         if ("memory" in store) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
         const dir = "memory" in store ? tenant.scratch! : store.dir;
+        if ("dir" in store) tenant.diskLimit = store.diskLimit;
         let follow = o.follow === true;
         if (takeOver && "dir" in store && store.copy) {
           const { copyBucket } = await import("./folder-copy.ts");
@@ -409,7 +410,8 @@ export class Tenant {
             embedWords: o.embedWords,
           },
           {
-            store: follow ? { dir } : store,
+            // One that follows can become the writer.
+            store: follow ? { dir, diskLimit: tenant.diskLimit } : store,
             fields: o.fields,
             bodyLimit: defaultDocumentLimit(),
             ...(follow && { readOnly: true }),
@@ -550,6 +552,8 @@ export class Tenant {
 
   /** The index with the other embedders that the settings name. It opens the same folder, and only reads. */
   private other?: LocalIndex;
+  /** The most bytes the index folder may take, when that is set. */
+  private diskLimit?: number;
   /** The folder's copy, on the server that writes it. */
   private copy?: CopySettings;
   /** Has the jobs and the upkeep of the indexes run here. */
@@ -569,7 +573,7 @@ export class Tenant {
     const other = (await openSurfaceIndex(
       { ...given, reranker, rerankWith, embedWords, folder: dir, index: dir, embedder },
       {
-        store: { dir },
+        store: { dir, diskLimit: this.diskLimit },
         fields: o.fields,
         bodyLimit: defaultDocumentLimit(),
         readOnly: true,

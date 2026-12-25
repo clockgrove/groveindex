@@ -579,7 +579,7 @@ Pass your own `download` (a `Download`: `(file: PinnedDownload) => Promise<strin
 | --- | --- |
 | `checkFields(fields)` | Returns the declaration, or `invalid_input` for a bad name or type |
 
-A store is a folder, `{ dir, copy? }`, or `{ memory: true }`. The folder's `copy` is `{ uri, options?, credentialsEnv?, env? }`, with an `s3://bucket/prefix` address as `uri`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field is `store_settings_invalid`, and an unset variable `credential_missing`. A copy is never opened with credentials it finds on the machine by itself.
+A store is a folder, `{ dir, copy?, diskLimit? }`, or `{ memory: true }`. `diskLimit` is [the most bytes the folder may take](operations.md#a-limit-for-the-folder), and the whole disk when absent. The folder's `copy` is `{ uri, options?, credentialsEnv?, env? }`, with an `s3://bucket/prefix` address as `uri`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field is `store_settings_invalid`, and an unset variable `credential_missing`. A copy is never opened with credentials it finds on the machine by itself.
 
 ### List collections
 
@@ -612,7 +612,7 @@ const server = await startServer({
 });
 ```
 
-`store.dir` corresponds to `gidx serve --index`, and its `copy` to `--copy`: `options.endpoint` and `options.region` match `--copy-endpoint` and `--copy-region`. For this server, omitting `credentialsEnv` on a copy selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--copy-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
+`store.dir` corresponds to `gidx serve --index`, its `diskLimit` to `--disk-limit`, and its `copy` to `--copy`: `options.endpoint` and `options.region` match `--copy-endpoint` and `--copy-region`. For this server, omitting `credentialsEnv` on a copy selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--copy-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
 
 `host: "0.0.0.0"` matches bare `--host`. The default is loopback. Server `bodyLimit` (`--body-limit`) applies to the entire HTTP request body. It accepts 1 to 268435456 bytes, default 256 MiB. Larger requests fail with [`payload_too_large`](errors.md) (413).
 
