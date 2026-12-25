@@ -68,8 +68,14 @@ const env: NodeJS.ProcessEnv = {
 // The tests get the bucket's keys, not the account's token.
 delete env.BENCH_CLOUDFLARE_API_TOKEN;
 delete env.BENCH_CLOUDFLARE_ACCOUNT_ID;
-const run = spawnSync(process.execPath, ["--test", "--test-concurrency=2", ...files], {
-  stdio: "inherit",
-  env,
-});
+// Each failure is printed as it happens, and all of them again at the end.
+const reporters = ["spec", new URL("./failures.ts", import.meta.url).href].flatMap((reporter) => [
+  `--test-reporter=${reporter}`,
+  "--test-reporter-destination=stdout",
+]);
+const run = spawnSync(
+  process.execPath,
+  ["--test", "--test-concurrency=2", ...reporters, ...files],
+  { stdio: "inherit", env },
+);
 process.exit(run.status ?? 1);

@@ -99,6 +99,12 @@ const refused = async (work: Promise<unknown>) => {
   return error;
 };
 
+/** Removes a document and answers once the copy has it: at once, or by a job where a request to the bucket failed. */
+const removed = async (client: GroveIndexClient, id: string) => {
+  const { job } = await client.remove([id]);
+  if (job) await waitForJob(client, job);
+};
+
 test("after a lost disk an empty folder takes the copy over by the adopt command, and never by a start", {
   timeout,
   skip: noBucket,
@@ -107,8 +113,7 @@ test("after a lost disk an empty folder takes the copy over by the adopt command
   const lost = await folder();
   const first = await serve(lost);
   await first.client.put(["a", "b", "c"].map(note));
-  // A removal is answered once the copy has it.
-  assert.equal((await first.client.remove(["b"])).job, undefined);
+  await removed(first.client, "b");
   const { job } = await first.client.submit({ documents: note("queued") });
   await waitForJob(first.client, job);
   await first.published();
@@ -321,7 +326,7 @@ test("two servers on one folder publish in turn, and a follower answers searches
   assert.equal((await follower.client.find({ words: "lantern", limit: 20 })).hits.length, 8);
   assert.equal((await refused(follower.client.put(note("x")))).code, "store_locked");
   // It keeps up with the writer, removals included.
-  assert.equal((await one.client.remove(["one-0"])).job, undefined);
+  await removed(one.client, "one-0");
   await two.client.put(note("new"));
   await two.published();
   await until(
