@@ -35,7 +35,7 @@ on:
         default: all
       size:
         type: string
-        default: standard-2
+        default: standard-4
       short:
         type: boolean
         default: false
@@ -105,7 +105,7 @@ on:
         default: false
       size:
         description: The container size by name, or as processors/MiB of memory/MB of disk, or every size that holds an image
-        default: standard-2
+        default: standard-4
       server:
         description: Where the measured server runs. On the runner it has the size's processors and memory and the runner's disk
         type: choice
