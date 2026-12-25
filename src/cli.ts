@@ -27,7 +27,7 @@ import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { localTextEmbedder } from "./local-endpoint.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
-import { type HostedRerankerName, hostedReranker, RERANKER_NAMES } from "./hosted/reranker.ts";
+import { type HostedRerankerName, hostedReranker } from "./hosted/reranker.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
@@ -544,13 +544,10 @@ export function build(io: Io): Command {
     .option("--space-key-env <name>", "environment variable holding the hosted space's key")
     .option("--space-dimension <n>", "the hosted space's vector dimension")
     .option("--space-region <region>", "the hosted space's region")
-    .addOption(
-      new Option(
-        "--reranker <name>",
-        "what reorders the best hits of a words search; a hosted one is <route>/<vendor>/<model>, and gets the query and passages",
-      )
-        .choices(["bundled", "none", ...RERANKER_NAMES])
-        .default("none"),
+    .option(
+      "--reranker <name>",
+      "what reorders the best hits of a words search: none, bundled, or a hosted one as <route>/<vendor>/<model>, which gets the query and passages",
+      "none",
     )
     .option(
       "--reranker-key-env <name>",
@@ -687,7 +684,7 @@ export function build(io: Io): Command {
       };
     }
     const reranker = g.reranker as string | undefined;
-    if (reranker !== undefined && (RERANKER_NAMES as string[]).includes(reranker)) {
+    if (reranker !== undefined && reranker !== "none" && reranker !== "bundled") {
       if (g.server !== undefined) throw invalid(`--reranker ${reranker} applies to a local index.`);
       try {
         g.rerankWith = hostedReranker(reranker as HostedRerankerName, {

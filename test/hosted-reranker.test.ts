@@ -130,6 +130,33 @@ it("asks an OpenRouter reranking model at its one provider, in the given order",
   ]);
 });
 
+it("sends a name that is not listed as it is, with zero retention unless told otherwise", async () => {
+  const open = service<{ model: string; provider?: unknown }>(() => ({
+    model: "acme/rank:free",
+    results: [{ document: { text: "a" }, index: 0, relevance_score: 0.4 }],
+    usage: { cost: 0.001 },
+  }));
+  const options = { env: { ...env, OPENROUTER_API_KEY: "k" }, fetch: open.fetch };
+  const name = "openrouter/acme/rank:free";
+  assert.deepEqual(await hostedReranker(name, options)("q", ["a"]), [0.4]);
+  await hostedReranker(name, { ...options, retention: "provider-terms" })("q", ["a"]);
+  assert.deepEqual(
+    open.sent.map(({ body }) => [body.model, body.provider]),
+    [
+      ["acme/rank:free", { zdr: true }],
+      ["acme/rank:free", {}],
+    ],
+  );
+
+  const vercel = gateway(() => ({ ranking: [{ index: 0, relevanceScore: 0.4 }] }));
+  await hostedReranker("gateway/acme/rank", { env, fetch: vercel.fetch })("q", ["a"]);
+  assert.match(vercel.sent[0]?.url ?? "", /reranking-model$/);
+  assert.deepEqual(vercel.sent[0]?.body.providerOptions.gateway, {
+    zeroDataRetention: true,
+    disallowPromptTraining: true,
+  });
+});
+
 it("asks Jev on OpenRouter one question per passage", async () => {
   // The documented reply: https://openrouter.ai/openapi.json, POST /decisions.
   const { sent, fetch } = service(() => ({
@@ -259,10 +286,12 @@ for (const [name, options] of [
   });
 }
 
-it("refuses an unknown name, a missing key, and a model without zero retention", () => {
-  assert.throws(() => hostedReranker("other" as HostedRerankerName, { env }), {
-    code: "invalid_input",
-  });
+it("refuses a name that is not one, a missing key, and a model without zero retention", () => {
+  for (const name of ["other", "gateway/rank", "cohere/acme/rank", "openrouter/acme/"]) {
+    assert.throws(() => hostedReranker(name as HostedRerankerName, { env }), {
+      code: "invalid_input",
+    });
+  }
   assert.throws(() => hostedReranker("gateway/typesafe-ai/jev-1.16.0", { env: {} }), {
     code: "credential_missing",
   });
