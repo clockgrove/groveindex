@@ -167,6 +167,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
         failures: async () => "",
         files: async () => "",
         kill: async () => {},
+        damage: async () => "",
       }),
     },
     GROVEINDEX_ROUTER: {
