@@ -116,7 +116,7 @@ on:
         type: boolean
         default: false
       change_minutes:
-        description: Minutes for which a field of 1% of the documents is changed each minute, or 0 for 10 (1 when short)
+        description: Minutes for which a field of 1% of the documents is changed each minute, or 0 for 25 (1 when short)
         default: "0"
       copy:
         description: Only prove and time the copy of a folder index, in a bucket made for the run
