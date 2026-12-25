@@ -40,6 +40,7 @@ export function stagedStore(
     builtFrom: (tree) => base.builtFrom(tree),
     query: (q) => base.query(q),
     ...(base.names && { names: base.names.bind(base) }),
+    ...(base.topScore && { topScore: base.topScore.bind(base) }),
     sources: (tree) => base.sources(tree),
     ...(base.hasOthers && { hasOthers: base.hasOthers.bind(base) }),
     ...(base.mayHold && { mayHold: base.mayHold.bind(base) }),
