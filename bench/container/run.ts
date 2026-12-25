@@ -33,7 +33,8 @@ import { awake, type Route, type State, started } from "./awake.ts";
 import { load, restarted } from "./restart.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
-import { idOf, queries, sentences } from "./collection.ts";
+import { BESIDE, idOf, queries, sentences } from "./collection.ts";
+import { besideLookup, type Lookup, lookups } from "./lookups.ts";
 import { changing, filtered, guarded, killed, loaded, removal, repaired } from "./proof.ts";
 import { restore } from "../../src/bucket-copy.ts";
 import { copyBucket } from "../../src/folder-copy.ts";
@@ -375,7 +376,7 @@ async function main() {
    * Deploys the server at a size, and the caller. The last size goes first: while Cloudflare swaps
    * one container for another, the old one answers and then fails.
    */
-  async function deploy(image: Image, size: string) {
+  async function deploy(image: Image, size: string, collection?: string) {
     const template = await readFile(join(root, "deploy/cloudflare/wrangler.jsonc"), "utf8");
     const config = serverConfig(template, {
       size,
@@ -384,6 +385,7 @@ async function main() {
       vars: {
         GROVEINDEX_COPY: `s3://${bucket}/${PREFIX}`,
         GROVEINDEX_COPY_ENDPOINT: required("BENCH_REMOTE_ENDPOINT"),
+        ...(collection && { GROVEINDEX_COLLECTION: collection }),
         ...(image === "slim" && {
           GROVEINDEX_EMBEDDER: `${HOSTED.route}/${HOSTED.vendor}/${HOSTED.model}`,
           CLOUDFLARE_ACCOUNT_ID: account,
@@ -414,7 +416,10 @@ async function main() {
       ...(CALLER_BESIDE[values.region ?? ""] && {
         placement: { region: CALLER_BESIDE[values.region ?? ""] },
       }),
-      vars: { SERVER_LOCATION: (await bucketPlace()).toLowerCase() },
+      vars: {
+        SERVER_LOCATION: (await bucketPlace()).toLowerCase(),
+        ...(collection && { COLLECTION: collection }),
+      },
       services: [{ binding: "API", service: SERVER }],
       durable_objects: {
         bindings: [
@@ -566,6 +571,63 @@ async function main() {
     }
   }
 
+  /** Times each kind of lookup, `CONCURRENCY` at a time and one at a time, and checks its answers. */
+  async function lookUp(size: string, kinds: Lookup[]) {
+    for (const { name, reads, wrong } of kinds) {
+      const cells: number[] = [];
+      for (const concurrency of [CONCURRENCY, 1]) {
+        const ms: number[] = [];
+        // The second round asks fewer, and nothing that the first asked.
+        const [from, to] = concurrency === 1 ? [count - BATCH, count] : [0, count - BATCH];
+        for (let at = from; at < to; at += BATCH) {
+          const answer = await call<Timings & { ids: string[][] }>("/read", {
+            reads: reads.slice(at, Math.min(at + BATCH, to)),
+            concurrency,
+          });
+          const problem =
+            answer.errors[0] ?? answer.ids.map((ids, i) => wrong(ids, at + i)).find((one) => one);
+          if (problem !== undefined) throw new Error(redacted(`${name}: ${problem}`));
+          ms.push(...answer.ms);
+        }
+        cells.push(...(concurrency === 1 ? [50] : [50, 95, 100]).map((p) => percentile(ms, p)));
+      }
+      looked.push(`| \`${size}\` | ${documents} | ${name} | ${cells.join(" | ")} |`);
+      console.log(looked.at(-1));
+    }
+  }
+
+  /** Puts notes one after the other, and times searches at each number of data files that results. */
+  async function whileFilesGrow(size: string) {
+    const ids = Array.from({ length: values.short ? 20 : 200 }, (_, i) => `bench-file-${i}`);
+    const asked = queries("words", ids.length * 2, lines);
+    const times = new Map<number, number[]>();
+    try {
+      for (const [i, id] of ids.entries()) {
+        await call("/add", { id });
+        if (i % 5 !== 4) continue;
+        const files = /^holds (\d+) .*documents_/m.exec(await call<string>("/files"))?.[1];
+        if (!files) throw new Error("The server does not say how many files its table has.");
+        const { ms, errors } = await call<Timings>("/find", {
+          queries: asked.slice((i - 4) * 2, (i + 1) * 2),
+          concurrency: 1,
+          retries: 0,
+        });
+        if (errors[0] !== undefined) throw new Error(errors[0]);
+        const tens = Math.floor(Number(files) / 10) * 10;
+        times.set(tens, [...(times.get(tens) ?? []), ...ms]);
+      }
+    } finally {
+      await call("/remove", { ids });
+    }
+    for (const [files, ms] of [...times].sort(([a], [b]) => a - b)) {
+      const cells = [50, 95, 100].map((p) => percentile(ms, p));
+      grown.push(
+        `| \`${size}\` | ${documents} | ${files} to ${files + 9} | ${cells.join(" | ")} | ${ms.length} |`,
+      );
+      console.log(grown.at(-1));
+    }
+  }
+
   /** Changes a field of 1% of the documents each minute. */
   async function whileChanging(size: string) {
     const client = new GroveIndexClient({
@@ -616,6 +678,20 @@ async function main() {
     console.log(changes.at(-1));
   }
 
+  const looked = [
+    "",
+    "Lookups and narrowed searches, in milliseconds from the call to the answer.",
+    "",
+    `| Size | Documents | What is asked | p50, ${CONCURRENCY} at a time | p95 | Longest | p50, one at a time |`,
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  const grown = [
+    "",
+    "Searches by words, one at a time, by the number of data files that the documents table had. Notes put one after the other add files, and the upkeep merges them.",
+    "",
+    "| Size | Documents | Files | p50 | p95 | Longest | Searches |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
   const disks = [
     "",
     "The server's disk while the field changed, in MiB, asked of it every 5 seconds. What is used includes the image.",
@@ -950,7 +1026,9 @@ async function main() {
         if (like) await explain("like", size);
         // Before notes are added: what the bucket holds is compared with what the server finds.
         if (size === sizesOf(kind)[0]) await compare(kind);
+        await lookUp(size, lookups(documents, count, lines));
         await whileAdding(size);
+        await whileFilesGrow(size);
         await whileChanging(size);
         console.log(`At the end: ${await call<string>("/machine")}`);
         await place(size);
@@ -959,10 +1037,26 @@ async function main() {
           await call<string>("/metrics"),
         );
         puts.push(`Embedding requests sent again on \`${size}\` (${kind}): ${again?.[1]}.`);
+        if (size !== sizesOf(kind)[0]) continue;
+        // A server serves one collection, so the other needs a server of its own on the same index.
+        await removeAll();
+        await deploy(kind, size, BESIDE);
+        await ready();
+        await lookUp(size, [besideLookup(documents, count, lines)]);
       }
     }
     say("");
-    for (const line of [...puts, ...placed, ...details, ...adds, ...changes, ...disks, ...restarts])
+    for (const line of [
+      ...puts,
+      ...placed,
+      ...details,
+      ...looked,
+      ...adds,
+      ...grown,
+      ...changes,
+      ...disks,
+      ...restarts,
+    ])
       say(line);
   } finally {
     await removeAll();

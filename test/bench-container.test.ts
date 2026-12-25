@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { connect } from "@lancedb/lancedb";
-import { build } from "../bench/container/build.ts";
+import { BENCH_FIELDS, build } from "../bench/container/build.ts";
 import {
   BESIDE,
   besideId,
@@ -13,6 +13,7 @@ import {
   queries,
   sentences,
 } from "../bench/container/collection.ts";
+import { lookups } from "../bench/container/lookups.ts";
 import {
   percentile,
   perSearch,
@@ -183,6 +184,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
       signingKeys: [signing.entry],
       tokenLifetimeCeilingS: 300,
       metricsKeys: [metrics.entry],
+      fields: BENCH_FIELDS,
     }),
   });
   const env: DriverEnv = {
@@ -239,6 +241,12 @@ it("times searches of a server through the caller's Worker", async (t) => {
   assert.deepEqual(found.errors, []);
   assert.equal(found.ms.length, 8);
   assert.ok(found.hits.every((hits) => hits > 0));
+  for (const { name, reads, wrong } of lookups(50, 4, lines)) {
+    const answer = await call("/read", { reads, concurrency: 2 });
+    const { ids, errors } = (await answer.json()) as Timings & { ids: string[][] };
+    assert.deepEqual(errors, [], name);
+    for (const [i, found] of ids.entries()) assert.equal(wrong(found, i), undefined, name);
+  }
   const { server, stages } = perSearch(before, await (await call("/metrics")).text());
   assert.ok(server > 0 && stages.embed > 0 && stages.words > 0 && stages.vectors > 0);
   assert.ok(stages.rows <= server);
