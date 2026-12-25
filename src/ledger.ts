@@ -73,6 +73,9 @@ const WAITS = `(CASE WHEN ${of("rebuilding")} IS NOT NULL THEN 2
 /** When it was made or its files were written again, whichever is later. */
 const LAST = `max(${of("at")}, ${of("rewrittenAt")})`;
 
+/** What a job that changes the folder's embedders records of itself. */
+const REINDEX = "(details ->> '$.reindex')";
+
 const INDEXES = [
   `erasures_next ON erasures(${WAITS}, ${LAST})`,
   `erasures_since ON erasures(${of("at")}) WHERE ${of("replaced")} IS NULL`,
@@ -80,6 +83,10 @@ const INDEXES = [
   "documents_order ON documents(seq) WHERE state = 'waiting'",
   "documents_file ON documents(file) WHERE state = 'waiting'",
   "documents_job ON documents(job, state)",
+  "documents_failed ON documents(seq) WHERE state = 'failed'",
+  // Each answered save is a job, and every commit looks for those that are old enough to go.
+  "jobs_created ON jobs(created)",
+  `jobs_reindex ON jobs(created) WHERE ${REINDEX} IS NOT NULL`,
 ];
 
 /** Reads what `completed` notes, also in a copy. */
@@ -930,19 +937,23 @@ export class Ledger {
     });
   }
 
-  /** How many documents are in each state, over every job, and when the oldest waiting job was queued. */
-  backlog(): { states: Partial<Record<State, number>>; oldest?: number } {
-    const states = Object.fromEntries(
-      this.all("SELECT state, count(*) AS n FROM documents GROUP BY state").map(({ state, n }) => [
-        state,
-        Number(n),
-      ]),
-    );
-    const oldest = this.get(
-      `SELECT min(created) AS at FROM jobs WHERE EXISTS
-       (SELECT 1 FROM documents d WHERE d.job = jobs.job AND d.state = 'waiting')`,
-    )?.at;
-    return { states, ...(oldest != null && { oldest: Number(oldest) }) };
+  /**
+   * How many documents wait and have failed, over every job, and when the first that waits was
+   * queued. It reads none of the others: a month of answered saves is still here.
+   */
+  backlog(): { waiting: number; failed: number; oldest?: number } {
+    const row = this.get(
+      `SELECT (SELECT count(*) FROM documents WHERE state = 'waiting') AS waiting,
+         (SELECT count(*) FROM documents WHERE state = 'failed') AS failed,
+         (SELECT created FROM jobs WHERE job =
+           (SELECT job FROM documents WHERE state = 'waiting' ORDER BY seq LIMIT 1)) AS oldest`,
+    )!;
+    const { waiting, failed, oldest } = row;
+    return {
+      waiting: Number(waiting),
+      failed: Number(failed),
+      ...(oldest != null && { oldest: Number(oldest) }),
+    };
   }
 
   /** A job and its counts, or nothing when there is no such job. */
@@ -1005,7 +1016,7 @@ export class Ledger {
     | { job: string; collection: string; control?: "paused" | "cancelled"; details: T }
     | undefined {
     const row = this.get(
-      "SELECT * FROM jobs WHERE details ->> '$.reindex' IS NOT NULL ORDER BY created DESC, rowid DESC",
+      `SELECT * FROM jobs WHERE ${REINDEX} IS NOT NULL ORDER BY created DESC, rowid DESC LIMIT 1`,
     );
     if (!row) return undefined;
     return {
