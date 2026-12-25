@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
@@ -14,13 +15,17 @@ import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { dataFiles, ids, note, refused } from "./helpers/saved-in-copy.ts";
 import { serveProcess } from "./helpers/serve.ts";
-import { until } from "./helpers/until.ts";
+import { until, within } from "./helpers/until.ts";
 
 const timeout = 600_000;
 const noSignal = process.platform === "win32" && "Windows cannot pause a program";
 /** Longer than a writer may be silent, and than the takeover after that. */
 const SILENT = 35_000;
 const TAKEN = 90_000;
+
+/** A server that should end does so soon, or the test says so before its own time is over. */
+const ended = ({ closed }: { closed: Promise<unknown> }) =>
+  within(closed, "The server ends", TAKEN);
 
 async function freePort() {
   const server = createServer().listen(0, "127.0.0.1");
@@ -155,7 +160,7 @@ test("a writer that was paused or cut off confirms nothing once it is replaced, 
   const late = refused(a.client.put(note("late")));
   first.child.kill("SIGCONT");
   await late;
-  await first.closed;
+  await ended(first);
   assert.equal(first.child.exitCode, 75);
 
   await a.start();
@@ -167,7 +172,7 @@ test("a writer that was paused or cut off confirms nothing once it is replaced, 
   await a.client.put(note("a"));
   b.s3.down(false);
   await waiting;
-  await second.closed;
+  await ended(second);
   assert.equal(second.child.exitCode, 75);
   assert.deepEqual(await ids(a.client), ["a", "b", "first"]);
 });
@@ -185,20 +190,20 @@ test("a takeover that was cut short is made again, and every server has the sett
   const plain = await a.start([]);
   await a.client.put(note("a"));
   plain.child.kill("SIGTERM");
-  await plain.closed;
+  await ended(plain);
   await assert.rejects(b.start(), /do not take over by themselves/);
   let server = await a.start();
   assert.deepEqual((await current()).needs, ["take-over"]);
   for (const flags of [[], ["--saved-in-copy"]])
     await assert.rejects(b.start(flags), /--take-over|not its writer/);
   server.child.kill("SIGTERM");
-  await server.closed;
+  await ended(server);
 
   // It goes on in place, with no wait.
   server = await a.start();
   assert.equal(await a.writes(), true);
   server.child.kill("SIGKILL");
-  await server.closed;
+  await ended(server);
 
   // Killed when the ledger was in place, and its last sign of life was not noted there yet.
   await writeFile(join(a.dir, "adopting"), "");
@@ -208,7 +213,7 @@ test("a takeover that was cut short is made again, and every server has the sett
   assert.deepEqual(await ids(a.client), ["a"]);
   assert.equal(existsSync(join(a.dir, "adopting")), false);
   server.child.kill("SIGKILL");
-  await server.closed;
+  await ended(server);
 
   // Both disks are lost, and the bucket has it all.
   await rm(a.dir, { recursive: true });
@@ -229,12 +234,12 @@ test("a takeover that was cut short is made again, and every server has the sett
   assert.deepEqual((await current()).needs, ["take-over"]);
   assert.deepEqual([await a.writes(), await b.writes()], [true, false]);
   lacking.child.kill("SIGTERM");
-  await lacking.closed;
+  await ended(lacking);
   const ending = await b.start(follow, { GROVEINDEX_TAKE_OVER: "false" });
   ending.child.kill("SIGUSR2");
   await until(b.writes, TAKEN);
   assert.equal((await current()).needs, undefined);
-  await server.closed;
+  await ended(server);
 });
 
 test("a server that finds its files damaged leaves the index to the other one, and a damaged copy goes round no circle", {
@@ -273,7 +278,7 @@ test("a server that finds its files damaged leaves the index to the other one, a
   assert.deepEqual(await ids(a.client), ["after", "first"]);
   assert.equal(existsSync(join(a.dir, "repairing")), false);
   again.child.kill("SIGKILL");
-  await again.closed;
+  await ended(again);
 
   // Now the bytes are wrong in the folder and in the bucket, each file at its size.
   for (const { key, path, size } of await dataFiles(b.dir)) {
@@ -302,37 +307,41 @@ test("an index with two servers goes back to a snapshot, and the second one take
 }, async (t) => {
   const { a, b, first } = await pair(t);
   await a.client.put(note("kept"));
+  // The upload to hold: a small one is given up before a writer counts as silent.
+  const markdown = randomBytes(400_000).toString("hex").replace(/.{8}/g, "$& ");
+  await a.client.put({ id: "large", markdown });
   await a.client.takeSnapshot();
   await until(async () => (await a.client.snapshots()).snapshots.length === 1, TAKEN);
   await a.client.put(note("new"));
+  await a.client.put(note("large"));
   await a.client.remove(["first"]);
 
   // The restored state is on its way for longer than a writer may be silent.
   const held = Promise.withResolvers<boolean>();
   let holds = false;
   a.s3.onPut(async (path) => {
-    if (holds || !/\/copy\/ledger\/.*\.base$/.test(path)) return;
+    if (holds || !/\/copy\/documents_[^/]+\/data\//.test(path)) return;
     holds = true;
     await sleep(SILENT);
     held.resolve(await b.writes());
   });
   // Through the second server, as every request that only the writer can do.
   const begun = await b.client.restoreSnapshot("latest");
-  assert.equal(await held.promise, false);
-  await first.closed;
+  assert.equal(await within(held.promise, "The restored state is sent", TAKEN + SILENT), false);
+  await ended(first);
   assert.equal(first.child.exitCode, 75);
 
   await a.start();
   await until(async () => (await a.writes()) || (await b.writes()), TAKEN);
   for (const { client, ready } of [a, b]) {
     await ready();
-    assert.deepEqual(await ids(client), ["kept"]);
+    assert.deepEqual(await ids(client), ["kept", "large"]);
   }
   const { client } = (await a.writes()) ? a : b;
   const { restored } = (await client.status()).copy!;
   assert.equal(restored!.id, begun.id);
   assert.deepEqual(
     restored!.notInIt.ids!.map(({ id }) => id),
-    ["new"],
+    ["large", "new"],
   );
 });

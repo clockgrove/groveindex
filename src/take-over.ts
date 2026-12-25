@@ -148,6 +148,28 @@ export async function dropNoted(dir: string): Promise<void> {
   }
 }
 
+/**
+ * Whether the folder has no ledger, for a server that is to follow a copy there. One that was never
+ * used, as a start that was refused leaves it, is dropped. Any other is an index's own, and stays.
+ */
+export async function dropUnused(dir: string): Promise<boolean> {
+  if (!existsSync(join(dir, "ledger.db"))) return true;
+  const held = await ownFolder(dir);
+  try {
+    const ledger = new Ledger(dir, { owned: true });
+    try {
+      const { index, landed, base, sending } = ledger.marks();
+      if (ledger.last() > 0 || index || landed || base || sending) return false;
+    } finally {
+      ledger.close();
+    }
+    await dropped(dir, { ledgered: true, damaged: false });
+    return true;
+  } finally {
+    held.release();
+  }
+}
+
 /** Drops what a folder that is held alone has of the writer it was, or all of it when it is damaged. */
 async function dropped(dir: string, o: { ledgered: boolean; damaged: boolean }) {
   const { ledgered, damaged } = o;

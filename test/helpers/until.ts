@@ -8,3 +8,17 @@ export async function until(done: () => Promise<boolean>, limitMs = 60_000): Pro
     await sleep(10);
   }
 }
+
+/** What `work` answers, or a failure that names `what` when it takes longer than `limitMs`. */
+export async function within<T>(work: Promise<T>, what: string, limitMs = 60_000): Promise<T> {
+  const over = new AbortController();
+  const late = sleep(limitMs, undefined, { signal: over.signal }).then(() => {
+    throw new Error(`${what}: not after ${limitMs} ms.`);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    over.abort();
+    late.catch(() => {});
+  }
+}
