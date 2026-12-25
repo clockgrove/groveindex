@@ -813,6 +813,12 @@ export async function rankAcross(
   return fused;
 }
 
+/** Whether other embedders built the store, so that a rebuild starts all of it over. */
+export async function builtByOthers(store: Store, embedders: Embedder[]): Promise<boolean> {
+  const built = await store.embedders();
+  return built.length > 0 && !sameEmbedders(built, embedders.map(embedderRecord));
+}
+
 /**
  * A rebuild's reset: the whole store when other embedders built it, else only this tree (other
  * trees sharing the store keep their rows); a paid space keeps the vector cache. Then the
