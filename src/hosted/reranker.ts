@@ -3,7 +3,7 @@ import { readFetch, withDeadline } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
 import { type Reranker, rerankerOf } from "../rerank.ts";
 import { ROUTES } from "./catalog.ts";
-import { loadPeer } from "./peer.ts";
+import { loadPeer, type PeerName } from "./peer.ts";
 import { cloudflareIds, HttpStatusError, type Retention } from "./route.ts";
 import { openrouterClient } from "./routes/openrouter.ts";
 import { realSleep, waitMs } from "./routes/retry.ts";
@@ -301,6 +301,13 @@ const cloudflare: Score = async (call, query, texts) => {
 
 const ROUTE_SCORES: Record<RerankerRoute, Score> = { gateway, openrouter, cloudflare };
 
+/** The packages each route asks its service with. */
+const ROUTE_PEERS: Record<RerankerRoute, PeerName[]> = {
+  gateway: ["@ai-sdk/gateway", "ai"],
+  openrouter: ["@openrouter/sdk"],
+  cloudflare: [],
+};
+
 /** A reranker on a hosted route: each words search sends it the query and the leading documents' passages. */
 export function hostedReranker(
   name: HostedRerankerName,
@@ -362,8 +369,10 @@ export function hostedReranker(
         ...(finite(usd) && { usd }),
       }),
   };
-  const score = (query: string, texts: string[]) =>
-    withDeadline({ deadlineMs: timeoutMs }, () =>
+  const score = async (query: string, texts: string[]) => {
+    // The limit is the service's: a first load from a slow disk can take longer than that.
+    for (const peer of ROUTE_PEERS[route]) await loadPeer(peer);
+    return withDeadline({ deadlineMs: timeoutMs }, () =>
       // Voyage refuses a whole request for one empty text, which is what a picture has.
       ROUTE_SCORES[route](
         call,
@@ -371,5 +380,6 @@ export function hostedReranker(
         texts.map((text) => text || " "),
       ),
     );
+  };
   return rerankerOf(score, { documents: 20, passages: 4, headings: true, hosted: { id: name } });
 }
