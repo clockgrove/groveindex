@@ -154,17 +154,30 @@ async function put(env: DriverEnv): Promise<Record<string, string>> {
   return results;
 }
 
-/** Puts one note and searches for it until it is found. Both times count from the put. */
+/**
+ * Puts one note and searches for it until it is found. Both times count from the put, and `timing`
+ * is the server's own account of it.
+ */
 async function add(env: DriverEnv, id: string) {
-  const client = new GroveIndexClient({ url: URL_BASE, key: env.WRITE_KEY, fetch: reach(env) });
+  let timing: string | null = null;
+  const client = new GroveIndexClient({
+    url: URL_BASE,
+    key: env.WRITE_KEY,
+    fetch: async (input, init) => {
+      const answer = await reach(env)(input, init);
+      timing = answer.headers.get("server-timing");
+      return answer;
+    },
+  });
   const word = `quillon${id.replaceAll("-", "")}`;
   const start = Date.now();
   await client.put({ id, markdown: `# Harbour\n\nThe ${word} ferry leaves at dusk.` });
   const put = Date.now() - start;
+  const saved = timing;
   for (;;) {
     const { hits } = await client.find({ words: word, mode: "keyword" });
     const found = Date.now() - start;
-    if (hits.some((hit) => hit.id === id)) return { put, found };
+    if (hits.some((hit) => hit.id === id)) return { put, found, timing: saved };
     if (found > 60_000) throw new Error("The note was not found in a minute.");
   }
 }

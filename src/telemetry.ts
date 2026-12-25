@@ -8,7 +8,25 @@ export type Unit =
   "queries" | "documents" | "texts" | "images" | "audioS" | "videoS" | "transcribedS" | "pages";
 export type Usage = Partial<Record<Unit, number>> & { price?: { usd: number } | "unknown" };
 
-export type Stage = "embed" | "words" | "vectors" | "rows" | "rerank" | "freshness";
+export type Stage =
+  | ("embed" | "words" | "vectors" | "rows" | "rerank" | "freshness")
+  // Of a save in a folder: its documents converted, and made with the models; what the index holds
+  // of them, the room on the disk, the turn
+  // among the callers' saves, the step lock, the ledger's transactions, the two tables' writes,
+  // the copy in a bucket, and how long an upkeep of the folder ran beside it.
+  | (
+      | "convert"
+      | "make"
+      | "read"
+      | "room"
+      | "turn"
+      | "lock"
+      | "ledger"
+      | "documents"
+      | "cache"
+      | "copy"
+      | "upkeep"
+    );
 
 const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
 
@@ -47,7 +65,7 @@ export class Operation {
   /** What broke, when it was not an error GroveIndex answers with. */
   failure?: Failure;
   readonly embedding: { input: string; seconds: number }[] = [];
-  /** Where a find spent its time. Stages overlap where the work does. */
+  /** Where a find or a save spent its time. Stages overlap where the work does. */
   readonly stages: { stage: Stage; seconds: number }[] = [];
   computeMs = 0;
   /** Requests to an embedding service sent again. */
@@ -114,15 +132,18 @@ export function serverTiming(op: Operation, ms: number): string {
   return [...times].map(([name, dur]) => `${name};dur=${dur.toFixed(1)}`).join(", ");
 }
 
-/** Runs one stage of a find, recording its time. */
+/** Notes that the running operation spent the time since `began` in a stage. */
+export function spent(stage: Stage, began: number): void {
+  operation()?.stages.push({ stage, seconds: (performance.now() - began) / 1000 });
+}
+
+/** Runs one stage of a find or a save, recording its time. */
 export async function staged<T>(stage: Stage, run: () => Promise<T>): Promise<T> {
-  const op = operation();
-  if (!op) return run();
   const began = performance.now();
   try {
     return await run();
   } finally {
-    op.stages.push({ stage, seconds: (performance.now() - began) / 1000 });
+    spent(stage, began);
   }
 }
 

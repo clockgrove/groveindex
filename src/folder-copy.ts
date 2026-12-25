@@ -31,6 +31,7 @@ import { GroveIndexError } from "./errors.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { endSignal } from "./deadline.ts";
 import { type Held, ownFolder } from "./ledger-lock.ts";
+import { staged } from "./telemetry.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
@@ -410,7 +411,7 @@ export class FolderCopy {
     sent.catch(() => {});
     late.promise.catch(() => {});
     try {
-      await Promise.race([sent, late.promise]);
+      await staged("copy", () => Promise.race([sent, late.promise]));
     } finally {
       limit.removeEventListener("abort", stop);
       ended?.removeEventListener("abort", stop);
