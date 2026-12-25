@@ -38,6 +38,7 @@ import { ServerMetrics } from "./server-metrics.ts";
 import { failureOf, operate, Operation as Usage, operation, serverTiming } from "./telemetry.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
+import { queryCaps, readBodyLimit } from "./query-caps.ts";
 import { openApi } from "./openapi.ts";
 import { backupRoutes } from "./backup-routes.ts";
 import { partRoutes, partsOf } from "./parts-routes.ts";
@@ -644,23 +645,21 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       held -= counted;
     }
   });
-  app.use(
-    "*",
+  const capped = (maxSize: number) =>
     bodyLimit({
-      maxSize: Math.min(limit, budget),
-      onError: () => {
-        const max = Math.min(limit, budget);
-        return fail(
-          "payload_too_large",
-          `The request body is over the limit of ${max} bytes.`,
-          413,
-          {
-            limit: max,
-          },
-        );
-      },
-    }),
-  );
+      maxSize,
+      onError: () =>
+        fail("payload_too_large", `The request body is over the limit of ${maxSize} bytes.`, 413, {
+          limit: maxSize,
+        }),
+    });
+  const most = Math.min(limit, budget);
+  const forWrites = capped(most);
+  const forReads = capped(Math.min(most, readBodyLimit(queryCaps(o.queryCaps))));
+  app.use("*", (c, next) => {
+    const { scope, baseFilter } = c.var.key;
+    return (scope === "write" && !baseFilter ? forWrites : forReads)(c, next);
+  });
   // A server that stands by answers searches. What only the writer knows or does goes to it.
   app.use("*", async (c, next) => {
     const { operation: op } = asked(c.req.path, c.req.method);
@@ -772,7 +771,6 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         case "warm":
           return c.json(await index.warm(options));
         case "describe": {
-          const most = Math.min(limit, budget);
           const partLimit = tenant.standsBy
             ? Math.min(documentLimit(raw), most)
             : (await partsOf(raw, most))?.partLimit;

@@ -34,6 +34,10 @@ export function queryCaps(options?: Partial<QueryCaps>): QueryCaps {
   return caps;
 }
 
+/** The most bytes of a body from a caller that only reads: its examples as base64, and the rest. */
+export const readBodyLimit = ({ maxLikeBytes }: QueryCaps): number =>
+  2 * maxLikeBytes + 4 * 1024 * 1024;
+
 function bytes(example: Example): number {
   if ("id" in example) return Buffer.byteLength(example.id);
   if ("uri" in example) return Buffer.byteLength(example.uri);

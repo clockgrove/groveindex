@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import { afterEach, it, type TestContext } from "node:test";
 import { FOLDER_FIELDS } from "../src/folder.ts";
+import { createKey } from "../src/keys.ts";
 import { cacheLimit, setCacheLimit } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -28,10 +29,10 @@ async function serve(t: TestContext, options: Partial<ServerOptions>) {
   return server.url;
 }
 
-const post = (url: string, body: string) =>
+const post = (url: string, body: string, key = bearer) =>
   fetch(`${url}/v1/find`, {
     method: "POST",
-    headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
     body,
   });
 
@@ -110,6 +111,20 @@ it("refuses a body larger than the whole budget as too large", async (t) => {
     ((await response.json()) as { error: { code: string } }).error.code,
     "payload_too_large",
   );
+});
+
+it("takes from a caller that only reads what its examples need", async (t) => {
+  const reader = createKey({ scope: "read", label: "reader" });
+  const url = await serve(t, {
+    keys: [...keys, reader.entry],
+    queryCaps: { maxLikeBytes: 100 },
+  });
+  const body = JSON.stringify({ collections: ["notes"], pad: "x".repeat(4 * 2 ** 20 + 200) });
+  assert.equal((await post(url, body)).status, 400);
+  const refused = await post(url, body, reader.secret);
+  assert.equal(refused.status, 413);
+  const { error } = (await refused.json()) as { error: { details: { limit: number } } };
+  assert.equal(error.details.limit, 4 * 2 ** 20 + 200);
 });
 
 it("rejects a body budget that is not a positive integer", async () => {
