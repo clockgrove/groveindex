@@ -47,9 +47,10 @@ async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv, ro
     if (output.includes("\n")) address.resolve(output);
   });
   child.once("exit", () => address.reject(new Error(errors)));
+  // A server that has its first copy in a bucket to write answers once all of it is there.
   const timer = setTimeout(
     () => address.reject(new Error("Timed out waiting for gidx serve")),
-    30000,
+    180_000,
   );
   try {
     const { url } = JSON.parse((await address.promise).split("\n", 1)[0]!) as { url: string };
