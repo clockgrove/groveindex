@@ -9,6 +9,11 @@ on:
     - cron: "29 13 * * 1" # weekly, Monday
   workflow_dispatch:
   workflow_call:
+    secrets:
+      BENCH_CLOUDFLARE_API_TOKEN:
+        required: true
+      BENCH_CLOUDFLARE_ACCOUNT_ID:
+        required: true
 
 concurrency:
   group: release-suite-${{ github.ref }}
@@ -53,9 +58,14 @@ jobs:
         run: corepack pnpm check
 
       - name: Test
+        run: corepack pnpm test --no-bucket --test-shard=${{ matrix.part }}
+
+      - name: Test with a real bucket
         env:
+          BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
+          BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
           GROVEINDEX_TEST_PROOFS: ${{ startsWith(matrix.os, 'ubuntu') && '1' || '' }}
-        run: corepack pnpm test:part ${{ matrix.part }} "test/**/*.test.ts"
+        run: corepack pnpm test --bucket --test-shard=${{ matrix.part }}
 
       - name: Read video and audio with the pinned FFmpeg
         if: matrix.part == '1/3'
@@ -121,4 +131,10 @@ jobs:
         run: corepack pnpm exec tsc --noEmit
 
       - name: Test what uses them
-        run: node --test "test/hosted*.test.ts" test/folder-convert.test.ts test/server-blob.test.ts test/blob-source.test.ts
+        run: node --test "test/hosted*.test.ts" test/folder-convert.test.ts
+
+      - name: Test what reads a bucket with them
+        env:
+          BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
+          BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/test.ts --bucket test/server-blob.test.ts test/blob-source.test.ts

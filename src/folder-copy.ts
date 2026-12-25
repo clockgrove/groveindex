@@ -83,8 +83,6 @@ export function copyBucket(settings: CopySettings): Bucket & { close(): void } {
       ...(options.aws_session_token && { sessionToken: options.aws_session_token }),
     },
     logger: quiet,
-    // A stand-in on this machine does not take the checksum the client appends to a streamed body.
-    ...(endpoint?.protocol === "http:" && { requestChecksumCalculation: "WHEN_REQUIRED" }),
   });
   return {
     client,

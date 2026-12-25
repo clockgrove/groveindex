@@ -1,9 +1,7 @@
 import { bearer, keys } from "./helpers/access.ts";
+import { noBucket, throughBucket } from "./helpers/bucket.ts";
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, describe, it, type TestContext } from "node:test";
 import type { FindResult } from "../src/contract/find.ts";
@@ -109,28 +107,16 @@ describe("a GroveIndex server with a blob source", () => {
   const words = async (server: RunningServer) =>
     ((await post(server, "find", { words: CAPTION })).json as FindResult).hits.map((h) => h.id);
 
-  /** An S3 endpoint recording every request; HASH is present, REFUSED forbidden. */
-  async function s3Stub(t: TestContext, region = "us-east-1") {
-    const seen: { method?: string; url?: string }[] = [];
-    const endpoint = createServer(({ method, url }, res) => {
-      seen.push({ method, url: url?.split("?")[0] });
-      if (url?.includes(HASH)) return res.end(BYTES);
-      const [status, code] = url?.includes(REFUSED) ? [403, "AccessDenied"] : [404, "NoSuchKey"];
-      res.writeHead(status, { "content-type": "application/xml" });
-      res.end(`<Error><Code>${code}</Code></Error>`);
-    });
-    endpoint.listen(0, "127.0.0.1");
-    await once(endpoint, "listening");
-    t.after(() => {
-      endpoint.closeAllConnections();
-      return endpoint[Symbol.asyncDispose]();
-    });
-    const { port } = endpoint.address() as AddressInfo;
+  /** A source in the bucket, and every request it gets; HASH is present, REFUSED forbidden. */
+  async function s3Source(t: TestContext, region?: string) {
+    const s3 = await throughBucket(t);
+    await s3.put(`sha256/${HASH}`, BYTES);
+    s3.refuse(`sha256/${REFUSED}`);
     return {
-      seen,
+      seen: s3.requests,
       settings: {
-        uri: "s3://bucket",
-        options: { endpoint: `http://127.0.0.1:${port}`, region },
+        uri: s3.root,
+        options: { endpoint: s3.endpoint, ...(region && { region }) },
         credentialsEnv: { accessKeyId: "ID", secretAccessKey: "SECRET" },
         env: CREDS,
       },
@@ -192,8 +178,10 @@ describe("a GroveIndex server with a blob source", () => {
     assert.equal(embedder.images, 0);
   });
 
-  it("answers a missing or refused hash as unresolvable, reading only by get", async (t) => {
-    const { seen, settings } = await s3Stub(t);
+  it("answers a missing or refused hash as unresolvable, reading only by get", {
+    skip: noBucket,
+  }, async (t) => {
+    const { seen, settings } = await s3Source(t);
     const embedder = new CountingEmbedder();
     const server = await serve(await local(embedder), settings);
     for (const [sha256, reason] of [
@@ -210,11 +198,11 @@ describe("a GroveIndex server with a blob source", () => {
     assert.equal(((await post(server, "status", {})).json as { documents: number }).documents, 0);
     assert.equal(embedder.images, 0);
     assert.ok(seen.length >= 2);
-    for (const r of seen) assert.equal(r.method, "GET");
+    for (const request of seen) assert.match(request, /^GET /);
   });
 
-  it("does not read a view hash the index already holds", async (t) => {
-    const { seen, settings } = await s3Stub(t);
+  it("does not read a view hash the index already holds", { skip: noBucket }, async (t) => {
+    const { seen, settings } = await s3Source(t);
     const server = await serve(await local(), settings);
     const view = { view: "v", sha256: HASH, mediaType: "image/png" };
     assert.equal((await syncView(server, view)).status, 202);
@@ -243,13 +231,18 @@ describe("a GroveIndex server with a blob source", () => {
     assert.ok(urls.includes(`https://blobs.example/base/sha256/${HASH}`));
   });
 
-  it("indexes a view by hash from an s3 source at an endpoint of its own", async (t) => {
-    const { seen, settings } = await s3Stub(t, "auto");
+  it("indexes a view by hash from an s3 source at an endpoint of its own", {
+    skip: noBucket,
+  }, async (t) => {
+    const { seen, settings } = await s3Source(t, "auto");
     const server = await serve(await local(), settings);
     const done = await syncView(server, { view: "v", sha256: HASH, mediaType: "image/png" });
     assert.equal(done.status, 202);
     assert.deepEqual(await words(server), ["porch"]);
-    assert.deepEqual(seen, [{ method: "GET", url: `/bucket/sha256/${HASH}` }]);
+    assert.deepEqual(
+      seen.map((request) => request.split("?")[0]),
+      [`GET /sha256/${HASH}`],
+    );
   });
 
   it("answers its capabilities to a caller holding the key", async () => {
