@@ -94,6 +94,7 @@ export class LanceStore extends LanceDamage implements Store {
     this.closed = true;
     void this.copy?.close();
     clearTimeout(this.tendTimer);
+    clearTimeout(this.lookTimer);
     this.open?.close();
     this.open = undefined;
     this.opened = undefined;

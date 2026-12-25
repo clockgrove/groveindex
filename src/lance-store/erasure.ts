@@ -228,11 +228,10 @@ export abstract class LanceErasure extends LanceBeside {
       await this.settleLedger(due);
       if ((await this.rewrite(briefly ? turn : undefined)) === false) return this.removal();
       // No earlier than its last versions, also when the clock was set back meanwhile.
-      const made = [Date.now()];
+      let rewrittenAt = Date.now();
       for (const name of await this.tablesHeld())
         for (const v of await (await this.table(name, "read"))!.listVersions())
-          made.push(v.timestamp.getTime());
-      const rewrittenAt = Math.max(...made);
+          rewrittenAt = Math.max(rewrittenAt, v.timestamp.getTime());
       await this.batch(async () => {
         for (const removal of due) {
           Object.assign(removal, { rewrittenAt, vectors: [], media: [] });

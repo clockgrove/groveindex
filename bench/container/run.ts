@@ -398,6 +398,20 @@ export interface Row {
   like?: number;
 }
 
+/** A row of the server's disk in MiB, with the folder's most as a multiple of the index in the bucket. */
+export function diskRow(
+  image: Image,
+  size: string,
+  documents: number,
+  indexBytes: number,
+  disk: { size: number; before: number; most: number; folder: number; folderMost: number },
+): string {
+  const index = indexBytes / 2 ** 20;
+  const { before, most, folder, folderMost } = disk;
+  const cells = [documents, disk.size, before, most, Math.round(index), folder, folderMost];
+  return `| ${image} | \`${size}\` | ${cells.join(" | ")} | ${(folderMost / index).toFixed(1)} |`;
+}
+
 /** The smallest size whose searches by words are within the ceiling, if one is. */
 export const smallest = (rows: Row[], image: Image): string | undefined =>
   rows.find((r) => r.image === image && r.words <= CEILING_MS)?.size;
@@ -1005,7 +1019,7 @@ async function main() {
   }
 
   /** Changes a field of 1% of the documents each minute. */
-  async function whileChanging(image: Image, size: string) {
+  async function whileChanging(image: Image, size: string, indexBytes: number) {
     const client = new GroveIndexClient({
       url: driver,
       key: writer.secret,
@@ -1040,9 +1054,7 @@ async function main() {
       async () => {
         working = false;
         await looking;
-        const { before, most, folder, folderMost } = disk;
-        const cells = [documents, disk.size, before, most, folder, folderMost];
-        disks.push(`| ${image} | \`${size}\` | ${cells.join(" | ")} |`);
+        disks.push(diskRow(image, size, documents, indexBytes, disk));
         console.log(disks.at(-1));
       },
     );
@@ -1126,10 +1138,10 @@ async function main() {
   ];
   const disks = [
     "",
-    "The server's disk while the field changed, in MiB, asked of it every 5 seconds. What is used includes the image.",
+    "The server's disk while the field changed, in MiB, asked of it every 5 seconds. What is used includes the image. `Index` is the copy in the bucket before the size's first server, and `Multiple` is the index folder at most, divided by it.",
     "",
-    "| Image | Size | Documents | Disk | Used before | Used at most | Index folder before | Index folder at most |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Image | Size | Documents | Disk | Used before | Used at most | Index | Index folder before | Index folder at most | Multiple |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const changes = [
     "",
@@ -1586,7 +1598,7 @@ async function main() {
           console.log(line);
         }
         for (const work of [whileAdding, whileFilesGrow, whileChanging]) {
-          await work(kind, size);
+          await work(kind, size, bytes);
           save();
         }
       },

@@ -258,3 +258,12 @@ export function openProject(o: {
 export function treeKey(folder: string): string {
   return sha256Hex(realpathSync.native(folder));
 }
+
+/** The bytes of the files in a folder. */
+export async function sizeOf(dir: string): Promise<number> {
+  const files = await readdir(dir, { recursive: true, withFileTypes: true });
+  const sizes = files
+    .filter((f) => f.isFile())
+    .map((f) => stat(join(f.parentPath, f.name)).then((s) => s.size));
+  return (await Promise.all(sizes)).reduce((a, b) => a + b, 0);
+}
