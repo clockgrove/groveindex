@@ -543,7 +543,7 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 ### Vector index
 
-From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes). The index is LanceDB's `IVF_RQ` with cosine distance and LanceDB's own settings: 1 bit for each number of a vector, in groups of about 4,096. A search reads every group (`searchEffort` 1), takes three times the rows it asks for, and compares those again by their whole vectors (`refineFactor` 3), which gives each row its true score. No filter changes this.
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes). The index is LanceDB's `IVF_RQ` with cosine distance and LanceDB's own settings: 5 bits for each number of a vector, in groups of about 4,096. A search reads every group (`searchEffort` 1), takes three times the rows it asks for (`refineFactor` 3) and at least 100, and compares those again by their whole vectors, which gives each row its true score. No filter changes this. The searches for 10 rows below were measured with 30 rows compared again.
 
 These settings were measured on 2026-12-24 against comparing every vector, on 850,000 texts that people wrote about photos: the COCO 2017 captions, pairs of them, and Localized Narratives, embedded with `all-MiniLM-L6-v2` (384 numbers each). The 400 questions are other people's captions of the same photos. The table is a plain LanceDB table in a folder on a local disk with 207 groups, on a machine shared with other work, with 4 threads for each library. `IVF_FLAT`, which keeps whole vectors, is what the index was before.
 

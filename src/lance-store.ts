@@ -339,6 +339,12 @@ const VECTOR_INDEX_ROWS = 10_000;
  * included; 2 lost a few among near copies of one text.
  */
 const REFINE_FACTOR = 3;
+/**
+ * The fewest rows a search through a vector index compares again by their whole vectors, however
+ * few it asks for: the index's estimate skips a true row now and then, and the more rows it is
+ * asked for, the less often.
+ */
+const LEAST_REFINED = 100;
 
 /** How many names are read at first of rows that score the same: what one ranking reads at most, and one. */
 const TIED_ROWS = 10_001;
@@ -1588,7 +1594,7 @@ export class LanceStore implements Store {
   }
 
   private vectorIndex(): Lance.Index {
-    return this.m.lancedb.Index.ivfRq({ distanceType: "cosine" });
+    return this.m.lancedb.Index.ivfRq({ distanceType: "cosine", numBits: 5 });
   }
 
   /** The vector columns of the rows that are due an index: a first one, or one built again. */
@@ -1935,7 +1941,10 @@ export class LanceStore implements Store {
         .limit(q.limit);
       if (named(q.filter)) vq = vq.bypassVectorIndex();
       // Every group of the index, so a filter whose matches lie together loses none of them.
-      else vq = vq.searchEffort(1).refineFactor(REFINE_FACTOR);
+      else
+        vq = vq
+          .searchEffort(1)
+          .refineFactor(Math.max(REFINE_FACTOR, Math.ceil(LEAST_REFINED / q.limit)));
       if (where) vq = vq.where(where);
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
