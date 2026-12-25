@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Connection, Table } from "@lancedb/lancedb";
 import { GroveIndexError } from "./errors.ts";
 import { packageVersion } from "./version.ts";
@@ -160,3 +161,25 @@ export async function checkFormat(
 
 /** In an index folder from the start of an adopt of a bucket's copy until the adopt is complete. */
 export const ADOPTING = "adopting";
+/** In the folder of a server that stands by to take an index over, for as long as it does. */
+export const FOLLOWING = "following";
+/**
+ * In the folder of a server whose index a second one can take over: the version of each table that
+ * the copy holds. Another program on the folder shows no more than that, and makes no save.
+ */
+export const PUBLISHED = "published.json";
+/** In a folder that was found damaged, until a start has restored it and read all of it. */
+export const REPAIRING = "repairing";
+/** What that file holds once a start restored every file and the folder was still damaged. */
+export const TRIED = "still damaged";
+/** What that file holds, when it is there. */
+export const repairNoted = (dir: string): Promise<string | undefined> =>
+  readFile(join(dir, REPAIRING), "utf8").catch(() => undefined);
+
+/** What a program gets that would save in the folder of such a server, or of the second one. */
+export const notWriter = () =>
+  new GroveIndexError(
+    "store_locked",
+    "A second server can take this index over, so only the server that writes it saves here.",
+    { hint: "Send the save to the server." },
+  );

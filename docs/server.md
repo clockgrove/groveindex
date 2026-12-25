@@ -226,6 +226,18 @@ A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plu
 
 The store holds the queue and the record, in the folder's [ledger](concepts.md#the-ingest-ledger); no other database or queue service is involved. A job's status can be read for at least 30 days after it was sent. If a process dies while it works on a document, the next one goes on at once.
 
+## Snapshots
+
+A server started with [`--backup`](operations.md#snapshots) answers these for a write key without a filter or a list of collections:
+
+| Request                     | Answer                                                                                                         |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/snapshots`         | `snapshots`, the newest first, `making`, the id of one being taken, and `error` when the last try failed       |
+| `POST /v1/snapshots`        | 202 with the `id` of the snapshot it began. The body may hold `keepDays`. While one is being taken: `conflict` |
+| `DELETE /v1/snapshots/{id}` | The `id` it deleted                                                                                            |
+
+A snapshot is in the list once it is whole.
+
 ## Errors
 
 An error crosses as:

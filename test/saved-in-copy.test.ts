@@ -46,6 +46,7 @@ test("a save changes `current` once, and is answered and shown by a search only 
   assert.deepEqual(await ids(server.client), ["a", "b"]);
   assert.equal(swaps(), before + 1);
   // A search reads the folder, and asks the bucket nothing.
+  await s3.quiet();
   const asked = s3.requests.length;
   for (let i = 0; i < 50; i++)
     assert.equal((await server.client.find({ words: "lantern" })).hits.length, 2);

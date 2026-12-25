@@ -31,6 +31,7 @@ import type { SyncRequest, SyncView } from "./contract/sync.ts";
 import { toBase64 } from "./portable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
+import { passOn } from "./pass-on.ts";
 import { openForTexts } from "./parser.ts";
 import { serverScope } from "./sandbox.ts";
 import { ServerMetrics } from "./server-metrics.ts";
@@ -38,6 +39,7 @@ import { failureOf, operate, Operation as Usage, operation, serverTiming } from 
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openApi } from "./openapi.ts";
+import { backupRoutes } from "./backup-routes.ts";
 import { partRoutes, partsOf } from "./parts-routes.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 import { checkTerms, parseWhere } from "./where.ts";
@@ -49,6 +51,7 @@ import {
   checkBody,
   FIND_SCHEMA,
   OPENAPI_PATH,
+  SNAPSHOTS_PATH,
   type Capabilities,
   type Operation,
   type ErrorBody,
@@ -302,6 +305,11 @@ function asked(path: string, method = "POST") {
   const [, name, rest = ""] = /^\/v1\/(?:collections\/([^/]+)\/)?(.+)$/.exec(path) ?? [];
   const [op = "", , action] = rest.split("/");
   const collection = name === undefined ? undefined : decoded(name);
+  if (name === undefined && op === "snapshots")
+    return {
+      operation:
+        method === "GET" ? "snapshots" : `${method === "POST" ? "take" : "delete"}-snapshot`,
+    };
   if (op === "jobs")
     return {
       operation: (JOB_ACTIONS as readonly string[]).includes(action ?? "")
@@ -565,16 +573,12 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     if (!permits(c.var.key, "jobs", c.req.param("collection"))) return forbidden();
     await next();
   });
-  app.use("/v1/jobs/*", async (c, next) => {
-    const key = c.var.key;
-    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
-    await next();
-  });
-  app.use("/mcp", async (c, next) => {
-    const key = c.var.key;
-    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
-    await next();
-  });
+  for (const path of ["/v1/jobs/*", SNAPSHOTS_PATH, `${SNAPSHOTS_PATH}/*`, "/mcp"])
+    app.use(path, async (c, next) => {
+      const key = c.var.key;
+      if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
+      await next();
+    });
   for (const path of [CAPABILITIES_PATH, COLLECTIONS_PATH]) {
     app.use(path, async (c, next) => {
       if (c.var.key.token || c.var.key.baseFilter) return forbidden();
@@ -645,6 +649,16 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       },
     }),
   );
+  // A server that stands by answers searches. What only the writer knows or does goes to it.
+  app.use("*", async (c, next) => {
+    const { operation: op } = asked(c.req.path, c.req.method);
+    const passes =
+      tenant.standsBy &&
+      (isOperation(op)
+        ? rules[op] === "write"
+        : /^(job|(put-)?part$|mcp$|((take|delete)-)?snapshots?$)/.test(op));
+    return passes ? passOn(c.req.raw, tenant.writer, tenant.peers) : next();
+  });
   app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
     const value = c.req.query("deadlineMs");
     if (value !== undefined && !/^\d+$/.test(value)) {
@@ -746,10 +760,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         case "warm":
           return c.json(await index.warm(options));
         case "describe": {
-          const held = await partsOf(raw, Math.min(limit, budget));
+          const most = Math.min(limit, budget);
+          const partLimit = tenant.standsBy
+            ? Math.min(documentLimit(raw), most)
+            : (await partsOf(raw, most))?.partLimit;
           return c.json({
             ...(await index.describe(options)),
-            ...(held && { partLimit: held.partLimit }),
+            ...(partLimit !== undefined && { partLimit }),
           });
         }
         case "status":
@@ -835,6 +852,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     (c, error) => c.json(errorBody(error), 400),
     Math.min(limit, budget),
   );
+  backupRoutes(app, () => tenant.backups);
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
     const read = await parsed(c);

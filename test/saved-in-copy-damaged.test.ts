@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { waitForJob } from "../src/client.ts";
 import { noBucket } from "./helpers/bucket.ts";
-import { ids, note, place, refused } from "./helpers/saved-in-copy.ts";
+import { dataFiles, ids, note, place, refused } from "./helpers/saved-in-copy.ts";
 import { until } from "./helpers/until.ts";
 
 const timeout = 600_000;
@@ -29,19 +29,6 @@ async function damageOf(server: Awaited<ReturnType<Awaited<ReturnType<typeof pla
   });
   const line = output.split("\n").find((line) => line.includes('"damaged"'));
   return { found: JSON.parse(line ?? "{}"), failed };
-}
-
-/** The files of the documents table's rows, the largest first. */
-async function dataFiles(dir: string) {
-  const table = (await readdir(dir)).find((name) => name.startsWith("documents_"))!;
-  const files = (await readdir(join(dir, table, "data"))).map((name) => ({
-    key: `${table}/data/${name}`,
-    path: join(dir, table, "data", name),
-  }));
-  const sized = await Promise.all(
-    files.map(async (f) => ({ ...f, size: (await stat(f.path)).size })),
-  );
-  return sized.sort((a, b) => b.size - a.size);
 }
 
 test("a server that finds its index damaged ends, and its next start repairs it from the copy", {
