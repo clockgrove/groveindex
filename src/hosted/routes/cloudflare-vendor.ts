@@ -1,6 +1,6 @@
 import { GroveIndexError } from "../../errors.ts";
 import type { RouteClient, RouteContext } from "../route.ts";
-import { google } from "./ai-sdk.ts";
+import { google, openai } from "./ai-sdk.ts";
 
 const GATEWAY = "https://gateway.ai.cloudflare.com/v1";
 
@@ -21,7 +21,8 @@ async function refusal(res: Response): Promise<{ code: number; message: string }
 
 /**
  * A model its vendor serves: the vendor's own request, sent to the gateway's address for that vendor.
- * It carries only the Cloudflare token, so the gateway adds the vendor key stored there.
+ * It carries only the Cloudflare token, so the gateway adds the vendor key stored there, or pays with its
+ * own credits for a model they cover.
  */
 export function cloudflareVendor(ctx: RouteContext, path: string): RouteClient {
   const { accountId, gatewayId } = ctx.cloudflare!;
@@ -29,6 +30,7 @@ export function cloudflareVendor(ctx: RouteContext, path: string): RouteClient {
     const headers = new Headers(init?.headers);
     // The gateway forwards a vendor key as it is, so the one the SDK sets must not be there.
     headers.delete("x-goog-api-key");
+    headers.delete("authorization");
     headers.set("cf-aig-authorization", `Bearer ${ctx.key}`);
     const res = await ctx.fetch(url, { ...init, headers, redirect: "error" });
     // A rejected key and a rate limit have errors of their own.
@@ -37,7 +39,7 @@ export function cloudflareVendor(ctx: RouteContext, path: string): RouteClient {
     if (!refused) return res;
     const { code } = refused;
     const message = `Cloudflare AI Gateway refused the request: ${refused.message}`;
-    // The SDK sends a failed request again, and reads the message from Google's shape.
+    // The SDK sends a failed request again, and reads the message from its vendor's shape.
     if (res.status >= 500) {
       return Response.json(
         { error: { code, message, status: "" } },
@@ -51,5 +53,6 @@ export function cloudflareVendor(ctx: RouteContext, path: string): RouteClient {
       }),
     });
   };
-  return google({ ...ctx, baseUrl: `${GATEWAY}/${accountId}/${gatewayId}/${path}`, fetch: send });
+  const vendor = ctx.vendor === "openai" ? openai : google;
+  return vendor({ ...ctx, baseUrl: `${GATEWAY}/${accountId}/${gatewayId}/${path}`, fetch: send });
 }

@@ -1,8 +1,8 @@
-name: Cloudflare vendor embeddings
+name: Cloudflare vendor requests
 
-# Sends one embedding request for each kind of input of each vendor model on the cloudflare route through
-# Cloudflare AI Gateway, and prints its status, dimension and any error. The vendor key stored in the
-# gateway pays, far below a cent a run.
+# Sends one request for each kind of input of each vendor embedding model on the cloudflare route, and one
+# search's worth for each of its rerankers, through Cloudflare AI Gateway. Prints the status, the dimension or scores and any
+# error. The vendor key stored in the gateway or the gateway's credits pay, about a cent a run.
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +11,11 @@ on:
         type: choice
         options: ["2", "1"]
         default: "2"
+      only:
+        description: What to ask
+        type: choice
+        options: [all, embedders, rerankers]
+        default: all
 
 permissions:
   contents: read
@@ -44,4 +49,5 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
           TEXTS: ${{ inputs.texts }}
-        run: node scripts/prove-cloudflare-vendor.ts "$TEXTS"
+          ONLY: ${{ inputs.only }}
+        run: node scripts/prove-cloudflare-vendor.ts "$TEXTS" "$ONLY"

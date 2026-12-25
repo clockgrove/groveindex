@@ -131,7 +131,7 @@ test("a folder is published and restored, and an idle folder sends nothing", {
   const { bucket, copy, restored, dir, work, ledger } = await folderWithCopy(t);
   await copy.publish();
   assert.deepEqual(await stateOf((await restored()).dir), await stateOf(dir));
-  assert.deepEqual(Object.keys(ledger.marks()).sort(), ["landed", "queue"]);
+  assert.deepEqual(Object.keys(ledger.marks()).sort(), ["index", "landed", "queue"]);
   assert.deepEqual(ledger.outbox(), []);
   assert.equal(existsSync(join(dir, "publishing")), false);
 
@@ -216,7 +216,7 @@ test("a program killed at any upload of a publish leaves a copy the next one com
       () => true,
     );
     // The last kill is at the swap itself: the mark is written and `current` was never sent.
-    if (killed) assert.deepEqual(Object.keys(ledger.marks()).sort(), ["queue", "sending"]);
+    if (killed) assert.deepEqual(Object.keys(ledger.marks()).sort(), ["index", "queue", "sending"]);
     const second = await BucketCopy.open({ dir, ledger, bucket, format });
     await second.publish();
     await restore(bucket, to, { format });
@@ -367,7 +367,7 @@ test("of two servers that start at once one becomes the writer, and the late one
     (await bucket.keys()).filter((key) => held.includes(key)),
     held,
   );
-  assert.deepEqual(Object.keys(ledger.marks()).sort(), ["landed", "queue", "sending"]);
+  assert.deepEqual(Object.keys(ledger.marks()).sort(), ["index", "landed", "queue", "sending"]);
 
   // The new writer cuts its own base, and its tidy deletes what the late one left.
   const adopted = new Ledger(won);
@@ -406,7 +406,8 @@ test("a planned handover from a record that is behind is refused, and lands afte
   assert.deepEqual(await stateOf(follower.dir), await stateOf(dir));
   const ledger = new Ledger(follower.dir);
   t.after(() => ledger.close());
-  assert.deepEqual(ledger.marks(), { landed: taken!.record.mark, queue: '["queue/request-2"]' });
+  const { mark: landed, index } = taken!.record;
+  assert.deepEqual(ledger.marks(), { landed, index, queue: '["queue/request-2"]' });
   await work();
   await assert.rejects(copy.publish(), Replaced);
 });

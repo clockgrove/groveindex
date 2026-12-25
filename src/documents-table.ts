@@ -73,6 +73,9 @@ export const embeddersRecord = (records: EmbedderRecord[], at: number): Record_ 
 export const toEmbedders = (o: Record_): { at: number; records: EmbedderRecord[] } =>
   JSON.parse(o._record as string);
 
+/** A row of the vector cache. */
+export type CacheRecord = { sha256: string; view: string; embedder: string; vec: Float32Array };
+
 /** Rows that a save takes out. */
 export type Gone =
   | { keys: string[] }
@@ -105,6 +108,8 @@ export class Changes {
   private readonly gone: Gone[] = [];
   /** What the rows taken out leave behind, by id. Recorded before the commit. */
   readonly removals = new Map<string, Removal>();
+  /** Rows of the vector cache, written at the same time as the commit. */
+  readonly vectors: CacheRecord[] = [];
   /** Set once the save has ended: what comes later is another save's. */
   closed = false;
   /** The commit of this save that is being written, when one is. */

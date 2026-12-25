@@ -50,6 +50,8 @@ export interface Sample extends Stored {
   /** p95 until a write answered, and until a search showed what it did. */
   write: number;
   found: number;
+  /** The longest search and the longest write since the sample before. */
+  longest: { find: number; write: number };
   errors: number;
 }
 
@@ -234,10 +236,10 @@ export async function soak(o: Soak): Promise<Sample[]> {
   const sampler = async () => {
     log("");
     log(
-      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Caches | Processor | Embed | Objects | MB stored | Versions | Search p95 | Write p95 | Found p95 | Errors |",
+      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Caches | Processor | Embed | Objects | MB stored | Versions | Search p95 | Write p95 | Found p95 | Search longest | Write longest | Errors |",
     );
     log(
-      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     );
     while (Date.now() < until) {
       await sleep(Math.min(every * 1_000, Math.max(0, until - Date.now())));
@@ -273,6 +275,7 @@ export async function soak(o: Soak): Promise<Sample[]> {
         find: p95(finds),
         write: p95(writes),
         found: p95(founds),
+        longest: { find: Math.max(0, ...finds), write: Math.max(0, ...writes) },
         errors,
       };
       [finds, writes, founds, errors] = [[], [], [], 0];
@@ -289,7 +292,7 @@ export async function soak(o: Soak): Promise<Sample[]> {
 }
 
 const row = (s: Sample) =>
-  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${(s.cache / 1e6).toFixed(0)} | ${s.cpu.toFixed(0)} % | ${s.embed.toFixed(0)} ms | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${s.versions} | ${s.find} ms | ${s.write} ms | ${s.found} ms | ${s.errors} |`;
+  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${(s.cache / 1e6).toFixed(0)} | ${s.cpu.toFixed(0)} % | ${s.embed.toFixed(0)} ms | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${s.versions} | ${s.find} ms | ${s.write} ms | ${s.found} ms | ${s.longest.find} ms | ${s.longest.write} ms | ${s.errors} |`;
 
 /** How much a measure may differ from its own first hour before it counts as growth. */
 const LEVEL = 1.25;
@@ -404,6 +407,10 @@ export function verdict(samples: Sample[]): string[] {
       : grew.length
         ? `Kept growing: ${grew.join(", ")}.`
         : "Nothing kept growing.",
+    ...(["find", "write"] as const).map((kind) => {
+      const of = samples.toSorted((a, b) => b.longest[kind] - a.longest[kind])[0];
+      return `The longest ${kind === "find" ? "search" : "write"}: ${of?.longest[kind]} ms, by minute ${of?.minute.toFixed(0)}.`;
+    }),
     `Requests that failed: ${failed}.`,
   ];
 }

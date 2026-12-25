@@ -59,6 +59,10 @@ export interface Current {
   format: number;
   /** The mark of the swap that wrote this record. */
   mark: string;
+  /** The index's own id, which every folder that takes the copy over keeps. */
+  index?: string;
+  /** What a version must know of to use this copy. One that does not refuses it. */
+  needs?: string[];
   /** For each table, the name of the manifest of its published version. */
   tables: Record<string, string>;
   ledger: {
@@ -854,6 +858,7 @@ export class BucketCopy {
     // A swap that was being sent when the program was killed has landed.
     if (marks.sending && now.record.mark === marks.sending) this.landed(now.record);
     else if (now.record.mark !== marks.landed) throw new Replaced();
+    known(now.record);
     const { names, manifests } = await namesOf(bucket, now.record, this.uploads);
     const queue: string[] = JSON.parse(marks.queue ?? "[]");
     // While a swap is in doubt, the list can name queue files that never went up.
@@ -1166,7 +1171,9 @@ export class BucketCopy {
     const queue = [
       ...new Set([...(JSON.parse(ledger.marks().queue ?? "[]") as string[]), ...files]),
     ];
+    const index = marks.index ?? last?.record.index ?? randomUUID();
     ledger.write(() => {
+      ledger.mark("index", index);
       ledger.mark("sending", mark);
       // Until the swap is recorded: every queue file the copy can hold.
       ledger.mark("queue", JSON.stringify(queue));
@@ -1187,7 +1194,7 @@ export class BucketCopy {
       for (const key of own) this.sent.delete(key);
       throw error;
     }
-    const record: Current = { ...last?.record, format, mark, tables, ledger: copy, ahead };
+    const record: Current = { ...last?.record, format, mark, index, tables, ledger: copy, ahead };
     this.atHome();
     const { landed, now } = await swap(bucket, JSON.stringify(record), last?.etag, {
       closed,
@@ -1408,6 +1415,20 @@ function unopened(dir: string) {
   }
 }
 
+/** What a copy can need that this version knows of. */
+const KNOWN: string[] = [];
+
+/** Refuses a copy that needs what this version does not know of, such as another rule for who writes. */
+function known({ needs = [] }: Current) {
+  const unknown = needs.filter((name) => !KNOWN.includes(name));
+  if (unknown.length)
+    throw new GroveIndexError(
+      "index_format_unsupported",
+      `The copy in the bucket needs ${unknown.join(", ")}, which this version does not know.`,
+      { hint: "Use the version of GroveIndex that the other servers of this index run." },
+    );
+}
+
 /** The record of a copy this version can read. */
 function readable(now: Applied | undefined, format: number): Applied {
   if (!now)
@@ -1420,6 +1441,7 @@ function readable(now: Applied | undefined, format: number): Applied {
       "index_format_unsupported",
       `The copy in the bucket has format ${now.record.format}; this version reads format ${format}.`,
     );
+  known(now.record);
   return now;
 }
 
@@ -1648,6 +1670,7 @@ async function buildLedger(
         mark,
         JSON.stringify(queue.map(({ file }) => file)),
       );
+      if (record.index) db.prepare("INSERT INTO marks VALUES ('index', ?)").run(record.index);
     }
     return queue.map(({ file }) => String(file));
   } finally {
@@ -1775,6 +1798,7 @@ export async function adopt(
   const ledger = new Ledger(dir);
   try {
     ledger.write(() => {
+      ledger.mark("index", from.record.index);
       ledger.mark("landed", mark);
       ledger.mark("queue", JSON.stringify(ledger.files()));
     });
