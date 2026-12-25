@@ -189,6 +189,21 @@ test("a server that read the record before a snapshot began deletes nothing unde
   assert.ok(before.length > 0);
 });
 
+test("a snapshot whose manifest names files by other names than a copy's is not restored", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { s3, backups, kept, keys, manifest } = await place(t);
+  const { id } = await taken(backups());
+  const held = await manifest(id);
+  const key = (await keys(kept)).find((name) => name.startsWith(`${id}/manifest-`))!;
+  const { signal } = new AbortController();
+  assert.deepEqual((await backups().pick(id, signal)).manifest, held);
+  const files = { ...held.files, "a.lance/../../out": [key, 1] };
+  await s3.put(`backup/${key}`, Buffer.from(JSON.stringify({ ...held, files })));
+  await assert.rejects(backups().pick(id, signal), { code: "store_corrupt" });
+});
+
 test("a copy that hangs holds its deletes up for a bounded time, and the snapshot goes on", {
   timeout,
   skip: noBucket,

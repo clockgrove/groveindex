@@ -988,8 +988,9 @@ export class Ledger {
   }
 
   /**
-   * Names `to` in place of the queue file `from`, with `parts`, the parts its documents name.
-   * Answers whether waiting work still named `from`, and the parts that nothing names now.
+   * Names `to` in place of the queue file `from`, with those of its parts that are in `parts`, as
+   * its documents name them. Answers whether waiting work still named `from`, and the parts that
+   * nothing names now.
    */
   refile(from: string, to: string, parts: string[]): { named: boolean; gone: string[] } {
     return this.write(() => {
@@ -1008,10 +1009,13 @@ export class Ledger {
         );
       }
       if (!rows.length) return { named: false, gone: [] };
-      const before = this.all("DELETE FROM parts WHERE file = ? RETURNING part", from);
-      for (const part of new Set(parts))
-        this.all("INSERT OR IGNORE INTO parts VALUES (?, ?)", to, part);
-      const gone = before.map(({ part }) => String(part)).filter((part) => !this.named(part));
+      const before = this.all("DELETE FROM parts WHERE file = ? RETURNING part", from).map(
+        ({ part }) => String(part),
+      );
+      const left = new Set(parts);
+      for (const part of before)
+        if (left.has(part)) this.all("INSERT OR IGNORE INTO parts VALUES (?, ?)", to, part);
+      const gone = before.filter((part) => !this.named(part));
       return { named: true, gone };
     });
   }

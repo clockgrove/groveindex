@@ -314,6 +314,17 @@ test("a waiting program is next, and a wait can be called off", async (t) => {
   (await again).held.release();
 });
 
+test("a queue file that is written again keeps those of its own parts that are still named, and gets no other", (t) => {
+  const ledger = folder(t).open();
+  const parts = ["queue/kept", "queue/gone"];
+  ledger.queue({ job: "j", collection: "c", documents: [put("a")], file: "queue/one", parts });
+  assert.deepEqual(ledger.refile("queue/one", "queue/two", ["queue/kept", "queue/other"]), {
+    named: true,
+    gone: ["queue/gone"],
+  });
+  assert.deepEqual(ledger.files(), ["queue/kept", "queue/two"]);
+});
+
 test("the oldest erasure is found without reading the others", (t) => {
   const { open } = folder(t);
   const ledger = open();

@@ -4,11 +4,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { existsSync } from "node:fs";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { connect } from "@lancedb/lancedb";
 import { isDamage } from "../src/errors.ts";
-import { FOLLOWING, PUBLISHED, REPAIRING, TRIED } from "../src/index-format.ts";
+import { ADOPTING, FOLLOWING, PUBLISHED, REPAIRING, TRIED } from "../src/index-format.ts";
+import { adoptCopy, Follower } from "../src/folder-copy.ts";
 import { Ledger } from "../src/ledger.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { passOn, serverUrl } from "../src/pass-on.ts";
@@ -217,6 +218,46 @@ test("a server follows a copy in a folder whose ledger was never used, and in no
   ledger.close();
   assert.equal(await dropUnused(dir), false);
   assert.equal(existsSync(join(dir, "ledger.db")), true);
+});
+
+test("tables without a ledger stay as they are, unless a note says that they are a copy's", async (t) => {
+  const dir = await tempDir("standby");
+  cleanupLast(t, dir);
+  const table = join(dir, "documents_old.lance");
+  await mkdir(table);
+  // Nothing listens there: each is refused before it asks the bucket.
+  const copy = {
+    uri: "s3://b/copy",
+    options: { endpoint: "http://127.0.0.1:1" },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: "test", SECRET: "test" },
+  };
+  const own = { code: "store_settings_invalid", message: /holds an index of its own/ };
+  const refused = async (names: string[]) => {
+    await assert.rejects(
+      Follower.start(dir, copy, () => {}),
+      own,
+    );
+    await assert.rejects(adoptCopy(dir, copy), own);
+    assert.deepEqual((await readdir(dir)).filter((name) => !name.startsWith("lock")).sort(), names);
+  };
+  await refused(["documents_old.lance"]);
+  // A start of this version that was refused can have left a ledger that was never used.
+  new Ledger(dir).close();
+  assert.equal(await dropUnused(dir), false);
+  assert.equal(existsSync(join(dir, "ledger.db")), true);
+  await rm(join(dir, "ledger.db"));
+
+  // A server that was ended while it followed, took over or repaired starts again.
+  for (const note of [FOLLOWING, ADOPTING, REPAIRING]) {
+    await writeFile(join(dir, note), "");
+    new Ledger(dir).close();
+    assert.equal(await dropUnused(dir), true, note);
+    assert.deepEqual([existsSync(table), existsSync(join(dir, "ledger.db"))], [true, false]);
+    // Also when it is ended again right after that.
+    assert.equal(await dropUnused(dir), true, note);
+    for (const left of [FOLLOWING, note]) await rm(join(dir, left), { force: true });
+  }
 });
 
 test("what the decoder says of wrong bytes is damage, and what the system refuses is not", () => {

@@ -61,7 +61,15 @@ import { Ledger } from "./ledger.ts";
 import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { dropS3Object, listS3Objects } from "./s3-request.ts";
-import { anotherIndex, dropNoted, dropUnused, Leftovers, pulsing, Silence } from "./take-over.ts";
+import {
+  anotherIndex,
+  dropNoted,
+  dropUnused,
+  Leftovers,
+  ownTables,
+  pulsing,
+  Silence,
+} from "./take-over.ts";
 
 /** Where snapshots are kept, how often one is taken by itself, and for how long each is kept. */
 export type BackupSettings = PlaceSettings & { everyMs?: number; keepMs?: number };
@@ -942,17 +950,17 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
   // The folder is adopted once its ledger is restored. Until then this file says that
   // an adopt began, and the command starts again on such a folder.
   const began = join(dir, ADOPTING);
-  const refuse = () => {
-    if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
+  const refuse = async () => {
+    if (!existsSync(began) && (existsSync(join(dir, "ledger.db")) || (await ownTables(dir))))
       throw noFolder(dir, "take a copy over");
   };
-  refuse();
+  await refuse();
   const bucket = copyBucket(settings);
   let held: Held | undefined;
   try {
     await privateFolder(dir);
     held = await ownFolder(dir);
-    refuse();
+    await refuse();
     await writeFile(began, "");
     await syncFolders(dir, dir);
     const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION, owned: true });

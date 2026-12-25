@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Follower } from "../src/folder-copy.ts";
-import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
+import { FOLDER_FORMAT_VERSION, FOLLOWING } from "../src/index-format.ts";
 import { COPIED } from "../src/ledger.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -34,6 +34,8 @@ test("a follower whose takeover fails keeps the files that the copy names again"
   // The least a follower asks a bucket for. It refuses each swap: the writer always came first.
   const layout = createHash("sha256").update(JSON.stringify(COPIED)).digest("hex").slice(0, 16);
   let [version, manifest] = [1, first];
+  /** Whether the folder had its note when each data file was asked for. */
+  const noted: boolean[] = [];
   const server = createServer(async (req, res) => {
     const key = decodeURIComponent(new URL(req.url!, "http://a").pathname).slice("/b/copy/".length);
     if (req.method !== "GET") {
@@ -47,6 +49,7 @@ test("a follower whose takeover fails keeps the files that the copy names again"
       tables: { vectors: `${manifest}.x` },
       ledger: { base: "ledger/x", size: 0, hash: "", grown: 0, changes: 0, layout, chain: "" },
     };
+    if (key.includes("/data/")) noted.push(existsSync(join(folder!, FOLLOWING)));
     const path = join(objects!, key.endsWith(".manifest.x") ? key.slice(0, -2) : key);
     const body = key === "current" ? JSON.stringify(current) : await readFile(path).catch(() => {});
     if (body === undefined) return void res.writeHead(404).end();
@@ -75,4 +78,13 @@ test("a follower whose takeover fails keeps the files that the copy names again"
   await follower["leftovers"].drop(folder!, performance.now() + 1, 0);
   assert.ok(existsSync(join(folder!, first)), "the copy names it again");
   assert.equal(existsSync(join(folder!, second)), false);
+
+  // It starts again on its folder, also when it was ended before its first file was whole.
+  assert.ok(noted.length > 0 && noted.every(Boolean));
+  await follower.close();
+  [version, manifest] = [4, second];
+  const again = await Follower.start(folder!, copy, () => {});
+  t.after(() => again.close());
+  assert.equal(again.applied.etag, '"4"');
+  assert.ok(existsSync(join(folder!, second)));
 });

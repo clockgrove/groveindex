@@ -3,6 +3,7 @@ import { copyFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import * as lancedb from "@lancedb/lancedb";
+import { filesOf } from "../src/bucket-copy.ts";
 import { manifestFiles } from "../src/lance-files.ts";
 import { answers, everyFeature } from "./helpers/copied-folder.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -85,4 +86,22 @@ test("a manifest with an unknown feature flag or an unknown field is refused", (
   ]);
   assert.throws(() => manifestFiles(manifest([[2, outside]])), refused);
   assert.throws(() => manifestFiles(Buffer.from("not a manifest at all")), refused);
+});
+
+test("the files of a copied table are taken by names that lie in the table's folder, and by no others", () => {
+  const listing = (name: string) => {
+    const file = manifest([[1, Buffer.from(name)]]).subarray(4, -16);
+    return manifest([[2, manifest([[2, file]]).subarray(4, -16)]]);
+  };
+  const named = (name: string) => filesOf("notes.lance/_versions/1.manifest.a", listing(name));
+  assert.deepEqual(
+    named("0110-a.lance").map(({ path }) => path),
+    ["notes.lance/data/0110-a.lance"],
+  );
+  for (const name of ["../../../out.txt", "..", "a/../../b", "a//b", "a\\..\\b", "c:out", ""])
+    assert.throws(
+      () => named(name),
+      ({ code, message }) => code === "store_corrupt" && (!name || !message.includes(name)),
+      name,
+    );
 });

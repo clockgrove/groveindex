@@ -38,8 +38,10 @@ import {
   S3ServiceException,
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
+import { z } from "zod";
+import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
-import { readsFormat } from "./index-format.ts";
+import { FOLDER_FORMAT_VERSION, FOLLOWING, readsFormat } from "./index-format.ts";
 import { manifestFiles, newest, versionOf } from "./lance-files.ts";
 import { BESIDE, COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
@@ -51,6 +53,7 @@ import {
   readS3Object,
   repeatable,
   type S3Upload,
+  TooLarge,
 } from "./s3-request.ts";
 import { PartsAhead } from "./parts-copy.ts";
 import type { Restored } from "./contract/backup.ts";
@@ -162,6 +165,43 @@ export const OWN = /^(?:[^/]+\.lance|ledger|queue|probe)\//;
  * so a copy whose record was lost is not taken for one.
  */
 export const FIRST = "probe/first";
+/** The forms of the names that a copy gives: no part of one is empty, `.` or `..`. */
+const FILE = /^[\w-][\w.-]*$/;
+const PATH = /^[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/;
+const MANIFEST = /^\d+\.manifest\.[\w.-]+$/;
+
+/**
+ * Answers a file's name as a bucket gave it, once it is one that a copy writes in `folder`. Every
+ * such name comes through here before it is joined to a folder of this machine.
+ */
+function nameIn(folder: string, name: string, form = FILE): string {
+  if (
+    PATH.test(folder) &&
+    name.startsWith(`${folder}/`) &&
+    form.test(name.slice(folder.length + 1))
+  )
+    return name;
+  throw new GroveIndexError(
+    "store_corrupt",
+    "The copy in the bucket names a file by a name that no copy gives.",
+  );
+}
+
+/** The same for a name in any of a copy's folders. */
+export function copyName(name: string): string {
+  const folder = OWN.test(name) ? name.slice(0, name.indexOf("/")) : "";
+  return nameIn(folder, name, PATH);
+}
+
+/** The files that a table's manifest lists, by their names in the copy, which has it under `key`. */
+export function filesOf(key: string, manifest: Buffer) {
+  const folder = key.slice(0, key.indexOf("/"));
+  return manifestFiles(manifest).files.map(({ path, size }) => ({
+    path: nameIn(folder, `${folder}/${path}`, PATH),
+    size,
+  }));
+}
+
 /** The folder inside the index folder that holds a running publish's links. */
 const STAGING = "publishing";
 const layoutOf = (tables: Readonly<Record<string, string>>) =>
@@ -174,6 +214,17 @@ const chained = (chain: string, changes: Uint8Array) =>
   createHash("sha256").update(chain).update(changes).digest("hex");
 /** Requests at once: well below the 50 connections the S3 client keeps, so searches get through. */
 const PARALLEL = 16;
+/**
+ * The most bytes of `current`, of the record of an index's snapshots and of a table's manifest,
+ * which are read into memory whole. All three are small at 1,000,000 documents too:
+ *
+ * - `current` takes a few KB, however large the index is. What can add to it is the documents that
+ *   are removed while one publish reads the tables, about 300 bytes each: there is room for 200,000.
+ * - The record of the snapshots takes about 300 bytes for each snapshot.
+ * - A manifest takes about 100 bytes and 2 for each column for every file of its table. There is
+ *   room for 300,000 files, and the upkeep merges a table's files into far fewer.
+ */
+const RECORD_BYTES = 64 * 2 ** 20;
 /** A larger file goes up in parts of this size, each read from disk as it is sent. */
 const PART = 64 * 2 ** 20;
 /** A download is written to disk in pieces of this size: one call for each 16 KB of the network costs more. */
@@ -262,13 +313,25 @@ async function transfer<T>(
 const cut = (key: string) =>
   new GroveIndexError("unavailable", `The download of ${key} was cut short.`);
 
-/** Reads a small file of the copy into memory. */
-export async function get(bucket: Bucket, key: string, closed?: AbortSignal) {
+/** Reads a small file of the copy into memory. One of more than `most` bytes is not read. */
+export async function get(
+  bucket: Bucket,
+  key: string,
+  closed?: AbortSignal,
+  most: number = RECORD_BYTES,
+) {
   return transfer(closed, async (abortSignal, moved) => {
     try {
       const sent = await bucket.client.send(new GetObjectCommand(bucket.target(key)), {
         abortSignal,
       });
+      if ((sent.ContentLength ?? 0) > most) {
+        (sent.Body as Readable).destroy();
+        throw new GroveIndexError(
+          "store_corrupt",
+          "The copy in the bucket has a record that is larger than any that a copy writes.",
+        );
+      }
       const chunks: Buffer[] = [];
       const kept = new Writable({
         write(chunk, _encoding, done) {
@@ -377,9 +440,69 @@ export interface Tagged<T> {
   etag: string;
 }
 
+const foreign = (key: string) =>
+  new GroveIndexError(
+    "store_settings_invalid",
+    `The bucket holds a \`${key}\` object at this place that GroveIndex did not write.`,
+    { hint: "Give a prefix that holds nothing else." },
+  );
+
+const count = z.int().min(0);
+const some = z.looseObject({
+  count,
+  ids: z.array(z.looseObject({ collection: z.string(), id: z.string() })).optional(),
+});
+/** What this version reads of a `Current`. Other fields may be there. */
+const SHAPE = z.looseObject({
+  format: z.int(),
+  mark: z.string(),
+  index: z.string().optional(),
+  needs: z.array(z.string()).optional(),
+  writer: z.string().optional(),
+  tables: z.record(z.string(), z.string()),
+  ledger: z
+    .looseObject({
+      base: z.string(),
+      size: count,
+      hash: z.string(),
+      grown: count,
+      changes: count,
+      layout: z.string(),
+      chain: z.string(),
+      through: count.optional(),
+    })
+    // No change file is empty.
+    .refine(({ changes, grown }) => changes <= grown),
+  erasures: z.array(z.looseObject({ id: z.string() })).optional(),
+  restored: z.looseObject({ id: z.string(), notInIt: some, cancelled: some }).optional(),
+});
+
+/**
+ * Answers a record as it was read, once it has the shape of one and names files as a copy does.
+ * One of a later format can differ: that it cannot be read is then what is wrong.
+ */
+export function checked(record: unknown, unfit: () => GroveIndexError): Current {
+  const { format } = (record ?? {}) as { format?: unknown };
+  const later =
+    typeof format === "number" && format > FOLDER_FORMAT_VERSION && !readsFormat(format);
+  if (!SHAPE.safeParse(record).success)
+    throw later ? unreadFormat(format, FOLDER_FORMAT_VERSION) : unfit();
+  const current = record as Current;
+  if (later) return current;
+  for (const [table, key] of Object.entries(current.tables))
+    nameIn(`${table}.lance/_versions`, key, MANIFEST);
+  nameIn("ledger", current.ledger.base);
+  return current;
+}
+
 /** `current` as the bucket holds it now, or nothing when it holds no copy. */
-export const readCurrent = (bucket: Bucket, closed?: AbortSignal): Promise<Applied | undefined> =>
-  readRecord<Current>(bucket, CURRENT, closed);
+export async function readCurrent(
+  bucket: Bucket,
+  closed?: AbortSignal,
+): Promise<Applied | undefined> {
+  const now = await readRecord<unknown>(bucket, CURRENT, closed);
+  return now && { ...now, record: checked(now.record, () => foreign(CURRENT)) };
+}
 
 /** The record under this name as the bucket holds it now, or nothing when it holds none. */
 export async function readRecord<T>(
@@ -388,16 +511,11 @@ export async function readRecord<T>(
   closed?: AbortSignal,
 ): Promise<Tagged<T> | undefined> {
   try {
-    const { bytes, ETag } = await readS3Object(bucket, key, Number.MAX_SAFE_INTEGER, closed);
+    const { bytes, ETag } = await readS3Object(bucket, key, RECORD_BYTES, closed);
     return { record: JSON.parse(bytes.toString()), etag: ETag };
   } catch (error) {
     if (status(error) === 404) return undefined;
-    if (error instanceof SyntaxError)
-      throw new GroveIndexError(
-        "store_settings_invalid",
-        `The bucket holds a \`${key}\` object at this place that GroveIndex did not write.`,
-        { hint: "Give a prefix that holds nothing else." },
-      );
+    if (error instanceof SyntaxError || error instanceof TooLarge) throw foreign(key);
     throw error;
   }
 }
@@ -664,10 +782,9 @@ async function namesOf(bucket: Bucket, { tables, ledger }: Current, slot: Slot) 
   for (let n = 1; n <= ledger.changes; n++) names.add(`${ledger.base}.${n}`);
   await each(Object.values(tables), async (key, stop) => {
     names.add(key);
-    const table = key.slice(0, key.indexOf("/"));
     const bytes = await slot(() => get(bucket, key, stop));
     manifests.set(key, sha256(bytes));
-    for (const { path } of manifestFiles(bytes).files) names.add(`${table}/${path}`);
+    for (const { path } of filesOf(key, bytes)) names.add(path);
   });
   return { names, manifests };
 }
@@ -1725,6 +1842,12 @@ export const otherSetting = (on: boolean) =>
     },
   );
 
+const unreadFormat = (found: number, format: number) =>
+  new GroveIndexError(
+    "index_format_unsupported",
+    `The copy in the bucket has format ${found}; this version reads format ${format}.`,
+  );
+
 /** The record of a copy this version can read. */
 export function readable(now: Applied | undefined, format: number): Applied {
   if (!now)
@@ -1732,11 +1855,7 @@ export function readable(now: Applied | undefined, format: number): Applied {
       "not_found",
       "The bucket holds no copy of an index: it has no `current`.",
     );
-  if (!readsFormat(now.record.format, format))
-    throw new GroveIndexError(
-      "index_format_unsupported",
-      `The copy in the bucket has format ${now.record.format}; this version reads format ${format}.`,
-    );
+  if (!readsFormat(now.record.format, format)) throw unreadFormat(now.record.format, format);
   if (!LAYOUTS_READ.has(now.record.ledger.layout))
     throw new GroveIndexError(
       "index_format_unsupported",
@@ -1745,6 +1864,12 @@ export function readable(now: Applied | undefined, format: number): Applied {
     );
   known(now.record);
   return now;
+}
+
+/** Notes that the tables of a folder are a copy's, before it gets the first or loses its ledger. */
+export async function noteFollowing(dir: string): Promise<void> {
+  await writeFile(join(dir, FOLLOWING), "", { flush: true });
+  await syncFolders(dir, dir);
 }
 
 interface Restoring {
@@ -1759,8 +1884,8 @@ interface Restoring {
  * each manifest back under its LanceDB name, deletes table files that are not named, and builds the
  * ledger from its base and change files. With `keep`, table files that are not named stay, for the
  * searches of a follower that still read them, and the ledger lists them for the upkeep.
- * `ledger.db` is moved into place last: a folder without it is not complete, and is restored
- * again. With `mark`, the folder becomes the writer whose swap carried that mark, and the restore fails when `current` no longer carries it. With `fresh`, no
+ * `ledger.db` is moved into place last: a folder without it is not complete, has the note
+ * `FOLLOWING`, and is restored again. With `mark`, the folder becomes the writer whose swap carried that mark, and the restore fails when `current` no longer carries it. With `fresh`, no
  * file that is there is taken for whole: each is downloaded again. Answers the record it applied.
  *
  * The folder's ledger is replaced, so no program may have the folder open, this one included: the
@@ -1784,15 +1909,19 @@ export async function restoreOwned(
 ): Promise<Applied> {
   await rm(join(dir, STAGING), { recursive: true, force: true });
   for (let before: string | undefined; ; ) {
-    // The folder's ledger is kept until the copy is known to be one this version can restore.
+    // The folder's ledger is kept until the copy is known to be one this version can restore, and
+    // every file of its tables to have a name that a copy gives.
     const now = readable(await readCurrent(bucket), format);
     // A mark that is a call is of a folder that sends pulses, which alone changes `current` now.
     if (typeof mark === "string" && now.record.mark !== mark) throw new Replaced();
-    for (const suffix of ["", "-wal", "-shm"])
-      await rm(join(dir, `ledger.db${suffix}`), { force: true });
     try {
+      const tables = await tablesOf(bucket, now.record, slots(PARALLEL));
+      await noteFollowing(dir);
+      for (const suffix of ["", "-wal", "-shm"])
+        await rm(join(dir, `ledger.db${suffix}`), { force: true });
       const own = typeof mark === "function" ? mark() : mark;
-      await fill(bucket, dir, now.record, { mark: own, keep, fresh });
+      await fill(bucket, dir, now.record, { mark: own, keep, fresh, tables });
+      await rm(join(dir, FOLLOWING), { force: true });
       return now;
     } catch (error) {
       // A file is gone: the writer published again and tidied. Go on from the new record, keeping
@@ -1822,9 +1951,7 @@ export async function tablesOf(bucket: Bucket, record: Current, slot: Slot, clos
     Object.values(record.tables),
     async (key, stop) => {
       const bytes = await slot(() => get(bucket, key, stop));
-      const folder = key.slice(0, key.indexOf("/"));
-      for (const { path, size } of manifestFiles(bytes).files)
-        wanted.set(`${folder}/${path}`, size);
+      for (const { path, size } of filesOf(key, bytes)) wanted.set(path, size);
       manifests.set(key.slice(0, key.lastIndexOf(".")), bytes);
     },
     closed,
@@ -1925,10 +2052,15 @@ export async function fill(
   bucket: Bucket,
   dir: string,
   record: Current,
-  { mark, keep, fresh }: { mark?: string; keep?: boolean; fresh?: boolean },
+  {
+    mark,
+    keep,
+    fresh,
+    ...read
+  }: { mark?: string; keep?: boolean; fresh?: boolean; tables?: Tables },
 ) {
   const slot = slots(PARALLEL);
-  const tables = await tablesOf(bucket, record, slot);
+  const tables = read.tables ?? (await tablesOf(bucket, record, slot));
   const part = join(dir, "ledger.db.part");
   // The tables are most of the copy, so their files come beside the ledger. No program sees them
   // before the manifests, which wait until the ledger is known to be whole.
@@ -1983,7 +2115,7 @@ export async function buildLedger(
   slot: Slot,
   stop: AbortSignal,
 ): Promise<string[]> {
-  const { base, size, hash, changes, layout, chain } = record.ledger;
+  const { base, size, hash, grown, changes, layout, chain } = record.ledger;
   const unfit = (why: string) =>
     new GroveIndexError("store_corrupt", `The ledger's copy in the bucket cannot be used: ${why}.`);
   await rm(part, { force: true });
@@ -1991,7 +2123,7 @@ export async function buildLedger(
   await download(bucket, base, part, { size, closed: stop });
   const files: Buffer[] = [];
   const change = async (i: number, closed: AbortSignal) => {
-    files[i] = await slot(() => get(bucket, `${base}.${i + 1}`, closed));
+    files[i] = await slot(() => get(bucket, `${base}.${i + 1}`, closed, grown));
   };
   await each(Array(changes).keys(), change, stop);
   if ((await hashOf(part)) !== hash) throw unfit("its base is not the one that was published");
@@ -2019,18 +2151,21 @@ export async function buildLedger(
     // With the ledger, in one file: no kill leaves a folder that has the rows' files and not this.
     const erasure = db.prepare("INSERT OR REPLACE INTO erasures VALUES (?, ?)");
     for (const removal of record.erasures ?? []) erasure.run(removal.id, JSON.stringify(removal));
-    const queue = db.prepare(WAITING_FILES).all();
+    const queue = db
+      .prepare(WAITING_FILES)
+      .all()
+      .map(({ file }) => nameIn("queue", String(file)));
     if (mark) {
       db.exec(`CREATE TABLE marks(${LOCAL.marks})`);
       // The writer before kept its list of the copy's files to delete on its own disk. With
       // 'taken', the first publish of this folder deletes what the record does not name.
       db.prepare("INSERT INTO marks VALUES ('landed', ?1), ('taken', ?1), ('queue', ?2)").run(
         mark,
-        JSON.stringify(queue.map(({ file }) => file)),
+        JSON.stringify(queue),
       );
       if (record.index) db.prepare("INSERT INTO marks VALUES ('index', ?)").run(record.index);
     }
-    return queue.map(({ file }) => String(file));
+    return queue;
   } finally {
     db.close();
   }
@@ -2096,6 +2231,7 @@ export async function follow(
         if (!now.record.tables[table] || back || !had.some((path) => tables.wanted.has(path)))
           dropped.push(table);
       }
+      if (!from) await noteFollowing(dir);
       await place(bucket, dir, tables, slot, closed);
       const { folders, files } = await unnamed(dir, now.record, tables);
       // The old table's versions go at once, or LanceDB would open the newest of them.

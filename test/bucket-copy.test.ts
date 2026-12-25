@@ -38,15 +38,20 @@ import {
   adopt,
   type Bucket,
   BucketCopy,
+  checked,
   claim,
+  copyName,
   type Current,
   Replaced,
   restore,
 } from "../src/bucket-copy.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { FOLLOWING } from "../src/index-format.ts";
 import { versionOf } from "../src/lance-files.ts";
 import { lock } from "../src/ledger-lock.ts";
 import { BESIDE, COPIED, Ledger } from "../src/ledger.ts";
 import type { Removal } from "../src/removal.ts";
+import { dropUnused } from "../src/take-over.ts";
 import { noBucket, realBucket, throughBucket } from "./helpers/bucket.ts";
 import { copiedFolder, stateOf } from "./helpers/copied-folder.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -662,6 +667,7 @@ test("a restore that was killed half way is done again, and one whose file is go
   const dying = failing(bucket, (command) => command === "GetObjectCommand" && ++downloads === 18);
   await assert.rejects(restore(dying, to, { format }), /killed/);
   assert.equal((await readdir(to)).includes("ledger.db"), false);
+  assert.equal(await dropUnused(to), true, "a server may follow the copy there");
   // Once it has answered, none of its downloads goes on.
   const left = await readdir(to, { recursive: true });
   assert.ok(left.length > 5);
@@ -698,6 +704,7 @@ test("a restore that was killed half way is done again, and one whose file is go
   await restore(bucket, to, { format });
   const again = gets() - before;
   assert.equal(existsSync(join(to, "publishing")), false);
+  assert.equal(existsSync(join(to, FOLLOWING)), false);
   assert.deepEqual(await stateOf(to), await stateOf(dir));
   const parts = async (folder: string) =>
     (await readdir(folder, { recursive: true })).filter((name) => name.endsWith(".part"));
@@ -1113,6 +1120,104 @@ test("the ledger goes up as a base and change files, with a new base at each of 
   new Ledger(to).close();
   await assert.rejects(restore(bucket, to, { format: 2 }), { code: "index_format_unsupported" });
   assert.equal(existsSync(join(to, "ledger.db")), true);
+});
+
+test("a record is taken as it was read, once it has the shape of one and names files as a copy does", () => {
+  const unfit = () => new GroveIndexError("store_settings_invalid", "not a record");
+  // As 1.0.0-rc.1 writes it.
+  const base = "ledger/0b1c-4d.base";
+  const ledger = { base, size: 9, hash: "h", grown: 5, changes: 2, layout: "l", chain: "c" };
+  const none = { count: 0, ids: [] };
+  const record = {
+    format: 5,
+    mark: "m",
+    index: "i",
+    needs: ["take-over"],
+    writer: "http://a",
+    tables: { index_format: "index_format.lance/_versions/18446744073709551606.manifest.0b1c-4d" },
+    ledger: { ...ledger, through: 7 },
+    erasures: [{ id: "e", at: 1, rewrittenAt: 0, vectors: [], media: [], unused: false }],
+    restored: { id: "r", snapshot: "s", at: "t", notInIt: none, removedAgain: 0, cancelled: none },
+    later: "kept",
+  };
+  assert.equal(checked(record, unfit), record);
+  for (const other of [
+    ...[null, [], "text", {}, { ...record, tables: { a: 1 } }, { ...record, ledger: undefined }],
+    { ...record, ledger: { ...ledger, changes: 6 } },
+    { ...record, erasures: [null] },
+  ])
+    assert.throws(() => checked(other, unfit), /not a record/);
+  // What another format has in place of these is for the versions that read it.
+  assert.throws(() => checked({ format: 99 }, unfit), { code: "index_format_unsupported" });
+
+  const at = (table: string, key: string) => ({ ...record, tables: { [table]: key } });
+  const version = "_versions/1.manifest.a";
+  for (const other of [
+    at("a", `b.lance/${version}`),
+    at("..", `...lance/${version}`),
+    at("../a", `../a.lance/${version}`),
+    at("a", `a.lance/_versions/../../1.manifest.a`),
+    at("a", "a.lance/data/1.manifest.a"),
+    ...["ledger/../out", "/out", "queue/a", "ledger/"].map((name) => ({
+      ...record,
+      ledger: { ...ledger, base: name },
+    })),
+  ])
+    assert.throws(() => checked(other, unfit), {
+      code: "store_corrupt",
+      message: "The copy in the bucket names a file by a name that no copy gives.",
+    });
+  for (const name of ["queue/0b1c", "ledger/0b1c.base.3", "a.lance/_indices/0b1c/index.idx"])
+    assert.equal(copyName(name), name);
+  for (const name of ["ledger.db", "queue/../a", "a.lance/../b", "probe", "../queue/a"])
+    assert.throws(() => copyName(name), { code: "store_corrupt" });
+});
+
+test("a restore of a copy that names files by other names stops before it writes one", {
+  skip: noBucket,
+}, async (t) => {
+  const { bucket, copy } = await folderWithCopy(t);
+  await copy.publish();
+  const record = await bucket.current();
+  const put = (key: string, Body: string | Uint8Array) =>
+    bucket.client.send(new PutObjectCommand({ ...bucket.target(key), Body }));
+  const get = async (key: string) => {
+    const { Body } = await bucket.client.send(new GetObjectCommand(bucket.target(key)));
+    return Buffer.from(await Body!.transformToByteArray());
+  };
+  const root = await tempDir("other-names");
+  cleanupLast(t, root);
+  const to = join(root, "index");
+  mkdirSync(to);
+  new Ledger(to).close();
+  const refused = { code: "store_corrupt", message: /names a file by a name that no copy gives/ };
+
+  // A data file of a table, at a name as long as its own.
+  const key = record.tables.documents!;
+  const whole = await get(key);
+  const name = /[01]{24}\w+\.lance/.exec(whole.toString("latin1"))![0];
+  const other = "../../../out/".padEnd(name.length, "x");
+  await put(key, Buffer.from(whole.toString("latin1").replaceAll(name, other), "latin1"));
+  const before = await readdir(to);
+  await assert.rejects(restore(bucket, to, { format }), refused);
+  assert.deepEqual([await readdir(root), await readdir(to)], [["index"], before]);
+  await put(key, whole);
+
+  // A queue file that the ledger names. The tables' files come beside the ledger.
+  await writeFile(join(root, "base.db"), await get(record.ledger.base));
+  const db = new DatabaseSync(join(root, "base.db"));
+  db.exec("UPDATE documents SET file = 'queue/../../out' WHERE state = 'waiting'");
+  db.close();
+  const base = await readFile(join(root, "base.db"));
+  const hash = createHash("sha256").update(base).digest("hex");
+  await put(record.ledger.base, base);
+  await put(
+    "current",
+    JSON.stringify({ ...record, ledger: { ...record.ledger, size: base.length, hash } }),
+  );
+  await assert.rejects(restore(bucket, to, { format }), refused);
+  assert.deepEqual((await readdir(root)).sort(), ["base.db", "index"]);
+  assert.equal(existsSync(join(to, "ledger.db")), false);
 });
 
 test("a publish sends hard links, so a file deleted meanwhile still arrives", {

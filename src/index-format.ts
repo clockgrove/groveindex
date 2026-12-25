@@ -177,7 +177,12 @@ export const RESTORING = "restoring";
  * the marks that `current` has if the restore was made. The folder's ledger takes no write then.
  */
 export const RESTORED = "restored";
-/** In the folder of a server that stands by to take an index over, for as long as it does. */
+/**
+ * In a folder whose tables are of a copy in a bucket and that has no ledger, so that it is not taken
+ * for an index's own: from before its first file, or from before its ledger goes, until its ledger
+ * is in place. That is the folder of a server that follows the copy, also one that stands by to take
+ * the index over, and one that is being restored.
+ */
 export const FOLLOWING = "following";
 /**
  * In the folder of a server whose index a second one can take over: the version of each table that
@@ -196,10 +201,10 @@ export const TRIED = "still damaged";
 export const repairNoted = (dir: string): Promise<string | undefined> =>
   readFile(join(dir, REPAIRING), "utf8").catch(() => undefined);
 
-/** What a program gets that would save in the folder of such a server, or of the second one. */
+/** What a program gets that would save in the folder of such a server, or of one that follows it. */
 export const notWriter = () =>
   new GroveIndexError(
     "store_locked",
-    "A second server can take this index over, so only the server that writes it saves here.",
-    { hint: "Send the save to the server." },
+    "The folder follows an index's copy, or a second server can take its index over, so only the server that writes the index saves here.",
+    { hint: "Send the save to the server that writes the index." },
   );
