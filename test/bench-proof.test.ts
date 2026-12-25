@@ -11,7 +11,7 @@ import {
   type Deployed,
 } from "../bench/container/proof.ts";
 import { growing, type Sample, soak, watched } from "../bench/container/soak.ts";
-import { GroveIndexClient } from "../src/client.ts";
+import { GroveIndexClient, GroveIndexError } from "../src/client.ts";
 import { createKey, createMetricsKey } from "../src/keys.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -160,6 +160,27 @@ test("a long run keeps the number of documents and samples the server", {
   assert.ok(samples.every((s) => s.memory === 5 && s.parts.native === 3 && s.errors === 0));
   const { documents } = await client.list({ limit: 1000 });
   assert.equal(documents.length, 20);
+});
+
+test("a long run stops at the first answer that says the index is damaged", async () => {
+  const damaged = new GroveIndexError("store_corrupt", "The index is damaged.");
+  let asked = 0;
+  const fails = async () => {
+    asked++;
+    throw damaged;
+  };
+  const run = soak({
+    client: { find: fails, put: fails, remove: fails } as unknown as GroveIndexClient,
+    metrics: async () => "",
+    stored: async () => ({ objects: 1, bytes: 1, versions: 1 }),
+    minutes: 0.01,
+    documents: 0,
+    every: 0.1,
+    pause: 1,
+    log: () => {},
+  });
+  await assert.rejects(run, damaged);
+  assert.ok(asked <= 5, "each of the four searchers and the writer asks once at most");
 });
 
 test("a long run logs a failed attempt with what the server answered", async () => {
