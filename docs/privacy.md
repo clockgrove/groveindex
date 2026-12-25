@@ -85,7 +85,7 @@ This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 
 **A document saved again or patched** is different. Search finds only the new version at once, but the earlier version's text and field values stay in the store's files until the next removal's rewrite takes it along, or for up to a day when there is none. It is not counted in `removal`. To clear it sooner, run [`gidx erase`](cli.md#gidx-erase), or remove the document and save it again.
 
-`index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since` is when the oldest removal with copies left was made. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
+`index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since` is when the oldest removal with copies left was made. It is absent while the [copy in a bucket](operations.md#a-copy-in-a-bucket) still has files of earlier removals to delete, or may have, as after a start on an empty disk. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
 
 - **A server** does both steps on its own and looks every 30 seconds, so it takes about 5 minutes.
 - **In code or at the command line**, a later write does them, or `index.finishRemoval()`. `gidx erase` does both at once, for removals and for earlier versions of saved documents, without waiting for searches, which can then fail.

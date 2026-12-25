@@ -42,6 +42,9 @@ export function lazyEmbedder(
     async warm() {
       await model.get();
     },
+    async warmMedia() {
+      await (await model.get()).warmMedia?.();
+    },
     embedTexts: async (texts) => (await model.get()).embedTexts(texts),
     ...(media === "image"
       ? { embedImages: async (images: Uint8Array[]) => (await model.get()).embedImages!(images) }
