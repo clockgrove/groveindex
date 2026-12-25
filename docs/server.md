@@ -151,6 +151,7 @@ Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: {
 | Setting              | Default | Counts                                                                  |
 | -------------------- | ------: | ----------------------------------------------------------------------- |
 | `maxLimit`           |     100 | Hits per page                                                           |
+| `maxWords`           |     500 | Words in `words`                                                        |
 | `maxLike`            |      16 | Examples in `like`                                                      |
 | `maxLikeBytes`       | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
 | `maxCollections`     |       8 | Collections per `find`                                                  |

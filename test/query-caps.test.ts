@@ -19,6 +19,7 @@ process.env[keyVariable] = bearer;
 
 const queryCaps = {
   maxLimit: 2,
+  maxWords: 3,
   maxLike: 2,
   maxLikeBytes: 4,
   maxCollections: 2,
@@ -53,6 +54,8 @@ it("rejects query caps over HTTP before resolving examples, fields or collection
   const cases: [keyof typeof queryCaps, FindQuery][] = [
     ["maxLimit", { limit: 3 }],
     ["maxLimit", { merge: { limit: 3, examples: [] } }],
+    ["maxWords", { words: '"one two" three, four' }],
+    ["maxWords", { words: "a".repeat(301) }],
     ["maxLike", { like: [{ id: "a" }, { id: "b" }, { id: "c" }] }],
     ["maxLikeBytes", { like: [{ uri: "é" }, { id: "abc" }] }],
     ["maxLikeBytes", { like: { image: Buffer.alloc(5).toString("base64") } }],
