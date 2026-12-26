@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createServer, request } from "node:http";
+import { request } from "node:http";
 import { it } from "node:test";
 import { createMetricsKey } from "../src/keys.ts";
-import { localTextEmbedder } from "../src/local-endpoint.ts";
+import { readOptions } from "../src/deadline.ts";
+import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -13,31 +15,25 @@ it("counts a hangup during search and save as client_closed in the log and metri
 }, async (t) => {
   const dir = await tempDir("disconnect");
   cleanupLast(t, dir);
-  // Wait until the search is embedding the query before hanging up.
-  const embedding = Promise.withResolvers<void>();
-  const endpoint = createServer((req) => {
-    req.resume();
-    req.once("end", () => embedding.resolve());
+  const controller = new AbortController();
+  const embedder = Object.assign(new ScriptedEmbedder(), {
+    async embedQueries(words: string[]) {
+      // Hang up only once the server has read the whole query and started searching.
+      const { signal } = readOptions();
+      assert.ok(signal);
+      controller.abort();
+      await once(signal, "abort");
+      return this.embedTexts(words);
+    },
   });
-  endpoint.listen(0, "127.0.0.1");
-  await once(endpoint, "listening");
-  t.after(() => {
-    endpoint.closeAllConnections();
-    return endpoint[Symbol.asyncDispose]();
-  });
-  const address = endpoint.address();
-  assert.ok(address && typeof address !== "string");
+  const index = await LocalIndex.open({ dir, fields: {}, collection: "a", embedder });
+  t.after(() => index.close());
+  await index.put({ id: "one", markdown: "trees" });
   const metrics = createMetricsKey({ label: "scraper" });
   const lines: Record<string, unknown>[] = [];
   const logged = Promise.withResolvers<void>();
   const server = await startServer({
-    store: { dir },
-    collection: "a",
-    embedder: await localTextEmbedder({
-      baseUrl: `http://127.0.0.1:${address.port}/v1`,
-      model: "example",
-      dimension: 2,
-    }),
+    indexes: [index],
     keys,
     metricsKeys: [metrics.entry],
     log(line) {
@@ -50,15 +46,12 @@ it("counts a hangup during search and save as client_closed in the log and metri
   t.after(() => server.close());
   const url = server.url + "/v1/collections/a/";
   const headers = { authorization: `Bearer ${bearer}` };
-  const controller = new AbortController();
   const search = fetch(url + "find", {
     method: "POST",
     headers,
     body: JSON.stringify({ words: "trees" }),
     signal: controller.signal,
   });
-  await embedding.promise;
-  controller.abort();
   await assert.rejects(search, { name: "AbortError" });
 
   // Let the server receive the headers, then cut the save short mid-body.
