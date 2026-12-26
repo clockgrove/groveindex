@@ -65,10 +65,22 @@ export async function compact(
           : undefined;
     }
   }
+  return mergeFiles(t, replacedBefore);
+}
+
+/**
+ * A background merge competes with a save for disk and processors, and the copy has to
+ * publish the rewritten files too. Take whole compaction tasks up to two target fragments
+ * per pass. Leave the rest for later passes, without limiting an explicit optimization.
+ */
+export function mergeFiles(t: Lance.Table, replacedBefore: number, background = false) {
   return pastNoVectors(t, replacedBefore, (before) =>
     t.optimize({
       cleanupOlderThan: new Date(before),
-      compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
+      compactionOptions: {
+        targetRowsPerFragment: FRAGMENT_ROWS,
+        ...(background && { maxSourceRows: 2 * FRAGMENT_ROWS }),
+      },
     }),
   );
 }

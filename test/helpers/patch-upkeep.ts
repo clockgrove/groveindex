@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import { GroveIndexClient } from "../../src/client.ts";
+import { openIndex } from "../../src/open-index.ts";
+import type { StoreSpec } from "../../src/open-store.ts";
+import { ScriptedEmbedder } from "../../src/scripted.ts";
+import { startServer } from "../../src/server.ts";
+import { bearer, keys } from "./access.ts";
+import { cleanupLast, tempDir } from "./fixture.ts";
+import { within } from "./until.ts";
+
+export async function patchDuringMerge(
+  t: TestContext,
+  copy?: Extract<StoreSpec, { dir: string }>["copy"],
+) {
+  const dir = await tempDir("patch-upkeep");
+  cleanupLast(t, dir);
+  const index = await openIndex({
+    backend: "local",
+    dir,
+    store: { dir, copy },
+    fields: { size: "number" },
+    embedder: new ScriptedEmbedder(32),
+  });
+  const store = index.lanceStore!;
+  const server = await startServer({ indexes: [index], keys, log: () => {} });
+  const ready = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  t.after(async () => {
+    go.resolve();
+    await server.close();
+    await index.close();
+  });
+  const client = new GroveIndexClient({ url: server.url, key: bearer, retries: 0 });
+  const ids = Array.from({ length: 100 }, (_, i) => String(i));
+  await index.put(
+    ids.map((id) => ({ id, markdown: "A cobalt lantern " + id, fields: { size: 0 } })),
+  );
+  await store.idle();
+  await store.optimize();
+
+  // Six half-size fragments in the same table. The patches replace rows in the
+  // already indexed fragment, so the merge can commit even when a patch wins.
+  const [source] = await store.sources("default");
+  assert.ok(source);
+  for (let i = 0; i < 6; i++)
+    await store.putSources(
+      Array.from({ length: 4096 }, (_, j) => ({ ...source, tree: "bulk", path: `${i}-${j}` })),
+    );
+
+  const table = (await store["table"](store.layout.rowsName, "read"))!;
+  const optimize = table.optimize.bind(table);
+  const removed = Promise.withResolvers<number>();
+  const observe = t.mock.method(
+    table,
+    "optimize",
+    async (options: Parameters<typeof optimize>[0]) => {
+      if (options?.compactionOptions?.targetRowsPerFragment === 1) return optimize(options);
+      observe.mock.restore();
+      ready.resolve();
+      await go.promise;
+      const result = await optimize(options);
+      removed.resolve(result.compaction.fragmentsRemoved);
+      return result;
+    },
+  );
+  store.upkeepSoon();
+  await within(ready.promise, "documents merge");
+  // Start the native merge when the first HTTP patch reaches its documents commit.
+  const merge = table.mergeInsert.bind(table);
+  const commit = t.mock.method(table, "mergeInsert", (...args: Parameters<typeof merge>) => {
+    commit.mock.restore();
+    go.resolve();
+    return merge(...args);
+  });
+  const patch = async (size: number) => {
+    const result = await client.patch(ids, { size });
+    assert.equal(result.patched, ids.length);
+  };
+  const first = patch(1);
+  await Promise.race([go.promise, first]);
+  const search = client.find({ words: "lantern", limit: 1 });
+  await first;
+  await patch(2);
+  assert.equal((await search).hits.length, 1);
+  const count = await within(removed.promise, "merged fragments");
+  assert.ok(count > 0 && count <= 4, `merged ${count} half-size fragments`);
+  const { documents } = await client.list({ limit: 100 });
+  assert.equal(documents.length, ids.length);
+  for (const doc of documents) assert.equal(doc.fields?.size, 2);
+}
