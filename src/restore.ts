@@ -45,6 +45,8 @@ const PARALLEL = 16;
 const BATCH = 1_000;
 /** How often the state before the restore is kept again, when something was committed meanwhile. */
 const ROUNDS = 5;
+/** BucketCopy retries on its own, but saves wait for this publish to finish. */
+const PUBLISH_FAILURES = 3;
 
 export interface RestoreOptions {
   /** The id of the restore, which is also the mark of `current` once it is made. */
@@ -158,6 +160,7 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
       own!.mark("dropped", JSON.stringify(Object.keys(now.tables)));
       own!.mark("base", randomUUID());
     });
+    let failures = 0;
     const failed = Promise.withResolvers<never>();
     failed.promise.catch(() => {});
     copy = await BucketCopy.open({
@@ -168,7 +171,9 @@ export async function restoreSnapshot(id: string, o: RestoreOptions): Promise<vo
       ...(o.takeOver && { takeOver: o.takeOver }),
       ...(o.onPublished && { onPublished: o.onPublished }),
       restored: { id: token, snapshot: kept.id, at: new Date().toISOString(), ...left },
-      onFailure: failed.reject,
+      onFailure(error) {
+        if (++failures >= PUBLISH_FAILURES) failed.reject(error);
+      },
     });
     signal.throwIfAborted();
     sent = true;
