@@ -1384,6 +1384,9 @@ export class BucketCopy {
     const check = !this.tried && ledger.marks().sending !== undefined;
     this.tried = true;
     const last = await this.load();
+    // A restore publishes once. After a lost reply, another swap would replace
+    // the mark that the folder needs to recognise the restore on restart.
+    if (this.options.restored && last?.record.mark === this.options.restored.id) return false;
     const beating = this.beating();
     try {
       return await this.sendWith(id, held, last, check, beating);
