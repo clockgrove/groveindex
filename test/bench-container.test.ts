@@ -727,6 +727,12 @@ it("removes the server's container and both Workers, and says what it could not"
   assert.equal(failures.length, 2);
   assert.match(failures[0]!, /Worker groveindex-bench-server was not removed: .*403/);
   assert.match(failures[1]!, /still listed/);
+
+  // Between two servers of a run the image stays, for the next one.
+  calls.length = 0;
+  await remove(wrangler, { account: "a", token: "t", fetcher, waitMs: 0, keepImages: true });
+  assert.ok(calls.includes("containers delete 1"));
+  assert.ok(!calls.some((call) => call.startsWith("containers images")));
 });
 
 it("leaves no part of the account's id in what it prints", () => {

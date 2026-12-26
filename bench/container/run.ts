@@ -546,10 +546,18 @@ export function images(wrangler: (args: string[]) => string, worker: string): st
  * Deletes both Workers, then the server's container application, which outlives its Worker and bills
  * while it runs, and its images. The Worker goes first, as its cron trigger and its Durable Object's alarm would start the
  * container again. The Workers go through the API, as `wrangler delete` also needs access to KV.
+ * With `keepImages` a next deploy finds its image: Cloudflare can take one that is deleted and
+ * pushed again as still gone.
  */
 export async function remove(
   wrangler: (args: string[]) => string,
-  o: { account: string; token: string; fetcher?: typeof fetch; waitMs?: number },
+  o: {
+    account: string;
+    token: string;
+    fetcher?: typeof fetch;
+    waitMs?: number;
+    keepImages?: boolean;
+  },
 ): Promise<string[]> {
   const failures: string[] = [];
   const attempt = async (what: string, work: () => unknown) => {
@@ -583,6 +591,7 @@ export async function remove(
       await sleep(o.waitMs ?? 5_000);
     }
   });
+  if (o.keepImages) return failures;
   // The registry keeps what each deploy pushed, and an account holds 50 GB.
   await attempt("The images", async () => {
     for (const image of images(wrangler, SERVER))
@@ -671,10 +680,10 @@ async function main() {
   const follow = () => {
     tail = followed(dir);
   };
-  const removeAll = async () => {
+  const removeAll = async (keepImages = false) => {
     if (own) return own.end();
     tail?.kill();
-    for (const failure of await remove(wrangler, { account, token })) {
+    for (const failure of await remove(wrangler, { account, token, keepImages })) {
       console.error(failure);
       process.exitCode = 1;
     }
@@ -1579,14 +1588,14 @@ async function main() {
     return {
       async copy() {
         // Taken once the size before is gone, as its server wrote to it.
-        if (driver) await removeAll();
+        if (driver) await removeAll(true);
         await objects.empty();
         if (!(await objects.fill(prefixOf(kind, documents))))
           throw new Error(`The ${kind} image's collection is not in the bucket: run build.ts.`);
         bytes = (await objects.list()).reduce((sum, object) => sum + object.bytes, 0);
       },
       async deploy(size, server) {
-        if (driver) await removeAll();
+        if (driver) await removeAll(true);
         await deploy(kind, size, OPTIONS[server]);
       },
       ready: () => ready(bytes),
