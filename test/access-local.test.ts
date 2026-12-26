@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { PNG } from "pngjs";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
+import { TEXT_KINDS } from "../src/portable.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
 import type { FilterTerm } from "../src/store.ts";
@@ -117,7 +118,7 @@ it("never returns the text of a version the caller may not read, saved during it
       let replaced = false;
       store.query = async (q) => {
         // The read of the document's whole text, after it was found.
-        if (!replaced && q.kinds?.join() === "text,transcript" && !q.vector && !q.text) {
+        if (!replaced && q.kinds?.join() === TEXT_KINDS.join() && !q.vector && !q.text) {
           replaced = true;
           await index.put(hidden);
         }

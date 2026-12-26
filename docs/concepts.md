@@ -70,6 +70,8 @@ A document has one or more views. Each view is embedded and ranked on its own, a
 
 GroveIndex searches both speech and model descriptions by their words. When GroveConvert marks a segment `source: "generated"`, the hit reports `media: "generated"`. Speech reports `media: "transcript"`, even when the two share a timestamp.
 
+Older indexes can show generated descriptions as `transcript` or `text`. If you added an affected document with `put`, keep the original with its marked segments, remove the document from the index, then call `put` with the original again. Calling `put` alone can skip an unchanged document.
+
 A view can carry an anchor that says where in the document it lies. The hit returns it, so a caller can open the right place.
 
 | Anchor | Means |
