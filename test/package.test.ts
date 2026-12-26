@@ -31,6 +31,8 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
     join(nodeDir, "../lib/node_modules/npm/bin/npm-cli.js"),
   ].find((candidate) => existsSync(candidate));
   assert.ok(npmCli, `npm-cli.js not found next to ${process.execPath}`);
+  // Registry metadata can advertise a release before its tarball reaches the CDN.
+  const before = new Date(Date.now() - 5 * 60_000).toISOString();
   execFileSync(
     process.execPath,
     [
@@ -38,6 +40,7 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
       "install",
       tarball,
       ...Object.entries(shared).map(([name, range]) => `${name}@${range}`),
+      `--before=${before}`,
       "--omit=dev",
       "--ignore-scripts",
       "--no-audit",
