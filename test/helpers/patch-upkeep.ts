@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { GroveIndexClient } from "../../src/client.ts";
-import { openIndex } from "../../src/open-index.ts";
+import { LocalIndex } from "../../src/local.ts";
 import type { StoreSpec } from "../../src/open-store.ts";
 import { ScriptedEmbedder } from "../../src/scripted.ts";
 import { startServer } from "../../src/server.ts";
@@ -15,14 +15,14 @@ export async function patchDuringMerge(
 ) {
   const dir = await tempDir("patch-upkeep");
   cleanupLast(t, dir);
-  const index = await openIndex({
-    backend: "local",
+  const index = await LocalIndex.open({
     dir,
     store: { dir, copy },
     fields: { size: "number" },
     embedder: new ScriptedEmbedder(32),
   });
   const store = index.lanceStore!;
+  if (copy) assert.equal(store.copy?.savedInCopy, true);
   const server = await startServer({ indexes: [index], keys, log: () => {} });
   const ready = Promise.withResolvers<void>();
   const go = Promise.withResolvers<void>();
@@ -79,10 +79,9 @@ export async function patchDuringMerge(
   };
   const first = patch(1);
   await Promise.race([go.promise, first]);
-  const search = client.find({ words: "lantern", limit: 1 });
-  await first;
+  const [search] = await Promise.all([client.find({ words: "lantern", limit: 1 }), first]);
+  assert.equal(search.hits.length, 1);
   await patch(2);
-  assert.equal((await search).hits.length, 1);
   const count = await within(removed.promise, "merged fragments");
   assert.ok(count > 0 && count <= 4, `merged ${count} half-size fragments`);
   const { documents } = await client.list({ limit: 100 });
