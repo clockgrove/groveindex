@@ -113,6 +113,31 @@ gidx find-public red lantern --licence cc0       # openly licensed images, sound
 
 [Concepts](docs/concepts.md) explains documents, fields and how a search ranks.
 
+## Why not just LanceDB?
+
+GroveIndex is built on [LanceDB](https://github.com/lancedb/lancedb), and we like it a lot. LanceDB is a database: give it text and vectors, and it searches them very well. It can call an embedding model for you, too. It does not open your video, hear the speech in it, or know which second matched. That part is left to you, and it is most of the work:
+
+| To search a folder of media, you need                       | With LanceDB alone                      | With GroveIndex          |
+| ----------------------------------------------------------- | --------------------------------------- | ------------------------ |
+| Frames from video, windows of sound, pages of a PDF         | You write it                            | Done                     |
+| Speech turned into text, with its times                     | You choose and run a model              | Done, on your machine    |
+| A model for each kind of media, and one ranking across them | You choose them and combine the results | Done                     |
+| Long text cut into passages                                 | You write it                            | Done, along its sections |
+| A hit that names the moment, page or section                | You design it                           | Done                     |
+| Changed, moved and deleted files                            | You track them                          | `gidx index` again       |
+| Indexes built and files merged as it grows                  | You schedule it                         | Done                     |
+| Tools for an agent, and a server with keys                  | You build them                          | `gidx mcp`, `gidx serve` |
+
+Other vector databases leave you the same work, though some can embed a whole image or video for you. The other tools we looked at each do a part of it:
+
+- **Search tools for one kind of media** do photos, or video, or documents. You run several, and get several lists.
+- **Media pipelines** such as [Pixeltable](https://github.com/pixeltable/pixeltable) are free and can do much more than search. You declare the steps and the models yourself.
+- **Hosted search services** can do the whole job, for a price per minute or page, and your files go to them.
+
+We know of no other free tool that does all of this from one install. GroveIndex is MIT licensed, and you pay for nothing but the machine it runs on.
+
+**Use something else when** you already have your vectors and only need to store and search them: use LanceDB. For one index spread over many machines, use a distributed search engine: GroveIndex runs each index on one server.
+
 ## Give it to an agent
 
 `gidx mcp` serves an index to any MCP client over stdio. Paste this into the client's configuration:
