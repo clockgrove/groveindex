@@ -12,7 +12,7 @@ import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 const options = { skip: noBucket, timeout: 180_000 };
 const ids = async (index: LocalIndex) => (await index.list()).documents.map((d) => d.id).sort();
 
-async function restoring(t: TestContext, persistent: boolean) {
+async function restoring(t: TestContext, mode: "once" | "persistent" | "lost reply") {
   const s3 = realBucket(t);
   const at = (name: string) => ({
     uri: `${s3.root}/${name}`,
@@ -47,9 +47,20 @@ async function restoring(t: TestContext, persistent: boolean) {
   const bucket = copy["bucket"];
   const failure = new Error("restore publish interrupted");
   let attempts = 0;
+  let loseRead = false;
+  let failedRead = false;
   bucket.client.middlewareStack.add(
     (next, context) => async (args) => {
       const { Key, Body } = args.input as PutObjectCommandInput;
+      if (
+        loseRead &&
+        context.commandName === "GetObjectCommand" &&
+        Key === bucket.target("current").Key
+      ) {
+        loseRead = false;
+        failedRead = true;
+        throw failure;
+      }
       if (
         context.commandName === "PutObjectCommand" &&
         Key === bucket.target("current").Key &&
@@ -57,7 +68,13 @@ async function restoring(t: TestContext, persistent: boolean) {
         JSON.parse(Body).restored?.snapshot === snapshot.id
       ) {
         attempts++;
-        if (persistent || attempts === 1) throw failure;
+        if (mode === "persistent" || attempts === 1) {
+          if (mode === "lost reply") {
+            await next(args);
+            loseRead = true;
+          }
+          throw failure;
+        }
       }
       return next(args);
     },
@@ -70,18 +87,37 @@ async function restoring(t: TestContext, persistent: boolean) {
     await restore(bucket, to, { format: FOLDER_FORMAT_VERSION });
     return ids(await open(to, true));
   };
-  return { index, ended, published, failure, attempts: () => attempts };
+  return {
+    index,
+    ended,
+    published,
+    failure,
+    attempts: () => attempts,
+    failedRead: () => failedRead,
+    reopen: () => open(dir, false),
+  };
 }
 
 test("restore publishes after one failed request", options, async (t) => {
-  const run = await restoring(t, false);
+  const run = await restoring(t, "once");
   await run.ended;
   assert.equal(run.attempts(), 2);
   assert.deepEqual(await run.published(), ["first"]);
 });
 
+test("restore survives a lost publish reply and failed read across restart", options, async (t) => {
+  const run = await restoring(t, "lost reply");
+  await run.ended;
+  assert.ok(run.failedRead());
+  await run.index.close();
+  const reopened = await run.reopen();
+  assert.deepEqual(await ids(reopened), ["first"]);
+  await reopened.put({ id: "new", markdown: "after restart" });
+  assert.deepEqual(await ids(reopened), ["first", "new"]);
+});
+
 test("persistent failure of restore publish leaves the index unchanged", options, async (t) => {
-  const run = await restoring(t, true);
+  const run = await restoring(t, "persistent");
   await assert.rejects(run.ended, (error) => error === run.failure);
   assert.deepEqual(await ids(run.index), ["first", "later"]);
   assert.deepEqual(await run.published(), ["first", "later"]);
