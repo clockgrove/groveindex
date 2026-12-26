@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { FOLDER_FIELDS } from "../src/folder.ts";
-import { canonicalizePut } from "../src/push.ts";
+import { canonicalizePut, readForServer, readPut } from "../src/push.ts";
 import { serverScope } from "../src/sandbox.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 test("a server reads Markdown sent as text without a sandbox, and every file in the sandbox or not at all", async () => {
   const previous = process.env.TMPDIR;
@@ -62,4 +65,18 @@ test("Markdown pushed as text gives the views its file gives", async () => {
   };
   const file = { bytes: Buffer.from(markdown).toString("base64"), mediaType: "text/markdown" };
   assert.deepEqual(await views({ markdown }), await views(file));
+});
+
+test("local and client-side files labelled as text still undergo content detection", async (t) => {
+  const dir = await tempDir("put-rtf");
+  t.after(() => cleanup(dir));
+  const file = join(dir, "note.txt");
+  await writeFile(file, String.raw`{\rtf1\ansi is on the hinges}`);
+  const doc = { id: "local", file, mediaType: "text/plain" };
+  const local = await readPut(doc);
+  const remote = await readForServer(doc);
+  const fromFile = await canonicalizePut(local.doc, FOLDER_FIELDS, {}, undefined, local.sourcePath);
+  const fromClient = await canonicalizePut(remote, FOLDER_FIELDS);
+  assert.equal(fromFile.source.text?.trim(), "is on the hinges");
+  assert.equal(fromClient.source.text, fromFile.source.text);
 });
