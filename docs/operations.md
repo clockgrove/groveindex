@@ -352,9 +352,9 @@ A field with no value is left out.
 
 ### What ran beside a slow save
 
-Once about a tenth of the documents have changed, the upkeep writes the documents table again. With `--saved-in-copy`, saves then wait until the copy has those files. In a large index that takes longer than the 45 seconds a save waits, so a save gets `unavailable`: with 100,000 documents, for a minute or two. Nothing that was answered is lost, and sending the save again is safe. Searches go on.
+Once about a tenth of the documents have changed, the upkeep writes the documents table again. With `--saved-in-copy`, saves then wait until the copy has those files. In a large index that takes longer than the 45 seconds a save waits, so a save gets `unavailable`: with 100,000 documents, for a minute or two. The [GroveIndex client](library.md#the-groveindex-client) sends a `sync` again by itself. After a `put`, `patch` or `remove` your code does it. Nothing that was answered is lost, and sending the save again is safe. Searches go on.
 
-In a very large index the upkeep can also hold a save's turn for longer than the 60 seconds that it waits. The save then gets `store_locked`, and sending it again is safe. In [our run](bench.md#measured-on-cloudflare) with 1,000,000 documents, saves were refused for over four minutes in a row while a field of 1% of the documents was changed each minute. With 100,000 documents and the same changes none was refused so.
+In a very large index the upkeep can also hold a save's turn for longer than the 60 seconds that it waits. The save then gets `store_locked`, and sending it again is safe. In [our run](bench.md#measured-on-cloudflare) with 1,000,000 documents, saves were refused for over four minutes in a row while a field of 1% of the documents was changed each minute. With 100,000 documents and the same changes none got `store_locked`, and one patch in 100 got `unavailable`.
 
 Saves go on beside the folder's upkeep and the publishes of its copy, and share the processor, the disk and the network with them. Where saves wait for the copy, a slow publish makes them slow by itself. Such work began `latencyMs` before the `time` of its line. The first upkeep after a start began earlier still when it waited for a save between its two parts, as `latencyMs` leaves that wait out:
 
