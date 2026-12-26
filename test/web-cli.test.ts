@@ -104,6 +104,28 @@ describe("gidx index --url-file and --sitemap", () => {
     );
   });
 
+  test("the listed page ID survives reindexing, get and removal checks", async () => {
+    const s = await scratch();
+    const url = web.url("/tides#%7eme");
+    await writeFile(s.urls, url);
+    const index = ["index", "--url-file", s.urls, ...s.common];
+    assert.equal((await json(index)).written, 1);
+    assert.equal((await json(index)).written, 0);
+
+    const { hits } = await json(["find", "low", "water", ...s.common]);
+    const id = hits[0].id;
+    assert.equal(id, url);
+    const doc = await json(["get", id, "--text", ...s.common]);
+    assert.equal(doc.id, id);
+    assert.match(doc.text.content, /Low water at dawn/);
+
+    const removed = await gidx(["remove", id, "--json", ...s.common]);
+    assert.equal(removed.code, 1);
+    const { error } = JSON.parse(removed.stderr);
+    assert.equal(error.code, "conflict");
+    assert.deepEqual(error.details, { id, origin: "web" });
+  });
+
   test("a sitemap lists the pages", async () => {
     const s = await scratch();
     web.sitemap.on = true;

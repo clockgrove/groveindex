@@ -28,12 +28,23 @@ function invalid(where: string, value: string): GroveIndexError {
   });
 }
 
+// RFC 3986 §6.2.2. Compare escapes once and keep the original href for capture and document IDs.
+function comparisonKey(url: string): string {
+  return url.replace(/%(?:[0-9a-f]{2})?/gi, (escape) => {
+    // Mark a literal percent so adjacent decoded characters cannot form a new escape.
+    if (escape === "%") return "%!";
+    const char = String.fromCharCode(Number.parseInt(escape.slice(1), 16));
+    return /^[A-Za-z0-9._~-]$/.test(char) ? char : escape.toUpperCase();
+  });
+}
+
 function dedupe(items: ListedUrl[]): ListedUrl[] {
   const seen = new Set<string>();
   const out: ListedUrl[] = [];
   for (const item of items) {
-    if (seen.has(item.url)) continue;
-    seen.add(item.url);
+    const key = comparisonKey(item.url);
+    if (seen.has(key)) continue;
+    seen.add(key);
     out.push(item);
   }
   return out;
