@@ -117,7 +117,7 @@ describe("gidx index --url-file and --sitemap", () => {
     assert.equal(id, url);
     const doc = await json(["get", id, "--text", ...s.common]);
     assert.equal(doc.id, id);
-    assert.match(doc.text, /Low water at dawn/);
+    assert.match(doc.text.content, /Low water at dawn/);
 
     const removed = await gidx(["remove", id, "--json", ...s.common]);
     assert.equal(removed.code, 1);

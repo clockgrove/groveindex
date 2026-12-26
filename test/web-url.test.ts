@@ -7,6 +7,8 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { serveWeb } from "./helpers/web.ts";
 
 const distinct = [
+  "/%%41B",
+  "/%AB",
   "/a%2Fb",
   "/a/b",
   "/a%2520b",
