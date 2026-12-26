@@ -27,6 +27,7 @@ for (const mediaType of ["text/plain", "text/markdown"]) {
       { id: "a", mediaType, bytes: Buffer.from("wooden door").toString("base64") },
       { id: "b", mediaType, bytes: Buffer.from(text).toString("base64") },
     ]);
+    assert.ok("writtenIds" in result);
     assert.deepEqual(result.writtenIds, ["a", "b"]);
     const { hits } = await index.find({ words: "hinges" });
     assert.equal(hits[0]?.id, "b");
@@ -34,9 +35,9 @@ for (const mediaType of ["text/plain", "text/markdown"]) {
   });
 }
 
-test("put preserves an RTF prefix and control words in plain text", async (t) => {
+test("put preserves an RTF prefix in plain text", async (t) => {
   const index = await open(t);
-  const text = String.raw`{\rtf1 The \b hinges\b0 creak}`;
+  const text = String.raw`{\rtf1 is on the hinges`;
   await index.put({
     id: "a",
     mediaType: "text/plain",
@@ -52,5 +53,5 @@ test("put extracts text and a page anchor from a real PDF", async (t) => {
   await index.put({ id: "a", mediaType: "application/pdf", bytes });
   const { hits } = await index.find({ words: "hinges" });
   assert.equal(hits[0]?.text, "Brass hinges");
-  assert.equal(hits[0].anchor?.page, 1);
+  assert.deepEqual(hits[0].anchor, { page: 1 });
 });

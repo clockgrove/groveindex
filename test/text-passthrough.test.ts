@@ -13,7 +13,10 @@ test("a server reads Markdown sent as text without a sandbox, and every file in 
       const md = await canonicalizePut({ id: "md", markdown }, FOLDER_FIELDS);
       assert.equal(md.source.text, "# Tide\n\nMore\n\nhigh water\n");
       assert.equal(md.source.provenance?.mediaType, "text/markdown");
-      for (const file of ["%PDF-1.4\n1 0 obj", "PK\x03\x04"])
+      const marker = "PK\x03\x04";
+      const literal = await canonicalizePut({ id: "note", markdown: marker }, FOLDER_FIELDS);
+      assert.equal(literal.source.text, marker + "\n");
+      for (const file of ["%PDF-1.4\n1 0 obj", marker + "\x14\x00"])
         await assert.rejects(canonicalizePut({ id: "file", markdown: file }, FOLDER_FIELDS));
       const bytes = Buffer.from("harbour").toString("base64");
       for (const mediaType of ["text/plain", "text/csv", "application/pdf"]) {
