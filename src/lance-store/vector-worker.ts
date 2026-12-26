@@ -1,4 +1,4 @@
-import * as lance from "@lancedb/lancedb";
+import { constants, getPriority, setPriority } from "node:os";
 import { connectFolder } from "../durable.ts";
 import { vectorIndexOf } from "./indexes.ts";
 
@@ -6,6 +6,15 @@ import { vectorIndexOf } from "./indexes.ts";
 process.once("disconnect", () => process.exit(1));
 if (!process.connected) process.exit(1);
 async function build(dir: string, name: string, column: string) {
+  // Set priority before loading LanceDB so newly created native threads inherit
+  // it. Keep the usual pool sizes so an idle server can train at full speed.
+  try {
+    const below = constants.priority.PRIORITY_BELOW_NORMAL;
+    if (getPriority() < below) setPriority(below);
+  } catch {
+    // A host can forbid changing priority. The runtime is still separate.
+  }
+  const lance = await import("@lancedb/lancedb");
   const db = await connectFolder(lance, dir, new lance.Session(0n, 0n));
   try {
     const table = await db.openTable(name);

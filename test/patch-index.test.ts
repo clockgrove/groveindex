@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { test } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import { mergeFiles } from "../src/lance-store/compact.ts";
@@ -13,17 +15,12 @@ import { until, within } from "./helpers/until.ts";
 test("sequential patches finish during a documents vector build which commits under load", {
   timeout: 120_000,
 }, async (t) => {
-  // Constrain the runtime before loading LanceDB in this test process. A
-  // machine with spare workers can hide contention with the native build.
-  process.env.TOKIO_WORKER_THREADS = "1";
-  process.env.LANCE_CPU_THREADS = "1";
-  process.env.RAYON_NUM_THREADS = "1";
   const dir = await tempDir("patch-index");
   cleanupLast(t, dir);
   const index = await LocalIndex.open({
     dir,
     fields: { size: "number" },
-    embedder: new ScriptedEmbedder(),
+    embedder: new ScriptedEmbedder(1536),
   });
   const store = index.lanceStore!;
   const lines: string[] = [];
@@ -76,6 +73,21 @@ test("sequential patches finish during a documents vector build which commits un
     (await table.listIndices()).find((index) => index.columns.includes(column));
   assert.equal(await vector(), undefined);
   const saves: { from: number; to: number }[] = [];
+  // Fast hosts can fit several saves even in an in-process build. Check the
+  // native interval independently against the actual worker's IPC result.
+  const children = channel("child_process");
+  const intervals: { startedAt: number; ms: number }[] = [];
+  const observe = (event: unknown) => {
+    const child = (event as { process: ChildProcess }).process;
+    child.on("message", (result) => {
+      if (typeof result === "object" && result && "startedAt" in result && "ms" in result)
+        intervals.push(result as { startedAt: number; ms: number });
+    });
+  };
+  children.subscribe(observe);
+  t.after(() => {
+    children.unsubscribe(observe);
+  });
   store.upkeepSoon();
   await until(async () => {
     const from = Date.now();
@@ -101,6 +113,12 @@ test("sequential patches finish during a documents vector build which commits un
         !piece.failed,
     );
   assert.ok(build, "the server logged a successful vector build");
+  assert.ok(
+    intervals.some(
+      ({ startedAt, ms }) => startedAt === build.startedAt && Math.round(ms) === build.latencyMs,
+    ),
+    "the logged build ran in a separate process",
+  );
   const during = saves.filter(
     ({ from, to }) => from >= build.startedAt && to <= build.startedAt + build.latencyMs,
   );
