@@ -59,6 +59,7 @@ export type TextLimit = { id: string; limit: number };
 export type Request = { name: string } & (
   | { op: "detect"; hints?: Hints }
   | { op: "convert"; converter?: string; hints?: Hints; cut?: CutRequest; most?: TextLimit }
+  | { op: "text"; converter: "text" | "markdown"; hints: Hints; cut?: CutRequest; most?: TextLimit }
   | { op: "markdown"; cut: CutRequest }
   | { op: "canonical"; cut: CutRequest }
   | { op: "estimate"; converter: string }
@@ -100,7 +101,7 @@ const IDLE_MS = 60_000;
 /** The memory with which a server keeps a process for texts waiting. One holds half a gigabyte. */
 const AHEAD_BYTES = 7e9;
 
-type TextRequest = Extract<Request, { op: "markdown" | "canonical" }>;
+type TextRequest = Extract<Request, { op: "text" | "markdown" | "canonical" }>;
 /** Without a text, it only starts the process. */
 type Question = { request: TextRequest; text?: string };
 /** The open sandboxes for texts that share a tokenizer. */
@@ -183,7 +184,7 @@ class TextSandboxes {
       if (!sandbox.answered) {
         // Without a text, so that this is the time of a start alone. No text is Markdown, but no document.
         const began = performance.now();
-        const request = { ...question.request, op: "markdown" };
+        const request = { op: "markdown", name: "", cut: question.request.cut ?? { id: "" } };
         await sandbox.ask({ request, text: "" }, until - Date.now());
         this.startMs = performance.now() - began;
       }
@@ -212,7 +213,7 @@ class TextSandboxes {
     const idle = setTimeout(() => {
       this.free = undefined;
       sandbox.close();
-      void this.open(request.cut);
+      void this.open(request.cut ?? {});
     }, IDLE_MS).unref();
     this.free = { sandbox, idle };
   }
@@ -243,11 +244,14 @@ async function askOnce(bytes: Uint8Array, request: Request, tokenizer?: string):
 
 async function parse<T>(bytes: Uint8Array, request: Request, tokenizer?: string): Promise<T> {
   try {
-    // Reading a text runs no format's parser, so the texts of a server share a process.
-    const text = request.op === "markdown" || request.op === "canonical";
+    // Only inline bytes with a fixed text converter can share. A hint alone permits detection.
+    const text = request.op === "text" || request.op === "markdown" || request.op === "canonical";
     const reply = (
       text
-        ? await textsWith(tokenizer).ask({ request, text: Buffer.from(bytes).toString("utf8") })
+        ? await textsWith(tokenizer).ask({
+            request,
+            text: Buffer.from(bytes).toString(request.op === "text" ? "base64" : "utf8"),
+          })
         : JSON.parse(await askOnce(bytes, request, tokenizer))
     ) as { value: T; error?: { kind: string; code: never; message: string; details: never } };
     if (reply.error) {
@@ -521,10 +525,11 @@ export async function readDocument(
     return documentInSandbox(
       body.bytes,
       {
-        op: "convert",
+        ...(body.converter
+          ? { op: "text" as const, converter: body.converter }
+          : { op: "convert" as const }),
         name: "",
         hints: body.hints,
-        converter: body.converter,
         cut,
         ...(limit !== undefined && { most: { id, limit } }),
       },

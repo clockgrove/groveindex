@@ -29,7 +29,9 @@ if (process.argv[2] === "texts") {
   for await (const line of createInterface({ input: process.stdin })) {
     const [id, question] = line.split(" ") as [string, string];
     const { request, text } = JSON.parse(Buffer.from(question, "base64").toString("utf8"));
-    process.stdout.write(`${id} ${await reply(request, Buffer.from(text, "utf8"))}\n`);
+    process.stdout.write(
+      `${id} ${await reply(request, Buffer.from(text, request.op === "text" ? "base64" : "utf8"))}\n`,
+    );
   }
 } else {
   const request = JSON.parse(readFileSync(0, "utf8"));

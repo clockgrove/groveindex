@@ -64,7 +64,7 @@ export async function run(request: Request, bytes: Uint8Array) {
       hints: request.hints,
       limits: { maxAttachmentDepth: defaultLimits.maxAttachmentDepth - 1 },
     };
-  } else if (request.op === "convert") {
+  } else if (request.op === "convert" || request.op === "text") {
     const { converter, hints } = request;
     options = { name, ...(converter && { converter }), ...(hints && { hints }) };
   } else {
@@ -108,8 +108,9 @@ export async function run(request: Request, bytes: Uint8Array) {
     }
   }
   const { document, assets } = await convert(bytes, { ...options, assets: true });
-  if (request.op === "convert" && request.most) checkText(document, request.most);
-  const wanted = request.op === "markdown" || request.op === "convert" ? request.cut : undefined;
+  if ((request.op === "convert" || request.op === "text") && request.most)
+    checkText(document, request.most);
+  const wanted = "cut" in request ? request.cut : undefined;
   return {
     document,
     assets: Array.from(assets, ([hash, data]) => [hash, Buffer.from(data).toString("base64")]),
