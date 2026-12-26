@@ -34,7 +34,7 @@ export async function patchIndexed(
   store: Store,
   tree: string,
   sources: SourceRow[],
-  patch: Record<string, FieldValue>,
+  patch: (path: string) => Record<string, FieldValue>,
   fields: Fields,
 ): Promise<void> {
   const paths = sources.map((row) => row.path);
@@ -46,7 +46,8 @@ export async function patchIndexed(
   await store.putSources(sources.map((source) => ({ ...source, meta: markOf(source.meta) })));
   const rows: Row[] = [];
   for await (const page of pages({ store, filter }, fields, { vectors: true }))
-    for (const { row } of page) rows.push({ ...(row as Row), fields: { ...row.fields, ...patch } });
+    for (const { row } of page)
+      rows.push({ ...(row as Row), fields: { ...row.fields, ...patch(row.path) } });
   // As a document that is saved again. All at once: a page can end inside a document.
   await store.replacePaths(tree, [...new Set(rows.map((row) => row.path))], rows);
 }

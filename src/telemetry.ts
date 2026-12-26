@@ -19,6 +19,7 @@ export type Stage =
       | "convert"
       | "make"
       | "read"
+      | "patch"
       | "room"
       | "turn"
       | "lock"

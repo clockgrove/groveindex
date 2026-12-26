@@ -1483,8 +1483,18 @@ export class FolderSaves {
       const made = new Map<number, Made | "unchanged">();
       /** The commit, with the step lock held. */
       const write = async () => {
+        // Keep earlier patches with this caller even if the commit fills up or retries alone.
         const own = new Set(only);
-        const mine = only.flatMap((seq) => this.took.get(seq) ?? []);
+        const patches = new Map(
+          mine()
+            .filter(({ row }) => row.kind === "patch")
+            .map(({ row }) => [row.id, row.seq]),
+        );
+        for (const { row } of this.took.values())
+          if (row.kind === "patch" && row.seq < (patches.get(row.id) ?? 0)) own.add(row.seq);
+        const primary = [...own]
+          .flatMap((seq) => this.took.get(seq) ?? [])
+          .sort((a, b) => a.row.seq - b.row.seq);
         const others = [...this.took.entries()].flatMap(([seq, entry]) =>
           !own.has(seq) && (entry.row.kind !== "put" || this.kept.has(seq)) ? [entry] : [],
         );
@@ -1507,17 +1517,17 @@ export class FolderSaves {
           }
         };
         try {
-          let bytes = mine.reduce((sum, { row }) => sum + madeBytes(this.kept.get(row.seq)), 0);
+          let bytes = primary.reduce((sum, { row }) => sum + madeBytes(this.kept.get(row.seq)), 0);
           const more = others.filter(({ row }) => {
             bytes += madeBytes(this.kept.get(row.seq));
             return bytes <= this.documentLimit;
           });
-          await commit([...mine, ...more].slice(0, STEP_DOCUMENTS));
+          await commit([...primary, ...more].slice(0, STEP_DOCUMENTS));
         } catch (error) {
           // Damage is told to this caller: the rows may be written, and then the next try would pass.
           if (!others.length || isDamage(error)) throw error;
           // Each caller gets its own error: this one commits its own, and the others theirs.
-          await commit(mine);
+          await commit(primary);
         }
       };
       let wrote = false;
@@ -1630,7 +1640,7 @@ export class FolderSaves {
     }
     const taken = ledger.take(STEP_DOCUMENTS, {
       ...asked,
-      ...(only && { only: [...only, ...ledger.beside(only, "before")] }),
+      ...(only && { only: [...only, ...ledger.beside(only, "before")], together: true }),
     });
     if (!taken.length) return;
     const rows = this.once(taken);
@@ -1647,9 +1657,12 @@ export class FolderSaves {
 
   /** One write of a document in a step: a removal is not held up by one before it. */
   private once(taken: Waiting[]): Waiting[] {
-    const first = new Map<string, number>();
-    for (const { id, kind, seq } of taken) if (kind !== "put" && !first.has(id)) first.set(id, seq);
-    return taken.filter(({ id, seq }) => (first.get(id) ?? seq) === seq);
+    const first = new Map<string, Waiting>();
+    for (const row of taken) if (row.kind !== "put" && !first.has(row.id)) first.set(row.id, row);
+    return taken.filter((row) => {
+      const earlier = first.get(row.id);
+      return !earlier || earlier === row || (earlier.kind === "patch" && row.kind === "patch");
+    });
   }
 
   /**
@@ -2246,7 +2259,7 @@ export class FolderSaves {
     /** A source's document is saved or removed, so the collection is no longer what it was built from. */
     let sourced = false;
     const outputs: NonNullable<Made["output"]>[] = [];
-    const patched: [SourceRow, Record<string, FieldValue>][] = [];
+    const patched = new Map<string, Record<string, FieldValue>>();
     /** The waiting saves that patches of this commit are added to. */
     const amended: [number, Record<string, FieldValue>, number][] = [];
     const overs = live.flatMap((row) => {
@@ -2281,7 +2294,7 @@ export class FolderSaves {
           if (row.kind === "remove") {
             gone.push(row.id);
             sourced ||= others;
-          } else if (row.fields) patched.push([held.get(row.id)!, row.fields]);
+          } else if (row.fields) patched.set(row.id, { ...patched.get(row.id), ...row.fields });
         }
         if (row.kind === "patch" && row.fields && save === "waiting" && part !== "held")
           amended.push([over!, row.fields, row.seq]);
@@ -2306,7 +2319,7 @@ export class FolderSaves {
       }
     }
     const finishing = this.finishing(ledger, rows, failures);
-    if (paths.length || gone.length || patched.length || finishing.length)
+    if (paths.length || gone.length || patched.size || finishing.length)
       await store.stamped(
         new Map(
           live.map((row) => [
@@ -2318,8 +2331,16 @@ export class FolderSaves {
         ),
         () =>
           store.batch(async () => {
-            for (const [source, fields] of patched)
-              await patchIndexed(store, tree, [source], fields, this.host.fields);
+            if (patched.size)
+              await staged("patch", () =>
+                patchIndexed(
+                  store,
+                  tree,
+                  [...patched.keys()].map((id) => held.get(id)!),
+                  (path) => patched.get(path)!,
+                  this.host.fields,
+                ),
+              );
             if (paths.length || gone.length) {
               // A document that was put or taken back says nothing of the source.
               if (sourced) await store.clearBuiltFrom(tree);
