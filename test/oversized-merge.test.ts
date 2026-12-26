@@ -20,11 +20,13 @@ test("background compaction makes progress past an oversized first task", async 
   // more live rows than the background budget.
   for (let i = 0; i < 3000; i += 100)
     await table.update({ where: `id >= ${i} AND id < ${i + 100}`, values: { size: 1 } });
-  assert.ok(20_000 - 3000 > 2 * FRAGMENT_ROWS);
   const before = await table.stats();
+  assert.ok(before.fragmentStats.lengths.max > 2 * FRAGMENT_ROWS);
   const result = await mergeFiles(table, 0, true);
   assert.equal(result.merged, true);
-  assert.ok((await table.stats()).fragmentStats.numFragments < before.fragmentStats.numFragments);
+  const after = await table.stats();
+  assert.ok(after.fragmentStats.numFragments < before.fragmentStats.numFragments);
+  assert.ok(after.fragmentStats.lengths.max <= 2 * FRAGMENT_ROWS);
   assert.equal(await table.countRows(), 20_000);
   assert.equal(await table.countRows("size = 1"), 3000);
 });
