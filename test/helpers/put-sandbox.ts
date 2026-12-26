@@ -65,7 +65,7 @@ export function testSandboxPuts(available: boolean) {
       assert.deepEqual(done.errors.map(({ id }) => id).sort(), ["bad", "good"]);
       for (const { error } of done.errors) {
         assert.equal(error.code, "decode_failed");
-        assert.match(error.message, /Parser sandbox:/);
+        assert.equal(error.message, "The document could not be indexed (decode_failed).");
       }
       return;
     }
