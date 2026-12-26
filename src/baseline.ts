@@ -53,7 +53,7 @@ export interface BaselinePins {
     clap: ModelManifest;
     speech?: ModelManifest[];
   };
-  ffmpeg: { release: string; builds: Record<string, FfmpegBuild> };
+  ffmpeg: { release: string; mirrorBase?: string; builds: Record<string, FfmpegBuild> };
   browser: { version: string; builds: Record<string, BrowserBuild> };
 }
 
@@ -76,6 +76,7 @@ export const BASELINE_PINS: BaselinePins = {
   },
   ffmpeg: {
     release: FFMPEG_RELEASE,
+    mirrorBase: `https://github.com/clockgrove/groveindex/releases/download/ffmpeg-${FFMPEG_RELEASE}`,
     // ffmpeg.org links to the Linux and Windows builds. The macOS build is signed by its publisher.
     builds: {
       "linux-x64": {
@@ -254,7 +255,10 @@ export async function baselineReadiness(
     version: named ? "not pinned" : pins.ffmpeg.release,
     bytes: (named ? await sizeOf(ffPath) : ff?.bytes) ?? 0,
     title: BASELINE_TITLES.ffmpeg,
-    hosts: named || ff === undefined ? [] : downloadHosts(ff.url),
+    hosts:
+      named || ff === undefined
+        ? []
+        : [...new Set(ffmpegUrls(ff, pins.ffmpeg.mirrorBase).flatMap(downloadHosts))],
     path: ffPath,
   };
   const br = pins.browser.builds[key];
@@ -292,6 +296,12 @@ function namedFfmpeg(options: BaselineReadinessOptions, pinned: string): string 
   return resolveFfmpeg({ ffmpeg: named }) ?? undefined;
 }
 
+function ffmpegUrls(build: FfmpegBuild, mirrorBase?: string): string[] {
+  return mirrorBase === undefined
+    ? [build.url]
+    : [build.url, `${mirrorBase}/${build.url.split("/").at(-1)}`];
+}
+
 function downloadHosts(url: string): string[] {
   const { hostname } = new URL(url);
   return hostname === "github.com"
@@ -319,7 +329,7 @@ export async function setupFfmpeg(
   if ((await sha256File(target)) === build.sha256) return;
   const rel = `ffmpeg/${pins.ffmpeg.release}/${build.url.split("/").at(-1)}`;
   const archive = await download({
-    urls: [build.url],
+    urls: ffmpegUrls(build, pins.ffmpeg.mirrorBase),
     version: pins.ffmpeg.release,
     sha256: build.archiveSha256,
     path: rel,
