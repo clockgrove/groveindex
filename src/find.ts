@@ -9,7 +9,7 @@ import { phraseWords, tellingWords } from "./common-words.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mixByScores } from "./mix.ts";
 import { MODEL_MANIFEST } from "./model-manifest.ts";
-import { queryText } from "./portable.ts";
+import { modalityOf, queryText, TEXT_KINDS } from "./portable.ts";
 import {
   embedderKey,
   embedderRecord,
@@ -204,7 +204,7 @@ export const fullTextAt = (rankings: { signal: string }[]): number =>
  * best view there, and a document scores Σ 1 / (k + rank), rank from 1. A document keeps the
  * view of its best rank, earlier lists winning ties, so with the image-vector list first a
  * multi-view document answers at the view that looks most like the words. On a tie of rank a
- * text or transcript view replaces an image view, and any real view replaces the document's own
+ * text-bearing view replaces an image view, and any real view replaces the document's own
  * text row, so a hit names the page, section or moment that matched; and where the words occur
  * literally in one of its views (a transcript segment, a section, a page) and the list at index
  * `fullText` ranks the document at least as high as any other list, that list names the view,
@@ -219,9 +219,7 @@ function fuseRows(lists: Hit[][], k: number, fullText: number, inputs?: Hit[][])
   lists.forEach((list, at) => {
     bestViewPerDocument(list).forEach((h, i) => {
       const exact =
-        at === fullText &&
-        !isDocumentTextRow(h.row) &&
-        (h.row.viewKind === "text" || h.row.viewKind === "transcript");
+        at === fullText && !isDocumentTextRow(h.row) && modalityOf(h.row.viewKind) === "text";
       const doc = documentOf(h);
       const had = fused.get(doc);
       const add = inputs ? 0 : 1 / (k + i + 1);
@@ -232,8 +230,7 @@ function fuseRows(lists: Hit[][], k: number, fullText: number, inputs?: Hit[][])
           i < had.best ||
           (i === had.best &&
             !isDocumentTextRow(h.row) &&
-            ((had.row.viewKind === "image" &&
-              (h.row.viewKind === "text" || h.row.viewKind === "transcript")) ||
+            ((had.row.viewKind === "image" && modalityOf(h.row.viewKind) === "text") ||
               isDocumentTextRow(had.row)));
         if (exact && i <= had.best) Object.assign(had, { row: h.row, best: i, exact: true });
         else if (better && (!had.exact || i < had.best))
@@ -300,12 +297,12 @@ export const NOTHING_HELD = new Float32Array(0);
 /** The kinds of rows a space's rankings of the words read. */
 export const kindsRanked = (space: Embedder, spaces: Embedder[]): ViewKind[] =>
   indexedInputs(space, spaces).flatMap((input): ViewKind[] =>
-    input === "text" ? ["text", "transcript"] : [input],
+    input === "text" ? [...TEXT_KINDS] : [input],
   );
 
 /**
  * The rankings a query runs, in fusion order: for each space with a words vector, its image views,
- * audio views, then text and transcript views as its inputs allow; then the full text when there
+ * audio views, then text-bearing views as its inputs allow; then the full text when there
  * are words; then each example vector over image and audio views. No filter set.
  */
 export function rankingsFor(
@@ -337,7 +334,7 @@ export function rankingsFor(
     }
     if (takes.includes("text")) {
       rankings.push({
-        query: { vector, kinds: held("text", "transcript"), limit },
+        query: { vector, kinds: held(...TEXT_KINDS), limit },
         signal: "words-text",
         space: space.id,
       });
@@ -414,7 +411,7 @@ export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): 
             document: documentOf(hit),
             score: hit.score,
             whole: isDocumentTextRow(hit.row),
-            text: hit.row.viewKind === "text" || hit.row.viewKind === "transcript",
+            text: modalityOf(hit.row.viewKind) === "text",
           };
         }),
       };
@@ -947,7 +944,7 @@ export async function sharedFresh(
 
 /**
  * The stored vector in one space of the first of these rows that is an image or audio view and
- * holds one. A text or transcript row's vector is never taken for the document's media: with no
+ * holds one. A text-bearing row's vector is never taken for the document's media: with no
  * media vector in the space, the answer is undefined.
  */
 export function storedVector(hits: Hit[], space: string): Float32Array | undefined {

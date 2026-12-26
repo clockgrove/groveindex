@@ -65,7 +65,12 @@ A document has one or more views. Each view is embedded and ranked on its own, a
 | `audio` | Encoded audio bytes, such as one 10-second window. |
 | `video` | Encoded video bytes. Only a space whose embedder takes video embeds it. |
 | `transcript` | Text a transcriber heard in an audio view, with its time. |
+| `generated` | A description or summary a model wrote about the source. |
 | `text` | A passage of text, such as a section of a note. |
+
+GroveIndex searches both speech and model descriptions by their words. When GroveConvert marks a segment `source: "generated"`, the hit reports `media: "generated"`. Speech reports `media: "transcript"`, even when the two share a timestamp.
+
+Older indexes can show generated descriptions as `transcript` or `text`. If you added an affected document with `put`, keep the original with its marked segments, remove the document from the index, then call `put` with the original again. Calling `put` alone can skip an unchanged document.
 
 A view can carry an anchor that says where in the document it lies. The hit returns it, so a caller can open the right place.
 
@@ -111,7 +116,7 @@ An embedder turns images, text or audio into vectors. Each embedder defines one 
 
 - The first space comes from `embedder`. It must take images and text. The default is SigLIP2 (`siglip2-base`, 768 dimensions), pinned to one revision and checked by hash.
 - `spaces: [...]` adds more embedders, such as an audio embedder. Each ranks the words and the views of the kinds it takes.
-- A hosted embedder can serve a space, beside the image and text one. It takes `text` and `transcript` views and each document's text, so a transcript segment that shares no words with the query can still rank first through it. Images are embedded only in the image and text space. See [Use a hosted embedder](hosted.md) and the [library reference](library.md#embedders-and-transcribers).
+- A hosted embedder can serve a space, beside the image and text one. It takes `text`, `transcript` and `generated` views and each document's text, so a transcript segment that shares no words with the query can still rank first through it. Images are embedded only in the image and text space. See [Use a hosted embedder](hosted.md) and the [library reference](library.md#embedders-and-transcribers).
 - Each embedder declares its `inputs` (`image`, `text`, `audio`, `video`). A space only gets views of those kinds.
 - A `transcriber` turns a changed document's recording into `transcript` views, anchored in time, which are then searchable as text. It hears the recording whole, so a word is not cut where one audio view ends and the next begins.
 
@@ -158,7 +163,7 @@ A query's inputs are its words and each example in `like`. Each input produces o
 | --- | --- |
 | `words-image` | The words' vector against image views |
 | `words-audio` | The words' vector against audio views |
-| `words-text` | The words' vector against text and transcript views, including the document's own text, in each space that indexes text views |
+| `words-text` | The words' vector against text, transcript and generated views, including the document's own text, in each space that indexes text views |
 | `words-fulltext` | Full-text match on each document's text |
 | `example` | An example's vector against image and audio views |
 
@@ -179,7 +184,7 @@ These scores are anchored in one index, so a search merged across several indexe
 
 An example's signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, the lists of its inputs fuse by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. An input with no matches still has an empty list and contributes nothing to any score. With one input, fusion ends there.
 
-A search keeps this order unless the index has a [reranker](models.md#reranking). The local one, a MiniLM cross-encoder, reads the query beside up to three passages of each of the first ten documents, as plain text after their title and headings. Each document's best passage becomes the hit. The documents are then ordered by Reciprocal Rank Fusion (k = 60) of the reranker's order and the search's, before the limit is applied. A [hosted reranker](models.md#hosted-rerankers) reads the first 20 documents, up to four passages of each in the same form, and its own order replaces the search's; it also runs beside hosted spaces. The local one is refused beside a hosted embedder or space. Either reads text and transcripts only: a picture or sound keeps the place the search gave it, and the documents with passages share the other places. Queries with examples and merged searches across indexes bypass reranking, and so do pages past the documents it reads. A hosted reranker is not asked in `mode: "keyword"`. The final `rank` reflects the returned order. The original `score` and `signals` still explain fusion, so sorting again by score can undo reranking.
+A search keeps this order unless the index has a [reranker](models.md#reranking). The local one, a MiniLM cross-encoder, reads the query beside up to three passages of each of the first ten documents, as plain text after their title and headings. Each document's best passage becomes the hit. The documents are then ordered by Reciprocal Rank Fusion (k = 60) of the reranker's order and the search's, before the limit is applied. A [hosted reranker](models.md#hosted-rerankers) reads the first 20 documents, up to four passages of each in the same form, and its own order replaces the search's; it also runs beside hosted spaces. The local one is refused beside a hosted embedder or space. Either reads text, transcripts and generated passages only: a picture or sound keeps the place the search gave it, and the documents with passages share the other places. Queries with examples and merged searches across indexes bypass reranking, and so do pages past the documents it reads. A hosted reranker is not asked in `mode: "keyword"`. The final `rank` reflects the returned order. The original `score` and `signals` still explain fusion, so sorting again by score can undo reranking.
 
 When a local `find` runs just one ranking, each hit keeps that ranking's raw `score`. With words alone and several rankings, the score is the mix's, from 0 to 1. With one example and several rankings, it is Σ 1/(60 + rank) over the signals that placed the hit. With several inputs, it is Σ 1/(60 + rank) over the per-input lists that placed the hit, using its rank in each list. A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
 
@@ -189,7 +194,7 @@ In full text, words in quotes are a phrase: a match holds them next to each othe
 
 Full text splits words by language and at punctuation, so it finds words in Chinese, Japanese and Thai, which are written without spaces, and "song" finds `song.mp3`. A Korean word is found as it stands between spaces, with its particle. Full text matches forms of English words, such as "lanterns" and "lantern", and ignores accents on Latin letters. Common words of the search's own language, such as "the" or "der", count only in a search made of nothing else, or in quotes. GroveIndex knows them in English, Danish, Dutch, Finnish, French, German, Hungarian, Italian, Norwegian, Portuguese, Russian, Spanish, Swedish, Arabic and Hindi, and takes a search to be in English unless at least three of its words, and more than its common English ones, are common only in another of these. Vector search works in the languages its [model](models.md) knows.
 
-For a query with examples, the original signal ranks determine which view a hit reports. If full text locates the words in a text or transcript view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
+For a query with examples, the original signal ranks determine which view a hit reports. If full text locates the words in a text, transcript or generated view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
 
 Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits, or 10 when each brings its [context](#context).
 

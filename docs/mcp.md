@@ -294,7 +294,7 @@ A `find` result is `{ notice, fresh, hits, nextCursor?, spacesLeftOut?, reranked
 ```
 
 - `rank` is the hit's place. `score` ranks the hits of one search, and its scale changes with the kind of search, so it does not compare across searches; [How a search ranks](concepts.md#how-a-search-ranks) says how it is made. `signals` lists each ranking that placed the hit.
-- `view` names the part of the document that matched best, and `media` its kind: `image`, `audio`, `video`, `transcript` or `text`. Pass `view` to `get` to read around it.
+- `view` names the part of the document that matched best, and `media` its kind: `image`, `audio`, `video`, `transcript`, `generated` or `text`. Pass `view` to `get` to read around it.
 - A hit with text also has `shared.text`, the matched passage, and `shared.context`, a list of `{ text, offset }`; with `passages`, `shared.passages`; with `include`, `shared.documentText`.
 - An anchored hit also has `anchor` and a readable `moment`, such as `0:10.0–0:15.0` for a recording or the heading of a section. A pushed document's anchor is its sender's content, so it sits under `shared` instead.
 

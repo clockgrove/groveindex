@@ -262,3 +262,22 @@ it("names each change that could break a caller, and no other", async () => {
   ];
   for (const change of breaking) assert.ok(breaks(change) > 0, String(change));
 });
+
+it("allows new hit media kinds but flags the loss of an existing kind", async () => {
+  const was = await readSnapshot();
+  const now = structuredClone(was) as {
+    components: {
+      schemas: {
+        FindAnswer: {
+          properties: { hits: { items: { properties: { media: { enum: string[] } } } } };
+        };
+      };
+    };
+  };
+  const { FindAnswer } = now.components.schemas;
+  const kinds = FindAnswer.properties.hits.items.properties.media.enum;
+  kinds.push("another");
+  assert.deepEqual(breakingChanges(was, now), []);
+  kinds.splice(kinds.indexOf("transcript"), 1);
+  assert.ok(breakingChanges(was, now).some((change) => change.includes("transcript removed")));
+});

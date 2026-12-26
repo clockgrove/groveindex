@@ -23,7 +23,7 @@ import {
 } from "./store.ts";
 
 /** The kind of one view of a document. */
-export type ViewKind = "image" | "audio" | "video" | "transcript" | "text";
+export type ViewKind = "image" | "audio" | "video" | "transcript" | "generated" | "text";
 
 /** The kind of media a document is or holds. */
 export type MediaKind = "image" | "audio" | "video" | "text";

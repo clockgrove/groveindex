@@ -243,7 +243,7 @@ Each hit (`IndexHit`) has:
 | --- | --- |
 | `collection`, `id`, `uri` | Which document |
 | `rank`, `score` | Its place and score (the raw score for a single ranking in a local search) |
-| `view`, `media` | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`) |
+| `view`, `media` | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `generated`, `text`) |
 | `anchor` | Where that view lies, when anchored |
 | `fields` | The document's field values |
 | `text` | The matched view's passage, when available |

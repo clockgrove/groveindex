@@ -42,7 +42,13 @@ function schemaBreaks(was: unknown, now: unknown, side: Side, at: string): strin
       for (const name of from)
         if (!to.includes(name))
           breaks.push(`${at}.${name}: ${side === "request" ? "now required" : "now optional"}`);
-    } else if (key === "enum" && side === "request" && key in was && key in now) {
+    } else if (
+      // Within v1 an answer's media kinds can grow (docs/server.md).
+      key === "enum" &&
+      (side === "request" || at.endsWith(".media")) &&
+      key in was &&
+      key in now
+    ) {
       for (const value of list(was[key]))
         if (!list(now[key]).includes(value)) breaks.push(`${here}: ${String(value)} removed`);
     } else if (key === "anyOf" && key in was && key in now) {

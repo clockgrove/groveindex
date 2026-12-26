@@ -162,7 +162,7 @@ Any other dimension fails as `invalid_input` before any request. The client is g
 
 ## A hosted space beside the local one
 
-To search long text and transcripts by meaning while images stay in the local space, keep the local `embedder` and add the hosted one to `spaces`: `spaces: [hostedEmbedder({ route: "cloudflare", vendor: "qwen", model: "qwen3-embedding-0.6b", key: { keyEnv: "CLOUDFLARE_API_TOKEN" } })]`, or `--space cloudflare/qwen/qwen3-embedding-0.6b --space-key-env CLOUDFLARE_API_TOKEN`. It gets `text` and `transcript` views and each document's text; a find by words ranks them beside full text and images. `status({ checkDrift: true })` or `gidx status --check-drift` embeds a stored canary text again and reports each hosted space's cosine to the first, `null` when none is stored yet.
+To search long text and transcripts by meaning while images stay in the local space, keep the local `embedder` and add the hosted one to `spaces`: `spaces: [hostedEmbedder({ route: "cloudflare", vendor: "qwen", model: "qwen3-embedding-0.6b", key: { keyEnv: "CLOUDFLARE_API_TOKEN" } })]`, or `--space cloudflare/qwen/qwen3-embedding-0.6b --space-key-env CLOUDFLARE_API_TOKEN`. It gets `text`, `transcript` and `generated` views and each document's text; a find by words ranks them beside full text and images. `status({ checkDrift: true })` or `gidx status --check-drift` embeds a stored canary text again and reports each hosted space's cosine to the first, `null` when none is stored yet.
 
 ## Ids, errors and prices
 

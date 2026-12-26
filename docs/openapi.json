@@ -1941,7 +1941,7 @@
                 },
                 "media": {
                   "type": "string",
-                  "enum": ["image", "audio", "video", "transcript", "text"],
+                  "enum": ["image", "audio", "video", "transcript", "generated", "text"],
                   "description": "The kind of the view that matched best."
                 },
                 "anchor": {
@@ -2120,7 +2120,7 @@
                       },
                       "media": {
                         "type": "string",
-                        "enum": ["image", "audio", "video", "transcript", "text"],
+                        "enum": ["image", "audio", "video", "transcript", "generated", "text"],
                         "description": "A kind of media. A later server may send a new kind; accept it."
                       },
                       "anchor": {
@@ -3798,7 +3798,7 @@
                           },
                           "kind": {
                             "type": "string",
-                            "enum": ["image", "audio", "video", "transcript", "text"]
+                            "enum": ["image", "audio", "video", "transcript", "generated", "text"]
                           },
                           "anchor": {
                             "anyOf": [
@@ -4378,7 +4378,7 @@
                           },
                           "kind": {
                             "type": "string",
-                            "enum": ["image", "audio", "video", "transcript", "text"]
+                            "enum": ["image", "audio", "video", "transcript", "generated", "text"]
                           },
                           "anchor": {
                             "anyOf": [
