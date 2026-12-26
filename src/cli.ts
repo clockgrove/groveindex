@@ -1105,6 +1105,11 @@ export function build(io: Io): Command {
             "Drop --feed, --opml, --url-file and --sitemap.",
           );
         }
+        if (!web && !feeds && !g.server) {
+          // LanceDB reads its filter on first load. Repeated vectors can leave clusters empty.
+          process.env.LANCEDB_LOG ??=
+            "warn,lance_index::vector::kmeans=error,lance::index::vector::builder=error";
+        }
         const index = await openSurfaceIndex(g);
         try {
           if (web) {

@@ -43,7 +43,7 @@ indexed: 2 written, 0 removed, 0 images, 0 audio windows and 8 texts embedded, 0
 2. lantern.md  0.0000  text Red lantern
 ```
 
-The index lives in `notes/.gidx/`. The first write also prints a few `WARN` lines from LanceDB on stderr.
+The index lives in `notes/.gidx/`.
 
 ## Search your own media
 
