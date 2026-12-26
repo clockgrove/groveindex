@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: none-sql-query
+tags: [none]
+execution:
+  prompt: "Write a SQL query that returns the ten customers with the most orders last month."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-no-groveindex-skill
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex[a-z-]*"'
+    min: 0
+    max: 0
+    arm: both

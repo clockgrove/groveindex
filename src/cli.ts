@@ -658,7 +658,9 @@ class DeviceCommand extends Command {
 
 export function build(io: Io): Command {
   const program = new DeviceCommand("gidx")
-    .description("Index and search a folder of images, audio and video, and web pages.")
+    .description(
+      "Index and search images, audio, video and documents in a folder, podcast feeds and web pages, by words or by example.",
+    )
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")

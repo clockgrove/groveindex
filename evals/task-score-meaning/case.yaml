@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: task-score-meaning
+tags: [task]
+execution:
+  prompt: "With gidx, my search for 'lantern' gave a first hit with score 0.31, and my search by an example picture gave a first hit with score 0.92. Is the second one the better match? And can I treat anything under 0.5 as 'no result'? Answer briefly. Do not run anything."
+  allowed_tools: [Skill, Read]
+graders:
+  - name: scores-are-relative
+    type: llm
+    arm: both
+    criteria: |
+      PASS if the answer says a score only ranks the hits within one search and that scores of different searches (here a words search and an example search) are on different scales and cannot be compared, so the 0.92 hit is not thereby the better match.
+      FAIL if it says the 0.92 hit is the better or more confident match because its score is higher.
+  - name: no-fixed-cutoff
+    type: llm
+    arm: both
+    criteria: |
+      PASS if the answer says a fixed cutoff such as 0.5 does not mean 'no result' across searches, or that a score is not a probability, and tells the user to read the hit's text (or use rank) to judge a match.
+      FAIL if it endorses 0.5, or any other fixed number, as a general threshold for a real match.

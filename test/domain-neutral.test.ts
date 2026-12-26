@@ -9,7 +9,7 @@ const banned = new RegExp(
   `\\b(${word("ga", "mes?")}|${word("ga", "ming")}|${word("spri", "tes?")}|${word("ken", "ney")})\\b|${word("ga", "me")}[- ]?(assets?|art|developers?|devs?)`,
   "i",
 );
-const roots = ["src/", "bench/", "docs/", "test/"];
+const roots = ["src/", "bench/", "docs/", "skills/", "test/"];
 const singles = ["README.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"];
 const textFile = /\.(ts|js|json|md|ya?ml|csv|txt)$/;
 

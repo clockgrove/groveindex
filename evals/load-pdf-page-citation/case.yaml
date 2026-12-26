@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-pdf-page-citation
+tags: [load]
+execution:
+  prompt: "Which of the PDFs in ~/contracts mentions a 90-day notice period, and on which page?"
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

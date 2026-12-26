@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-photos-by-content
+tags: [load]
+execution:
+  prompt: "Search my photos folder for pictures by what is in them, like a red lantern at night."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

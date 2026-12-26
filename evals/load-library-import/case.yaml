@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-library-import
+tags: [load]
+execution:
+  prompt: "Our app imports @clockgrove/groveindex. Add a filter so find only returns documents whose kind is lamp."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

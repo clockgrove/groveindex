@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-mixed-folder-mcp
+tags: [load]
+execution:
+  prompt: "Set up search over a folder of videos, audio and slides so Claude can query it through MCP tools."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

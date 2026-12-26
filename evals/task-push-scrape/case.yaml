@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: task-push-scrape
+tags: [task]
+execution:
+  prompt: "My agent saved a Firecrawl scrape result as crawl.json. Give me the gidx commands to put it into the index of the current folder as it is, then search it for when the boats leave, then remove the page https://example.com/harbour again. Commands only, with one line of explanation each. Do not run anything."
+  allowed_tools: [Skill, Read]
+graders:
+  - name: puts-with-format
+    type: llm
+    arm: both
+    criteria: |
+      PASS if the answer puts the file with `gidx put --format firecrawl crawl.json` (the file may also come from standard input), without converting or rewriting the JSON first and without `--id`.
+      FAIL if it converts the result by hand, uses `gidx index` for it, adds `--id`, or uses a flag `gidx put` does not have.
+  - name: finds-and-removes
+    type: llm
+    arm: both
+    criteria: |
+      PASS if the answer searches with `gidx find` and words, and removes the page with `gidx remove https://example.com/harbour` (its URL is its id).
+      FAIL if it removes by a file name or an invented id, deletes crawl.json as the way to remove the page, or uses a command gidx does not have.
