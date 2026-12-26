@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile, spawnSync } from "node:child_process";
+import { type ChildProcess, execFile, spawnSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,9 +10,11 @@ import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import { convert } from "@clockgrove/groveconvert";
 import type { MediaSource } from "@clockgrove/groveconvert/media";
+import { FOLDER_FIELDS } from "../src/folder.ts";
 import { sandboxRunner } from "../src/media.ts";
 import { processMemory } from "../src/memory.ts";
 import { openForTexts, readDocument } from "../src/parser.ts";
+import { canonicalizePut } from "../src/push.ts";
 import { OpenSandbox, runSandbox, serverScope, turn } from "../src/sandbox.ts";
 import { pdf } from "./helpers/documents.ts";
 import { testSandboxPuts } from "./helpers/put-sandbox.ts";
@@ -102,6 +105,80 @@ test("texts share a sandbox, and one that fails fails alone", { skip }, async (t
   gate.resolve();
   await long;
   assert.equal(used(), before + 1, "the texts a long one held up share a new process");
+});
+
+/** Observe real launches, including one-shot workers that never use OpenSandbox.ask. */
+function parserStarts(t: TestContext) {
+  const children: ChildProcess[] = [];
+  const events = channel("child_process");
+  const record = (event: unknown) => {
+    children.push((event as { process: ChildProcess }).process);
+  };
+  events.subscribe(record);
+  t.after(() => {
+    events.unsubscribe(record);
+  });
+  return () => children.filter((child) => child.spawnargs.includes("/app/src/parser-worker.ts"));
+}
+
+test("inline text bytes reuse the Markdown process", { skip }, async (t) => {
+  await read("warm");
+  const starts = parserStarts(t);
+  const asked = t.mock.method(OpenSandbox.prototype, "ask");
+  await read("first");
+  for (const mediaType of ["text/plain", "text/markdown"]) {
+    for (const text of ["%PDF-1.7 on the hinges", String.raw`{\rtf1\ansi brass hinges}`]) {
+      const bytes = Buffer.from(text).toString("base64");
+      const { source } = await serverScope(() =>
+        canonicalizePut({ id: "note", mediaType, bytes }, FOLDER_FIELDS),
+      );
+      assert.equal(source.text?.trim(), text);
+    }
+  }
+  assert.equal(asked.mock.callCount(), 5);
+  assert.equal(new Set(asked.mock.calls.map((call) => call.this)).size, 1);
+  assert.equal(starts().length, 0);
+});
+
+test("inline text bytes preserve conversion results", { skip }, async () => {
+  for (const mediaType of ["text/plain", "text/markdown"]) {
+    const invalid = Buffer.from("\ufeff---\ntitle: [\n---\n# Tide\n\n**High** at noon");
+    for (const input of [
+      Buffer.from("# Caf\xe9\n\n**Tides**", "latin1"),
+      invalid,
+      Buffer.from("\ufeff# Harbour\n\nLow at dusk", "utf16le"),
+    ]) {
+      const doc = { id: "note", mediaType, bytes: input.toString("base64") };
+      const push = async () => {
+        const { source, loaded, warnings } = await canonicalizePut(doc, FOLDER_FIELDS);
+        return { text: source.text, views: loaded.views, warnings };
+      };
+      const expected = await push();
+      assert.ok(expected.views.length);
+      if (input === invalid && mediaType === "text/markdown")
+        assert.equal(expected.warnings[0]?.code, "frontmatter_invalid");
+      assert.deepEqual(await serverScope(push), expected);
+    }
+  }
+});
+
+test("other pushed formats get separate processes", { skip }, async (t) => {
+  await read("warm");
+  const starts = parserStarts(t);
+  const bytes = Buffer.from(String.raw`{\rtf1\ansi brass hinges}`).toString("base64");
+  for (const [mediaType, path] of [
+    ["application/rtf", undefined],
+    ["text/plain", "note.txt"],
+  ] as const) {
+    const { source } = await serverScope(() =>
+      canonicalizePut({ id: "file", mediaType, bytes }, FOLDER_FIELDS, {}, undefined, path),
+    );
+    assert.equal(source.text?.trim(), "brass hinges");
+  }
+  assert.deepEqual(
+    starts().map((child) => child.spawnargs.at(-1)),
+    ["/app/src/parser-worker.ts", "/app/src/parser-worker.ts"],
+  );
 });
 
 const readPdf = (bytes: Uint8Array) =>
