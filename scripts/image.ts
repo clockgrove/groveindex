@@ -44,6 +44,7 @@ try {
       ...["--tag", tag, "--tag", `groveindex:built${suffix}`],
       ...["--build-arg", packagesArg, ...args, context],
     );
+    run("python3", join(root, "scripts/image-layers.py"), tag);
   }
 } finally {
   await rm(context, { recursive: true, force: true });

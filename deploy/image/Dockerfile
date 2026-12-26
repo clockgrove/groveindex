@@ -68,18 +68,34 @@ RUN npm install --ignore-scripts --no-audit --no-fund --no-package-lock --omit=d
 FROM build AS queries
 RUN node --input-type=module -e 'import { readFileSync } from "node:fs"; import { setupModel } from "@clockgrove/groveindex"; await setupModel({ modelsDir: "/models", manifest: JSON.parse(readFileSync("node_modules/@clockgrove/groveindex/dist/bge-manifest.json", "utf8")) });'
 
-FROM build AS tools
-COPY --from=queries /models /models
-RUN gidx setup --no-local-models --models /models > /dev/null
+# Include /models itself in each linked copy so even the parent has a fixed time and owner.
+# BuildKit walks each tree in lexical order. Preserve modes (including browser executables)
+# and timestamp symlinks themselves as well as every directory after the moves.
+COPY <<'EOF' /split-models
+set -eu
+for dir in /models/*; do
+  root="/layers/${dir##*/}/models"
+  mkdir -p "$root"
+  mv "$dir" "$root/"
+done
+rmdir /models
+find /layers -exec touch -h -d @0 {} +
+EOF
+
+FROM queries AS tools
+RUN gidx setup --no-local-models --models /models > /dev/null \
+  && sh /split-models
 
 # Every speech model is installed; with no choice recorded, the default one runs.
-FROM build AS models
-COPY --from=queries /models /models
+FROM queries AS models
 RUN gidx setup --models /models > /dev/null \
-  && node --input-type=module -e 'import { installSpeechModel, speechModelIds } from "@clockgrove/groveindex"; for (const model of speechModelIds) await installSpeechModel({ modelsDir: "/models", model });'
+  && node --input-type=module -e 'import { installSpeechModel, speechModelIds } from "@clockgrove/groveindex"; for (const model of speechModelIds) await installSpeechModel({ modelsDir: "/models", model });' \
+  && sh /split-models
 
 FROM base AS server
-RUN useradd --uid 10001 --create-home groveindex && install -d -o groveindex /data
+RUN groupadd --gid 10001 groveindex \
+  && useradd --uid 10001 --gid 10001 --create-home groveindex \
+  && install -d -o groveindex /data
 COPY --from=build /opt/node/bin/node /opt/node/bin/node
 COPY --from=build /opt/groveindex /opt/groveindex
 COPY --from=ffmpeg /out /
@@ -101,9 +117,18 @@ ENTRYPOINT ["gidx"]
 CMD ["serve"]
 
 FROM server AS slim
-COPY --from=tools --chown=groveindex /models /models
+COPY --link --from=tools --chown=10001:10001 /layers/bge-base-en-v1.5/ /
+COPY --link --from=tools --chown=10001:10001 /layers/browsers/ /
 ENV GROVEINDEX_VARIANT=slim
 
 FROM server AS full
-COPY --from=models --chown=groveindex /models /models
+COPY --link --from=models --chown=10001:10001 /layers/bekko-embedding-v1-a25m/ /
+COPY --link --from=models --chown=10001:10001 /layers/bge-base-en-v1.5/ /
+COPY --link --from=models --chown=10001:10001 /layers/browsers/ /
+COPY --link --from=models --chown=10001:10001 /layers/clap-htsat-unfused/ /
+COPY --link --from=models --chown=10001:10001 /layers/ms-marco-MiniLM-L-6-v2/ /
+COPY --link --from=models --chown=10001:10001 /layers/parakeet-tdt-0.6b-v3/ /
+COPY --link --from=models --chown=10001:10001 /layers/siglip2-base/ /
+COPY --link --from=models --chown=10001:10001 /layers/silero-vad/ /
+COPY --link --from=models --chown=10001:10001 /layers/whisper-large-v3-turbo/ /
 ENV GROVEINDEX_VARIANT=full
