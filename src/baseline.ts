@@ -53,7 +53,7 @@ export interface BaselinePins {
     clap: ModelManifest;
     speech?: ModelManifest[];
   };
-  ffmpeg: { release: string; builds: Record<string, FfmpegBuild> };
+  ffmpeg: { release: string; builds: Record<string, FfmpegBuild & { fallback?: FfmpegBuild }> };
   browser: { version: string; builds: Record<string, BrowserBuild> };
 }
 
@@ -84,6 +84,13 @@ export const BASELINE_PINS: BaselinePins = {
         entry: "ffmpeg-n9.1-7-gb19b76de55-linux64-lgpl-9.1/bin/ffmpeg",
         sha256: "1d77103db4f2876f9016f76e2ed1a36e75655eefda8e8bcdf003898116b2e341",
         bytes: 145953296,
+        fallback: {
+          url: "https://ffmpeg.martin-riedl.de/download/linux/amd64/1795205506_9.1/ffmpeg.zip",
+          archiveSha256: "707d4fa675932cc310e39e1506ac9224049786119689e345fed1c453a8a0896e",
+          entry: "ffmpeg",
+          sha256: "25b41f7a182aa9d84e25533f9f70ce659e2ce04d3141e047950af2a7e4b0abdb",
+          bytes: 91892352,
+        },
       },
       "linux-arm64": {
         url: `${BTBN}/ffmpeg-n9.1-7-gb19b76de55-linuxarm64-lgpl-9.1.tar.xz`,
@@ -91,6 +98,13 @@ export const BASELINE_PINS: BaselinePins = {
         entry: "ffmpeg-n9.1-7-gb19b76de55-linuxarm64-lgpl-9.1/bin/ffmpeg",
         sha256: "8e1d3e1433f87cd61afb4bc2c032031a8f229c79645c524eebffe1dfcf533b74",
         bytes: 121894384,
+        fallback: {
+          url: "https://ffmpeg.martin-riedl.de/download/linux/arm64/1795204341_9.1/ffmpeg.zip",
+          archiveSha256: "e42242dd20b01cf9fe6cff1902b6e5e72be07c2b551d95abc8f332cdb0ff7d86",
+          entry: "ffmpeg",
+          sha256: "4bb126041ff5609dd3486fc2cf1d7f1f02b0b09918d44fc36a90a3a49ed4aa01",
+          bytes: 60454184,
+        },
       },
       "darwin-arm64": {
         url: "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
@@ -105,6 +119,13 @@ export const BASELINE_PINS: BaselinePins = {
         entry: "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe",
         sha256: "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
         bytes: 110590976,
+        fallback: {
+          url: `${BTBN}/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip`,
+          archiveSha256: "b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536",
+          entry: "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1/bin/ffmpeg.exe",
+          sha256: "4924d3c588793824472614caa2f081bdf59c76bcec7fd9f2943b5a70858f6722",
+          bytes: 138398208,
+        },
       },
     },
   },
@@ -245,16 +266,18 @@ export async function baselineReadiness(
     hosts: hf,
     path: modelFolder(modelsDir, first),
   };
-  const ff = pins.ffmpeg.builds[key];
+  const builds = ffmpegBuilds(pins, key);
   const pinnedPath = installedFfmpegPath(modelsDir, options.platform, pins);
   const named = namedFfmpeg(options, pinnedPath);
   const ffPath = named ?? pinnedPath;
+  const bytes = await sizeOf(ffPath);
+  const installedBuild = builds.find((build) => build.bytes === bytes);
   pieces.ffmpeg = {
-    installed: named !== undefined || (ff !== undefined && (await sizeOf(ffPath)) === ff.bytes),
+    installed: named !== undefined || installedBuild !== undefined,
     version: named ? "not pinned" : pins.ffmpeg.release,
-    bytes: (named ? await sizeOf(ffPath) : ff?.bytes) ?? 0,
+    bytes: (named ? bytes : (installedBuild ?? builds[0])?.bytes) ?? 0,
     title: BASELINE_TITLES.ffmpeg,
-    hosts: named || ff === undefined ? [] : downloadHosts(ff.url),
+    hosts: named ? [] : [...new Set(builds.flatMap((build) => downloadHosts(build.url)))],
     path: ffPath,
   };
   const br = pins.browser.builds[key];
@@ -299,6 +322,12 @@ function downloadHosts(url: string): string[] {
     : [hostname];
 }
 
+export function ffmpegBuilds(pins: BaselinePins, key: string): FfmpegBuild[] {
+  const primary = pins.ffmpeg.builds[key];
+  if (!primary) return [];
+  return primary.fallback ? [primary, primary.fallback] : [primary];
+}
+
 /** Installs the pinned FFmpeg, unless it is there. */
 export async function setupFfmpeg(
   modelsDir: string,
@@ -307,8 +336,8 @@ export async function setupFfmpeg(
   platform: Platform | undefined,
 ) {
   const key = platformKey(platform);
-  const build = pins.ffmpeg.builds[key];
-  if (build === undefined) {
+  const builds = ffmpegBuilds(pins, key);
+  if (builds.length === 0) {
     throw new GroveIndexError(
       "platform_unsupported",
       `The ffmpeg piece has no pinned build for ${key}.`,
@@ -316,11 +345,36 @@ export async function setupFfmpeg(
     );
   }
   const target = installedFfmpegPath(modelsDir, platform, pins);
-  if ((await sha256File(target)) === build.sha256) return;
-  const rel = `ffmpeg/${pins.ffmpeg.release}/${build.url.split("/").at(-1)}`;
+  const current = await sha256File(target);
+  if (builds.some((build) => build.sha256 === current)) return;
+  for (const build of builds) {
+    try {
+      await installFfmpeg(target, pins.ffmpeg.release, build, download);
+      return;
+    } catch (error) {
+      if (!(error instanceof GroveIndexError && error.code === "download_failed")) throw error;
+      if (key === "darwin-arm64") {
+        throw new GroveIndexError(error.code, error.message, {
+          details: error.details,
+          cause: error,
+          hint: 'Install your own FFmpeg (for example, brew install ffmpeg), then run gidx setup --ffmpeg "$(command -v ffmpeg)".',
+        });
+      }
+      if (build === builds.at(-1)) throw error;
+    }
+  }
+}
+
+async function installFfmpeg(
+  target: string,
+  release: string,
+  build: FfmpegBuild,
+  download: Download,
+) {
+  const rel = `ffmpeg/${release}/${build.url.split("/").at(-1)}`;
   const archive = await download({
     urls: [build.url],
-    version: pins.ffmpeg.release,
+    version: release,
     sha256: build.archiveSha256,
     path: rel,
   });

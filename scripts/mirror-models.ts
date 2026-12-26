@@ -2,12 +2,14 @@
  * Compares the pinned model manifests with their mirror, this repository's `models-<id>` releases,
  * and exits 1 when a file is missing or differs. With `--publish` it first uploads what is missing,
  * downloaded from the primary host and checked against its pinned hash.
+ * Also checks FFmpeg publisher addresses without mirroring their builds.
  * Usage: node scripts/mirror-models.ts [--publish]
  */
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { BASELINE_PINS, ffmpegBuilds, type BaselinePins } from "../src/baseline.ts";
 import { pinnedDownload } from "../src/download.ts";
 import {
   CLAP_MANIFEST,
@@ -88,8 +90,23 @@ async function publish(manifest: ModelManifest, tag: string, files: ModelFile[])
   }
 }
 
-if (import.meta.main) {
+export async function ffmpegProblems(pins: BaselinePins = BASELINE_PINS): Promise<string[]> {
   const problems: string[] = [];
+  for (const key of Object.keys(pins.ffmpeg.builds)) {
+    for (const { url } of ffmpegBuilds(pins, key)) {
+      try {
+        const response = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(30_000) });
+        if (!response.ok) problems.push(`FFmpeg ${url}: HTTP ${response.status}`);
+      } catch (error) {
+        problems.push(`FFmpeg ${url}: ${error}`);
+      }
+    }
+  }
+  return problems;
+}
+
+if (import.meta.main) {
+  const problems = await ffmpegProblems();
   for (const manifest of [MODEL_MANIFEST, TEXT_MANIFEST, RERANKER_MANIFEST, CLAP_MANIFEST]) {
     if (manifest.mirrorBase === undefined) {
       console.log(`${manifest.id}: no mirror`);
