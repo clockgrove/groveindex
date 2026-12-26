@@ -6,4 +6,5 @@ coverage/
 !.env.example
 deploy/docker/.env
 deploy/cloudflare/.dev.vars
+deploy/cloudflare/secrets.env
 deploy/cloudflare/.wrangler/

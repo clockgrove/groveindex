@@ -15,8 +15,6 @@ Type "dog barking" and get the moment it barks. Hand it a photo and get the phot
 - **It is built for agents.** An agent searches through MCP tools, and pushes in what it reads.
 - **One API, three ways in:** the `gidx` command line, the MCP server and a TypeScript library. The same calls work against a [server](#share-an-index-from-a-server) that several machines share.
 
-What works keeps working until the next major version: see [versions](docs/concepts.md#versions).
-
 ## Quick start
 
 GroveIndex needs Node 26 or later.
@@ -323,6 +321,7 @@ Parakeet TDT 0.6B v3 by NVIDIA, licensed under CC BY 4.0 (https://creativecommon
 Setup also installs FFmpeg (67 to 146 MB, by platform) and a headless browser (221 to 339 MB): about 2.3 GB in all, or 4.6 GB with Whisper. [`gidx setup`](docs/cli.md#gidx-setup) lists each piece and where it downloads from, and [Local models](docs/models.md) describes each model, reranking and hardware acceleration.
 
 - **Node 26 or later.** On an older one `gidx` says so and exits.
+- **Stable within a major version.** [Versions](docs/concepts.md#versions) says what that covers.
 - **Linux, macOS on Apple silicon, or Windows.** On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - **A GPU is optional.** The local models try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64, and use the CPU elsewhere or when acceleration fails. `GROVEINDEX_DEVICE=cpu` forces the CPU.
 
