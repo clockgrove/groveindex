@@ -288,8 +288,9 @@ it("blends the embeddings of a passage's own sentences", async () => {
   const inner = new ScriptedEmbedder();
   const space = blended(inner);
   assert.equal(space.id, inner.id);
-  const [passage] = await space.embedTexts([`${lines[0]}\n${lines[1]}`]);
-  const [own, other] = await inner.embedTexts([lines[0]!, lines[9]!]);
+  const first = "The last ferry leaves the harbour at nine.";
+  const [passage] = await space.embedTexts([`${first}\nA red lantern hangs over the door.`]);
+  const [own, other] = await inner.embedTexts([first, "Bread rises twice before it bakes."]);
   assert.ok(cosine(passage!, own!) > 0.5);
   assert.ok(cosine(passage!, own!) > cosine(passage!, other!));
   assert.ok(Math.abs(cosine(passage!, passage!) - 1) < 1e-6);

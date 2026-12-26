@@ -221,7 +221,10 @@ async function main() {
       return `${((Date.now() - start) / 1000).toFixed(0)} s`;
     };
 
-    await started(async () => (await bench("state")).server ?? ({ running: false } as State), say);
+    await started(async () => {
+      const { server, firstCron = "none yet" } = await bench("state");
+      return server ?? ({ running: false, firstCron } as unknown as State);
+    }, say);
     const begun = await bench("state");
     const waited = begun.server!.at - begun.firstCron!;
     await say(
