@@ -1363,6 +1363,7 @@ export class FolderSaves {
     }
     // What the loop does is a job's, and is counted as its own operation.
     const op = new Operation();
+    op.work = "job";
     const jobs = new Set<string>();
     let held: { release(): Promise<void> } | undefined;
     try {

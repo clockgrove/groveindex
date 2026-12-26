@@ -306,6 +306,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `computeS` | step | Time spent converting, transcribing and embedding. |
 | `status` | request | The HTTP status, or 499 in the log when the caller disconnects before the answer. |
 | `outcome` | both | `ok`, `client_closed` for a caller disconnect, or an [error code](errors.md). A step reports the last document that failed in it. |
+| `lockHolder` | request | On a folder lock timeout, the lock's `name`, the `work` holding it and how long in milliseconds it had held it (`heldMs`). If the server cannot see a holder, as when another process holds the lock, `work` is `unknown` and the time is absent. |
 | `failure` | both, upkeep, undeleted, restore-failed | What broke, when the server answers `internal`, an upkeep could not count the rows that wait (below), a step could not write the index, a file could not be deleted or a restore failed: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
 | `reason` | unready | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md). |
 | `table`, `repair` | damaged | The damaged table, and whether the server ends to be started again and repaired. |
@@ -354,9 +355,9 @@ A field with no value is left out.
 
 Once about a tenth of the documents have changed, the upkeep writes the documents table again. With `--saved-in-copy`, saves then wait until the copy has those files. In a large index that takes longer than the 45 seconds a save waits, so a save gets `unavailable`: with 100,000 documents, for a minute or two. The [GroveIndex client](library.md#the-groveindex-client) sends a `sync` again by itself. After a `put`, `patch` or `remove` your code does it. Nothing that was answered is lost, and sending the save again is safe. Searches go on.
 
-In a very large index the upkeep can also hold a save's turn for longer than the 60 seconds that it waits. The save then gets `store_locked`, and sending it again is safe. In [our run](bench.md#measured-on-cloudflare) with 1,000,000 documents, saves were refused for over four minutes in a row while a field of 1% of the documents was changed each minute. With 100,000 documents and the same changes none got `store_locked`, and one patch in 100 got `unavailable`.
+A save waits up to 60 seconds for the step lock. The upkeep gives it back between tables when it deletes files that no version names. Even after a conflict with a save, it gives the lock back before merging files. A waiting save can take its turn while a merge that lasts longer than a minute runs. A single exclusive step can still take too long. If the save gets `store_locked`, send it again. On a lock timeout, look for `lockHolder` in the request log. For example, `{"name":"step","work":"upkeep","heldMs":62000}` means the upkeep had held the step lock for 62 seconds when the wait ended. The wait for the copy described above still applies.
 
-Saves go on beside the folder's upkeep and the publishes of its copy, and share the processor, the disk and the network with them. Where saves wait for the copy, a slow publish makes them slow by itself. Such work began `latencyMs` before the `time` of its line. The first upkeep after a start began earlier still when it waited for a save between its two parts, as `latencyMs` leaves that wait out:
+Saves go on beside the folder's upkeep and the publishes of its copy, and share the processor, the disk and the network with them. Where saves wait for the copy, a slow publish makes them slow by itself. Such work began `latencyMs` before the `time` of its line. The first upkeep after a start can begin earlier still, as `latencyMs` leaves out the wait between its initial indexing and cleanup:
 
 ```json
 {

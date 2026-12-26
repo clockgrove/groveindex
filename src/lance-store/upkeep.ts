@@ -48,14 +48,14 @@ export abstract class LanceUpkeep extends LanceErasure {
   }
   private tendAgain = false;
   protected tendTimer?: NodeJS.Timeout;
-  /** The last upkeep lost a commit to a save. The next one runs alone. */
+  /** The last upkeep lost a commit to a save. The next one cleans up under the step lock. */
   private lostUpkeep = false;
   /** The next upkeep looks for replaced files. So does a program's first one. */
   private lookDue = true;
   protected lookTimer?: NodeJS.Timeout;
   /** An upkeep that had to run alone did not get the step lock. The next one runs, due or not. */
   private putOff = false;
-  /** That one lost a commit too, though it held the saves off while it wrote rows again. */
+  /** A second loss calls for exclusive erasure. */
   private lostAgain = false;
   /** No upkeep of this program has yet deleted what an earlier program left. */
   private starting = true;
@@ -202,7 +202,7 @@ export abstract class LanceUpkeep extends LanceErasure {
     await this.commit();
     await this.idle();
     await this.tend(true);
-    // Once more, alone, when a save won a conflict with it.
+    // Once more, when a save won a conflict with it.
     if (this.lostUpkeep) await this.tend(true);
   }
 
@@ -225,7 +225,7 @@ export abstract class LanceUpkeep extends LanceErasure {
    * One call of a folder's upkeep, when rows outside the text index are about to slow searches,
    * those outside the cache's indexes to slow lookups, or a removal is to be erased. It holds the
    * upkeep lock, so one call runs per folder, and not the step lock, so saves go on. LanceDB lets a
-   * save win a conflict; the call that lost runs again under the step lock. A program's first call
+   * save win a conflict; the next call cleans up under the step lock. A program's first call
    * takes that lock too, to delete what no version names, once the indexes are up to date.
    */
   private async tend(now = false): Promise<void> {
@@ -291,21 +291,38 @@ export abstract class LanceUpkeep extends LanceErasure {
       return alone?.release();
     }
     const turn: Turn = { held, did: took.did };
+    let inErasure = false;
     const work = async () => {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
       const cache = await this.table("vectors", "read");
       if (alone && this.untidy) {
-        for (const name of await this.tablesHeld())
+        // Consume only this request. A save can request another sweep between tables.
+        this.untidy = false;
+        for (const name of await this.tablesHeld()) {
+          // Never wait for the step lock while holding upkeep. A reset takes them
+          // in the other order, and a waiting save owns the next turn.
+          if (!alone) {
+            const next = await this.alone(turn);
+            if (!next) {
+              this.untidy = true;
+              this.putOff = true;
+              this.lookLater(Date.now() + LOOK_GAP_MS);
+              return;
+            }
+            alone = next;
+          }
           await this.pruneHeld(turn.did, name, cutoff, true);
-        this.untidy = this.starting = false;
+          await alone.release();
+          alone = undefined;
+        }
+        this.starting = false;
       }
       this.putOff = false;
-      // Only a call that lost to a save keeps the saves waiting for all of its work.
-      if (alone && !this.lostUpkeep) {
-        await alone.release();
-        alone = undefined;
-      }
+      // A retry can spend minutes in a single Lance merge. Let saves run
+      // beside it just as they do on the first attempt.
+      await alone?.release();
+      alone = undefined;
       const t = behind ?? (this.short ? await this.table(rowsName, "read") : undefined);
       if (t || uncovered) this.usage = undefined;
       // An upkeep can write the whole table again. Without the room for that it only deletes.
@@ -345,11 +362,13 @@ export abstract class LanceUpkeep extends LanceErasure {
       if (erasing) {
         // An erasure builds every index again, which takes long in a large index: the saves wait
         // for its short steps only, unless that was not enough.
-        const briefly = alone !== undefined && !this.lostAgain;
-        if (briefly) {
-          await alone!.release();
-          alone = undefined;
+        const briefly = this.lostUpkeep && !this.lostAgain;
+        if (this.lostAgain) {
+          const exclusive = await this.alone(turn);
+          if (!exclusive) return;
+          alone = exclusive;
         }
+        inErasure = true;
         await this.eraseNow(turn, {}, alone, briefly);
       }
       this.lostUpkeep = this.lostAgain = false;
@@ -361,9 +380,14 @@ export abstract class LanceUpkeep extends LanceErasure {
       this.untidy = true;
       this.lookDue = true;
       if (!isConflict(error)) throw error;
-      this.lostAgain = this.lostUpkeep;
+      const repeated = this.lostUpkeep;
+      this.lostAgain = inErasure && repeated;
       this.lostUpkeep = true;
-      this.tendAgain = true;
+      // A retry can now lose another merge. Avoid spinning on a busy table.
+      if (repeated && !inErasure) {
+        this.putOff = true;
+        this.lookLater(Date.now() + LOOK_GAP_MS);
+      } else this.tendAgain = true;
     } finally {
       await alone?.release();
     }

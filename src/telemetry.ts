@@ -101,6 +101,9 @@ export function failureOf(error: unknown, depth = 3): Failure {
 }
 
 export class Operation {
+  /** Server-selected operation name, safe to report to a waiting writer. */
+  work?: string;
+  lockHolder?: { name: string; work: string; heldMs?: number };
   readonly startedAt = performance.now();
   hits?: number;
   /** The collections of a find that names several. */

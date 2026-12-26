@@ -869,6 +869,44 @@ test("an upkeep that cannot run alone leaves its work, and the next one deletes 
   assert.ok(!existsSync(stray));
 });
 
+test("a save that fails between table cleanups requests another sweep", { timeout }, async (t) => {
+  const dir = await folder(t);
+  const { index, store } = await program(t, dir);
+  await index.put(note("first"));
+  await store.idle();
+  await store.optimize();
+  const table = (await store["table"](store.documentsTable, "read"))!;
+  const optimize = table.optimize.bind(table);
+  let sweeps = 0;
+  t.mock.method(table, "optimize", async (options: Parameters<typeof optimize>[0]) => {
+    if (options?.deleteUnverified) sweeps++;
+    return optimize(options);
+  });
+  // Run the save after cleanup releases the documents table and before it takes the next lock.
+  const tryHold = store.tryHold.bind(store);
+  let failed = false;
+  t.mock.method(store, "tryHold", async (work?: string) => {
+    if (work === "upkeep" && sweeps === 1 && !failed) {
+      t.mock.method(
+        table,
+        "mergeInsert",
+        () => {
+          throw new Error("interrupted write");
+        },
+        { times: 1 },
+      );
+      await assert.rejects(index.put(note("second")), /interrupted write/);
+      failed = true;
+    }
+    return tryHold(work);
+  });
+  store["untidy"] = true;
+  await store.optimize();
+  assert.ok(failed);
+  await store.optimize();
+  assert.equal(sweeps, 2);
+});
+
 test("an upkeep that must run alone fails when the lock file cannot be used, and comes again", {
   timeout,
 }, async (t) => {

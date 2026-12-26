@@ -8,9 +8,10 @@
  * files beside it.
  */
 import { existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
+import { operation } from "./telemetry.ts";
 import { GroveIndexError } from "./errors.ts";
 
 /**
@@ -143,11 +144,35 @@ export function holderEnded(dir: string, holder: string): boolean {
   return true;
 }
 
+// Keep this off disk. Opening a lock file to read diagnostics can release the lock.
+const owners = new Map<string, { work: string; began: number }>();
+export const lockTimeouts = new WeakMap<
+  GroveIndexError,
+  { name: LockName; work: string; heldMs?: number }
+>();
+
+function acquire(dir: string, name: LockName, work?: string): Held | undefined {
+  const path = resolve(lockPath(dir, name));
+  const held = hold(path);
+  if (!held) return;
+  const owner = {
+    work: work ?? (name === "step" ? (operation()?.work ?? "write") : name),
+    began: performance.now(),
+  };
+  owners.set(path, owner);
+  return {
+    release() {
+      if (owners.get(path) === owner) owners.delete(path);
+      held.release();
+    },
+  };
+}
+
 /** Takes a lock of the folder `dir` when no program holds it or waits for it. */
-export function tryLock(dir: string, name: LockName): Held | undefined {
+export function tryLock(dir: string, name: LockName, work?: string): Held | undefined {
   const turn = hold(turnPath(dir, name));
   try {
-    return turn && hold(lockPath(dir, name));
+    return turn && acquire(dir, name, work);
   } finally {
     turn?.release();
   }
@@ -161,7 +186,11 @@ export function tryLock(dir: string, name: LockName): Held | undefined {
 export async function lock(
   dir: string,
   name: LockName,
-  { timeoutMs = 60_000, signal }: { timeoutMs?: number; signal?: AbortSignal } = {},
+  {
+    timeoutMs = 60_000,
+    signal,
+    work,
+  }: { timeoutMs?: number; signal?: AbortSignal; work?: string } = {},
 ): Promise<Held> {
   const end = performance.now() + timeoutMs;
   let turn: Held | undefined;
@@ -169,14 +198,24 @@ export async function lock(
     for (;;) {
       signal?.throwIfAborted();
       turn ??= hold(turnPath(dir, name));
-      const held = turn && hold(lockPath(dir, name));
+      const held = turn && acquire(dir, name, work);
       if (held) return held;
-      if (performance.now() >= end)
-        throw new GroveIndexError(
+      const now = performance.now();
+      if (now >= end) {
+        const owner = owners.get(resolve(lockPath(dir, name)));
+        const error = new GroveIndexError(
           "store_locked",
           `Another program holds the ${name} lock at ${lockPath(dir, name)}.`,
           { details: { path: lockPath(dir, name), timeoutMs } },
         );
+        lockTimeouts.set(
+          error,
+          owner
+            ? { name, work: owner.work, heldMs: Math.round(now - owner.began) }
+            : { name, work: "unknown" },
+        );
+        throw error;
+      }
       await sleep(ASK_MS, undefined, { signal });
     }
   } finally {
