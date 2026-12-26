@@ -81,7 +81,11 @@ function openIndex(
       backend: "local";
     }
   >,
-): Promise<LocalIndex>;
+): Promise<
+  LocalIndex & {
+    finishRemoval(options?: { now?: boolean }): Promise<RemovalStatus>;
+  }
+>;
 function openIndex(options: OpenIndexOptions): Promise<Index>;
 ```
 
@@ -1669,7 +1673,7 @@ function fromFormat(
 ### readPutFile
 
 ```ts
-/** As `readPut`, for a caller that needs only the document. */
+/** Read a client-side file before sending it as bytes. */
 function readPutFile(doc: PutDocument, limit?: number): Promise<PutDocument>;
 ```
 
@@ -1990,7 +1994,7 @@ interface UnreadDocument extends ReadProblem {
 
 ```ts
 /** The kind of one view of a document. */
-type ViewKind = "image" | "audio" | "video" | "transcript" | "text";
+type ViewKind = "image" | "audio" | "video" | "transcript" | "generated" | "text";
 ```
 
 ## Folders and the state folder

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { type IncomingMessage, request } from "node:http";
-import { readdir, readFile, stat, utimes } from "node:fs/promises";
+import { open, readdir, readFile, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
@@ -253,6 +253,14 @@ test("a part that nothing names goes after a day, or when its room is needed", a
     parts.take(give(first), MiB, sha256Hex(first)),
   ]);
   assert.deepEqual(one, other);
+  // So do many, while the part is being read: Windows then refuses to replace it.
+  const reading = await open(join(dir, "parts", sha256Hex("c"), one.part), "r");
+  try {
+    const many = Array.from({ length: 20 }, () => parts.take(give(first), MiB));
+    for (const each of await Promise.all(many)) assert.deepEqual(each, one);
+  } finally {
+    await reading.close();
+  }
   assert.equal(await parts.held(one.part), first.length);
   await sweepParts(dir, Date.now() + PART_KEPT_MS - 60_000);
   assert.equal(await parts.held(one.part), first.length);
