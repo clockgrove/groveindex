@@ -32,11 +32,18 @@ async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv, ro
     env: { ...process.env, ...env },
   });
   const closed = once(child, "close");
+  let errors = "";
   t.after(async () => {
+    const { exitCode, signalCode } = child;
     child.kill();
     await closed;
+    // Set in Node 26, and not yet in its types.
+    if ((t as { passed?: boolean }).passed) return;
+    const end = exitCode ?? signalCode;
+    t.diagnostic(
+      `its server ${end === null ? "was up" : `had ended (${end})`}; it said: ${errors}`,
+    );
   });
-  let errors = "";
   child.stderr.on("data", (chunk) => {
     errors += chunk;
   });
