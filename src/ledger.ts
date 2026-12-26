@@ -637,28 +637,39 @@ export class Ledger {
    * save, and not for a removal, which may be a paused job's. `skip` names work the caller leaves
    * waiting, such as work it lacks a key for; `only` names the work it wants, and `collection`
    * the one it serves. A save that another `holder` has claimed is left to that one.
+   * A caller committing patches together can take a later patch if every earlier one is
+   * eligible too. In sequence order the limit can never cut off a prerequisite.
    */
   take(
     limit: number,
-    o: { skip?: number[]; collection?: string; only?: number[]; holder?: string } = {},
+    o: {
+      skip?: number[];
+      collection?: string;
+      only?: number[];
+      holder?: string;
+      together?: boolean;
+    } = {},
   ): Waiting[] {
     return this.all(
-      `SELECT * FROM documents d WHERE state = 'waiting' AND seq NOT IN ${IN}
+      `WITH eligible AS NOT MATERIALIZED (SELECT * FROM documents d WHERE state = 'waiting' AND seq NOT IN ${IN}
        AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.seq = d.seq AND c.holder <> ?)
        AND collection = ifnull(?, collection) AND (? IS NULL OR seq IN ${IN})
-       AND NOT EXISTS (SELECT 1 FROM documents e WHERE e.collection = d.collection AND e.id = d.id
+       AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job = d.job AND j.control = 'paused'))
+       SELECT * FROM eligible d
+       WHERE NOT EXISTS (SELECT 1 FROM documents e WHERE e.collection = d.collection AND e.id = d.id
          AND e.state = 'waiting' AND e.seq < d.seq
-         AND (d.kind = 'put' OR e.kind = 'patch'))
+         AND (d.kind = 'put' OR (e.kind = 'patch' AND
+           (d.kind <> 'patch' OR ? = 0 OR NOT EXISTS (SELECT 1 FROM eligible p WHERE p.seq = e.seq)))))
        AND NOT (d.kind = 'put' AND EXISTS (SELECT 1 FROM documents l
          WHERE l.collection = d.collection AND l.id = d.id AND l.state = 'waiting'
          AND l.seq > d.seq AND l.kind <> 'put'))
-       AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job = d.job AND j.control = 'paused')
        ORDER BY seq LIMIT ?`,
       JSON.stringify(o.skip ?? []),
       o.holder ?? "",
       o.collection ?? null,
       o.only ? 1 : null,
       JSON.stringify(o.only ?? []),
+      o.together ? 1 : 0,
       limit,
     ).map(decode);
   }

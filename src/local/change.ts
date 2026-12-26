@@ -152,7 +152,7 @@ async function mutateDocuments(
             await index.store.removePaths(index.collection, paths);
             await index.store.removeSources(index.collection, paths);
           } else if (rows.length && fields)
-            await patchIndexed(index.store, index.collection, rows, fields, index.o.fields);
+            await patchIndexed(index.store, index.collection, rows, () => fields, index.o.fields);
         });
         changed += rows.length;
       });

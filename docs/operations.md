@@ -278,12 +278,13 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `failed` | upkeep, publish | `true` when the work broke off, below. |
 | `usage` | both | The units used, below. |
 
-Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search or a save each of its stages. Stages can overlap. Those of a search are in the [metrics](#metrics). Those of a save:
+Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search, save or patch each of its stages. Stages can overlap. Those of a search are in the [metrics](#metrics). Those of a save or patch:
 
-| Stage | What the save did |
+| Stage | What the save or patch did |
 | --- | --- |
 | `convert` | Read and converted what was sent. |
 | `read` | Read what the index holds of its documents. |
+| `patch` | Read the indexed rows to patch and the rows they replace. |
 | `room` | Checked the room on the disk. |
 | `turn` | Waited for the saves of other callers. |
 | `lock` | Waited for the folder's lock, which jobs and other programs also take. |
@@ -408,6 +409,7 @@ The stages of `groveindex_ingest_stage_duration_seconds`. Some hold others, and 
 | `lock` | Waited for the folder's lock, which saves and other programs also take. |
 | `commit` | One commit, with the stages below and its `cache` write included. |
 | `read` | Read again what the index holds of the documents to commit. |
+| `patch` | Read the indexed rows to patch and the rows they replace. |
 | `room` | Checked the room on the disk. |
 | `documents` | Wrote the documents table. |
 | `ledger` | Wrote the folder's ledger, which holds the queue. |
