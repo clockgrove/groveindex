@@ -27,3 +27,5 @@ try {
   // Preserve Lance's commit conflict for the parent's normal retry path.
   process.send!(error instanceof Error ? error.message : String(error));
 }
+// The disconnect listener keeps the channel referenced during the build.
+process.channel?.unref();
