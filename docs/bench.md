@@ -11,7 +11,7 @@ How well and how fast GroveIndex searches, how that is measured, and how to run 
 | Search by words, 95% within | 505 ms with 10,000 documents, 736 ms with 100,000 | The newer processors. On an older, shared one 100,000 took 1,402 to 1,744 ms: Cloudflare picks the machine. |
 | Search with an example image, 95% within | 647 ms with 10,000 documents, 809 ms with 100,000 | The same. 1,887 to 2,296 ms on the older processor. |
 | 1,000,000 documents, 95% within | 1,566 ms by words, 1,122 ms with an image | In Docker with 8 processors and 24 GiB, as the index is larger than a Cloudflare container's disk. |
-| A save while searches go on, 95% within | 1,769 ms with 100,000 documents | Notes put one after the other, on the newer processor. 6,559 to 8,906 ms on the older one. Part of it is the upload to the bucket. |
+| A save while searches go on, 95% within | 1,769 to 2,585 ms with 100,000 documents, of which 1,250 ms or less without the upload to the bucket | Notes put one after the other, on the newer processor. 6,559 to 8,906 ms on the older one. |
 | Nearest documents found through the vector indexes | At least 99.5% of the ten nearest | Compared with every vector. |
 | First search after the server is killed | 30 s with 10,000 documents, 71 to 129 s with 100,000 | The new server downloads the index, 459 MB and 4,641 MB. |
 | Answered writes lost in 11 kills | None | The `proof` run. |
@@ -762,6 +762,8 @@ Measured on 2026-12-25 with 1.0.0-rc.3, the full image and the [corpus](#corpus)
 | 100,000 | EPYC 7713 | 1,105 | 1,402 | 376 | 1,321 | 1,887 | 414 |
 | 1,000,000 | EPYC 9V74 | 1,270 | 1,566 | 382 | 724 | 1,122 | 310 |
 
+**The slim image**, whose words are embedded by BGE base and which has no model for pictures or sound, answered 95% of the searches by words within 242 ms with 10,000 documents on the EPYC 9965. The median was 163 ms, and 98 ms one at a time. The server used 1.8 GB of memory at the end. This run is of 1.0.0-rc.4.
+
 On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for both kinds. It met the aim of 500 ms for words with none of them, and missed it by 5 ms with 10,000 documents. With 1,000,000 documents the ceiling was missed by 566 ms for words and 122 ms with a picture. Searches through the vector indexes found at least 99.5% of the ten nearest documents.
 
 **Saves beside searches.** Notes put one after the other while searches by words go on, from the put to its answer in milliseconds. The answer waits for the upload to the bucket:
@@ -775,9 +777,18 @@ On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for
 | 100,000 | EPYC 7713 | 3,188 | 8,906 | 2,372 |
 | 1,000,000 | EPYC 9V74 | 1,182 | 1,644 | 1,849 |
 
-Without that upload, 95% of the puts with 100,000 documents on the EPYC 9684X took up to 1,250 ms.
+**How much of a save is the upload.** 100,000 documents on newer processors, 95% of the puts within, in milliseconds. More processors do not make the upload faster. Commit `96a9c4ef` is the one before 1.0.0-rc.4, with the same way of saving:
 
-With 1,000,000 documents and a field of 1% of them changed each minute, saves were refused with `store_locked` for over four minutes in a row.
+| Size | Processor | In all | Without the upload |
+| --- | --- | ---: | ---: |
+| `standard-4` | EPYC 9684X | 1,769 | 1,250 |
+| `standard-4`, commit `96a9c4ef` | EPYC 9684X | 2,585 | 1,191 |
+| 8 processors, 24 GiB, commit `96a9c4ef` | EPYC 9684X | 5,038 | 1,417 |
+| 8 processors, 24 GiB, commit `96a9c4ef` | EPYC 9965 | 7,722 | 1,504 |
+
+With the slim image and 10,000 documents, 95% of the puts took up to 2,245 ms in all.
+
+**While a field changes** in 1% of the documents each minute, in ten patches a minute. With 100,000 documents on `standard-4` at commit `96a9c4ef`, half of the patches were answered within 4.9 seconds and 95% within 10.2. One of the 100 met the upkeep, got `unavailable` after 55 seconds, and was answered when it was sent again, 75 seconds after its start. With 10,000 documents on the slim image the longest took 9.1 seconds. With 1,000,000 documents saves were refused with `store_locked` for over four minutes in a row.
 
 The longest commit of the documents table in one of these puts took 499 ms with 100,000 documents on the EPYC 9684X, and 878 ms with 1,000,000.
 
