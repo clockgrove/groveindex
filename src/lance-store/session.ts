@@ -25,11 +25,13 @@ export const cacheLimit = (): number => limitSetting ?? defaultCacheLimit();
 /** The part of the cache limit that is for indexes. */
 export const indexCacheLimit = (limit = cacheLimit()): number => Math.floor((limit * 3) / 4);
 
-/** What LanceDB's caches may hold, and hold now. */
-export const cacheUse = () => ({
+/**
+ * What LanceDB's caches may hold. What they hold now is not told: LanceDB adds up every entry for
+ * that, with the whole server waiting, which took over a second once they were gigabytes.
+ */
+export const cacheLimits = () => ({
   index: indexCacheLimit(),
   metadata: cacheLimit() - indexCacheLimit(),
-  used: Number(shared?.session.sizeBytes() ?? 0),
 });
 
 /** One session for the process: three quarters of the limit for the index cache, the rest for metadata. */

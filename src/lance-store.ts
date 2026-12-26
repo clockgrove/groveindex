@@ -26,7 +26,7 @@ export {
   retired,
 } from "./lance-store/layout.ts";
 export { QUEUE_FOLDER } from "./lance-store/queue-files.ts";
-export { cacheLimit, cacheUse, setCacheLimit } from "./lance-store/session.ts";
+export { cacheLimit, cacheLimits, setCacheLimit } from "./lance-store/session.ts";
 
 const importLanceDefault = async (): Promise<LanceModules> => ({
   lancedb: await import("@lancedb/lancedb"),

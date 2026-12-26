@@ -78,26 +78,30 @@ test("a server step keeps fields per document and the last value per field", asy
   // Keep the background job runner from taking the earlier patches before the caller.
   const lock = tryLock(dir, "prepare");
   assert.ok(lock);
-  t.after(() => lock.release());
-  const ledger = new Ledger(dir);
+  // Released before the folder is deleted: Windows deletes no file that is held.
   try {
-    const details = { origin: "push" };
-    ledger.queue({
-      job: "earlier",
-      collection: "default",
-      documents: [
-        { id: "a", kind: "patch", fields: { size: 1, tags: ["a"] }, details },
-        { id: "b", kind: "patch", fields: { shelf: "moved" }, details },
-      ],
-    });
+    const ledger = new Ledger(dir);
+    try {
+      const details = { origin: "push" };
+      ledger.queue({
+        job: "earlier",
+        collection: "default",
+        documents: [
+          { id: "a", kind: "patch", fields: { size: 1, tags: ["a"] }, details },
+          { id: "b", kind: "patch", fields: { shelf: "moved" }, details },
+        ],
+      });
+    } finally {
+      ledger.close();
+    }
+    const reads = countReads(t);
+    assert.equal((await client.patch(["a", "b"], { size: 2 })).patched, 2);
+    assert.deepEqual(reads, { rows: 1, replaced: 1 });
+    assert.deepEqual((await client.get({ id: "a" }))?.fields, { shelf: "a", size: 2, tags: ["a"] });
+    assert.deepEqual((await client.get({ id: "b" }))?.fields, { shelf: "moved", size: 2 });
   } finally {
-    ledger.close();
+    lock.release();
   }
-  const reads = countReads(t);
-  assert.equal((await client.patch(["a", "b"], { size: 2 })).patched, 2);
-  assert.deepEqual(reads, { rows: 1, replaced: 1 });
-  assert.deepEqual((await client.get({ id: "a" }))?.fields, { shelf: "a", size: 2, tags: ["a"] });
-  assert.deepEqual((await client.get({ id: "b" }))?.fields, { shelf: "moved", size: 2 });
 });
 
 test("Server-Timing reports patch reads", async (t) => {

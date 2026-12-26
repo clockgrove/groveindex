@@ -204,7 +204,7 @@ The Worker checks the key or token of every request before it passes it on. With
 
 The server runs until you delete it. The Durable Object looks after it with an alarm every minute, a cron trigger sets that alarm again should it be lost, and:
 
-- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server takes the index over in the bucket and downloads it; nothing that was answered is lost with the old disk. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. A large index takes longer to download: in [our runs](bench.md#measured-on-cloudflare) of the full image on `standard-2`, the first search was answered 20 seconds after a kill with 1,000 documents, 53 with 10,000 and 94 with 100,000. On `standard-4` it was 18, 17 and 44 seconds.
+- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server takes the index over in the bucket and downloads it; nothing that was answered is lost with the old disk. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. A large index takes longer to download: in [our runs](bench.md#measured-on-cloudflare) of the full image on `standard-4`, the first search was answered 14 seconds after a kill with 1,000 documents, 30 with 10,000, and 71 to 129 with 100,000.
 - **It repairs a damaged index.** A server that finds a file of its index missing or unreadable ends, and the next one [restores the index from the bucket](operations.md#a-damaged-index).
 - **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes, or when you deploy a change. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
 
@@ -284,17 +284,18 @@ The button runs the same `npm run deploy`, so the server is asked for in the are
 
 ### Size and cost
 
-`SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-4` by default, the size we recommend for the full image. The full image needs at least `standard-2`, and the slim image also fits `basic`. Change it and deploy again, and the server is replaced. A large index needs more processors to answer fast: with 100,000 documents and four searches at a time, 95% of the searches by words took up to about 1.8 seconds on `standard-2` and 0.5 on `standard-4` ([all sizes measured](bench.md#measured-on-cloudflare)).
+`SERVER_SIZE` in `wrangler.jsonc` is the Container's size: `standard-4` by default, the size we recommend for the full image. The full image needs at least `standard-2`, and the slim image also fits `basic`. Change it and deploy again, and the server is replaced. A large index needs more processors to answer fast.
 
-Of the sizes measured `standard-4` is the smallest on which 95% of searches by words were answered within 500 ms for every number of documents, with four searches at a time. `standard-2` stays within that up to about 1,000 documents. [Measured](bench.md#measured-on-cloudflare) on 2026-12-24, in milliseconds:
+[Measured](bench.md#measured-on-cloudflare) on 2026-12-25 on `standard-4`, with four searches at a time. Milliseconds within which 95% were answered:
 
-| Documents | `standard-2`, 95% within | `standard-2`, one at a time | `standard-4`, 95% within | `standard-4`, one at a time |
-| ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 480 | 162 | 421 | 148 |
-| 10,000 | 1,035 | 213 | 334 | 141 |
-| 100,000 | 1,808 | 424 | 462 | 163 |
+| Documents | Words | An example picture |
+| ---: | ---: | ---: |
+| 1,000 | 668 | 1,517 |
+| 10,000 | 505 | 647 |
+| 100,000, on a newer machine | 736 | 809 |
+| 100,000, on an older, busier one, two runs | 1,402 and 1,744 | 1,887 and 2,296 |
 
-"One at a time" is the median. `standard-3` was not measured. A search with an example picture takes longer: 95% within 902 to 1,136 ms on `standard-4`, and 2,231 ms or more on `standard-2`.
+Cloudflare picks the machine at each start, and it offers no choice of the processor, so the same server can be twice as slow or more after a restart. Two of our three runs with 100,000 documents were on such a machine. The [server's metrics](operations.md#metrics) show how long searches take. For steady speed, run it [with Docker](#on-a-docker-host) on a machine whose processors are yours alone. 1,000,000 documents need such a machine too: their index is larger than a Container's disk.
 
 The size sets the largest document the server takes, because reading a large text takes about ten times its size in memory. It also sets the price. A month is for a server that runs all of it:
 
@@ -322,7 +323,7 @@ Disk and memory can also be sized apart. Give each part a number of its own in p
 
 Cloudflare allows [at most](https://developers.cloudflare.com/containers/platform/limits/) 8 processors, 24 GiB of memory and 40 GB of disk, and raises that on request. The image counts toward the disk, and the index needs [three times its own size](operations.md#disk-space).
 
-For 100,000 documents, that depends on what they are. Those of [our runs](bench.md#measured-on-cloudflare), texts and images, take 2.85 GB, so the index needs 8.6 GB beside the image: `basic` and `standard-1` are too small. Recordings and videos have more parts than a text and take more.
+For 100,000 documents, that depends on what they are. Those of [our runs](bench.md#measured-on-cloudflare), texts, images, and a few recordings and videos, take 4.6 GB, so the index needs 14 GB beside the image: use `standard-4`. Recordings and videos have more parts than a text and take more.
 
 On a GitHub runner with 16 GB of memory, the full image was ready 4.7 seconds after its start, with an empty index. After a first save and search the container used 2.6 GiB of memory.
 
