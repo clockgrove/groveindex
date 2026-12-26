@@ -14,7 +14,9 @@ const words = "lantern";
 async function searches() {
   const dir = await tempDir("collection-words");
   const indexes: LocalIndex[] = [];
+  let server: Awaited<ReturnType<typeof startServer>> | undefined;
   after(async () => {
+    await server?.close();
     for (const index of indexes) await index.close();
     await cleanup(dir);
   });
@@ -35,7 +37,7 @@ async function searches() {
       {
         route: "openai",
         vendor: "openai",
-        model: "text-embedding-3-small",
+        model: "text-embedding-3-large",
         retention: "provider-terms",
         key: { keyEnv: "K" },
         env: { K: "test" },
@@ -57,10 +59,10 @@ async function searches() {
       },
     ]);
   }
-  const server = await startServer({ indexes, keys });
-  after(() => server.close());
+  server = await startServer({ indexes, keys });
+  const { url } = server;
   const clients = indexes.map(
-    ({ collection }) => new GroveIndexClient({ url: server.url, key: bearer, collection }),
+    ({ collection }) => new GroveIndexClient({ url, key: bearer, collection }),
   );
   requests.length = 0;
   const plain = await findAcross(clients, { words });
