@@ -4,8 +4,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { connect } from "@lancedb/lancedb";
-import { documentsTableName } from "../src/lance-store.ts";
-import { ScriptedEmbedder } from "../src/scripted.ts";
+import { DOCUMENTS } from "../src/lance-store/layout.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 async function fixture(t: TestContext) {
@@ -57,12 +56,17 @@ test("a large first index builds the vector index with empty stderr", async (t) 
   assert.equal(stderr, "");
 
   const db = await connect(join(folder, ".gidx"));
-  const table = await db.openTable(documentsTableName([new ScriptedEmbedder()]));
   try {
-    const indices = await table.listIndices();
-    assert.ok(indices.some((i) => i.columns.some((c) => c.startsWith("vec_"))));
+    const name = (await db.tableNames()).find((n) => n.startsWith(DOCUMENTS));
+    assert.ok(name);
+    const table = await db.openTable(name);
+    try {
+      const indices = await table.listIndices();
+      assert.ok(indices.some((i) => i.columns.some((c) => c.startsWith("vec_"))));
+    } finally {
+      table.close();
+    }
   } finally {
-    table.close();
     db.close();
   }
 });
