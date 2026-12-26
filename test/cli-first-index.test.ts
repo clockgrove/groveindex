@@ -42,3 +42,14 @@ test("index reports a damaged LanceDB vector table", async (t) => {
   assert.equal(status, 1);
   assert.match(stderr, /^error store_corrupt: The index is damaged/m);
 });
+
+test("a large first index builds the vector index with empty stderr", async (t) => {
+  const { folder, index } = await fixture(t);
+  // Each section makes a part. Repeated vectors leave clusters empty during training.
+  const note = "## Section\n\nRepeated text.\n\n".repeat(400);
+  for (let i = 0; i < 32; i++) await writeFile(join(folder, `${i}.md`), note);
+  const { status, stdout, stderr } = index();
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /^indexed: 33 written, 0 removed,/);
+  assert.equal(stderr, "");
+});
