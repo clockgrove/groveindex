@@ -1,25 +1,50 @@
-import { fork } from "node:child_process";
+import { type ChildProcess, fork } from "node:child_process";
 import { extname } from "node:path";
 import type { Timing } from "./work.ts";
+
+let warned = false;
 
 /**
  * A large IVF training job can occupy LanceDB's runtime for seconds at a time. Node
  * worker threads share the native runtime too. Give the build its own process and
  * let the OS favour saves. The caller keeps the folder's upkeep lock until exit.
  */
-export function buildVector(dir: string, table: string, column: string): Promise<Timing> {
-  return new Promise((resolve, reject) => {
+export async function buildVector(
+  dir: string,
+  table: string,
+  column: string,
+  inProcess: () => Promise<void>,
+): Promise<Timing | void> {
+  const fallback = () => {
+    if (!warned) {
+      warned = true;
+      console.warn("Vector index worker could not start. Building the index in-process.");
+    }
+    return inProcess();
+  };
+  let child: ChildProcess;
+  try {
     const worker = new URL("./vector-worker" + extname(import.meta.filename), import.meta.url);
-    const child = fork(worker, [dir, table, column], {
-      execArgv: [],
-    });
+    child = fork(worker, [dir, table, column], { execArgv: [] });
+  } catch {
+    return fallback();
+  }
+
+  return new Promise((resolve, reject) => {
+    let started = false;
     let result: Timing | string | undefined;
-    child.once("message", (message: Timing | string) => {
-      result = message;
+    let failure: Error | undefined;
+    child.on("message", (message: true | Timing | string) => {
+      if (message === true) started = true;
+      else result = message;
     });
-    child.once("error", reject);
+    child.on("error", (error) => {
+      failure = error;
+    });
     child.once("close", (code, signal) => {
-      if (typeof result === "string") reject(new Error(result));
+      if (!started) resolve(fallback());
+      else if (typeof result === "string") reject(new Error(result));
+      else if (failure) reject(failure);
       else if (code === 0 && result) resolve(result);
       else reject(new Error(`Vector index build ended without a result (${signal ?? code})`));
     });

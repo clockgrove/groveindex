@@ -332,12 +332,13 @@ export abstract class LanceUpkeep extends LanceErasure {
         try {
           if (low) await this.pruneHeld(turn.did, rowsName, cutoff);
           else {
-            for (const column of await this.vectorsDue(t))
+            for (const column of await this.vectorsDue(t)) {
+              const inProcess = () =>
+                t.createIndex(column, { config: this.vectorIndex(), replace: true });
               await noted(turn.did, { kind: "indexes", table: rowsName, t, column }, () =>
-                now
-                  ? t.createIndex(column, { config: this.vectorIndex(), replace: true })
-                  : buildVector(this.dir, rowsName, column),
+                now ? inProcess() : buildVector(this.dir, rowsName, column, inProcess),
               );
+            }
             const { before } = await this.staying(rowsName, t, cutoff);
             await noted(turn.did, { kind: "merge", table: rowsName, t }, () =>
               mergeFiles(t, before, !now),

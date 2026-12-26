@@ -19,9 +19,15 @@ async function build(dir: string, name: string, column: string) {
   try {
     const table = await db.openTable(name);
     try {
+      const config = vectorIndexOf(lance);
+      // Flush the start marker before writing. Even a fatal exit during
+      // createIndex must never cause the parent to repeat the build.
+      await new Promise<void>((resolve, reject) => {
+        process.send!(true, (error: Error | null) => (error ? reject(error) : resolve()));
+      });
       const startedAt = Date.now();
       const began = performance.now();
-      await table.createIndex(column, { config: vectorIndexOf(lance), replace: true });
+      await table.createIndex(column, { config, replace: true });
       return { startedAt, ms: performance.now() - began };
     } finally {
       table.close();

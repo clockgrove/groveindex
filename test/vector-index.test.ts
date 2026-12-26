@@ -398,6 +398,23 @@ test("a filter whose matches lie together finds the nearest of them from anywher
   }
 });
 
+test("background upkeep builds the vector index when the worker cannot start", async (t) => {
+  const { store, covered } = await setUp(t);
+  const warn = t.mock.method(console, "warn", () => {});
+  const executable = process.execPath;
+  try {
+    process.execPath = executable + ".missing";
+    await store.upsert(rows(0, 11_000));
+    store.upkeepSoon();
+    await store.idle();
+    assert.equal(await covered(SPACE), 11_000);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(String(warn.mock.calls[0]!.arguments[0]), /in-process/);
+  } finally {
+    process.execPath = executable;
+  }
+});
+
 test("a large collection gets a vector index, and searches miss no new or filtered row", {
   timeout: 120_000,
 }, async (t) => {

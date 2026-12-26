@@ -371,7 +371,7 @@ Saves go on beside the folder's upkeep and the publishes of its copy, and share 
 }
 ```
 
-One upkeep can do several things. To see which ran beside a save, compare its time with each entry of `work`. Background vector builds run one column at a time in a child process so the server keeps its LanceDB threads for other requests. The child inherits the server’s thread settings and asks the operating system for below-normal priority so saves get processor time first when both are busy.
+One upkeep can do several things. To see which ran beside a save, compare its time with each entry of `work`. Background vector builds run one column at a time in a child process so the server keeps its LanceDB threads for other requests. The child inherits the server’s thread settings and asks the operating system for below-normal priority so saves get processor time first when both are busy. If the worker cannot start or load, GroveIndex warns once and builds in the calling process. Saves can take longer during that build.
 
 | Field | What it is |
 | --- | --- |
