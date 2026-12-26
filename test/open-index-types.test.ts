@@ -4,11 +4,12 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { GroveIndexClient } from "../src/client.ts";
 import { openIndex } from "../src/index.ts";
 
 const root = join(import.meta.dirname, "..");
 const project = mkdtempSync(join(tmpdir(), "open-index-types-"));
-const tsc = join(root, "node_modules/.bin/tsc");
+const tsc = join(root, "node_modules/typescript/bin/tsc");
 
 after(() => rmSync(project, { recursive: true, force: true }));
 
@@ -22,8 +23,8 @@ before(() => {
   );
   symlinkSync(join(root, "node_modules"), join(project, "node_modules"), "junction");
   execFileSync(
-    tsc,
-    ["-p", "tsconfig.build.json", "--emitDeclarationOnly", "--outDir", join(project, "dist")],
+    process.execPath,
+    [tsc, "-p", "tsconfig.build.json", "--emitDeclarationOnly", "--outDir", join(project, "dist")],
     { cwd: root, stdio: "inherit" },
   );
 });
@@ -31,8 +32,9 @@ before(() => {
 function compile(source: string) {
   writeFileSync(join(project, "caller.ts"), source);
   execFileSync(
-    tsc,
+    process.execPath,
     [
+      tsc,
       "--ignoreConfig",
       "--strict",
       "--noEmit",
@@ -63,14 +65,23 @@ test("folder removal accepts the documented calls", () => {
 
 test("server methods match the client", async () => {
   const remote = await openIndex({ backend: "server", url: "http://localhost", key: "key" });
-  for (const name of ["finishRemoval", "close", "localPaths"]) assert.equal(name in remote, false);
+  assert.ok(remote instanceof GroveIndexClient);
+  assert.equal(typeof remote.findCollections, "function");
+  for (const name of ["finishRemoval", "close", "localPaths", "ready", "format", "hasMedia"])
+    assert.equal(name in remote, false);
   assert.equal(typeof remote.reindex, "function");
   assert.equal(typeof remote.controlReindex, "function");
   compile(`
     import { openIndex } from "@clockgrove/groveindex";
     ${server}
-    await remote.reindex();
-    await remote.controlReindex("start");
+    await remote.reindex?.();
+    await remote.controlReindex?.("start");
+    // @ts-expect-error a server has no local readiness probe
+    await remote.ready();
+    // @ts-expect-error a server has no local format probe
+    await remote.format();
+    // @ts-expect-error a server has no local media probe
+    await remote.hasMedia({ sha256: "a".repeat(64) });
     // @ts-expect-error only a local index finishes removal
     await remote.finishRemoval();
     // @ts-expect-error no local paths on a client
@@ -82,6 +93,7 @@ test("server methods match the client", async () => {
 
 test("guides cover shared and backend-specific calls", () => {
   compile(`
+    import { GroveIndexClient } from "@clockgrove/groveindex/client";
     import { openIndex, ScriptedEmbedder, type SyncRequest } from "@clockgrove/groveindex";
     ${folder}
     ${server}
@@ -109,8 +121,17 @@ test("guides cover shared and backend-specific calls", () => {
       await opened.controlJob(job, "pause");
       await opened.exampleVector({ id });
     }
-    await remote.reindex();
-    await remote.controlReindex("switch");
+    await remote.reindex?.();
+    await remote.controlReindex?.("switch");
+    if (remote instanceof GroveIndexClient) {
+      await remote.findCollections(["photos", "notes"], { words: "lantern" });
+      await remote.reindex();
+      await remote.controlReindex("start");
+    }
+    const sha256 = "a".repeat(64);
+    await index.hasMedia?.({ sha256, deadlineMs: 5 });
+    await index.format?.({ deadlineMs: 5 });
+    await index.ready?.({ deadlineMs: 5 });
     await index.localPaths([id]);
     await index.close();
   `);
@@ -120,6 +141,13 @@ test("compatibility with existing Index and LocalIndex objects", () => {
   compile(`
     import { openIndex, type Index, type LocalIndex, type OpenIndexOptions } from "@clockgrove/groveindex";
     declare const options: OpenIndexOptions;
+    declare const folderOptions: Extract<OpenIndexOptions, { backend: "local" }>;
+    declare function wrap(index: Index): Index;
+    declare function showButton(): void;
+    let inferred = await openIndex({ backend: "server", url: "http://localhost", key: "key" });
+    if (inferred.controlReindex) showButton();
+    inferred = wrap(inferred);
+    inferred = await openIndex(folderOptions);
     const common: Index = await openIndex(options);
     // Carry forward the existing private symbol alongside the 1.0.0 required methods.
     declare const methods: Pick<Index, Extract<keyof Index, symbol> |
