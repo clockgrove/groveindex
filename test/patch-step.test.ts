@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Query } from "@lancedb/lancedb";
 import { GroveIndexClient } from "../src/client.ts";
+import { tryLock } from "../src/ledger-lock.ts";
 import { Ledger } from "../src/ledger.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -74,7 +75,10 @@ test("a server patch reads once for all 64 documents and once for their replacem
 
 test("a server step keeps fields per document and the last value per field", async (t) => {
   const { client, dir } = await setup(t, ["a", "b"]);
-  // A caller picks up earlier patches left waiting by another program.
+  // Keep the background job runner from taking the earlier patches before the caller.
+  const lock = tryLock(dir, "prepare");
+  assert.ok(lock);
+  t.after(() => lock.release());
   const ledger = new Ledger(dir);
   try {
     const details = { origin: "push" };

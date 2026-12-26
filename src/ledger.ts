@@ -659,7 +659,7 @@ export class Ledger {
        WHERE NOT EXISTS (SELECT 1 FROM documents e WHERE e.collection = d.collection AND e.id = d.id
          AND e.state = 'waiting' AND e.seq < d.seq
          AND (d.kind = 'put' OR (e.kind = 'patch' AND
-           (d.kind <> 'patch' OR ? = 0 OR e.seq NOT IN (SELECT seq FROM eligible)))))
+           (d.kind <> 'patch' OR ? = 0 OR NOT EXISTS (SELECT 1 FROM eligible p WHERE p.seq = e.seq)))))
        AND NOT (d.kind = 'put' AND EXISTS (SELECT 1 FROM documents l
          WHERE l.collection = d.collection AND l.id = d.id AND l.state = 'waiting'
          AND l.seq > d.seq AND l.kind <> 'put'))
