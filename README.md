@@ -358,6 +358,19 @@ A key is read only from the environment variable you name. [Hosted embedders](do
 | See every network call                                | [What leaves the machine](docs/privacy.md) |
 | See how quality and speed are measured                | [Search bench](docs/bench.md)              |
 
+## Built on
+
+GroveIndex turns media into something you can search, and these projects do much of the work:
+
+- **Search and storage:** [LanceDB](https://github.com/lancedb/lancedb) holds the index and searches its words and vectors. [GroveStore](https://github.com/clockgrove/grovestore) lets a server read files you keep in a folder or a bucket.
+- **Reading files:** [GroveConvert](https://github.com/clockgrove/groveconvert) turns documents, email and speech into text with page numbers and times. Its README [names the parsers it uses](https://github.com/clockgrove/groveconvert#built-on). [FFmpeg](https://ffmpeg.org) decodes audio and video.
+- **Models:** [SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224) by Google (images), [CLAP](https://huggingface.co/laion/clap-htsat-unfused) by LAION (sound), [Bekko](https://huggingface.co/hotchpotch/bekko-embedding-v1-a25m) by Yuichi Tateno (text), and [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA with [Silero VAD](https://github.com/snakers4/silero-vad), or [Whisper](https://github.com/openai/whisper) by OpenAI (speech).
+- **Running the models:** [Transformers.js](https://github.com/huggingface/transformers.js) by Hugging Face, [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [ONNX Runtime](https://github.com/microsoft/onnxruntime).
+- **Web pages and feeds:** [Playwright](https://playwright.dev) captures pages in a headless Chromium, [htmlparser2](https://github.com/fb55/htmlparser2) reads sitemaps, and [Feedsmith](https://github.com/macieklamberski/feedsmith) reads podcast feeds.
+- **Agents and servers:** the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [Hono](https://hono.dev).
+
+[Local models](docs/models.md) lists the licence of each model.
+
 ## Get help
 
 [Open an issue](https://github.com/clockgrove/groveindex/issues) for a bug or a question. Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes. To contribute, or to run from a clone, read [CONTRIBUTING.md](CONTRIBUTING.md).
