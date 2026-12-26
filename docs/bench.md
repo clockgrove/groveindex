@@ -1,8 +1,51 @@
 # Search bench
 
-The bench measures GroveIndex search on a labelled library of images. It lives in `bench/`.
+How well and how fast GroveIndex searches, how that is measured, and how to run each measurement yourself. The results come first, and each links to its method and its conditions. The code is in `bench/`.
+
+## Results
+
+**A server on Cloudflare**, `standard-4`, full image with the local models, 200 searches 4 at a time, on 2026-12-25 ([all rows and conditions](#measured-on-cloudflare)):
+
+| What | Result | Conditions |
+| --- | --- | --- |
+| Search by words, 95% within | 505 ms with 10,000 documents, 736 ms with 100,000 | The newer processors. On an older, shared one 100,000 took 1,402 to 1,744 ms: Cloudflare picks the machine. |
+| Search with an example image, 95% within | 647 ms with 10,000 documents, 809 ms with 100,000 | The same. 1,887 to 2,296 ms on the older processor. |
+| 1,000,000 documents, 95% within | 1,566 ms by words, 1,122 ms with an image | In Docker with 8 processors and 24 GiB, as the index is larger than a Cloudflare container's disk. |
+| A save while searches go on, median | 1,368 ms with 100,000 documents | Notes put one after the other, on the newer processor. 2,881 to 3,188 ms on the older one. |
+| Nearest documents found through the vector indexes | At least 99.5% of the ten nearest | Compared with every vector. |
+| First search after the server is killed | 30 s with 10,000 documents, 71 to 129 s with 100,000 | The new server downloads the index, 459 MB and 4,641 MB. |
+| Answered writes lost in 11 kills | None | The `proof` run. |
+| Four hours of mixed work | No request failed | 10,000 documents. |
+
+**Search quality**, with the default local models:
+
+| What | Result | Where |
+| --- | --- | --- |
+| Documents: right document in the first ten | 0.9970 of 335 questions, mean reciprocal rank 0.9213 | [Document bars](#document-bars) |
+| Documents: first hit is the right document and place | 79.7%, and 88% to 93% with the hosted rerankers of the `gateway` and `cloudflare` routes that have built-in settings | [Rerankers](#rerankers) |
+| Seven languages: mean reciprocal rank | 0.949 in English, 0.842 to 0.932 in the other six | [Language bench](#language-bench) |
+| Sound, speech and video: recall@10 | 1.000 for each, on 25 queries | [Media bars](#media-bars) |
+| Images: the bars a run must meet | By look, recall@10 of at least 0.65; by words, P@5 of at least 0.65 | [Bars](#bars) |
+
+**The store**, on a local disk:
+
+| What | Result | Where |
+| --- | --- | --- |
+| Vector index, 850,000 texts | The same 10 rows as comparing every vector, in 11 ms, from an index of 215 MB | [Vector index](#vector-index) |
+| A patch of 10 documents among 10,000 | Answered in 137 ms, visible to a search in 165 ms (medians) | [Patches of declared fields](#patches-of-declared-fields) |
+| One commit forced to the disk | 21 to 57 ms (median of each of four runs) | [Commits to a folder](#commits-to-a-folder) |
+
+| To run | Read |
+| --- | --- |
+| The image bench | [Method](#method), below |
+| Documents, rerankers, text models, hosted embedders | [Document bench](#document-bench) |
+| Languages | [Language bench](#language-bench) |
+| Sound, speech and video | [Media bench](#media-bench) |
+| A deployed server | [Cloudflare container](#cloudflare-container), [Reproduce the numbers](#reproduce-the-numbers) |
 
 ## Method
+
+The image bench measures search on a labelled library of images.
 
 The labelled library is at least 300 openly licensed images from Wikimedia Commons, in six kinds: photo, screenshot, diagram, illustration, icon and pixel art. A person picked them (`bench/sources.json`). Each carries one kind and one group, what it shows. It now holds 316 images in 45 groups (44 group names: `animals` is a group of illustrations and a group of pixel art): 78 photos, 51 screenshots, 56 diagrams and charts, 42 illustrations, 48 icons and 41 pixel-art images. 203 are CC0 1.0 and 113 CC BY (2.0, 3.0 or 4.0), each credited in `bench/ATTRIBUTION.md`. The pixel-art images are drawn in visible square pixels: planets, symbols, plain shapes, map symbols, animals, everyday objects and small scenes. The library must hold at least 300 images, no kind more than a quarter of them, pixel art at most a sixth, and every group, counted within its kind, at least 3 images (`libraryProblems`, `bench/manifest.ts`). Images are fetched by URL, checked against their sha256, and never committed.
 
@@ -70,7 +113,7 @@ By-words relevance is a model's judgement of each image against each written que
 - The bench refuses to score by words while a query is unpooled, pooled by another embedder, or has an unjudged candidate.
 - A query with fewer than five relevant images divides P@5 by its relevant count.
 
-The committed manifest has no card texts or judgements yet. They come from the hosted run, `bench/workflows/search-bench.yml`, and until then the bench refuses to score by words. The image quality bars were set on the earlier library and are re-set from the hosted run on this one.
+The committed manifest holds no card texts or judgements: the hosted run, `bench/workflows/search-bench.yml`, writes them, and without them the bench refuses to score by words. The image quality bars were set on an earlier library, so the page gives the bars for images and no measured scores.
 
 The paid steps (card texts and judgements) go through the bench's model client, `bench/model-client.ts`. It uses the AI SDK through the AI Gateway. The key is read from `AI_GATEWAY_API_KEY`. The endpoint may be set with `AI_GATEWAY_BASE_URL`. The client refuses before any request when there is no key. `--max-calls` caps each run: 700 vision calls and 2000 judge calls by default. Both steps save the manifest after every answer.
 

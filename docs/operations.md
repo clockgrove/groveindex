@@ -1,6 +1,28 @@
 # Operations
 
-How to check that a GroveIndex [HTTP server](server.md) is healthy, read its log and collect its metrics.
+How to run a GroveIndex [HTTP server](server.md) day to day: how much memory and disk it needs, how to back it up, what to do when something breaks, and how to read its log and metrics.
+
+| To | Read |
+| --- | --- |
+| Check that the server is up and ready | [Health](#health) |
+| Size its memory and disk | [Memory](#memory), [Disk space](#disk-space) |
+| Stop it without losing work | [Stopping](#stopping) |
+| Back up and restore | [Snapshots](#snapshots) for a server with a copy in a bucket, [Back up and restore](#back-up-and-restore) for any other |
+| Survive a lost disk or a lost server | [A copy in a bucket](#a-copy-in-a-bucket), [Two servers](#two-servers-one-that-takes-over) |
+| Recover a damaged index | [A damaged index](#a-damaged-index) |
+| Change the embedder without a gap | [Change the embedder](#change-the-embedder) |
+| Update GroveIndex | [Two releases on one index](#two-releases-on-one-index) |
+| Find out why a request was slow or failed | [Logs](#logs), [Metrics](#metrics) |
+
+A server with a copy and snapshots, the most a single server keeps safe:
+
+```sh
+gidx serve --config server.json --index /data \
+  --copy s3://bucket/index --copy-endpoint https://s3.example.com \
+  --backup s3://other-bucket/snapshots --backup-every 24h
+```
+
+Every flag here is also a setting in the environment, `GROVEINDEX_` and the flag's name, as in `GROVEINDEX_COPY_ENDPOINT` ([gidx serve](cli.md#gidx-serve)).
 
 ## Health
 
@@ -34,7 +56,10 @@ Files, recordings and web pages are read in processes beside the server. The lim
 | 4K video | 0.5 to 0.9 GiB |
 | Web page | 0.2 to 0.7 GiB |
 
-One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. A recording is decoded half an hour at a time, and others may come in between, also while it is transcribed and embedded. Whatever its length, its sound takes about 0.4 GiB on top: up to 173 MB in `/tmp`, which may be in memory, and the rest in the server. The file itself stays on disk, so it may be larger than 2 GiB. Sound whose channels or sample rate change midway takes up to 0.7 GB in `/tmp`, and FFmpeg up to 1.6 GiB. Past about 90 minutes such a recording fails alone with `decode_failed`: convert it to one format first. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait. One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
+- **How many at once.** One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait.
+- **A long recording** is decoded half an hour at a time, and others may come in between, also while it is transcribed and embedded. Whatever its length, its sound takes about 0.4 GiB on top: up to 173 MB in `/tmp`, which may be in memory, and the rest in the server. The file itself stays on disk, so it may be larger than 2 GiB.
+- **Sound whose channels or sample rate change midway** takes up to 0.7 GB in `/tmp`, and FFmpeg up to 1.6 GiB. Past about 90 minutes such a recording fails alone with `decode_failed`: convert it to one format first.
+- **Over the limits.** One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
 
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 
@@ -230,7 +255,21 @@ A release opens, writes and hands back what the release before it wrote: the ind
 
 ## Logs
 
-The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. An `elsewhere` line comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region), one, `unready`, when `/readyz` begins to answer 503 for a new reason, one, `damaged`, when the server finds [its index damaged](#a-damaged-index), and one, `undeleted`, when it [could not delete a replaced file](privacy.md#removed-documents), with the error's kind in `failure`. A [restore of a snapshot](#restore-a-snapshot) ends with one, `restored` or `restore-failed`. An `upkeep` line comes after each upkeep of the folder that changed something, and a `publish` line after each publish to the [copy in a bucket](#a-copy-in-a-bucket) that took more than 2 seconds: they say [what ran beside a slow save](#what-ran-beside-a-slow-save). Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first, as plain text, and a plain line when it takes a copy over: "This server now writes the index's copy." From the library, pass `log` to `startServer` to take the lines yourself.
+The server writes one JSON object per line to stdout. Its `event` says what the line is about:
+
+| `event` | When it is written |
+| --- | --- |
+| `request` | For each request, just before its response is sent. Health probes and `/metrics` scrapes are not logged. |
+| `step` | For each step of an ingest job. |
+| `upkeep` | After each upkeep of the folder that changed something. |
+| `publish` | After each publish to the [copy in a bucket](#a-copy-in-a-bucket) that took more than 2 seconds. With `upkeep`, it says [what ran beside a slow save](#what-ran-beside-a-slow-save). |
+| `unready` | When `/readyz` begins to answer 503 for a new reason. |
+| `damaged` | When the server finds [its index damaged](#a-damaged-index). |
+| `undeleted` | When it [could not delete a replaced file](privacy.md#removed-documents), with the error's kind in `failure`. |
+| `restored`, `restore-failed` | At the end of a [restore of a snapshot](#restore-a-snapshot). |
+| `elsewhere` | At the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region). |
+
+`gidx serve` prints its address first, as plain text, and a plain line when it takes a copy over: "This server now writes the index's copy." From the library, pass `log` to `startServer` to take the lines yourself.
 
 A line never holds query text, a document's id or content, a file name, or a credential. An `unready` line holds the error's message, which can name the index folder, an embedder or a bucket. A collection the server does not have is left out, because its name is the caller's text.
 
@@ -253,7 +292,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 
 | Field | On | What it is |
 | --- | --- | --- |
-| `event` | both | `request`, `step`, `upkeep`, `publish`, `elsewhere`, `unready`, `damaged`, `undeleted`, `restored` or `restore-failed`. |
+| `event` | every line | One of the events above. "Both" in this column means `request` and `step`. |
 | `requestId` | request | A new id, also returned in the `X-Request-Id` response header. |
 | `tenant` | both | Always `default`. |
 | `keyId` | request | The API key's id. |
@@ -429,7 +468,7 @@ A job works in steps, each of up to 64 waiting documents. For a [hosted text mod
 
 A single save sends its own request at once and waits for no other document.
 
-What to watch:
+### What to watch
 
 - `groveindex_store_up` at 0: the store is unreachable.
 - `groveindex_ingest_oldest_item_age_seconds` rising while `groveindex_ingest_steps_total` stands still: jobs are stuck, or paused by a caller.

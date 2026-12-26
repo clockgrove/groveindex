@@ -1,6 +1,21 @@
 # Access
 
-Every HTTP request but the three [health probes](server.md#warm-up-and-health) needs `Authorization: Bearer <credential>`. Use an API key or a [signed token](#signed-tokens). An API key looks like `gidx_<tenantId>_<keyId>_<secret>`. The server selects the tenant from the key. The tenant is `default`, and its id is public. An unknown tenant, an unknown key id and an incorrect secret all return the same 401 `unauthorized`. A valid key outside its permissions gets 403 `forbidden`. `/metrics` takes [its own credential](operations.md#metrics) and no other.
+Who may call a GroveIndex server, and how to limit what each caller reads: API keys, signed tokens for an app's users, and filters that every read must match.
+
+| To | Use |
+| --- | --- |
+| Let a program search, or change, the index | An [API key](#configure-keys) with scope `read` or `write` |
+| Limit a key to some collections or documents | `--collections` and a [base filter](#base-filters) |
+| Give each user of an app a short-lived credential of their own | A [signed token](#signed-tokens) |
+| See what a credential may call | [Route permissions](#route-permissions) |
+| Let a scraper read the metrics | A [metrics credential](operations.md#metrics) |
+
+Every HTTP request but the three [health probes](server.md#warm-up-and-health) needs `Authorization: Bearer <credential>`, with an API key or a [signed token](#signed-tokens).
+
+- An API key looks like `gidx_<tenantId>_<keyId>_<secret>`. The server selects the tenant from the key. The tenant is `default`, and its id is public.
+- An unknown tenant, an unknown key id and an incorrect secret all return the same 401 `unauthorized`.
+- A valid key outside its permissions gets 403 `forbidden`.
+- `/metrics` takes [its own credential](operations.md#metrics) and no other.
 
 ## Configure keys
 
@@ -135,4 +150,4 @@ A `baseFilter` is an array of structured filter terms. The server ANDs all its t
 
 Hidden ids, URIs and hashes behave like unknown ones. Example hashes resolve only through visible rows. Full-text scoring can still reveal aggregate term statistics across the corpus.
 
-Use `index.get({ id })` or `gidx get <id>` to read a stored document or receive `null`. Use `index.list({ limit, offset })` or `gidx list --limit 20 --offset 0` for pages in id order. Pass the returned `nextOffset` as the next offset until absent. Pages default to 20 documents and allow 1 to 1000. Both commands accept repeatable `--where` and return stored fields without vectors.
+To check what a filtered credential sees, read with it: [`gidx get`](cli.md#gidx-get) answers `null` for a hidden document, and [`gidx list`](cli.md#gidx-list) pages through the visible ones, as `index.get` and `index.list` do.

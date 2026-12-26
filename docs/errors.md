@@ -1,6 +1,14 @@
 # Errors
 
-Every failure is a `GroveIndexError` with a stable `code`, a `message`, a `hint` that names the fix when there is one, and `details`. The same shape reaches every surface:
+Every error code, its HTTP status, what it means and how to fix it. Search this page for the code you got.
+
+Every failure is a `GroveIndexError` with a stable `code`, a `message`, a `hint` that names the fix when there is one, and `details`:
+
+```json
+{ "error": { "code": "not_found", "message": "Unknown job.", "details": {} } }
+```
+
+The same shape reaches every surface:
 
 - **Library:** `catch (e) { if (e instanceof GroveIndexError) ... e.code }`
 - **Command line:** exit code 1 and `error <code>: <message>`, then `hint: <hint>`. With `--json`, `{ "error": { ... } }` on stderr.
@@ -10,6 +18,21 @@ Every failure is a `GroveIndexError` with a stable `code`, a `message`, a `hint`
 A server of a later version can send a code not in this table. Over HTTP, treat it by its status. The client passes it on unchanged with its message, hint and details but not the status, so a client user goes by its message and hint.
 
 An unexpected failure that is not a `GroveIndexError` shows as code `internal` on the command line, in MCP and over HTTP. From the library it arrives as the error it is.
+
+## Which errors to send again
+
+| Code | Send it again? |
+| --- | --- |
+| `store_locked` | Yes, a read or a write: nothing was written. Not on a server that no longer writes its copy (`details.lacking`): send the write to the server that does. |
+| `quota_exceeded`, `rate_limited` | Yes, after `details.retryAfterMs` when it is there. |
+| `unavailable` | Yes, in a few seconds. A save that got it may have been kept, and sending it again is safe. |
+| `remote_failed` from a server that could not be reached | Yes. A write may have been done: putting the same document or removing the same id twice changes nothing. |
+| `deadline_exceeded` | Yes, with more time. |
+| Every other code | No: change the request, the settings or the index first, as the table below says. |
+
+The [GroveIndex client](library.md#the-groveindex-client) does the first four by itself: it tries a read again up to `retries` times (3 by default) with growing pauses, and a write only after `store_locked`.
+
+## Codes
 
 | Code | HTTP | Means | Fix |
 | --- | --- | --- | --- |

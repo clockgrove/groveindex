@@ -1,59 +1,129 @@
 # Command line
 
-`gidx` indexes and searches a plain folder, and serves it over HTTP or MCP. The [README](../README.md#quick-start) shows how to install it.
+Every `gidx` command, its options, its output and the environment variables it reads. The [README](../README.md#quick-start) shows how to install it.
+
+```sh
+gidx setup                     # once: install the local models, FFmpeg and the browser
+gidx index ~/photos            # bring the index up to date with the folder
+gidx find red lantern --folder ~/photos
+```
+
+To try a command with no download, add `--embedder scripted`: it embeds with a deterministic stand-in, so the ranking means little and everything else works.
+
+| To | Use |
+| --- | --- |
+| Install or check the models | [`setup`](#gidx-setup), [`status`](#gidx-status) |
+| Index a folder, web pages or podcast feeds | [`index`](#gidx-index) |
+| Search | [`find`](#gidx-find), [`outliers`](#gidx-outliers), [`find-public`](#gidx-find-public) |
+| Add, change or remove documents by id | [`put`](#gidx-put), [`patch`](#gidx-patch), [`remove`](#gidx-remove), [`erase`](#gidx-erase), [`job`](#gidx-job) |
+| Read what is stored | [`get`](#gidx-get), [`list`](#gidx-list), [`collections`](#gidx-collections) |
+| Run a server | [`serve`](#gidx-serve), [`keys new`](#gidx-keys-new), [`token`](#gidx-token), [`warm`](#gidx-warm), [`reindex`](#gidx-reindex) |
+| Keep a server's index safe | [`snapshot`](#gidx-snapshot), [`snapshots`](#gidx-snapshots), [`restore`](#gidx-restore), [`adopt`](#gidx-adopt) |
+| Give an agent the index | [`mcp`](#gidx-mcp) |
+
+Every command takes the [global options](#global-options), prints JSON with `--json`, and exits 0 when it worked and 1 when it failed ([Output and errors](#output-and-errors)).
 
 ## Global options
 
-Every command takes these. Put them before or after the command name.
+Every command takes these. Put them before or after the command name:
+
+```sh
+gidx --folder ~/photos find red lantern
+gidx find red lantern --folder ~/photos --json
+```
+
+Each group below has a table of its options. [Hosted embedders](hosted.md) and [Local models](models.md) say which models to name.
+
+### Where things are
 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `--folder <dir>` | the current folder | The folder to index. The local index goes in it. |
 | `--index <dir>` | `<folder>/.gidx` | The local index's folder, as a path. |
 | `--collection <name>` | `default` | The collection to use. |
+| `--models <dir>` | see below | Where the models are kept. |
+| `--state <dir>` | see below | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice. |
+
+### A server in place of the local index
+
+| Option | Default | What it does |
+| --- | --- | --- |
 | `--server <url>` | none | Use a GroveIndex server instead of the local index. |
 | `--server-key-env <name>` | `GROVEINDEX_API_KEY` | The environment variable that holds the server's API key. |
-| `--models <dir>` | see below | Where the models are kept. |
-| `--device <mode>` | `GROVEINDEX_DEVICE` or `auto` | Local inference device (`auto` or `cpu`). |
-| `--state <dir>` | see below | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice. |
+
+### The embedder
+
+| Option | Default | What it does |
+| --- | --- | --- |
 | `--embedder <name>` | `siglip2` | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`. |
 | `--embedder-key-env <name>` | none | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`. |
 | `--embedder-profile <name>` | none | The AWS profile for a `bedrock` embedder, in place of a key variable. |
 | `--embedder-dimension <n>` | the model's | The hosted embedder's vector dimension. |
 | `--embedder-region <region>` | none | The hosted embedder's region. Required for `bedrock`. |
+
+### A local text model server
+
+| Option | Default | What it does |
+| --- | --- | --- |
 | `--text-url <url>` | none | OpenAI-compatible base URL for the [local text model](hosted.md#local-model-servers), for example `http://127.0.0.1:11434/v1`. Requires `--text-model`. |
 | `--text-model <name>` | none | Model served at `--text-url`. Replaces the Bekko passage encoder for documents, transcripts and queries. |
 | `--text-key-env <name>` | none | Environment variable holding the text server's bearer key. |
 | `--text-dimension <n>` | detected | Expected vector length. Supply it to skip the dimension probe. |
 | `--allow-public-text` | off | Permit sending text outside localhost, loopback and private IP literals. See [privacy](privacy.md). |
-| `--space <name>` | none | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Local index only. Needs `--space-key-env`. |
+
+### A hosted text space
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--space <name>` | none | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Needs `--space-key-env`. For a local index or `gidx serve`, not with `--server`. |
 | `--space-key-env <name>` | none | The environment variable that holds the hosted space's key. |
 | `--space-dimension <n>` | the model's | The hosted space's vector dimension. |
 | `--space-region <region>` | none | The hosted space's region (`bedrock`). |
-| `--reranker <name>` | `none` | What reorders the best hits of a words search: `none`, `bundled` for the local model, or a [hosted reranker](models.md#hosted-rerankers), as `<route>/<vendor>/<model>`. Local index only. |
+
+### The reranker
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--reranker <name>` | `none` | What reorders the best hits of a words search: `none`, `bundled` for the local model, or a [hosted reranker](models.md#hosted-rerankers), as `<route>/<vendor>/<model>`. For a local index or `gidx serve`, not with `--server`: a server reranks as it was started. |
 | `--reranker-key-env <name>` | By route | The environment variable that holds the hosted reranker's key: by default `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` or `CLOUDFLARE_API_TOKEN`. The `cloudflare` route also reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`. |
-| `--ffmpeg <path>` | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for video and for audio other than WAV. |
+
+### Media and local models
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--device <mode>` | `GROVEINDEX_DEVICE` or `auto` | Local inference device (`auto` or `cpu`). |
+| `--ffmpeg <path>` | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for video and for audio other than WAV. Without either, the one `gidx setup` installed. |
 | `--scene-threshold <x>` | `0.4` | The scene-change threshold for video frames, above 0 and below 1. Higher keeps fewer frames. |
 | `--frame-every <seconds>` | `10` | The longest gap between kept video frames, so a still shot still yields frames. |
 | `--language <code>` | detected per document | The language of the collection's speech, such as `fr`. Without it, Whisper detects each recording's. A language the speech model does not know is reported, and its words are not indexed. |
 | `--speech <id>` | the recorded choice, else `parakeet-tdt-0.6b-v3` | The [speech model](models.md#the-language-of-recordings): `parakeet-tdt-0.6b-v3`, for English and other European languages, or `whisper-large-v3-turbo` for any other. At `gidx setup` it records the choice in `<models>/speech.json` and installs that model; on other commands it picks the model for that run. |
+
+### What may leave the machine
+
+| Option | Default | What it does |
+| --- | --- | --- |
 | `--allow-retention` | off | Let a hosted model run under its provider's retention terms (`"provider-terms"`): the hosted embedder (`--embedder`, and `--next-embedder` of `serve`), the hosted space (`--space`), the hosted reranker (`--reranker`), the hosted converters `index --convert-with` names and the capture service `index --capture-with` names. Without it, a hosted model that needs it fails with a message naming `--allow-retention`. |
 | `--no-embed-words` | words are sent | Never send a search's words to a hosted embedder unless the request asks (`--embed-query`). `GROVEINDEX_EMBED_WORDS=false` does the same for `gidx serve`. |
+
+### Output
+
+| Option | Default | What it does |
+| --- | --- | --- |
 | `--json` | off | Print JSON. Errors go to stderr as JSON. |
 | `-V`, `--version` | | Print the version. |
 | `-h`, `--help` | | Print help, for `gidx` or one command. |
+### How the defaults are chosen
 
-By default local models try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64 and use CPU elsewhere. A provider failure produces a warning and a CPU retry. Run `gidx --device cpu index` to force CPU once or set `GROVEINDEX_DEVICE=cpu` for subsequent commands. The flag takes precedence, so `--device auto` restores automatic selection for one command.
+- **State directory.** The first of `--state`, `$GROVEINDEX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`.
+- **Models folder.** The first of `--models`, `$GROVEINDEX_MODELS`, and `models` in `$GROVEINDEX_STATE` or the default state directory. `--state` moves only the feed cache, the web captures and the browser choice.
+- **Device.** Local models try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64, and use the CPU elsewhere. A provider that fails gives a warning and a retry on the CPU. `gidx --device cpu index` forces the CPU once, and `GROVEINDEX_DEVICE=cpu` for every command. The flag wins, so `--device auto` restores the automatic choice for one command. See [Hardware acceleration](models.md#hardware-acceleration).
+- **Models of a local index.** With the default `siglip2`, SigLIP 2 embeds images and [Bekko](models.md) embeds document and transcript passages. The CLAP audio space and the chosen speech model are added once all of their files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
+- **Reranker.** With `--reranker bundled`, a MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten documents of a words search before the limit applies. It is refused beside a hosted embedder or space: use `none` or a hosted reranker there.
 
-The state directory is the first of: `--state`, `$GROVEINDEX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GROVEINDEX_MODELS`, and `models` in `$GROVEINDEX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
+The same embedder options go on every command that opens the index: indexing, searching and `gidx mcp`. An index answers only with the embedders it was built with, so after changing one, run `gidx index --rebuild`.
 
-With the default `siglip2`, the local index uses SigLIP 2 for images and [Bekko](models.md) for document and transcript passages. With `--reranker bundled`, a MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten documents of a local words search before applying the limit. Run `gidx setup` and rebuild indexes created without the text space.
-
-Use `--text-url` and `--text-model` together on a local index. They cannot be combined with `--server` or a hosted text space. Repeat the options for indexing, searching and `gidx mcp`. Rebuild with `gidx index --rebuild` when switching encoders.
-
-Adding a hosted `--space` that accepts text cuts [passages by characters](documents.md#views), for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out Bekko. `--reranker bundled` is refused beside a hosted embedder or space: use `none` or a hosted reranker.
-
-Each command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
+- **`--text-url` and `--text-model`** go together, on a local index or `gidx serve`. They are refused with `--server`, with `--space` and with a hosted `--embedder`.
+- **A hosted `--space`** cuts [passages by characters](documents.md#views), for cost estimates and for indexing. SigLIP 2 still embeds text beside it, and Bekko is left out.
 
 ## Commands
 
@@ -113,7 +183,13 @@ gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 
 Recordings are taken to be in English by default. The default speech model also covers other European languages; for any other language run `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`, which hears the recordings already indexed again. Setup lists each speech model with its size and languages, and [The language of recordings](models.md#the-language-of-recordings) says more.
 
-Everything comes to about 2.3 GB on disk, or 4.6 GB with Whisper. The `speech` piece reports the chosen model's title, revision, bytes and path in `gidx status --json` and in the MCP `setup` and `status` output as `pieces.speech`. The browser's executable is pinned by sha256 per platform and checked after install. Windows x64 FFmpeg is also used on Windows on Arm. The Linux build is under the LGPL, and the macOS and Windows builds are under the GPL. The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). When one is named and exists, setup does not install its own, and the `ffmpeg` piece reports the named one. A model file is downloaded from Hugging Face, and when that host fails, from the mirror on this repository's GitHub releases. The speech models have no mirror. A file already present with the right hash is skipped. On an Intel Mac, setup is refused with `platform_unsupported`.
+Everything comes to about 2.3 GB on disk, or 4.6 GB with Whisper.
+
+- **Downloads.** A model file comes from Hugging Face and, when that host fails, from the mirror on this repository's GitHub releases. The speech models have no mirror. A file already present with the right hash is skipped.
+- **FFmpeg.** The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). When one is named and exists, setup does not install its own, and the `ffmpeg` piece reports the named one. Windows x64 FFmpeg is also used on Windows on Arm. The Linux build is under the LGPL, and the macOS and Windows builds are under the GPL.
+- **Browser.** Its executable is pinned by sha256 per platform and checked after install.
+- **Speech.** The `speech` piece reports the chosen model's title, revision, bytes and path in `gidx status --json` and in the MCP `setup` and `status` output as `pieces.speech`.
+- **Intel Macs.** Setup is refused with `platform_unsupported`.
 
 `--json` prints one object:
 
@@ -151,7 +227,14 @@ Everything comes to about 2.3 GB on disk, or 4.6 GB with Whisper. The `speech` p
 
 `pieces` has one entry for each piece in the table. `ready` is true when every piece is installed and verified.
 
-`--channel <name>`, `--connect <ws-endpoint>` and `--cdp <url>` choose the browser that [web indexing](#index-web-pages) captures with, and the headless shell is installed either way. `--channel chrome` uses an installed Chrome, `--connect` a Playwright browser server and `--cdp` a Chrome DevTools Protocol endpoint; the last two are remote browsers. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it; `gidx setup` with none of the three, and the MCP `setup` tool, keep the recorded choice; delete that file to capture with the headless shell again. An unreachable browser is `browser_missing`.
+| Option | What it does |
+| --- | --- |
+| `--no-local-models` | Install FFmpeg and the browser alone, for an index whose embedder is hosted. |
+| `--channel <name>` | Capture web pages with an installed browser, such as `chrome`. |
+| `--connect <ws-endpoint>` | Capture with a remote Playwright browser server. |
+| `--cdp <url>` | Capture with a remote browser at this Chrome DevTools Protocol endpoint. |
+
+The last three choose the browser that [web indexing](#index-web-pages) captures with, and at most one of them is given. The headless shell is installed either way. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it. `gidx setup` with none of the three, and the MCP `setup` tool, keep the recorded choice. Delete that file to capture with the headless shell again. An unreachable browser is `browser_missing`.
 
 After setup, video and audio other than WAV are indexed with the installed FFmpeg; nothing is fetched while indexing. Scanned PDFs and images (`png`, `jpg`, `jpeg`, `webp`, `gif`) are read by OCR in English on this machine with no setup: GroveConvert's install carries the OCR data.
 
@@ -164,11 +247,34 @@ gidx index ~/photos
 gidx index ~/photos --rebuild    # embed everything again, or recover a damaged index
 ```
 
-The folder argument does the same as `--folder`. With `--server`, the command waits for the [jobs](server.md#ingest-jobs) the server queued, prints each document that failed and then exits 1; `--no-wait` prints the job ids instead. GroveIndex skips Git LFS v1 pointer files and prints a line such as `left out: lamps/lantern.png (lfs_pointer)`. With `--json`, the result lists these files in `leftOut`, each with its relative `path` and `reason` of `"lfs_pointer"`. GroveIndex does not fetch LFS content. Once the real files replace the pointers, run `gidx index` again to index them.
+```text
+indexed: 3 written, 0 removed, 3 images, 0 audio windows and 3 texts embedded, 0 s transcribed
+```
 
-A file whose content cannot be read, such as a damaged recording or an unsupported type, does not stop the run or change the exit code. It is indexed by its name and fields. A file that is gone or can't be opened when its turn comes, or a recording that is replaced while it is read, is reported as changed. What the index held of it stays, and the next run reads it again. A recording in a language the speech model does not know keeps its sound too, and only its words are left out. On a processor without VNNI instructions Whisper can miss speech that repeats: what it heard is indexed, and the run lists the recording. The command prints how many there are and the first 10, as lines such as `not fully read: talks/keynote.mp3 (…)`. With `--json`, the result lists them all in `unread`, each with its `id`, `code` and `message`. A file is reported when it is new or changed, and with `--rebuild`. A file left unread because the [parser sandbox](server.md#ffmpeg-sandbox) could not start is tried again by the next run. An FFmpeg that cannot start stops the run.
+The folder argument does the same as `--folder`. `gidx find` does not re-index, so run `gidx index` again after the folder changes.
 
-Each remaining non-hidden file in the folder and its subfolders is a document:
+| Option | What it does |
+| --- | --- |
+| `--rebuild` | Embed everything again, and capture every web page again. Also recovers a damaged index. |
+| `--convert-with <id>` | A [converter](#converters) to convert documents with, ahead of GroveConvert's own choice. Repeatable. Folder only. |
+| `--no-wait` | With `--server`: print the ids of the [jobs](server.md#ingest-jobs) the server queued in place of waiting for them. |
+| `--url-file <file>`, `--sitemap <url>`, `--ignore-robots`, `--capture-with <id>`, `--dry-run` | [Index web pages](#index-web-pages) in place of the folder. |
+| `--feed <url>`, `--opml <file>` | Index [podcast feeds](#podcast-feeds) in place of the folder. |
+
+With `--server`, the command waits for the jobs the server queued, prints each document that failed and then exits 1.
+
+#### What a run reports
+
+- **Git LFS pointers.** GroveIndex skips Git LFS v1 pointer files and prints a line such as `left out: lamps/lantern.png (lfs_pointer)`. With `--json`, the result lists them in `leftOut`, each with its relative `path` and `reason` of `"lfs_pointer"`. GroveIndex does not fetch LFS content. Once the real files replace the pointers, run `gidx index` again.
+- **A file whose content cannot be read**, such as a damaged recording or an unsupported type, does not stop the run or change the exit code. It is indexed by its name and fields. The command prints how many there are and the first 10, as lines such as `not fully read: talks/keynote.mp3 (…)`. With `--json`, the result lists them all in `unread`, each with its `id`, `code` and `message`. A file is reported when it is new or changed, and with `--rebuild`.
+- **A file that is gone or cannot be opened when its turn comes**, or a recording that is replaced while it is read, is reported as changed. What the index held of it stays, and the next run reads it again.
+- **A recording in a language the speech model does not know** keeps its sound, and only its words are left out.
+- **Whisper on a processor without VNNI instructions** can miss speech that repeats: what it heard is indexed, and the run lists the recording.
+- **A file left unread because the [parser sandbox](server.md#ffmpeg-sandbox) could not start** is tried again by the next run. An FFmpeg that cannot start stops the run.
+
+#### What becomes a document
+
+Each file in the folder and its subfolders is a document, except Git LFS pointers and hidden files:
 
 - Its id is its path relative to the folder, `/`-separated, such as `lamps/lantern.png`.
 - Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image`, `audio` or `video`). There is nothing to configure.
@@ -176,6 +282,8 @@ Each remaining non-hidden file in the folder and its subfolders is a document:
 - A file [`gidx save-public`](#gidx-save-public) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`, read from the hidden sidecar `.<file>.public.json` beside it, and a saved video's poster has `media` `video`. Each is present only when the hit reported it.
 - Its text is its string fields, so words in a path match.
 - Its version is its size and modification time, plus a hash of the sidecar contents when present.
+
+#### Fields of your own
 
 To add fields to any file, put a JSON object beside it in `.<file>.public.json`, including the full filename and extension after the leading dot. This is the same rule [`gidx save-public`](#gidx-save-public) uses. For example, beside `desk.png` put `.desk.png.public.json` containing:
 
@@ -189,21 +297,23 @@ Field names start with an ASCII letter and continue with letters, digits or unde
 
 A saved poster keeps `media` set to `video` while it stays under `public/<provider>/` and its sidecar matches the exact JSON format written by `gidx save-public`. For every provider, `gidxPoster` must match the poster filename, including its extension. If the marker is missing or mismatched, or you reformat the JSON or add fields, the next index run reports `reserved_field` for `media` and uses the poster file’s own media type. Save an older hit without the marker again to restore video classification.
 
+#### Audio, video and documents
+
 A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window, and the speech model hears the whole recording and turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. GroveConvert reads WAV itself and every other format through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
 
 A file with a video extension (`mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `wmv`, `mpg`, `mpeg`, `ts`, `m2ts`, `mts`, `3gp`, `flv`, `ogv`) is video, with `media` `video`. A `ts` or `mts` file is video only when its bytes are an MPEG transport stream; TypeScript is text. FFmpeg keeps its scene-change frames (`select='gt(scene,X)'`, `X` from `--scene-threshold`), its first frame, and a frame at least every `--frame-every` seconds; `showinfo` gives each frame's time. Each kept frame is one `image` view, anchored from its time to the next kept frame's (the last to the video's end). The audio track goes through the audio path above, anchored in the video's own timeline. Without FFmpeg, a video is indexed by its text and fields, `gidx status` says FFmpeg is missing, and the video is decoded at the next `gidx index` once FFmpeg is found.
 
 Every other file is a document. GroveConvert converts it: PDF, Word, PowerPoint, Excel, email, HTML, subtitles, CSV, Markdown, JSON, source code and plain text among others. Its words are searched, and a hit names the page, section, slide, sheet range or moment. [Documents](documents.md#documents-in-a-folder) says how the converter is chosen and what is kept. A file no converter accepts is indexed by its text and fields, and `gidx status` lists it as a warning.
 
-`--convert-with <id>` names a converter to convert with, ahead of GroveConvert's own choice. It is repeatable. `mistral-ocr` is available: it reads its key from `MISTRAL_API_KEY` and sends the document to Mistral's service, and it runs only when named with `--allow-retention` to accept Mistral's retention terms. `--convert-with` applies to a folder only. Conversions are kept in the state directory (`--state`, `GROVEINDEX_STATE`).
+#### Converters
 
-Output:
+`--convert-with <id>` names a converter to convert with, ahead of GroveConvert's own choice. It is repeatable, and applies to a folder only. `mistral-ocr` is available: it reads its key from `MISTRAL_API_KEY` and sends the document to Mistral's service, so it runs only when named, with `--allow-retention` to accept Mistral's retention terms:
 
-```text
-indexed: 3 written, 0 removed, 3 images, 0 audio windows and 3 texts embedded, 0 s transcribed
+```sh
+gidx index ~/scans --convert-with mistral-ocr --allow-retention
 ```
 
-`gidx find` does not re-index. Run `gidx index` after the folder changes.
+Conversions are kept in the state directory (`--state`, `GROVEINDEX_STATE`).
 
 #### Index web pages
 
@@ -306,7 +416,7 @@ gidx find notice period --context 4000             # the pages or sections that 
 | `--passages <n>` | Also print up to this many matching passages of each hit, 1 to 20. |
 | `--context <n>` | Also print up to this many characters of [text around the matches](concepts.md#context) of each hit. |
 | `--embed-query` | Also send an example image or recording to a hosted embedder, which sends it to that service. With `--allow-retention`, the index records the query under `provider-terms` before it is sent. |
-| `--no-embed-query` | Send nothing of this search to a hosted embedder; its spaces are left out and each is named in a `note: <space> left out of the words (<reason>)` line (`--json`: `spacesLeftOut`). |
+| `--no-embed-query` | Send nothing of this search to a hosted embedder. Its spaces are left out, and each is named in a line `note: <space> left out of the words (<reason>)`, or `of the example` (`--json`: `spacesLeftOut`). [What a search sends](hosted.md#what-a-search-sends) lists the reasons. |
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
 
@@ -343,6 +453,10 @@ Only documents with an image or audio view count. An id that is not indexed, or 
 ```sh
 gidx warm --index ./my-index
 GROVEINDEX_API_KEY=change-me gidx --server http://127.0.0.1:7700 warm
+```
+
+```text
+warmed
 ```
 
 Opens existing tables and loads the query models for the selected collection. Use `--server` to warm the running server before sending traffic. Local handles and models last only for the CLI process. See [warm-up and health](server.md#warm-up-and-health) for readiness checks.
@@ -410,6 +524,15 @@ cat docs.jsonl | gidx put          # JSONL on standard input
 gidx put audio.json --transcriber <id>
 gidx put --format firecrawl crawl.json   # a saved tool result, mapped to documents
 ```
+
+| Option | What it does |
+| --- | --- |
+| `--id <id>` | The id of a markdown document, or of the document at `--url`. |
+| `--format <name>` | Read the body as a tool result and map it to documents: `firecrawl` or `workiq`. Not with `--id`. |
+| `--transcriber <id>` | Allow this paid or off-machine transcriber to run on the documents' audio. |
+| `--url <url>` | Have the index fetch the document from this public `https` address. Needs `--id` and `--media-type`, and takes no file or `--format`. |
+| `--media-type <type>` | The media type of the document at `--url`, such as `audio/wav`. |
+| `--no-wait` | Print the [job](#gidx-job) at once in place of waiting for it. |
 
 Reads the file, or standard input when no file or `-` is given. The body can be:
 
@@ -490,7 +613,17 @@ Removes documents you put. An unknown id is skipped. A filter skips documents fr
 
 ### gidx erase
 
-Search no longer finds a removed document, but its text stays in the store [for some minutes](privacy.md#removed-documents). This deletes every copy now. A search running at that moment can fail. A server does it on its own, so the command refuses one.
+```sh
+gidx erase
+```
+
+```text
+every copy is gone
+```
+
+Search no longer finds a removed document, but its text stays in the store [for some minutes](privacy.md#removed-documents). This deletes every copy now, and the earlier versions of documents that were saved again. A search running at that moment can fail. A server does it on its own, so the command refuses `--server` with `invalid_input`.
+
+When copies are left, the line says so in place of the one above: `copies are left`, with the time of the oldest removal and the reason, or `copies can be left in the tables of earlier embedders: rebuild <collections>`.
 
 ### gidx find-public
 
@@ -532,7 +665,7 @@ Each hit prints its provider, title, licence and version, duration in seconds wh
    made using Openverse
 ```
 
-A provider call that failed adds a `note:` line. Openverse is anonymous by default; set `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` to raise its rate limits. `gidx find-public` runs only on this machine, so `--server` is refused.
+A provider call that failed adds a `note:` line, and calls to a paid provider add `paid calls: <n>`. Openverse is anonymous by default; set `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` to raise its rate limits. `gidx find-public` runs only on this machine, so `--server` is refused.
 
 `--dry-run` still checks that each named provider's key is set. It prints one line per provider, then the total. Each provider is asked for up to 20 candidates, so up to 20 thumbnails, or with `--media audio` up to 20 previews and no thumbnails:
 
@@ -579,6 +712,14 @@ gidx get <id> --text                         # with its text, up to 200,000 char
 gidx get <id> --offset 200000                # the text from there, as `nextOffset` says
 ```
 
+Prints the stored document as JSON: its `id`, `uri` and `fields`, without vectors.
+
+| Option | What it does |
+| --- | --- |
+| `--where <expr>` | Answer `null` unless the document matches. Repeatable. |
+| `--text` | Add the document's text, up to 200,000 characters, as `text: { content, offset, length, nextOffset? }`. |
+| `--offset <n>` | Where in the text to start. Implies `--text`. |
+
 ### gidx list
 
 ```sh
@@ -591,6 +732,8 @@ gidx list --limit 50 --offset 50             # the next
 | `--where <expr>` | none | List only documents that match. Repeatable: every one holds. |
 | `--limit <n>` | `20` | How many documents to list. At most 1,000. |
 | `--offset <n>` | `0` | How many to pass over first. |
+
+Prints `{ documents, nextOffset? }` as JSON, in id order. Pass `nextOffset` as the next `--offset` until it is absent.
 
 ### gidx keys new
 
@@ -744,14 +887,21 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 | Variable | Read by | What it holds |
 | --- | --- | --- |
-| `GROVEINDEX_API_KEY` | `--server` | The server's API key (rename with `--server-key-env`) |
+| `GROVEINDEX_API_KEY` | every command with `--server` | The server's API key (rename with `--server-key-env`) |
 | `GROVEINDEX_<FLAG>` | `serve` | Any flag of `serve`, such as `GROVEINDEX_COPY_ENDPOINT` ([settings](deploy.md#settings)) |
 | `GROVEINDEX_EMBEDDER_KEY`, `GROVEINDEX_NEXT_EMBEDDER_KEY`, `GROVEINDEX_SPACE_KEY`, `GROVEINDEX_TEXT_KEY`, `GROVEINDEX_RERANKER_KEY` | `serve` | The key of each hosted service, when no `--…-key-env` names a variable |
 | `GROVEINDEX_MODELS` | every command | The model folder, when `--models` is not given |
 | `GROVEINDEX_DEVICE` | local inference | Device mode when `--device` is absent (`auto` or `cpu`) |
 | `GROVEINDEX_EXACT_VECTORS` | every search | `true` compares every vector in place of using the [vector index](bench.md#vector-index), to measure what the index saves. Slow on a large collection |
 | `GROVEINDEX_STATE` | every command | The state directory, when `--state` is not given |
-| `GROVEINDEX_FFMPEG` | commands that decode audio | The FFmpeg binary, when `--ffmpeg` is not given |
+| `GROVEINDEX_FFMPEG` | commands that decode audio or video | The FFmpeg binary, when `--ffmpeg` is not given |
+| `XDG_CACHE_HOME`, `LOCALAPPDATA` | every command | Where the default state directory is, when neither `--state` nor `GROVEINDEX_STATE` is given |
+| the names given to `--embedder-key-env`, `--space-key-env`, `--text-key-env` and `--next-embedder-key-env` | commands that embed | The key of each hosted service |
+| `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_API_TOKEN` | a hosted `--reranker` | The key of its route, when `--reranker-key-env` names no other variable |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` | a `cloudflare` embedder, space or reranker | The account and the [AI Gateway](hosted.md#cloudflare-workers-ai) it goes through |
+| `MISTRAL_API_KEY` | `index --convert-with mistral-ocr` | Mistral's key |
+| `CONTEXT_API_KEY` | `index --capture-with context-dev` | Context.dev's key |
+| `CLOUDFLARE_REGION`, `CLOUDFLARE_LOCATION` | `serve` | Where Cloudflare says the container runs. `status` answers them as `server.region` and `server.location` |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | `find-public`, `mcp --public` | Openverse app credentials, for higher rate limits |
 | `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY` | `find-public`, `save-public`, `mcp --public` | The key of each keyed provider, read only when it is named |
 | `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `find-public`, `save-public`, `mcp --public` | Other endpoints for the providers, such as a test server |
@@ -764,11 +914,18 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 Without `--json`, output is the short text shown above. With `--json`, each command prints its result as one line of JSON, with the shapes in the [library reference](library.md).
 
-A failure exits 1 and prints the code, message and hint:
+A failure exits 1 and prints the code and message to stderr, then the hint when there is one:
 
 ```text
-error invalid_input: Give words, --like or --like-id to find by.
+error invalid_input: reindex changes the embedders of a server.
+hint: Add --server <url>. For a local index, run gidx index --rebuild with the new embedder.
 ```
+
+| Exit code | Means |
+| --- | --- |
+| 0 | The command worked. `gidx serve` exits 0 after SIGINT or SIGTERM. |
+| 1 | It failed, or with `index`, `put` and `job --wait` a document of a job failed: the others are indexed. |
+| 75 | `gidx serve` only: the server is to be started again, after [another server took the index over](operations.md#two-servers-one-that-takes-over), to [repair a damaged index](operations.md#a-damaged-index), or once the index [went back to a snapshot](operations.md#restore-a-snapshot). |
 
 With `--json`, the error goes to stderr as JSON:
 
