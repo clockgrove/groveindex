@@ -700,41 +700,49 @@ With the three secrets in the repository:
 3. **1,000,000 documents, the build:** start `container-bench.yml` with `documents` 1000000, `build_only`, and a `runner` with at least 4 processors, 64 GB of memory and 250 GB of free disk.
 4. **1,000,000 documents, the runs:** the same `documents` and `runner`, `server` `runner`, and `size` in numbers. Start it for each size with `measure` `searches`, and again with `flat`. Start it with `quality`, `indexes` and `lookups` for one size, each a run of its own. The runner needs more processors and memory than that size. The measuring step ends after 300 minutes. At a slow 10 MB a second one download of the index takes about 85, and none of these parts has more than two. Leave out `starts`, whose 12 downloads can take 17 hours.
 
-Each run shows its rows in its summary and keeps them for 90 days as the artifact `container-<name or run id>`. The sentences after the first table name the smallest size within each bar, or say how far each size is from it. `standard-1` is too small for the full image and its models. The numbers for 1,000,000 documents are not measured yet.
+Each run shows its rows in its summary and keeps them for 90 days as the artifact `container-<name or run id>`. The sentences after the first table name the smallest size within each bar, or say how far each size is from it. `standard-1` is too small for the full image and its models.
 
 ### Measured on Cloudflare
 
-Measured on 2026-12-24 with the full image, with the server and its bucket asked for in western North America and the caller's Worker in Seattle. Each size and collection is one run on its own server. These collections held three texts for every two images, with no recordings, videos or second collection.
+Measured on 2026-12-25 with 1.0.0-rc.3, the full image and the [corpus](#corpus), with the server and its bucket in western North America and the caller's Worker in Seattle. Each row is one run on its own `standard-4` server. The 1,000,000 documents ran in Docker on a GitHub machine with 8 processors and 24 GiB for the server, as their index is larger than a Cloudflare container's disk, and the caller was on the same machine.
+
+**The machine decides much of it.** Cloudflare picks the machine at each start and offers no choice of its processor. The same version with the same 100,000 documents was more than twice as slow on an older processor that others were using too, so both runs are below. With 1,000 documents one of the restarts moved the server to another machine, so the rows of its searches and of its saves name different processors, and the one after the kill is not known.
 
 **Searches**, 200 of each kind, 4 at a time, and the median of searches sent one at a time. Milliseconds from the call to the answer:
 
-| Documents | Size | Words, median | Words, 95% within | Words, one at a time | Image, median | Image, 95% within | Image, one at a time |
+| Documents | Processor | Words, median | Words, 95% within | Words, one at a time | Image, median | Image, 95% within | Image, one at a time |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | `standard-2` | 387 | 480 | 162 | 1,580 | 2,231 | 469 |
-| 1,000 | `standard-4` | 334 | 421 | 148 | 837 | 1,111 | 275 |
-| 10,000 | `standard-2` | 687 | 1,035 | 213 | 1,917 | 2,745 | 530 |
-| 10,000 | `standard-4` | 268 | 334 | 141 | 656 | 902 | 261 |
-| 100,000 | `standard-2` | 1,481 | 1,808 | 424 | 2,329 | 8,717 | 675 |
-| 100,000 | `standard-4` | 382 | 462 | 163 | 833 | 1,136 | 276 |
+| 1,000 | EPYC 7713 | 503 | 668 | 191 | 1,147 | 1,517 | 350 |
+| 10,000 | EPYC 9965 | 372 | 505 | 155 | 536 | 647 | 180 |
+| 100,000 | EPYC 9684X | 512 | 736 | 206 | 665 | 809 | 238 |
+| 100,000 | EPYC 7713 | 1,282 | 1,744 | 479 | 1,515 | 2,296 | 532 |
+| 1,000,000 | EPYC 9V74 | 1,270 | 1,566 | 382 | 724 | 1,122 | 310 |
 
-With 100,000 documents, neither size met the interactive ceiling of 1,000 ms for both kinds. `standard-4` met it for words and missed it by 136 ms with a picture. `standard-2` missed it by 808 ms for words and 7,717 ms with a picture. These runs did not measure `standard-3`, the slim image with 100,000 documents, the first search after `warm` on a server that had stopped, or the longest commit.
+On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for both kinds. It met the aim of 500 ms for words with none of them, and missed it by 5 ms with 10,000 documents. With 1,000,000 documents the ceiling was missed by 566 ms for words and 122 ms with a picture. Searches through the vector indexes found at least 99.5% of the ten nearest documents.
 
-The slim image on `standard-2`, with 10,000 documents and Cloudflare's own text model: words 416 in the median, 510 for 95% and 140 one at a time. Beside such searches 45 notes, put one after the other, were answered within 3,122 in the median and 4,179 for 95%. Each of them is embedded through AI Gateway.
+**Saves beside searches.** Notes put one after the other while searches by words go on, from the put to its answer in milliseconds:
+
+| Documents | Processor | Put, median | Put, 95% within | Words meanwhile, 95% within |
+| ---: | --- | ---: | ---: | ---: |
+| 1,000 | EPYC 9965 | 1,714 | 2,453 | 291 |
+| 10,000 | EPYC 9965 | 1,414 | 1,882 | 590 |
+| 100,000 | EPYC 9684X | 1,368 | 1,769 | 881 |
+| 100,000 | EPYC 7713 | 2,881 | 6,559 | 2,693 |
+| 1,000,000 | EPYC 9V74 | 1,182 | 1,644 | 1,849 |
 
 **After a kill.** The server's process was killed once in each run, with nothing else going on. Seconds from the kill to the first search by words that was answered, and to the first save. The new server downloads the index in that time:
 
-| Documents | Index in the bucket | Size | First search | First save |
+| Documents | Index in the bucket | Processor | First search | First save |
 | ---: | ---: | --- | ---: | ---: |
-| 1,000 | 28 MB | `standard-2` | 19.6 | 22.8 |
-| 1,000 | 28 MB | `standard-4` | 18.0 | 21.8 |
-| 10,000 | 283 MB | `standard-2` | 52.7 | 56.3 |
-| 10,000 | 283 MB | `standard-4` | 17.2 | 20.1 |
-| 100,000 | 2,850 MB | `standard-2` | 94.3 | 98.5 |
-| 100,000 | 2,850 MB | `standard-4` | 44.0 | 47.8 |
+| 1,000 | 45 MB | not known | 14 | 21 |
+| 10,000 | 459 MB | EPYC 9965 | 30 | 36 |
+| 100,000 | 4,641 MB | EPYC 9684X | 71 | 73 |
+| 100,000 | 4,641 MB | EPYC 7713 | 116 | 119 |
+| 1,000,000 | 46,371 MB | EPYC 9V74 | 228 | 235 |
 
-A restart does not write the index again: in the five minutes after it, 0.1 MB of new table files came to the bucket in each run.
+A restart does not write the index again: in the five minutes after it, under 4% of its size came to the bucket in new table files.
 
-**Loading.** 10,000 notes of one sentence, in jobs of 200 one after the other, took 7.2 minutes on `standard-2`, 43 ms for each note.
+**Loading.** 10,000 notes of one sentence, in jobs of 200 one after the other, took 4.2 minutes on `standard-4` with the full image and 3.9 with the slim one.
 
 **Kills, removal and filters**, the `proof` run on `standard-2`:
 
