@@ -56,8 +56,20 @@ export async function patchDuringMerge(
   }
 
   const table = (await store["table"](store.layout.rowsName, "read"))!;
+  // The high half of each row id names its fragment. Sample one unchanged
+  // row per fragment, so a lost merge counts only once it actually commits.
+  const fragments = async () => {
+    const rows = await table
+      .query()
+      .where("tree = 'bulk' AND path IN ('0-0','1-0','2-0','3-0','4-0','5-0')")
+      .select(["_rowid"])
+      .toArray();
+    assert.equal(rows.length, 6);
+    return new Set(rows.map((row) => BigInt(row._rowid) >> 32n));
+  };
+  const before = await fragments();
+  assert.equal(before.size, 6);
   const optimize = table.optimize.bind(table);
-  const merged = Promise.withResolvers<ReturnType<typeof optimize>>();
   const observe = t.mock.method(
     table,
     "optimize",
@@ -66,13 +78,9 @@ export async function patchDuringMerge(
       observe.mock.restore();
       ready.resolve();
       await go.promise;
-      const result = optimize(options);
-      merged.resolve(result);
-      return result;
+      return optimize(options);
     },
   );
-  // The patch and search must finish even if the merge loses its commit.
-  merged.promise.catch(() => {});
   store.upkeepSoon();
   await within(ready.promise, "documents merge");
   // Start the native merge when the first HTTP patch reaches its documents commit.
@@ -91,8 +99,10 @@ export async function patchDuringMerge(
   const [search] = await Promise.all([client.find({ words: "lantern", limit: 1 }), first]);
   assert.equal(search.hits.length, 1);
   await patch(2);
-  const { compaction } = await within(merged.promise, "merged fragments");
-  const count = compaction.fragmentsRemoved;
+  await within(store.idle(), "merged fragments");
+  const after = await fragments();
+  const count = [...before].filter((file) => !after.has(file)).length;
+  assert.ok(after.size < before.size, "the upkeep merged files");
   assert.ok(count > 0 && count <= 4, `merged ${count} half-size fragments`);
   const { documents } = await client.list({ limit: 100 });
   assert.equal(documents.length, ids.length);
