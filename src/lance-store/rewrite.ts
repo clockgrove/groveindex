@@ -48,7 +48,7 @@ export abstract class LanceRewrite extends LanceSearch {
         this.resting.signal,
         ...(ended ? [ended] : []),
       ]);
-      return this.took(await this.waited("step", signal));
+      return this.took(await this.waited("step", signal, "upkeep"));
     } finally {
       this.yielding.delete(yields);
     }
@@ -78,7 +78,7 @@ export abstract class LanceRewrite extends LanceSearch {
    * `false` when another upkeep came between.
    */
   protected async alone(turn: Turn): Promise<{ release(): Promise<void> } | false> {
-    const free = await this.tryHold();
+    const free = await this.tryHold("upkeep");
     if (free) return free;
     turn.held?.release();
     turn.held = undefined;

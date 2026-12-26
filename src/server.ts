@@ -35,6 +35,7 @@ import { passOn } from "./pass-on.ts";
 import { openForTexts } from "./parser.ts";
 import { serverScope } from "./sandbox.ts";
 import { ServerMetrics } from "./server-metrics.ts";
+import { lockTimeouts } from "./ledger-lock.ts";
 import { failureOf, operate, Operation as Usage, operation, serverTiming } from "./telemetry.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
@@ -444,7 +445,10 @@ async function notReady(
 
 function errorBody(e: GroveIndexError): ErrorBody {
   const op = operation();
-  if (op) op.outcome = e.code;
+  if (op) {
+    op.outcome = e.code;
+    op.lockHolder = lockTimeouts.get(e);
+  }
   return bodyOf(e);
 }
 
@@ -634,13 +638,14 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   });
   app.use("*", async (c, next) => {
     const op = new Usage();
+    const { operation: name, collection } = asked(c.req.path, c.req.method);
+    op.work = name;
     const requestId = randomUUID();
     // Body middleware can replace the request. Keep the original signal to detect a hangup.
     const { signal } = c.req.raw;
     await operate(op, next);
     const disconnected = signal.aborted && !tenant.ending.signal.aborted;
     if (disconnected) op.outcome = "client_closed";
-    const { operation: name, collection } = asked(c.req.path, c.req.method);
     const key = c.var.key as Access | undefined;
     metrics.request(name, op);
     c.res.headers.set("X-Request-Id", requestId);
@@ -663,6 +668,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       status: disconnected ? 499 : c.res.status,
       outcome: op.outcome,
       failure: disconnected ? undefined : op.failure,
+      lockHolder: disconnected ? undefined : op.lockHolder,
       usage: op.usage,
     });
   });

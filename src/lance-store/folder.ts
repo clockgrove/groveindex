@@ -161,8 +161,8 @@ export abstract class LanceFolder {
   }
 
   /** Waits for a lock of the folder, no longer than the running call may. */
-  protected waited(name: "step" | "upkeep", signal = endSignal()): Promise<Held> {
-    return lock(this.dir, name, { timeoutMs: this.lockTimeoutMs, signal });
+  protected waited(name: "step" | "upkeep", signal = endSignal(), work?: string): Promise<Held> {
+    return lock(this.dir, name, { timeoutMs: this.lockTimeoutMs, signal, work });
   }
 
   /** The step lock this store holds. Two while a long write breathes and the upkeep has it. */
@@ -211,9 +211,9 @@ export abstract class LanceFolder {
   }
 
   /** As `hold`, or nothing when another program holds the lock or waits for it. */
-  async tryHold(): Promise<{ release(): Promise<void> } | undefined> {
+  async tryHold(work?: string): Promise<{ release(): Promise<void> } | undefined> {
     await mkdir(this.dir, { recursive: true });
-    const held = tryLock(this.dir, "step");
+    const held = tryLock(this.dir, "step", work);
     return held && this.took(held);
   }
 
