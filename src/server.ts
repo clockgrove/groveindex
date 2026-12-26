@@ -635,10 +635,10 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   app.use("*", async (c, next) => {
     const op = new Usage();
     const requestId = randomUUID();
-    // Body middleware can replace the request. Only the caller's signal identifies a hangup.
+    // Body middleware can replace the request. Keep the original signal to detect a hangup.
     const { signal } = c.req.raw;
     await operate(op, next);
-    const disconnected = signal.aborted;
+    const disconnected = signal.aborted && !tenant.ending.signal.aborted;
     if (disconnected) op.outcome = "client_closed";
     const { operation: name, collection } = asked(c.req.path, c.req.method);
     const key = c.var.key as Access | undefined;

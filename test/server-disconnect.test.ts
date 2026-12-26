@@ -88,3 +88,39 @@ it("counts a hangup during search and save as client_closed in the log and metri
     'groveindex_requests_total{operation="put",outcome="client_closed"} 1',
   ]);
 });
+
+it("logs a save cut short by server shutdown as unavailable", { timeout: 10000 }, async (t) => {
+  const dir = await tempDir("shutdown");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({
+    dir,
+    fields: {},
+    collection: "a",
+    embedder: new ScriptedEmbedder(),
+  });
+  t.after(() => index.close());
+  const logged = Promise.withResolvers<Record<string, unknown>>();
+  const server = await startServer({
+    indexes: [index],
+    keys,
+    stopTimeoutMs: 0,
+    log(line) {
+      const record = JSON.parse(line);
+      if (record.event === "request") logged.resolve(record);
+    },
+  });
+  t.after(() => server.close());
+  const save = request(server.url + "/v1/collections/a/put", {
+    method: "POST",
+    headers: { authorization: `Bearer ${bearer}`, Expect: "100-continue", "Content-Length": 100 },
+  });
+  save.write('{"documents":');
+  await once(save, "continue");
+  // Leave the upload open until the server closes the connection.
+  save.on("error", () => {});
+  await server.close();
+  const line = await logged.promise;
+  assert.equal(line.operation, "put");
+  assert.equal(line.outcome, "unavailable");
+  assert.equal(line.status, 503);
+});
