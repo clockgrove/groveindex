@@ -104,8 +104,6 @@ it("shows the distinction through HTTP, MCP and CLI", async (t) => {
         "GIDX_TEST_SEGMENTS_KEY",
         "find",
         words,
-        "--mode",
-        "keyword",
       ],
       {
         stdout: (s) => {
