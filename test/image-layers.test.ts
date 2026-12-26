@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import {
-  BGE_MANIFEST,
-  CLAP_MANIFEST,
-  MODEL_MANIFEST,
-  RERANKER_MANIFEST,
-  TEXT_MANIFEST,
-} from "../src/model-manifest.ts";
+import { BASELINE_PINS } from "../src/baseline.ts";
+import { BGE_MANIFEST } from "../src/model-manifest.ts";
 import { speechManifests, speechModelIds } from "../src/speech.ts";
 
 const dockerfile = readFileSync(
@@ -41,10 +36,7 @@ find /layers -exec touch -h -d @0 {} +`),
 
   const shared = [BGE_MANIFEST.id, "browsers"];
   const local = [
-    MODEL_MANIFEST,
-    TEXT_MANIFEST,
-    CLAP_MANIFEST,
-    RERANKER_MANIFEST,
+    ...Object.values(BASELINE_PINS.models).flat(),
     ...speechModelIds.flatMap(speechManifests),
   ];
   for (const [target, source, folders] of [
