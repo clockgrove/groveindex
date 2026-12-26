@@ -18,7 +18,7 @@ const dockerfile = readFileSync(
 function stage(parent: string, name: string) {
   const body = dockerfile.split(`FROM ${parent} AS ${name}\n`)[1];
   assert.ok(body, `missing ${name} stage from ${parent}`);
-  return body.split("\nFROM ")[0]!.trim();
+  return body.split("\nFROM ")[0]!.replace(/^#.*$/gm, "").trim();
 }
 
 test("both images copy one normalized, server-owned layer per installed folder", () => {
