@@ -216,7 +216,12 @@ export class Parts {
         throw new GroveIndexError("unavailable", "The part was not written whole.", {
           details: { bytes, written },
         });
-      await rename(temporary, join(this.folder, actual));
+      try {
+        await rename(temporary, join(this.folder, actual));
+      } catch (error) {
+        // Windows does not replace a file that another call has open. The same name is the same bytes.
+        if ((await this.held(actual).catch(() => undefined)) !== bytes) throw error;
+      }
       await syncFolders(this.folder, made ? this.dir : this.folder);
       return { part: actual, bytes };
     } finally {
