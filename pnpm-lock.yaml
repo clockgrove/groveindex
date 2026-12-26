@@ -178,8 +178,8 @@ importers:
         specifier: 3.1194.0
         version: 3.1194.0
       '@clockgrove/groveconvert':
-        specifier: ^1.10.2
-        version: 1.10.2(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)
+        specifier: ^1.10.3
+        version: 1.10.3(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)
       '@clockgrove/grovestore':
         specifier: ^1.0.1
         version: 1.0.1(@aws-sdk/client-s3@3.1194.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1194.0)(@aws-sdk/s3-request-presigner@3.1194.0)
@@ -522,8 +522,8 @@ packages:
   '@borewit/text-codec@0.2.3':
     resolution: {integrity: sha512-49CycTz1aAZmvFcwkeFyhud1HUmRIB5Tabf7ALV+VA4Iu85MTfz2cUwzPagMFAdVBvrWdkCxG67I30tUwwpKsw==}
 
-  '@clockgrove/groveconvert@1.10.2':
-    resolution: {integrity: sha512-KCWP4Wb8JaFIEHleZvOk9+kw4QtK5RjAxWpbV1niOKel8t5HBsnS/jk0hRvhEsmLG0RmAcZG9hhaBZ5VVPuZUg==}
+  '@clockgrove/groveconvert@1.10.3':
+    resolution: {integrity: sha512-YLRWuYj283OCAD++UAN10bOAoKbCuHkMoEU3Wa3Izg58+dIPf2lrT/66Ux1NVqsjI3EfuA8T3Wva8LUgxjU1UQ==}
     engines: {node: '>=26'}
     hasBin: true
     peerDependencies:
@@ -2918,7 +2918,7 @@ snapshots:
 
   '@borewit/text-codec@0.2.3': {}
 
-  '@clockgrove/groveconvert@1.10.2(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)':
+  '@clockgrove/groveconvert@1.10.3(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)':
     dependencies:
       '@firecrawl/anydoc-wasm': 0.2.5
       '@firecrawl/pdf-inspector-wasm': 1.27.2
