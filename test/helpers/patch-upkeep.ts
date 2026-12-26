@@ -39,18 +39,25 @@ export async function patchDuringMerge(
   await store.idle();
   await store.optimize();
 
-  // Six half-size fragments in the same table. The patches replace rows in the
-  // already indexed fragment, so the merge can commit even when a patch wins.
-  const [source] = await store.sources("default");
-  assert.ok(source);
-  for (let i = 0; i < 6; i++)
-    await store.putSources(
-      Array.from({ length: 4096 }, (_, j) => ({ ...source, tree: "bulk", path: `${i}-${j}` })),
-    );
+  // Put the documents' source rows in the last of six half-size fragments.
+  // Rewriting all six would race the patch for those rows.
+  const sources = await store.sources("default");
+  assert.equal(sources.length, ids.length);
+  for (let i = 0; i < 6; i++) {
+    const rows = i === 5 ? sources : [];
+    await store.putSources([
+      ...rows,
+      ...Array.from({ length: 4096 - rows.length }, (_, j) => ({
+        ...sources[0]!,
+        tree: "bulk",
+        path: `${i}-${j}`,
+      })),
+    ]);
+  }
 
   const table = (await store["table"](store.layout.rowsName, "read"))!;
   const optimize = table.optimize.bind(table);
-  const removed = Promise.withResolvers<number>();
+  const merged = Promise.withResolvers<ReturnType<typeof optimize>>();
   const observe = t.mock.method(
     table,
     "optimize",
@@ -59,11 +66,13 @@ export async function patchDuringMerge(
       observe.mock.restore();
       ready.resolve();
       await go.promise;
-      const result = await optimize(options);
-      removed.resolve(result.compaction.fragmentsRemoved);
+      const result = optimize(options);
+      merged.resolve(result);
       return result;
     },
   );
+  // The patch and search must finish even if the merge loses its commit.
+  merged.promise.catch(() => {});
   store.upkeepSoon();
   await within(ready.promise, "documents merge");
   // Start the native merge when the first HTTP patch reaches its documents commit.
@@ -82,7 +91,8 @@ export async function patchDuringMerge(
   const [search] = await Promise.all([client.find({ words: "lantern", limit: 1 }), first]);
   assert.equal(search.hits.length, 1);
   await patch(2);
-  const count = await within(removed.promise, "merged fragments");
+  const { compaction } = await within(merged.promise, "merged fragments");
+  const count = compaction.fragmentsRemoved;
   assert.ok(count > 0 && count <= 4, `merged ${count} half-size fragments`);
   const { documents } = await client.list({ limit: 100 });
   assert.equal(documents.length, ids.length);
