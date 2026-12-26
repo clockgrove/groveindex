@@ -2,7 +2,7 @@ import type { StoredText, TextRequest } from "./contract/documents.ts";
 import type { ContextPiece, FindQuery } from "./contract/find.ts";
 import { GroveIndexError } from "./errors.ts";
 import { isDocumentTextRow } from "./indexer.ts";
-import { documentText } from "./portable.ts";
+import { documentText, modalityOf, TEXT_KINDS } from "./portable.ts";
 import type { Fields, FilterTerm, StoredRow, Store } from "./store.ts";
 import { meetsOrder, versionOrder } from "./where.ts";
 
@@ -59,7 +59,7 @@ export function passage(row: StoredRow, words: string): string | undefined {
   const text = row.text;
   if (!isDocumentTextRow(row)) {
     // Media rows carry the document text for indexing, but have no passage of their own.
-    if (row.viewKind !== "text" && row.viewKind !== "transcript") return undefined;
+    if (modalityOf(row.viewKind) !== "text") return undefined;
     if (row.view !== "") return text;
   }
   if (text === undefined) return text;
@@ -103,7 +103,7 @@ export async function textRows(
       { field: "tree", op: "=", value: tree },
       { field: "id", op: "=", value: id },
     ],
-    kinds: ["text", "transcript"],
+    kinds: [...TEXT_KINDS],
     limit: Number.MAX_SAFE_INTEGER,
   });
   const inOrder = new Intl.Collator("en", { numeric: true });
@@ -122,9 +122,9 @@ export async function textRows(
       return !(isDocumentTextRow(row) || row.view === "") || row.text !== stand;
     })
     .sort((a, b) => {
-      // The document's own text, then its passages by number, then what was said, by time.
+      // The document's own text, then its passages by number, then segments by time.
       const own = Number(isDocumentTextRow(b)) - Number(isDocumentTextRow(a));
-      const kind = Number(a.viewKind === "transcript") - Number(b.viewKind === "transcript");
+      const kind = Number(b.viewKind === "text") - Number(a.viewKind === "text");
       const time = (startOf(a) ?? 0) - (startOf(b) ?? 0);
       return own || kind || time || inOrder.compare(a.key, b.key);
     });

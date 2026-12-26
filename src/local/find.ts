@@ -41,6 +41,7 @@ import {
 import { spacesNeedingTerms } from "../indexer.ts";
 import { embedWords } from "../query-words.ts";
 import { staged } from "../telemetry.ts";
+import { modalityOf } from "../portable.ts";
 import { DEFAULT_ORIGIN } from "../source.ts";
 import type { Hit } from "../store.ts";
 import type { IndexState } from "./state.ts";
@@ -250,7 +251,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
         resolved.set(hit, row);
         // A picture or sound has only its file name as text, which says nothing of what it holds.
         return [row, ...more]
-          .filter((r) => r.viewKind === "text" || r.viewKind === "transcript")
+          .filter((r) => modalityOf(r.viewKind) === "text")
           .slice(0, perDocument)
           .map((passage) => {
             const own = passage === row ? hit : { ...hit, row: passage };

@@ -10,7 +10,7 @@ import type { Anchor, LoadedView } from "./source.ts";
 
 export const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
-/** What cutting a document gives: its text and transcript views, and where each of its pictures stands. */
+/** What cutting a document gives: its text views, and where each of its pictures stands. */
 export interface Cut {
   views: LoadedView[];
   pictures: (Anchor | undefined)[];
@@ -36,15 +36,15 @@ function passageAnchor({ anchors, headings }: Passage): Anchor | undefined {
   return anchors[0] && viewAnchor(anchors[0]);
 }
 
-/** The document with line breaks in place of what was said, which keeps the offsets of its other segments. */
-function without(doc: CanonicalDocument, spoken: Uint8Array, segments: Segment[]) {
+/** The document with line breaks in place of separately indexed segments, which keeps the offsets of its other segments. */
+function without(doc: CanonicalDocument, excluded: Uint8Array, segments: Segment[]) {
   const { markdown } = doc;
   let rest = "";
   for (let from = 0; from < markdown.length; ) {
-    const said = spoken[from];
-    const end = spoken.indexOf(said ? 0 : 1, from);
+    const skip = excluded[from];
+    const end = excluded.indexOf(skip ? 0 : 1, from);
     const to = end < 0 ? markdown.length : end;
-    rest += said ? "\n".repeat(to - from) : markdown.slice(from, to);
+    rest += skip ? "\n".repeat(to - from) : markdown.slice(from, to);
     from = to;
   }
   return { ...doc, markdown: rest, segments };
@@ -59,32 +59,35 @@ const attachmentName = (parent: CanonicalDocument, child: CanonicalDocument, i: 
   child.metadata.title?.trim() ||
   `attachment ${i + 1}`;
 
-/** The text and transcript views of one document, with the places of its text passages. */
+/** The text views of one document, with the places of its text passages. */
 function cutOne(doc: CanonicalDocument, titles: string[], model?: PassageModel) {
   const { markdown } = doc;
   const anchorById = new Map(doc.anchors.map((a) => [a.id, a]));
   const views: LoadedView[] = [];
 
-  // What was said is found at its moment, so each timed segment is a view of its own.
-  const untimed: Segment[] = [];
-  const spoken = new Uint8Array(markdown.length);
+  // Keep timed and generated segments separate, even when they share an anchor.
+  const remaining: Segment[] = [];
+  const excluded = new Uint8Array(markdown.length);
   for (const segment of doc.segments) {
     const { start, end, anchors } = segment;
-    const time = anchors.map((a) => anchorById.get(a)).find((a) => a?.startS !== undefined);
-    if (!time) {
-      untimed.push(segment);
+    const places = anchors.map((a) => anchorById.get(a));
+    const time = places.find((a) => a?.startS !== undefined);
+    if (!time && segment.source !== "generated") {
+      remaining.push(segment);
       continue;
     }
-    spoken.fill(1, start, end);
-    const said = plainDocument(markdownToText(markdown.slice(start, end)));
-    for (const { plain, context } of passages(said, titles, model)) {
-      const view = `t${views.length}`;
-      views.push({ view, kind: "transcript", text: plain, context, anchor: viewAnchor(time) });
+    excluded.fill(1, start, end);
+    const place = time ?? places[0];
+    const kind = segment.source ?? "transcript";
+    const content = plainDocument(markdownToText(markdown.slice(start, end)));
+    for (const { plain, context } of passages(content, titles, model)) {
+      const view = `${kind === "generated" ? "g" : "t"}${views.length}`;
+      views.push({ view, kind, text: plain, context, ...(place && { anchor: viewAnchor(place) }) });
     }
   }
 
   // The text around it is cut as any other text.
-  const around = views.length > 0 ? without(doc, spoken, untimed) : doc;
+  const around = views.length > 0 ? without(doc, excluded, remaining) : doc;
   const cutPassages = passages(around, titles, model).filter((p) => !p.path.length);
   const places = cutPassages.map((p) => ({ ...p, anchor: passageAnchor(p) }));
   let cells = 0;

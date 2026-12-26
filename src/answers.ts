@@ -17,12 +17,12 @@ import type { RemoveResult } from "./contract/removal.ts";
 import type { IndexStatus } from "./contract/status.ts";
 import type { HeldViewsResult, PendingResult, SyncResult } from "./contract/sync.ts";
 import { type Capabilities, type ErrorBody, type Operation } from "./routes.ts";
-import { anchor } from "./wire.ts";
+import { anchor, viewKindSchema } from "./wire.ts";
 
 const count = z.number().int().nonnegative();
-const kind = z
-  .enum(["image", "audio", "video", "transcript", "text"])
-  .describe("A kind of media. A later server may send a new kind; accept it.");
+const kind = viewKindSchema.describe(
+  "A kind of media. A later server may send a new kind; accept it.",
+);
 const newShape = "A later server may send a new shape; accept it.";
 const fields = z.record(
   z.string(),

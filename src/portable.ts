@@ -55,6 +55,13 @@ export function fromBase64(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 }
 
+/** View kinds ranked together in a text space. */
+export const TEXT_KINDS = [
+  "transcript",
+  "generated",
+  "text",
+] as const satisfies readonly ViewKind[];
+
 /** The input a view of this kind is embedded as; a view without a kind is an image. */
 export const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
   kind === "audio" || kind === "video"

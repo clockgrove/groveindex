@@ -11,12 +11,15 @@ import type {
 import type { Example, FindQuery, OutliersRequest } from "./contract/find.ts";
 import type { StatusOptions } from "./contract/status.ts";
 import type { HeldViewsRequest, SyncRequest } from "./contract/sync.ts";
+import { TEXT_KINDS } from "./portable.ts";
 import type { Operation } from "./routes.ts";
 import type { FilterTerm } from "./store.ts";
 
 export * from "./routes.ts";
 
 export const DEFAULT_KEY_VARIABLE = "GROVEINDEX_API_KEY";
+
+export const viewKindSchema = z.enum(["image", "audio", "video", ...TEXT_KINDS]);
 
 const vector = z.array(z.number());
 const fieldValue = z.union([z.string(), z.number(), z.array(z.string())]);
@@ -71,7 +74,7 @@ const syncDocument = z.strictObject({
       views: z.array(
         z.strictObject({
           view: z.string(),
-          kind: z.enum(["image", "audio", "video", "transcript", "text"]).optional(),
+          kind: viewKindSchema.optional(),
           anchor: anchor.optional(),
           sha256: z.string(),
           mediaType: z.string().optional(),
