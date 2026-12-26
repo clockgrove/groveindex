@@ -1634,7 +1634,13 @@ async function main() {
         save();
       },
       async lookups(size) {
-        await lookUp(kind, size, lookups(documents, count, lines));
+        // The slim image has no model for pictures, so its index has no vector of one to start from.
+        const kinds = lookups(documents, count, lines);
+        await lookUp(
+          kind,
+          size,
+          kind === "full" ? kinds : kinds.filter(({ name }) => !name.startsWith("`like`")),
+        );
         save();
       },
       async starts(size, smallest) {

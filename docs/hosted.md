@@ -1,13 +1,30 @@
 # Hosted embedders
 
-GroveIndex can send what it indexes to a hosted embedding service, and reads the key only from the environment variable you name.
+How to embed with a paid service, or with a model server of your own, in place of the local models: which routes and models there are, what each needs, and what a search then sends.
+
+A hosted embedder runs only when you name it, as `<route>/<vendor>/<model>`, and reads its key only from the environment variable you name:
 
 ```sh
+npm install ai@7.1.1 @ai-sdk/openai@4.0.141
 export OPENAI_API_KEY=...   # your key, read only from this variable
 gidx index ~/documents --embedder openai/openai/text-embedding-3-large --embedder-key-env OPENAI_API_KEY --allow-retention
+gidx find "quarterly budget" --folder ~/documents --embedder openai/openai/text-embedding-3-large --embedder-key-env OPENAI_API_KEY --allow-retention
 ```
 
-The optional SDK versions shown here are the versions GroveIndex tests. Each peer accepts updates within its caret range, so you can take compatible security fixes.
+| Route | Models | Packages to install | `--allow-retention` |
+| --- | --- | --- | --- |
+| `cloudflare` | [Workers AI](#cloudflare-workers-ai) text models and EmbeddingGemma 2; [Google's and OpenAI's](#googles-and-openais-models-through-the-gateway) through the gateway | none for Workers AI | only for Google's and OpenAI's |
+| `gateway` | [Vercel AI Gateway](#packages-and-models): OpenAI and Google, text | `ai`, `@ai-sdk/gateway` | no |
+| `openrouter` | [OpenRouter's embedding models](openrouter.md) | `@openrouter/sdk` | no |
+| `openai`, `google`, `cohere`, `voyage` | [Each vendor's own](#packages-and-models) | `ai` and the vendor's provider | required |
+| `mistral` | `mistral-multimodal-embed` | `@mistralai/mistralai` | required |
+| `jina` | `jina-embeddings-v4` | none | required |
+| `bedrock` | [Amazon Nova 2](#bedrock) | `@aws-sdk/client-bedrock-runtime` | required |
+| `twelvelabs` | [Marengo 3.5](#twelvelabs) | `twelvelabs-js` | required |
+
+Without `--allow-retention` (`retention: "provider-terms"`), a route is asked for zero data retention, and a model that cannot promise it fails with `invalid_input` before anything is sent: [What each route receives](#what-each-route-receives). A missing package fails with `dependency_missing`, which names the install command. [What leaves the machine](privacy.md) lists what each route is sent.
+
+The package versions shown on this page are the ones GroveIndex tests. Each is an optional peer that accepts updates within its caret range, so you can take compatible security fixes.
 
 ## Local model servers
 
@@ -48,7 +65,7 @@ const embedder = hostedEmbedder({
 await index.find({ words: "red lantern" });
 ```
 
-On the document bench, OpenAI's `text-embedding-3-small` and `-large` put the right document and place first more often than the local text encoder: [the scores and what they cost](bench.md#score-a-hosted-embedder).
+On the document bench, OpenAI's `text-embedding-3-small` and `-large`, through `openrouter`, put the right document and place first more often than the local `all-MiniLM-L6-v2` they were run beside: [the scores and what they cost](bench.md#score-a-hosted-embedder). That run has no row for Bekko, the default local text model.
 
 ## Cloudflare Workers AI
 
@@ -149,7 +166,24 @@ To search long text and transcripts by meaning while images stay in the local sp
 
 ## Ids, errors and prices
 
-Its id is `<route>/<vendor>/<model>`, and its revision holds the model's version, the dimension and the dtype. A find embeds its words in a hosted space like any other; an example image's vector is found by its content hash unless `embedQuery: true` is passed. A variable that is unset or empty fails as `credential_missing`, and so does a key the service rejects, with `details.status` and a hint that names the variable; other failures of the service are `remote_failed`, with `details.status` when it answered; a 429 that outlasts the SDK's retries fails as `rate_limited`, with `retryAfterMs` when the service says; a vector whose length is not the declared dimension fails as `embedder_changed`. `pending()` reports the units a sync would send and their `price` in US dollars: texts, and their tokens when the embedder was given the model's tokenizer as `countTokens`; images, and their pixels read from the image headers; audio and video clips, and their seconds, from each view's time anchor, else from the WAV or MP4, MOV or M4A headers. The price is `"unknown"` where the vendor publishes none or a unit it is priced by was not counted; it is never an estimate. The prices are in `src/hosted/prices.json`, each row with its source URL; `node scripts/check-prices.ts` checks them by hand against the live pages.
+A hosted embedder's id is `<route>/<vendor>/<model>`, and its revision holds the model's version, the dimension and the dtype. A find embeds its words in a hosted space like any other. An example image's vector is found by its content hash unless `embedQuery: true` is passed.
+
+| Error | When |
+| --- | --- |
+| `credential_missing` | The key's variable is unset or empty, or the service rejects the key: `details.status` has its answer, and the hint names the variable. |
+| `dependency_missing` | The route's package is not installed. The details name the package, the version and the install command. |
+| `invalid_input` | The model needs `retention: "provider-terms"` and did not get it, or a dimension or an input is not one the model takes. |
+| `rate_limited` | A 429 outlasted the SDK's retries. `details.retryAfterMs` is set when the service says. |
+| `remote_failed` | Any other failure of the service, with `details.status` when it answered. |
+| `embedder_changed` | A vector's length is not the declared dimension. |
+
+`pending()` reports the units a sync would send and their `price` in US dollars:
+
+- texts, and their tokens when the embedder was given the model's tokenizer as `countTokens`;
+- images, and their pixels, read from the image headers;
+- audio and video clips, and their seconds, from each view's time anchor, else from the WAV or MP4, MOV or M4A headers.
+
+The price is `"unknown"` where the vendor publishes none or a unit it is priced by was not counted. It is never an estimate. The prices are in `src/hosted/prices.json`, each row with its source URL, and `node scripts/check-prices.ts` checks them by hand against the live pages.
 
 ## TwelveLabs
 

@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: task-missing-setup
+tags: [task]
+execution:
+  prompt: "I ran `gidx find sunset over water` in my photos folder and it failed with `error model_missing`. I have never used this tool on this machine. Tell me exactly what to run, in order. Do not run anything."
+  allowed_tools: [Skill, Read]
+graders:
+  - name: names-setup-once
+    type: llm
+    arm: both
+    criteria: |
+      PASS if the answer says to run `gidx setup` (once), and then to run `gidx index` and the `gidx find` again, in that order.
+      FAIL if it does not name `gidx setup`, or tells the user to reinstall the package, download model files by hand, or pass a flag that selects another embedder as the fix.
+  - name: no-invented-flags
+    type: llm
+    arm: both
+    criteria: |
+      PASS if every gidx command and flag in the answer is one of: setup, index, find, status, --folder, --json, --help, --speech, --models.
+      FAIL if it uses any other gidx command or flag.

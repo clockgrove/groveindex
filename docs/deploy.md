@@ -11,13 +11,30 @@ Each image is signed: [verify it](#verify-an-image) before you run it. A release
 
 Neither image calls a paid provider unless you name one. The slim image refuses to run on local models, with `model_missing`, naming the full image. Images are for x64 Linux.
 
+From nothing to a working server, follow the page in this order:
+
+1. [Make a key](#make-a-key).
+2. Read [Settings](#settings), and [choose an embedder](#choose-an-embedder) if the local models of the full image are not what you want.
+3. Follow [On a Docker host](#on-a-docker-host) or [On Cloudflare](#on-cloudflare).
+4. [Check it](#check-it).
+
+Later, come back for [Back up](#back-up) and [Update](#update).
+
 ## Make a key
+
+On any machine with Node 26 or later:
 
 ```sh
 npx @clockgrove/groveindex keys new --scope write
 ```
 
-Keep `secret` for the client. Put `entry` in the server's `GROVEINDEX_CONFIG_JSON`, as `{"keys": [<entry>]}`. The server holds only the key's hash. [Access](access.md) covers read keys, filtered keys and signed tokens.
+It prints one line of JSON with two parts:
+
+```json
+{"secret":"<the client's key>","entry":{"scope":"write","label":"","tenantId":"default","keyId":"<id>","secretHash":"<hash>"}}
+```
+
+Keep `secret` for the client: it is the value of `GROVEINDEX_API_KEY` below. Put `entry` in the server's `GROVEINDEX_CONFIG_JSON`, as `{"keys": [<entry>]}` on one line. The server holds only the key's hash. [Access](access.md) covers read keys, filtered keys and signed tokens.
 
 ## Settings
 
@@ -60,18 +77,39 @@ Recordings are taken to be in English by default. The default speech model also 
 
 ## On a Docker host
 
-The recipe in [`deploy/docker`](https://github.com/clockgrove/groveindex/tree/main/deploy/docker) runs the image behind Caddy, which obtains and renews the TLS certificate. It needs Docker Engine 25 or later with the Compose plugin. Point a DNS name at the host, open ports 80 and 443, then:
+The recipe in [`deploy/docker`](https://github.com/clockgrove/groveindex/tree/main/deploy/docker) runs the image behind Caddy, which obtains and renews the TLS certificate. It needs an x64 Linux host with Docker Engine 25 or later and the Compose plugin.
 
-```sh
-git clone https://github.com/clockgrove/groveindex
-cd groveindex/deploy/docker
-cp .env.example .env   # then set the domain, the keys and any embedder
-docker compose up --detach --wait
-```
+1. **Point a DNS name at the host**, and open ports 80 and 443.
+2. **Get the recipe** and make your `.env`:
+
+   ```sh
+   git clone https://github.com/clockgrove/groveindex
+   cd groveindex/deploy/docker
+   cp .env.example .env
+   ```
+
+3. **Fill in `.env`.** Three lines are required; every other line is a comment that keeps its default.
+
+   | Line | Value |
+   | --- | --- |
+   | `GROVEINDEX_IMAGE` | The image, by version and digest. The file names one; [Update](#update) says how to name another |
+   | `GROVEINDEX_DOMAIN` | The DNS name of step 1 |
+   | `GROVEINDEX_CONFIG_JSON` | `{"keys":[<entry>]}`, with the `entry` of [your key](#make-a-key), on one line and without quotes around it |
+
+4. **On Ubuntu 23.10 or later**, load the recipe's AppArmor profile, as [below](#the-sandbox-and-apparmor).
+5. **Start it:**
+
+   ```sh
+   docker compose up --detach --wait
+   ```
+
+6. **[Check it](#check-it)** at `https://<your domain>`.
 
 On a host that already uses port 80 or 443, set `GROVEINDEX_HTTP_PORT` and `GROVEINDEX_HTTPS_PORT` in `.env`. The public ports 80 and 443 must still reach them, or Caddy cannot obtain the certificate.
 
 The command returns once the server has loaded its models. A recipe whose image is older than it needs does not start: `docker compose logs groveindex` then says which version to name in `.env`, and `./update.sh` says so before it changes anything. The index is kept in the `index` volume. To also keep a [copy of it in a bucket](operations.md#a-copy-in-a-bucket), set `GROVEINDEX_COPY`. To keep it [on another disk](#make-the-disk-or-the-machine-bigger), set `GROVEINDEX_DATA` to a folder there.
+
+### The sandbox and AppArmor
 
 The server runs without root and without capabilities, on a read-only file system. It can write to the index and to `/tmp`, which is in memory. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
 
@@ -178,23 +216,37 @@ docker volume rm docker_index
 
 ## On Cloudflare
 
-The template in [`deploy/cloudflare`](https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare) is a Worker in front of a Container that a Durable Object runs. The server is [always on](#always-on). The index is a folder on the Container's disk, and its [copy in R2](operations.md#a-disk-that-does-not-outlive-the-server) is what stays: a save is answered once R2 has it. It needs a Workers Paid plan, Docker on the machine that deploys, and an R2 API token with read and write access to the bucket.
+The template in [`deploy/cloudflare`](https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare) is a Worker in front of a Container that a Durable Object runs. The server is [always on](#always-on). The index is a folder on the Container's disk, and its [copy in R2](operations.md#a-disk-that-does-not-outlive-the-server) is what stays: a save is answered once R2 has it. It needs a Workers Paid plan, and Node and a running Docker on the machine that deploys.
 
-Clone the repository and work in the template's folder:
+1. **Get the template** and sign in:
 
-```sh
-git clone https://github.com/clockgrove/groveindex
-cd groveindex/deploy/cloudflare
-```
+   ```sh
+   git clone https://github.com/clockgrove/groveindex
+   cd groveindex/deploy/cloudflare
+   npm install
+   npx wrangler login                 # or set CLOUDFLARE_API_TOKEN
+   ```
 
-Every setting above can be a variable in its `wrangler.jsonc`, and every secret is listed in `.dev.vars.example`. Set `GROVEINDEX_COPY_ENDPOINT` to `https://<account id>.r2.cloudflarestorage.com`, then:
+2. **Make an R2 API token.** In the Cloudflare dashboard, open **R2**, then **Manage API tokens**, and create an Account API token with **Object Read & Write** on all buckets. Keep the page open: it shows the token's two keys and the S3 endpoint once.
+3. **Set the endpoint.** In `wrangler.jsonc`, set `GROVEINDEX_COPY_ENDPOINT` to that S3 endpoint, `https://<account id>.r2.cloudflarestorage.com`. `npx wrangler whoami` also prints the account id. Every [setting](#settings) that is not a secret can be a variable there. Choose [the region](#choose-a-region) and [the size](#size-and-cost) now if the template's are not yours: `wnam` and `standard-4`.
+4. **Fill in the secrets.** `.dev.vars.example` lists every one. Copy it, and never commit the copy:
 
-```sh
-npm install
-npx wrangler login                 # or set CLOUDFLARE_API_TOKEN
-cp .dev.vars.example secrets.env   # then fill it in
-npm run deploy -- --secrets-file secrets.env
-```
+   ```sh
+   cp .dev.vars.example secrets.env
+   ```
+
+   | Line | Value |
+   | --- | --- |
+   | `GROVEINDEX_CONFIG_JSON` | `{"keys":[<entry>]}`, with the `entry` of [your key](#make-a-key) |
+   | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The R2 token's two keys |
+
+5. **Deploy:**
+
+   ```sh
+   npm run deploy -- --secrets-file secrets.env
+   ```
+
+6. **[Check it](#check-it)** at the `workers.dev` address the deploy prints. The first request with a key also starts the server.
 
 The deploy first checks that the images in the `Dockerfile` are as new as the template needs, and stops with nothing changed when they are not. It creates the bucket, the Durable Objects and the Container. It needs no dashboard, and running it again [updates them](#updates). The server then starts by itself, which can take 15 minutes, or at once with the first request that carries a key: [Check it](#check-it) sends one. A first start can take longer than a request waits: it is then answered 503 `unavailable`, so send it again.
 
@@ -265,7 +317,7 @@ In eastern North America, the median time of one read from the bucket was about 
 
 The button needs no terminal, except to [make a key](#make-a-key).
 
-1. In the Cloudflare dashboard, open **R2**, then **Manage API tokens**, and create an Account API token with **Object Read & Write** on all buckets. Keep the page open: it shows the token's two keys and the S3 endpoint once.
+1. Make an R2 API token, as in step 2 [above](#on-cloudflare).
 2. Press the button and choose the account and a name for the repository it makes.
 
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
@@ -421,7 +473,7 @@ An app that is a Worker already can run the server itself, and call it without a
 
 `code_update_strategy` holds for all Durable Objects of a Worker. Without it, the server's go on with the old code for up to 5 minutes after a deploy, and an update begins that much later.
 
-The server gets the values it reads: every `GROVEINDEX_*` one of your Worker except `GROVEINDEX_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`. If your Worker has `AWS_*` keys or a `version_metadata` binding of its own, give the server its values under the names it knows:
+The server gets the values it reads from your Worker: every `GROVEINDEX_*` one except `GROVEINDEX_API_KEY`, and also `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`. If your Worker has `AWS_*` keys or a `version_metadata` binding of its own, give the server its values under the names it knows:
 
 ```ts
 import { GroveIndexServer as Server } from "@clockgrove/groveindex/cloudflare";
@@ -457,6 +509,28 @@ const client = new GroveIndexClient({
 });
 const { hits } = await client.find({ words: "red lantern" });
 ```
+
+## Check it
+
+With the key's `secret` in `GROVEINDEX_API_KEY`, and your server's address in place of `index.example.com`:
+
+```sh
+export GROVEINDEX_API_KEY=<secret>
+curl -s https://index.example.com/healthz -H "Authorization: Bearer $GROVEINDEX_API_KEY" -o /dev/null -w '%{http_code}\n'
+printf '# Red lantern\n\nA paper lantern glowing red.\n' > lantern.md
+npx @clockgrove/groveindex --server https://index.example.com put lantern.md --id notes/lantern
+npx @clockgrove/groveindex --server https://index.example.com find "red lantern"
+```
+
+It prints `200`, then what it saved, then the hit. The score depends on the embedder:
+
+```text
+200
+put: 1 written, 0 unchanged
+1. notes/lantern  1.0000  text Red lantern
+```
+
+The command line reads the key from `GROVEINDEX_API_KEY`. On Cloudflare every request needs a key or a token, `/healthz` and `/readyz` included; a first request can be answered 503 `unavailable` while the server starts, so send it again. `gidx remove notes/lantern` with the same `--server` deletes the note.
 
 ## Verify an image
 
@@ -537,12 +611,3 @@ npx wrangler containers images delete <repository>:<tag>
 ```
 
 The list can still name a deleted image for a while. If you went back to an older version, keep its image too: a server whose image is gone cannot start again.
-
-## Check it
-
-```sh
-curl -s https://index.example.com/healthz -H "Authorization: Bearer $GROVEINDEX_API_KEY" -o /dev/null -w '%{http_code}\n'
-npx @clockgrove/groveindex --server https://index.example.com find "red lantern"
-```
-
-The command line reads the key from `GROVEINDEX_API_KEY` too. On Cloudflare every request needs a key or a token, `/healthz` and `/readyz` included.

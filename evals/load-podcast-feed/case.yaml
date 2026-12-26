@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-podcast-feed
+tags: [load]
+execution:
+  prompt: "Index this podcast feed and tell me which episodes talk about sourdough, with the timestamp."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

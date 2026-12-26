@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-agent-memory-of-pages
+tags: [load]
+execution:
+  prompt: "Give my agent a searchable memory of the web pages it scrapes, so it can look them up later by meaning."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

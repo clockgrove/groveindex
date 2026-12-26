@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-moment-in-recordings
+tags: [load]
+execution:
+  prompt: "I have a folder of meeting recordings. Find the moment where someone says the budget was approved."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

@@ -1,6 +1,26 @@
 # Local models
 
-`gidx setup` installs the [local baseline](cli.md#gidx-setup). Each model has a pinned revision and a SHA-256 digest per file. `gidx status --json` reports the installed text model under `baseline.pieces.text` and the cross-encoder under `baseline.pieces.reranker`. Run setup again and rebuild an index created before the text space was added.
+Which models run on your machine, what each is for, and when to choose another: a reranker, a speech model for other languages, or the CPU in place of an accelerator.
+
+```sh
+gidx setup     # installs them all, once
+gidx status    # says which are installed, and which processor each last ran on
+```
+
+| Model | What it does | Vectors | Size | Licence |
+| --- | --- | --- | --- | --- |
+| SigLIP 2 (`siglip2-base`) | Matches images to words and to example images | 768 | 690 MB | Apache 2.0 |
+| Bekko (`bekko-embedding-v1-a25m`) | Finds [document and transcript passages](#documents-and-transcripts) by meaning, in more than 100 languages | 384 | 234 MB | MIT |
+| CLAP (`clap-htsat-unfused`) | Matches sound to words and to example recordings | 512 | 246 MB | Apache 2.0 |
+| Parakeet TDT 0.6B v3, the default [speech model](#the-language-of-recordings) | Transcribes English and 24 other European languages | none | 0.7 GB | CC BY 4.0 |
+| Whisper large-v3-turbo, when chosen | Transcribes other languages | none | 3.0 GB | MIT |
+| MiniLM cross-encoder, [only when named](#reranking) | Reranks the first hits of a words search, in English | none | 24 MB | Apache 2.0 |
+
+Parakeet's size includes Silero VAD (MIT), which cuts audio into speech spans first. [BGE base en v1.5](hosted.md#words-embedded-on-the-server) (MIT, 111 MB) is one more, for a server on Cloudflare that embeds its documents with Workers AI.
+
+Parakeet TDT 0.6B v3 by NVIDIA, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); int8 ONNX export by the k2-fsa sherpa-onnx project.
+
+Each model has a pinned revision and a SHA-256 digest per file, and [`gidx setup`](cli.md#gidx-setup) lists the exact bytes and download hosts. `gidx status --json` reports each installed piece under `baseline.pieces`. To embed with a paid service or your own model server instead, see [Hosted embedders](hosted.md).
 
 ## Hardware acceleration
 

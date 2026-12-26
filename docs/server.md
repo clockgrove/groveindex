@@ -1,8 +1,39 @@
 # HTTP server
 
-[Versions](concepts.md#versions) says what a release can change.
+How to start a GroveIndex server and call it over HTTP: every route, its body, its answer and its limits. The [GroveIndex client](library.md#the-groveindex-client) and `gidx --server` talk to it, and any HTTP client can.
 
-The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The [GroveIndex client](library.md#the-groveindex-client) and `gidx --server` talk to it, and any HTTP client can.
+```sh
+gidx serve --config server.json --folder ~/photos --port 7700
+
+curl -s http://127.0.0.1:7700/v1/collections/default/find \
+  -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"words": "red lantern", "limit": 5}'
+```
+
+[Access](access.md) makes `server.json` and the key. [Run your own server](deploy.md) runs the published container image, and [Operations](operations.md) covers memory, disk, backups, logs and metrics.
+
+## All routes
+
+| Route | What it does | Credential |
+| --- | --- | --- |
+| `POST /v1/collections/{collection}/{operation}` | The [operations](#routes) of one collection: `find`, `put`, `patch`, `remove`, `get`, `list`, `sync` and the rest | By [operation](access.md#route-permissions) |
+| `POST /v1/find` | One search over [several collections](#call-it) | Read, in each collection named |
+| `GET /v1/collections` | Lists the [collections](#routes) | Unfiltered read |
+| `GET /v1/capabilities` | The server's version, and whether it has a blob source | Unfiltered read |
+| `GET /v1/openapi.json` | The [OpenAPI document](#the-v1-contract) of every `/v1` route | Any |
+| `GET`, `PUT /v1/collections/{collection}/parts/{name}` | [Media in parts](#media-in-parts) | Unfiltered write |
+| `GET /v1/jobs/{id}`, `POST /v1/jobs/{id}/{action}` | Read, pause, resume or cancel an [ingest job](#ingest-jobs) | Write, no filter, every collection |
+| `GET /v1/collections/{collection}/jobs/{id}`, `POST .../jobs/{id}/{action}` | The same, for a key limited to some collections | Unfiltered write |
+| `GET /v1/reindex`, `POST /v1/reindex/{action}` | [Change the embedder](operations.md#change-the-embedder) of the index | Write, no filter, every collection |
+| `GET`, `POST /v1/snapshots`, `DELETE /v1/snapshots/{id}`, `POST /v1/snapshots/{id}/restore` | [Snapshots](#snapshots) | Write, no filter, every collection |
+| `/mcp` | The [MCP tools](mcp.md) over Streamable HTTP | Write, no filter, every collection |
+| `GET /healthz`, `GET /readyz`, `GET /writez` | [Health probes](#warm-up-and-health) | None |
+| `GET /metrics` | [Metrics](operations.md#metrics) | A metrics credential |
+
+Answers are JSON, except `media` (raw bytes), `/metrics` (OpenMetrics text) and the probes (an empty body). A failure is an [error](#errors) with a code and its HTTP status. [Versions](concepts.md#versions) says what a release can change.
+
+The API key selects the server's single tenant, `default`. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant.
 
 ## Start it
 
@@ -67,7 +98,15 @@ console.log(server.url); // http://127.0.0.1:7700
 | `bodyBudget` | an eighth of memory | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory). |
 | `stopTimeoutMs` | 20000 | Milliseconds the work in progress may finish once `close()` or a signal stops the server (0 to 600000). |
 | `documentTimeoutMs` | 600000 | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages. |
+| `queryCaps` | [the defaults](#query-caps) | The most a query may ask for, and the reads in progress at once. |
+| `embedder`, `spaces`, `models`, `speech`, `language`, `convertWith`, `reranker`, `rerankWith`, `embedWords` | as the [global options](cli.md#global-options) | With `store`: what the collection opens with. |
+| `nextEmbedder` | none | With `store`: the embedder to [change to](operations.md#change-the-embedder). |
+| `listen` | `true` | `false` opens no port: pass requests to the server's `fetch(request)`. |
+| `follow`, `takeOver` | off | With a store that has a `copy`: [follow the copy](operations.md#a-copy-in-a-bucket), or be one of [two servers](operations.md#two-servers-one-that-takes-over) of the index. |
+| `onWriting`, `onFollowEnd` | none | Called once a server that followed the copy writes it, and when a server that follows cannot go on and must be started again. |
+| `run` | none | What is known of this server's own run, `{ restarts?, region?, location?, wantedRegion? }`. `status` answers it as `server`. |
 | `onDamaged` | none | Called when the server found its index damaged and the copy can [repair it](operations.md#a-damaged-index): close the server and start it again. |
+| `onRestored` | none | Called when the index [went back to a snapshot](#snapshots): close the server and start it again. Without it a restore is refused. |
 | `blobSource` | none | A content-addressed source of media bytes ([below](#read-media-by-hash)). |
 | `mcp` | none | A web-standard request handler served at `/mcp` behind the same key. |
 | `mcpForIndex` | none | Builds a handler from one queued index and its private state directory. |
@@ -216,7 +255,7 @@ curl -s http://127.0.0.1:7700/v1/collections/default/put \
   -d '{"documents": [{"id": "talk", "url": "https://example.com/talk.wav", "mediaType": "audio/wav"}]}'
 ```
 
-The answer names the `job`. These routes need an unfiltered write key:
+The answer names the `job`. These routes need a write key with no filter and no list of collections:
 
 | Route | What it does |
 | --- | --- |
@@ -340,7 +379,17 @@ FFmpeg may open only files, and only as one of a fixed list of media containers,
 
 HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates and built-in GroveConvert conversions, for the files of a folder and for pushed files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
 
-Everything done with a pushed document's content up to its passages runs in this sandbox, under the same limits. A file has a process of its own. Texts, sent as `markdown` or as a canonical `document`, are read one after the other by a process that stays open between them, so that a short note does not wait for a process to start, which takes about a second. Texts sent at the same time wait their turn. When one takes longer than a process takes to start, the next gets a new process. One that has read texts ends after a minute without another. A server with 8 GB of memory or more keeps one waiting: it starts one as soon as it can search, and a new one when a used one ends. With a local text model it holds about 0.5 GB, most of it the model's tokenizer. On a smaller server the first text after a pause waits for the start: some seconds with a local text model and few processors. When a text runs past its limits, its process is stopped, and the next text gets a new one. A text that took over the open process could read or change the texts that come after it, until the process ends. Give people who do not trust each other a server each. A file's bytes are converted by GroveConvert and the result cut into passages there. Text sent as `markdown` is read by GroveConvert's Markdown converter and cut there, and a canonical document sent as `document` is checked against the schema and cut there. The sandbox cuts with the index's passage model as the measure: for a local text model it binds the model's folder read-only and loads its tokenizer, hosted embedders count characters and a local endpoint counts bytes, so the passages are the same as those cut in the server's process. An application's own embedder whose passage model does not say what it counts is cut in the server's process. Markdown already extracted from a web page is not converted again. Folder, feed and web sources are still cut in the server's process.
+Everything done with a pushed document's content up to its passages runs in this sandbox, under the same limits:
+
+- **A file** has a process of its own. Its bytes are converted by GroveConvert and the result cut into passages there.
+- **Texts**, sent as `markdown` or as a canonical `document`, are read one after the other by a process that stays open between them, so that a short note does not wait for a process to start, which takes about a second. Markdown is read by GroveConvert's Markdown converter, and a canonical document is checked against the schema. Both are cut there.
+- **Texts sent at the same time** wait their turn. When one takes longer than a process takes to start, the next gets a new process. A process that has read texts ends after a minute without another.
+- **A server with 8 GB of memory or more** keeps one process waiting: it starts one as soon as it can search, and a new one when a used one ends. With a local text model it holds about 0.5 GB, most of it the model's tokenizer. On a smaller server the first text after a pause waits for the start: some seconds with a local text model and few processors.
+- **A text that runs past its limits** has its process stopped, and the next text gets a new one.
+- **The passages** are the same as those cut in the server's process. The sandbox cuts with the index's passage model as the measure: for a local text model it binds the model's folder read-only and loads its tokenizer, hosted embedders count characters and a local endpoint counts bytes.
+- **Cut in the server's process:** folder, feed and web sources, and the text of an application's own embedder whose passage model does not say what it counts. Markdown already extracted from a web page is not converted again.
+
+A text that took over the open process could read or change the texts that come after it, until the process ends. Give people who do not trust each other a server each.
 
 Each job has a ten-minute deadline, for reading and cutting together (`documentTimeoutMs` changes it). A document over the limit fails the put with `decode_failed`, as a file does, and the server keeps answering other requests. The kernel limits the Node process to 4 GiB of address space, which counts what Node and the parsers reserve without using it. That leaves a PDF up to about 1.7 GiB of memory. One that needs more fails alone with `decode_failed`. The same seccomp rule kills the process for a single mapping request over 2 GiB. How many files are read at once depends on the [server's memory](operations.md#memory). A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
 

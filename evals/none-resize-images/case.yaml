@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: none-resize-images
+tags: [none]
+execution:
+  prompt: "Resize every PNG in ./assets to 512 pixels wide."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-no-groveindex-skill
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex[a-z-]*"'
+    min: 0
+    max: 0
+    arm: both

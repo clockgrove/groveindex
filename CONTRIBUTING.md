@@ -6,6 +6,20 @@ GroveIndex is licensed under the [MIT License](LICENSE). Contributions are accep
 
 Read [AGENTS.md](AGENTS.md) for the repository rules; they apply to human and agent contributors alike.
 
+## Work from a clone
+
+Node 26 or later runs the TypeScript sources directly, with no build:
+
+```sh
+git clone https://github.com/clockgrove/groveindex
+cd groveindex
+corepack pnpm install --frozen-lockfile
+node src/cli.ts --help                      # the command line from source
+node src/cli.ts index --embedder scripted   # offline, with no model
+corepack pnpm check                         # lint, format and types
+corepack pnpm test                          # the tests
+```
+
 ## Issues
 
 Search the existing issues first. Each issue has a native type (`Feature`, `Task` or `Bug`) and exactly one priority label: `P0`, `P1` or `P2`.

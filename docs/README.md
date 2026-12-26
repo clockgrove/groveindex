@@ -1,22 +1,48 @@
 # GroveIndex docs
 
-Start with the [README](../README.md) to install GroveIndex and run a first search.
+Find your question, then open the page beside it. To install GroveIndex and run a first search, start with the [README](../README.md).
 
-| Guide | Read it to |
+## Start
+
+| Your question | Page |
 | --- | --- |
-| [Concepts](concepts.md) | Understand documents, views, fields, collections, spaces, freshness and origins |
-| [Command line](cli.md) | Look up a `gidx` command, option, environment variable or output format |
-| [Library](library.md) | Use the `Index` methods, a query, a hit or a filter from TypeScript |
-| [Library reference](reference.md) | Look up the exact declaration of an export |
-| [Agent push](agents.md) | Put a web scrape, a crawl, a retrieve or a blob fetch, or a saved result by path |
-| [Recipes](recipes.md) | Index your own catalog, push agent content, serve, store remotely, search public images |
-| [Access](access.md) | Create keys and restrict operations, collections and documents |
-| [Run your own server](deploy.md) | Run the container image on Docker or Cloudflare |
-| [HTTP server](server.md) | Call the server, choose a sync mode, read media by hash |
-| [Operations](operations.md) | Check a server's health, read its log and collect its metrics |
-| [MCP server](mcp.md) | Connect an agent and learn each tool's input and result |
-| [Errors](errors.md) | Find what an error code means and how to fix it |
-| [OpenRouter models](openrouter.md) | See OpenRouter's embedding models, their providers and prices |
-| [Hosted embedders](hosted.md) | Name a hosted embedder, its key variable, routes, models and prices |
-| [What leaves the machine](privacy.md) | See every network call GroveIndex can make |
-| [Search bench](bench.md) | See how search quality and speed are measured |
+| How do I install it and run a first search? | [README](../README.md#quick-start) |
+| What are documents, views, fields, collections and spaces? How does a search rank? | [Concepts](concepts.md) |
+| Is there a complete program for my job that I can copy? | [Recipes](recipes.md) |
+| What does this error code mean, and how do I fix it? | [Errors](errors.md) |
+
+## Use it
+
+| Your question | Page |
+| --- | --- |
+| Which `gidx` command, option or environment variable do I need, and what does it print? | [Command line](cli.md) |
+| How do I connect an agent, and what does each MCP tool take and return? | [MCP server](mcp.md) |
+| How does an agent push a web scrape, a crawl, a retrieve or a saved result? | [Agent push](agents.md) |
+| How do I open an index, put, find and filter from TypeScript? | [Library](library.md) |
+| What is the exact declaration of an export? | [Library reference](reference.md) |
+| What does a document I put look like: its format, media types, views and anchors? | [Documents](documents.md) |
+
+## Choose models
+
+| Your question | Page |
+| --- | --- |
+| Which local models run, in which languages, on which hardware? How do I rerank? | [Local models](models.md) |
+| How do I use a local model server or a hosted embedder, and what does it cost? | [Hosted embedders](hosted.md) |
+| Which embedding models does OpenRouter offer, from which providers, at what price? | [OpenRouter models](openrouter.md) |
+
+## Run a server
+
+| Your question | Page |
+| --- | --- |
+| How do I get a working server on Docker or on Cloudflare, and update it? | [Run your own server](deploy.md) |
+| Which routes does the server have, and how do I call them? | [HTTP server](server.md), [openapi.json](openapi.json) |
+| How do I make keys, and limit a key or a token to some operations, collections or documents? | [Access](access.md) |
+| How do I watch health, logs and metrics, size memory and disk, back up, and keep a copy in a bucket? | [Operations](operations.md) |
+
+## Trust it
+
+| Your question | Page |
+| --- | --- |
+| What does GroveIndex send off the machine, and when? When is a removed document gone? | [What leaves the machine](privacy.md) |
+| How are search quality and speed measured, and what are the numbers? | [Search bench](bench.md) |
+| What stays compatible between versions? | [Versions](concepts.md#versions) |

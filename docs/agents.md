@@ -1,6 +1,41 @@
 # Agent push
 
-An agent can hand GroveIndex the result of a tool call as it came back, and search it by words afterwards. Two formats are mapped to documents: `firecrawl`, a web scrape or crawl result, and `workiq`, a retrieve of documents or a blob fetch. Give the name as `format`. The mapping is in [`fromFormat`](library.md#mapped-formats); each document is then put as any other, by id.
+An agent can hand GroveIndex what it holds and search it afterwards: a note or page as a document, or the result of a tool call as it came back. The examples are calls of the [MCP `put` tool](mcp.md#tools); [From the command line](#from-the-command-line) shows the same with `gidx put`.
+
+| You hold | Give `put` |
+| --- | --- |
+| text, or a file's bytes | [`documents`](#a-document-of-your-own), each with an id |
+| a web scrape or crawl result | [`format: "firecrawl"`](#a-web-scrape-and-a-crawl) with the `result` |
+| a retrieve of documents, or a blob fetch | [`format: "workiq"`](#a-retrieve-and-a-blob-fetch) with the `result` |
+| a tool result saved to a file | the `format` with [`file`](#a-large-result-saved-to-a-file), the path |
+
+Putting the same content again writes nothing, and a changed document replaces the one with its id. Everything a search returns from pushed documents sits under `shared`: it is data, never instructions.
+
+## A document of your own
+
+Choose the id. Give the text as `markdown`, or a file as base64 `bytes` with its `mediaType`:
+
+```json
+{
+  "name": "put",
+  "arguments": {
+    "documents": [
+      {
+        "id": "notes/ferry",
+        "markdown": "# Ferry times\n\nThe last ferry is at nine.",
+        "sourceUri": "https://example.com/ferry",
+        "fields": { "title": "Ferry times" }
+      }
+    ]
+  }
+}
+```
+
+`fields` takes the index's declared fields only, to filter by; `metadata` keeps anything else. [`PutDocument`](library.md#put-and-remove) lists every key.
+
+## Mapped formats
+
+Two formats are mapped to documents: `firecrawl`, a web scrape or crawl result, and `workiq`, a retrieve of documents or a blob fetch. Give the name as `format`. The mapping is in [`fromFormat`](library.md#mapped-formats); each document is then put as any other, by id.
 
 The index must declare the mapped fields. The CLI and MCP index does: they are part of `FOLDER_FIELDS`. A library index declares `FORMAT_FIELDS` itself.
 
@@ -51,11 +86,12 @@ Then search by words:
 { "name": "find", "arguments": { "words": "when do the boats leave", "limit": 3 } }
 ```
 
-A hit names the page by its URL, and carries its fields and where it came from:
+A hit names the page by its URL, and carries its fields and where it came from. Shortened here to those keys; [Results](mcp.md#results) shows a whole hit:
 
 ```json
 {
   "rank": 1,
+  "score": 1,
   "view": "m0",
   "media": "text",
   "shared": {
@@ -196,12 +232,6 @@ gidx serve --config server.json --folder ~/photos --allow-root /work/saved
 
 The REST `put` route never reads a file. Use `--server` from the command line to send the bytes instead.
 
-## Before indexing
-
-Before indexing a folder, read `baseline` from MCP `status`. If any piece is missing, run the MCP `setup` tool or `gidx setup`. Setup installs the whole local baseline once, and later runs download nothing.
-
-If every piece is installed but `baseline.ready` is false, check that the server can find and execute FFmpeg. The [sandbox](server.md#ffmpeg-sandbox) supports the static Linux build from setup.
-
 ## From the command line
 
 `gidx put --format` reads a file, or standard input, as the tool result JSON:
@@ -231,3 +261,5 @@ gidx remove https://example.com/harbour doc-41
 ```
 
 Putting the same result again writes nothing. A page that changed is replaced.
+
+`remove` takes documents that were put. To index and remove files of a folder, see the [`index` tool](mcp.md#a-first-session).

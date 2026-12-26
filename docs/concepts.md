@@ -1,6 +1,44 @@
 # Concepts
 
-This page explains each idea once. The [library reference](library.md) has the exact types.
+This page explains each idea once, in the order a newcomer meets them. [Library](library.md) has the exact types.
+
+## The short version
+
+```text
+files, feeds, pages, pushed documents
+        |
+        v
+views: image frames, audio windows, transcripts, text
+        |
+        v
+embedders (local models by default)
+        |
+        v
+index: vectors + full text
+
+query: words or an example
+        |
+        v
+signals, narrowed by filters (where)
+        |
+        v
+hits, each with the place that matched
+```
+
+| Idea | In one line | More |
+| --- | --- | --- |
+| Document | One searchable thing: a photo, a recording, a PDF, a note | [Documents](#documents) |
+| View | A part of a document that is embedded and ranked on its own: a frame, a window of sound, a passage | [Views and anchors](#views-and-anchors) |
+| Anchor | Where a view lies in its document: a time span, a page, a section | [Views and anchors](#views-and-anchors) |
+| Collection | A named set of documents | [Collections](#collections) |
+| Field | A typed value you declare, to filter on | [Fields](#fields) |
+| Embedder and space | A model that turns media or text into vectors, and the set of vectors it makes | [Spaces, embedders and transcribers](#spaces-embedders-and-transcribers) |
+| Query, signal and hit | Words or an example go in; each way of ranking is a signal; a hit is a document at its best place | [How a search ranks](#how-a-search-ranks) |
+| Sync | Bringing an index up to date with a source, and embedding only what changed | [Sync and freshness](#sync-and-freshness) |
+| Origin | Who wrote a document: a folder, a web run, a push | [Origins](#origins) |
+| Backend and store | Where the index runs and where it is kept | [Backends and stores](#backends-and-stores) |
+
+Most readers need the sections down to [Origins](#origins). The sections under [Backends and stores](#backends-and-stores) say how an index is kept on disk, for those who run one for others.
 
 ## Documents
 
@@ -15,7 +53,7 @@ A document is one searchable thing: a photo, a sound file, a note. It has:
 | `fields` | Values of the collection's declared fields, for filtering. |
 | views | The parts that get embedded (below). |
 
-A hit never carries a file path. On the local backend, `localPaths(ids)` maps ids back to the source's paths.
+A folder file's `uri` is its `file:` address. A [server](server.md#call-it) never names a file's path in an answer: it gives the `id` as the `uri`. On the local backend, `localPaths(ids)` maps ids back to the source's paths.
 
 ## Views and anchors
 
@@ -42,6 +80,10 @@ A view can carry an anchor that says where in the document it lies. The hit retu
 
 Inside an email's attachment, any of these also carries `attachment: string[]`, the attachment names, outermost first. An attachment's text with no place of its own is `{ section: [], attachment }`.
 
+## Collections
+
+A collection is a named set of documents in one index, such as `"photos"` or `"notes"`. The name is yours. It means the same on every machine and never depends on a path. It is `"default"` when you give none. Several collections can live in one store folder.
+
 ## Fields
 
 A collection declares its fields up front, each with a type:
@@ -62,10 +104,6 @@ A document with an undeclared field, or a value of the wrong type, is refused wi
 - **A field declared with another type** is refused with [`invalid_input`](errors.md), which names it. Give the new field another name.
 
 Other embedders need the documents again: `sync({ …, rebuild: true })`. Documents added with `put` are not carried over, so put them again.
-
-## Collections
-
-A collection is a named set of documents in one index, such as `"photos"` or `"notes"`. The name is yours. It means the same on every machine and never depends on a path. It is `"default"` when you give none. Several collections can live in one store folder.
 
 ## Spaces, embedders and transcribers
 
@@ -91,7 +129,11 @@ GroveIndex pins these local models and checks each download by hash.
 | Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech` | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup` |
 | Whisper large-v3-turbo (`whisper-large-v3-turbo`) | `loadSpeech` | `transcriber`: speech to `transcript` views | `gidx setup --speech whisper-large-v3-turbo` |
 
-The default `gidx` index requires Bekko. An index made with another text model must be rebuilt. `gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. [Recordings are taken to be in English](models.md#the-language-of-recordings), or another European language, unless you choose Whisper, which transcribes in the collection's `language` or detects each recording's. Parakeet cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
+- **`gidx` chooses the models for you.** Its default index requires Bekko, and it adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as [Library](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields.
+- **An index belongs to its embedders.** An index made with another text model, or before an audio model was added, must be rebuilt.
+- **Speech.** [Recordings are taken to be in English](models.md#the-language-of-recordings), or another European language, unless you choose Whisper, which transcribes in the collection's `language` or detects each recording's. Parakeet cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript.
+- **Video.** A video's frames are image views, and its audio track goes through the same audio and speech paths.
+- **Your own models.** You can pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 
 These rules guard cost and privacy:
 
@@ -100,6 +142,15 @@ These rules guard cost and privacy:
 - A transcriber marked `paid` or `leavesMachine` runs only when the sync or put names it (`transcriber: "<id>"`). Otherwise the request fails with `invalid_input` and `details.reason: "transcriber_not_named"`, before anything is written. `pending()` reports its `transcribeS` first, so you can see the work before you allow it. A recording is transcribed again when its file changes, and when a new GroveIndex reads recordings in another way. Its sound and pictures are embedded again only where they differ.
 
 ## How a search ranks
+
+In short:
+
+- **Words** are ranked by full text and by vectors, and the two mix by score. A name or a code follows full text; a paraphrase follows the vectors.
+- **An example** (a picture or a recording) is ranked by vectors.
+- **Several inputs**, such as words and an example, each make a list, and the lists fuse by rank with equal weight.
+- **Filters** narrow every ranking first.
+
+The rest of this section is the detail, for reading a hit's `score` and `signals`.
 
 A query's inputs are its words and each example in `like`. Each input produces one or more rankings, called signals:
 
