@@ -45,6 +45,8 @@ const index = await openIndex({
 
 `openIndex(options)` returns an `Index`. `backend` is `"local"` or `"server"`; anything else is `invalid_input`.
 
+With `backend: "server"` you can call `reindex()` and `controlReindex(action)` directly. On the shared `Index` type these methods are optional.
+
 ### Local options
 
 | Option | Required | What it is |
@@ -69,7 +71,7 @@ const index = await openIndex({
 | `lockTimeoutMs` | | How long a write waits for its turn in an index folder before `store_locked`. Default 60,000. |
 | `onProgress` | | `(done, total) => void`, called as a refresh from `source` embeds documents. |
 
-With `backend: "local"` it returns a `LocalIndex`, which adds `close()` and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done, and await that: `close()` ends the calls in progress, which fail with `unavailable`, and waits only for a write that is being committed and for the document a job is at. A write that failed this way is not made later.
+With `backend: "local"` the returned `LocalIndex` also lets you call [`finishRemoval()`](privacy.md) to finish removing copies. Use `localPaths(ids)` to map ids to the source's paths. Close the index when you are done, and await that: `close()` ends the calls in progress, which fail with `unavailable`, and waits only for a write that is being committed and for the document a job is at. A write that failed this way is not made later.
 
 ### Server options
 

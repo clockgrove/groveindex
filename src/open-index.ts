@@ -5,6 +5,7 @@ import type { IngestRequest } from "./contract/jobs.ts";
 import { GroveIndexError } from "./errors.ts";
 import { LocalIndex as OpenedIndex, type LocalIndexOptions } from "./local.ts";
 import { readPutFile } from "./push.ts";
+import type { RemovalStatus } from "./removal.ts";
 
 /** An index in this process. Close it when done. */
 export interface LocalIndex extends Index {
@@ -35,7 +36,10 @@ class FileClient extends GroveIndexClient {
 
 export function openIndex(
   options: Extract<OpenIndexOptions, { backend: "local" }>,
-): Promise<LocalIndex>;
+): Promise<LocalIndex & { finishRemoval(options?: { now?: boolean }): Promise<RemovalStatus> }>;
+export function openIndex(
+  options: Extract<OpenIndexOptions, { backend: "server" }>,
+): Promise<Index & Required<Pick<Index, "reindex" | "controlReindex">>>;
 export function openIndex(options: OpenIndexOptions): Promise<Index>;
 export async function openIndex(o: OpenIndexOptions): Promise<Index> {
   const backend = (o as { backend?: unknown }).backend;
