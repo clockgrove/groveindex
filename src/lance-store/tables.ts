@@ -231,7 +231,7 @@ export abstract class LanceTables extends LanceShown {
     // A deleted store folder leaves the connection pointing at nothing; connect afresh.
     this.db = undefined;
     const t = await (await this.connection()).createEmptyTable(name, this.schemas(name, layout), {
-      mode: "overwrite",
+      mode: "create",
     });
     // Two merges that overlap can then never leave one key twice.
     if (name === layout.rowsName) await t.setUnenforcedPrimaryKey("key");
