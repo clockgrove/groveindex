@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openBlobSource } from "../src/blob-source.ts";
+import { openIndex, ScriptedEmbedder, waitForJob } from "../src/index.ts";
 import { resolveIngestSource } from "../src/ingest-source.ts";
 import { sha256Hex } from "../src/source.ts";
 
@@ -93,6 +94,7 @@ test("HTTPS ingest pins each hop and bounds the download", async (t) => {
     if (req.url === "/metadata") return redirect("https://169.254.169.254/latest");
     if (req.url === "/loop") return redirect("/loop");
     if (req.url === "/redirect") return redirect("/file");
+    if (req.url === "/note") return res.end(String.raw`{\rtf1\ansi is on the hinges}`);
     if (req.url === "/stall") return;
     if (req.url === "/chunked") res.writeHead(200);
     res.end(body);
@@ -194,4 +196,19 @@ test("HTTPS ingest pins each hop and bounds the download", async (t) => {
     code: "download_failed",
     message: "Ingest download timed out.",
   });
+  const index = await openIndex({
+    backend: "local",
+    dir: join(dir, "index"),
+    embedder: new ScriptedEmbedder(),
+    fields: {},
+  });
+  try {
+    const { job } = await index.submit({
+      documents: { id: "note", url: base + "/note", mediaType: "text/plain" },
+    });
+    assert.equal((await waitForJob(index, job)).outcome, "committed");
+    assert.equal((await index.find({ words: "hinges" })).hits[0]?.text, "is on the hinges");
+  } finally {
+    await index.close();
+  }
 });

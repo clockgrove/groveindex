@@ -51,7 +51,7 @@ import type { Failure, JobCounts, Ledger, Queued, Waiting, Work } from "./ledger
 import { type Held, holderEnded, holderLock, isServed, tryLock } from "./ledger-lock.ts";
 import { modalityOf, settled } from "./portable.ts";
 import { slots } from "./several.ts";
-import { canonicalizePut, checkId, readPut } from "./push.ts";
+import { canonicalizePut, checkId, readPut, resolvedBlob } from "./push.ts";
 import { locked } from "./reindex.ts";
 import type { Removal } from "./removal.ts";
 import {
@@ -108,10 +108,15 @@ type Counts = Partial<Record<(typeof COUNTED)[number] | "removed", number>>;
 
 /** What a waiting document's work needs beside the documents of its request. */
 type Facts =
-  | ({ kind: "put"; origin: string } & Patched)
+  | ({ kind: "put"; origin: string; resolvedBlob?: true } & Patched)
   | ({ kind: "fetch"; origin: string } & Patched)
   | ({ kind: "sync"; origin: string; version: string; meta: string } & Patched)
   | ({ origin: string; whoever?: true } & Pick<Chosen, "over" | "part">);
+
+// A waiting put can be converted again from JSON, which drops symbol keys.
+function putFacts(doc: PutDocument): Facts {
+  return { kind: "put", origin: PUSH_ORIGIN, ...(resolvedBlob in doc && { resolvedBlob: true }) };
+}
 
 /**
  * The fields that patches set on a save while it waited, and the number of the last of them: the
@@ -741,7 +746,7 @@ export class FolderSaves {
         id: doc.id,
         kind: "put",
         fields: read.doc.fields ?? {},
-        details: { kind: "put", origin: PUSH_ORIGIN } satisfies Facts,
+        details: putFacts(doc),
       });
     }
     if (!works.length) throw invalid("A job needs at least one document.");
@@ -1045,7 +1050,7 @@ export class FolderSaves {
         id: doc.id,
         kind: "put",
         fields: doc.fields ?? {},
-        details: { kind: "put", origin: PUSH_ORIGIN } satisfies Facts,
+        details: putFacts(doc),
       }),
     );
     const { job, seqs } = (await this.queue(works, file, (seqs) => {
@@ -1818,6 +1823,7 @@ export class FolderSaves {
         host.bodyLimit,
         file.sourcePaths?.[row.id],
         host.spaces.find((space) => space.passageModel)?.passageModel,
+        "kind" in facts && (facts.kind === "fetch" || (facts.kind === "put" && facts.resolvedBlob)),
       );
       return { doc: source, loaded, warnings };
     };

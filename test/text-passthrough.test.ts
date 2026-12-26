@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { FOLDER_FIELDS } from "../src/folder.ts";
-import { canonicalizePut } from "../src/push.ts";
+import { canonicalizePut, readPut, readPutFile } from "../src/push.ts";
 import { serverScope } from "../src/sandbox.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 test("a server reads Markdown sent as text without a sandbox, and every file in the sandbox or not at all", async () => {
   const previous = process.env.TMPDIR;
@@ -13,8 +16,15 @@ test("a server reads Markdown sent as text without a sandbox, and every file in 
       const md = await canonicalizePut({ id: "md", markdown }, FOLDER_FIELDS);
       assert.equal(md.source.text, "# Tide\n\nMore\n\nhigh water\n");
       assert.equal(md.source.provenance?.mediaType, "text/markdown");
-      for (const file of ["%PDF-1.4\n1 0 obj", "PK\x03\x04"])
-        await assert.rejects(canonicalizePut({ id: "file", markdown: file }, FOLDER_FIELDS));
+      const marker = "PK\x03\x04";
+      const literal = await canonicalizePut({ id: "note", markdown: marker }, FOLDER_FIELDS);
+      assert.equal(literal.source.text, marker + "\n");
+      const prefix = "%PDF-1.4\n1 0 obj";
+      const note = await canonicalizePut({ id: "pdf", markdown: prefix }, FOLDER_FIELDS);
+      assert.equal(note.source.text, prefix + "\n");
+      await assert.rejects(
+        canonicalizePut({ id: "file", markdown: marker + "\x14\x00" }, FOLDER_FIELDS),
+      );
       const bytes = Buffer.from("harbour").toString("base64");
       for (const mediaType of ["text/plain", "text/csv", "application/pdf"]) {
         await assert.rejects(canonicalizePut({ id: "file", bytes, mediaType }, FOLDER_FIELDS), {
@@ -55,4 +65,18 @@ test("Markdown pushed as text gives the views its file gives", async () => {
   };
   const file = { bytes: Buffer.from(markdown).toString("base64"), mediaType: "text/markdown" };
   assert.deepEqual(await views({ markdown }), await views(file));
+});
+
+test("local and client-side files labelled as text still undergo content detection", async (t) => {
+  const dir = await tempDir("put-rtf");
+  t.after(() => cleanup(dir));
+  const file = join(dir, "note.txt");
+  await writeFile(file, String.raw`{\rtf1\ansi is on the hinges}`);
+  const doc = { id: "local", file, mediaType: "text/plain" };
+  const local = await readPut(doc);
+  const remote = await readPutFile(doc);
+  const fromFile = await canonicalizePut(local.doc, FOLDER_FIELDS, {}, undefined, local.sourcePath);
+  const fromClient = await canonicalizePut(remote, FOLDER_FIELDS);
+  assert.equal(fromFile.source.text?.trim(), "is on the hinges");
+  assert.equal(fromClient.source.text, fromFile.source.text);
 });

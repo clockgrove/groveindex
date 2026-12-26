@@ -57,7 +57,7 @@ export type CutRequest = { id: string; model?: ModelSpec };
 /** The most bytes the text of a document's file may take. */
 export type TextLimit = { id: string; limit: number };
 export type Request = { name: string } & (
-  | { op: "detect" }
+  | { op: "detect"; hints?: Hints }
   | { op: "convert"; converter?: string; hints?: Hints; cut?: CutRequest; most?: TextLimit }
   | { op: "markdown"; cut: CutRequest }
   | { op: "canonical"; cut: CutRequest }
@@ -263,9 +263,6 @@ async function parse<T>(bytes: Uint8Array, request: Request, tokenizer?: string)
     throw new GroveIndexError("decode_failed", "Conversion sandbox failed", { cause });
   }
 }
-function detectInSandbox(bytes: Uint8Array, name: string) {
-  return parse<string>(bytes, { op: "detect", name });
-}
 const builtins = defaultRegistry().list();
 // GroveConvert shares one accepts array per hosted factory, even for custom IDs.
 const mistral = mistralOcrConverter({ retention: "provider-terms", keyEnv: "UNUSED" });
@@ -420,8 +417,10 @@ async function documentInSandbox(
 }
 
 /** The media type of a file's bytes; the name decides only among text formats. */
-export function detectFile(bytes: Uint8Array, name: string): Promise<string> {
-  return inServer() ? detectInSandbox(bytes, name) : detectMediaType(bytes, name);
+export function detectFile(bytes: Uint8Array, name: string, hints?: Hints): Promise<string> {
+  return inServer()
+    ? parse<string>(bytes, { op: "detect", name, hints })
+    : detectMediaType(bytes, name, hints);
 }
 
 /** What converting a file with this converter takes, without converting it. */
@@ -464,7 +463,9 @@ export const convertMarkdown = (markdown: string): Promise<DocumentWithAssets> =
 const extra = (c: Converter): Converter[] => (builtins.includes(c) ? [] : [c]);
 
 export type PushedBody =
-  { markdown: string } | { canonical: unknown } | { bytes: Uint8Array; hints: Hints };
+  | { markdown: string }
+  | { canonical: unknown }
+  | { bytes: Uint8Array; hints: Hints; converter?: "text" | "markdown" };
 
 /** What the sandbox is asked to cut with, and the folder of the model's tokenizer. */
 function cutting(id: string, model?: PassageModel): { cut: CutRequest; tokenizer?: string } {
@@ -509,7 +510,9 @@ export async function readDocument(
         document: checkCanonical(id, body.canonical),
         assets: new Map<string, Uint8Array>(),
       };
-    return turn(() => convertFile(body.bytes, { hints: body.hints }));
+    return turn(() =>
+      convert(body.bytes, { assets: true, hints: body.hints, converter: body.converter }),
+    );
   };
   if (!inServer()) return inProcess();
   const known = !model || model.measure !== undefined;
@@ -521,6 +524,7 @@ export async function readDocument(
         op: "convert",
         name: "",
         hints: body.hints,
+        converter: body.converter,
         cut,
         ...(limit !== undefined && { most: { id, limit } }),
       },

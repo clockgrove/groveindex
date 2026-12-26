@@ -53,7 +53,7 @@ export function zip(entries: Record<string, string>): Uint8Array {
 }
 
 /** A PDF with one line of text per page. */
-export function pdf(pages: string[]): Uint8Array {
+export function pdf(pages: string[], binary = false): Uint8Array {
   const objects: string[] = [];
   const pageIds = pages.map((_, i) => 4 + i * 2);
   objects[1] = "<< /Type /Catalog /Pages 2 0 R >>";
@@ -66,6 +66,7 @@ export function pdf(pages: string[]): Uint8Array {
     objects[5 + i * 2] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
   });
   let out = "%PDF-1.4\n";
+  if (binary) out += "%\xe2\xe3\xcf\xd3\x00\n";
   const offsets: number[] = [];
   for (let id = 1; id < objects.length; id++) {
     offsets[id] = out.length;
