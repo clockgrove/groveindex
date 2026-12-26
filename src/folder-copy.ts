@@ -181,7 +181,12 @@ export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { c
         uri: settings.uri,
       },
     );
-  const prefix = decodeAddress(settings.uri, root.pathname).replace(/^\/+|\/+$/g, "");
+  const path = decodeAddress(settings.uri, root.pathname);
+  let start = 0;
+  let end = path.length;
+  while (path[start] === "/") start++;
+  while (end > start && path[end - 1] === "/") end--;
+  const prefix = path.slice(start, end);
   const client = new S3Client({
     ...(options.endpoint && { endpoint: options.endpoint, forcePathStyle: true }),
     region: options.region ?? "us-east-1",

@@ -37,6 +37,8 @@ test("the copy decodes percent signs and spaces in object keys", (t) => {
   for (const [uri, prefix] of [
     ["s3://bucket/100%25/index", "100%/index/"],
     ["s3://bucket/my%20index", "my index/"],
+    ["s3://bucket////", ""],
+    ["s3://bucket//%2Fone///two%2F//", "one///two/"],
   ] as const) {
     const bucket = copyBucket(place(uri));
     t.after(() => bucket.close());
