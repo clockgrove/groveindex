@@ -16,6 +16,7 @@ import {
   slowsLookups,
 } from "./compact.ts";
 import { LanceErasure } from "./erasure.ts";
+import { buildVector } from "./build-vector.ts";
 import { noted } from "./work.ts";
 
 /** What one upkeep did, and how long it worked, when it had something to do. Its waits do not count. */
@@ -333,7 +334,9 @@ export abstract class LanceUpkeep extends LanceErasure {
           else {
             for (const column of await this.vectorsDue(t))
               await noted(turn.did, { kind: "indexes", table: rowsName, t, column }, () =>
-                t.createIndex(column, { config: this.vectorIndex(), replace: true }),
+                now
+                  ? t.createIndex(column, { config: this.vectorIndex(), replace: true })
+                  : buildVector(this.dir, rowsName, column),
               );
             const { before } = await this.staying(rowsName, t, cutoff);
             await noted(turn.did, { kind: "merge", table: rowsName, t }, () =>

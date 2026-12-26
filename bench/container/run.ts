@@ -963,15 +963,6 @@ async function main() {
         added.push(await add(id, (save) => saves.push(save)));
       }
     })();
-    /** The line of what ran beside the last ones comes once that is over. */
-    const saySlow = async () => {
-      const say = (line: string) => console.log(redacted(line));
-      await still(() => call<string>("/metrics"), 2_000, 5 * 60_000).catch((error) =>
-        say(`The server's work was not waited for: ${error}`),
-      );
-      say("The slowest puts, and what the server's log says ran beside each:");
-      await saySlowest(saves, () => call<string>("/work"), say);
-    };
     try {
       // The puts end early only when one fails.
       const ms: number[] = [];
@@ -1001,12 +992,12 @@ async function main() {
       );
       for (const { put, timing } of added.toSorted((a, b) => b.put - a.put))
         console.log(`Put in ${put} ms: ${timing}`);
-      await saySlow();
+      await saySlow(saves, "puts");
     } catch (error) {
       // The put under way is told too.
       searching = false;
       await adding.catch(() => {});
-      await saySlow();
+      await saySlow(saves, "puts");
       throw error;
     } finally {
       searching = false;
@@ -1071,6 +1062,16 @@ async function main() {
     }
   }
 
+  /** The line of what ran beside the last ones comes once that is over. */
+  async function saySlow(saves: Save[], kind: string) {
+    const say = (line: string) => console.log(redacted(line));
+    await still(() => call<string>("/metrics"), 2_000, 5 * 60_000).catch((error) =>
+      say(`The server's work was not waited for: ${error}`),
+    );
+    say(`The slowest ${kind}, and what the server's log says ran beside each:`);
+    await saySlowest(saves, () => call<string>("/work"), say);
+  }
+
   /** Changes a field of 1% of the documents each minute. */
   async function whileChanging(image: Image, size: string, indexBytes: number) {
     const client = new GroveIndexClient({
@@ -1103,14 +1104,16 @@ async function main() {
       }
     })();
     const minutes = Number(values.changes) || (values.short ? 1 : 10);
-    const { answered, visible, again } = await changing({ client }, ids, "part", minutes).finally(
-      async () => {
-        working = false;
-        await looking;
-        disks.push(diskRow(image, size, documents, indexBytes, disk));
-        console.log(disks.at(-1));
-      },
-    );
+    const saves: Save[] = [];
+    const { answered, visible, again } = await changing({ client }, ids, "part", minutes, (save) =>
+      saves.push(save),
+    ).finally(async () => {
+      working = false;
+      await looking;
+      await saySlow(saves, "patches");
+      disks.push(diskRow(image, size, documents, indexBytes, disk));
+      console.log(disks.at(-1));
+    });
     // The longest too: a save can wait for an upkeep that writes a whole table.
     const cells = [answered, visible].flatMap((times) =>
       [50, 95, 100].map((p) => `${percentile(times, p)} ms`),

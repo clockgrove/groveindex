@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { GroveIndexClient } from "../../src/client.ts";
 import { manifestFiles } from "../../src/lance-files.ts";
 import { waitForJob } from "../../src/portable.ts";
+import type { Save } from "./slow.ts";
 import { Expected, note, untilUnlocked } from "./expected.ts";
 
 export interface Deployed {
@@ -668,6 +669,7 @@ export async function changing(
   ids: string[],
   field: string,
   minutes: number,
+  record?: (save: Save) => void,
 ): Promise<{ answered: number[]; visible: number[]; again: number }> {
   const size = Math.ceil(ids.length / 1000);
   const [answered, visible]: number[][] = [[], []];
@@ -686,12 +688,17 @@ export async function changing(
         break;
       } catch (error) {
         const { code } = error as { code?: string };
-        if (code !== "unavailable" || Date.now() - from > 300_000) throw error;
+        if (code !== "unavailable" || Date.now() - from > 300_000) {
+          const at = Date.now();
+          record?.({ what: `Patch ${n + 1}`, at, ms: at - from, failed: true });
+          throw error;
+        }
         again++;
         await sleep(1_000);
       }
     }
     const done = Date.now();
+    record?.({ what: `Patch ${n + 1}`, at: done, ms: done - from });
     answered!.push(done - from);
     const filter = [{ field, op: "=" as const, value }];
     for (;;) {

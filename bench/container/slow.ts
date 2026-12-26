@@ -1,5 +1,10 @@
 /** The slowest saves, with what the server's log says ran beside each. */
 
+interface Piece {
+  startedAt: number;
+  latencyMs: number;
+}
+
 /** A save as its caller timed it. */
 export interface Save {
   what: string;
@@ -37,8 +42,22 @@ export function slowest(saves: Save[], log: string | undefined, most = 10): stri
   const work = (log ?? "").split("\n").flatMap((line) => {
     // The first line can be cut short, and the server prints some plain ones.
     if (!line.startsWith("{") || !line.endsWith("}")) return [];
-    const { time, event, latencyMs } = JSON.parse(line);
+    const entry: { time: string; event: string; latencyMs: number; work?: Piece[] } =
+      JSON.parse(line);
+    const { time, event, latencyMs } = entry;
     if (event !== "upkeep" && event !== "publish") return [];
+    // A single upkeep may build several columns and then merge two tables.
+    // Older servers logged only the window of the whole upkeep.
+    if (
+      event === "upkeep" &&
+      entry.work?.length &&
+      entry.work.every((piece) => piece.startedAt !== undefined)
+    )
+      return entry.work.map((piece) => ({
+        line: JSON.stringify({ ...entry, work: [piece] }),
+        from: piece.startedAt,
+        to: piece.startedAt + piece.latencyMs,
+      }));
     const to = Date.parse(time);
     return [{ line, from: to - latencyMs, to }];
   });

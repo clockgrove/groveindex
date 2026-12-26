@@ -1,0 +1,29 @@
+import * as lance from "@lancedb/lancedb";
+import { connectFolder } from "../durable.ts";
+import { vectorIndexOf } from "./indexes.ts";
+
+// The parent owns the upkeep lock. Do not continue writing if it dies.
+process.once("disconnect", () => process.exit(1));
+async function build(dir: string, name: string, column: string) {
+  const db = await connectFolder(lance, dir, new lance.Session(0n, 0n));
+  try {
+    const table = await db.openTable(name);
+    try {
+      const startedAt = Date.now();
+      const began = performance.now();
+      await table.createIndex(column, { config: vectorIndexOf(lance), replace: true });
+      return { startedAt, ms: performance.now() - began };
+    } finally {
+      table.close();
+    }
+  } finally {
+    db.close();
+  }
+}
+const [, , dir, name, column] = process.argv;
+try {
+  process.send!(await build(dir!, name!, column!));
+} catch (error) {
+  // Preserve Lance's commit conflict for the parent's normal retry path.
+  process.send!(error instanceof Error ? error.message : String(error));
+}
