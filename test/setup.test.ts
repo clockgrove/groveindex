@@ -221,13 +221,13 @@ describe("the shipped manifest", () => {
     assert.equal(isPinned(MODEL_MANIFEST), true);
   });
 
-  it("declares each file's size in bytes and the README states their total", async () => {
+  it("declares each file's size in bytes and the docs state their total", async () => {
     for (const f of MODEL_MANIFEST.files) {
       assert.ok(Number.isSafeInteger(f.bytes) && f.bytes > 0, f.path);
     }
     const total = MODEL_MANIFEST.files.reduce((sum, f) => sum + f.bytes, 0).toLocaleString("en-US");
-    const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
-    assert.ok(readme.includes(`${total} bytes`), `README states ${total} bytes`);
+    const page = await readFile(new URL("../docs/cli.md", import.meta.url), "utf8");
+    assert.ok(page.includes(`${total} bytes`), `docs/cli.md states ${total} bytes`);
   });
 
   it("uses GroveIndex's own release as the mirror", () => {

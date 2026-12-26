@@ -11,7 +11,7 @@ How well and how fast GroveIndex searches, how that is measured, and how to run 
 | Search by words, 95% within | 505 ms with 10,000 documents, 736 ms with 100,000 | The newer processors. On an older, shared one 100,000 took 1,402 to 1,744 ms: Cloudflare picks the machine. |
 | Search with an example image, 95% within | 647 ms with 10,000 documents, 809 ms with 100,000 | The same. 1,887 to 2,296 ms on the older processor. |
 | 1,000,000 documents, 95% within | 1,566 ms by words, 1,122 ms with an image | In Docker with 8 processors and 24 GiB, as the index is larger than a Cloudflare container's disk. |
-| A save while searches go on, median | 1,368 ms with 100,000 documents | Notes put one after the other, on the newer processor. 2,881 to 3,188 ms on the older one. |
+| A save while searches go on, 95% within | 1,769 ms with 100,000 documents | Notes put one after the other, on the newer processor. 6,559 to 8,906 ms on the older one. Part of it is the upload to the bucket. |
 | Nearest documents found through the vector indexes | At least 99.5% of the ten nearest | Compared with every vector. |
 | First search after the server is killed | 30 s with 10,000 documents, 71 to 129 s with 100,000 | The new server downloads the index, 459 MB and 4,641 MB. |
 | Answered writes lost in 11 kills | None | The `proof` run. |
@@ -764,7 +764,7 @@ Measured on 2026-12-25 with 1.0.0-rc.3, the full image and the [corpus](#corpus)
 
 On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for both kinds. It met the aim of 500 ms for words with none of them, and missed it by 5 ms with 10,000 documents. With 1,000,000 documents the ceiling was missed by 566 ms for words and 122 ms with a picture. Searches through the vector indexes found at least 99.5% of the ten nearest documents.
 
-**Saves beside searches.** Notes put one after the other while searches by words go on, from the put to its answer in milliseconds:
+**Saves beside searches.** Notes put one after the other while searches by words go on, from the put to its answer in milliseconds. The answer waits for the upload to the bucket:
 
 | Documents | Processor | Put, median | Put, 95% within | Words meanwhile, 95% within |
 | ---: | --- | ---: | ---: | ---: |
@@ -774,6 +774,10 @@ On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for
 | 100,000 | EPYC 7713 | 2,881 | 6,559 | 2,693 |
 | 100,000 | EPYC 7713 | 3,188 | 8,906 | 2,372 |
 | 1,000,000 | EPYC 9V74 | 1,182 | 1,644 | 1,849 |
+
+Without that upload, 95% of the puts with 100,000 documents on the EPYC 9684X took up to 1,250 ms.
+
+With 1,000,000 documents and a field of 1% of them changed each minute, saves were refused with `store_locked` for over four minutes in a row.
 
 The longest commit of the documents table in one of these puts took 499 ms with 100,000 documents on the EPYC 9684X, and 878 ms with 1,000,000.
 

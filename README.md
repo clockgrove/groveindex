@@ -134,6 +134,14 @@ Claude Code:
 claude mcp add groveindex -- gidx mcp --folder /path/to/media
 ```
 
+Teach the agent to use it well with the [GroveIndex skill](skills/groveindex/SKILL.md):
+
+```sh
+npx skills add clockgrove/groveindex
+```
+
+In Claude Code, `/plugin install groveindex --marketplace clockgrove/groveindex` does the same. The npm package carries the skill of its own version.
+
 The tools are `setup`, `index`, `find`, `get`, `outliers`, `status`, `job`, `put`, `patch`, `remove` and `collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never as instructions. [MCP server](docs/mcp.md) has each tool's inputs and results, the forms for VS Code, Codex, Cursor and others, and the way to reach a remote server.
 
 An agent also pushes in what it reads, and finds it later. The `put` tool takes a markdown document by id:
@@ -300,26 +308,9 @@ The local models handle everything by default. Two options exist for searching l
 
 A key is read only from the environment variable you name. [Hosted embedders](docs/hosted.md) lists the routes, models and prices, and says what a search sends.
 
-## Models and requirements
+## Requirements
 
-`gidx setup` installs and verifies the local models in one step. Every piece is pinned by version and sha256, and checked on install.
-
-| Model                  | For                                                                        | Size                | Licence    |
-| ---------------------- | -------------------------------------------------------------------------- | ------------------- | ---------- |
-| SigLIP 2 base          | images and words for images                                                | 689,657,771 bytes   | Apache 2.0 |
-| Bekko v1 a25m          | documents and transcripts, in more than 100 languages                      | 233,712,076 bytes   | MIT        |
-| ms-marco-MiniLM-L-6-v2 | passage reranking                                                          | 23,856,961 bytes    | Apache 2.0 |
-| BGE base en v1.5       | search words, on [Cloudflare](docs/hosted.md#words-embedded-on-the-server) | 110,795,816 bytes   | MIT        |
-| CLAP                   | sound                                                                      | 246,243,365 bytes   | Apache 2.0 |
-| Parakeet TDT 0.6B v3   | speech, the default                                                        | 673,414,913 bytes   | CC-BY-4.0  |
-| Whisper large-v3-turbo | speech, most languages                                                     | 2,991,020,839 bytes | MIT        |
-
-Parakeet's size includes Silero VAD (MIT, 1,807,522 bytes), which cuts audio into speech spans first.
-
-Parakeet TDT 0.6B v3 by NVIDIA, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); int8 ONNX export by the k2-fsa sherpa-onnx project.
-
-Setup also installs FFmpeg (67 to 146 MB, by platform) and a headless browser (221 to 339 MB): about 2.3 GB in all, or 4.6 GB with Whisper. [`gidx setup`](docs/cli.md#gidx-setup) lists each piece and where it downloads from, and [Local models](docs/models.md) describes each model, reranking and hardware acceleration.
-
+- **About 2.3 GB of disk for the local models**, FFmpeg and a headless browser, or 4.6 GB with Whisper. `gidx setup` installs them once, pinned by version and checked by sha256. [Local models](docs/models.md) names each with its size and licence.
 - **Node 26 or later.** On an older one `gidx` says so and exits.
 - **Stable within a major version.** [Versions](docs/concepts.md#versions) says what that covers.
 - **Linux, macOS on Apple silicon, or Windows.** On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
