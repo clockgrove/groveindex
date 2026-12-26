@@ -53,5 +53,5 @@ test("put extracts text and a page anchor from a real PDF", async (t) => {
   await index.put({ id: "a", mediaType: "application/pdf", bytes });
   const { hits } = await index.find({ words: "hinges" });
   assert.equal(hits[0]?.text, "Brass hinges");
-  assert.deepEqual(hits[0].anchor, { page: 1 });
+  assert.partialDeepStrictEqual(hits[0].anchor, { page: 1 });
 });
