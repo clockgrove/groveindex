@@ -466,7 +466,7 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 The indexes must have the same spaces: the same embedders at the same revisions, whichever machine each index is on. `findAcross` checks this before it searches. A server's index works with a key or token that sees only some documents. Such a credential cannot read an example's vector, so an example must be one that another of the indexes holds, or a `{ vector }`.
 
-Several collections of one server are searched in a single request, as `findCollections` does.
+Several collections of one server are searched in a single request, as `findCollections` does. When searching local indexes together or several collections on one server, each space embeds the search words at most once, even with `passages` and `context`. A new search embeds its words afresh.
 
 Each example counts as one input across all its spaces. Its order comes from the signals' ranks, so it can differ from a direct `find` on the one index that has hits.
 
