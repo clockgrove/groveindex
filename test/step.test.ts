@@ -871,17 +871,22 @@ test("an upkeep that cannot run alone leaves its work, and the next one deletes 
 
 test("a save that fails between table cleanups requests another sweep", { timeout }, async (t) => {
   const dir = await folder(t);
-  const { index, store, ledger } = await program(t, dir);
+  const { index, store } = await program(t, dir);
   await index.put(note("first"));
   await store.idle();
   await store.optimize();
   const table = (await store["table"](store.documentsTable, "read"))!;
   const optimize = table.optimize.bind(table);
-  let failed: Promise<void> | undefined;
   let sweeps = 0;
   t.mock.method(table, "optimize", async (options: Parameters<typeof optimize>[0]) => {
-    const result = await optimize(options);
-    if (options?.deleteUnverified && ++sweeps === 1) {
+    if (options?.deleteUnverified) sweeps++;
+    return optimize(options);
+  });
+  // Run the save after cleanup releases the documents table and before it takes the next lock.
+  const tryHold = store.tryHold.bind(store);
+  let failed = false;
+  t.mock.method(store, "tryHold", async (work?: string) => {
+    if (work === "upkeep" && sweeps === 1 && !failed) {
       t.mock.method(
         table,
         "mergeInsert",
@@ -890,14 +895,14 @@ test("a save that fails between table cleanups requests another sweep", { timeou
         },
         { times: 1 },
       );
-      failed = assert.rejects(index.put(note("second")), /interrupted write/);
-      await until(async () => ledger.waiting().length === 1);
+      await assert.rejects(index.put(note("second")), /interrupted write/);
+      failed = true;
     }
-    return result;
+    return tryHold(work);
   });
   store["untidy"] = true;
   await store.optimize();
-  await failed;
+  assert.ok(failed);
   await store.optimize();
   assert.equal(sweeps, 2);
 });
