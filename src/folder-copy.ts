@@ -146,6 +146,18 @@ export type Confirmed = Exclude<Until, "tidied">;
 /** The client reports a failed upload through its error. Its own lines on the console say it twice. */
 const quiet = { trace() {}, debug() {}, info() {}, warn() {}, error() {} };
 
+function decodeAddress(uri: string, value = uri): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new GroveIndexError(
+      "store_settings_invalid",
+      `Invalid percent encoding in ${uri}. Write a % in a folder's name as %25.`,
+      { details: { uri } },
+    );
+  }
+}
+
 /** The bucket a copy's settings name. One client serves the program's whole life. */
 export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { close(): void } {
   const options = storageOptions(settings, settings.env ?? process.env);
@@ -169,7 +181,12 @@ export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { c
         uri: settings.uri,
       },
     );
-  const prefix = decodeURIComponent(root.pathname).replace(/^\/+|\/+$/g, "");
+  const path = decodeAddress(settings.uri, root.pathname);
+  let start = 0;
+  let end = path.length;
+  while (path[start] === "/") start++;
+  while (end > start && path[end - 1] === "/") end--;
+  const prefix = path.slice(start, end);
   const client = new S3Client({
     ...(options.endpoint && { endpoint: options.endpoint, forcePathStyle: true }),
     region: options.region ?? "us-east-1",
@@ -200,7 +217,7 @@ export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { c
 /** Whether one of two places lies in the other. */
 function within(a: PlaceSettings, b: PlaceSettings): boolean {
   const root = ({ uri }: PlaceSettings) => {
-    let whole = decodeURIComponent(uri);
+    let whole = decodeAddress(uri);
     while (whole.endsWith("/")) whole = whole.slice(0, -1);
     return `${whole}/`;
   };
