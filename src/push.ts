@@ -35,6 +35,12 @@ const invalid = (message: string, details?: Record<string, unknown>): GroveIndex
 
 const bare = (mediaType: string): string => mediaType.split(";")[0]?.trim().toLowerCase() ?? "";
 
+function textConverter(type: string) {
+  if (type === "text/plain") return "text" as const;
+  if (type === "text/markdown") return "markdown" as const;
+  return undefined;
+}
+
 /** Images and sound are indexed as themselves. GroveConvert reads everything else, or refuses it. */
 function bodyKind(mediaType: string): "text" | "image" | "audio" {
   const type = bare(mediaType);
@@ -141,6 +147,7 @@ export async function readPut(
   doc: PutDocument,
   limit: number = DEFAULT_BODY_LIMIT,
   within?: string[],
+  destination: "local" | "server" = "local",
 ): Promise<{ doc: PutDocument; sourcePath?: string }> {
   checkShape(doc);
   const path = doc.file;
@@ -160,11 +167,22 @@ export async function readPut(
     });
   }
   checkSize(doc.id, bytes.length, limit);
-  const mediaType =
-    doc.mediaType ??
-    (await reading(doc.id, () => detectFile(new Uint8Array(bytes), basename(path))));
+  let mediaType = doc.mediaType;
+  if (mediaType === undefined) {
+    mediaType = await reading(doc.id, () => detectFile(new Uint8Array(bytes), basename(path)));
+  } else if (destination === "server" && textConverter(bare(mediaType))) {
+    // The server receives only bytes, so check the file before losing its origin.
+    const hints = { mediaType: bare(mediaType) };
+    const detected = await reading(doc.id, () => detectFile(new Uint8Array(bytes), "", hints));
+    if (detected !== hints.mediaType) mediaType = detected;
+  }
   const { file: _file, ...rest } = doc;
   return { doc: { ...rest, bytes: bytes.toString("base64"), mediaType }, sourcePath: path };
+}
+
+/** Read a client-side file before sending it as bytes. */
+export async function readForServer(doc: PutDocument): Promise<PutDocument> {
+  return (await readPut(doc, DEFAULT_BODY_LIMIT, undefined, "server")).doc;
 }
 
 /** As `readPut`, for a caller that needs only the document. */
@@ -198,6 +216,7 @@ function prepare(
   limit: number = DEFAULT_BODY_LIMIT,
   sourcePath?: string,
   model?: PassageModel,
+  fetched = false,
 ) {
   checkShape(doc);
   if (doc.file !== undefined) throw invalid(`Document "${doc.id}" still names a file.`);
@@ -231,6 +250,7 @@ function prepare(
     options,
     limit,
     sourcePath,
+    fetched,
     model,
     mediaType,
     kind,
@@ -246,14 +266,16 @@ export async function canonicalizePut(...args: Parameters<typeof prepare>) {
   const { doc, kind, body, assets } = input;
   if (kind !== "text") return finish(input);
   const type = bare(input.mediaType);
-  // The declared type is the hint. An id is not a file name, so it says nothing about the type.
+  // Only inline text chooses a converter. A file or fetched source can be mislabelled.
+  const converter =
+    input.sourcePath === undefined && !input.fetched ? textConverter(type) : undefined;
   const hints = { mediaType: type === "text/srt" ? "application/x-subrip" : type };
   const pushed =
     doc.document !== undefined
       ? { canonical: doc.document }
       : doc.markdown !== undefined && type === "text/markdown"
         ? { markdown: doc.markdown }
-        : { bytes: body, hints };
+        : { bytes: body, hints, converter };
   const {
     document,
     assets: found,

@@ -1818,6 +1818,7 @@ export class FolderSaves {
         host.bodyLimit,
         file.sourcePaths?.[row.id],
         host.spaces.find((space) => space.passageModel)?.passageModel,
+        "kind" in facts && facts.kind === "fetch",
       );
       return { doc: source, loaded, warnings };
     };

@@ -42,7 +42,7 @@ function checkText(document: CanonicalDocument, { id, limit }: TextLimit) {
 
 export async function run(request: Request, bytes: Uint8Array) {
   const { name } = request;
-  if (request.op === "detect") return detectMediaType(bytes, name);
+  if (request.op === "detect") return detectMediaType(bytes, name, request.hints);
   if (request.op === "estimate") return estimate(bytes, { name, converter: request.converter });
   if (request.op === "canonical") {
     const document = checkCanonical(
