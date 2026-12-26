@@ -304,8 +304,8 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `hits` | request | Hits returned, for a find. |
 | `latencyMs` | both, upkeep, publish | Time taken. |
 | `computeS` | step | Time spent converting, transcribing and embedding. |
-| `status` | request | The HTTP status. |
-| `outcome` | both | `ok`, or an [error code](errors.md). A step reports the last document that failed in it. |
+| `status` | request | The HTTP status, or 499 in the log when the caller disconnects before the answer. |
+| `outcome` | both | `ok`, `client_closed` for a caller disconnect, or an [error code](errors.md). A step reports the last document that failed in it. |
 | `failure` | both, upkeep, undeleted, restore-failed | What broke, when the server answers `internal`, an upkeep could not count the rows that wait (below), a step could not write the index, a file could not be deleted or a restore failed: the error's name, its kind, where in the code it was thrown, and its cause. Its message is left out. |
 | `reason` | unready | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md). |
 | `table`, `repair` | damaged | The damaged table, and whether the server ends to be started again and repaired. |
@@ -410,7 +410,7 @@ Metrics are for running the server, not for billing. Counters start at zero with
 
 | Metric | Type | Labels | What it is |
 | --- | --- | --- | --- |
-| `groveindex_requests_total` | counter | `operation`, `outcome` | Requests answered. |
+| `groveindex_requests_total` | counter | `operation`, `outcome` | Requests, including caller disconnects under `client_closed`. |
 | `groveindex_request_duration_seconds` | histogram | `operation` | Time to answer. |
 | `groveindex_embed_duration_seconds` | histogram | `input` | Time of each embedder call, retries included. |
 | `groveindex_embed_retries_total` | counter | | Requests sent again after Cloudflare's embedding service refused or failed one. |

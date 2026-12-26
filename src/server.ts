@@ -635,7 +635,11 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   app.use("*", async (c, next) => {
     const op = new Usage();
     const requestId = randomUUID();
+    // Body middleware can replace the request. Keep the original signal to detect a hangup.
+    const { signal } = c.req.raw;
     await operate(op, next);
+    const disconnected = signal.aborted && !tenant.ending.signal.aborted;
+    if (disconnected) op.outcome = "client_closed";
     const { operation: name, collection } = asked(c.req.path, c.req.method);
     const key = c.var.key as Access | undefined;
     metrics.request(name, op);
@@ -656,9 +660,9 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       collections: op.collections,
       hits: op.hits,
       latencyMs: Math.round(op.ms),
-      status: c.res.status,
+      status: disconnected ? 499 : c.res.status,
       outcome: op.outcome,
-      failure: op.failure,
+      failure: disconnected ? undefined : op.failure,
       usage: op.usage,
     });
   });
