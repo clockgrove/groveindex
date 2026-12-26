@@ -12,6 +12,7 @@ import {
   type Turn,
   compact,
   isConflict,
+  mergeFiles,
   slowsLookups,
 } from "./compact.ts";
 import { LanceErasure } from "./erasure.ts";
@@ -319,7 +320,7 @@ export abstract class LanceUpkeep extends LanceErasure {
               );
             const { before } = await this.staying(rowsName, t, cutoff);
             await noted(turn.did, { kind: "merge", table: rowsName, t }, () =>
-              compact(t, this.folderOf(rowsName), before),
+              mergeFiles(t, before, !now),
             );
           }
         } finally {
