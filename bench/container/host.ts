@@ -107,7 +107,7 @@ async function main() {
   run(dir, "npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"]);
   await mkdir(join(dir, "src"));
   await writeFile(join(dir, "src/index.ts"), code);
-  for (const file of ["host.js", "server.js"])
+  for (const file of ["host.js", "server.js", "ask.ts"])
     await cp(join(import.meta.dirname, "src", file), join(dir, "src", file));
   await mkdir(join(dir, "groveindex"));
   const dockerfile = join(dir, "groveindex/Dockerfile");
