@@ -283,6 +283,8 @@ await index.put([{ id: "img/1", bytes: toBase64(png), mediaType: "image/png" }])
 await index.remove(["notes/1"]);
 ```
 
+If `put` cannot read one document in a batch, it writes none of them. An [ingest job](#ingest-jobs) processes and reports each document separately, so other documents can still be indexed.
+
 Both `patch` and `remove` accept a single id, an array of ids or a nonempty filter. Only declared fields can appear in mutation filters. All terms must match. `patch` applies to both pushed and synced documents. `remove` filters select only documents added by `put`, and `remove` refuses an explicit id from another origin with `conflict` (HTTP 409), while a filter skips other origins' documents. `remove({ all: true })` removes every document of the collection, whoever added it. Unknown ids are skipped. [Removed documents](privacy.md#removed-documents) says when every copy is gone. The count is in documents, even when a document has several views.
 
 For a collection with a declared string field `state`:
