@@ -1484,17 +1484,19 @@ export class FolderSaves {
       /** The commit, with the step lock held. */
       const write = async () => {
         // Keep earlier patches with this caller even if the commit fills up or retries alone.
+        const primary = mine();
         const own = new Set(only);
         const patches = new Map(
-          mine()
-            .filter(({ row }) => row.kind === "patch")
-            .map(({ row }) => [row.id, row.seq]),
+          primary.filter(({ row }) => row.kind === "patch").map(({ row }) => [row.id, row.seq]),
         );
-        for (const { row } of this.took.values())
-          if (row.kind === "patch" && row.seq < (patches.get(row.id) ?? 0)) own.add(row.seq);
-        const primary = [...own]
-          .flatMap((seq) => this.took.get(seq) ?? [])
-          .sort((a, b) => a.row.seq - b.row.seq);
+        for (const entry of this.took.values()) {
+          const { row } = entry;
+          if (row.kind === "patch" && row.seq < (patches.get(row.id) ?? 0) && !own.has(row.seq)) {
+            primary.push(entry);
+            own.add(row.seq);
+          }
+        }
+        primary.sort((a, b) => a.row.seq - b.row.seq);
         const others = [...this.took.entries()].flatMap(([seq, entry]) =>
           !own.has(seq) && (entry.row.kind !== "put" || this.kept.has(seq)) ? [entry] : [],
         );
@@ -1518,10 +1520,12 @@ export class FolderSaves {
         };
         try {
           let bytes = primary.reduce((sum, { row }) => sum + madeBytes(this.kept.get(row.seq)), 0);
-          const more = others.filter(({ row }) => {
-            bytes += madeBytes(this.kept.get(row.seq));
-            return bytes <= this.documentLimit;
-          });
+          const more = others
+            .sort((a, b) => a.row.seq - b.row.seq)
+            .filter(({ row }) => {
+              bytes += madeBytes(this.kept.get(row.seq));
+              return bytes <= this.documentLimit;
+            });
           await commit([...primary, ...more].slice(0, STEP_DOCUMENTS));
         } catch (error) {
           // Damage is told to this caller: the rows may be written, and then the next try would pass.

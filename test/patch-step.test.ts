@@ -105,3 +105,34 @@ test("Server-Timing reports patch reads", async (t) => {
   await client.patch("a", { size: 3 });
   assert.match(timing(), /\bpatch;dur=\d+\.\d\b/);
 });
+
+test("a patch cannot pass a waiting patch omitted from the step", async (t) => {
+  const dir = await tempDir("patch-order");
+  const ledger = new Ledger(dir);
+  t.after(async () => {
+    ledger.close();
+    await cleanup(dir);
+  });
+  const queue = (job: string) =>
+    ledger.queue({
+      job,
+      collection: "default",
+      documents: [{ id: "a", kind: "patch", fields: { shelf: job } }],
+    }).seqs[0]!;
+  const first = queue("first");
+  const last = queue("last");
+  const together = { together: true };
+  assert.deepEqual(ledger.take(64, { ...together, only: [last] }), []);
+  assert.deepEqual(ledger.take(64, { ...together, skip: [first] }), []);
+  assert.deepEqual(
+    ledger.take(1, together).map((row) => row.seq),
+    [first],
+  );
+  ledger.control("first", "pause");
+  assert.deepEqual(ledger.take(64, together), []);
+  ledger.control("first", "resume");
+  assert.deepEqual(
+    ledger.take(64, together).map((row) => row.seq),
+    [first, last],
+  );
+});
