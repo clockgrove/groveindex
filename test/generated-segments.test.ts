@@ -90,7 +90,9 @@ it("shows the distinction through HTTP, MCP and CLI", async (t) => {
     const query = { words, mode: "keyword" } as const;
     assert.equal((await http.find(query)).hits[0]?.media, media);
     const result = await client.callTool({ name: "find", arguments: query });
-    const hits = result.structuredContent?.hits;
+    const content = result.structuredContent;
+    assert.ok(content && typeof content === "object" && "hits" in content);
+    const { hits } = content;
     assert.ok(Array.isArray(hits));
     assert.equal(hits[0]?.media, media);
     let output = "";
