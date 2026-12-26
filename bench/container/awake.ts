@@ -78,7 +78,7 @@ async function asked(o: Awake, done: () => Promise<boolean>, limitMs = 5 * 60_00
 const listed = (errors: Map<string, number>) =>
   [...errors].map(([code, times]) => `${times} ${code}`).join(", ") || "none";
 
-/** Waits for the start that no request asks for. A cron trigger can take 15 minutes to be in force. */
+/** Waits for the start that no request asks for. A cron trigger took 16 minutes to be in force, and once more than 20. */
 export async function started(state: Awake["state"], log: Awake["log"]): Promise<void> {
   const deployed = Date.now();
   let last = "";
@@ -94,7 +94,7 @@ export async function started(state: Awake["state"], log: Awake["log"]): Promise
       log(`Started without a request, ${seconds(now.at - deployed)} after the deploy ended.`);
       return;
     }
-    if (Date.now() - deployed > 20 * 60_000) throw new Error(`No cron trigger started it. ${last}`);
+    if (Date.now() - deployed > 40 * 60_000) throw new Error(`No cron trigger started it. ${last}`);
     await sleep(5_000);
   }
 }
