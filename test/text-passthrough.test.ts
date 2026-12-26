@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FOLDER_FIELDS } from "../src/folder.ts";
-import { canonicalizePut, readForServer, readPut } from "../src/push.ts";
+import { canonicalizePut, readPut, readPutFile } from "../src/push.ts";
 import { serverScope } from "../src/sandbox.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -74,7 +74,7 @@ test("local and client-side files labelled as text still undergo content detecti
   await writeFile(file, String.raw`{\rtf1\ansi is on the hinges}`);
   const doc = { id: "local", file, mediaType: "text/plain" };
   const local = await readPut(doc);
-  const remote = await readForServer(doc);
+  const remote = await readPutFile(doc);
   const fromFile = await canonicalizePut(local.doc, FOLDER_FIELDS, {}, undefined, local.sourcePath);
   const fromClient = await canonicalizePut(remote, FOLDER_FIELDS);
   assert.equal(fromFile.source.text?.trim(), "is on the hinges");

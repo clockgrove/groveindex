@@ -38,7 +38,7 @@ import { ServerMetrics } from "./server-metrics.ts";
 import { lockTimeouts } from "./ledger-lock.ts";
 import { failureOf, operate, Operation as Usage, operation, serverTiming } from "./telemetry.ts";
 import { modalityOf } from "./indexer.ts";
-import { DEFAULT_BODY_LIMIT } from "./push.ts";
+import { DEFAULT_BODY_LIMIT, resolvedBlob } from "./push.ts";
 import { queryCaps, readBodyLimit } from "./query-caps.ts";
 import { openApi } from "./openapi.ts";
 import { backupRoutes } from "./backup-routes.ts";
@@ -306,7 +306,8 @@ async function resolvePut(
     }
     const { sha256, ...rest } = doc;
     const bytes = await readView(source, { id: doc.id, view: "", sha256 }, limit);
-    resolved.push({ ...rest, bytes: toBase64(bytes) });
+    const document = { ...rest, bytes: toBase64(bytes), [resolvedBlob]: true };
+    resolved.push(document);
   }
   return resolved;
 }

@@ -9,6 +9,8 @@ import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
+import { waitForJob } from "../src/portable.ts";
+import { readPutFile } from "../src/index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type RunningServer, startServer } from "../src/server.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -95,6 +97,42 @@ describe("put and remove over loopback HTTP", () => {
 
     assert.equal((await remote.remove(["a", "nope"])).removed, 1);
     assert.ok(!(await remote.find({ words: "lantern", limit: 5 })).hits.some((h) => h.id === "a"));
+  });
+
+  it("checks text-labelled files through readPutFile and the Node client", async () => {
+    const { remote } = await open();
+    const dir = await tempDir("remote-rtf");
+    dirs.push(dir);
+    const file = join(dir, "note.txt");
+    await writeFile(file, String.raw`{\rtf1\ansi is on the hinges}`);
+    const doc = { file, mediaType: "text/plain" };
+    await remote.put([await readPutFile({ id: "helper", ...doc }), { id: "client", ...doc }]);
+    const { hits } = await remote.find({ words: "hinges" });
+    assert.deepEqual(hits.map(({ id, text }) => [id, text]).sort(), [
+      ["client", "is on the hinges"],
+      ["helper", "is on the hinges"],
+    ]);
+  });
+
+  it("reports a text file that cannot be converted in its job", async () => {
+    const { remote } = await open();
+    const dir = await tempDir("remote-job");
+    dirs.push(dir);
+    const documents = ["good", "bad"].map((id) => ({
+      id,
+      file: join(dir, id + ".txt"),
+      mediaType: "text/plain",
+    }));
+    await writeFile(documents[0]!.file, "brass hinges");
+    await writeFile(documents[1]!.file, Buffer.alloc(12));
+    const { job } = await remote.submit({ documents });
+    const done = await waitForJob(remote, job);
+    assert.deepEqual([done.total, done.committed, done.failed], [2, 1, 1]);
+    assert.deepEqual(
+      done.errors.map(({ id, error }) => [id, error.code]),
+      [["bad", "unsupported_media"]],
+    );
+    assert.equal((await remote.find({ words: "hinges" })).hits[0]?.id, "good");
   });
 
   it("patches and removes over HTTP and refuses ambiguous selectors", async () => {

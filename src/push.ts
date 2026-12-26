@@ -147,7 +147,7 @@ export async function readPut(
   doc: PutDocument,
   limit: number = DEFAULT_BODY_LIMIT,
   within?: string[],
-  destination: "local" | "server" = "local",
+  destination: "local" | "bytes" = "local",
 ): Promise<{ doc: PutDocument; sourcePath?: string }> {
   checkShape(doc);
   const path = doc.file;
@@ -170,28 +170,31 @@ export async function readPut(
   let mediaType = doc.mediaType;
   if (mediaType === undefined) {
     mediaType = await reading(doc.id, () => detectFile(new Uint8Array(bytes), basename(path)));
-  } else if (destination === "server" && textConverter(bare(mediaType))) {
-    // The server receives only bytes, so check the file before losing its origin.
+  } else if (destination === "bytes" && textConverter(bare(mediaType))) {
+    // A caller sending only bytes loses the path that would trigger detection.
     const hints = { mediaType: bare(mediaType) };
-    const detected = await reading(doc.id, () => detectFile(new Uint8Array(bytes), "", hints));
-    if (detected !== hints.mediaType) mediaType = detected;
+    try {
+      const detected = await detectFile(new Uint8Array(bytes), "", hints);
+      if (detected !== hints.mediaType) mediaType = detected;
+    } catch (error) {
+      // Let conversion report unreadable text against its own document in a job.
+      if (!(error instanceof ConvertError)) throw error;
+    }
   }
   const { file: _file, ...rest } = doc;
   return { doc: { ...rest, bytes: bytes.toString("base64"), mediaType }, sourcePath: path };
 }
 
 /** Read a client-side file before sending it as bytes. */
-export async function readForServer(doc: PutDocument): Promise<PutDocument> {
-  return (await readPut(doc, DEFAULT_BODY_LIMIT, undefined, "server")).doc;
-}
-
-/** As `readPut`, for a caller that needs only the document. */
 export async function readPutFile(
   doc: PutDocument,
   limit: number = DEFAULT_BODY_LIMIT,
 ): Promise<PutDocument> {
-  return (await readPut(doc, limit)).doc;
+  return (await readPut(doc, limit, undefined, "bytes")).doc;
 }
+
+/** Internal marker for bytes the server read by hash. Never accepted from the wire. */
+export const resolvedBlob = Symbol("resolvedBlob");
 
 const sorted = (value: unknown): unknown =>
   Array.isArray(value)
@@ -250,7 +253,7 @@ function prepare(
     options,
     limit,
     sourcePath,
-    fetched,
+    fetched: fetched || resolvedBlob in doc,
     model,
     mediaType,
     kind,

@@ -59,7 +59,11 @@ test("put extracts text and a page anchor from a real PDF", async (t) => {
 for (const type of ["text/plain", "text/markdown", "markdown"]) {
   test(`put preserves a complete RTF prefix in ${type}`, async (t) => {
     const index = await open(t);
-    const texts = [String.raw`{\rtf1 is on the hinges}`, String.raw`{\rtf1\ansi is on the hinges}`];
+    const texts = [
+      String.raw`{\rtf1 is on the hinges}`,
+      String.raw`{\rtf1\ansi is on the hinges}`,
+      String.raw`{\rtf1\ansi Hello hinges} is the smallest RTF file.`,
+    ];
     await index.put(
       texts.map((text, i) => ({
         id: String(i),
