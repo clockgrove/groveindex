@@ -13,7 +13,7 @@ How well and how fast GroveIndex searches, how that is measured, and how to run 
 | 1,000,000 documents, 95% within | 1,566 ms by words, 1,122 ms with an image | In Docker with 8 processors and 24 GiB, as the index is larger than a Cloudflare container's disk. |
 | A save while searches go on, 95% within | 1,769 to 2,585 ms with 100,000 documents, of which 1,250 ms or less without the upload to the bucket | Notes put one after the other, on the newer processor. 6,559 to 8,906 ms on the older one. |
 | Nearest documents found through the vector indexes | At least 99.5% of the ten nearest | Compared with every vector. |
-| First search after the server is killed | 30 s with 10,000 documents, 71 to 129 s with 100,000 | The new server downloads the index, 459 MB and 4,641 MB. |
+| First search after the server is killed | 30 s with 10,000 documents, 58 to 129 s with 100,000 | The new server downloads the index, 459 MB and 4,641 MB. |
 | Answered writes lost in 11 kills | None | The `proof` run. |
 | Four hours of mixed work | No request failed | 10,000 documents. |
 
@@ -764,7 +764,15 @@ Measured on 2026-12-25 with 1.0.0-rc.3, the full image and the [corpus](#corpus)
 
 **The slim image**, whose words are embedded by BGE base and which has no model for pictures or sound, answered 95% of the searches by words within 242 ms with 10,000 documents on the EPYC 9965. The median was 163 ms, and 98 ms one at a time. The server used 1.8 GB of memory at the end. This run is of 1.0.0-rc.4.
 
-On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for both kinds. It met the aim of 500 ms for words with none of them, and missed it by 5 ms with 10,000 documents. With 1,000,000 documents the ceiling was missed by 566 ms for words and 122 ms with a picture. Searches through the vector indexes found at least 99.5% of the ten nearest documents.
+**Again with 1.0.0-rc.4**, on newer processors with 40 searches of each kind. Milliseconds within which 95% were answered:
+
+| Documents | Processor | Words | Image | Put | Put, without the upload |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1,000 | EPYC 9965 | 262 | 476 | 2,411 | 614 |
+| 10,000 | EPYC 9684X | 414 | 935 | 1,721 | 987 |
+| 100,000 | EPYC 9965 | 704 | 732 | 1,698 | 1,148 |
+
+On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for both kinds. It met the aim of 500 ms for words with 1,000 documents, and with 10,000 in one of two runs. With 1,000,000 documents the ceiling was missed by 566 ms for words and 122 ms with a picture. Searches through the vector indexes found at least 99.5% of the ten nearest documents.
 
 **Saves beside searches.** Notes put one after the other while searches by words go on, from the put to its answer in milliseconds. The answer waits for the upload to the bucket:
 
@@ -826,6 +834,7 @@ With 100,000 documents, 95% of the searches by words in the second collection, 5
 | ---: | ---: | --- | ---: | ---: |
 | 1,000 | 45 MB | not known | 14 | 21 |
 | 10,000 | 459 MB | EPYC 9965 | 30 | 36 |
+| 100,000, 1.0.0-rc.4 | 4,641 MB | EPYC 9965 | 58 | 60 |
 | 100,000 | 4,641 MB | EPYC 9684X | 71 | 73 |
 | 100,000 | 4,641 MB | EPYC 7713 | 116 | 119 |
 | 100,000 | 4,641 MB | EPYC 7713 | 129 | 132 |

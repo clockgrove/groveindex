@@ -469,7 +469,7 @@ An app that is a Worker already can run the server itself, and call it without a
    } satisfies ExportedHandler<Env>;
    ```
 
-5. Set the secrets with `npx wrangler secret put <name>`: `GROVEINDEX_CONFIG_JSON`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for the server, and `GROVEINDEX_API_KEY`, the `secret` of [a key](#make-a-key), for your app. Then run `npx wrangler types` and deploy as you always do. The server starts with the first request your app sends it. Without one it starts when Cloudflare first runs the cron trigger, which can take 15 minutes after the first deploy.
+5. Set the secrets with `npx wrangler secret put <name>`: `GROVEINDEX_CONFIG_JSON`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for the server, and `GROVEINDEX_API_KEY`, the `secret` of [a key](#make-a-key), for your app. Then run `npx wrangler types` and deploy as you always do. The server starts with the first request your app sends it. Without one it starts when Cloudflare first runs the cron trigger, which took about 16 minutes after the first deploy in our runs, and once more than 20.
 
 `code_update_strategy` holds for all Durable Objects of a Worker. Without it, the server's go on with the old code for up to 5 minutes after a deploy, and an update begins that much later.
 
