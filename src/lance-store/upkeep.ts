@@ -297,12 +297,15 @@ export abstract class LanceUpkeep extends LanceErasure {
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
       const cache = await this.table("vectors", "read");
       if (alone && this.untidy) {
+        // Consume only this request. A save can request another sweep between tables.
+        this.untidy = false;
         for (const name of await this.tablesHeld()) {
           // Never wait for the step lock while holding upkeep. A reset takes them
           // in the other order, and a waiting save owns the next turn.
           if (!alone) {
             const next = await this.alone(turn);
             if (!next) {
+              this.untidy = true;
               this.putOff = true;
               this.lookLater(Date.now() + LOOK_GAP_MS);
               return;
@@ -313,7 +316,7 @@ export abstract class LanceUpkeep extends LanceErasure {
           await alone.release();
           alone = undefined;
         }
-        this.untidy = this.starting = false;
+        this.starting = false;
       }
       this.putOff = false;
       // A retry can spend minutes in a single Lance merge. Let saves run
