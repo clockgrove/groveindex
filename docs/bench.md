@@ -706,7 +706,7 @@ Each run shows its rows in its summary and keeps them for 90 days as the artifac
 
 Measured on 2026-12-25 with 1.0.0-rc.3, the full image and the [corpus](#corpus), with the server and its bucket in western North America and the caller's Worker in Seattle. Each row is one run on its own `standard-4` server. The 1,000,000 documents ran in Docker on a GitHub machine with 8 processors and 24 GiB for the server, as their index is larger than a Cloudflare container's disk, and the caller was on the same machine.
 
-**The machine decides much of it.** Cloudflare picks the machine at each start and offers no choice of its processor. The same version with the same 100,000 documents was more than twice as slow on an older processor that others were using too, so both runs are below. With 1,000 documents one of the restarts moved the server to another machine, so the rows of its searches and of its saves name different processors, and the one after the kill is not known.
+**The machine decides much of it.** Cloudflare picks the machine at each start and offers no choice of its processor. The same version with the same 100,000 documents was about twice as slow or more on an older processor that others were using too. That was two of three runs, and all three are below. With 1,000 documents one of the restarts moved the server to another machine, so the rows of its searches and of its saves name different processors, and the one after the kill is not known.
 
 **Searches**, 200 of each kind, 4 at a time, and the median of searches sent one at a time. Milliseconds from the call to the answer:
 
@@ -716,6 +716,7 @@ Measured on 2026-12-25 with 1.0.0-rc.3, the full image and the [corpus](#corpus)
 | 10,000 | EPYC 9965 | 372 | 505 | 155 | 536 | 647 | 180 |
 | 100,000 | EPYC 9684X | 512 | 736 | 206 | 665 | 809 | 238 |
 | 100,000 | EPYC 7713 | 1,282 | 1,744 | 479 | 1,515 | 2,296 | 532 |
+| 100,000 | EPYC 7713 | 1,105 | 1,402 | 376 | 1,321 | 1,887 | 414 |
 | 1,000,000 | EPYC 9V74 | 1,270 | 1,566 | 382 | 724 | 1,122 | 310 |
 
 On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for both kinds. It met the aim of 500 ms for words with none of them, and missed it by 5 ms with 10,000 documents. With 1,000,000 documents the ceiling was missed by 566 ms for words and 122 ms with a picture. Searches through the vector indexes found at least 99.5% of the ten nearest documents.
@@ -728,6 +729,7 @@ On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for
 | 10,000 | EPYC 9965 | 1,414 | 1,882 | 590 |
 | 100,000 | EPYC 9684X | 1,368 | 1,769 | 881 |
 | 100,000 | EPYC 7713 | 2,881 | 6,559 | 2,693 |
+| 100,000 | EPYC 7713 | 3,188 | 8,906 | 2,372 |
 | 1,000,000 | EPYC 9V74 | 1,182 | 1,644 | 1,849 |
 
 **After a kill.** The server's process was killed once in each run, with nothing else going on. Seconds from the kill to the first search by words that was answered, and to the first save. The new server downloads the index in that time:
@@ -738,6 +740,7 @@ On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for
 | 10,000 | 459 MB | EPYC 9965 | 30 | 36 |
 | 100,000 | 4,641 MB | EPYC 9684X | 71 | 73 |
 | 100,000 | 4,641 MB | EPYC 7713 | 116 | 119 |
+| 100,000 | 4,641 MB | EPYC 7713 | 129 | 132 |
 | 1,000,000 | 46,371 MB | EPYC 9V74 | 228 | 235 |
 
 A restart does not write the index again: in the five minutes after it, under 4% of its size came to the bucket in new table files.

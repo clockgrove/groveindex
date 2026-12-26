@@ -204,7 +204,7 @@ The Worker checks the key or token of every request before it passes it on. With
 
 The server runs until you delete it. The Durable Object looks after it with an alarm every minute, a cron trigger sets that alarm again should it be lost, and:
 
-- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server takes the index over in the bucket and downloads it; nothing that was answered is lost with the old disk. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. A large index takes longer to download: in [our runs](bench.md#measured-on-cloudflare) of the full image on `standard-4`, the first search was answered 14 seconds after a kill with 1,000 documents, 30 with 10,000, and 71 to 116 with 100,000.
+- **It starts the server again when it stops**, as soon as it does: after a crash, for want of memory, or when Cloudflare restarts the machine, which it does without a warning. The new server takes the index over in the bucket and downloads it; nothing that was answered is lost with the old disk. Requests wait up to 30 seconds for it, and then get 503 `unavailable`. A large index takes longer to download: in [our runs](bench.md#measured-on-cloudflare) of the full image on `standard-4`, the first search was answered 14 seconds after a kill with 1,000 documents, 30 with 10,000, and 71 to 129 with 100,000.
 - **It repairs a damaged index.** A server that finds a file of its index missing or unreadable ends, and the next one [restores the index from the bucket](operations.md#a-damaged-index).
 - **It waits longer after each start that fails**, from 2 seconds up to a minute, and starts over with 2 seconds once a server stayed up for 10 minutes, or when you deploy a change. So a server with a wrong setting is not started over and over. The Worker's log says why it stopped.
 
@@ -293,9 +293,9 @@ The button runs the same `npm run deploy`, so the server is asked for in the are
 | 1,000 | 668 | 1,517 |
 | 10,000 | 505 | 647 |
 | 100,000, on a newer machine | 736 | 809 |
-| 100,000, on an older, busier one | 1,744 | 2,296 |
+| 100,000, on an older, busier one, two runs | 1,402 and 1,744 | 1,887 and 2,296 |
 
-Cloudflare picks the machine at each start, and it offers no choice of the processor, so the same server can be more than twice as slow after a restart. The [server's metrics](operations.md#metrics) show how long searches take. For steady speed, run it [with Docker](#on-a-docker-host) on a machine whose processors are yours alone. 1,000,000 documents need such a machine too: their index is larger than a Container's disk.
+Cloudflare picks the machine at each start, and it offers no choice of the processor, so the same server can be twice as slow or more after a restart. Two of our three runs with 100,000 documents were on such a machine. The [server's metrics](operations.md#metrics) show how long searches take. For steady speed, run it [with Docker](#on-a-docker-host) on a machine whose processors are yours alone. 1,000,000 documents need such a machine too: their index is larger than a Container's disk.
 
 The size sets the largest document the server takes, because reading a large text takes about ten times its size in memory. It also sets the price. A month is for a server that runs all of it:
 
