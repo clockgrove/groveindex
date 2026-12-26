@@ -4,6 +4,7 @@ import { vectorIndexOf } from "./indexes.ts";
 
 // The parent owns the upkeep lock. Do not continue writing if it dies.
 process.once("disconnect", () => process.exit(1));
+if (!process.connected) process.exit(1);
 async function build(dir: string, name: string, column: string) {
   const db = await connectFolder(lance, dir, new lance.Session(0n, 0n));
   try {

@@ -13,6 +13,11 @@ import { until, within } from "./helpers/until.ts";
 test("sequential patches finish during a documents vector build which commits under load", {
   timeout: 120_000,
 }, async (t) => {
+  // Constrain the runtime before loading LanceDB in this test process. A
+  // machine with spare workers can hide contention with the native build.
+  process.env.TOKIO_WORKER_THREADS = "1";
+  process.env.LANCE_CPU_THREADS = "1";
+  process.env.RAYON_NUM_THREADS = "1";
   const dir = await tempDir("patch-index");
   cleanupLast(t, dir);
   const index = await LocalIndex.open({
@@ -99,7 +104,10 @@ test("sequential patches finish during a documents vector build which commits un
   const during = saves.filter(
     ({ from, to }) => from >= build.startedAt && to <= build.startedAt + build.latencyMs,
   );
-  t.diagnostic(`${during.length} confirmations in ${build.latencyMs} ms of indexing`);
+  const longest = Math.max(...saves.map(({ from, to }) => to - from));
+  t.diagnostic(
+    `${during.length} confirmations in ${build.latencyMs} ms of indexing, longest patch ${longest} ms`,
+  );
   assert.ok(during.length >= 3, JSON.stringify({ build, saves }));
   const { hits } = await client.find({ filter: [{ field: "size", op: "=", value: saves.length }] });
   assert.deepEqual(hits.map((hit) => hit.id).sort(), ids);
