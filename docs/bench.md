@@ -732,6 +732,36 @@ On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for
 | 100,000 | EPYC 7713 | 3,188 | 8,906 | 2,372 |
 | 1,000,000 | EPYC 9V74 | 1,182 | 1,644 | 1,849 |
 
+The longest commit of the documents table in one of these puts took 499 ms with 100,000 documents on the EPYC 9684X, and 878 ms with 1,000,000.
+
+**Lookups and narrowed searches**, 4 at a time, on the EPYC 9684X with 100,000 documents and the EPYC 9V74 with 1,000,000. Milliseconds within which 95% were answered:
+
+| What is asked | 100,000 | 1,000,000 |
+| --- | ---: | ---: |
+| `get` by id | 95 | 250 |
+| Rank 25 named documents | 364 | 695 |
+| `like` by id | 231 | 848 |
+| `like` by address | 212 | 481 |
+| `like` by hash | 214 | 480 |
+| `list` 50 of 1% | 245 | 635 |
+| Words among 1% of the documents | 566 | 2,058 |
+| Words among 10% of the documents | 696 | 2,487 |
+
+With 100,000 documents, 95% of the searches by words in the second collection, 5,000 texts in the same index, took up to 397 ms.
+
+**What the indexes save.** The lookups of one document's rows in LanceDB alone, one at a time, with 1,000,000 documents. The median in milliseconds:
+
+| Lookup | With its index | Without |
+| --- | ---: | ---: |
+| Rows by `key` | 1.6 | 73 |
+| Rows by `id` | 44 | 108 |
+| Rows by `uri` | 44 | 108 |
+| Rows by `sha256` | 45 | 131 |
+| Sources by collection and path | 45 | 94 |
+| Cached vectors by embedder and hash | 50 | 101 |
+
+**While files grow.** Searches by words, one at a time, did not get slower with the number of files of the documents table: with 100,000 documents, 95% took up to 641 ms with 90 to 99 files and 376 ms with 150 to 159. With 1,000,000 documents it was 624 ms with 840 to 849 files and 782 ms with 980 to 989, and up to 1,775 ms in between. The upkeep merges the files when it runs, which is due once more than 500 rows, or 0.5% of them in a larger table, wait outside the text index.
+
 **After a kill.** The server's process was killed once in each run, with nothing else going on. Seconds from the kill to the first search by words that was answered, and to the first save. The new server downloads the index in that time:
 
 | Documents | Index in the bucket | Processor | First search | First save |
