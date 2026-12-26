@@ -172,3 +172,19 @@ test("a server's log that cannot be read is not one without a match", {
   assert.equal(await ask(work(log)), upkeep);
   assert.equal(await ask(failures(log)), failure);
 });
+
+test("a slow patch lists only the work that overlapped it within one upkeep", () => {
+  const build = {
+    kind: "indexes",
+    table: "documents_a",
+    column: "vec_a",
+    startedAt: 1000,
+    latencyMs: 5000,
+  };
+  const merge = { kind: "merge", table: "documents_a", startedAt: 6000, latencyMs: 2000 };
+  const upkeep = { time: new Date(8000), event: "upkeep", latencyMs: 7500, work: [build, merge] };
+  assert.deepEqual(slowest([{ what: "Patch 3", at: 4500, ms: 1000 }], JSON.stringify(upkeep)), [
+    "Patch 3 in 1000 ms, answered at 1970-01-01T00:00:04.500Z",
+    `  ${JSON.stringify({ ...upkeep, work: [build] })}`,
+  ]);
+});

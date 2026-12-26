@@ -78,12 +78,13 @@ it("logs a line for an upkeep that changed something, with no content", async (t
   await until(async () => logged("upkeep").length > 0);
   const [line] = logged("upkeep");
   const { time, latencyMs, work, ...rest } = JSON.parse(line!) as Line & {
-    work: { kind: string; table: string; latencyMs: number; behind: number }[];
+    work: { kind: string; table: string; startedAt: number; latencyMs: number; behind: number }[];
   };
   assert.deepEqual(rest, { event: "upkeep" });
   assert.ok(Date.parse(time as string));
   const rows = work.find(({ table }) => table.startsWith("documents_"))!;
-  assert.deepEqual(Object.keys(rows), ["kind", "table", "latencyMs", "behind"]);
+  assert.deepEqual(Object.keys(rows), ["kind", "table", "startedAt", "latencyMs", "behind"]);
+  assert.ok(rows.startedAt > 0 && rows.startedAt <= Date.parse(time as string));
   // The first upkeep of a program deletes what an earlier one left, and so takes in the new rows.
   assert.equal(rows.kind, "indexes");
   // More than may wait, and of each document a row of its own and one for each passage at most.

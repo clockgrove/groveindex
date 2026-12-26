@@ -47,6 +47,9 @@ export type OnBeside = (stage: Beside) => (seconds?: number) => void;
 export type WorkKind = "indexes" | "merge" | "erasure" | "versions";
 export interface UpkeepWork {
   kind: WorkKind;
+  column?: string;
+  /** Start of this piece of work, in Unix milliseconds. */
+  startedAt?: number;
   table: string;
   ms: number;
   /** The rows outside the table's index before it. Absent when the table could not say. */

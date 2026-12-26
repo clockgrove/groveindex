@@ -371,12 +371,14 @@ Saves go on beside the folder's upkeep and the publishes of its copy, and share 
 }
 ```
 
-One upkeep can do several things, each an entry of `work`:
+One upkeep can do several things. To see which ran beside a save, compare its time with each entry of `work`. Background vector builds run one column at a time in a child process so the server keeps its LanceDB threads for other requests. The child inherits the server’s thread settings and asks the operating system for below-normal priority so saves get processor time first when both are busy. If the worker cannot start or load, GroveIndex warns once and builds in the calling process. Saves can take longer during that build.
 
 | Field | What it is |
 | --- | --- |
 | `kind` | `indexes`: took new rows into the table's indexes, or built an index of its vectors. `merge`: merged its files. `erasure`: wrote it again without what was removed, its indexes included. `versions`: deleted its old versions. A merge and a deletion also take new rows into the indexes, and a merge deletes old versions. |
 | `table` | The documents table, or `vectors`, the cache of vectors. |
+| `column` | The vector column when this work built an index for one column. |
+| `startedAt` | When this work began, in milliseconds since the Unix epoch. Absent on a separate report of a counting failure. |
 | `latencyMs` | The time this took. |
 | `behind` | The rows that waited outside the table's index before it: 0 for a table that is gone, whose last files it deleted. Left out when they could not be counted. |
 | `failed` | `true` when it broke off, most often because a save came between. Part of it may be done. The next upkeep does the rest. |

@@ -2,6 +2,11 @@
 import type * as Lance from "@lancedb/lancedb";
 import type { UpkeepWork, WorkKind } from "../telemetry.ts";
 
+export interface Timing {
+  startedAt: number;
+  ms: number;
+}
+
 /** What one call of LanceDB's `optimize` did, beside taking rows into the indexes. */
 export interface Optimized {
   merged: boolean;
@@ -35,26 +40,30 @@ export async function noted(
     t,
     column,
   }: { kind: WorkKind; table: string; t?: Lance.Table | "gone"; column?: string },
-  work: () => Promise<Optimized | boolean | undefined | void>,
+  work: () => Promise<Optimized | Timing | boolean | undefined | void>,
 ): Promise<void> {
   // What the log says must not end an upkeep.
   const behind = t === "gone" ? 0 : t && (await rowsBehind(t, column).catch(() => undefined));
+  const startedAt = Date.now();
   const began = performance.now();
-  const add = (kind: WorkKind, failed?: true) =>
+  const add = (kind: WorkKind, failed?: true, timing?: Timing) =>
     did.push({
       kind,
       table,
-      ms: performance.now() - began,
+      column,
+      startedAt: timing?.startedAt ?? startedAt,
+      ms: timing?.ms ?? performance.now() - began,
       ...(behind !== undefined && { behind }),
       ...(failed && { failed }),
     });
-  let done: Optimized | boolean | undefined | void;
+  let done: Optimized | Timing | boolean | undefined | void;
   try {
     done = await work();
   } catch (error) {
     add(kind, true);
     throw error;
   }
+  if (typeof done === "object" && "startedAt" in done) return void add(kind, undefined, done);
   if (done === false) return;
   if (kind === "indexes" || kind === "erasure" || done === true) return void add(kind);
   if (!done) return;
