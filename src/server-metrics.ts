@@ -106,7 +106,7 @@ export class ServerMetrics {
       {
         name: "groveindex_requests",
         type: "counter",
-        help: "Requests answered, by operation and outcome.",
+        help: "Requests by operation and outcome, including caller disconnects.",
         samples: this.requests.samples(),
       },
       {
