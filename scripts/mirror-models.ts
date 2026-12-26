@@ -2,11 +2,7 @@
  * Compares pinned models and FFmpeg with their mirrors in this repository’s releases,
  * and exits 1 when a file is missing or differs. With `--publish` it first uploads what is missing,
  * downloaded from the primary host and checked against its pinned hash.
- * Before --publish, prepare ffmpeg-9.1 as a non-latest public release with
- * scripts/ffmpeg-release.md as its notes and the four reviewed source bundles
- * it describes. Verify each against the pinned archive's licence, configuration
- * and dependencies and test rebuilding offline. If anything is unavailable,
- * obtain it from the builder before staging the bundle.
+ * FFmpeg publication requires a reviewed corresponding source pin per binary archive.
  * Usage: node scripts/mirror-models.ts [--publish]
  */
 import { spawnSync } from "node:child_process";
@@ -106,15 +102,48 @@ const ffmpeg = BASELINE_PINS.ffmpeg;
 const ffmpegTag = basename(ffmpeg.mirrorBase!);
 const notes = readFileSync(new URL("./ffmpeg-release.md", import.meta.url), "utf8").trim();
 
-export function compareFfmpeg(release: ReturnType<typeof released>) {
+// Key by binary archive hash so changing a build invalidates its source approval.
+// Only pin a package after checking the build scripts, patches, dependency sources,
+// notices and offline rebuild against that archive.
+type Sources = ReadonlyMap<string, { url: string; sha256: string }>;
+const reviewedSources: Sources = new Map();
+
+function createRelease(tag: string, body: string) {
+  gh(
+    "release",
+    "create",
+    tag,
+    "--repo",
+    REPO,
+    "--latest=false",
+    "--title",
+    `FFmpeg ${ffmpeg.release}`,
+    "-n",
+    body,
+  );
+}
+
+export function compareFfmpeg(release: ReturnType<typeof released>, sources = reviewedSources) {
   const assets = new Map(release?.assets.map((asset) => [asset.name, asset]));
   const missing: PinnedDownload[] = [];
+  const missingSources: PinnedDownload[] = [];
   const problems: string[] = [];
   if (!release?.body?.replaceAll("\r\n", "\n").includes(notes))
     problems.push("missing scripts/ffmpeg-release.md notices");
   for (const [platform, build] of Object.entries(ffmpeg.builds)) {
     const source = `source-${platform}.tar.xz`;
-    if (!assets.get(source)?.size) problems.push(`${source} is missing or empty`);
+    const pin = sources.get(build.archiveSha256);
+    const asset = assets.get(source);
+    if (!pin) problems.push(`no reviewed corresponding source for ${basename(build.url)}`);
+    else if (!asset)
+      missingSources.push({
+        path: source,
+        urls: [pin.url],
+        sha256: pin.sha256,
+        version: build.archiveSha256,
+      });
+    else if (!asset.size || asset.digest !== `sha256:${pin.sha256}`)
+      problems.push(`${source} is empty or differs from its pin`);
     const path = basename(build.url);
     const archive = assets.get(path);
     if (!archive)
@@ -127,18 +156,43 @@ export function compareFfmpeg(release: ReturnType<typeof released>) {
     else if (archive.digest !== `sha256:${build.archiveSha256}`)
       problems.push(`${path} differs from its pin`);
   }
-  return { missing, problems };
+  return { missing, missingSources, problems };
 }
 
-export async function checkFfmpeg(publishMissing: boolean, read = released, write = upload) {
-  let result = compareFfmpeg(read(ffmpegTag));
-  if (publishMissing && !result.problems.length && result.missing.length) {
-    await write(ffmpegTag, result.missing);
-    result = compareFfmpeg(read(ffmpegTag));
+export async function checkFfmpeg(
+  publishMissing: boolean,
+  read = released,
+  write = upload,
+  sources = reviewedSources,
+  create = createRelease,
+) {
+  let release = read(ffmpegTag);
+  if (
+    publishMissing &&
+    !release &&
+    Object.values(ffmpeg.builds).every((build) => sources.has(build.archiveSha256))
+  ) {
+    create(ffmpegTag, notes);
+    release = read(ffmpegTag);
   }
-  return [...result.problems, ...result.missing.map((file) => `${file.path} is missing`)].map(
-    (problem) => `${ffmpegTag}: ${problem}`,
-  );
+  let result = compareFfmpeg(release, sources);
+  if (publishMissing && !result.problems.length && result.missingSources.length) {
+    await write(ffmpegTag, result.missingSources);
+    result = compareFfmpeg(read(ffmpegTag), sources);
+  }
+  if (
+    publishMissing &&
+    !result.problems.length &&
+    !result.missingSources.length &&
+    result.missing.length
+  ) {
+    await write(ffmpegTag, result.missing);
+    result = compareFfmpeg(read(ffmpegTag), sources);
+  }
+  return [
+    ...result.problems,
+    ...[...result.missingSources, ...result.missing].map((file) => `${file.path} is missing`),
+  ].map((problem) => `${ffmpegTag}: ${problem}`);
 }
 
 if (import.meta.main) {
