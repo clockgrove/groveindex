@@ -14,6 +14,7 @@ import { processMemory } from "../src/memory.ts";
 import { openForTexts, readDocument } from "../src/parser.ts";
 import { OpenSandbox, runSandbox, serverScope, turn } from "../src/sandbox.ts";
 import { pdf } from "./helpers/documents.ts";
+import { testSandboxPuts } from "./helpers/put-sandbox.ts";
 
 // CI's `check` job allows the sandbox and sets this, so there it must start.
 const required = process.env.GROVEINDEX_TEST_SANDBOX === "1";
@@ -313,3 +314,5 @@ test("a server reads pushed files for a model it cannot measure in the sandbox, 
   assert.equal(read.length, turns);
   for (const { document } of read) assert.match(JSON.stringify(document), /harbour is quiet/);
 });
+
+testSandboxPuts(starts || required);

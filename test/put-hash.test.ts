@@ -4,7 +4,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import type { PutWritten } from "../src/contract/documents.ts";
-import { GroveIndexClient } from "../src/client.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
 import { operationPath } from "../src/wire.ts";
@@ -57,34 +56,4 @@ it("HTTP put verifies a folder view by hash and indexes the same document as inl
   assert.equal(success.status, 200);
   assert.deepEqual(((await success.json()) as PutWritten).writtenIds, ["lantern"]);
   assert.deepEqual(((await (await put(inline)).json()) as PutWritten).unchangedIds, ["lantern"]);
-});
-
-it("HTTP put detects RTF by hash and preserves the same bytes as inline text", async (t) => {
-  const root = await tempDir("put-rtf-hash");
-  const server = await startServer({
-    store: { dir: join(root, "index") },
-    keys,
-    embedder: "scripted",
-    blobSource: { uri: root },
-  });
-  t.after(async () => {
-    await server.close();
-    await cleanup(root);
-  });
-  const client = new GroveIndexClient({ url: server.url, key: bearer });
-  const text = String.raw`{\rtf1\ansi is on the hinges}`;
-  const bytes = Buffer.from(text);
-  const sha256 = sha256Hex(bytes);
-  await mkdir(join(root, "sha256"));
-  await writeFile(join(root, "sha256", sha256), bytes);
-  const mediaType = "text/plain";
-  await client.put([
-    { id: "blob", sha256, mediaType },
-    { id: "inline", bytes: bytes.toString("base64"), mediaType },
-  ]);
-  const { hits } = await client.find({ words: "hinges" });
-  assert.deepEqual(hits.map(({ id, text }) => [id, text]).sort(), [
-    ["blob", "is on the hinges"],
-    ["inline", text],
-  ]);
 });
