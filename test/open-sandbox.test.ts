@@ -142,9 +142,10 @@ test("inline text bytes reuse the Markdown process", { skip }, async (t) => {
 
 test("inline text bytes preserve conversion results", { skip }, async () => {
   for (const mediaType of ["text/plain", "text/markdown"]) {
+    const invalid = Buffer.from("\ufeff---\ntitle: [\n---\n# Tide\n\n**High** at noon");
     for (const input of [
       Buffer.from("# Caf\xe9\n\n**Tides**", "latin1"),
-      Buffer.from("\ufeff# Tide\n\n**High** at noon"),
+      invalid,
       Buffer.from("\ufeff# Harbour\n\nLow at dusk", "utf16le"),
     ]) {
       const doc = { id: "note", mediaType, bytes: input.toString("base64") };
@@ -154,6 +155,8 @@ test("inline text bytes preserve conversion results", { skip }, async () => {
       };
       const expected = await push();
       assert.ok(expected.views.length);
+      if (input === invalid && mediaType === "text/markdown")
+        assert.equal(expected.warnings[0]?.code, "frontmatter_invalid");
       assert.deepEqual(await serverScope(push), expected);
     }
   }
