@@ -1,14 +1,21 @@
 /**
- * Compares the pinned model manifests with their mirror, this repository's `models-<id>` releases,
+ * Compares pinned models and FFmpeg with their mirrors in this repository’s releases,
  * and exits 1 when a file is missing or differs. With `--publish` it first uploads what is missing,
  * downloaded from the primary host and checked against its pinned hash.
+ * Before --publish, prepare ffmpeg-9.1 as a non-latest public release with
+ * scripts/ffmpeg-release.md as its notes and the four reviewed source bundles
+ * it describes. Verify each against the pinned archive's licence, configuration
+ * and dependencies and test rebuilding offline. If anything is unavailable,
+ * obtain it from the builder before staging the bundle.
  * Usage: node scripts/mirror-models.ts [--publish]
  */
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { pinnedDownload } from "../src/download.ts";
+import { BASELINE_PINS } from "../src/baseline.ts";
+import { type PinnedDownload, pinnedDownload } from "../src/download.ts";
 import {
   CLAP_MANIFEST,
   MODEL_MANIFEST,
@@ -52,9 +59,9 @@ function gh(...args: string[]): string {
 }
 
 /** The release's assets; undefined when there is no such release. */
-function released(tag: string): Asset[] | undefined {
+function released(tag: string): { assets: Asset[]; body: string | null } | undefined {
   try {
-    return JSON.parse(gh("api", `repos/${REPO}/releases/tags/${tag}`)).assets;
+    return JSON.parse(gh("api", `repos/${REPO}/releases/tags/${tag}`));
   } catch (error) {
     if (/HTTP 404/.test(String(error))) return undefined;
     throw error;
@@ -69,23 +76,69 @@ async function publish(manifest: ModelManifest, tag: string, files: ModelFile[])
     // Never the repository's latest release, which is GroveIndex's own.
     gh("release", "create", tag, "--repo", REPO, "--latest=false", "--title", title, "-n", notes);
   }
+  await upload(
+    tag,
+    files.map((file) => ({
+      urls: [primaryUrl(manifest, manifest.primaryBase as string, file)],
+      version: manifest.revision,
+      sha256: file.sha256,
+      path: assetName(file),
+    })),
+  );
+}
+
+async function upload(tag: string, files: PinnedDownload[]) {
   const dir = await mkdtemp(join(tmpdir(), "mirror-"));
   try {
     const download = pinnedDownload(dir);
     for (const file of files) {
-      const path = await download({
-        urls: [primaryUrl(manifest, manifest.primaryBase as string, file)],
-        version: manifest.revision,
-        sha256: file.sha256,
-        path: assetName(file),
-      });
+      const path = await download(file);
       gh("release", "upload", tag, path, "--repo", REPO);
       await rm(path);
-      console.log(`${tag}: uploaded ${assetName(file)}`);
+      console.log(`${tag}: uploaded ${file.path}`);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+const ffmpeg = BASELINE_PINS.ffmpeg;
+const ffmpegTag = basename(ffmpeg.mirrorBase!);
+const notes = readFileSync(new URL("./ffmpeg-release.md", import.meta.url), "utf8").trim();
+
+export function compareFfmpeg(release: ReturnType<typeof released>) {
+  const assets = new Map(release?.assets.map((asset) => [asset.name, asset]));
+  const missing: PinnedDownload[] = [];
+  const problems: string[] = [];
+  if (!release?.body?.replaceAll("\r\n", "\n").includes(notes))
+    problems.push("missing scripts/ffmpeg-release.md notices");
+  for (const [platform, build] of Object.entries(ffmpeg.builds)) {
+    const source = `source-${platform}.tar.xz`;
+    if (!assets.get(source)?.size) problems.push(`${source} is missing or empty`);
+    const path = basename(build.url);
+    const archive = assets.get(path);
+    if (!archive)
+      missing.push({
+        path,
+        urls: [build.url],
+        sha256: build.archiveSha256,
+        version: ffmpeg.release,
+      });
+    else if (archive.digest !== `sha256:${build.archiveSha256}`)
+      problems.push(`${path} differs from its pin`);
+  }
+  return { missing, problems };
+}
+
+export async function checkFfmpeg(publishMissing: boolean, read = released, write = upload) {
+  let result = compareFfmpeg(read(ffmpegTag));
+  if (publishMissing && !result.problems.length && result.missing.length) {
+    await write(ffmpegTag, result.missing);
+    result = compareFfmpeg(read(ffmpegTag));
+  }
+  return [...result.problems, ...result.missing.map((file) => `${file.path} is missing`)].map(
+    (problem) => `${ffmpegTag}: ${problem}`,
+  );
 }
 
 if (import.meta.main) {
@@ -96,10 +149,10 @@ if (import.meta.main) {
       continue;
     }
     const tag = basename(manifest.mirrorBase);
-    let { missing, different } = compareMirror(manifest, released(tag) ?? []);
+    let { missing, different } = compareMirror(manifest, released(tag)?.assets ?? []);
     if (process.argv.includes("--publish") && missing.length > 0) {
       await publish(manifest, tag, missing);
-      ({ missing, different } = compareMirror(manifest, released(tag) ?? []));
+      ({ missing, different } = compareMirror(manifest, released(tag)?.assets ?? []));
     }
     for (const file of missing) problems.push(`${tag}: ${file.path} is missing`);
     // Published versions still read the old files, so they are never replaced.
@@ -107,6 +160,7 @@ if (import.meta.main) {
       problems.push(`${tag}: ${file.path} differs from the manifest; give it a new mirrorBase`);
     if (missing.length + different.length === 0) console.log(`${tag}: complete`);
   }
+  problems.push(...(await checkFfmpeg(process.argv.includes("--publish"))));
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exitCode = 1;
 }
