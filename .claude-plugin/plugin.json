@@ -1,0 +1,9 @@
+{
+  "name": "groveindex",
+  "description": "Skill for @clockgrove/groveindex: index and search images, audio, video, documents and web pages by words or by example, from the command line, MCP tools or TypeScript.",
+  "author": { "name": "Clockgrove" },
+  "homepage": "https://github.com/clockgrove/groveindex",
+  "repository": "https://github.com/clockgrove/groveindex",
+  "license": "MIT",
+  "keywords": ["search", "media", "embeddings", "mcp", "rag"]
+}

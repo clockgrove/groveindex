@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: none-transcribe-one-file
+tags: [none]
+execution:
+  prompt: "Transcribe interview.mp3 to a text file with timestamps."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-no-groveindex-skill
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex[a-z-]*"'
+    min: 0
+    max: 0
+    arm: both

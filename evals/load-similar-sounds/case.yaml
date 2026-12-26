@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-similar-sounds
+tags: [load]
+execution:
+  prompt: "I need sounds from my sample library that sound like rain on a roof. Here is one example wav."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

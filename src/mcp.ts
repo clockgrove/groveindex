@@ -240,7 +240,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       "setup",
       {
         description:
-          "Install and verify GroveIndex's whole local baseline (SigLIP 2, CLAP, the chosen speech model, FFmpeg, the browser) and return each piece's readiness. Recordings are taken to be in English or another European language; for any other, the person runs `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`.",
+          "Install and verify GroveIndex's whole local baseline (the image, text, audio and speech models, FFmpeg, the browser) and return each piece's readiness. Call it once, when `status` shows `baseline.ready` false or an error's hint names it; it installs about 2.3 GB the first time and downloads nothing after. Recordings are taken to be in English or another European language; for any other, the person runs `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`.",
         inputSchema: z.strictObject({}),
         outputSchema: loose,
       },
@@ -262,8 +262,8 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     {
       description:
         web === undefined
-          ? "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead."
-          : "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead. With `urls` or `sitemap`, index those web pages instead, one document each; no link is followed.",
+          ? "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead. Call it before the first `find`, and again when `status` or a `find` result has `fresh` false. To index content you hold rather than files in the folder, use `put`."
+          : "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead. With `urls` or `sitemap`, index those web pages instead, one document each; no link is followed. Call it before the first `find`, and again when `status` or a `find` result has `fresh` false. To index content you hold rather than files in the folder, use `put`.",
       inputSchema: z.strictObject({
         rebuild: z
           .boolean()
@@ -347,7 +347,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   server.registerTool(
     "find",
     {
-      description: `Find documents by words, by examples, or both: the best hits first, each with its text around the matches. \`nextCursor\` is there when there are more. ${SHARED_NOTICE}`,
+      description: `Find documents by words, by examples, or both: the best hits first, each with its text around the matches. Use it for any question about what the index holds; read on in one hit with \`get\`. \`nextCursor\` is there when there are more. A \`score\` ranks the hits of this one search; its scale changes with the kind of search. ${SHARED_NOTICE}`,
       inputSchema: z.strictObject({
         words: z.string().optional().describe("what to search for, in plain words"),
         like: z
@@ -470,7 +470,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   server.registerTool(
     "get",
     {
-      description: `Read a document's text by id: from the start, from an offset, or around the passage a hit's \`view\` names. \`nextOffset\` says where to go on. ${SHARED_NOTICE}`,
+      description: `Read a document's text by id: from the start, from an offset, or around the passage a hit's \`view\` names. Use it after \`find\`, when a hit's text is not enough. \`nextOffset\` says where to go on. ${SHARED_NOTICE}`,
       inputSchema: z.strictObject({
         id: z.string().describe("the document's id, as a hit gives it"),
         view: z.string().optional().describe("a hit's or passage's view, to read around it"),
@@ -506,7 +506,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     server.registerTool(
       "find_public",
       {
-        description: `Search public images, sounds and videos by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
+        description: `Search public images, sounds and videos by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Nothing enters the index: its hits are not \`find\`'s, and \`save_public\` keeps one. ${SHARED_NOTICE}`,
         inputSchema: z.strictObject({
           words: z.string().describe("what to search for, in plain words"),
           media: z
@@ -634,7 +634,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     "put",
     {
       description:
-        "Index documents you hand over, by id: markdown, file bytes, or the path of a saved file. A document put again under the same id is replaced; an unchanged one is not rewritten. A server can answer with only a `job`: the documents are found once the `job` tool says it is committed.",
+        "Index documents you hand over, by id: markdown, file bytes, or the path of a saved file. Use it for content you hold, such as a page you fetched or a tool result (`format` maps one as it came back); for files in the server's folder use `index`. A document put again under the same id is replaced; an unchanged one is not rewritten. A server can answer with only a `job`: the documents are found once the `job` tool says it is committed.",
       inputSchema: z
         .object({
           documents: z
@@ -744,7 +744,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     "remove",
     {
       description:
-        "Remove documents you put, by ids or a filter on declared fields, or with `all` every document of the collection. `status` says when every copy is gone.",
+        "Remove documents you put, by ids or a filter on declared fields, or with `all` every document of the collection. An id that came from the folder or another source is refused with `conflict`: delete its file and call `index`. `status` says when every copy is gone.",
       inputSchema: selection.extend({
         all: z
           .literal(true)
@@ -787,7 +787,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     "status",
     {
       description:
-        "Show the index's state: how many documents it holds, whether it is `fresh` for its folder (if not, call `index`), its embedder, what could not be converted, the decoders and local models installed, and whether removed documents are gone.",
+        "Show the index's state, and what is missing before indexing: how many documents it holds, whether it is `fresh` for its folder (if not, call `index`), its embedder, what could not be converted, the decoders and local models installed (`baseline`; when its `ready` is false, call `setup` or run `gidx setup`), and whether removed documents are gone.",
       inputSchema: z.strictObject({}),
       outputSchema: loose,
       annotations: { readOnlyHint: true },

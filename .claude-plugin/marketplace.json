@@ -1,0 +1,12 @@
+{
+  "name": "groveindex",
+  "description": "Agent skills for GroveIndex",
+  "owner": { "name": "Clockgrove" },
+  "plugins": [
+    {
+      "name": "groveindex",
+      "source": "./",
+      "description": "Index and search images, audio, video, documents and web pages by words or by example."
+    }
+  ]
+}

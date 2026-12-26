@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-open-licence-media
+tags: [load]
+execution:
+  prompt: "Find me CC0 or CC BY pictures of a lighthouse and keep the attribution with the one I pick."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

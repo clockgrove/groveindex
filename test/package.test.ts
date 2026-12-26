@@ -93,11 +93,12 @@ describe("published tarball", { timeout: 600_000 }, () => {
     if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
   });
 
-  it("ships only built JavaScript", async () => {
+  it("ships only built JavaScript and the agent skill", async () => {
     const files = await listFiles(installed);
     for (const file of files) {
       assert.ok(
-        ["package.json", "LICENSE", "README.md"].includes(file) || file.startsWith("dist/"),
+        ["package.json", "LICENSE", "README.md", "skills/groveindex/SKILL.md"].includes(file) ||
+          file.startsWith("dist/"),
         `unexpected file ${file}`,
       );
       if (file.startsWith("dist/") && file.endsWith(".ts")) {
@@ -110,6 +111,7 @@ describe("published tarball", { timeout: 600_000 }, () => {
       "dist/cli.js",
       "dist/gidx.js",
       "dist/cloudflare/server.js",
+      "skills/groveindex/SKILL.md",
     ]) {
       assert.ok(files.includes(required), `${required} missing`);
     }
@@ -124,7 +126,7 @@ describe("published tarball", { timeout: 600_000 }, () => {
       default: "./dist/index.js",
     });
     assert.equal(manifest.bin.gidx, "./dist/gidx.js");
-    assert.deepEqual(manifest.files, ["dist", "LICENSE", "README.md"]);
+    assert.deepEqual(manifest.files, ["dist", "skills", "LICENSE", "README.md"]);
   });
 
   it("publishes optional peer ranges starting at the tested versions", async () => {

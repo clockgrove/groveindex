@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: load-gidx-stale
+tags: [load]
+execution:
+  prompt: "gidx find keeps printing a note that the index is stale. What should I run?"
+  allowed_tools: [Skill]
+graders:
+  - name: loads-groveindex
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex"'

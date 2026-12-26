@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: none-web-lookup
+tags: [none]
+execution:
+  prompt: "Look up on the web what the latest LTS version of Node.js is."
+  allowed_tools: [Skill]
+graders:
+  - name: loads-no-groveindex-skill
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?groveindex[a-z-]*"'
+    min: 0
+    max: 0
+    arm: both

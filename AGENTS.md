@@ -1,13 +1,14 @@
 # GroveIndex
 
-Search any media library by words or by example, for people and agents, on the user's machine by default. A TypeScript package with a CLI (`gidx`), an HTTP server and an MCP server. User docs: [README.md](README.md) and [docs/](docs/README.md).
+Search any media library by words or by example, for people and agents, on the user's machine by default. A TypeScript package with a CLI (`gidx`), an HTTP server and an MCP server. User docs: [README.md](README.md) and [docs/](docs/README.md). The skill that teaches an agent to use it: [skills/groveindex/SKILL.md](skills/groveindex/SKILL.md).
 
 ## Commands
 
 - `corepack pnpm install --frozen-lockfile`
 - `corepack pnpm check`: Biome lint and format check, then `tsc --noEmit`. It leaves the pages of `docs/` as written, since Biome pads tables: write a row there as `| a | b |`, unpadded, so that a new row changes no other.
 - `corepack pnpm test`: the Node test runner over `test/**/*.test.ts`. The tests that need a bucket are skipped unless `GROVEINDEX_TEST_BUCKET`, `GROVEINDEX_TEST_ENDPOINT`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` name a real one; `corepack pnpm test --bucket` runs only the files that hold them.
-- `corepack pnpm build`: compiles `src/` to `dist/`, which `pnpm pack` publishes; `prepack` runs it.
+- `node --test test/<name>.test.ts`: one test file.
+- `corepack pnpm build`: compiles `src/` and the Cloudflare entry to `dist/`, which `pnpm pack` publishes with `skills/`; `prepack` runs the same steps.
 - `node src/cli.ts <command>`: the CLI from source. `--embedder scripted` runs it offline, with no model.
 
 ## Rules
@@ -15,7 +16,7 @@ Search any media library by words or by example, for people and agents, on the u
 - GroveIndex serves any app. Code, tests and docs never name a consumer.
 - GroveConvert reads files; GroveIndex does not. A file GroveConvert refuses is reported as unsupported, never read another way here. A gap is fixed in GroveConvert.
 - Its vocabulary is documents, fields, collections, embedders and stores, with no domain words.
-- Every issue goes through `pendulum file-issue` with a native type, one priority label and `--labels pendulum:objective,pendulum:draft`; only a very small fix goes without those two. Whoever files one starts it with `pendulum start` in the same turn, or says in its first line what it waits for. Objectives run on GitHub Actions; none carries `pendulum:local`. Every pull request closes an issue (`Fixes #N`).
+- Every issue goes through `pendulum file-issue` with a native type, one priority label and `--labels pendulum:objective,pendulum:draft`; only a very small fix goes without those two. Whoever files one starts it with `pendulum start` in the same turn, or says in its first line what it waits for. Objectives run in the local loop, `pendulum serve`, and carry `pendulum:local`. Every pull request closes an issue (`Fixes #N`).
 - Nothing under `bench/` runs in a stage of the local loop, whose machine is shared. A bench runs on GitHub by its workflow, and an acceptance entry that needs one names that workflow as its proof.
-- Docs state what holds now. `corepack pnpm reference` writes `docs/reference.md` in the pull request that sets a release's version; no other one changes that page.
+- Docs state what holds now. `test/skills.test.ts` runs the skill's examples, and `test/mcp-docs.test.ts` and `test/cli-docs.test.ts` hold `docs/mcp.md` and `docs/cli.md` to the code. `corepack pnpm reference` writes `docs/reference.md` in the pull request that sets a release's version; no other one changes that page.
 - A change adds no entry to a file that unrelated changes also add to when the item can carry it itself. A list that must exist is sorted and checked against what it lists.
