@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { LanceStore } from "../src/lance-store.ts";
 import { LanceFolder } from "../src/lance-store/folder.ts";
+import type { ErrorBody } from "../src/routes.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
@@ -34,7 +35,7 @@ test("a refused put logs the upkeep lock holder and its age at timeout", async (
       body: JSON.stringify({ documents: [{ id: "one", markdown: "One" }] }),
     });
     assert.equal(response.status, 409);
-    const body = await response.json();
+    const body = (await response.json()) as ErrorBody;
     assert.equal(body.error.code, "store_locked");
     assert.ok(!JSON.stringify(body).includes("upkeep"));
     const line = lines.map((line) => JSON.parse(line)).find((line) => line.operation === "put");
