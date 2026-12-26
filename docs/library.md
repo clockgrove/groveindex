@@ -1,6 +1,33 @@
 # Library
 
-Everything here is exported from `@clockgrove/groveindex`. [Concepts](concepts.md) explains the ideas behind the names, and the [reference](reference.md) has the exact declaration of each export. [Versions](concepts.md#versions) says which of them a release can change.
+How to use GroveIndex from TypeScript: open an index, search it, put documents in, and plug in your own models and sources. Everything here is exported from `@clockgrove/groveindex`.
+
+```ts
+import { ScriptedEmbedder, openIndex } from "@clockgrove/groveindex";
+
+const index = await openIndex({
+  backend: "local",
+  dir: ".index",
+  embedder: new ScriptedEmbedder(), // a stand-in that needs no download; see "Open an index" for a real model
+  fields: {},
+});
+await index.put({ id: "notes/1", markdown: "# Harbour at dawn\n\nA red lantern." });
+const { hits } = await index.find({ words: "red lantern" });
+console.log(hits[0]?.id); // notes/1
+await index.close();
+```
+
+| To | Read |
+| --- | --- |
+| Open a local index, or one on a server | [Open an index](#open-an-index), [The GroveIndex client](#the-groveindex-client) |
+| Search | [find](#find), [Search across indexes](#search-across-indexes) |
+| Add, change and remove documents | [put and remove](#put-and-remove), [Ingest jobs](#ingest-jobs) |
+| Keep an index in step with a folder, feeds, web pages or your own catalog | [Sync from a source](#sync-from-a-source) |
+| Choose or write a model | [Embedders and transcribers](#embedders-and-transcribers), [Model setup](#model-setup) |
+| Run a server from code | [Server and blob source](#server-and-blob-source) |
+| Search public media | [Public image, audio and video search](#public-image-audio-and-video-search) |
+
+[Concepts](concepts.md) explains the ideas behind the names, and the [reference](reference.md) has the exact declaration of each export. [Versions](concepts.md#versions) says which of them a release can change.
 
 ## Open an index
 
@@ -27,6 +54,7 @@ const index = await openIndex({
 | `fields` | yes | The collection's declared fields, `{ name: type }`. |
 | `collection` | | The collection's name. Default `"default"`. |
 | `spaces` | | More embedders, one space each, with distinct ids. |
+| `embedWords` | | `false`: a find that leaves `embedQuery` out sends its words to no hosted space. Default `true`. |
 | `pictureOdds` | | The factor on the picture model's match odds when a words search [mixes its rankings](concepts.md#how-a-search-ranks); 10 when absent. A higher factor brings pictures without text ahead of documents more readily, so a library of mostly pictures may raise it. |
 | `reranker` | | The local cross-encoder for the [first ten documents](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order. |
 | `transcriber` | | Turns the audio of changed documents into `transcript` views. |
@@ -54,6 +82,7 @@ With `backend: "local"` it returns a `LocalIndex`, which adds `close()` and `loc
 | `retries` | | How often a request that is safe to repeat is tried again. Default 3. |
 | `embedder` | | When given, this process embeds and sends vectors, never media. Otherwise the server embeds. |
 | `spaces` | | More spaces after `embedder`. With `embedder`, they must match the server's. |
+| `embedWords` | | `false`: a find that leaves `embedQuery` out asks the server to embed none of it. Default `true`. |
 
 `backend: "server"` opens the [GroveIndex client](#the-groveindex-client), which in Node also reads a document's `file` before sending it.
 
@@ -113,6 +142,8 @@ A local index and the client have the same methods. Except for the library-only 
 | Method | Returns | What it does |
 | --- | --- | --- |
 | `find(query)` | `FindResult` | Ranks documents by words, examples or both, narrowed by filters |
+| `get({ id, where?, filter?, text? })` | A stored document or `null` | One document's `id`, `uri` and `fields`, without vectors, and with `text` [its text](#find). `null` when there is none or it does not match. |
+| `list({ limit?, offset?, where?, filter? })` | `{ documents, nextOffset? }` | A page of stored documents in id order: 20 by default, 1 to 1,000. Pass `nextOffset` as the next `offset` until it is absent. |
 | `put(documents, options?)` | `PutResult` | Indexes documents you hand over, by id |
 | `patch(selector, fields)` | `{ patched, queued }` | Sets declared fields on documents of any origin without converting or embedding. Documents a job has yet to index get them too, and `queued` counts those. |
 | `remove(selector)` | `{ removed, queued, at, job? }` | Removes pushed documents by id or filter, or with `{ all: true }` the whole collection. Documents a job has yet to index are taken back too, and `queued` counts those. `job` is there while the index's copy in a bucket does not have the removal yet. |
@@ -481,8 +512,9 @@ All spaces in a local index share passage boundaries and formatting. `openIndex`
 | `loadSiglip2(modelsDir)` | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up. |
 | `loadTextModel(modelsDir)` | Bekko (`bekko-embedding-v1-a25m`, 384 dimensions). Add it to `spaces` for [contextual text and transcript search](models.md). |
 | `loadReranker(modelsDir)` | Loads the MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`). Pass it as `reranker` to `openIndex`. |
+| `hostedReranker(name, options?)` | A [hosted reranker](models.md#hosted-rerankers), named `<route>/<vendor>/<model>`, to pass as `reranker`. Options: `keyEnv`, `retention` (`"zero"` by default), `timeoutMs`, `onUsage` and, for `cloudflare`, `accountIdEnv` and `gatewayIdEnv`. `HOSTED_RERANKERS` holds the ones with built-in settings. |
 | `loadClap(modelsDir)` | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up. |
-| `loadSpeech(id, modelsDir)` | The speech model `id` names, run by [GroveConvert](https://github.com/clockgrove/groveconvert): `parakeet-tdt-0.6b-v3` or `whisper-large-v3-turbo`. Pass it as `transcriber`. `model_missing` until set up. Parakeet covers [European languages](models.md#the-language-of-recordings); Whisper detects most others. `chooseSpeech(modelsDir, id)` records the choice `gidx` loads, and `chosenSpeech(modelsDir)` reads it: the default, Parakeet, when none is recorded, `invalid_input` when the record cannot be read or names no speech model. |
+| `loadSpeech(id, modelsDir)` | The speech model `id` names, run by [GroveConvert](https://github.com/clockgrove/groveconvert): `parakeet-tdt-0.6b-v3` or `whisper-large-v3-turbo`. Pass it as `transcriber`. `model_missing` until set up. Parakeet covers [European languages](models.md#the-language-of-recordings); Whisper detects most others. `speechModelIds` lists both ids. `chooseSpeech(modelsDir, id)` records the choice `gidx` loads, and `chosenSpeech(modelsDir)` reads it: the default, Parakeet, when none is recorded, `invalid_input` when the record cannot be read or names no speech model. |
 | `ScriptedEmbedder(dimension?, { paid? })` | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text. |
 | `ScriptedAudioEmbedder(dimension?, { paid? })` | Deterministic audio and text for tests. A WAV's samples are read as character codes. |
 | `ScriptedTranscriber({ segmentS? })` | Deterministic transcriber for tests. Each line of a recording's heard text is one segment. |
@@ -646,4 +678,18 @@ GroveIndex reads audio, video frames, captions and speech through [GroveConvert]
 
 ## Errors and helpers
 
-`GroveIndexError` has a stable `code`, a `message`, a `hint` that names the fix, and `details`. [Errors](errors.md) lists every code. `toBase64(bytes)` and `fromBase64(text)` convert media for examples and `put`.
+`GroveIndexError` has a stable `code`, a `message`, a `hint` that names the fix, and `details`. [Errors](errors.md) lists every code, and which to send again.
+
+```ts
+import { GroveIndexError } from "@clockgrove/groveindex";
+
+try {
+  await index.find({ words: "red lantern", deadlineMs: 500 });
+} catch (error) {
+  if (error instanceof GroveIndexError && error.code === "deadline_exceeded") {
+    // ran out of time: no partial result
+  } else throw error;
+}
+```
+
+`toBase64(bytes)` and `fromBase64(text)` convert media for examples and `put`. `createKey`, `createSigningKeyPair`, `createMetricsKey` and `mintToken` make a server's credentials: see [Access](access.md).

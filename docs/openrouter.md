@@ -1,6 +1,8 @@
 # OpenRouter embedding models
 
-The `openrouter` route sends `<vendor>/<model>` as OpenRouter's model id. For example, `--embedder openrouter/cohere/embed-5-pro` or `hostedEmbedder({ route: "openrouter", vendor: "cohere", model: "embed-5-pro", key: { keyEnv: "OPENROUTER_API_KEY" } })`.
+Which embedding models the `openrouter` route of a [hosted embedder](hosted.md#openrouter) takes, the provider each is pinned to, and what each costs.
+
+The route sends `<vendor>/<model>` as OpenRouter's model id. For example, `--embedder openrouter/cohere/embed-5-pro` or `hostedEmbedder({ route: "openrouter", vendor: "cohere", model: "embed-5-pro", key: { keyEnv: "OPENROUTER_API_KEY" } })`.
 
 Under `retention: "zero"` (the default), every request sends `provider.zdr: true`, so OpenRouter serves it only from a zero-data-retention endpoint and refuses it when the pinned provider has none. Under `retention: "provider-terms"` (`--allow-retention`), `provider.zdr` is omitted and the provider's own terms apply.
 

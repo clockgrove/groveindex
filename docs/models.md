@@ -1,6 +1,22 @@
 # Local models
 
-`gidx setup` installs the [local baseline](cli.md#gidx-setup). Each model has a pinned revision and a SHA-256 digest per file. `gidx status --json` reports the installed text model under `baseline.pieces.text` and the cross-encoder under `baseline.pieces.reranker`. Run setup again and rebuild an index created before the text space was added.
+Which models run on your machine, what each is for, and when to choose another: a reranker, a speech model for other languages, or the CPU in place of an accelerator.
+
+```sh
+gidx setup     # installs them all, once
+gidx status    # says which are installed, and which processor each last ran on
+```
+
+| Model | What it does | Vectors | Size |
+| --- | --- | --- | --- |
+| SigLIP 2 (`siglip2-base`) | Matches images to words and to example images | 768 | 690 MB |
+| Bekko (`bekko-embedding-v1-a25m`) | Finds [document and transcript passages](#documents-and-transcripts) by meaning, in more than 100 languages | 384 | 234 MB |
+| CLAP (`clap-htsat-unfused`) | Matches sound to words and to example recordings | 512 | 246 MB |
+| Parakeet TDT 0.6B v3, the default [speech model](#the-language-of-recordings) | Transcribes English and 24 other European languages | none | 0.7 GB |
+| Whisper large-v3-turbo, when chosen | Transcribes other languages | none | 3.0 GB |
+| MiniLM cross-encoder, [only when named](#reranking) | Reranks the first hits of a words search, in English | none | 24 MB |
+
+Each model has a pinned revision and a SHA-256 digest per file, and [`gidx setup`](cli.md#gidx-setup) lists the exact bytes and download hosts. `gidx status --json` reports each installed piece under `baseline.pieces`. To embed with a paid service or your own model server instead, see [Hosted embedders](hosted.md).
 
 ## Hardware acceleration
 
