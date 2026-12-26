@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import { findAcross } from "../src/find-across.ts";
@@ -45,7 +44,7 @@ async function searches() {
       { factory },
     );
     const index = await LocalIndex.open({
-      dir: join(dir, collection),
+      dir,
       collection,
       embedder,
       fields: {},
