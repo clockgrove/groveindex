@@ -16,7 +16,7 @@ it("counts a hangup during search and save as client_closed in the log and metri
   const dir = await tempDir("disconnect");
   cleanupLast(t, dir);
   const controller = new AbortController();
-  const embedder = Object.assign(new ScriptedEmbedder(), {
+  class DisconnectingEmbedder extends ScriptedEmbedder {
     async embedQueries(words: string[]) {
       // Hang up only once the server has read the whole query and started searching.
       const { signal } = readOptions();
@@ -24,9 +24,14 @@ it("counts a hangup during search and save as client_closed in the log and metri
       controller.abort();
       await once(signal, "abort");
       return this.embedTexts(words);
-    },
+    }
+  }
+  const index = await LocalIndex.open({
+    dir,
+    fields: {},
+    collection: "a",
+    embedder: new DisconnectingEmbedder(),
   });
-  const index = await LocalIndex.open({ dir, fields: {}, collection: "a", embedder });
   t.after(() => index.close());
   await index.put({ id: "one", markdown: "trees" });
   const metrics = createMetricsKey({ label: "scraper" });
