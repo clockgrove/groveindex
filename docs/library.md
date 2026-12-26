@@ -45,6 +45,8 @@ const index = await openIndex({
 
 `openIndex(options)` returns an `Index`. `backend` is `"local"` or `"server"`; anything else is `invalid_input`.
 
+With `backend: "server"`, the result has type `Index`. Use `await index.reindex?.()` and `await index.controlReindex?.("start")` because these methods are optional on `Index`. A `GroveIndexClient` supports both directly.
+
 ### Local options
 
 | Option | Required | What it is |
@@ -69,7 +71,7 @@ const index = await openIndex({
 | `lockTimeoutMs` | | How long a write waits for its turn in an index folder before `store_locked`. Default 60,000. |
 | `onProgress` | | `(done, total) => void`, called as a refresh from `source` embeds documents. |
 
-With `backend: "local"` it returns a `LocalIndex`, which adds `close()` and `localPaths(ids)`, which maps ids to the source's paths. Close it when you are done, and await that: `close()` ends the calls in progress, which fail with `unavailable`, and waits only for a write that is being committed and for the document a job is at. A write that failed this way is not made later.
+With `backend: "local"`, `openIndex` returns a `LocalIndex` with one extra method, [`finishRemoval()`](privacy.md). Keep the inferred type to call it. Use `localPaths(ids)` to map ids to the source's paths. Close the index when you are done, and await that: `close()` ends the calls in progress, which fail with `unavailable`, and waits only for a write that is being committed and for the document a job is at. A write that failed this way is not made later.
 
 ### Server options
 
@@ -96,7 +98,7 @@ GroveIndex makes the rest: an index comes from `openIndex` or `GroveIndexClient`
 
 ## The GroveIndex client
 
-`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It has the same methods, results and errors as a local index. Its `sync` sends media to a server that keeps its index in a folder [in parts](server.md#media-in-parts), one part at a time. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
+`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It implements the shared `Index` methods. Folder operations such as `finishRemoval`, `localPaths` and `close` are unavailable. Its `sync` sends media to a server that keeps its index in a folder [in parts](server.md#media-in-parts), one part at a time. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
 
 ```ts
 import { GroveIndexClient } from "@clockgrove/groveindex/client";
@@ -130,7 +132,7 @@ export default {
 - **Documents.** `put` and `submit` take documents with their content, or by `url` or `sha256` for the server to read. The client refuses a `file`; in Node, `readPutFile` from the main entry reads one. `waitForJob(index, job)` waits for a [job](#ingest-jobs).
 - **Deadlines.** Every read takes `deadlineMs` and `signal`. The client stops at the deadline and tells the server the time left. Either side fails with `deadline_exceeded`.
 - **Retries.** A read is tried again, with growing pauses, when the server cannot be reached, a gateway answers 502, 503 or 504, or the error is `store_locked`, `rate_limited`, `quota_exceeded` or `unavailable`. A write is tried again only on `store_locked`, after which sending it again is safe. The pause is at least the error's `retryAfterMs`. A `sync` that the server has made and [its copy in a bucket](operations.md#a-disk-that-does-not-outlive-the-server) has not confirmed is sent again for up to 10 minutes, unless `retries` is 0, and it is made once.
-- **Several collections.** `findCollections(["photos", "notes"], query)` searches several of the server's collections in one request and ranks the results together.
+- **Several collections.** `findCollections(["photos", "notes"], query)` searches several of the server's collections in one request and ranks the results together. This method belongs to `GroveIndexClient`. With an index from `openIndex`, import `GroveIndexClient` as above and check `if (index instanceof GroveIndexClient)` before calling `index.findCollections(["photos", "notes"], query)`.
 - **Tokens.** `mintToken` makes a short-lived [signed token](access.md#mint-from-code) to use as a `key`.
 - **Versions.** The client and the server tell each other their version. If they do not share a contract, the call fails with `version_unsupported`.
 - **Errors.** The server's errors arrive as the same `GroveIndexError`. A server that cannot be reached is `remote_failed`. A write that ends this way may have been done, or may be finished by the server's next write. Send it again: putting the same document or removing the same id twice changes nothing.
@@ -179,7 +181,7 @@ With `where` or `filter`, it tells only of documents that match. A queued docume
 
 ### Read deadlines and cancellation
 
-Every read, local or through a client, accepts an optional `deadlineMs` (a nonnegative integer in milliseconds) and `signal` (an `AbortSignal`). Pass them on the request to `find`, `outliers`, `get`, `list`, `pending` and `heldViews`, in the options to `describe`, `collections`, `status` and `warm`, or in the third argument to `exampleVector`. The local `hasMedia` check takes the same request options. Pass the options directly to the local `format` and `ready` probes. The [HTTP `media` operation](server.md#read-media-by-hash) accepts `deadlineMs` in its POST body.
+Every read, local or through a client, accepts an optional `deadlineMs` (a nonnegative integer in milliseconds) and `signal` (an `AbortSignal`). Pass them on the request to `find`, `outliers`, `get`, `list`, `pending` and `heldViews`, in the options to `describe`, `collections`, `status` and `warm`, or in the third argument to `exampleVector`. The local probes are optional on `Index`. Use `await index.hasMedia?.({ sha256, deadlineMs: 5 })`, `await index.format?.({ deadlineMs: 5 })` and `await index.ready?.({ deadlineMs: 5 })`. The [HTTP `media` operation](server.md#read-media-by-hash) accepts `deadlineMs` in its POST body.
 
 ```ts
 await index.warm({ deadlineMs: 30000 });

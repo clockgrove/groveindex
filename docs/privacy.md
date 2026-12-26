@@ -104,7 +104,7 @@ This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 On a server that takes over or follows a copy, a replaced file that could not be deleted is not tried again by itself. The log says so once, and `removal` is `complete: false` with an `error` that says why. Let the server's account delete files in the folder, then start the server again.
 
 - **A server** does both steps on its own and looks every 30 seconds, so it takes about 5 minutes.
-- **In code or at the command line**, a later write does them, or `index.finishRemoval()`. `gidx erase` does both at once, for removals and for earlier versions of saved documents, without waiting for searches, which can then fail.
+- **In code or at the command line**, a later write does them, or you can call `index.finishRemoval()` on an index opened with `backend: "local"`. `gidx erase` does both at once, for removals and for earlier versions of saved documents, without waiting for searches, which can then fail.
 
 To compare an index with your own records, `index.list({ limit: 1000, offset })` returns every document's id in pages. To ask about a few ids, use `index.list({ filter: [{ field: "id", op: "in", value: ids }] })`: an id it does not return is not stored.
 

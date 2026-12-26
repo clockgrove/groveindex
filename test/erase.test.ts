@@ -190,12 +190,12 @@ test("a rebuild that takes long keeps the vectors it paid for until it is built"
   await writeFile(join(folder, "a.md"), "# A\n\nA lantern by the lake.");
   await writeFile(join(folder, "b.md"), "# B\n\nA kettle on the stove.");
   const embedder = Object.assign(new ScriptedEmbedder(), { paid: true });
-  const index = (await openIndex({
+  const index = await openIndex({
     backend: "local",
     dir,
     embedder,
     fields: FOLDER_FIELDS,
-  })) as LocalIndex;
+  });
   t.after(() => index.close());
   const source = folderSource(folder);
   await syncSource(index, source);
