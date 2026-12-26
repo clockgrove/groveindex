@@ -161,7 +161,6 @@ const sample = (minute: number, memory: number): Sample => ({
   },
   longest: { find: 1, write: 1 },
   parts: { heap_used: 1, array_buffers: 1, native: 1, files: 1 },
-  cache: 0,
   cpu: 0,
   stolen: 0,
   embed: 0,

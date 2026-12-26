@@ -392,7 +392,6 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_memory_bytes` | gauge | `kind` | What that memory is: `heap` and `heap_used` of JavaScript, `external` and the `array_buffers` in it, and on Linux `native` memory and mapped `files`. |
 | `groveindex_index_bytes` | gauge | `index` | Files of the `text` indexes and the `vectors` indexes of every collection, when the server last loaded them. |
 | `groveindex_cache_limit_bytes` | gauge | `cache` | What the `index` cache and the `metadata` cache may hold. |
-| `groveindex_cache_bytes` | gauge | | What both caches hold now. |
 | `groveindex_store_up` | gauge | | 0 when the store did not answer this scrape. The ledger metrics are then missing. |
 
 The ledger metrics cover every collection in the store and are read from it on each scrape.

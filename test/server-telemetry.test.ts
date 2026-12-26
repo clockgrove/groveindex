@@ -242,7 +242,6 @@ it("reports the memory and the caches, and the stages of a find", async (t) => {
   await call("/v1/collections/a/put", { job: true, documents: { id: "two", markdown: "amber" } });
   const busy = await scrape();
   assert.ok(busy.get('groveindex_cache_limit_bytes{cache="index"}')! > 0);
-  assert.ok(busy.get("groveindex_cache_bytes")! > 0);
   assert.equal(busy.get('groveindex_index_bytes{index="text"}'), 0, "not loaded before `warm`");
   assert.ok(busy.get("process_cpu_seconds_total")! > 0);
   const memory = (kind: string) => busy.get(`groveindex_memory_bytes{kind="${kind}"}`) ?? 0;

@@ -777,6 +777,17 @@ A restart does not write the index again: in the five minutes after it, under 4%
 
 **Loading.** 10,000 notes of one sentence, in jobs of 200 one after the other, took 4.2 minutes on `standard-4` with the full image and 3.9 with the slim one.
 
+**Hours of mixed work**, the `soak_minutes` run: four hours of searches, puts, replacements and removals together, with 10,000 documents and the full image on `standard-4`. No request failed, the server never ended, and nothing kept growing by the run's own check. The means of the first and the last half hour:
+
+| | First | Last |
+| --- | ---: | ---: |
+| Memory of the server | 4.0 GB | 6.8 GB |
+| Searches, 95% within | 836 ms | 997 ms |
+| Writes, 95% within | 2.4 s | 4.9 s |
+
+- The memory grows while LanceDB's caches fill, up to their [limit](operations.md#memory) of a quarter of the server's memory, which is 3.3 GB here. They held 2.9 GB in the last half hour. The rest grew by under 0.1 GB in the last hour and a half.
+- Searches took about as long from the second hour on, 944 to 1,010 ms. The times of writes went up and down between the half hours, 2.4 to 4.9 s, and most of a slow one is the wait for the copy in the bucket.
+
 **Kills, removal and filters**, the `proof` run on `standard-2`:
 
 - 11 kills: five in a write, two in a merge of files, and one each in an index build, a patch, an ingest job and a removal. No answered write was lost. The next write was answered 40 to 81 seconds after the kill, which includes checking that nothing was missing.

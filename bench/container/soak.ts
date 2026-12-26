@@ -39,8 +39,6 @@ export interface Sample extends Stored {
   memory: number;
   /** The parts of it the server names, in bytes. */
   parts: Record<(typeof PARTS)[number], number>;
-  /** What the LanceDB caches hold, in bytes. */
-  cache: number;
   /** Processor time since the sample before, in percent of one processor. */
   cpu: number;
   /** Processor time that other machines on the same host took since then, in the same percent. */
@@ -269,10 +267,10 @@ export async function soak(o: Soak): Promise<Sample[]> {
   const sampler = async (work: Promise<unknown>) => {
     log("");
     log(
-      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Caches | Processor | Taken by others | Embed | Objects | MB stored | Versions and files of each table | Search p95 | Write p95 | Found p95 | Search longest | Write longest | Errors | Restarts |",
+      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Processor | Taken by others | Embed | Objects | MB stored | Versions and files of each table | Search p95 | Write p95 | Found p95 | Search longest | Write longest | Errors | Restarts |",
     );
     log(
-      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     );
     for (let over = false; !over; ) {
       await sleep(Math.min(every * 1_000, Math.max(0, until - Date.now())));
@@ -305,7 +303,6 @@ export async function soak(o: Soak): Promise<Sample[]> {
         cpu: ((now.cpu - last.cpu) / seconds) * 100,
         stolen: ((now.stolen - last.stolen) / seconds) * 100,
         embed: ((now.embed - last.embed) / (now.embeds - last.embeds)) * 1000,
-        cache: total(text, "groveindex_cache_bytes"),
       };
       last = now;
       const sample = {
@@ -341,7 +338,7 @@ const tablesOf = ({ tables }: Stored) =>
     .join(", ");
 
 const row = (s: Sample) =>
-  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${(s.cache / 1e6).toFixed(0)} | ${s.cpu.toFixed(0)} % | ${s.stolen.toFixed(0)} % | ${s.embed.toFixed(0)} ms | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${tablesOf(s)} | ${s.find} ms | ${s.write} ms | ${s.found} ms | ${s.longest.find} ms | ${s.longest.write} ms | ${s.errors} | ${s.restarts} |`;
+  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${s.cpu.toFixed(0)} % | ${s.stolen.toFixed(0)} % | ${s.embed.toFixed(0)} ms | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${tablesOf(s)} | ${s.find} ms | ${s.write} ms | ${s.found} ms | ${s.longest.find} ms | ${s.longest.write} ms | ${s.errors} | ${s.restarts} |`;
 
 /** How much a measure may differ from its own first hour before it counts as growth. */
 const LEVEL = 1.25;
