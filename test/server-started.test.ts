@@ -26,22 +26,25 @@ test("logs the machine once when the server starts", async (t) => {
   });
 });
 
-test("missing machine details are omitted and the server still answers", async (t) => {
-  t.mock.method(os, "cpus", () => []);
-  const unavailable = () => {
-    throw new Error("unavailable");
-  };
-  t.mock.method(os, "availableParallelism", unavailable);
-  t.mock.method(process, "constrainedMemory", unavailable);
-  const lines: string[] = [];
-  const server = await startServer({ indexes: [], keys, log: (line) => lines.push(line) });
-  t.after(() => server.close());
-  assert.equal((await fetch(server.url + "/healthz")).status, 200);
-  assert.equal(lines.length, 1);
-  const entry = JSON.parse(lines[0]!);
-  assert.deepEqual(entry, {
-    time: new Date(entry.time).toISOString(),
-    event: "started",
-    version: packageVersion,
+for (const cpus of [[], [{ model: "unknown" }]]) {
+  const scenario = cpus.length ? "unknown CPU model" : "empty CPU list";
+  test(`missing machine details are omitted and the server still answers (${scenario})`, async (t) => {
+    t.mock.method(os, "cpus", () => cpus);
+    const unavailable = () => {
+      throw new Error("unavailable");
+    };
+    t.mock.method(os, "availableParallelism", unavailable);
+    t.mock.method(process, "constrainedMemory", unavailable);
+    const lines: string[] = [];
+    const server = await startServer({ indexes: [], keys, log: (line) => lines.push(line) });
+    t.after(() => server.close());
+    assert.equal((await fetch(server.url + "/healthz")).status, 200);
+    assert.equal(lines.length, 1);
+    const entry = JSON.parse(lines[0]!);
+    assert.deepEqual(entry, {
+      time: new Date(entry.time).toISOString(),
+      event: "started",
+      version: packageVersion,
+    });
   });
-});
+}
