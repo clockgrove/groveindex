@@ -198,7 +198,7 @@ test("a server that cannot start its sandbox still takes Markdown and canonical 
           FOLDER_FIELDS,
           {},
           undefined,
-          undefined,
+          "note.txt",
           CHARACTERS,
         ),
         { code: "decode_failed" },

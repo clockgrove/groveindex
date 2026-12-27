@@ -162,6 +162,18 @@ test("inline text bytes preserve conversion results", { skip }, async () => {
   }
 });
 
+test("inline text timeout after sandbox startup fails the put", { skip }, async () => {
+  assert.ok((await read("warm")).cut);
+  const bytes = Buffer.from("word ".repeat(500_000)).toString("base64");
+  await assert.rejects(
+    serverScope(
+      () => canonicalizePut({ id: "slow", bytes, mediaType: "text/plain" }, FOLDER_FIELDS),
+      { timeoutMs: 1 },
+    ),
+    { code: "decode_failed", message: /timed out/ },
+  );
+});
+
 test("other pushed formats get separate processes", { skip }, async (t) => {
   await read("warm");
   const starts = parserStarts(t);

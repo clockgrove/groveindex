@@ -26,7 +26,7 @@ test("a server reads Markdown sent as text without a sandbox, and every file in 
         canonicalizePut({ id: "file", markdown: marker + "\x14\x00" }, FOLDER_FIELDS),
       );
       const bytes = Buffer.from("harbour").toString("base64");
-      for (const mediaType of ["text/plain", "text/markdown", "text/csv", "application/pdf"]) {
+      for (const mediaType of ["text/csv", "application/pdf"]) {
         await assert.rejects(canonicalizePut({ id: "file", bytes, mediaType }, FOLDER_FIELDS), {
           code: "decode_failed",
           message: /^Document "file": Parser sandbox: /,
