@@ -30,7 +30,7 @@ const cut = async (document: CanonicalDocument, { id, model }: CutRequest) =>
 const textBytes = ({ markdown, children = [] }: CanonicalDocument): number =>
   children.reduce((sum, child) => sum + textBytes(child), Buffer.byteLength(markdown));
 
-function checkText(document: CanonicalDocument, { id, limit }: TextLimit) {
+export function checkText(document: CanonicalDocument, { id, limit }: TextLimit) {
   const size = textBytes(document);
   if (size > limit)
     throw new GroveIndexError(
