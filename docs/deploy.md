@@ -289,7 +289,7 @@ A deploy also cuts off the requests that are under way at that moment, even one 
 - `serving` means the selected server matches the deploy, including when nothing changed. A write may still have to wait for the handoff.
 - `failed` means the old server stays. `at` is the time in `server.failedUpdate`. The last check gives the `reason` — `stopped` (with numeric `exitCode` when known), `running` (still running but unready), `unreachable` or `version-mismatch`. If that detail is unavailable, including after the router loses its memory, `timeout` means the server missed the readiness deadline.
 
-For example, wait up to 15 minutes for the version ID you deployed, ignoring answers from an earlier deploy.
+For example, check up to 180 times for the version ID you deployed, ignoring answers from an earlier deploy.
 
 ```ts
 import { groveIndex } from "@clockgrove/groveindex/cloudflare";

@@ -322,6 +322,10 @@ test("deployment reads the target before, during and after an update without mak
   await cf.pass(3 * MINUTE);
   await check("serving");
 
+  // Only the calling Worker has advanced. Its objects still see the earlier deploy.
+  cf.env = { ...cf.env, GROVEINDEX_DEPLOY: { id: "newer" } };
+  await check("pending");
+
   cf.deploy({});
   await check("serving");
   await cf.pass(MINUTE);
@@ -676,6 +680,7 @@ test("an app gives the server values under other names than its own", async (t) 
   const cf = await cloudflare(t, APP_WITH_ITS_OWN);
   const index = { INDEX_ACCESS_KEY_ID: "id", INDEX_SECRET_ACCESS_KEY: "index" };
   cf.deploy({ env: { ...appEnv, ...index, AWS_SESSION_TOKEN: "app", VERSION: { id: "1" } } });
+  delete cf.env.GROVEINDEX_DEPLOY;
   await cf.pass(3 * MINUTE);
   assert.deepEqual(await cf.deployment(), { deploy: "1", state: "serving" });
   const [{ env }] = cf.running() as [On];

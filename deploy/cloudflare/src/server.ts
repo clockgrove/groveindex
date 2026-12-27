@@ -6,8 +6,8 @@ import { deployed, type Plan, placeOf, plannedValues, withSettings } from "./pla
 import {
   type Deployed,
   type Deployment,
-  type NotReady,
   type Failed,
+  type NotReady,
   type Server,
   type Slot,
   Switch,
@@ -349,7 +349,12 @@ export function groveIndex(env: Omit<GroveIndexBindings, "GROVEINDEX_DEPLOY">) {
     fetch: (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
       answer(input instanceof Request && !init ? input : new Request(input, init), env),
     /** Reads which deploy serves, without starting the server or advancing an update. */
-    deployment: (): Promise<Deployment> => router(env).deployment(),
+    async deployment(): Promise<Deployment> {
+      const result = await router(env).deployment();
+      // During a gradual rollout the objects can still see an earlier deploy.
+      const deploy = (env as Partial<Env>).GROVEINDEX_DEPLOY?.id;
+      return deploy && deploy !== result.deploy ? { deploy, state: "pending" } : result;
+    },
     /** For the cron trigger of every minute: starts the server, begins updates and has it looked after. */
     scheduled: (): Promise<void> => router(env).look(),
   };
