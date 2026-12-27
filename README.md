@@ -1,3 +1,5 @@
+<img src="https://media.githubusercontent.com/media/clockgrove/groveindex/main/docs/img/logo.png" alt="GroveIndex logo: an owl with leaves for ear tufts, looking through a magnifying glass" width="120">
+
 # GroveIndex
 
 **Search any media library by words or by example: images, audio, video, documents and web pages, for people and agents.**
