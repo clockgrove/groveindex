@@ -79,7 +79,14 @@ async function place(t: TestContext) {
     // An index that a failed test leaves open keeps the process alive.
     t.after(() => index.close());
     const { store } = index as unknown as { store: LanceStore };
-    return { index, store, published: () => store.copy!.reach(true) };
+    // One that fails, or meets another publish, answers false and is made again by itself.
+    const published = async () => {
+      await until(() => store.copy!.reach(true)).catch((cause) => {
+        throw new Error(`Not published: ${store.copy!.status().error ?? "no error"}`, { cause });
+      });
+      return true;
+    };
+    return { index, store, published };
   };
   /** The folder `at` opened to read, as a follower's is. */
   const reader = async (at: string) =>
