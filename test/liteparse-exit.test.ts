@@ -21,6 +21,6 @@ test("a process that exits while PDFs convert exits normally", () => {
       ["--input-type=module", "-e", child(ms)],
       { input, encoding: "utf8", timeout: 100_000 },
     );
-    assert.deepEqual({ status, signal }, { status: 0, signal: null }, stderr);
+    assert.deepEqual({ ms, status, signal, stderr }, { ms, status: 0, signal: null, stderr });
   }
 });
