@@ -13,6 +13,13 @@ class NeverLoads extends ScriptedEmbedder {
 
 const [dir, config] = process.argv.slice(2);
 const { keys } = JSON.parse(readFileSync(config!, "utf8"));
-const server = await startServer({ store: { dir: dir! }, embedder: new NeverLoads(), keys });
+const server = await startServer({
+  store: { dir: dir! },
+  embedder: new NeverLoads(),
+  keys,
+  log(line) {
+    if (JSON.parse(line).event !== "started") console.log(line);
+  },
+});
 void server.warm();
 process.stdout.write(`${JSON.stringify({ url: server.url })}\n`);

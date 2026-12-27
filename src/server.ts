@@ -35,6 +35,7 @@ import { passOn } from "./pass-on.ts";
 import { openForTexts } from "./parser.ts";
 import { serverScope } from "./sandbox.ts";
 import { ServerMetrics } from "./server-metrics.ts";
+import { serverStarted } from "./server-started.ts";
 import { lockTimeouts } from "./ledger-lock.ts";
 import { failureOf, operate, Operation as Usage, operation, serverTiming } from "./telemetry.ts";
 import { modalityOf } from "./indexer.ts";
@@ -1221,7 +1222,8 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     ]);
     clearTimeout(timer);
   };
-  if (o.listen === false)
+  if (o.listen === false) {
+    log(serverStarted());
     return {
       url: "http://localhost",
       fetch: answer,
@@ -1229,6 +1231,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       takeOver: () => tenant.takeOver(),
       close: () => (closing ??= drain().then(() => tenant.close())),
     };
+  }
   const host = o.host ?? "127.0.0.1";
   let server: Server;
   try {
@@ -1248,6 +1251,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     });
   });
   const { port, address } = server.address() as AddressInfo;
+  log(serverStarted());
   const shown = address.includes(":") ? `[${address}]` : address;
   return {
     url: `http://${shown}:${port}`,
