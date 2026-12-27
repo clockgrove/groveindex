@@ -259,6 +259,7 @@ The server writes one JSON object per line to stdout. Its `event` says what the 
 
 | `event` | When it is written |
 | --- | --- |
+| `started` | Once the server has started. Machine details the system cannot report are left out. |
 | `request` | For each request, just before its response is sent. Health probes and `/metrics` scrapes are not logged. |
 | `step` | For each step of an ingest job. |
 | `upkeep` | After each upkeep of the folder that changed something. |
@@ -293,6 +294,10 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | Field | On | What it is |
 | --- | --- | --- |
 | `event` | every line | One of the events above. "Both" in this column means `request` and `step`. |
+| `version` | started | The GroveIndex version. |
+| `cpuModel` | started | The name of the first processor the system reports. |
+| `availableParallelism` | started | How many processors the server can use in parallel. |
+| `memoryBytes` | started | The machine's memory in bytes, capped at the container's [memory limit](#memory). |
 | `requestId` | request | A new id, also returned in the `X-Request-Id` response header. |
 | `tenant` | both | Always `default`. |
 | `keyId` | request | The API key's id. |

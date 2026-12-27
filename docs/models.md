@@ -46,6 +46,8 @@ Use it for long documents in English, where it finds the place that answers. On 
 
 On short files it gains nothing: for 159 questions about 35 files, with the default text model, it put the right document first for 78.6%, against 80.5% without it, and the right place for 71.1% against 71.7%.
 
+In three searches with GroveIndex 1.1.0 on one processor (Cloudflare `standard-2`), the local reranker took 0.9 to 1.2 seconds of the 1.1 to 1.4 seconds each search took.
+
 Leave it off when:
 
 - the documents or questions are not in English;
