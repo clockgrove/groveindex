@@ -82,7 +82,7 @@ export class Keeper<Options> {
   readonly #machine: Machine<Options>;
   readonly #wanted: () => Wanted<Options> | undefined;
   /** The start that is watched, and a promise that resolves when its Container has ended. */
-  #watched: { at: number | undefined; end: Promise<void> } | undefined;
+  #watched: { at: number | undefined; end: Promise<void>; exitCode?: number } | undefined;
 
   /** `wanted` is undefined for a slot that must not run. */
   constructor(machine: Machine<Options>, wanted: () => Wanted<Options> | undefined) {
@@ -92,6 +92,11 @@ export class Keeper<Options> {
 
   get last(): Start | undefined {
     return this.#machine.storage.kv.get<Start>("start");
+  }
+
+  /** Only the monitor for the current start can explain its exit. */
+  get stoppedCode(): number | undefined {
+    return this.#watched?.at === this.last?.at ? this.#watched?.exitCode : undefined;
   }
 
   /** Has a stopped Container started as soon as it may be, and a running one looked after. */
@@ -207,6 +212,8 @@ export class Keeper<Options> {
       )
       .then(({ why, code }) => {
         console.error(`The server stopped: ${why}`);
+        if (this.#watched?.end === end && Number.isSafeInteger(code) && code >= 0 && code <= 255)
+          this.#watched.exitCode = code;
         const { last } = this;
         if (last && code === START_AGAIN)
           this.#machine.storage.kv.put("start", { ...last, quick: 0 } satisfies Start);

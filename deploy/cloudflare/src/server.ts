@@ -3,7 +3,15 @@ import { answered, repeated, STARTING } from "./answer.ts";
 import { known } from "./gate.ts";
 import { Keeper } from "./keeper.ts";
 import { deployed, type Plan, placeOf, plannedValues, withSettings } from "./plan.ts";
-import { type Deployed, type Failed, type Server, type Slot, Switch } from "./switch.ts";
+import {
+  type Deployed,
+  type Deployment,
+  type NotReady,
+  type Failed,
+  type Server,
+  type Slot,
+  Switch,
+} from "./switch.ts";
 
 /**
  * What the Worker's `wrangler.jsonc` binds for the server. Its settings are in `GROVEINDEX_SETTINGS`, or
@@ -63,6 +71,15 @@ export class GroveIndexRouter extends DurableObject<Env> {
 
   look(): Promise<void> {
     return this.#switch.look();
+  }
+
+  async deployment(): Promise<Deployment> {
+    // Only the server class sees the configured image and any bindings a host remaps.
+    // A metadata-only instance never runs a Container or restores a running slot's alarm.
+    const metadata = this.env.GROVEINDEX_SERVER.getByName("deployment", {
+      locationHint: location(this.env),
+    });
+    return this.#switch.deployment(await metadata.target());
   }
 
   serving(): Promise<Slot> {
@@ -145,8 +162,12 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
     if (kv.get("failed") !== failed?.at) kv.put("failed", failed?.at);
     if (this.#plan) await this.#keeper.wake();
     else await this.run();
+    return { ...(await this.target()), pair: isPair(this.#plan) };
+  }
+
+  async target(): Promise<Deployed> {
     const { version } = await deployed(this.env, this.#container.images.server!);
-    return { version, deploy: this.env.GROVEINDEX_DEPLOY.id, pair: isPair(this.#plan) };
+    return { version, deploy: this.env.GROVEINDEX_DEPLOY.id };
   }
 
   async writes(): Promise<boolean> {
@@ -175,8 +196,16 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
   }
 
   async ready(version: string): Promise<boolean> {
-    if (!this.#container.running || this.#keeper.last?.version !== version) return false;
-    return this.#ok("/readyz");
+    return (await this.readiness(version)) === true;
+  }
+
+  async readiness(version: string): Promise<true | NotReady> {
+    if (this.#keeper.last?.version !== version) return { reason: "timeout" };
+    if (!this.#container.running) {
+      const exitCode = this.#keeper.stoppedCode;
+      return exitCode === undefined ? { reason: "stopped" } : { reason: "stopped", exitCode };
+    }
+    return (await this.#ok("/readyz")) || { reason: "running" };
   }
 
   async write(): Promise<boolean> {
@@ -319,6 +348,8 @@ export function groveIndex(env: Omit<GroveIndexBindings, "GROVEINDEX_DEPLOY">) {
     /** Sends the server a request, as `fetch` does. Only the path of the URL counts. */
     fetch: (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
       answer(input instanceof Request && !init ? input : new Request(input, init), env),
+    /** Reads which deploy serves, without starting the server or advancing an update. */
+    deployment: (): Promise<Deployment> => router(env).deployment(),
     /** For the cron trigger of every minute: starts the server, begins updates and has it looked after. */
     scheduled: (): Promise<void> => router(env).look(),
   };

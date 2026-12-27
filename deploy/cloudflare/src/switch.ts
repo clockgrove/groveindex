@@ -26,6 +26,15 @@ export interface Deployed {
   pair?: boolean;
 }
 
+export type NotReady =
+  | { reason: "timeout" | "running" | "unreachable" | "version-mismatch" }
+  | { reason: "stopped"; exitCode?: number };
+
+export type Deployment = { deploy: string } & (
+  | { state: "pending" | "serving" | "updating" }
+  | ({ state: "failed"; at: string } & NotReady)
+);
+
 /** What this uses of a slot. */
 export interface Server {
   /**
@@ -43,7 +52,7 @@ export interface Server {
   /** Has the slot ask who serves before it answers again. */
   yields(): Promise<void>;
   /** Whether the server of this version answers searches with its models and indexes loaded. */
-  ready(version: string): Promise<boolean>;
+  readiness(version: string): Promise<true | NotReady>;
   /**
    * Looks after the server that serves, which goes on with the version it has, and says what is
    * deployed now. It is told of the update that failed, if one did.
@@ -81,6 +90,8 @@ export interface Memory {
 export class Switch {
   readonly #memory: Memory;
   readonly #server: (slot: Slot) => Server;
+  // The route survives eviction. The extra detail from the last probe does not.
+  #failure: { at: string; detail: NotReady } | undefined;
   #looking: Promise<void> | undefined;
 
   constructor(memory: Memory, server: (slot: Slot) => Server) {
@@ -90,6 +101,20 @@ export class Switch {
 
   get route(): Route | undefined {
     return this.#memory.kv.get<Route>("route");
+  }
+
+  deployment({ deploy, version }: Deployed): Deployment {
+    const route = this.route;
+    if (route?.version === version) return { deploy, state: "serving" };
+    if (route?.update?.version === version) return { deploy, state: "updating" };
+    const failed = route?.failed;
+    if (failed?.version === version && failed.deploy === deploy) {
+      const { at } = failed;
+      const detail =
+        this.#failure?.at === at ? this.#failure.detail : { reason: "timeout" as const };
+      return { deploy, state: "failed", at, ...detail };
+    }
+    return { deploy, state: "pending" };
   }
 
   /** The slot that takes the requests. The first call decides it. */
@@ -137,7 +162,8 @@ export class Switch {
     }
 
     if (route.update) {
-      if (await this.#begun(other(route.serving), version)) {
+      const ready = await this.#begun(other(route.serving), version);
+      if (ready === true) {
         route = this.#decide({ serving: other(route.serving), version, stop: route.serving });
         console.log("Updated: the new server takes the requests.");
       } else if (Date.now() - route.update.since > READY_MS) {
@@ -148,6 +174,7 @@ export class Switch {
           failed,
           stop: other(route.serving),
         });
+        this.#failure = { at: failed.at, detail: ready };
         console.error(
           "The update failed: the new server was not ready in time. The old one stays.",
         );
@@ -189,15 +216,16 @@ export class Switch {
   }
 
   /** Has the slot run this version, and says whether it is ready. One that cannot be reached is not. */
-  async #begun(slot: Slot, version: string): Promise<boolean> {
+  async #begun(slot: Slot, version: string): Promise<true | NotReady> {
     try {
       const next = this.#server(slot);
       // Beside the one that serves: on the same index it follows until it takes it over.
       const beside = (await this.#server(other(slot)).place()) ?? "";
-      return (await next.run(beside)) === version && (await next.ready(version));
+      if ((await next.run(beside)) !== version) return { reason: "version-mismatch" };
+      return await next.readiness(version);
     } catch (error) {
       console.error(`The new server could not be reached: ${error}`);
-      return false;
+      return { reason: "unreachable" };
     }
   }
 

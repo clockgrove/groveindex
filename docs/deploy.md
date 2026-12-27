@@ -282,6 +282,35 @@ A deploy also cuts off the requests that are under way at that moment, even one 
 
 **An update that fails leaves the old server as it was.** When the new server is not ready within 10 minutes, it is stopped, and the old one goes on with its own image and settings, also after a restart. `status` then says when, in `server.failedUpdate`, and the Worker's log says why the new server stopped. Correct the cause and deploy again. A gradual deployment that lasts over 10 minutes can also leave the update undone, until the next deploy.
 
+[In your own Worker](#in-your-own-worker), `await groveIndex(env).deployment()` returns the Worker version ID in `deploy` and a `state`. It reads the router's choice without starting a server or advancing an update. Keep the cron trigger running. If you show the result outside the Worker, put it behind your own sign-in.
+
+- `pending` means the router has yet to select or begin updating to this version.
+- `updating` means the replacement is getting ready.
+- `serving` means the selected server matches the deploy, including when nothing changed. A write may still have to wait for the handoff.
+- `failed` means the old server stays. `at` is the time in `server.failedUpdate`. The last check gives the `reason` — `stopped` (with numeric `exitCode` when known), `running` (still running but unready), `unreachable` or `version-mismatch`. If that detail is unavailable, including after the router loses its memory, `timeout` means the server missed the readiness deadline.
+
+For example, wait up to 15 minutes for the version ID you deployed, ignoring answers from an earlier deploy.
+
+```ts
+import { groveIndex } from "@clockgrove/groveindex/cloudflare";
+
+async function waitForDeploy(env: Env, expected: string) {
+  const index = groveIndex(env);
+  for (let attempt = 0; attempt < 180; attempt++) {
+    const result = await index.deployment();
+    if (result.deploy === expected) {
+      if (result.state === "serving") return result;
+      if (result.state === "failed") {
+        const code = result.reason === "stopped" ? result.exitCode : undefined;
+        throw new Error(`${result.at} ${result.reason} ${code ?? ""}`);
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+  throw new Error("Still waiting for the deployed server");
+}
+```
+
 The Durable Object keeps the image, the size and the `vars` its server was started with. It does not keep secrets: a restart always uses the ones that were deployed last. So if you deploy a wrong secret and the old server crashes before you correct it, it cannot come back.
 
 **API keys** are checked twice. The Worker uses the deployed ones at once, so a key you took out stops working with the deploy. The server learns new keys when it is replaced: until the switch, a new key can get 401.

@@ -52,6 +52,7 @@ async function cloudflare(t: TestContext, main = TEMPLATE) {
   });
   const begin = () => import(`${main}?${Math.random()}`);
   const { default: worker, GroveIndexServer, GroveIndexRouter } = await begin();
+  const { groveIndex } = await import(new URL("server.ts", TEMPLATE).href);
   const objects = new Map<string, ReturnType<typeof object>>();
   const cf = {
     env: {
@@ -64,6 +65,9 @@ async function cloudflare(t: TestContext, main = TEMPLATE) {
       GROVEINDEX_SECRET: "old",
       GROVEINDEX_DEPLOY: { id: "1" },
     } as Record<string, unknown>,
+    deployment: () => groveIndex(bindings()).deployment(),
+    deployId: () => (cf.env.GROVEINDEX_DEPLOY as { id: string }).id,
+    changes: 0,
     image: "one",
     cron: true,
     /** Images whose server never gets ready. */
@@ -170,19 +174,25 @@ async function cloudflare(t: TestContext, main = TEMPLATE) {
               getAlarm: async () => alarm,
               setAlarm: async (at: number) => {
                 act();
+                cf.changes++;
                 alarm = at;
               },
               deleteAlarm: async () => {
                 act();
+                cf.changes++;
                 alarm = null;
               },
               kv: {
                 get: (key: string) => structuredClone(kept.get(key)),
                 put: (key: string, value: unknown) => {
                   act();
+                  cf.changes++;
                   kept.set(key, structuredClone(value));
                 },
-                delete: (key: string) => kept.delete(key),
+                delete: (key: string) => {
+                  cf.changes++;
+                  return kept.delete(key);
+                },
               },
             },
           },
@@ -233,7 +243,13 @@ interface On {
 const writes = (on: On) => (!on.env.GROVEINDEX_FOLLOW && !on.second) || on.told === true;
 
 /** A Container whose server answers after 3 s, and is ready after 20 s. */
-function fake(cf: { image: string; bad: Set<string>; dead: string; running: () => On[] }) {
+function fake(cf: {
+  changes: number;
+  image: string;
+  bad: Set<string>;
+  dead: string;
+  running: () => On[];
+}) {
   let end = (_: Error) => {};
   let ended = Promise.resolve();
   const container = {
@@ -250,6 +266,7 @@ function fake(cf: { image: string; bad: Set<string>; dead: string; running: () =
       env: Record<string, string>;
       labels: { version: string };
     }) {
+      cf.changes++;
       assert.equal(container.on, undefined, "two servers in one Container");
       container.on = {
         ...options,
@@ -291,6 +308,60 @@ function fake(cf: { image: string; bad: Set<string>; dead: string; running: () =
     }),
   };
   return container;
+}
+
+test("deployment reads the target before, during and after an update without making changes", async (t) => {
+  const cf = await cloudflare(t);
+  const check = async (state: string) => {
+    const before = cf.changes;
+    assert.deepEqual(await cf.deployment(), { deploy: cf.deployId(), state });
+    assert.equal(cf.changes, before, "no storage writes, alarm changes or starts");
+  };
+  await check("pending");
+  assert.equal(cf.object("a"), undefined);
+  await cf.pass(3 * MINUTE);
+  await check("serving");
+
+  cf.deploy({});
+  await check("serving");
+  await cf.pass(MINUTE);
+  assert.equal(cf.object("b"), undefined);
+
+  cf.bad.add("two");
+  cf.deploy({ image: "two" });
+  await check("pending");
+  await cf.pass(2 * MINUTE);
+  await check("updating");
+  assert.equal((await cf.ask()).image, "one");
+  cf.bad.clear();
+  await cf.pass(MINUTE);
+  await check("serving");
+  assert.equal((await cf.ask()).image, "two");
+});
+
+for (const stops of [false, true]) {
+  test(`deployment explains a failed update whose server ${stops ? "stops" : "keeps running"}`, async (t) => {
+    const cf = await cloudflare(t);
+    await cf.pass(3 * MINUTE);
+    cf.bad.add("two");
+    cf.deploy({ image: "two", env: { GROVEINDEX_SECRET: "private" } });
+    await cf.pass(13 * MINUTE, async () => {
+      const next = cf.object("b")?.container;
+      if (stops && next?.running) next.stop(42);
+    });
+    const { server, image } = await cf.ask();
+    assert.equal(image, "one");
+    assert.ok(server?.failedUpdate);
+    const failure = { deploy: cf.deployId(), state: "failed", at: server.failedUpdate };
+    assert.deepEqual(await cf.deployment(), {
+      ...failure,
+      ...(stops ? { reason: "stopped", exitCode: 42 } : { reason: "running" }),
+    });
+    cf.object("router").lose();
+    assert.deepEqual(await cf.deployment(), { ...failure, reason: "timeout" });
+    cf.deploy({});
+    assert.deepEqual(await cf.deployment(), { deploy: cf.deployId(), state: "pending" });
+  });
 }
 
 test("a deploy starts the server without a request, and costs one Container", async (t) => {
@@ -606,6 +677,7 @@ test("an app gives the server values under other names than its own", async (t) 
   const index = { INDEX_ACCESS_KEY_ID: "id", INDEX_SECRET_ACCESS_KEY: "index" };
   cf.deploy({ env: { ...appEnv, ...index, AWS_SESSION_TOKEN: "app", VERSION: { id: "1" } } });
   await cf.pass(3 * MINUTE);
+  assert.deepEqual(await cf.deployment(), { deploy: "1", state: "serving" });
   const [{ env }] = cf.running() as [On];
   assert.deepEqual([env.AWS_ACCESS_KEY_ID, env.AWS_SECRET_ACCESS_KEY], ["id", "index"]);
   assert.equal("AWS_SESSION_TOKEN" in env, false);
