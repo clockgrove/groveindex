@@ -49,7 +49,7 @@ export function testSandboxPuts(available: boolean) {
     ]);
   });
 
-  it("reports a text file that cannot be converted in its job", async (t) => {
+  it("reports a client-side text file that cannot be converted in its job", async (t) => {
     const { remote, dir } = await open(t);
     const documents = ["good", "bad"].map((id) => ({
       id,
@@ -60,15 +60,6 @@ export function testSandboxPuts(available: boolean) {
     await writeFile(documents[1]!.file, Buffer.alloc(12));
     const { job } = await remote.submit({ documents });
     const done = await waitForJob(remote, job);
-    if (!available) {
-      assert.deepEqual([done.total, done.committed, done.failed], [2, 0, 2]);
-      assert.deepEqual(done.errors.map(({ id }) => id).sort(), ["bad", "good"]);
-      for (const { error } of done.errors) {
-        assert.equal(error.code, "decode_failed");
-        assert.equal(error.message, "The document could not be indexed (decode_failed).");
-      }
-      return;
-    }
     assert.deepEqual([done.total, done.committed, done.failed], [2, 1, 1]);
     assert.deepEqual(
       done.errors.map(({ id, error }) => [id, error.code]),

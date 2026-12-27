@@ -1,7 +1,7 @@
 /**
  * Where files reach GroveConvert. It reads them, or refuses them; nothing here or beyond tries another
  * way. A server reads and cuts pushed files, Markdown and canonical documents in the sandbox, under
- * its limits; Markdown and canonical documents fall back to this process only where the sandbox cannot
+ * its limits; inline texts and canonical documents fall back to this process only where the sandbox cannot
  * start. Outside a server everything parses in this process.
  */
 import { extname } from "node:path";
@@ -29,6 +29,7 @@ import type {
 } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
 import { checkCanonical } from "./canonical.ts";
+import { checkText } from "./parser-work.ts";
 import type { Cut } from "./cut.ts";
 import type { Measure, ModelSpec, PassageModel } from "./passages.ts";
 import {
@@ -134,6 +135,13 @@ class TextSandboxes {
       } catch (error) {
         if (Date.now() >= until) throw error;
         this.quick++;
+        try {
+          return await this.put(this.start(), question, until);
+        } catch (retry) {
+          // A failed replacement cannot undo the first sandbox's start.
+          if (neverStarted(retry)) throw error;
+          throw retry;
+        }
       }
     return this.put(this.start(), question, until);
   }
@@ -494,8 +502,8 @@ export async function openForTexts(model?: PassageModel): Promise<void> {
 
 /**
  * A pushed document read and cut into passages. A server does both in the sandbox, under its limits,
- * loading the model's tokenizer there; Markdown and canonical documents fall back to this process
- * only when the sandbox never started. Any other failure propagates, and bytes never fall back.
+ * loading the model's tokenizer there; inline texts and canonical documents fall back to this process
+ * only when the sandbox never started. Files and other formats always require the sandbox.
  * Outside a server, or with a model that cannot be rebuilt in the sandbox, no cut is returned.
  * A server refuses a file whose text takes more than `limit` bytes, as it does a text sent so.
  */
@@ -521,22 +529,22 @@ export async function readDocument(
   if (!inServer()) return inProcess();
   const known = !model || model.measure !== undefined;
   const { cut, tokenizer } = known ? cutting(id, model) : {};
-  if ("bytes" in body)
-    return documentInSandbox(
-      body.bytes,
-      {
-        ...(body.converter
-          ? { op: "text" as const, converter: body.converter }
-          : { op: "convert" as const }),
-        name: "",
-        hints: body.hints,
-        cut,
-        ...(limit !== undefined && { most: { id, limit } }),
-      },
-      tokenizer,
-    );
-  if (!cut) return inProcess();
   try {
+    if ("bytes" in body)
+      return await documentInSandbox(
+        body.bytes,
+        {
+          ...(body.converter
+            ? { op: "text" as const, converter: body.converter }
+            : { op: "convert" as const }),
+          name: "",
+          hints: body.hints,
+          cut,
+          ...(limit !== undefined && { most: { id, limit } }),
+        },
+        tokenizer,
+      );
+    if (!cut) return inProcess();
     if ("markdown" in body)
       return await documentInSandbox(
         new Uint8Array(Buffer.from(body.markdown, "utf8")),
@@ -554,7 +562,11 @@ export async function readDocument(
       cut: receivedCut(made),
     };
   } catch (error) {
-    if (neverStarted(error)) return inProcess();
-    throw error;
+    if (!neverStarted(error)) throw error;
+    // Only inline text has a fixed converter. A media type hint can still lead to detection.
+    if ("bytes" in body && !body.converter) throw error;
+    const result = await inProcess();
+    if ("bytes" in body && limit !== undefined) checkText(result.document, { id, limit });
+    return result;
   }
 }

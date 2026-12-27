@@ -162,6 +162,45 @@ test("inline text bytes preserve conversion results", { skip }, async () => {
   }
 });
 
+test("inline text timeout after sandbox startup fails the put", { skip }, async () => {
+  assert.ok((await read("warm")).cut);
+  const bytes = Buffer.from("word ".repeat(500_000)).toString("base64");
+  await assert.rejects(
+    serverScope(
+      () => canonicalizePut({ id: "slow", bytes, mediaType: "text/plain" }, FOLDER_FIELDS),
+      { timeoutMs: 1 },
+    ),
+    { code: "decode_failed", message: /timed out/ },
+  );
+});
+
+test("a failed replacement cannot send a started text to the parent", { skip }, async (t) => {
+  assert.ok((await read("warm")).cut);
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = import.meta.filename;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+  });
+  const { ask } = OpenSandbox.prototype;
+  t.mock.method(
+    OpenSandbox.prototype,
+    "ask",
+    function (this: OpenSandbox, ...args: Parameters<typeof ask>) {
+      const answer = ask.apply(this, args);
+      if (this.answered) this.close();
+      return answer;
+    },
+  );
+  const bytes = Buffer.from("harbour").toString("base64");
+  await assert.rejects(
+    serverScope(() =>
+      canonicalizePut({ id: "note", bytes, mediaType: "text/plain" }, FOLDER_FIELDS),
+    ),
+    { code: "decode_failed", message: /was closed/ },
+  );
+});
+
 test("other pushed formats get separate processes", { skip }, async (t) => {
   await read("warm");
   const starts = parserStarts(t);
