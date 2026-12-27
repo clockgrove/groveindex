@@ -161,7 +161,7 @@ test("a removed document is in no file of the folder, no object of the copy and 
     documents: { id: `${WORD}-id-late`, markdown: `${WORD}late`, fields: { owner: WORD } },
   });
   await index.controlJob(waiting.job, "pause");
-  assert.ok(await published());
+  await until(published);
   const held = holding(await objects());
   for (const part of ["/data/", "/queue/", "/ledger/"])
     assert.ok(
@@ -199,7 +199,7 @@ test("a removed document is in no file of the folder, no object of the copy and 
     documents: { id: "note-0", markdown: `${WORD}again`, fields: { owner: `${WORD}-again` } },
   });
   await index.controlJob(again.job, "pause");
-  assert.ok(await published());
+  await until(published);
   assert.ok(holding(await objects()).length > 0);
   const only = await index.remove({
     filter: [{ field: "owner", op: "=", value: `${WORD}-again` }],
@@ -283,7 +283,7 @@ test("a removal leaves no file of a vector index from before, in the folder or i
     );
   const inFolder = async () => indexes((await filesOf(dir)).map(({ name }) => name));
   const inCopy = async () => indexes((await objects()).map(({ name }) => name));
-  assert.ok(await published());
+  await until(published);
   const before = await inFolder();
   // The copy holds the ones the table names now; the folder also those of its last versions.
   const copied = await inCopy();
@@ -300,7 +300,7 @@ test("a removal leaves no file of a vector index from before, in the folder or i
   await store.remove(["k7"]);
   for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
     assert.ok(looks < 5, "the removal completes");
-  assert.ok(await published());
+  await until(published);
   for (const [where, left] of [
     ["folder", await inFolder()],
     ["copy", await inCopy()],
@@ -326,7 +326,7 @@ test("the copy lets go of a table that a reset dropped, and of no table that is 
   let { index, published } = first;
   t.after(() => index.close());
   await index.put(ordinary);
-  assert.ok(await published());
+  await until(published);
   const before = await current();
   const documents = Object.keys(before.tables).find((name) => name.startsWith("documents_"))!;
   const names = async () => (await objects()).map(({ name }) => name).sort();
@@ -344,11 +344,11 @@ test("the copy lets go of a table that a reset dropped, and of no table that is 
 
   // The next program of the folder publishes the drop.
   ({ index, published } = await open());
-  assert.ok(await published());
+  await until(published);
   assert.equal((await current()).tables[documents], undefined);
   assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
   await index.put(ordinary.slice(0, 3));
-  assert.ok(await published());
+  await until(published);
   assert.ok((await current()).tables[documents]);
 
   // A table that is gone and that no reset dropped: the publish fails, and nothing is deleted.
@@ -375,7 +375,7 @@ test("the earlier value of a patched document waits as an earlier version does",
   const { index, published } = await open();
   t.after(() => index.close());
   const holding = async (text: string) => {
-    assert.ok(await published());
+    await until(published);
     const all = [...(await filesOf(dir)), ...(await objects())];
     return all.filter(({ bytes }) => bytes.includes(text)).map(({ name }) => name);
   };
@@ -386,12 +386,12 @@ test("the earlier value of a patched document waits as an earlier version does",
   const jobs = await index.jobs();
   const waiting = await index.submit({ documents: [saved("patched"), saved("replaced")] });
   await index.controlJob(waiting.job, "pause");
-  assert.ok(await published());
+  await until(published);
   await index.patch("patched", { owner: "someone" });
   await index.put({ ...saved("replaced"), fields: { owner: "someone" } });
   await index.controlJob(waiting.job, "resume");
   await jobs.wait(waiting.job);
-  assert.ok(await published());
+  await until(published);
   assert.deepEqual((await index.status()).removal, { complete: true });
 
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -432,7 +432,7 @@ test("an erasure leaves in a waiting job's queue file only what still waits", {
     ],
   });
   await index.controlJob(job, "pause");
-  assert.ok(await published());
+  await until(published);
   assert.ok((await holding()).some((name) => name.includes("queue")));
   await index.remove("removed");
   await index.put({ id: "replaced", markdown: "about towers" });
@@ -510,10 +510,10 @@ test("an erasure takes a removed document's media out of a waiting job, and the 
     return { index, published: () => opened.copy!.reach(true) };
   };
   const first = await open();
-  assert.ok(await first.published());
+  await until(first.published);
   for (let looks = 0; !(await first.index.finishRemoval({ now: true })).complete; looks++)
     assert.ok(looks < 5, "the removal completes while the job waits");
-  assert.ok(await first.published());
+  await until(first.published);
   assert.deepEqual(await holding(), []);
   assert.deepEqual(await holding(await restored()), []);
   // The job goes on in a program started since, and the other document has its media.
@@ -665,7 +665,7 @@ test("the earlier version of a document saved again waits for a removal's rewrit
   t.after(() => index.close());
   const holding = async (text: string) => {
     // No publish runs while the files are read.
-    assert.ok(await published());
+    await until(published);
     const all = [...(await filesOf(dir)), ...(await objects())];
     return all.filter(({ bytes }) => bytes.includes(text)).map(({ name }) => name);
   };
@@ -682,7 +682,7 @@ test("the earlier version of a document saved again waits for a removal's rewrit
   // Saved again: the old text starts no rewrite, and no removal waits.
   await index.put({ id: "kept", markdown: "a new text about bridges" });
   // Not complete for the moment in which the copy deletes what its last publish replaced.
-  assert.ok(await published());
+  await until(published);
   assert.deepEqual((await index.status()).removal, { complete: true });
   await looks();
   assert.ok((await holding(`${WORD}old`)).length > 0, "it waits");
@@ -694,7 +694,7 @@ test("the earlier version of a document saved again waits for a removal's rewrit
   t.mock.timers.tick(121_000);
   await looks();
   // Complete once the copy has let go of its files too.
-  assert.ok(await published());
+  await until(published);
   assert.deepEqual((await index.status()).removal, { complete: true });
   assert.deepEqual(await holding(`${WORD}gone`), []);
   assert.deepEqual(await holding(`${WORD}old`), []);
@@ -911,7 +911,7 @@ test("a value that a patch took out is erased by the folder that takes the copy 
   const { index, published } = await open(dir);
   t.after(() => index.close());
   const holding = async () => {
-    assert.ok(await published());
+    await until(published);
     const all = [...(await filesOf(dir)), ...(await objects())];
     return all.filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
   };
@@ -932,7 +932,7 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   const { index, store, published } = await open();
   t.after(() => index.close());
   await index.put(ordinary.slice(0, 5));
-  assert.ok(await published());
+  await until(published);
 
   const dir = await tempDir("copy-follower");
   cleanupLast(t, dir);
@@ -962,7 +962,7 @@ test("a follower goes on after the writer's reset, and answers from the new inde
   }));
   assert.equal(outcome, "follows");
   await index.put(ordinary.slice(2, 3));
-  assert.ok(await published());
+  await until(published);
   await until(async () => (await found()) === 3);
 });
 
@@ -974,7 +974,7 @@ test("a follower's folder answers as an empty index between the writer's reset a
   const { index, store, published } = await open();
   t.after(() => index.close());
   await index.put(ordinary.slice(0, 5));
-  assert.ok(await published());
+  await until(published);
 
   const dir = await tempDir("copy-follower");
   cleanupLast(t, dir);
@@ -1006,7 +1006,7 @@ test("a follower's folder answers as an empty index between the writer's reset a
   assert.equal(await found(), 0);
 
   await index.put(ordinary.slice(0, 2));
-  assert.ok(await published());
+  await until(published);
   await follow(bucket, dir, { format, from: between });
   assert.equal(await found(), 2);
 });
