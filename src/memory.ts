@@ -1,10 +1,21 @@
 /** How much memory the process may use, and the limits set from it by default. */
-import { totalmem } from "node:os";
+import os from "node:os";
 
 /** The bytes of memory this process may use: its cgroup's limit, or the machine's memory when that is lower or no limit is set. */
+export function reportedMemory(): number | undefined {
+  try {
+    const constrained = process.constrainedMemory();
+    const total = os.totalmem();
+    const bytes = constrained > 0 ? Math.min(constrained, total) : total;
+    return Number.isFinite(bytes) && bytes > 0 ? bytes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Size defaults for a 1 GiB server if the system cannot report memory. */
 export function processMemory(): number {
-  const constrained = process.constrainedMemory();
-  return constrained > 0 ? Math.min(constrained, totalmem()) : totalmem();
+  return reportedMemory() ?? 2 ** 30;
 }
 
 /** The bytes LanceDB's caches may hold by default: a quarter of `memory`. */
