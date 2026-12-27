@@ -38,7 +38,9 @@ test("fallback passages match the sandbox for both inline text types", (t) =>
         },
         Buffer.from(text),
       );
-      assert.ok("document" in reply && reply.cut && reply.cut.views.length > 1);
+      assert.ok(
+        typeof reply === "object" && "document" in reply && reply.cut && reply.cut.views.length > 1,
+      );
       const { source, loaded } = await canonicalizePut(
         doc,
         FOLDER_FIELDS,
