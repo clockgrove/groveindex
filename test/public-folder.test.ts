@@ -10,7 +10,7 @@ import { createMcpServer, type McpContext } from "../src/mcp.ts";
 import type { PublicHit } from "../src/public/provider.ts";
 import { speechModel } from "../src/speech.ts";
 import { closeIndex, openSurfaceIndex, publicSurface } from "../src/surface.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { gidx } from "./helpers/gidx.ts";
 import { startPublicServer } from "./helpers/public-server.ts";
 import { videoStandIn } from "./helpers/video.ts";
@@ -49,7 +49,7 @@ async function setup(t: TestContext) {
       frames: captions.map((caption, i) => ({ t: i * 2, caption })),
     },
   });
-  t.after(() => cleanup(folder, stand.dir));
+  cleanupLast(t, folder, stand.dir);
   await writeFile(join(folder, "clip.mp4"), "container bytes");
   const hit = await picture(t);
   const options = {

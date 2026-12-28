@@ -7,7 +7,7 @@ import * as lancedb from "@lancedb/lancedb";
 import { connectFolder } from "../src/durable.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 // CI's `check` job installs strace and sets this, so there it must run.
 const required = process.env.GROVEINDEX_TEST_STRACE === "1";
@@ -169,7 +169,7 @@ test("a write is on the disk before it is answered", { skip }, async (t) => {
 
 test("a folder's connection sees another program's newest rows without reopening", async (t) => {
   const dir = await tempDir("durable-second");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const db = await connectFolder(lancedb, dir);
   t.after(() => db.close());
   const table = await db.createTable("t", [{ key: "a" }]);

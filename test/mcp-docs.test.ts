@@ -6,11 +6,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer } from "../src/mcp.ts";
-import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 it("describes every tool and input, and docs/mcp.md lists them and no others", async (t) => {
   const dir = await tempDir("mcp-docs");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const server = createMcpServer({
     folder: dir,
     state: dir,

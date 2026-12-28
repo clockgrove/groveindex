@@ -6,12 +6,12 @@ import * as lancedb from "@lancedb/lancedb";
 import { filesOf } from "../src/bucket-copy.ts";
 import { manifestFiles } from "../src/lance-files.ts";
 import { answers, everyFeature } from "./helpers/copied-folder.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 // Runs on every LanceDB upgrade: the reader knows the manifest of the pinned version only.
 test("a table that uses every feature is restored from its manifest's list alone", async (t) => {
   const [from, to] = [await tempDir("listed"), await tempDir("listed-copy")];
-  t.after(() => cleanup(from, to));
+  cleanupLast(t, from, to);
   (await everyFeature(from)).close();
   await rm(join(from, "settings.lance"), { recursive: true });
   const folder = join(from, "documents.lance");
