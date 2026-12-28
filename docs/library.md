@@ -470,7 +470,9 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 The indexes must have the same spaces: the same embedders at the same revisions, whichever machine each index is on. `findAcross` checks this before it searches. A server's index works with a key or token that sees only some documents. The server can resolve a stored example visible to that credential within a single request. When merging separate requests, the client cannot read an example's vector with that credential, so another index must supply it or the caller must provide a `{ vector }`.
 
-Several collections of one server are searched in a single request, as `findCollections` does. Each client keeps its own `embedWords` default unless the query sets `embedQuery`. Searching with mixed defaults and words to embed requires a server that accepts [`skipWordEmbedding`](server.md). When searching local indexes together or several collections on one server, each space embeds the search words at most once, even with `passages` and `context`. A new search embeds its words afresh.
+Several collections of one server are searched in a single request, as `findCollections` does. Each client keeps its own `embedWords` default unless the query sets `embedQuery`. When searching local indexes together or several collections in one server request, each space embeds the search words at most once, even with `passages` and `context`. A new search embeds its words afresh.
+
+If an older server rejects [`skipWordEmbedding`](server.md) for a word search with mixed defaults, `findAcross` searches each collection separately with its own setting. Separate requests can repeat embeddings for enabled collections and have the stored example restrictions above.
 
 Each example counts as one input across all its spaces. Its order comes from the signals' ranks, so it can differ from a direct `find` on the one index that has hits.
 

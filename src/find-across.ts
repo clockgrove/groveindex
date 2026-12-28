@@ -123,7 +123,8 @@ async function searchIndexes(
   if (indexes.length === 1) return first.find({ ...queryFor(0), ...readOptions() });
 
   const together =
-    !skipWords.includes(true) && first.findTogether?.(indexes, { ...query, ...readOptions() });
+    !skipWords.includes(true) &&
+    (await first.findTogether?.(indexes, { ...query, ...readOptions() }));
   if (together) return together;
   const described = await settleReads(indexes.map(searchable));
   const access = query.filter?.filter((term) => term.access);

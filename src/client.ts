@@ -153,6 +153,22 @@ export type ClientDocument = Omit<PutDocument, "file"> | SourceReference;
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+function rejectsSkipWordEmbedding(error: unknown): boolean {
+  if (!(error instanceof GroveIndexError) || error.code !== "invalid_input") return false;
+  const { issues } = error.details;
+  if (!Array.isArray(issues) || issues.length !== 1) return false;
+  const [issue] = issues;
+  return (
+    isObject(issue) &&
+    issue.code === "unrecognized_keys" &&
+    Array.isArray(issue.path) &&
+    issue.path.length === 0 &&
+    Array.isArray(issue.keys) &&
+    issue.keys.length === 1 &&
+    issue.keys[0] === "skipWordEmbedding"
+  );
+}
+
 const expired = () => new GroveIndexError("deadline_exceeded", "The read deadline expired.");
 const LONGEST_TIMER = 2_147_483_647;
 const FIRST_RETRY_MS = 100;
@@ -614,7 +630,7 @@ export class GroveIndexClient implements Index {
   }
 
   /** @internal */
-  findTogether(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined {
+  async findTogether(indexes: Index[], query: FindQuery): Promise<FindResult | undefined> {
     const skipWordEmbedding: string[] = [];
     const collections: string[] = [];
     for (const index of indexes) {
@@ -637,8 +653,15 @@ export class GroveIndexClient implements Index {
       skipWordEmbedding.length < collections.length &&
       query.words?.trim() &&
       query.mode !== "keyword"
-    )
-      return this.found({ ...query, collections, skipWordEmbedding }, FIND_PATH);
+    ) {
+      try {
+        return await this.found({ ...query, collections, skipWordEmbedding }, FIND_PATH);
+      } catch (error) {
+        // Older strict servers reject the option before searching. Let findAcross fan out.
+        if (rejectsSkipWordEmbedding(error)) return undefined;
+        throw error;
+      }
+    }
     return this.findCollections(collections, query);
   }
 

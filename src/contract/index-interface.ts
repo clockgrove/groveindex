@@ -59,7 +59,7 @@ export interface Index {
   hasMedia?(request: ReadOptions & { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
   /** @internal Runs a query over several indexes at once, when one request can reach them all. */
-  findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
+  findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult | undefined> | undefined;
   /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
   exampleVector(
     example: Example,
