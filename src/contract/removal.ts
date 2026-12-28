@@ -1,7 +1,8 @@
 import type { DocumentSelector } from "./documents.ts";
 
 /** The documents to remove. `all` takes the whole collection, whoever added its documents. */
-export type RemoveSelector = DocumentSelector | { all: true };
+export type RemoveSelector =
+  (DocumentSelector & { all?: never; ids?: never }) | { all: true; filter?: never; ids?: never };
 
 export interface RemoveResult {
   /** The indexed documents it removed. */

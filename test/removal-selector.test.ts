@@ -15,13 +15,16 @@ import { gidx } from "./helpers/gidx.ts";
 
 test("remove refuses all alongside a filter or ids and keeps every document", async (t) => {
   const dir = await tempDir("removal-selector");
-  t.after(() => cleanup(dir));
+  const close = [() => cleanup(dir)];
+  t.after(async () => {
+    for (const release of close.reverse()) await release();
+  });
   const local = await LocalIndex.open({
     dir,
     embedder: new ScriptedEmbedder(),
     fields: FOLDER_FIELDS,
   });
-  t.after(() => local.close());
+  close.push(() => local.close());
   await local.put([
     { id: "a", markdown: "one", fields: { folder: "birds" } },
     { id: "b", markdown: "two", fields: { folder: "trees" } },
@@ -32,13 +35,13 @@ test("remove refuses all alongside a filter or ids and keeps every document", as
     host: "127.0.0.1",
     mcp: mcpHttpHandler(() => ({ folder: dir, index: async () => local })),
   });
-  t.after(() => server.close());
+  close.push(() => server.close());
   const headers = { authorization: "Bearer " + bearer };
   const client = new Client({ name: "test", version: "1.0.0" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL("/mcp", server.url), { requestInit: { headers } }),
   );
-  t.after(() => client.close());
+  close.push(() => client.close());
   const remote = await openIndex({ backend: "server", url: server.url, key: bearer });
   const intact = async () => {
     assert.deepEqual((await local.list()).documents.map((doc) => doc.id).sort(), ["a", "b"]);

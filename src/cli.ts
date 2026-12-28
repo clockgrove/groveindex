@@ -29,6 +29,7 @@ import { GroveIndexClient } from "./client.ts";
 import { MAX_TEXT } from "./search-page.ts";
 import { privateFolder } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
+import { checkAll } from "./remove-selector.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { localTextEmbedder } from "./local-endpoint.ts";
@@ -1378,7 +1379,8 @@ export function build(io: Io): Command {
     else command.option("--all", "every document of the collection, indexed files included");
     command.action(
       async (ids: string[], o: { where?: string[]; fields?: string; all?: true }, cmd: Command) => {
-        if ([ids.length > 0, o.where !== undefined, o.all === true].filter(Boolean).length !== 1)
+        if (o.all) checkAll(ids.length ? { ...o, ids } : o);
+        else if (ids.length > 0 === (o.where !== undefined))
           throw invalid(
             operation === "patch"
               ? "Give either document ids or --where."

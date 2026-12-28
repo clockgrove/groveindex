@@ -14,6 +14,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
 import { GroveIndexError } from "./errors.ts";
+import { checkAll } from "./remove-selector.ts";
 import { operation } from "./telemetry.ts";
 import { serverScope } from "./sandbox.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
@@ -754,10 +755,10 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       outputSchema: loose,
       annotations: { destructiveHint: true },
     },
-    ({ all, ...args }) =>
+    (args) =>
       run(async () => {
-        if (all && Object.values(args).some((given) => given !== undefined))
-          throw new GroveIndexError("invalid_input", "Give `all` alone.");
+        checkAll(args);
+        const { all } = args;
         return { ...(await (await index()).remove(all ? { all } : await selector(args))) };
       }),
   );

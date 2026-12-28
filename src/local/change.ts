@@ -3,6 +3,7 @@ import type { DocumentSelector, PatchResult } from "../contract/documents.ts";
 import type { RemoveResult, RemoveSelector } from "../contract/removal.ts";
 import { meets, patchIndexed } from "../edits.ts";
 import { publishCheckpoint, SOURCE_BATCH } from "../indexer.ts";
+import { checkAll } from "../remove-selector.ts";
 import type { Chosen } from "../step.ts";
 import { matchesFieldType, PUSH_ORIGIN } from "../source.ts";
 import { readForWrite, writeBatch, type FieldValue } from "../store.ts";
@@ -36,8 +37,9 @@ export async function patch(
 
 export async function remove(index: IndexState, selector: RemoveSelector): Promise<RemoveResult> {
   if (index.o.readOnly) throw invalid("This index is read-only and never writes.");
+  checkAll(selector);
   const { changed, queued, job } = await mutateDocuments(index, selector);
-  if (!isFilter(selector) || isAll(selector))
+  if (!isFilter(selector))
     await index.folderStore?.copy?.forget(
       index.collection,
       isAll(selector) ? undefined : [selector as string[]].flat(),
@@ -56,7 +58,7 @@ async function mutateDocuments(
     // and not at all once a removal has chosen it.
     const saves = await folderSaves(index);
     const remove = !fields;
-    const byFilter = isFilter(selector) && !isAll(selector);
+    const byFilter = isFilter(selector);
     // The step lock. While a commit writes a document for the first time, the index does not have
     // it yet, and the ledger may not say that it comes: a later save has replaced this one, and
     // was then given up. With the lock held no commit is halfway. Ids that the index holds, and
