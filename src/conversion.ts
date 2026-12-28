@@ -28,6 +28,7 @@ import type { ConversionForecast, ConversionStatus } from "./contract/conversion
 import type { Price } from "./contract/sync.ts";
 import { convertFile, detectFile, estimateFile } from "./parser.ts";
 import { neverStarted } from "./sandbox.ts";
+import { textImage } from "./text-image.ts";
 import { sha256Hex } from "./source.ts";
 
 export interface ConversionOptions {
@@ -258,7 +259,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       return result;
     }
     // Native images keep their image view. Only local OCR may add text.
-    if (isNativeImage(relPath) && impl.id !== LITEPARSE) return result;
+    if (isNativeImage(relPath) && (textImage() || impl.id !== LITEPARSE || impl.leavesMachine))
+      return result;
     const converter = describeChoice(impl);
     result.converter = converter;
     result.producerVersion = groveConvertPackage.version;

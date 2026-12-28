@@ -379,12 +379,23 @@ export function folderSource(
       const conversion = media === undefined ? await conversions.plan(relPath, s, read) : undefined;
       const plan = isNativeImage(relPath) ? undefined : conversion;
       const producer = conversion?.producerVersion;
+      const conversionVersion = [
+        plan?.error
+          ? `:unconverted:${plan.error.code}`
+          : plan?.converter
+            ? `:${plan.converter.id}@${plan.converter.revision}`
+            : "",
+        conversion?.key ? `:${conversion.key}` : "",
+        producer ? `:groveconvert@${producer}` : "",
+        conversion?.ocr ? ":ocr" : "",
+        plan?.attachments ? ":attachments" : "",
+      ].join("");
       checkDeadline();
       out.push({
         id: relPath,
         path: relPath,
         uri: pathToFileURL(abs).href,
-        version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${conversion?.key ? `:${conversion.key}` : ""}${producer ? `:groveconvert@${producer}` : ""}${conversion?.ocr ? ":ocr" : ""}${plan?.attachments ? ":attachments" : ""}${media ? mediaVersion(media, videoOptions, ffmpeg()) : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
+        version: `${s.size}:${s.mtimeMs}${conversionVersion}${media ? mediaVersion(media, videoOptions, ffmpeg()) : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
         fields: {
           ...sidecar?.fields,
           folder: rel,
