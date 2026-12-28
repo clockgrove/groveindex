@@ -53,6 +53,7 @@ import { namedService } from "./web/service.ts";
 import {
   closeIndex,
   exampleFromFile,
+  folderOptions,
   folderStatus,
   indexFeeds,
   indexFolder,
@@ -96,6 +97,7 @@ interface Globals extends SurfaceOptions {
   spaceRegion?: string;
   rerankerKeyEnv?: string;
   allowRetention?: boolean;
+  retention?: "provider-terms";
 }
 
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
@@ -215,16 +217,6 @@ function heardLines(h: NonNullable<IndexStatus["heardOtherwise"]>): string[] {
 
 const pieceLine = (p: BaselinePiece): string =>
   p.installed ? `installed, ${p.bytes} bytes, ${p.version}` : "missing";
-
-const folderOptions = (g: Globals) => ({
-  ...(g.state !== undefined && { state: g.state }),
-  ...(g.models !== undefined && { models: g.models }),
-  ...(g.speech !== undefined && { speech: g.speech }),
-  ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
-  ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
-  ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
-  ...(g.allowRetention === true && { retention: "provider-terms" as const }),
-});
 
 const CREDENTIAL_FIELDS = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
 
@@ -890,7 +882,11 @@ export function build(io: Io): Command {
         ),
       ];
     }
-    return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
+    return {
+      ...g,
+      ...(g.frameEvery !== undefined && { frameEveryS: g.frameEvery }),
+      ...(g.allowRetention === true && { retention: "provider-terms" as const }),
+    };
   };
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
     // To show a local index's job starts no work, which the command would then wait for.
@@ -1044,6 +1040,25 @@ export function build(io: Io): Command {
       );
     });
 
+  const convertWithOption = () =>
+    new Option(
+      "--convert-with <id>",
+      "a converter to use for folder documents (repeatable)",
+    ).argParser(collect);
+  const folderGlobals = (cmd: Command) => ({
+    ...globals(cmd),
+    converters: [mistralOcrConverter({ retention: "provider-terms", keyEnv: "MISTRAL_API_KEY" })],
+  });
+  const converterError = (e: unknown) => {
+    if (e instanceof GroveIndexError && e.details.option === "retention") {
+      throw invalid(
+        `The converter ${String(e.details.converter)} sends documents under the service's own retention terms; pass --allow-retention.`,
+        "--allow-retention accepts the service's retention terms in place of zero data retention.",
+      );
+    }
+    throw e;
+  };
+
   sub("index")
     .description(
       "index the folder, podcast feeds with --feed or --opml, or the web pages a URL file or sitemap lists",
@@ -1060,11 +1075,7 @@ export function build(io: Io): Command {
       "the service that captures the pages, which is sent their addresses; the only way one runs",
     )
     .option("--dry-run", "with --capture-with: count the pages to capture and their price only")
-    .option(
-      "--convert-with <id>",
-      "a converter to convert documents with; the only way one that leaves this machine runs (repeatable)",
-      collect,
-    )
+    .addOption(convertWithOption())
     .option("--no-wait", "return the jobs a server queued instead of waiting for them")
     .action(
       async (
@@ -1083,7 +1094,7 @@ export function build(io: Io): Command {
         },
         cmd: Command,
       ) => {
-        const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
+        const g = { ...folderGlobals(cmd), ...(folder !== undefined && { folder }) };
         const web = o.urlFile !== undefined || o.sitemap !== undefined;
         const feeds = o.feed !== undefined || o.opml !== undefined;
         if (web && folder !== undefined) {
@@ -1178,25 +1189,12 @@ export function build(io: Io): Command {
                 ...folderOptions(g),
                 ...(o.feed !== undefined && { feeds: o.feed }),
                 ...(o.opml !== undefined && { opml: o.opml }),
-                ...(g.state !== undefined && { state: g.state }),
               })
             : await indexFolder(index, g.folder, {
                 ...(o.rebuild && { rebuild: true }),
                 ...(!o.wait && { wait: false }),
                 ...folderOptions(g),
-                ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
-                converters: [
-                  mistralOcrConverter({ retention: "provider-terms", keyEnv: "MISTRAL_API_KEY" }),
-                ],
-              }).catch((e: unknown) => {
-                if (e instanceof GroveIndexError && e.details.option === "retention") {
-                  throw invalid(
-                    `The converter ${String(e.details.converter)} sends documents under the service's own retention terms; pass --allow-retention.`,
-                    "--allow-retention accepts the service's retention terms in place of zero data retention.",
-                  );
-                }
-                throw e;
-              });
+              }).catch(converterError);
           print(
             g,
             r,
@@ -1641,13 +1639,14 @@ export function build(io: Io): Command {
       "<hit>",
       "a JSON file holding one hit as `gidx find-public --json` prints it, or - for stdin",
     )
+    .addOption(convertWithOption())
     .action(async (file: string, _o, cmd: Command) => {
-      const g = globals(cmd);
+      const g = folderGlobals(cmd);
       if (g.server !== undefined) {
         throw invalid("save-public copies into this machine's folder.", "Drop --server.");
       }
       const hit = await hitFromFile(file);
-      const saved = await publicSurface(g).save(hit);
+      const saved = await publicSurface(g).save(hit).catch(converterError);
       const { indexed } = saved;
       const { licence, attribution } = saved.fields;
       print(
@@ -1689,8 +1688,9 @@ export function build(io: Io): Command {
       "--check-drift",
       "re-embed each hosted space's canary and report the cosine; sends the canary text to each hosted service",
     )
+    .addOption(convertWithOption())
     .action(async (o: { checkDrift?: boolean }, cmd: Command) => {
-      const g = globals(cmd);
+      const g = folderGlobals(cmd);
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
         const s = await folderStatus(index, g.folder, {
@@ -2135,9 +2135,7 @@ export function build(io: Io): Command {
         readsFiles: true,
         index: openShared,
         ...folderOptions(g),
-        ...(g.state !== undefined && { state: g.state }),
         ...(g.server === undefined && { setup: mcpSetup(g) }),
-        ...(g.models !== undefined && { models: g.models }),
         web: {
           ...(g.state !== undefined && { state: g.state }),
           ...(surfaceCapture(g) !== undefined && { capture: surfaceCapture(g) }),
