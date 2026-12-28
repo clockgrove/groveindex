@@ -115,6 +115,7 @@ export abstract class LanceReset extends LanceUpkeep {
     await this.clearBuiltFrom(tree);
     if (!o.keepVectors) {
       const own = `starts_with(embedder, ${sqlString(cachePrefix(tree))})`;
+      await this.cacheSources(this.startRemoval(), own);
       await this.deleteFrom("vectors", own);
       (await this.ledger())?.clearVendorJobs(cachePrefix(tree));
     }

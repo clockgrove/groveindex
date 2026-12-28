@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
@@ -64,8 +65,10 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
   let children = 0;
   const builds = channel("child_process");
   const started = (info: unknown) => {
-    const { process } = info as { process: { spawnargs: string[] } };
-    if (process.spawnargs.some((arg) => arg.includes("vector-worker"))) children++;
+    const { process } = info as { process: ChildProcess };
+    process.once("spawn", () => {
+      if (process.spawnargs.some((arg) => arg.includes("vector-worker"))) children++;
+    });
   };
   builds.subscribe(started);
   t.after(() => {

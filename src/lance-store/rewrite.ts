@@ -134,8 +134,8 @@ export abstract class LanceRewrite extends LanceSearch {
   ): Promise<boolean> {
     const erasing = removals.length > 0;
     const selected = new Set(removals.flatMap((r) => r.fragments?.[table] ?? []));
-    // Cache deletions are made by forget(), including on a previous interrupted run.
-    const legacy = erasing && (table === "vectors" || removals.some((r) => !r.fragments));
+    // Old ledgers did not record fragment ids. Only live deletion files matter.
+    const legacy = removals.some((r) => !r.fragments);
     const ranges: { where: string; rows: number }[] = [];
     for (const { id, rows, deleted } of await this.fragments(table)) {
       if (rows <= FRAGMENT_ROWS && !(deleted && (legacy || selected.has(id)))) continue;

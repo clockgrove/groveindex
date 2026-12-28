@@ -306,6 +306,22 @@ export abstract class LanceErasure extends LanceBeside {
     return this.removal();
   }
 
+  /** Record the cache sources before deleting their rows, also on a collection reset. */
+  protected async cacheSources(removal: Removal, where: string, files = new Set<number>()) {
+    const cache = await this.table("vectors", "read");
+    if (!cache) return false;
+    let matched = false;
+    for await (const batch of cache.query().where(where).select(["_rowid"]))
+      for (const { _rowid } of batch) {
+        matched = true;
+        files.add(Number(BigInt(_rowid) >> 32n));
+      }
+    if (!files.size || !removal.fragments) return matched;
+    removal.fragments.vectors = [...new Set([...(removal.fragments.vectors ?? []), ...files])];
+    (await this.ledger(true)).erasure(removal.id, removal);
+    return matched;
+  }
+
   /** Drops the cached vectors and vendor jobs of removed documents. */
   private async forget(removals: Removal[]): Promise<void> {
     const vectors = new Set(removals.flatMap((r) => r.vectors));
@@ -342,9 +358,7 @@ export abstract class LanceErasure extends LanceBeside {
       }
     // Nothing reads an entry under no collection's key.
     const stray = `NOT starts_with(embedder, '/') AND view != ${sqlString(CANARY_VIEW)}`;
-    const strays: string[] = [];
-    for (const name of ["vectors"])
-      if (await (await this.table(name, "read"))?.countRows(stray)) strays.push(name);
+    const files = new Set<number>();
     const gone: string[] = [];
     // A picture's vectors in spaces that no table has it in yet are found by its own hash. While a
     // reindex goes on, those of a picture that is still indexed stay for it.
@@ -362,20 +376,23 @@ export abstract class LanceErasure extends LanceBeside {
         ? await this.table("vectors", "read")
         : undefined;
     if (cache)
-      for await (const batch of cache.query().where("starts_with(embedder, '/')"))
+      for await (const batch of cache.query().where("starts_with(embedder, '/')").withRowId())
         for (const row of batch) {
-          if (cachedGoes(row.embedder, row.sha256, row.vec.toArray()))
+          if (cachedGoes(row.embedder, row.sha256, row.vec.toArray())) {
+            files.add(Number(BigInt(row._rowid) >> 32n));
             gone.push(
               `(sha256 = ${sqlString(row.sha256)} AND view = ${sqlString(row.view)} AND embedder = ${sqlString(row.embedder)})`,
             );
+          }
         }
     const ledger = await this.ledger();
     for (const key of ledger?.vendorJobKeys() ?? [])
       if (!key.embedder.startsWith("/") || goes(media, key.embedder, key.sha256))
         ledger!.removeVendorJobs(key.embedder, [key]);
-    if (!strays.length && !gone.length) return;
+    const strays = await this.cacheSources(removals[0]!, stray, files);
+    if (!strays && !gone.length) return;
     await this.batch(async () => {
-      for (const name of strays) await this.deleteFrom(name, stray);
+      if (strays) await this.deleteFrom("vectors", stray);
       for (let i = 0; i < gone.length; i += FORGET_BATCH)
         await this.deleteFrom("vectors", gone.slice(i, i + FORGET_BATCH).join(" OR "));
     });
