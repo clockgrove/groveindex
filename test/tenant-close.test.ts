@@ -36,7 +36,8 @@ test("close waits for disk-limit upkeep on the previous writer after an embedder
     await tenant.close();
   });
   const index = () => tenant.indexes.get("default") as LocalIndex;
-  const store = index().lanceStore!;
+  const previous = index();
+  const store = previous.lanceStore!;
   // Hold the real disk check just before upkeep opens its lock files.
   const ready = Promise.withResolvers<void>();
   const outside = store["outsideIndexes"].bind(store);
@@ -54,12 +55,26 @@ test("close waits for disk-limit upkeep on the previous writer after an embedder
   );
 
   // Let upkeep proceed when shutdown asks it to stop, or when close returns too soon.
+  const active = index();
+  const limits: number[] = [];
+  // Both closes must start before the previous writer finishes its upkeep.
+  for (const writer of [previous, active]) {
+    const close = writer.close.bind(writer);
+    t.mock.method(writer, "close", (options?: { lastMs?: number }) => {
+      limits.push(options?.lastMs ?? Infinity);
+      return close(options);
+    });
+  }
   const order: string[] = [];
-  const upkeep = store.idle().then(() => order.push("upkeep"));
+  const upkeep = store.idle().then(() => {
+    order.push("upkeep");
+    return limits.slice();
+  });
   store["resting"].signal.addEventListener("abort", () => release.resolve(), { once: true });
   await tenant.close();
   order.push("close");
   release.resolve();
-  await upkeep;
+  const started = await upkeep;
   assert.deepEqual(order, ["upkeep", "close"]);
+  assert.deepEqual(started, [5000, 5000]);
 });
