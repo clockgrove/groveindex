@@ -35,7 +35,7 @@ describe("stored media with long video transcripts", () => {
   let index: LocalIndex;
   before(async () => {
     const dir = await tempDir("long-transcript");
-    index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(64) });
+    index = await LocalIndex.open({ dir, fields: {}, embedder: new ScriptedEmbedder(64) });
     after(async () => {
       await index.close();
       await cleanup(dir);
