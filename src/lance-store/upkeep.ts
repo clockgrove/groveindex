@@ -258,10 +258,13 @@ export abstract class LanceUpkeep extends LanceErasure {
     // After a save that was refused for want of room it deletes at once if hardly a row waits.
     const first =
       this.starting && !this.lostUpkeep && (!this.short || (await this.outsideIndexes()));
+    // The disk check can outlast the server's stop window. Never reopen locks after close.
+    if (this.closed) return;
     if (first) {
       const held = tryLock(this.dir, "upkeep");
       if (!held) return this.leaveLook(outgrown);
       await this.atWork({ held, did: took.did }, took, () => this.indexFirst(took.did));
+      if (this.closed) return;
     }
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
     // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
@@ -281,6 +284,7 @@ export abstract class LanceUpkeep extends LanceErasure {
         if (waits && !endSignal()?.aborted) return;
         throw error;
       }
+    if (this.closed) return alone?.release();
     const held = tryLock(this.dir, "upkeep");
     if (!held) {
       this.leaveLook(outgrown);

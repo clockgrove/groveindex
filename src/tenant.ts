@@ -1096,9 +1096,14 @@ export class Tenant {
     await Promise.all([this.draining, this.idle.promise]);
     try {
       await this.follower?.close();
-      await this.other?.close();
-      if (this.owned instanceof LocalIndex) await this.owned.close({ lastMs: LAST_MS });
-      else if (this.owned) await closeIndex(this.owned);
+      // The previous writer's upkeep and the current writer's last publish share one stop window.
+      const closed = await Promise.allSettled(
+        [this.other, this.owned].map(async (index) => {
+          if (index instanceof LocalIndex) await index.close({ lastMs: LAST_MS });
+          else if (index) await closeIndex(index);
+        }),
+      );
+      for (const result of closed) if (result.status === "rejected") throw result.reason;
     } finally {
       if (this.scratch) await rm(this.scratch, { recursive: true, force: true });
     }

@@ -501,9 +501,11 @@ export class LocalIndex implements Index {
   }
 
   private end(lastMs?: number): void | Promise<void> {
-    const { folderStore } = this.state;
+    // After an embedder switch the previous writer is read-only, but its upkeep may still run.
+    const store = this.lanceStore;
+    const copy = this.state.folderStore?.copy;
     this.closing.abort(wasClosed());
-    if (!this.calls.size && !this.state.opened && !folderStore?.tending && !folderStore?.copy)
+    if (!this.calls.size && !this.state.opened && !store?.tending && !copy)
       return this.state.engine.close();
     // A call that closes the index does not wait for itself.
     const own = within.getStore();
@@ -514,9 +516,9 @@ export class LocalIndex implements Index {
         .then(() => Promise.allSettled(others))
         .then(async () => {
           const last = (async () => {
-            await folderStore?.rest();
+            await store?.rest();
             // What this program saved goes to the folder's copy before it ends, if the bucket answers.
-            await folderStore?.copy?.reach();
+            await copy?.reach();
           })();
           if (lastMs === undefined) return last;
           const over = new AbortController();
@@ -525,7 +527,7 @@ export class LocalIndex implements Index {
             () => over.abort(),
           );
         })
-        .finally(() => folderStore?.copy?.close())
+        .finally(() => copy?.close())
         .finally(() => this.state.engine.close())
     );
   }
