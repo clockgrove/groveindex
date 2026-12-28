@@ -621,13 +621,15 @@ export class GroveIndexClient implements Index {
 
   /** @internal */
   findTogether(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined {
+    const { embedQuery } = this.withEmbedWords(query);
     const collections: string[] = [];
     for (const index of indexes) {
       if (
         !(index instanceof GroveIndexClient) ||
         index.url !== this.url ||
         index.key !== this.key ||
-        index.fetcher !== this.fetcher
+        index.fetcher !== this.fetcher ||
+        index.withEmbedWords(query).embedQuery !== embedQuery
       )
         return undefined;
       collections.push(index.collection);
