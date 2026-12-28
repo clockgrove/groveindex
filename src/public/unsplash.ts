@@ -1,11 +1,14 @@
 import { GroveIndexError } from "../errors.ts";
 import {
+  acceptsSiteLicence,
   credentialMissing,
   PUBLIC_USER_AGENT,
   type PublicCandidate,
   type PublicProvider,
   providerFetch,
 } from "./provider.ts";
+
+const SITE_LICENCE = "unsplash";
 
 export interface UnsplashOptions {
   /** default process.env */
@@ -38,7 +41,7 @@ function toCandidate(p: UnsplashPhoto): PublicCandidate | undefined {
     id: p.id,
     title: p.alt_description || p.description || p.id,
     landing: p.links.html,
-    licence: "unsplash",
+    licence: SITE_LICENCE,
     licenceUrl: "https://unsplash.com/license",
     attribution,
     backlink: HOME,
@@ -67,6 +70,7 @@ export function unsplashProvider(o: UnsplashOptions = {}): PublicProvider {
 
   return {
     id: "unsplash",
+    siteLicence: SITE_LICENCE,
     paid: false,
     credential: { variable, present: Boolean(key) },
     rules: {
@@ -77,7 +81,7 @@ export function unsplashProvider(o: UnsplashOptions = {}): PublicProvider {
     },
     async search(request, ctx) {
       if (!key) throw credentialMissing("unsplash", variable);
-      if (request.licences && !request.licences.includes("unsplash")) return [];
+      if (!acceptsSiteLicence(request, SITE_LICENCE)) return [];
       const params = new URLSearchParams({
         query: request.words,
         per_page: String(Math.min(request.limit, 30)),

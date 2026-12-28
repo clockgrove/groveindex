@@ -1,11 +1,14 @@
 import { GroveIndexError } from "../errors.ts";
 import {
+  acceptsSiteLicence,
   credentialMissing,
   PUBLIC_USER_AGENT,
   type PublicCandidate,
   type PublicProvider,
   providerFetch,
 } from "./provider.ts";
+
+const SITE_LICENCE = "pexels";
 
 export interface PexelsOptions {
   /** default process.env */
@@ -36,7 +39,7 @@ function toCandidate(p: PexelsPhoto): PublicCandidate | undefined {
     id,
     title: p.alt || id,
     landing: p.url,
-    licence: "pexels",
+    licence: SITE_LICENCE,
     licenceUrl: "https://www.pexels.com/license/",
     attribution,
     backlink: BACKLINK,
@@ -59,6 +62,7 @@ export function pexelsProvider(o: PexelsOptions = {}): PublicProvider {
 
   return {
     id: "pexels",
+    siteLicence: SITE_LICENCE,
     paid: false,
     credential: { variable, present: Boolean(key) },
     rules: {
@@ -69,7 +73,7 @@ export function pexelsProvider(o: PexelsOptions = {}): PublicProvider {
     },
     async search(request, ctx) {
       if (!key) throw credentialMissing("pexels", variable);
-      if (request.licences && !request.licences.includes("pexels")) return [];
+      if (!acceptsSiteLicence(request, SITE_LICENCE)) return [];
       const params = new URLSearchParams({
         query: request.words,
         per_page: String(Math.min(request.limit, 80)),
