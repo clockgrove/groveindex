@@ -300,7 +300,8 @@ export async function baselineReadiness(
   };
   const installed = BASELINE_PIECES.every((n) => pieces[n].installed);
   const ready =
-    installed && (override?.executable ?? (!inServer() || resolveFfmpeg({ modelsDir }) !== null));
+    installed &&
+    (override?.executable ?? (!inServer() || resolveFfmpeg({ ...options, modelsDir }) !== null));
   return { ready, pieces };
 }
 
