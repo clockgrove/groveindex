@@ -73,6 +73,11 @@ export abstract class LanceCommits extends LanceCached {
     if (numbers?.strict && numbers.seq < 0) throw new Unnumbered();
   }
 
+  /** Steps account for source writes separately, using only the rows that change the source. */
+  protected async directBuild(tree: string) {
+    if (!this.numbering.getStore()?.seqs) (await this.ledger())?.sourceWrite(tree);
+  }
+
   /** Runs a step's commit: each document's rows carry the number the ledger gave its work. */
   stamped<T>(seqs: Map<string, number>, work: () => Promise<T>): Promise<T> {
     return this.numbering.run({ seq: Math.max(0, ...seqs.values()), seqs, strict: false }, work);

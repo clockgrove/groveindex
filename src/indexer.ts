@@ -134,8 +134,8 @@ export interface RefreshOptions {
   unread?: UnreadDocument[];
   /** Where what was read only in part goes when `unread` is absent. */
   partly?: UnreadDocument[];
-  /** Whether to record built-from (default true). */
-  recordBuiltFrom?: boolean;
+  /** Explicit indexing and sync record the head even when the documents are unchanged. */
+  recordHead?: boolean;
   /** Given what each request to a hosted model was answered, by cache key, before the next one. */
   kept?: (embedder: string, vectors: CachedVector[]) => Promise<void>;
 }
@@ -528,7 +528,6 @@ export async function removeDocuments(
   tree: string,
   paths: string[],
   origin: string,
-  invalidateBuild = false,
 ): Promise<void> {
   for (let i = 0; i < paths.length; i += SOURCE_BATCH) {
     const page = paths.slice(i, i + SOURCE_BATCH);
@@ -541,7 +540,7 @@ export async function removeDocuments(
           page.map((path) => ({ path, id: path })),
           origin,
         );
-      await publishBatch(store, tree, invalidateBuild && i === 0, async () => {
+      await publishBatch(store, tree, i === 0, async () => {
         await store.removePaths(tree, page);
         await store.removeSources(tree, page);
       });
@@ -648,7 +647,12 @@ export async function sourceChanges(
   return { stale, previous };
 }
 
-/** Brings one tree's rows up to date. Returns what it did; writes nothing when nothing changed. */
+/** Record the head once the whole listing is in the index. */
+export async function recordBuild(store: Store, tree: string, head = ""): Promise<void> {
+  await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
+}
+
+/** Brings one tree's rows up to date and returns what it did. */
 export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   const { store, source, fields, tree } = o;
   const stats: RefreshStats = {
@@ -673,7 +677,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     for (const path of skip) listed.add(path);
     const gone = await missingPaths(store, tree, originOf(source), listed);
     if (gone.length) store.writes?.();
-    await removeDocuments(store, tree, gone, originOf(source), o.recordBuiltFrom !== false);
+    await removeDocuments(store, tree, gone, originOf(source));
     stats.removed += gone.length;
   }
 
@@ -692,11 +696,11 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     store.numbered ? writeBatch(store, work) : work();
   await together(async () => {
     if (
-      o.recordBuiltFrom !== false &&
-      (stats.written + stats.removed > 0 || !(await store.builtFrom(tree)))
+      !o.partial &&
+      !skip.size &&
+      (o.recordHead || stats.written + stats.removed > 0 || !(await store.builtFrom(tree)))
     ) {
-      const head = (await source.head?.()) ?? "";
-      await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
+      await recordBuild(store, tree, await source.head?.());
     }
     const recorded = await store.embedders();
     const current = o.embedders.map(embedderRecord);
@@ -1338,7 +1342,7 @@ async function refreshBatch(
       }
       // An interrupted refresh may have no stale paths left to rewrite on retry.
       const first = stats.written + stats.removed === 0 && from === 0;
-      const invalidate = o.recordBuiltFrom !== false && first;
+      const invalidate = !o.partial && first;
       // An index's first save also says what embedded it.
       if (first && (await store.embedders()).length === 0)
         await store.recordEmbedders(embedders.map(embedderRecord));
