@@ -75,6 +75,7 @@ test("findAcross passes through a rejected word preference without another searc
   let requests = 0;
   const { clients, enabled, disabled } = await setup(t, "enabled", false, (url, init) => {
     requests++;
+    if (requests > 1) return fetch(url, init);
     // The single-collection route validates the same query but doesn't accept skipWordEmbedding.
     const { collections, ...query } = JSON.parse(String(init?.body));
     return fetch(new URL(operationPath(collections[0], "find"), String(url)), {
