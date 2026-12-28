@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import { waitForJob } from "../src/portable.ts";
 import { FULL_IMAGE } from "../src/serve-settings.ts";
-import { closeIndex, indexWeb, openSurfaceIndex } from "../src/surface.ts";
+import { closeIndex, indexFolder, indexWeb, openSurfaceIndex } from "../src/surface.ts";
 import { bearer } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveCli } from "./helpers/serve.ts";
@@ -38,6 +40,7 @@ test("text image refuses media and examples but commits other documents in puts 
   const done = await waitForJob(client, job.job, { signal: AbortSignal.timeout(15000) });
   assert.equal(done.committed, 1);
   assert.equal(done.failed, 3);
+  assert.equal(done.errors.length, 3);
   for (const { error } of done.errors) assert.deepEqual(error, refusal);
   assert.equal((await client.find({ words: "violet", mode: "keyword" })).hits[0]?.id, "other");
 });
@@ -53,8 +56,16 @@ test("a page needing local capture names the full image before opening a browser
   });
   const index = await openSurfaceIndex({ folder: dir, embedder: "scripted" });
   t.after(() => closeIndex(index));
+  await writeFile(join(dir, "picture.png"), "unused");
+  await writeFile(join(dir, "note.md"), "violet");
+  const saved = await indexFolder(index, dir, { state: join(dir, ".state") });
+  assert.deepEqual(
+    saved.unread?.map(({ id, code, message }) => ({ id, code, message })),
+    [{ id: "picture.png", ...refusal }],
+  );
+  assert.equal((await index.find({ words: "violet", mode: "keyword" })).hits[0]?.id, "note.md");
   await assert.rejects(
-    indexWeb(index, { urls: ["https://example.org/"], state: dir, ignoreRobots: true }),
+    indexWeb(index, { urls: ["http://127.0.0.1:1/"], state: dir, ignoreRobots: true }),
     refusal,
   );
 });

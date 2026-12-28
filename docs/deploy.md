@@ -13,7 +13,7 @@ For text, leave the embedder and reranker unset. Bekko embeds the documents and 
 To select text, use the [release digest](#update) of the `-text` tag in both cases.
 
 - **Compose** — Set `GROVEINDEX_IMAGE=ghcr.io/clockgrove/groveindex:<version>-text@sha256:<digest>` in `.env`. The recipe defaults to full.
-- **Cloudflare** — In the template's `Dockerfile`, make sure the line `FROM ghcr.io/clockgrove/groveindex:<version>-text@sha256:<digest> AS text` is uncommented and ends with the correct pin before `AS text`. Change the last line to `FROM text`. To restore automatic selection, change it back to `FROM full`.
+- **Cloudflare** — In the template's `Dockerfile`, make sure the line `FROM ghcr.io/clockgrove/groveindex:<version>-text@sha256:<digest> AS text` is uncommented and names the release you want. Change the last line to `FROM text`. To restore automatic selection, change it back to `FROM full`.
 
 Each image is signed: [verify it](#verify-an-image) before you run it. A release does not publish an image with a known high or critical vulnerability, except those without a fixed version that [`accepted-findings.json`](https://github.com/clockgrove/groveindex/blob/main/deploy/image/accepted-findings.json) lists with a reason.
 

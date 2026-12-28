@@ -28,7 +28,8 @@ const documents = [
   { id: "book", markdown: "The library lends books to readers." },
 ];
 const before = await client.status();
-assert.equal(before.server?.image, process.env.GROVEINDEX_VARIANT);
+assert.ok(before.server);
+assert.equal(before.server.image, process.env.GROVEINDEX_VARIANT);
 if (before.server.image === "text") {
   const models = ["bekko-embedding-v1-a25m", "ms-marco-MiniLM-L-6-v2"];
   assert.deepEqual(before.server.localModels, models);

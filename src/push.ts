@@ -23,6 +23,7 @@ import {
   type SourceDocument,
 } from "./source.ts";
 import type { PassageModel } from "./passages.ts";
+import { modalityOf } from "./portable.ts";
 import { viewsOf } from "./views.ts";
 import type { Fields, Provenance } from "./store.ts";
 
@@ -331,6 +332,7 @@ function finish(
   if (screenshot !== undefined)
     views.push({ view: "screenshot", kind: "image", image: screenshot });
 
+  if (textImage() && views.some((v) => modalityOf(v.kind) !== "text")) throw missingMedia();
   const uri = doc.uri ?? doc.sourceUri ?? doc.id;
   const version = sha256Hex(
     JSON.stringify(
