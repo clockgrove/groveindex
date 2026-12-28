@@ -2365,6 +2365,7 @@
                         "enum": [
                           "words-image",
                           "words-audio",
+                          "words-video",
                           "words-text",
                           "words-fulltext",
                           "example"

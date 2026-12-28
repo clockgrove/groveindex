@@ -8,7 +8,8 @@ import { cacheKey, type Embedder, indexedInputs, paidWords } from "./embedder.ts
 import { phraseWords, tellingWords } from "./common-words.ts";
 import { GroveIndexError } from "./errors.ts";
 import { notIndexed } from "./example-diagnostics.ts";
-import { mixByScores } from "./mix.ts";
+import { mixByScores, type MixList } from "./mix.ts";
+import { rankedInputs, type signalOrder, vectorShares } from "./signals.ts";
 import { MODEL_MANIFEST } from "./model-manifest.ts";
 import { modalityOf, queryText, TEXT_KINDS } from "./portable.ts";
 import {
@@ -272,8 +273,7 @@ export interface QueryVectors {
 }
 
 /** The signal a ranking carries. */
-export type SignalName =
-  "words-image" | "words-audio" | "words-text" | "words-fulltext" | "example";
+export type SignalName = (typeof signalOrder)[number];
 
 /** One ranking: the store query and the signal, space and example it stands for. */
 export interface Ranking {
@@ -295,17 +295,21 @@ export const poolFor = (limit: number): number => Math.max(4 * limit, 100);
 /** In place of a vector: the index holds nothing that this space would find. */
 export const NOTHING_HELD = new Float32Array(0);
 
+function wordRankings(space: Embedder, spaces: Embedder[]) {
+  const takes = indexedInputs(space, spaces);
+  return rankedInputs
+    .filter((input) => takes.includes(input))
+    .map((input) => ({
+      signal: `words-${input}` as const,
+      kinds: input === "text" ? [...TEXT_KINDS] : [input],
+    }));
+}
+
 /** The kinds of rows a space's rankings of the words read. */
 export const kindsRanked = (space: Embedder, spaces: Embedder[]): ViewKind[] =>
-  indexedInputs(space, spaces).flatMap((input): ViewKind[] =>
-    input === "text" ? [...TEXT_KINDS] : [input],
-  );
+  wordRankings(space, spaces).flatMap(({ kinds }) => kinds);
 
-/**
- * The rankings a query runs, in fusion order: for each space with a words vector, its image views,
- * audio views, then text-bearing views as its inputs allow; then the full text when there
- * are words; then each example vector over image and audio views. No filter set.
- */
+/** Each space's words rankings in fusion order, then full text, then examples over images and audio. */
 export function rankingsFor(
   spaces: Embedder[],
   words: string,
@@ -316,27 +320,11 @@ export function rankingsFor(
   for (const space of spaces) {
     const value = vectors.words?.[space.id];
     if (!value) continue;
-    const takes = indexedInputs(space, spaces);
     const vector = { space: space.id, value };
-    const held = (...kinds: ViewKind[]) => (value === NOTHING_HELD ? [] : kinds);
-    if (takes.includes("image")) {
+    for (const { signal, kinds } of wordRankings(space, spaces)) {
       rankings.push({
-        query: { vector, kinds: held("image"), limit },
-        signal: "words-image",
-        space: space.id,
-      });
-    }
-    if (takes.includes("audio")) {
-      rankings.push({
-        query: { vector, kinds: held("audio"), limit },
-        signal: "words-audio",
-        space: space.id,
-      });
-    }
-    if (takes.includes("text")) {
-      rankings.push({
-        query: { vector, kinds: held(...TEXT_KINDS), limit },
-        signal: "words-text",
+        query: { vector, kinds: value === NOTHING_HELD ? [] : kinds, limit },
+        signal,
         space: space.id,
       });
     }
@@ -383,12 +371,8 @@ export interface WordsMix {
   shared?: boolean;
 }
 
-const MIX_KIND = {
-  "words-fulltext": "keywords",
-  "words-text": "text",
-  "words-image": "pictures",
-  "words-audio": "sound",
-} as const;
+const MIX_KIND = new Map<SignalName, MixList["kind"]>([["words-fulltext", "keywords"]]);
+for (const input of rankedInputs) MIX_KIND.set(`words-${input}`, vectorShares[input]);
 
 /** A words query's rankings mixed by their scores (`mixByScores`), each document at its best passage. */
 export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): Hit[] {
@@ -402,9 +386,11 @@ export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): 
   const mixed = mixByScores(
     lists.map((list, i) => {
       const { signal, space } = rankings[i] as Ranking;
+      const kind = MIX_KIND.get(signal) as MixList["kind"];
       return {
-        kind: MIX_KIND[signal as keyof typeof MIX_KIND],
-        match: signal === "words-image" ? matchOf(space) : undefined,
+        kind,
+        space,
+        match: kind === "pictures" ? matchOf(space) : undefined,
         passages: list.map((hit) => {
           rows.set(hit.row.key, hit.row);
           return {

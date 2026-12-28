@@ -11,7 +11,8 @@ import type { Index } from "./contract/index-interface.ts";
 import { readOptions, withDeadline } from "./deadline.ts";
 import { missingExample, skippedExample } from "./example-diagnostics.ts";
 import { GroveIndexError } from "./errors.ts";
-import { RRF_K, type SignalName, fuseGroups, poolFor } from "./find.ts";
+import { RRF_K, fuseGroups, poolFor } from "./find.ts";
+import { signalOrder } from "./signals.ts";
 import { sharingWords } from "./query-words.ts";
 import { searchPage } from "./search-page.ts";
 import { checkOwn } from "./own.ts";
@@ -61,14 +62,6 @@ export function fuseHits(lists: IndexHit[][], k = RRF_K): IndexHit[] {
     )
     .map((e, i) => ({ ...e.hit, rank: i + 1, score: e.score, signals: e.signals }));
 }
-
-const SIGNAL_ORDER: Record<SignalName, number> = {
-  "words-image": 0,
-  "words-audio": 1,
-  "words-text": 2,
-  "words-fulltext": 3,
-  example: 4,
-};
 
 type Searchable = Pick<IndexDescription, "backend"> & {
   spaces: (Pick<SpaceDescription, "id" | "revision"> &
@@ -377,7 +370,7 @@ function fused(
     base.spaces.findIndex((x) => x.id === name);
   const ordered = [...keys.values()].sort(
     (a, b) =>
-      SIGNAL_ORDER[a.signal] - SIGNAL_ORDER[b.signal] ||
+      signalOrder.indexOf(a.signal) - signalOrder.indexOf(b.signal) ||
       spaceIndex(a.space) - spaceIndex(b.space) ||
       (a.example ?? 0) - (b.example ?? 0),
   );

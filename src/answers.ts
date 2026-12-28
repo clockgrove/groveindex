@@ -17,6 +17,7 @@ import type { RemoveResult } from "./contract/removal.ts";
 import type { IndexStatus } from "./contract/status.ts";
 import type { HeldViewsResult, PendingResult, SyncResult } from "./contract/sync.ts";
 import { type Capabilities, type ErrorBody, type Operation } from "./routes.ts";
+import { signalOrder } from "./signals.ts";
 import { anchor, viewKindSchema } from "./wire.ts";
 
 const count = z.number().int().nonnegative();
@@ -135,7 +136,7 @@ const hit = z.object({
   signals: z.array(
     z.object({
       signal: z
-        .enum(["words-image", "words-audio", "words-text", "words-fulltext", "example"])
+        .enum(signalOrder)
         .describe("Which signal. A later server may send a new one; accept it."),
       space: z.string().optional(),
       example: count.optional(),
