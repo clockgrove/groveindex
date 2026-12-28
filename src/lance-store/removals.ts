@@ -80,7 +80,7 @@ export abstract class LanceRemovals extends LanceRecords {
     const media = new Set<string>();
     const files = new Set<number>();
     let patchTree = "";
-    const patches = new Map<string, Set<number>>();
+    const patches = new Map<string, Map<number, number>>();
     const ids: Record<string, Set<string>> = {};
     const t = await this.table(name, "read");
     if (!t) return;
@@ -99,8 +99,8 @@ export abstract class LanceRemovals extends LanceRecords {
         // if a later removal takes one document out of a batch.
         if (patch) {
           patchTree = row.tree;
-          const held = patches.get(row.path) ?? new Set<number>();
-          held.add(fragment);
+          const held = patches.get(row.path) ?? new Map<number, number>();
+          held.set(fragment, (held.get(fragment) ?? 0) + 1);
           patches.set(row.path, held);
           continue;
         }
@@ -119,9 +119,9 @@ export abstract class LanceRemovals extends LanceRecords {
     if (patches.size) {
       const groups = new Map<string, Removal>();
       for (const [path, held] of patches) {
-        const fragments = [...held].sort((a, b) => a - b);
+        const fragments = [...held.keys()].sort((a, b) => a - b);
         const key = fragments.join(",");
-        const record = groups.get(key) ?? {
+        const record: Removal = groups.get(key) ?? {
           id: randomUUID(),
           at: Date.now(),
           rewrittenAt: 0,
@@ -133,6 +133,9 @@ export abstract class LanceRemovals extends LanceRecords {
           ids: { [patchTree]: [] as string[] },
           fragments: { [name]: fragments },
         };
+        record.patchRows ??= fragments.map(() => 0);
+        for (const [i, id] of fragments.entries())
+          record.patchRows[i] = record.patchRows[i]! + held.get(id)!;
         record.ids![patchTree]!.push(path);
         groups.set(key, record);
       }

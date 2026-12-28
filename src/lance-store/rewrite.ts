@@ -8,11 +8,13 @@ import { type Fragment, manifestFiles, newest } from "../lance-files.ts";
 import type { UpkeepWork } from "../telemetry.ts";
 import { FRAGMENT_ROWS, type Turn, pruneTable } from "./compact.ts";
 import type { Removal } from "../removal.ts";
+import { updateIndexes } from "./indexes.ts";
 import { buildIndex } from "./build-vector.ts";
 import { LanceSearch } from "./search.ts";
 import { noted } from "./work.ts";
 
-type Rework = { files: string } | { index: string; refresh?: boolean } | { settle: true };
+type Rework =
+  { files: string } | { index: string; refresh?: boolean; fallback?: boolean } | { settle: true };
 /** How often the deletion of replaced files is tried again when a save comes between. */
 const PRUNE_ROUNDS = 20;
 
@@ -136,8 +138,25 @@ export abstract class LanceRewrite extends LanceSearch {
     const selected = new Set(removals.flatMap((r) => r.fragments?.[table] ?? []));
     // Old ledgers did not record fragment ids. Only live deletion files matter.
     const legacy = removals.some((r) => !r.fragments);
+    const fragments = await this.fragments(table);
+    // A merge can replace a source between goodbye and the delete. Lance assigns
+    // new ids to its outputs. A later patch may mark that same output too, so
+    // only skip it when the patches account for every deleted row.
+    const missing = new Set(selected);
+    for (const { id } of fragments) missing.delete(id);
+    if (missing.size) {
+      const first = Math.min(...missing);
+      const patches = new Map<number, number>();
+      for (const record of await this.removals()) {
+        if (!record.patchRows || record.rewrittenAt) continue;
+        for (const [i, id] of (record.fragments?.[table] ?? []).entries())
+          patches.set(id, (patches.get(id) ?? 0) + record.patchRows[i]!);
+      }
+      for (const { id, deleted } of fragments)
+        if (id > first && deleted && deleted !== patches.get(id)) selected.add(id);
+    }
     const ranges: { where: string; rows: number }[] = [];
-    for (const { id, rows, deleted } of await this.fragments(table)) {
+    for (const { id, rows, deleted } of fragments) {
       if (rows <= FRAGMENT_ROWS && !(deleted && (legacy || selected.has(id)))) continue;
       const base = BigInt(id) << 32n;
       for (let offset = 0; offset < rows; offset += FRAGMENT_ROWS) {
@@ -162,14 +181,14 @@ export abstract class LanceRewrite extends LanceSearch {
     if (ranges.length) {
       for (const { name } of await t.listIndices()) {
         if (((await t.indexStats(name))?.numUnindexedRows ?? 0) + ranges[0]!.rows > FRAGMENT_ROWS) {
-          await this.rework(t, { index: table, refresh: true });
+          await this.rework(t, { index: table, fallback: !erasing, refresh: true });
           break;
         }
       }
     }
     for (const [i, { where: files }] of ranges.entries()) {
       if (!(await locked({ files }))) return false;
-      await this.rework(t, { index: table, refresh: i + 1 < ranges.length });
+      await this.rework(t, { index: table, fallback: !erasing, refresh: i + 1 < ranges.length });
     }
     // Fully deleted fragments disappear immediately, but their index entries remain.
     if (erasing && !ranges.length) await this.rework(t, { index: table });
@@ -186,7 +205,15 @@ export abstract class LanceRewrite extends LanceSearch {
       if (!indices.length) return;
       if (!(await t.countRows())) {
         for (const { name } of indices) await t.dropIndex(name);
-      } else await buildIndex(this.dir, step.index, { refresh: !!step.refresh });
+      } else
+        await buildIndex(
+          this.dir,
+          step.index,
+          { refresh: !!step.refresh },
+          step.fallback
+            ? () => updateIndexes(this.m.lancedb, t, step.refresh ? "--refresh" : undefined)
+            : undefined,
+        );
     } else await t.delete("false");
   }
 

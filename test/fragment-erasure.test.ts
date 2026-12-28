@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { Table } from "@lancedb/lancedb";
 import { FRAGMENT_ROWS, isConflict, mergeFiles } from "../src/lance-store/compact.ts";
 import { tryLock } from "../src/ledger-lock.ts";
+import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
@@ -98,7 +99,12 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
     await rework(t, step);
     if (t === table) await coverage("index" in step);
   });
-  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  // Ordinary removal leaves unrelated patches until their own deadline.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.tick(121_000);
+  assert.equal((await index.finishRemoval()).complete, false);
+  t.mock.timers.tick(121_000);
+  assert.deepEqual(await index.finishRemoval(), { complete: true });
   assert.deepEqual({ steps, patches, attempts }, { steps: 2, patches: 1, attempts: 1 });
   assert.ok(children >= steps);
   const after = await Promise.all(ids.map(file));
@@ -109,12 +115,16 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
   assert.ok((await table.stats()).fragmentStats.lengths.max <= FRAGMENT_ROWS);
   assert.equal((await mergeFiles(table, 0, true)).merged, true);
   await index.close();
+  await absent(dir, word);
+});
+
+async function absent(dir: string, word: string) {
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const path = join(entry.parentPath, entry.name);
     assert.equal((await readFile(path)).includes(word), false, path);
   }
-});
+}
 
 test("patch cleanup is scheduled even if the folder goes quiet", async (t) => {
   const dir = await tempDir("patch-deadline");
@@ -143,4 +153,86 @@ test("patch cleanup is scheduled even if the folder goes quiet", async (t) => {
   t.mock.timers.tick(3 * 60_000);
   await store.idle();
   assert.deepEqual(await store.removals(), []);
+});
+
+test("a merge between reading and deleting rows cannot hide the removal behind a patch", async (t) => {
+  const dir = await tempDir("merge-delete");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: { size: "number" },
+  });
+  const word = "unmistakableamber";
+  for (const group of ["a", "b", "c"])
+    await index.put(
+      Array.from({ length: 8 }, (_, i) => ({
+        id: group + i,
+        markdown: group + i === "a0" ? word : "ordinary",
+        fields: { size: 0 },
+      })),
+    );
+  const store = index.lanceStore!;
+  await store.idle();
+  const table = (await store["table"](store.layout.rowsName, "read"))!;
+  const remove = table.delete.bind(table);
+  let merged = false;
+  t.mock.method(table, "delete", async (where: string) => {
+    if (!merged) merged = (await mergeFiles(table, 0, true)).merged;
+    return remove(where);
+  });
+  await index.remove("a0");
+  assert.equal(merged, true);
+  await index.patch(["b1"], { size: 1 });
+  await store.idle();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.tick(121_000);
+  assert.equal((await index.finishRemoval()).complete, false);
+  t.mock.timers.tick(121_000);
+  assert.deepEqual(await index.finishRemoval(), { complete: true });
+  await index.close();
+  await absent(dir, word);
+});
+
+test("an origin reset erases source-only rows from a shared file", async (t) => {
+  const dir = await tempDir("source-reset");
+  cleanupLast(t, dir);
+  const store = await LanceStore.open(dir, { embedders: [new ScriptedEmbedder()], fields: {} });
+  const word = "vanishingmalachite";
+  const sources = [word, "retained"].map((path) => ({
+    tree: "t",
+    path,
+    origin: path,
+    version: "1",
+    sha256: path,
+    meta: path,
+  }));
+  await store.putSources(sources);
+  await store.resetOrigin("t", word, { keepVectors: false });
+  assert.deepEqual(await store.erase({ now: true }), { complete: true });
+  assert.deepEqual(await store.sourcesByPaths("t", [word, "retained"]), [sources[1]]);
+  store.close();
+  await absent(dir, word);
+});
+
+test("explicit erase clears an unrelated patch alongside a removal", async (t) => {
+  const dir = await tempDir("explicit-erase");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: { label: "string" },
+  });
+  const word = "formeramethyst";
+  await index.put([
+    { id: "one", markdown: "one", fields: { label: word } },
+    { id: "two", markdown: "two" },
+  ]);
+  await index.put({ id: "three", markdown: "three" });
+  await index.patch(["one"], { label: "new" });
+  await index.remove("three");
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  assert.deepEqual(await index.lanceStore!.removals(), []);
+  await index.close();
+  await absent(dir, word);
 });

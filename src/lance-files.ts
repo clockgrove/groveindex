@@ -89,7 +89,7 @@ const INDEX = [1, 2, 3, 4, 5, 6, 7, 8, 10];
 export interface Fragment {
   id: number;
   rows: number;
-  deleted: boolean;
+  deleted: number;
 }
 
 /** The version and files of a manifest, optionally collecting its source fragments. */
@@ -111,10 +111,14 @@ export function manifestFiles(
   const files: TableFile[] = [];
   for (const bytes of all(manifest, 2)) {
     const fragment = message(bytes, "fragment", FRAGMENT);
+    const deletion = all(fragment, 3)[0];
     fragments?.push({
       id: Number(one(fragment, 1) ?? 0),
       rows: Number(one(fragment, 4) ?? 0),
-      deleted: fragment.has(3),
+      // An older file with no count cannot be explained by a patch count.
+      deleted: deletion
+        ? Number(one(message(deletion, "deletion file", DELETION_FILE), 4) ?? Infinity)
+        : 0,
     });
     for (const item of all(fragment, 2)) {
       const data = message(item, "data file", DATA_FILE);

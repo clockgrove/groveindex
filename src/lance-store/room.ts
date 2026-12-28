@@ -23,7 +23,7 @@ const overLimit = (dir: string, free: number, needed: number, limitBytes: number
 export abstract class LanceRoom extends LanceTables {
   // Defined by the subjects that build on this one.
   abstract upkeepSoon(): void;
-  abstract tendLater(): void;
+  abstract tendLater(at?: number): void;
 
   /** The bytes of the documents table, its indexes included, and of its indexes, as last measured. */
   protected usage?: Promise<{ table: number; indexes: number }>;

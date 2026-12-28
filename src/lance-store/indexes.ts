@@ -1,6 +1,6 @@
 /** The indexes of the documents table, and when they are due. */
 import type * as Lance from "@lancedb/lancedb";
-import { behind } from "./compact.ts";
+import { behind, foundNoVectors } from "./compact.ts";
 import { LanceReads } from "./reads.ts";
 
 /**
@@ -50,6 +50,27 @@ export function indexFor(lance: typeof Lance, column: string): Lance.Index {
   if (column === "_searchText") return Index.fts(FULL_TEXT);
   if (column === "_row") return Index.bitmap();
   return column.startsWith("vec_") ? vectorIndexOf(lance) : Index.btree();
+}
+
+export async function updateIndexes(lance: typeof Lance, table: Lance.Table, column?: string) {
+  // Between ranges, bring in just the rows outside the indexes. Only the
+  // final replacement must discard every previous index entry.
+  if (column === "--refresh") {
+    try {
+      await table.optimize({
+        cleanupOlderThan: new Date(0),
+        compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
+      });
+      return;
+    } catch (error) {
+      // No vector in the new rows. Rebuild without writing a dummy row.
+      if (!foundNoVectors(error)) throw error;
+      column = undefined;
+    }
+  }
+  const columns = column ? [column] : (await table.listIndices()).map((i) => i.columns[0]!);
+  for (const field of columns)
+    await table.createIndex(field, { config: indexFor(lance, field), replace: true });
 }
 
 export abstract class LanceIndexes extends LanceReads {

@@ -1,7 +1,6 @@
 import { constants, getPriority, setPriority } from "node:os";
 import { connectFolder } from "../durable.ts";
-import { foundNoVectors } from "./compact.ts";
-import { indexFor } from "./indexes.ts";
+import { updateIndexes } from "./indexes.ts";
 
 // The parent owns the upkeep lock. Do not continue writing if it dies.
 process.once("disconnect", () => process.exit(1));
@@ -27,24 +26,7 @@ async function build(dir: string, name: string, column?: string) {
       });
       const startedAt = Date.now();
       const began = performance.now();
-      // Between ranges, bring in just the rows outside the indexes. Only the
-      // final replacement must discard every previous index entry.
-      if (column === "--refresh") {
-        try {
-          await table.optimize({
-            cleanupOlderThan: new Date(0),
-            compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
-          });
-          return { startedAt, ms: performance.now() - began };
-        } catch (error) {
-          // No vector in the new rows. Rebuild without writing a dummy row.
-          if (!foundNoVectors(error)) throw error;
-          column = undefined;
-        }
-      }
-      const columns = column ? [column] : (await table.listIndices()).map((i) => i.columns[0]!);
-      for (const field of columns)
-        await table.createIndex(field, { config: indexFor(lance, field), replace: true });
+      await updateIndexes(lance, table, column);
       return { startedAt, ms: performance.now() - began };
     } finally {
       table.close();

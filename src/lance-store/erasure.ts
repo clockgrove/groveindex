@@ -135,8 +135,6 @@ export abstract class LanceErasure extends LanceBeside {
     return current === this.layout.rowsName ? over : [];
   }
 
-  protected abstract lookLater(at: number): void;
-
   async eraseDue(): Promise<boolean> {
     await this.commit();
     const ledger = await this.ledger();
@@ -144,7 +142,7 @@ export abstract class LanceErasure extends LanceBeside {
       return true;
     const next = ledger?.nextErasures() ?? [];
     const ready = await this.notRebuilding(next);
-    for (const record of ready) if (!this.ripe(record)) this.lookLater(this.cleanupAt(record));
+    for (const record of ready) if (!this.ripe(record)) this.tendLater(this.cleanupAt(record));
     return ready.some(this.ripe) || (await this.leftover()).length > 0;
   }
 
@@ -251,7 +249,7 @@ export abstract class LanceErasure extends LanceBeside {
             removed.set(tree, ids);
           }
       const wholeReset = due.some((r) => r.unused && !r.unusedIn);
-      if (!wholeReset && (!o.now || due.some((r) => !r.replaced)))
+      if (!wholeReset && !o.now)
         due = due.filter(
           (r) =>
             !r.patch ||

@@ -50,6 +50,7 @@ export abstract class LanceUpkeep extends LanceErasure {
   }
   private tendAgain = false;
   protected tendTimer?: NodeJS.Timeout;
+  private tendAt = 0;
   /** The last upkeep lost a commit to a save. The next one cleans up under the step lock. */
   private lostUpkeep = false;
   /** The next upkeep looks for replaced files. So does a program's first one. */
@@ -214,12 +215,17 @@ export abstract class LanceUpkeep extends LanceErasure {
   }
 
   /** Looks again when the oldest removal has waited long enough. Never keeps a process alive. */
-  tendLater(): void {
-    if (this.closed || this.tendTimer) return;
-    this.tendTimer = setTimeout(() => {
-      this.tendTimer = undefined;
-      this.upkeepSoon();
-    }, KEEP_VERSIONS_MS + 1000).unref();
+  tendLater(at = Date.now() + KEEP_VERSIONS_MS): void {
+    if (this.closed || (this.tendTimer && this.tendAt <= at)) return;
+    clearTimeout(this.tendTimer);
+    this.tendAt = at;
+    this.tendTimer = setTimeout(
+      () => {
+        this.tendTimer = undefined;
+        this.upkeepSoon();
+      },
+      Math.max(0, at - Date.now()) + 1000,
+    ).unref();
   }
 
   /**
