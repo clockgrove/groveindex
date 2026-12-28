@@ -122,11 +122,10 @@ async function searchIndexes(
   const queryFor = (at: number) => withEmbedWords(query, !skipWords[at]);
   if (indexes.length === 1) return first.find({ ...queryFor(0), ...readOptions() });
 
-  const together =
-    !skipWords.includes(true) &&
-    (await first.findTogether?.(indexes, { ...query, ...readOptions() }));
-  if (together && typeof together !== "function") return together;
-  const findExamples = typeof together === "function" ? together : undefined;
+  if (!skipWords.includes(true)) {
+    const together = first.findTogether?.(indexes, { ...query, ...readOptions() });
+    if (together) return together;
+  }
   const described = await settleReads(indexes.map(searchable));
   const access = query.filter?.filter((term) => term.access);
   const base = described[0]!;
@@ -153,7 +152,7 @@ async function searchIndexes(
   const skipped: SpaceLeftOut[] = [];
   const resolved: Example[] = [];
   const callerOf: number[] = [];
-  for (const [position, example] of (findExamples ? [] : examples).entries()) {
+  for (const [position, example] of examples.entries()) {
     if ("vector" in example) {
       resolved.push(example);
       callerOf.push(position);
@@ -194,23 +193,6 @@ async function searchIndexes(
   const pool = poolFor(limit);
   // Each request to a server respects the page limit. Apply the score floor only after fusion.
   const unranked = !query.words?.trim() && !resolved.length;
-  // Resolve legacy examples before paying for words. Both searches return their
-  // own passage data since a later per-index lookup cannot resolve the example.
-  const exampleRead = findExamples
-    ? await startRead(
-        { find: findExamples },
-        {
-          ...query,
-          ...readOptions(),
-          words: undefined,
-          embedQuery: false,
-          minScore: undefined,
-          cursor: undefined,
-        },
-        false,
-        pool,
-      )
-    : undefined;
   const results = await settleReads(
     indexes.map(async (index, at) => {
       const local = described[at]?.backend === "local";
@@ -219,18 +201,20 @@ async function searchIndexes(
         ...readOptions(),
         minScore: unranked ? query.minScore : undefined,
         cursor: undefined,
-        passages: unranked || exampleRead ? query.passages : undefined,
-        context: unranked || exampleRead ? query.context : undefined,
+        passages: unranked ? query.passages : undefined,
+        context: unranked ? query.context : undefined,
         like: resolved.length === 0 ? undefined : resolved,
         limit: local && !unranked ? pool : query.limit,
         merge: { limit: local ? limit : query.limit, examples: callerOf },
       };
-      return startRead(index, request, local, unranked ? 0 : pool);
+      const result = await index.find(request);
+      const read = { ...result, index, request, local, hits: [...result.hits] };
+      if (!unranked && !local) await readTo(read, pool);
+      return read;
     }),
   );
-  const freshness = results.flatMap((r) => r.indexes);
-  if (exampleRead) results.push(exampleRead);
   const fresh = results.every((r) => r.fresh);
+  const freshness = results.flatMap((r) => r.indexes);
   const leftOut = new Map<string, SpaceLeftOut>();
   for (const omissions of [...results.map((r) => r.spacesLeftOut ?? []), skipped])
     for (const l of omissions) leftOut.set(JSON.stringify([l.space, l.input, l.reason]), l);
@@ -309,7 +293,7 @@ async function searchIndexes(
   }
   const found = page.slice(merged);
   // Passages and context are looked up only for the hits returned.
-  if (!exampleRead && (query.passages !== undefined || query.context)) {
+  if (query.passages !== undefined || query.context) {
     const held = found.hits.map((hit) => holder.get(docKey(hit)));
     const lists = await settleReads(
       results.map(async ({ index, request }, at) => {
@@ -342,18 +326,11 @@ async function searchIndexes(
 
 /** An index's hits so far, best first, and where its next ones start. */
 interface Read {
-  index: Pick<Index, "find">;
+  index: Index;
   request: FindQuery;
   local: boolean;
   hits: IndexHit[];
   nextCursor?: string;
-}
-
-async function startRead(index: Read["index"], request: FindQuery, local: boolean, depth: number) {
-  const result = await index.find(request);
-  const read = { ...result, index, request, local, hits: [...result.hits] };
-  if (!local) await readTo(read, depth);
-  return read;
 }
 
 /** Reads on until an index gave `depth` hits or has no more. */

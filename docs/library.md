@@ -472,7 +472,7 @@ The indexes must have the same spaces: the same embedders at the same revisions,
 
 Several collections of one server are searched in a single request, as `findCollections` does. Each client keeps its own `embedWords` default unless the query sets `embedQuery`. When searching local indexes together or several collections in one server request, each space embeds the search words at most once, even with `passages` and `context`. A new search embeds its words afresh.
 
-If an older server rejects [`skipWordEmbedding`](server.md) for a word search with mixed defaults, `findAcross` searches each collection separately with its own setting. These requests can repeat embeddings for enabled collections. For stored or media examples, the client searches all collections together by example under the same credential and combines those rankings with the word results. This also works with filtered keys.
+If the server rejects [`skipWordEmbedding`](server.md) for a word search with mixed defaults, `findAcross` returns that error without retrying the search.
 
 Each example counts as one input across all its spaces. Its order comes from the signals' ranks, so it can differ from a direct `find` on the one index that has hits.
 
