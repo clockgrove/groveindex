@@ -1369,7 +1369,7 @@ export class FolderSaves {
       collection: this.collection,
       holder: this.holder,
     };
-    if (o.only) return this.own(o.only, asked);
+    if (o.only) return store.savingStep(this.own(o.only, asked));
     let preparing: Held | undefined;
     {
       const ledger = await this.ledger();

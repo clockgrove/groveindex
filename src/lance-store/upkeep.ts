@@ -23,6 +23,7 @@ import { noted } from "./work.ts";
 /** What one upkeep did, and how long it worked, when it had something to do. Its waits do not count. */
 interface Took {
   seconds?: number;
+  waiting?: Promise<unknown>[];
   did: UpkeepWork[];
 }
 
@@ -209,13 +210,34 @@ export abstract class LanceUpkeep extends LanceErasure {
     return false;
   }
 
+  /** A caller can release the step lock to embed between its read and its commit. */
+  private readonly saves = new Set<Promise<unknown>>();
+
+  async savingStep<T>(step: Promise<T>): Promise<T> {
+    this.saves.add(step);
+    try {
+      return await step;
+    } finally {
+      this.saves.delete(step);
+    }
+  }
+
   /** Runs a folder's upkeep now, due or not, unless another program is at it. */
   private async tendNow(): Promise<void> {
     await this.commit();
     await this.idle();
     await this.tend(true);
     // Once more, when a save won a conflict with it.
-    if (this.lostUpkeep) await this.tend(true);
+    if (this.lostUpkeep) {
+      const waiting = await this.tend(true);
+      if (waiting) {
+        // Both locks are free. Only wait for the steps present at cleanup,
+        // then replan against the tables they left, even if a save failed.
+        await Promise.allSettled(waiting);
+        await this.idle();
+        await this.tend(true);
+      }
+    }
   }
 
   /** Ends the upkeep's waits for another program, and resolves once no upkeep is running. */
@@ -239,11 +261,12 @@ export abstract class LanceUpkeep extends LanceErasure {
    * The upkeep lock serializes work on a folder. File moves take the step lock too,
    * handing it back between updates. Index builds can run alongside saves.
    */
-  private async tend(now = false): Promise<void> {
+  private async tend(now = false) {
     const over = this.onBeside?.("upkeep");
     const took: Took = { did: [] };
     try {
       await this.tendOnce(now, took);
+      return took.waiting;
     } finally {
       this.tended(performance.now() - (took.seconds ?? 0) * 1000, took.did);
       over?.(took.seconds);
@@ -369,6 +392,11 @@ export abstract class LanceUpkeep extends LanceErasure {
           alone = undefined;
         }
         this.starting = false;
+        if (now && this.lostUpkeep && this.saves.size) {
+          took.waiting = [...this.saves];
+          this.lostUpkeep = false;
+          return;
+        }
       }
       this.putOff = false;
       // File moves and explicit compaction take their own locks.
