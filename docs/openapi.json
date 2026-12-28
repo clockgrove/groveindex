@@ -2878,6 +2878,11 @@
                   },
                   "description": "The media the space reads. A later server may add a kind; accept it."
                 },
+                "localQueries": {
+                  "description": "The hosted space embeds queries with a local copy of its model.",
+                  "type": "boolean",
+                  "const": true
+                },
                 "hosted": {
                   "description": "A hosted space's route, model and prices.",
                   "type": "object",
@@ -3265,6 +3270,19 @@
             },
             "required": ["documents", "formats"]
           },
+          "damaged": {
+            "description": "The table with a missing or unreadable file and how to repair it.",
+            "type": "object",
+            "properties": {
+              "table": {
+                "type": "string"
+              },
+              "hint": {
+                "type": "string"
+              }
+            },
+            "required": ["table", "hint"]
+          },
           "disk": {
             "type": "object",
             "properties": {
@@ -3472,12 +3490,52 @@
               "additionalProperties": {}
             }
           },
+          "baseline": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "providers": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "hidden": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "folders": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["files", "folders"]
+          },
           "conversion": {
             "type": "object",
             "propertyNames": {
               "type": "string"
             },
             "additionalProperties": {}
+          },
+          "captureServices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
           },
           "retention": {
             "type": "array",
