@@ -62,7 +62,7 @@ import { type Held, ownFolder, serveFolder } from "./ledger-lock.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { dropS3Object, listS3Objects } from "./s3-request.ts";
 import {
-  anotherIndex,
+  checkFolderIndex,
   dropNoted,
   dropUnused,
   Leftovers,
@@ -1096,17 +1096,13 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
     const noted = await repairNoted(dir);
     const repair = noted !== undefined || (await repairAsked(bucket));
     const fresh = repair && noted !== TRIED;
-    if (existsSync(join(dir, "ledger.db"))) {
-      const ledger = new Ledger(dir, { owned: true });
-      try {
-        // Another index's documents are somebody's, and are not replaced. The id is in the bucket
-        // only once a publish of this index has landed. A folder that nothing was saved to has none.
-        const { index, landed } = ledger.marks();
-        if (ledger.last() > 0 && (!index || index !== now.record.index))
-          throw anotherIndex(dir, landed);
-      } finally {
-        ledger.close();
-      }
+    const ledger = existsSync(join(dir, "ledger.db"))
+      ? new Ledger(dir, { owned: true })
+      : undefined;
+    try {
+      await checkFolderIndex(dir, ledger, now.record.index);
+    } finally {
+      ledger?.close();
     }
     const format = FOLDER_FORMAT_VERSION;
     const note = join(dir, RESTORED);
