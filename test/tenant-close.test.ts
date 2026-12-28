@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { Tenant } from "../src/tenant.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
+
+test("close waits for disk-limit upkeep on the previous writer after an embedder switch", {
+  timeout: 120_000,
+}, async (t) => {
+  const dir = await tempDir("tenant-close");
+  cleanupLast(t, dir);
+  const embedder = (id: string) => Object.assign(new ScriptedEmbedder(8), { id }) as never;
+  const open = (diskLimit?: number) =>
+    Tenant.open({
+      store: { dir, ...(diskLimit && { diskLimit }) },
+      models: join(dir, "models"),
+      embedder: embedder("old"),
+      nextEmbedder: embedder("next"),
+    });
+  const put = (tenant: Tenant, id: string) =>
+    tenant.served(tenant.indexes.get("default")!).put({ id, markdown: id });
+  const roomy = await open();
+  try {
+    await put(roomy, "a");
+  } finally {
+    await roomy.close();
+  }
+
+  const tenant = await open(1000);
+  const release = Promise.withResolvers<void>();
+  t.after(async () => {
+    release.resolve();
+    await tenant.close();
+  });
+  const index = () => tenant.indexes.get("default") as LocalIndex;
+  const store = index().lanceStore!;
+  // Hold the real disk check just before upkeep opens its lock files.
+  const ready = Promise.withResolvers<void>();
+  const outside = store["outsideIndexes"].bind(store);
+  store["outsideIndexes"] = async () => {
+    const result = await outside();
+    ready.resolve();
+    await release.promise;
+    return result;
+  };
+  await assert.rejects(put(tenant, "b"), { code: "disk_full" });
+  await ready.promise;
+  await tenant.controlReindex("start");
+  await until(
+    async () => index().lanceStore !== store && (await tenant.reindex()).state === "switched",
+  );
+
+  // Let upkeep proceed when shutdown asks it to stop, or when close returns too soon.
+  const order: string[] = [];
+  const upkeep = store.idle().then(() => order.push("upkeep"));
+  store["resting"].signal.addEventListener("abort", () => release.resolve(), { once: true });
+  await tenant.close();
+  order.push("close");
+  release.resolve();
+  await upkeep;
+  assert.deepEqual(order, ["upkeep", "close"]);
+});
