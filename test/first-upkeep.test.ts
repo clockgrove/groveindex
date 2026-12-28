@@ -72,7 +72,8 @@ test("a new table packs its batches before the first text index refresh", async 
   await index.put(Array.from({ length: 192 }, (_, i) => note(String(i))));
   pending.mock.restore();
   const table = (await store["table"](store.documentsTable, "read"))!;
-  const stats = () => store["textStats"](table);
+  const text = (await table.listIndices()).find(({ columns }) => columns[0] === "_searchText")!;
+  const stats = () => table.indexStats(text.name);
   assert.equal((await stats())?.numIndexedRows, 0);
   assert.ok((await table.stats()).fragmentStats.numFragments > 1);
   const optimize = table.optimize.bind(table);

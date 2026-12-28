@@ -73,7 +73,13 @@ export abstract class LanceUpkeep extends LanceErasure {
     this.tendAgain = true;
     // A patch between erasure steps must not take the upkeep lock from the
     // erasure while it yields the step lock. Run its request when erasure ends.
-    if (this.erasing) return;
+    if (this.erasing) {
+      // The folder is active. Recheck file pressure and index coverage on
+      // release, and leave the quiet-table inspection for the next look.
+      this.lookDue = false;
+      this.lookLater();
+      return;
+    }
     // It outlives the call that found it due.
     this.tending ??= finishChanges(() =>
       // Nor does what it does count as that call's.
