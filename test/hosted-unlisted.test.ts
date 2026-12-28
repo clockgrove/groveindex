@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { maxInputsFor } from "../src/hosted/catalog.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import { twelvelabs } from "../src/hosted/routes/twelvelabs.ts";
 
@@ -108,6 +109,7 @@ for (const [route, vendor, field, model = "embedding-preview"] of [
 
 for (const vendor of ["unknown", "constructor"]) {
   test(`gateway refuses an unknown dimension option before sending (${vendor})`, async (t) => {
+    assert.ok(Number.isInteger(maxInputsFor("gateway", vendor)));
     const send = t.mock.method(globalThis, "fetch", async () =>
       Response.json({ embeddings: [embedding], usage: { tokens: 1 } }),
     );
