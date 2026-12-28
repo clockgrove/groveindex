@@ -320,7 +320,7 @@ A minor release may add fields, options and error codes, so accept the ones you 
 
 The promise leaves out the helper functions and constants: model manifests, vector maths, hashing, downloads and rank fusion.
 
-A client and a server of the same major version work together whatever their minor versions. See [the v1 contract](server.md#the-v1-contract).
+A client and a server of the same major version work together across minor versions with one exception. When [`findAcross`](library.md#search-across-indexes) sends `skipWordEmbedding` for a word search with mixed `embedWords` defaults, a server released before that option rejects the request with `invalid_input`. See [the v1 contract](server.md#the-v1-contract).
 
 A release never shows an index it cannot read as empty. It stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
 

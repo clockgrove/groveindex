@@ -472,7 +472,7 @@ The indexes must have the same spaces: the same embedders at the same revisions,
 
 Several collections of one server are searched in a single request, as `findCollections` does. Each client keeps its own `embedWords` default unless the query sets `embedQuery`. When searching local indexes together or several collections in one server request, each space embeds the search words at most once, even with `passages` and `context`. A new search embeds its words afresh.
 
-If the server rejects [`skipWordEmbedding`](server.md) for a word search with mixed defaults, `findAcross` returns that error without retrying the search.
+When a word search uses mixed `embedWords` defaults, `findAcross` sends [`skipWordEmbedding`](server.md) to identify the collections that opt out. Servers released before this option reject the request with `invalid_input`. `findAcross` returns that error without retrying the search.
 
 Each example counts as one input across all its spaces. Its order comes from the signals' ranks, so it can differ from a direct `find` on the one index that has hits.
 
