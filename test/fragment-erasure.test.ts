@@ -276,3 +276,27 @@ test("explicit erase clears an unrelated patch alongside a removal", async (t) =
   await index.close();
   await absent(dir, word);
 });
+
+test("a removal finishes where the index worker cannot start", async (t) => {
+  const dir = await tempDir("no-worker");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields: {} });
+  t.after(() => index.close());
+  const word = "vanishingcobalt";
+  await index.put([
+    { id: "gone", markdown: word },
+    { id: "stays", markdown: "a lantern" },
+  ]);
+  await index.lanceStore!.idle();
+  const executable = process.execPath;
+  process.execPath = executable + ".missing";
+  t.after(() => {
+    process.execPath = executable;
+  });
+  const warn = t.mock.method(console, "warn", () => {});
+  await index.remove("gone");
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  await absent(dir, word);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal((await index.find({ words: "lantern" })).hits.length, 1);
+});
