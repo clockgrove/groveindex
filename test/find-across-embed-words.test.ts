@@ -4,12 +4,13 @@ import { GroveIndexClient } from "../src/client.ts";
 import { findAcross } from "../src/find-across.ts";
 import { createKey } from "../src/keys.ts";
 import { LocalIndex } from "../src/local.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
 
-async function setup(t: TestContext, first: string) {
+async function setup(t: TestContext, first: string, media = false) {
   const dir = await tempDir("embed-words");
   const indexes: LocalIndex[] = [];
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
@@ -23,7 +24,26 @@ async function setup(t: TestContext, first: string) {
     const embedder = Object.assign(new CountingEmbedder(), { paid: true });
     const index = await LocalIndex.open({ dir, collection, embedder, fields: { kind: "string" } });
     indexes.push(index);
-    await index.put([{ id: "note", markdown: "A red lantern.", fields: { kind: "visible" } }]);
+    if (media) {
+      const image = Buffer.from("A red lantern.");
+      await syncSource(index, {
+        async list() {
+          return [
+            {
+              id: collection,
+              uri: `doc://${collection}`,
+              path: "note.png",
+              version: "1",
+              fields: { kind: "visible" },
+            },
+          ];
+        },
+        async load() {
+          return { bytes: image, views: [{ view: "", image }] };
+        },
+      });
+    } else
+      await index.put([{ id: "note", markdown: "A red lantern.", fields: { kind: "visible" } }]);
     embedder.reset();
     return embedder;
   }
@@ -63,8 +83,8 @@ for (const first of ["enabled", "disabled"]) {
   });
 
   test(`filtered stored examples work with ${first} first`, async (t) => {
-    const { filtered, enabled, disabled } = await setup(t, first);
-    const like = { id: "note" };
+    const { filtered, enabled, disabled } = await setup(t, first, true);
+    const like = { id: "disabled" };
     for (const query of [{ like }, { like, words: "lantern" }]) {
       const result = await findAcross(filtered, query);
       assert.deepEqual(result.hits.map((hit) => hit.collection).sort(), ["disabled", "enabled"]);
