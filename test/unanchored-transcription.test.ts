@@ -50,7 +50,7 @@ test("a refused rebuild keeps every document when audio has no anchor", async (t
   const before = await local.heldDocuments({ ids });
   assert.deepEqual(before.ids, ids);
   await assert.rejects(syncSource(local, source, { rebuild: true }), {
-    details: { reason: "transcriber_not_named" },
+    details: { reason: "transcriber_not_named", transcriber, paid: true, leavesMachine: false },
   });
   assert.deepEqual(await local.heldDocuments({ ids }), before);
   assert.equal(transcribe.mock.callCount(), 1);
