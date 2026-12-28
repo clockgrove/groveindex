@@ -1,4 +1,4 @@
-import type { IndexDescription } from "./contract/description.ts";
+import type { IndexDescription, SpaceDescription } from "./contract/description.ts";
 import type {
   Example,
   FindQuery,
@@ -9,6 +9,7 @@ import type {
 } from "./contract/find.ts";
 import type { Index } from "./contract/index-interface.ts";
 import { readOptions, withDeadline } from "./deadline.ts";
+import { missingExample, skippedExample } from "./example-diagnostics.ts";
 import { GroveIndexError } from "./errors.ts";
 import { RRF_K, type SignalName, fuseGroups, poolFor } from "./find.ts";
 import { sharingWords } from "./query-words.ts";
@@ -70,7 +71,8 @@ const SIGNAL_ORDER: Record<SignalName, number> = {
 };
 
 type Searchable = Pick<IndexDescription, "backend"> & {
-  spaces: { id: string; revision: string }[];
+  spaces: (Pick<SpaceDescription, "id" | "revision"> &
+    Partial<Pick<SpaceDescription, "paid" | "inputs">>)[];
 };
 
 const spaceLabels = (d: Searchable): string[] =>
@@ -131,6 +133,13 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   }
 
   const examples = query.like === undefined ? [] : [query.like].flat();
+  // A filtered first index supplies only labels. Keep its order for ranking.
+  const detailed = described.find((d) => d.spaces[0]?.paid !== undefined);
+  const exampleSpaces =
+    detailed && detailed !== base
+      ? base.spaces.map((space) => detailed.spaces.find((s) => s.id === space.id) ?? space)
+      : base.spaces;
+  const skipped: SpaceLeftOut[] = [];
   const resolved: Example[] = [];
   const callerOf: number[] = [];
   for (const [position, example] of examples.entries()) {
@@ -141,7 +150,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
     }
     let found = false;
     let refused: unknown;
-    for (const space of base.spaces) {
+    spaces: for (const space of exampleSpaces) {
       for (const index of indexes) {
         const vector = await index
           .exampleVector(example, space.id, {
@@ -159,16 +168,14 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
         resolved.push({ vector, space: space.id });
         callerOf.push(position);
         found = true;
-        break;
+        continue spaces;
       }
+      const omission = skippedExample(example, space, query.embedQuery === true);
+      if (omission) skipped.push(omission);
     }
     if (!found) {
       if (refused) throw refused;
-      throw new GroveIndexError(
-        "invalid_input",
-        `No indexed media for ${JSON.stringify(example)}.`,
-        { details: { example } },
-      );
+      throw await missingExample(example, exampleSpaces);
     }
   }
 
@@ -199,9 +206,8 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
   const leftOut = new Map<string, SpaceLeftOut>();
-  for (const r of results)
-    for (const l of r.spacesLeftOut ?? [])
-      leftOut.set(JSON.stringify([l.space, l.input, l.reason]), l);
+  for (const omissions of [...results.map((r) => r.spacesLeftOut ?? []), skipped])
+    for (const l of omissions) leftOut.set(JSON.stringify([l.space, l.input, l.reason]), l);
   const left = leftOut.size > 0 ? { spacesLeftOut: [...leftOut.values()] } : {};
 
   if (query.limit === undefined) {

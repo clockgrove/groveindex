@@ -50,6 +50,7 @@ import type {
 } from "./contract/sync.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
+import { missingExample } from "./example-diagnostics.ts";
 import { checkAllAlone } from "./remove-selector.ts";
 import {
   documentInput,
@@ -594,12 +595,7 @@ export class GroveIndexClient implements Index {
         const vector = await this.exampleVector(example, space.id, { ...budget, filter: access });
         if (vector !== null) found = true;
       }
-      if (!found)
-        throw new GroveIndexError(
-          "invalid_input",
-          `No indexed media for ${JSON.stringify(example)}.`,
-          { details: { example } },
-        );
+      if (!found) throw await missingExample(example, looked);
     }
   }
 
