@@ -36,7 +36,7 @@ test("background compaction makes progress past an oversized first task", async 
   assert.equal((await table.stats()).fragmentStats.lengths.max, FRAGMENT_ROWS);
   const optimize = table.optimize.bind(table);
   t.mock.method(table, "optimize", async (options: Parameters<typeof optimize>[0]) => {
-    assert.equal(options?.compactionOptions?.maxSourceRows, 2 * FRAGMENT_ROWS);
+    assert.equal(options?.compactionOptions?.maxSourceRows, 3 * FRAGMENT_ROWS);
     return optimize(options);
   });
   const result = await mergeFiles(table, 0, true);
