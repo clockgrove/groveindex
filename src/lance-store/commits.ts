@@ -40,7 +40,12 @@ function namesOne(removals: Removal[], cached: CacheRecord[]): boolean {
 
 export abstract class LanceCommits extends LanceCached {
   // Defined by the subjects that build on this one.
-  protected abstract goodbye(where: string, replaced?: boolean, name?: string): Promise<void>;
+  protected abstract goodbye(
+    where: string,
+    replaced?: boolean,
+    name?: string,
+    patch?: boolean,
+  ): Promise<void>;
   protected abstract kept(rows: Pick<Row, "tree" | "sha256" | "vectors">[]): Promise<void>;
 
   private readonly numbering = new AsyncLocalStorage<Numbering>();
@@ -304,7 +309,7 @@ export abstract class LanceCommits extends LanceCached {
     await this.putRows(rows);
   }
 
-  async replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void> {
+  async replacePaths(tree: string, paths: string[], rows: Row[], patch = false): Promise<void> {
     if (!rows.length) return this.removePaths(tree, paths);
     if (!paths.length) return this.putRows(rows);
     const where = pathsWhere(tree, paths);
@@ -313,6 +318,8 @@ export abstract class LanceCommits extends LanceCached {
       await this.goodbye(
         where,
         paths.every((path) => written.has(path)),
+        this.layout.rowsName,
+        patch,
       );
       changes.remove({ tree, paths });
       await this.putRows(rows);

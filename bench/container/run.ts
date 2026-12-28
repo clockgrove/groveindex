@@ -1094,7 +1094,13 @@ async function main() {
       disk.folder ||= folder;
       disk.most = Math.max(disk.most, size - free);
       disk.folderMost = Math.max(disk.folderMost, folder);
-      console.log(`Disk: ${size - free} of ${size} MiB used, the index folder ${folder} MiB`);
+      const pressure = said.split(", ").filter((s) => /^(cpu|io) pressure /.test(s));
+      console.log(
+        [
+          `Disk: ${size - free} of ${size} MiB used, the index folder ${folder} MiB`,
+          ...pressure,
+        ].join(", "),
+      );
     };
     await look();
     const looking = (async () => {

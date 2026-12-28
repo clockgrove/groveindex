@@ -61,6 +61,7 @@ export abstract class LanceRemovals extends LanceRecords {
       media: [],
       unused: false,
       replaced: true,
+      fragments: {},
     };
     return this.removing;
   }
@@ -73,10 +74,12 @@ export abstract class LanceRemovals extends LanceRecords {
     where: string,
     replaced = false,
     name = this.layout.rowsName,
+    patch = false,
   ): Promise<void> {
     const vectors = new Set<string>();
     const media = new Set<string>();
-    let found = false;
+    const files = new Set<number>();
+    const patches = new Map<string, Removal>();
     const ids: Record<string, Set<string>> = {};
     const t = await this.table(name, "read");
     if (!t) return;
@@ -86,10 +89,35 @@ export abstract class LanceRemovals extends LanceRecords {
         : await vectorColumns(t);
     for await (const batch of t
       .query()
-      .where(this.parts(where)!)
-      .select(["tree", "path", "sha256", "viewKind", ...columns])) {
+      .where(where)
+      .withRowId()
+      .select(["tree", "path", "sha256", "viewKind", ...(patch ? [] : columns)])) {
       for (const row of batch) {
-        found = true;
+        const fragment = Number(BigInt(row._rowid) >> 32n);
+        // A patch keeps the vectors and media. Its old fields follow just this document
+        // if a later removal takes one document out of a batch.
+        if (patch) {
+          let record = patches.get(row.path);
+          if (!record) {
+            record = {
+              id: randomUUID(),
+              at: Date.now(),
+              rewrittenAt: 0,
+              vectors: [],
+              media: [],
+              unused: false,
+              replaced: true,
+              patch: true,
+              ids: { [row.tree]: [row.path] },
+              fragments: { [name]: [] },
+            };
+            patches.set(row.path, record);
+          }
+          const held = record.fragments![name]!;
+          if (!held.includes(fragment)) held.push(fragment);
+          continue;
+        }
+        files.add(fragment);
         (ids[row.tree] ??= new Set()).add(row.path);
         const own = cachePrefix(row.tree);
         if (MEDIA_KINDS.includes(row.viewKind)) media.add(own + row.sha256);
@@ -99,13 +127,16 @@ export abstract class LanceRemovals extends LanceRecords {
         }
       }
     }
-    if (!found) return;
+    for (const record of patches.values()) await this.recordRemoval(record);
+    if (!files.size) return;
     const removal = this.startRemoval();
+    const fragments = removal.fragments!;
+    fragments[name] = [...new Set([...(fragments[name] ?? []), ...files])];
     if (!replaced) delete removal.replaced;
     removal.vectors = [...new Set([...removal.vectors, ...vectors])];
     removal.media = [...new Set([...removal.media, ...media])];
     removal.ids = Object.fromEntries(
-      Object.entries(ids).map(([tree, gone]) => [
+      Object.entries({ ...removal.ids, ...ids }).map(([tree, gone]) => [
         tree,
         [...new Set([...(removal.ids?.[tree] ?? []), ...gone])],
       ]),

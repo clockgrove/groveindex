@@ -45,6 +45,13 @@ const UNINDEXED_SHARE = 0.005;
 export const vectorIndexOf = ({ Index }: typeof Lance): Lance.Index =>
   Index.ivfRq({ distanceType: "cosine", numBits: 5 });
 
+export function indexFor(lance: typeof Lance, column: string): Lance.Index {
+  const { Index } = lance;
+  if (column === "_searchText") return Index.fts(FULL_TEXT);
+  if (column === "_row") return Index.bitmap();
+  return column.startsWith("vec_") ? vectorIndexOf(lance) : Index.btree();
+}
+
 export abstract class LanceIndexes extends LanceReads {
   protected vectorIndex(): Lance.Index {
     return vectorIndexOf(this.m.lancedb);
@@ -83,9 +90,6 @@ export abstract class LanceIndexes extends LanceReads {
   }
 
   protected indexOf(column: string): Lance.Index {
-    const { Index } = this.m.lancedb;
-    if (column === "_searchText") return Index.fts(FULL_TEXT);
-    if (column === "_row") return Index.bitmap();
-    return column.startsWith("vec_") ? this.vectorIndex() : Index.btree();
+    return indexFor(this.m.lancedb, column);
   }
 }

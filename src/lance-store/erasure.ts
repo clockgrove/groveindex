@@ -4,7 +4,7 @@ import { cachePrefix } from "../embedder.ts";
 import { PARTS } from "../documents-table.ts";
 import { deleted, syncFolders } from "../durable.ts";
 import { BESIDE } from "../ledger.ts";
-import { tryLock } from "../ledger-lock.ts";
+
 import { fingerprint, type Removal, type RemovalStatus } from "../removal.ts";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -36,9 +36,18 @@ export abstract class LanceErasure extends LanceBeside {
           const removal = this.startRemoval();
           const ids = new Set(removal.ids?.[tree]);
           const t = await this.table(name, "read");
-          const documents = `_row = 'document' AND tree = ${sqlString(tree)}`;
-          for await (const batch of t!.query().where(documents).select(["path"]))
-            for (const { path } of batch) ids.add(path);
+
+          const fragments = new Set(removal.fragments![name]);
+          for await (const batch of t!
+            .query()
+            .where(`tree = ${sqlString(tree)}`)
+            .withRowId()
+            .select(["path", "_row"]))
+            for (const { path, _row, _rowid } of batch) {
+              if (_row === "document") ids.add(path);
+              fragments.add(Number(BigInt(_rowid) >> 32n));
+            }
+          removal.fragments![name] = [...fragments];
           removal.ids = { ...removal.ids, [tree]: [...ids] };
           await this.recordRemoval(removal);
         }
@@ -90,11 +99,8 @@ export abstract class LanceErasure extends LanceBeside {
    * are compared whole before it, as saves wait for the lock. Nothing when another upkeep came
    * between.
    */
-  private async erasable(
-    turn: Turn,
-    alone?: { release(): Promise<void> },
-  ): Promise<Removal[] | undefined> {
-    const names = alone ? [] : await this.aside();
+  private async erasable(turn: Turn): Promise<Removal[] | undefined> {
+    const names = await this.aside();
     if (names.length && !names.includes(this.layout.rowsName)) {
       const found = await this.findStale(names, async (read) => {
         const brief = await this.alone(turn);
@@ -108,12 +114,12 @@ export abstract class LanceErasure extends LanceBeside {
       });
       if (!found) return undefined;
     }
-    const held = alone ?? (await this.alone(turn));
+    const held = await this.alone(turn);
     if (!held) return undefined;
     try {
       return (await this.clearAside()) ? await this.removals() : undefined;
     } finally {
-      if (!alone) await held.release();
+      await held.release();
     }
   }
 
@@ -142,31 +148,15 @@ export abstract class LanceErasure extends LanceBeside {
     const turn: Turn = { held: await this.waited("upkeep"), did: [] };
     const began = performance.now();
     try {
-      return await this.eraseWith(turn, options);
-    } finally {
-      this.tended(began, turn.did);
-    }
-  }
-
-  private async eraseWith(turn: Turn, options: EraseOptions): Promise<RemovalStatus> {
-    try {
       return await this.eraseNow(turn, options);
     } catch (error) {
       this.untidy = true;
       if (!isConflict(error)) throw error;
+      this.tendLater();
+      return this.removal();
     } finally {
       turn.held?.release();
-    }
-    // A save won the commit. This try runs alone, and takes the step lock first, as every holder
-    // of both does.
-    const alone = await this.hold();
-    turn.held = tryLock(this.dir, "upkeep");
-    try {
-      if (!turn.held) return await this.removal();
-      return await this.eraseNow(turn, options, alone);
-    } finally {
-      turn.held?.release();
-      await alone.release();
+      this.tended(began, turn.did);
     }
   }
 
@@ -222,16 +212,7 @@ export abstract class LanceErasure extends LanceBeside {
     if (failures.length) this.onUndeleted?.(failures[0]);
   }
 
-  /**
-   * `alone` is the step lock, when the caller holds it: it is let go once the files are written.
-   * With `briefly` it is taken for the steps alone that a save can win a conflict with.
-   */
-  protected async eraseNow(
-    turn: Turn,
-    options: EraseOptions = {},
-    alone?: { release(): Promise<void> },
-    briefly = false,
-  ): Promise<RemovalStatus> {
+  protected async eraseNow(turn: Turn, options: EraseOptions = {}): Promise<RemovalStatus> {
     await this.commit();
     await this.dropKept(turn.did, options.now);
     await this.leaveEarlier(await this.leftover(), undefined, turn.did);
@@ -246,10 +227,28 @@ export abstract class LanceErasure extends LanceBeside {
     const atOnce = o.removed;
     let due = unwritten(free);
     if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
-      const found = await this.erasable(turn, alone);
+      const found = await this.erasable(turn);
       if (!found) return this.removal();
       held = found;
       due = unwritten(await freeOf(held));
+      // A patch has its own deadline, unless this removal also takes its document.
+      const removed = new Map<string, Set<string>>();
+      for (const record of due)
+        if (!record.replaced)
+          for (const [tree, paths] of Object.entries(record.ids ?? {})) {
+            const ids = removed.get(tree) ?? new Set<string>();
+            for (const path of paths) ids.add(path);
+            removed.set(tree, ids);
+          }
+      if (!o.now || due.some((r) => !r.replaced))
+        due = due.filter(
+          (r) =>
+            !r.patch ||
+            this.ripe(r) ||
+            Object.entries(r.ids ?? {}).some(([tree, paths]) =>
+              paths.some((path) => removed.get(tree)?.has(path)),
+            ),
+        );
     } else due = [];
     // After the records are read, so that it covers each. Work that only a later release can read
     // may hold a removed document. Then nothing here says that the document is erased, until that
@@ -257,8 +256,7 @@ export abstract class LanceErasure extends LanceBeside {
     if (due.length > 0 && (await this.trimQueue())) {
       await this.forget(due);
       await this.settleLedger(due);
-      if ((await this.rewrite(briefly ? turn : undefined, turn.did)) === false)
-        return this.removal();
+      if ((await this.rewrite(turn, due)) === false) return this.removal();
       // No earlier than its last versions, also when the clock was set back meanwhile.
       let rewrittenAt = Date.now();
       for (const name of await this.tablesHeld())
@@ -272,7 +270,7 @@ export abstract class LanceErasure extends LanceBeside {
       });
     }
     // What follows waits for running searches, and one by example can need the step lock.
-    await alone?.release();
+
     const cutoff = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
     if (done.length === 0 && !o.now) return this.removal();

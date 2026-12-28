@@ -65,7 +65,7 @@ export async function compact(
           : undefined;
     }
   }
-  return mergeFiles(t, replacedBefore);
+  return mergeFiles(t, replacedBefore, lazily);
 }
 
 /**
@@ -75,26 +75,13 @@ export async function compact(
  */
 export function mergeFiles(t: Lance.Table, replacedBefore: number, background = false) {
   return pastNoVectors(t, replacedBefore, async (before) => {
-    const budget = 2 * FRAGMENT_ROWS;
-    const optimize = (limited: boolean) =>
-      t.optimize({
-        cleanupOlderThan: new Date(before),
-        compactionOptions: {
-          targetRowsPerFragment: FRAGMENT_ROWS,
-          ...(limited && { maxSourceRows: budget }),
-        },
-      });
-    const first = await optimize(background);
-    if (!background || first.compaction.fragmentsRemoved || (await t.stats()).numRows <= budget)
-      return first;
-
-    // Lance takes whole tasks in order. An oversized first task would block
-    // every later pass. Let Lance try once without the limit, keeping the
-    // cleanup counts from the first pass even if there were no candidates.
-    const next = await optimize(false);
-    next.prune.bytesRemoved += first.prune.bytesRemoved;
-    next.prune.oldVersionsRemoved += first.prune.oldVersionsRemoved;
-    return next;
+    return t.optimize({
+      cleanupOlderThan: new Date(before),
+      compactionOptions: {
+        targetRowsPerFragment: FRAGMENT_ROWS,
+        ...(background && { maxSourceRows: 2 * FRAGMENT_ROWS }),
+      },
+    });
   });
 }
 
@@ -142,7 +129,9 @@ async function touchVector(t: Lance.Table, column: string): Promise<void> {
 
 export const isConflict = (error: unknown) =>
   error instanceof Error &&
-  /Retryable commit conflict|preempted by concurrent/i.test(error.message);
+  /Retryable commit conflict|preempted by concurrent|too many concurrent writers/i.test(
+    error.message,
+  );
 
 /**
  * The folder's upkeep lock as one call holds it, or nothing while that call gives it up. It is

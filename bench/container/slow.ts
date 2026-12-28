@@ -1,6 +1,7 @@
 /** The slowest saves, with what the server's log says ran beside each. */
 
 interface Piece {
+  failed?: boolean;
   startedAt: number;
   latencyMs: number;
 }
@@ -39,6 +40,7 @@ export async function saySlowest(
  * Without a log it says nothing of what ran beside them.
  */
 export function slowest(saves: Save[], log: string | undefined, most = 10): string[] {
+  const failures: string[] = [];
   const work = (log ?? "").split("\n").flatMap((line) => {
     // The first line can be cut short, and the server prints some plain ones.
     if (!line.startsWith("{") || !line.endsWith("}")) return [];
@@ -46,6 +48,9 @@ export function slowest(saves: Save[], log: string | undefined, most = 10): stri
       JSON.parse(line);
     const { time, event, latencyMs } = entry;
     if (event !== "upkeep" && event !== "publish") return [];
+    if (event === "upkeep")
+      for (const piece of entry.work ?? [])
+        if (piece.failed) failures.push(JSON.stringify({ ...entry, work: [piece] }));
     // A single upkeep may build several columns and then merge two tables.
     // Older servers logged only the window of the whole upkeep.
     if (
@@ -61,7 +66,7 @@ export function slowest(saves: Save[], log: string | undefined, most = 10): stri
     const to = Date.parse(time);
     return [{ line, from: to - latencyMs, to }];
   });
-  return saves
+  const lines = saves
     .toSorted((a, b) => Number(!!b.failed) - Number(!!a.failed) || b.ms - a.ms)
     .slice(0, most)
     .flatMap(({ what, at, ms, failed }) => {
@@ -75,4 +80,5 @@ export function slowest(saves: Save[], log: string | undefined, most = 10): stri
           : ["  Beside it: nothing logged."]),
       ];
     });
+  return failures.length ? [...lines, "Failed upkeep work", ...failures] : lines;
 }

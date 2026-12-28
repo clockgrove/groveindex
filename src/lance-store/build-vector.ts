@@ -9,23 +9,23 @@ let warned = false;
  * worker threads share the native runtime too. Give the build its own process and
  * let the OS favour saves. The caller keeps the folder's upkeep lock until exit.
  */
-export async function buildVector(
+export async function buildIndex(
   dir: string,
   table: string,
-  column: string,
+  column: string | undefined,
   inProcess: () => Promise<void>,
 ): Promise<Timing | void> {
   const fallback = () => {
     if (!warned) {
       warned = true;
-      console.warn("Vector index worker could not start. Building the index in-process.");
+      console.warn("Index worker could not start. Building the index in-process.");
     }
     return inProcess();
   };
   let child: ChildProcess;
   try {
     const worker = new URL("./vector-worker" + extname(import.meta.filename), import.meta.url);
-    child = fork(worker, [dir, table, column], { execArgv: [] });
+    child = fork(worker, column ? [dir, table, column] : [dir, table], { execArgv: [] });
   } catch {
     return fallback();
   }
@@ -46,7 +46,7 @@ export async function buildVector(
       else if (typeof result === "string") reject(new Error(result));
       else if (failure) reject(failure);
       else if (code === 0 && result) resolve(result);
-      else reject(new Error(`Vector index build ended without a result (${signal ?? code})`));
+      else reject(new Error(`Index build ended without a result (${signal ?? code})`));
     });
   });
 }

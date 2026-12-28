@@ -470,11 +470,11 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
   for (const id of ["a", "b", "c"]) await index.remove(id);
   await store.idle();
   let rewrites = 0;
-  const inner = store as unknown as { rewrite(): Promise<void> };
+  const inner = store as unknown as { rewrite: (typeof store)["rewrite"] };
   const rewrite = inner.rewrite.bind(store);
-  inner.rewrite = () => {
+  inner.rewrite = (...args) => {
     rewrites++;
-    return rewrite();
+    return rewrite(...args);
   };
   const other = saver(t, dir, "put", "o", "8");
   await other.said("saved o0");
@@ -497,7 +497,7 @@ test("an erasure that lost a commit to a save keeps the saves waiting only while
 }, async (t) => {
   const dir = await folder(t);
   const { index, store } = await program(t, dir, { lockTimeoutMs: 5_000 });
-  for (const id of ["a", "b", "c"]) await index.put(note(id));
+  await index.put(["a", "b", "c"].map((id) => note(id)));
   await index.remove("a");
   await store.idle();
   const inner = store as unknown as {
@@ -523,12 +523,12 @@ test("an erasure that lost a commit to a save keeps the saves waiting only while
   assert.deepEqual(await ids(index), ["b", "beside", "c"]);
 });
 
-test("an erasure that loses to a save again keeps the saves waiting for all of its work", {
+test("a later erasure after a conflict still releases the lock during indexing", {
   timeout,
 }, async (t) => {
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
-  for (const id of ["a", "b", "c"]) await index.put(note(id));
+  await index.put(["a", "b", "c"].map((id) => note(id)));
   await index.remove("a");
   await store.idle();
   const inner = store as unknown as {
@@ -539,7 +539,11 @@ test("an erasure that loses to a save again keeps the saves waiting for all of i
   const indexing: boolean[] = [];
   let lost = false;
   inner.rework = async (table, step) => {
-    if (lost && "index" in step) indexing.push(tryLock(dir, "step") === undefined);
+    if (lost && "index" in step) {
+      const free = tryLock(dir, "step");
+      indexing.push(!!free);
+      free?.release();
+    }
     if (!lost) {
       lost = true;
       throw new Error("Retryable commit conflict for version 9");
@@ -548,6 +552,8 @@ test("an erasure that loses to a save again keeps the saves waiting for all of i
   };
   inner.lostUpkeep = true;
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 180_000 });
+  store.upkeepSoon();
+  await store.idle();
   store.upkeepSoon();
   await store.idle();
   assert.ok(indexing.length > 0 && indexing.every(Boolean));
@@ -971,22 +977,20 @@ test("a save needs room for the indexes in use also after one of them could not 
   await index.put(Array.from({ length: 15 }, (_, i) => note(`more${i}`)));
   await store.idle();
   const table = (await store["table"](store["layout"].rowsName, "read"))!;
-  const createIndex = table.createIndex.bind(table);
-  // The disk is full at the last of them.
-  const last = (await table.listIndices()).length;
   for (const work of ["rewrite", "upkeep"]) {
     const before = (await store["measured"]()).indexes;
-    let built = 0;
-    const full = t.mock.method(
-      table,
-      "createIndex",
-      async (...of: Parameters<typeof createIndex>) => {
-        if (++built === last) throw new Error("No space left on device");
-        return createIndex(...of);
-      },
-    );
-    if (work === "rewrite") await assert.rejects(store["rewrite"](), /No space left/);
-    else {
+    if (work === "rewrite") {
+      // The child wrote the indexes, but the step failed before the new size was recorded.
+      const inner = store as unknown as { rework(t: Table, step: object): Promise<void> };
+      const rework = inner.rework.bind(store);
+      const full = t.mock.method(inner, "rework", async (t: Table, step: object) => {
+        await rework(t, step);
+        if (t === table && "index" in step) throw new Error("No space left on device");
+      });
+      await index.remove("n0");
+      await assert.rejects(store.erase({ now: true }), /No space left/);
+      full.mock.restore();
+    } else {
       // An upkeep that merges and then fails.
       await index.put(Array.from({ length: 15 }, (_, i) => note(`again${i}`)));
       const optimize = table.optimize.bind(table);
@@ -998,7 +1002,6 @@ test("a save needs room for the indexes in use also after one of them could not 
       await store["measured"]();
       await assert.rejects(store["tend"](true), /No space left/);
     }
-    full.mock.restore();
     const { indexes } = await store["inUse"]();
     assert.notEqual(indexes, before, work);
     assert.equal((await store["measured"]()).indexes, indexes, work);
@@ -1133,7 +1136,11 @@ async function removing(t: TestContext) {
   await index.put([note("a"), note("b"), note("removed")]);
   await index.remove("removed");
   await store.idle();
-  const own = store as unknown as { rewrite(): Promise<void>; short: boolean; untidy: boolean };
+  const own = store as unknown as {
+    rewrite: (typeof store)["rewrite"];
+    short: boolean;
+    untidy: boolean;
+  };
   return { dir, index, store, own, rewrite: own.rewrite.bind(store) };
 }
 
@@ -1165,10 +1172,10 @@ test("a removal writes no file while the upkeep deletes those without a version"
     asked.resolve();
     return idle();
   });
-  t.mock.method(own, "rewrite", async () => {
+  t.mock.method(own, "rewrite", async (...args: Parameters<typeof rewrite>) => {
     beside ||= deleting;
     asked.resolve();
-    await rewrite();
+    await rewrite(...args);
   });
   await store.erase({ removed: true });
   assert.ok(!beside);
@@ -1179,10 +1186,10 @@ test("an upkeep that comes while a removal is at work leaves the lock to it", {
   timeout,
 }, async (t) => {
   const { dir, index, store, own, rewrite } = await removing(t);
-  t.mock.method(own, "rewrite", async () => {
+  t.mock.method(own, "rewrite", async (...args: Parameters<typeof rewrite>) => {
     await store["tend"](true);
     assert.equal(tryLock(dir, "upkeep"), undefined, "the removal has it");
-    await rewrite();
+    await rewrite(...args);
   });
   await store.erase({ removed: true });
   const free = tryLock(dir, "upkeep");

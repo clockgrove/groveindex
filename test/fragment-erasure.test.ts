@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { Table } from "@lancedb/lancedb";
+import { FRAGMENT_ROWS, isConflict, mergeFiles } from "../src/lance-store/compact.ts";
+import { tryLock } from "../src/ledger-lock.ts";
+import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+
+test("LanceDB's too many concurrent writers is a lost commit", () => {
+  assert.equal(isConflict(new Error("LanceError: Too many concurrent writers")), true);
+  assert.equal(isConflict(new Error("Too many open files")), false);
+});
+
+test("fragment erasure keeps patch-only files and yields to a first-try patch between steps", async (t) => {
+  const dir = await tempDir("fragment-erasure");
+  cleanupLast(t, dir);
+  const options = { dir, embedder: new ScriptedEmbedder(), fields: { size: "number" as const } };
+  const first = await LocalIndex.open(options);
+  const word = "uniquelygonecobalt";
+  for (const group of ["a", "b", "c"]) {
+    await first.put(
+      Array.from({ length: 8 }, (_, i) => ({
+        id: group + i,
+        markdown: group === "a" && i === 0 ? word : "ordinary text " + group + i,
+        fields: { size: 0 },
+      })),
+    );
+  }
+  // More than a tenth of each original file is now dead. The removed document
+  // has bytes both in its original file and in the first patch's file.
+  for (const group of ["a", "b", "c"]) await first.patch([group + "0", group + "1"], { size: 1 });
+  await first.remove("a0");
+  await first.close();
+
+  const index = await LocalIndex.open(options);
+  const store = index.lanceStore!;
+  await store.idle();
+  const table = (await store["table"](store.layout.rowsName, "read"))!;
+  const file = async (id: string) => {
+    const [row] = await table
+      .query()
+      .where(`_row = 'part' AND id = '${id}'`)
+      .select(["_rowid"])
+      .toArray();
+    return Number(BigInt(row._rowid) >> 32n);
+  };
+  const ids = ["a1", "a2", "b1", "b2", "c1", "c2"];
+  const before = await Promise.all(ids.map(file));
+  assert.equal(new Set(before).size, 6);
+  const indexes = await table.listIndices();
+  assert.ok(indexes.length > 0);
+  let steps = 0,
+    patches = 0,
+    attempts = 0;
+  const merge = table.mergeInsert.bind(table);
+  t.mock.method(table, "mergeInsert", (...args: Parameters<typeof merge>) => {
+    attempts++;
+    return merge(...args);
+  });
+  const coverage = async () => {
+    assert.equal((await table.listIndices()).length, indexes.length);
+    for (const { name } of indexes) {
+      const stats = await table.indexStats(name);
+      assert.ok(stats && stats.numUnindexedRows <= FRAGMENT_ROWS + 2 * patches, name);
+    }
+  };
+  const inner = store as unknown as { rework(t: Table, step: object): Promise<void> };
+  const rework = inner.rework.bind(store);
+  t.mock.method(inner, "rework", async (t: Table, step: object) => {
+    if (t === table && "index" in step && steps === 1 && patches === 0) {
+      assert.equal((await index.patch(["b3"], { size: 2 })).patched, 1);
+      patches++;
+    }
+    if (t === table && "files" in step) {
+      assert.equal(tryLock(dir, "step"), undefined);
+      steps++;
+    }
+    await rework(t, step);
+    if (t === table) await coverage();
+  });
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  assert.deepEqual({ steps, patches, attempts }, { steps: 2, patches: 1, attempts: 1 });
+  const after = await Promise.all(ids.map(file));
+  assert.deepEqual(
+    ids.filter((_, i) => after[i] !== before[i]),
+    ["a1", "a2"],
+  );
+  assert.ok((await table.stats()).fragmentStats.lengths.max <= FRAGMENT_ROWS);
+  assert.equal((await mergeFiles(table, 0, true)).merged, true);
+  await index.close();
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    assert.equal((await readFile(path)).includes(word), false, path);
+  }
+});

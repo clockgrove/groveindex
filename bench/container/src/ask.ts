@@ -1,16 +1,20 @@
 /** Shell scripts that ask the machine of a running server about it. */
 
 /** The last lines of the server's log that match. Fails when the log cannot be read, not when none do. */
-const logged = (pattern: string, most: number, log: string) => `found=$(grep -E '${pattern}' ${log})
+const logged = (
+  pattern: string,
+  log: string,
+  most?: number,
+) => `found=$(grep -E '${pattern}' ${log})
   status=$?
   [ $status -le 1 ] || exit $status
-  printf '%s\\n' "$found" | tail -n ${most}`;
+  printf '%s\\n' "$found"${most ? ` | tail -n ${most}` : ""}`;
 
 const LOG = "/tmp/server.log";
 /** The log's lines of upkeeps and slow publishes. */
-export const work = (log = LOG) => logged('"event":"(upkeep|publish)"', 5000, log);
+export const work = (log = LOG) => logged('"event":"(upkeep|publish)"', log);
 /** The last requests that failed, as the server logged them: request, id and reason. */
-export const failures = (log = LOG) => logged('"failure":', 5, log);
+export const failures = (log = LOG) => logged('"failure":', log, 5);
 
 /** The index folder's files, newest first, how many data files each table has, and those its newest version names in vain. */
 export const FILES = `cd /data
@@ -33,6 +37,14 @@ export const MACHINE = `cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | 
   awk '/MemTotal/ { print "memory " int($2 / 1024) " MiB" }' /proc/meminfo
   df -Pm /data | awk 'NR == 2 { print "disk " $2 " MiB, free " $4 " MiB" }'
   echo "index $(du -sm /data 2>/dev/null | cut -f1) MiB"
+  for resource in cpu io; do
+    file=/proc/pressure/$resource
+    if [ -r "$file" ]; then
+      awk -v r="$resource" '{print r " pressure " $0}' "$file"
+    else
+      echo "$resource pressure unavailable"
+    fi
+  done
   for p in $(grep -la 'gid[x]' /proc/[0-9]*/cmdline); do
     awk -v up="$(cut -d. -f1 /proc/uptime)" '{ print "server up " up - int($22 / 100) " s" }' "\${p%cmdline}stat"
   done 2>/dev/null | sort -k3 -n | tail -1`;

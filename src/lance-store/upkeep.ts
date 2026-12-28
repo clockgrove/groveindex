@@ -16,7 +16,7 @@ import {
   slowsLookups,
 } from "./compact.ts";
 import { LanceErasure } from "./erasure.ts";
-import { buildVector } from "./build-vector.ts";
+import { buildIndex } from "./build-vector.ts";
 import { noted } from "./work.ts";
 
 /** What one upkeep did, and how long it worked, when it had something to do. Its waits do not count. */
@@ -56,8 +56,7 @@ export abstract class LanceUpkeep extends LanceErasure {
   protected lookTimer?: NodeJS.Timeout;
   /** An upkeep that had to run alone did not get the step lock. The next one runs, due or not. */
   private putOff = false;
-  /** A second loss calls for exclusive erasure. */
-  private lostAgain = false;
+
   /** No upkeep of this program has yet deleted what an earlier program left. */
   private starting = true;
 
@@ -296,7 +295,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       return alone?.release();
     }
     const turn: Turn = { held, did: took.did };
-    let inErasure = false;
+
     const work = async () => {
       const { rowsName } = this.layout;
       const cutoff = Date.now() - KEEP_VERSIONS_MS;
@@ -328,6 +327,10 @@ export abstract class LanceUpkeep extends LanceErasure {
       // beside it just as they do on the first attempt.
       await alone?.release();
       alone = undefined;
+      if (erasing) {
+        await this.eraseNow(turn);
+        if (!turn.held) return;
+      }
       const t = behind ?? (this.short ? await this.table(rowsName, "read") : undefined);
       if (t || uncovered) this.usage = undefined;
       // An upkeep can write the whole table again. Without the room for that it only deletes.
@@ -336,11 +339,12 @@ export abstract class LanceUpkeep extends LanceErasure {
         try {
           if (low) await this.pruneHeld(turn.did, rowsName, cutoff);
           else {
+            if (!(await this.splitLarge(turn, rowsName, t))) return;
             for (const column of await this.vectorsDue(t)) {
               const inProcess = () =>
                 t.createIndex(column, { config: this.vectorIndex(), replace: true });
               await noted(turn.did, { kind: "indexes", table: rowsName, t, column }, () =>
-                now ? inProcess() : buildVector(this.dir, rowsName, column, inProcess),
+                now ? inProcess() : buildIndex(this.dir, rowsName, column, inProcess),
               );
             }
             const { before } = await this.staying(rowsName, t, cutoff);
@@ -356,6 +360,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       if (cache && (t || uncovered)) {
         if (low) await this.pruneHeld(turn.did, "vectors", cutoff);
         else {
+          if (!(await this.splitLarge(turn, "vectors", cache))) return;
           const { before } = await this.staying("vectors", cache, cutoff);
           await noted(turn.did, { kind: "merge", table: "vectors", t: cache }, () =>
             compact(cache, this.folderOf("vectors"), before, !now),
@@ -367,19 +372,7 @@ export abstract class LanceUpkeep extends LanceErasure {
         if (!t || name !== rowsName) await this.pruneHeld(turn.did, name, cutoff);
       // The copy takes the new files now, so that the files they replace can go.
       if ((t || uncovered || outgrown.length) && this.copy?.savedInCopy) this.copy.soon();
-      if (erasing) {
-        // An erasure builds every index again, which takes long in a large index: the saves wait
-        // for its short steps only, unless that was not enough.
-        const briefly = this.lostUpkeep && !this.lostAgain;
-        if (this.lostAgain) {
-          const exclusive = await this.alone(turn);
-          if (!exclusive) return;
-          alone = exclusive;
-        }
-        inErasure = true;
-        await this.eraseNow(turn, {}, alone, briefly);
-      }
-      this.lostUpkeep = this.lostAgain = false;
+      this.lostUpkeep = false;
     };
     try {
       await this.atWork(turn, took, work);
@@ -389,10 +382,10 @@ export abstract class LanceUpkeep extends LanceErasure {
       this.lookDue = true;
       if (!isConflict(error)) throw error;
       const repeated = this.lostUpkeep;
-      this.lostAgain = inErasure && repeated;
+
       this.lostUpkeep = true;
       // A retry can now lose another merge. Avoid spinning on a busy table.
-      if (repeated && !inErasure) {
+      if (repeated) {
         this.putOff = true;
         this.lookLater(Date.now() + LOOK_GAP_MS);
       } else this.tendAgain = true;
