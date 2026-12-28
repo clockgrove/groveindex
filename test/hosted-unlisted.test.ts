@@ -50,15 +50,20 @@ test("TwelveLabs refuses an unsupported model before sending", async (t) => {
   assert.equal(send.mock.callCount(), 0);
 });
 
-for (const [route, vendor, field] of [
-  ["gateway", "openai", "dimensions"],
-  ["gateway", "google", "outputDimensionality"],
+for (const [route, vendor, field, model = "embedding-preview"] of [
+  ["gateway", "alibaba", "dimensions", "qwen3-embedding-4b"],
+  ["gateway", "amazon", "dimensions", "titan-embed-text-v2"],
   ["gateway", "cohere", "outputDimension"],
+  ["gateway", "google", "outputDimensionality"],
+  ["gateway", "mistral", "outputDimension", "codestral-embed"],
+  ["gateway", "openai", "dimensions"],
+  ["gateway", "perplexity", "dimensions", "pplx-embed-v1-4b"],
+  ["gateway", "voyage", "outputDimension", "voyage-4"],
   ["cohere", "cohere", "output_dimension"],
+  ["mistral", "mistral", "output_dimension", "codestral-embed"],
   ["voyage", "voyage", "output_dimension"],
 ] as const) {
   test(`${route}/${vendor} sends the requested dimension for an unlisted model`, async () => {
-    const model = "embedding-preview";
     let size: unknown;
     const embedder = hostedEmbedder({
       ...options,
@@ -86,7 +91,7 @@ for (const [route, vendor, field] of [
                 object: "list",
                 data: [{ object: "embedding", embedding, index: 0 }],
                 model,
-                usage: { total_tokens: 1 },
+                usage: { prompt_tokens: 1, total_tokens: 1 },
               },
         );
       }) as typeof fetch,
@@ -95,3 +100,17 @@ for (const [route, vendor, field] of [
     assert.equal(size, dimension);
   });
 }
+
+test("gateway refuses an unknown dimension option before sending", async (t) => {
+  const send = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ embeddings: [embedding], usage: { tokens: 1 } }),
+  );
+  const embedder = hostedEmbedder({
+    ...options,
+    route: "gateway",
+    vendor: "unknown",
+    model: "embedding-preview",
+  });
+  await assert.rejects(embedder.embedTexts(["a"]), { code: "invalid_input" });
+  assert.equal(send.mock.callCount(), 0);
+});
