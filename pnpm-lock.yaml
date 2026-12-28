@@ -178,8 +178,8 @@ importers:
         specifier: 3.1194.0
         version: 3.1194.0
       '@clockgrove/groveconvert':
-        specifier: ^1.10.6
-        version: 1.10.6(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)
+        specifier: ^1.10.7
+        version: 1.10.7(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)
       '@clockgrove/grovestore':
         specifier: ^1.0.1
         version: 1.0.1(@aws-sdk/client-s3@3.1194.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1194.0)(@aws-sdk/s3-request-presigner@3.1194.0)
@@ -522,8 +522,8 @@ packages:
   '@borewit/text-codec@0.2.3':
     resolution: {integrity: sha512-49CycTz1aAZmvFcwkeFyhud1HUmRIB5Tabf7ALV+VA4Iu85MTfz2cUwzPagMFAdVBvrWdkCxG67I30tUwwpKsw==}
 
-  '@clockgrove/groveconvert@1.10.6':
-    resolution: {integrity: sha512-9Enbr0cudUJSM+kG/S7BkXG9Q1m6AfuJNkmvVGS8HIs3wRUa+TnG11/+LyTnCnQ1/RiuTePGMkJDKvxHkamkBg==}
+  '@clockgrove/groveconvert@1.10.7':
+    resolution: {integrity: sha512-q4Vabk11wBWv4LJQp5l+78jA35Cf9KH0bbdsJ+rBZ35lJ23jUqCJF1bmER5phtkwVWV0e9RoyZEhXPVGDxrDfg==}
     engines: {node: '>=26'}
     hasBin: true
     peerDependencies:
@@ -2287,8 +2287,8 @@ packages:
     resolution: {integrity: sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==}
     engines: {node: '>= 0.10'}
 
-  read-excel-file@9.3.29:
-    resolution: {integrity: sha512-0O8CPvdx5UpuDTvIu8R377i0YKVlcY9t/WEifi5N4pD39GPm6JbIZ6Z0JhthUIrfiz4YbRxyIRA11ihIPw7mvQ==}
+  read-excel-file@9.3.30:
+    resolution: {integrity: sha512-F+4kZcf8AxMAPWRbs3KmoEXhch0ZcLZxhmqdxYdalZtGDW59Al5LA6CCHvds04HdNEf8mOsyeBBpPdIxN4UuDw==}
     engines: {node: '>=18'}
 
   readable-stream@3.6.2:
@@ -2928,7 +2928,7 @@ snapshots:
 
   '@borewit/text-codec@0.2.3': {}
 
-  '@clockgrove/groveconvert@1.10.6(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)':
+  '@clockgrove/groveconvert@1.10.7(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)':
     dependencies:
       '@firecrawl/anydoc-wasm': 0.2.5
       '@firecrawl/pdf-inspector-wasm': 1.27.2
@@ -2957,7 +2957,7 @@ snapshots:
       micromark-util-types: 2.0.3
       papaparse: 5.7.2
       postal-mime: 4.2.1
-      read-excel-file: 9.3.29
+      read-excel-file: 9.3.30
       rtf-stream-parser: 4.0.0
       saxen: 12.1.0
       semver: 7.8.6
@@ -4667,7 +4667,7 @@ snapshots:
       iconv-lite: 0.7.3
       unpipe: 1.0.0
 
-  read-excel-file@9.3.29:
+  read-excel-file@9.3.30:
     dependencies:
       fflate: 0.8.4
       saxen: 12.1.0
