@@ -3,7 +3,13 @@ import { checkDeadline, type ReadOptions } from "../deadline.ts";
 import type { PendingResult, Price, SyncRequest } from "../contract/sync.ts";
 import { type Embedder, hostedOf } from "../embedder.ts";
 import { pricesFor, priceOf, type Units } from "../hosted/prices.ts";
-import { type Changes, type Measure, pendingWork, type PendingWork } from "../indexer.ts";
+import {
+  type Changes,
+  type Measure,
+  pendingWork,
+  type PendingWork,
+  type SpaceWork,
+} from "../indexer.ts";
 import type { Source } from "../source.ts";
 import type { IndexState } from "./state.ts";
 import { documents, originOf, pushed, checkListing } from "./sent.ts";
@@ -71,9 +77,9 @@ export function measure(e: Embedder): Measure | undefined {
 
 export function priced(
   index: Pick<IndexState, "spaces">,
-  work: Pick<PendingWork, "spaces">,
+  work: { spaces: (SpaceWork & { canary?: boolean })[] },
 ): Pick<PendingResult, "spaces" | "price"> {
-  const spaces: PendingResult["spaces"] = work.spaces.map(({ measured, ...w }) => {
+  const spaces: PendingResult["spaces"] = work.spaces.map(({ measured, canary, ...w }) => {
     const e = index.spaces.find((x) => x.id === w.space);
     const hosted = e && hostedOf(e);
     if (!hosted) return w;
@@ -86,7 +92,11 @@ export function priced(
       video: w.video,
       ...measured,
     };
-    const price = priceOf(units, pricesFor(hosted.route, hosted.vendor, hosted.model));
+    // Reindex reports document texts only. A check sentence alone still incurs a charge.
+    const price = priceOf(
+      canary ? { ...units, texts: units.texts + 1 } : units,
+      pricesFor(hosted.route, hosted.vendor, hosted.model),
+    );
     return { ...w, units, price };
   });
   const price: Price = spaces.some((s) => s.price === "unknown")

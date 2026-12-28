@@ -9,7 +9,7 @@ import { reading, viewSamples } from "./media.ts";
 import { unknownLanguage } from "./speech.ts";
 import { plainDocument, wrapMarkdown } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
-import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
+import { isHosted, pendingCanary, storeCanaries } from "./canary.ts";
 import {
   type Embedder,
   type EmbedderInput,
@@ -872,14 +872,10 @@ export async function pendingWork(o: {
       } else work.texts++;
     }
     checkDeadline();
-    if (isHosted(space) && !(await storedCanary(store, space))) {
+    const canary = await pendingCanary(store, space);
+    if (canary) {
       work.texts++;
-      todo.push({
-        sha256: sha256Hex(CANARY_TEXT),
-        view: CANARY_VIEW,
-        modality: "text",
-        content: CANARY_TEXT,
-      });
+      todo.push(canary);
     }
     checkDeadline();
     const m = o.measure?.(space);
