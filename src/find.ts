@@ -929,18 +929,18 @@ export async function sharedFresh(
   return changedSince !== undefined && !(await changedSince(built.head));
 }
 
-/** Filter before the row limit so transcript segments cannot crowd out media. */
+/** Read all matching media rows: earlier views may lack a vector in this space. */
 export async function storedVector(
   store: Store,
   space: string,
-  query: { filter: FilterTerm[]; limit: number; modality?: "image" | "audio" },
+  query: { filter: FilterTerm[]; modality?: "image" | "audio" },
 ): Promise<Float32Array | undefined> {
   checkDeadline();
   const hits = await store.query({
     filter: query.filter,
     kinds: query.modality ? [query.modality] : ["image", "audio"],
     vectors: true,
-    limit: query.limit,
+    limit: Number.MAX_SAFE_INTEGER,
   });
   return hits.find((h) => h.row.vectors?.[space])?.row.vectors?.[space];
 }
@@ -967,7 +967,6 @@ export async function storedImageVector(
         ...(o.allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
         { field: "sha256", op: "=", value: sha256 },
       ],
-      limit: 50,
     });
     if (vec) return vec;
   }
@@ -993,7 +992,6 @@ export async function outliers(
           { field: "id", op: "=", value: id },
           ...filter,
         ],
-        limit: 50,
       });
       if (vector) {
         members.push({ id, vector });
@@ -1315,7 +1313,6 @@ export class SearchIndex {
           ...(allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
           { field, op: "=", value },
         ],
-        limit: 50,
       });
       if (vec) return vec;
     }

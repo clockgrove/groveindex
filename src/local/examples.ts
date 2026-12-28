@@ -60,7 +60,6 @@ async function vectorIn(
             { field: "sha256", op: "=", value: sha256Hex(bytes) },
           ],
           modality,
-          limit: 1000,
         })) ?? null
       );
     }
@@ -78,7 +77,6 @@ async function vectorIn(
         ...filter,
         { field, op: "=", value },
       ],
-      limit: 1000,
     })) ?? null
   );
 }
