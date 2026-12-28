@@ -12,8 +12,9 @@ import {
   type RouteCost,
   type RouteFactory,
   type RouteName,
-  rateLimitedFrom,
+  statusFrom,
 } from "../route.ts";
+import { retryLimited, waitMs } from "./retry.ts";
 
 type EmbeddingModel = Parameters<typeof Ai.embedMany>[0]["model"];
 type ProviderOptions = Parameters<typeof Ai.embedMany>[0]["providerOptions"];
@@ -34,18 +35,10 @@ interface Built {
   cost?: (result: EmbedResult) => RouteCost | undefined;
 }
 
-/** Wraps a lazily built SDK model in the route contract; the SDK keeps its default retries. */
+/** Wraps a lazily built SDK model in the route contract. */
 function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>): RouteFactory {
   return (ctx) => {
     const takes = ctx.inputs ?? catalogModel(route, ctx.vendor, ctx.model)?.inputs ?? ["text"];
-    // Some SDKs (the gateway's) drop a 429's headers from the error they throw; keep them here.
-    let limited: Headers | undefined;
-    const seeing: typeof fetch = async (input, init) => {
-      const res = await ctx.fetch(input, init);
-      if (res.status === 429) limited = new Headers(res.headers);
-      return res;
-    };
-    let built: Promise<Built> | undefined;
     const client: RouteClient = {
       async embed(kind: EmbedderInput, items) {
         if (!takes.includes(kind)) {
@@ -54,26 +47,46 @@ function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>
             `${ctx.model} on the ${route} route does not embed ${kind}`,
           );
         }
-        built ??= build({ ...ctx, fetch: seeing });
-        const b = await built;
+        // Gateway can drop response headers. Keep them local to this embed, even for concurrent calls.
+        let response: Response | undefined;
+        const b = await build({
+          ...ctx,
+          async fetch(input, init) {
+            response = undefined;
+            response = await ctx.fetch(input, init);
+            return response;
+          },
+        });
         const call: Call = b.call?.(kind, items) ?? {
           values: items as string[],
           ...(b.providerOptions ? { providerOptions: b.providerOptions } : {}),
         };
         const { embedMany } = await loadPeer<typeof Ai>("ai");
-        try {
-          const result = await embedMany({
-            model: b.model,
-            values: call.values,
-            ...(call.providerOptions ? { providerOptions: call.providerOptions } : {}),
-          });
-          const cost = b.cost?.(result);
-          if (cost) ctx.record?.(cost);
-          return result.embeddings;
-        } catch (err) {
-          if (limited && rateLimitedFrom(err)) throw new HttpStatusError(429, limited);
-          throw err;
-        }
+        // The SDK discards waits of a minute or more. Use one retry budget for all failures.
+        const result = await retryLimited(
+          async () => {
+            try {
+              return await embedMany({
+                model: b.model,
+                values: call.values,
+                maxRetries: 0,
+                ...(call.providerOptions ? { providerOptions: call.providerOptions } : {}),
+              });
+            } catch (err) {
+              if (response?.status === 429 && statusFrom(err) === 429) {
+                throw new HttpStatusError(429, response.headers);
+              }
+              throw err;
+            }
+          },
+          (error, attempt) =>
+            error instanceof Error && "isRetryable" in error && error.isRetryable === true
+              ? waitMs(response?.headers, 2000 * 2 ** attempt)
+              : undefined,
+        );
+        const cost = b.cost?.(result);
+        if (cost) ctx.record?.(cost);
+        return result.embeddings;
       },
     };
     return client;
@@ -124,22 +137,45 @@ type VendorOf<Id> = Id extends `${infer Vendor}/${string}` ? Vendor : never;
 const dimensions = (dimensions: number) => ({ dimensions });
 const outputDimension = (outputDimension: number) => ({ outputDimension });
 const sizeOptions = {
-  alibaba: dimensions,
-  amazon: dimensions,
+  alibaba: null,
+  amazon: null,
   cohere: outputDimension,
   google: (outputDimensionality: number) => ({ outputDimensionality }),
   mistral: outputDimension,
   openai: dimensions,
   perplexity: dimensions,
   voyage: outputDimension,
-} satisfies Record<VendorOf<GatewayEmbeddingModelId>, (size: number) => Record<string, number>>;
+} satisfies Record<
+  VendorOf<GatewayEmbeddingModelId>,
+  null | ((size: number) => Record<string, number>)
+>;
 
-function gatewaySize({ vendor, model, dimension }: RouteContext) {
-  if (!Object.hasOwn(sizeOptions, vendor)) {
-    throw new GroveIndexError("invalid_input", `Unknown gateway dimension option for ${vendor}`);
-  }
+function gatewaySize({ vendor, model, dimension }: RouteContext): NonNullable<ProviderOptions> {
   if (!resizable(catalogModel("gateway", vendor, model))) return {};
-  return { [vendor]: sizeOptions[vendor as keyof typeof sizeOptions](dimension) };
+  const id = `${vendor}/${model}`;
+  // @ai-sdk/gateway 4.0.181 lists options by host. The gateway can choose either host for 8B.
+  switch (id) {
+    case "amazon/titan-embed-text-v2":
+      return { bedrock: dimensions(dimension) };
+    case "alibaba/qwen3-embedding-0.6b":
+    case "alibaba/qwen3-embedding-4b":
+      return { deepinfra: dimensions(dimension) };
+    case "alibaba/qwen3-embedding-8b":
+      return { deepinfra: dimensions(dimension), nebius: dimensions(dimension) };
+    case "mistral/mistral-embed":
+    case "openai/text-embedding-ada-002":
+      break;
+    default: {
+      const option = Object.hasOwn(sizeOptions, vendor)
+        ? sizeOptions[vendor as keyof typeof sizeOptions]
+        : undefined;
+      if (option) return { [vendor]: option(dimension) };
+    }
+  }
+  throw new GroveIndexError(
+    "invalid_input",
+    `Cannot request ${dimension} dimensions for gateway model ${id}`,
+  );
 }
 
 export const gateway = sdkRoute("gateway", async (ctx) => {
@@ -149,7 +185,7 @@ export const gateway = sdkRoute("gateway", async (ctx) => {
   return {
     model: textModel(provider, `${ctx.vendor}/${ctx.model}`),
     // No host is pinned: the Gateway picks any host serving the model, with zero data retention unless retention is "provider-terms".
-    // It ignores the call's own `dimensions`, so the size goes in the vendor's provider options.
+    // It ignores the call's own `dimensions`, so the size goes in the host's provider options.
     providerOptions: {
       gateway: {
         ...(ctx.retention === "zero" ? { zeroDataRetention: true } : {}),

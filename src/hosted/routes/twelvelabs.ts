@@ -1,3 +1,4 @@
+import { retryLimited } from "./retry.ts";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
 import { loadPeer } from "../peer.ts";
@@ -25,6 +26,21 @@ function rethrow(e: unknown): never {
   throw e;
 }
 
+function request<T>(send: () => Promise<T>) {
+  // The SDK ignores the headers. Keep its retries for 408 and server errors.
+  return retryLimited(
+    () => send().catch(rethrow),
+    (error, attempt) => {
+      const status = (error as FernError).statusCode;
+      if (status === 408 || (status !== undefined && status >= 500)) {
+        // Match the SDK's exponential backoff with 20% jitter.
+        return 1000 * 2 ** attempt * (0.8 + 0.4 * Math.random());
+      }
+      return undefined;
+    },
+  );
+}
+
 const sdk = () => loadPeer<typeof import("twelvelabs-js")>("twelvelabs-js");
 
 function modelName<T extends string>(model: string, supported: Record<string, T>): T {
@@ -37,8 +53,8 @@ function modelName<T extends string>(model: string, supported: Record<string, T>
  * The official twelvelabs-js client (Embed API v2). It calls the global fetch, so this
  * route ignores an injected `ctx.fetch`. The key and base URL are passed explicitly,
  * which keeps the SDK from falling back to TWELVE_LABS_API_KEY or TWELVELABS_BASE_URL
- * (only its `TwelveLabs` wrapper reads those, and it is not used). The SDK's default
- * retries stay on. Synchronous calls embed text and query examples (marengo3.5 takes only
+ * (only its `TwelveLabs` wrapper reads those, and it is not used). Synchronous calls embed text and
+ * query examples (marengo3.5 takes only
  * `multi_input` there; a clip's several segment vectors are averaged, an assumption: the
  * mean of the segments stands for the whole clip). The inputs the catalog lists as jobs go
  * through asynchronous embed tasks, whose segment vectors are returned with their spans.
@@ -54,7 +70,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
       const { TwelvelabsApi, TwelvelabsApiClient } = await sdk();
       const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseUrl });
       const item = items[0] as string | Uint8Array;
-      const request: Parameters<typeof client.embed.v2.create>[0] = {
+      const payload: Parameters<typeof client.embed.v2.create>[0] = {
         inputType: "multi_input",
         modelName: modelName(ctx.model, TwelvelabsApi.embed.CreateEmbeddingsRequestModelName),
         multiInput:
@@ -62,12 +78,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
             ? { inputText: item as string }
             : { mediaSources: [{ mediaType: kind, base64String: base64(item) }] },
       };
-      let data: { embedding: number[] }[];
-      try {
-        data = (await client.embed.v2.create(request)).data;
-      } catch (e) {
-        rethrow(e);
-      }
+      const { data } = await request(() => client.embed.v2.create(payload, { maxRetries: 0 }));
       const vectors = data.map((d) => d.embedding).filter((v) => v.length > 0);
       if (vectors.length === 0) {
         throw new GroveIndexError("invalid_input", `twelvelabs returned no ${kind} embedding`);
@@ -85,30 +96,25 @@ export const twelvelabs: RouteFactory = (ctx) => {
           mediaSource: { base64String: base64(media) },
           embeddingScope: kind === "image" ? ["asset" as const] : ["clip" as const],
         };
-        try {
-          return (
-            await client.embed.v2.tasks.create({
+        const task = await request(() =>
+          client.embed.v2.tasks.create(
+            {
               inputType: kind,
               modelName: modelName(
                 ctx.model,
                 TwelvelabsApi.embed.v2.CreateAsyncEmbeddingRequestModelName,
               ),
               [kind]: input,
-            })
-          ).id;
-        } catch (e) {
-          rethrow(e);
-        }
+            },
+            { maxRetries: 0 },
+          ),
+        );
+        return task.id;
       },
       async poll(job: string): Promise<RouteJobStatus> {
         const { TwelvelabsApiClient } = await sdk();
         const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseUrl });
-        let task: Awaited<ReturnType<typeof client.embed.v2.tasks.retrieve>>;
-        try {
-          task = await client.embed.v2.tasks.retrieve(job);
-        } catch (e) {
-          rethrow(e);
-        }
+        const task = await request(() => client.embed.v2.tasks.retrieve(job, { maxRetries: 0 }));
         if (task.status === "processing") return { status: "processing" };
         if (task.status === "failed") {
           return { status: "failed", reason: task.error?.message ?? "the job failed" };

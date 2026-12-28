@@ -63,7 +63,7 @@ export function parseWhere(filters: string | string[], fields: Fields): FilterTe
 
 function matchesSidecar(
   actual: SidecarFields[string],
-  { op, value }: ReturnType<typeof parts>,
+  { field, op, value }: ReturnType<typeof parts>,
 ): boolean {
   if (Array.isArray(actual)) return op === "=" && actual.includes(value);
   if (typeof actual === "boolean")
@@ -74,21 +74,12 @@ function matchesSidecar(
     );
   if (typeof actual === "number" && (!NUMBER.test(value) || !Number.isFinite(Number(value))))
     return false;
-  const expected = typeof actual === "number" ? Number(value) : value;
-  switch (op) {
-    case "=":
-      return actual === expected;
-    case "!=":
-      return actual !== expected;
-    case "<":
-      return actual < expected;
-    case ">":
-      return actual > expected;
-    case "<=":
-      return typeof actual === "number" && actual <= Number(value);
-    case ">=":
-      return typeof actual === "number" && actual >= Number(value);
-  }
+  if ((op === "<=" || op === ">=") && typeof actual !== "number") return false;
+  return meetsTerm(actual, {
+    field,
+    op,
+    value: typeof actual === "number" ? Number(value) : value,
+  });
 }
 
 /**
@@ -247,12 +238,21 @@ export function compareVersions(a: string, b: string): number {
   return a.localeCompare(b, "en", { numeric: true });
 }
 
-/** Whether a value meets a term. `below` orders two values of one type. */
-export function meetsTerm(
-  v: unknown,
-  t: FilterTerm,
-  below: (a: string | number, b: string | number) => boolean = (a, b) => a < b,
-): boolean {
+/** Compare text by Unicode code point, like the tables on disk. */
+function below(a: string | number, b: string | number): boolean {
+  if (typeof a === "number" || typeof b === "number") return a < b;
+  let i = 0;
+  while (i < a.length && i < b.length) {
+    const x = a.codePointAt(i)!;
+    const y = b.codePointAt(i)!;
+    if (x !== y) return x < y;
+    i += x > 0xffff ? 2 : 1;
+  }
+  return a.length < b.length;
+}
+
+/** Whether a value meets a term. */
+export function meetsTerm(v: unknown, t: FilterTerm): boolean {
   if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
   if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
   if (t.access && v === undefined) return false;

@@ -83,11 +83,27 @@ const isExecutable = (path: string): boolean => {
   }
 };
 
+/** Keep a broken override distinct from no override: it rules out both fallbacks. */
+export function namedFfmpeg(o: FfmpegLookup) {
+  const path = o.ffmpeg ?? (o.env ?? process.env).GROVEINDEX_FFMPEG;
+  if (!path) return undefined;
+  return {
+    path,
+    source: o.ffmpeg === undefined ? "GROVEINDEX_FFMPEG" : "--ffmpeg",
+    executable: isExecutable(path),
+  };
+}
+
 /** An FFmpeg: the named one, else the first on PATH, else the build `gidx setup` installed in the models folder. */
 export function resolveFfmpeg(o: FfmpegLookup = {}): string | null {
+  return resolveFfmpegWithFallback(o);
+}
+
+/** Setup can target a different platform or release from the host defaults. */
+export function resolveFfmpegWithFallback(o: FfmpegLookup, pinnedPath?: string): string | null {
   const env = o.env ?? process.env;
-  const named = o.ffmpeg ?? (env.GROVEINDEX_FFMPEG ? env.GROVEINDEX_FFMPEG : undefined);
-  if (named !== undefined) return isExecutable(named) ? named : null;
+  const named = namedFfmpeg(o);
+  if (named) return named.executable ? named.path : null;
   // Windows starts only a real executable, so an extensionless `ffmpeg` (a shell script) is not one.
   const name = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
   for (const dir of (env.PATH ?? "").split(delimiter)) {
@@ -95,7 +111,7 @@ export function resolveFfmpeg(o: FfmpegLookup = {}): string | null {
     const candidate = join(dir, name);
     if (isExecutable(candidate)) return candidate;
   }
-  const installed = ffmpegPathFor(o.modelsDir ?? defaultModelsDir(env));
+  const installed = pinnedPath ?? ffmpegPathFor(o.modelsDir ?? defaultModelsDir(env));
   return isExecutable(installed) ? installed : null;
 }
 

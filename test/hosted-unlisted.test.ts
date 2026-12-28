@@ -51,9 +51,10 @@ test("TwelveLabs refuses an unsupported model before sending", async (t) => {
   assert.equal(send.mock.callCount(), 0);
 });
 
-for (const [route, vendor, field, model = "embedding-preview"] of [
-  ["gateway", "alibaba", "dimensions", "qwen3-embedding-4b"],
-  ["gateway", "amazon", "dimensions", "titan-embed-text-v2"],
+for (const [route, vendor, field, model = "embedding-preview", hosts = [vendor]] of [
+  ["gateway", "alibaba", "dimensions", "qwen3-embedding-4b", ["deepinfra"]],
+  ["gateway", "alibaba", "dimensions", "qwen3-embedding-8b", ["deepinfra", "nebius"]],
+  ["gateway", "amazon", "dimensions", "titan-embed-text-v2", ["bedrock"]],
   ["gateway", "cohere", "outputDimension"],
   ["gateway", "google", "outputDimensionality"],
   ["gateway", "mistral", "outputDimension", "codestral-embed"],
@@ -64,7 +65,7 @@ for (const [route, vendor, field, model = "embedding-preview"] of [
   ["mistral", "mistral", "output_dimension", "codestral-embed"],
   ["voyage", "voyage", "output_dimension"],
 ] as const) {
-  test(`${route}/${vendor} sends the requested dimension for an unlisted model`, async () => {
+  test(`${route}/${vendor} sends the requested dimension for an unlisted model ${model}`, async () => {
     let size: unknown;
     const embedder = hostedEmbedder({
       ...options,
@@ -79,7 +80,11 @@ for (const [route, vendor, field, model = "embedding-preview"] of [
         };
         if (route === "gateway") {
           assert.equal(request.headers.get("ai-model-id"), `${vendor}/${model}`);
-          size = body.providerOptions?.[vendor]?.[field];
+          for (const host of hosts) {
+            size = body.providerOptions?.[host]?.[field];
+            assert.equal(size, dimension);
+          }
+          if (hosts[0] !== vendor) assert.equal(body.providerOptions?.[vendor], undefined);
           // A gateway that receives no size returns its model's default width.
           const vector = Array(typeof size === "number" ? size : 1024).fill(1);
           return Response.json({ embeddings: [vector], usage: { tokens: 1 } });
@@ -107,7 +112,12 @@ for (const [route, vendor, field, model = "embedding-preview"] of [
   });
 }
 
-for (const vendor of ["unknown", "constructor"]) {
+for (const [vendor, model] of [
+  ["unknown", "embedding-preview"],
+  ["constructor", "embedding-preview"],
+  ["mistral", "mistral-embed"],
+  ["openai", "text-embedding-ada-002"],
+] as const) {
   test(`gateway refuses an unknown dimension option before sending (${vendor})`, async (t) => {
     assert.ok(Number.isInteger(maxInputsFor("gateway", vendor)));
     const send = t.mock.method(globalThis, "fetch", async () =>
@@ -117,9 +127,14 @@ for (const vendor of ["unknown", "constructor"]) {
       ...options,
       route: "gateway",
       vendor,
-      model: "embedding-preview",
+      model,
     });
-    await assert.rejects(embedder.embedTexts(["a"]), { code: "invalid_input" });
+    await assert.rejects(embedder.embedTexts(["a"]), (error: Error & { code?: string }) => {
+      assert.equal(error.code, "invalid_input");
+      assert.ok(error.message.includes(`${vendor}/${model}`));
+      assert.ok(error.message.includes(String(dimension)));
+      return true;
+    });
     assert.equal(send.mock.callCount(), 0);
   });
 }

@@ -12,7 +12,6 @@ import {
 import { BESIDE } from "../ledger.ts";
 import { checkDeadline } from "../deadline.ts";
 import { existsSync } from "node:fs";
-import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { HEARD, heardMark } from "../transcriber.ts";
 import type { BuiltFrom, CollectionRecord, EmbedderRecord, SourceRow } from "../store.ts";
@@ -112,14 +111,7 @@ export abstract class LanceRecords extends LanceCommits {
   }
 
   async collections(): Promise<CollectionRecord[]> {
-    await this.format();
-    if (
-      !(await stat(this.dir).then(
-        () => true,
-        () => false,
-      ))
-    )
-      return [];
+    if (!(await this.format())) return [];
     checkDeadline();
     const names = new Set(await (await this.connection()).tableNames());
     checkDeadline();

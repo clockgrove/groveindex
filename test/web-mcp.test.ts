@@ -1,5 +1,6 @@
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -89,6 +90,37 @@ async function exercise(open: () => Promise<GroveIndexClient | LocalIndex>) {
 }
 
 describe("the index tool with urls and sitemap", () => {
+  test("ignoreRobots without an address leaves the folder unindexed", async () => {
+    const folder = await tempDir("web-mcp-folder");
+    const dir = await tempDir("web-mcp-index");
+    dirs.push(folder, dir);
+    await writeFile(join(folder, "tides.png"), "Low water at dawn.");
+    const index = await LocalIndex.open({
+      dir,
+      embedder: new ScriptedEmbedder(),
+      fields: SURFACE_FIELDS,
+    });
+    const client = await connect({
+      folder,
+      state: join(dir, "state"),
+      index: async () => index,
+      web: {},
+    });
+    try {
+      const result = await client.callTool({ name: "index", arguments: { ignoreRobots: true } });
+      assert.equal((await index.status()).documents, 0);
+      assert.equal(result.isError, true);
+      const content = result.content as { text: string }[];
+      const { error } = JSON.parse(content[0]?.text ?? "{}");
+      assert.equal(error.code, "invalid_input", error.message);
+      assert.equal(error.message, "ignoreRobots needs urls or sitemap.");
+      assert.equal((await call(client, "index", { ignoreRobots: false })).written, 1);
+    } finally {
+      await client.close();
+      await index.close();
+    }
+  });
+
   test("on a local index", async () => {
     const dir = await tempDir("web-mcp-local");
     dirs.push(dir);
