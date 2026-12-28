@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { readdir, readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { copyBucket, Follower, takeOver } from "../src/folder-copy.ts";
-import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
+import { FOLDER_FORMAT_VERSION, FOLLOWING } from "../src/index-format.ts";
 import { COPIED, Ledger } from "../src/ledger.ts";
 import { LOCK_FILES } from "../src/ledger-lock.ts";
 import { openIndex } from "../src/open-index.ts";
@@ -15,7 +15,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { partAtStart } from "../src/take-over.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
-test("all three starts refuse independent tables before replacing anything", async (t) => {
+async function folderWithTables(t: TestContext) {
   const dir = await tempDir("folder-ownership");
   cleanupLast(t, dir);
   const index = await openIndex({
@@ -73,6 +73,11 @@ test("all three starts refuse independent tables before replacing anything", asy
     credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
     env: { KEY: "test", SECRET: "test" },
   };
+  return { dir, copy, contents, writes };
+}
+
+test("all three starts refuse independent tables before replacing anything", async (t) => {
+  const { dir, copy, contents, writes } = await folderWithTables(t);
   const bucket = copyBucket(copy);
   t.after(() => bucket.close());
   const code = "store_settings_invalid";
@@ -95,4 +100,11 @@ test("all three starts refuse independent tables before replacing anything", asy
   await refused();
   new Ledger(dir).close();
   await refused();
+});
+
+test("a saved-in-copy start reaches the swap for copied tables without a ledger", async (t) => {
+  const { dir, copy, writes } = await folderWithTables(t);
+  await writeFile(join(dir, FOLLOWING), "");
+  await assert.rejects(takeOver(dir, copy), { code: "conflict" });
+  assert.deepEqual(writes, ["PUT"]);
 });
