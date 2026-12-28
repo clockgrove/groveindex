@@ -11,7 +11,7 @@ import type {
 import { type ReadOptions, checkDeadline, readOptions, withDeadline } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
-import { modalityOf, toBase64, waitForJob } from "./portable.ts";
+import { afterRead, listingFields, modalityOf, toBase64, waitForJob } from "./portable.ts";
 import {
   type ListingOmission,
   type LoadedView,
@@ -20,7 +20,6 @@ import {
   SourceOmitted,
   type UnreadDocument,
   contentHash,
-  keptVersion,
   problemOf,
   heldBytes,
   sha256Hex,
@@ -44,19 +43,6 @@ export interface SourceSyncQueued {
 }
 
 export type SourceSyncResult = SyncWritten | SourceSyncQueued;
-
-function listing(docs: SourceDocument[]): SyncDocument[] {
-  return docs.map((d) => {
-    const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
-    if (d.text !== undefined) entry.text = d.text;
-    if (d.textInViews !== undefined) entry.textInViews = d.textInViews;
-    if (d.passageTitle !== undefined) entry.passageTitle = d.passageTitle;
-    if (d.fields !== undefined) entry.fields = d.fields;
-    if (d.sidecar !== undefined) entry.sidecar = d.sidecar;
-    if (d.provenance !== undefined) entry.provenance = d.provenance;
-    return entry;
-  });
-}
 
 /** What one sync request holds at most of its documents' media, unless a single document has more. */
 const BATCH_BYTES = 128 * 1024 * 1024;
@@ -176,7 +162,7 @@ export async function syncSource(
     if (work.transcribeS > 0) throw transcriberNotNamed(t);
   }
   const head = await source.head?.();
-  let documents = listing(docs);
+  let documents = docs.map(listingFields);
   const byId = new Map(docs.map((d) => [d.id, d]));
   const batch = Math.max(1, o.batch ?? 64);
 
@@ -203,10 +189,7 @@ export async function syncSource(
   const wanted = () => (result.needed ?? []).filter((id) => !refused.has(id));
   /** Lists a document as the index keeps it: with what it held before, if it held any. */
   const keep = (id: string, problem?: UnreadDocument) => {
-    if (problem?.again)
-      documents = documents.map((d) =>
-        d.id === id ? { ...d, version: keptVersion(d.version, problem), keep: true } : d,
-      );
+    if (problem?.again) documents = documents.map((d) => (d.id === id ? afterRead(d, problem) : d));
   };
   const refuse = (item: NonNullable<SyncResult["errors"]>[number]) => {
     if (refused.has(item.id)) return;
@@ -360,7 +343,7 @@ async function pendingListing(
   docs: SourceDocument[],
   o: { rebuild?: boolean },
 ): Promise<PendingResult> {
-  const documents = listing(docs);
+  const documents = docs.map(listingFields);
   const request: SyncRequest = { documents };
   if (o.rebuild !== undefined) request.rebuild = o.rebuild;
   if (source.origin !== undefined) request.origin = source.origin;

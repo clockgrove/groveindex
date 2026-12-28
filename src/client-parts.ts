@@ -6,7 +6,7 @@
 import type { IngestJobStatus } from "./contract/jobs.ts";
 import type { SyncDocument, SyncView } from "./contract/sync.ts";
 import { GroveIndexError } from "./errors.ts";
-import { fromBase64, modalityOf, toBase64 } from "./portable.ts";
+import { afterRead, fromBase64, modalityOf, problemOf, toBase64, unreadable } from "./portable.ts";
 import type { UnreadDocument } from "./source.ts";
 
 /** The bytes a part holds at most, unless the server takes fewer or one view has more. */
@@ -51,11 +51,24 @@ export const failureOf = (id: string, error: GroveIndexError): Failed => ({
   },
 });
 
-/** Whether an error says that a view can't be read, not that its reader can't run. */
-const unreadable = (error: unknown): error is GroveIndexError =>
-  error instanceof GroveIndexError &&
-  error.code === "decode_failed" &&
-  error.details.started !== false;
+async function sentDocument(
+  doc: SyncDocument,
+  views: SyncView[],
+  failed: GroveIndexError | undefined,
+  unread: UnreadDocument[],
+): Promise<SyncDocument> {
+  const content = doc.content!;
+  const problem = failed && problemOf(failed);
+  if (problem) unread.push({ id: doc.id, ...problem });
+  return {
+    ...afterRead(doc, problem),
+    content: {
+      ...content,
+      sha256: failed ? await sha256Hex(`unread:${content.sha256}`) : content.sha256,
+      views,
+    },
+  };
+}
 
 function concat(chunks: Uint8Array[]): Uint8Array {
   if (chunks.length === 1) return chunks[0]!;
@@ -147,24 +160,7 @@ export async function sendInParts(
         filled += bytes.length;
       }
       await flush();
-      const again = failed && ["changed", "not_opened"].includes(String(failed.details.reason));
-      if (failed)
-        unread.push({
-          id: doc.id,
-          code: failed.code,
-          message: failed.message,
-          ...(again && { again: true as const }),
-        });
-      out.push({
-        ...doc,
-        // As a source keeps a document that is to be read again, and one that lacks a view.
-        version: again ? `${doc.version}:unread` : doc.version,
-        content: {
-          ...content,
-          sha256: failed ? await sha256Hex(`unread:${content.sha256}`) : content.sha256,
-          views: views as SyncView[],
-        },
-      });
+      out.push(await sentDocument(doc, views as SyncView[], failed, unread));
     } catch (error) {
       if (!isDocumentFailure(error)) throw error;
       errors.push(failureOf(doc.id, error));
@@ -205,23 +201,7 @@ export async function withBase64(
         failed = error;
       }
     }
-    const again = failed && ["changed", "not_opened"].includes(String(failed.details.reason));
-    if (failed)
-      unread.push({
-        id: doc.id,
-        code: failed.code,
-        message: failed.message,
-        ...(again && { again: true as const }),
-      });
-    out.push({
-      ...doc,
-      version: again ? `${doc.version}:unread` : doc.version,
-      content: {
-        ...doc.content,
-        sha256: failed ? await sha256Hex(`unread:${doc.content.sha256}`) : doc.content.sha256,
-        views,
-      },
-    });
+    out.push(await sentDocument(doc, views, failed, unread));
   }
   return { documents: out, unread };
 }

@@ -4,7 +4,7 @@ import type { IngestJobStatus } from "./contract/jobs.ts";
 import type { SyncDocument } from "./contract/sync.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { SourceDocument, ViewKind } from "./source.ts";
+import type { ReadProblem, SourceDocument, ViewKind } from "./source.ts";
 import type { Fields } from "./store.ts";
 import { checkOwn } from "./own.ts";
 
@@ -112,12 +112,33 @@ export function documentInput(
   return inputs.length > 0 ? inputs.join("\n\n") : documentText(doc, fields);
 }
 
-/** The source document a sync entry describes: what both the server and a caller compose its text from. */
-export function sourceDocument(d: SyncDocument): SourceDocument {
+/** Whether an error says that a document can't be read, not that its reader can't run. */
+export const unreadable = (error: unknown): error is GroveIndexError =>
+  error instanceof GroveIndexError &&
+  error.code === "decode_failed" &&
+  error.details.started !== false;
+
+/** What is reported of a document that could not be read. */
+export const problemOf = (error: GroveIndexError): ReadProblem => ({
+  code: error.code,
+  message: error.message,
+  ...(["changed", "not_opened"].includes(String(error.details.reason)) && { again: true as const }),
+});
+
+/** The version a document is kept under: one that no listing has where it is to be read again. */
+export const keptVersion = (version: string, problem?: ReadProblem): string =>
+  problem?.again ? `${version}:unread` : version;
+
+/** A retryable read keeps any existing document and leaves a new one stale for the next sync. */
+export function afterRead(doc: SyncDocument, problem?: ReadProblem): SyncDocument {
+  return problem?.again ? { ...doc, version: keptVersion(doc.version, problem), keep: true } : doc;
+}
+
+/** Only the listing fields shared by sources and sync requests, in either direction. */
+export function listingFields(d: SyncDocument): SyncDocument {
   return {
     id: d.id,
     uri: d.uri,
-    path: d.id,
     version: d.version,
     ...(d.text !== undefined && { text: d.text }),
     ...(d.textInViews !== undefined && { textInViews: d.textInViews }),
@@ -127,6 +148,11 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     ...(d.provenance !== undefined && { provenance: d.provenance }),
     ...(d.keep !== undefined && { keep: d.keep }),
   };
+}
+
+/** The source document a sync entry describes: what both the server and a caller compose its text from. */
+export function sourceDocument(d: SyncDocument): SourceDocument {
+  return { ...listingFields(d), path: d.id };
 }
 
 /** Polls a job until it is no longer running. */
