@@ -31,6 +31,7 @@ import {
   indexFeeds,
   indexFolder,
   indexWeb,
+  validateIgnoreRobots,
   momentOf,
 } from "./surface.ts";
 import type { Capture } from "./web/capture.ts";
@@ -296,6 +297,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     }) =>
       run(async () => {
         const { rebuild, feeds, opml, urls, sitemap, ignoreRobots } = args;
+        validateIgnoreRobots(ignoreRobots, !!urls?.length || sitemap !== undefined, "mcp");
         if (web !== undefined && (urls !== undefined || sitemap !== undefined)) {
           if (feeds !== undefined || opml !== undefined) {
             throw new GroveIndexError(

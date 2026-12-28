@@ -556,6 +556,19 @@ export function indexFeeds(
   return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
 
+export function validateIgnoreRobots(
+  ignoreRobots: boolean | undefined,
+  hasAddress: boolean,
+  surface: "cli" | "mcp",
+): void {
+  if (ignoreRobots && !hasAddress)
+    throw badInput(
+      surface === "cli"
+        ? "--ignore-robots needs --url-file or --sitemap."
+        : "ignoreRobots needs urls or sitemap.",
+    );
+}
+
 export interface WebIndexOptions {
   urls?: string[];
   /** A file of page URLs, one per line. */

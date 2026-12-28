@@ -58,6 +58,7 @@ import {
   indexFeeds,
   indexFolder,
   indexWeb,
+  validateIgnoreRobots,
   pendingWeb,
   momentOf,
   openSurfaceIndex,
@@ -289,6 +290,15 @@ export interface BackupFlags {
   backupKeep?: string;
 }
 
+function hasBackupFlags(o: BackupFlags): boolean {
+  return Object.entries(o).some(
+    ([flag, value]) =>
+      flag.startsWith("backup") &&
+      value !== undefined &&
+      (!Array.isArray(value) || value.length > 0),
+  );
+}
+
 const UNITS = { m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 };
 function parseDuration(name: string, text: string): number {
   const [, n, unit] = /^(\d+(?:\.\d+)?)([mhd])$/.exec(text) ?? [];
@@ -307,7 +317,7 @@ export function backupOptions(
 ): BackupSettings | undefined {
   const credentials = o.backupCredential ?? [];
   if (o.backup === undefined) {
-    if (Object.entries(o).some(([flag, value]) => flag.startsWith("backup") && value?.length))
+    if (hasBackupFlags(o))
       throw invalid("The other --backup flags need --backup.", "Add --backup <s3 url>.");
     return undefined;
   }
@@ -1103,9 +1113,7 @@ export function build(io: Io): Command {
         if (web && feeds) {
           throw invalid("Give --feed/--opml or --url-file/--sitemap, not both.");
         }
-        if (!web && o.ignoreRobots) {
-          throw invalid("--ignore-robots needs --url-file or --sitemap.");
-        }
+        validateIgnoreRobots(o.ignoreRobots, web, "cli");
         if (!web && o.captureWith !== undefined) {
           throw invalid("--capture-with needs --url-file or --sitemap.");
         }
@@ -1929,7 +1937,7 @@ export function build(io: Io): Command {
           `restored: snapshot ${made.snapshot} is an index of its own in ${copy.uri}. Start a server on it with an empty folder and --saved-in-copy, or run gidx adopt.`,
         );
       }
-      if (copyOptions(o) || o.backup !== undefined)
+      if (copyOptions(o) || hasBackupFlags(o))
         throw invalid(
           "The server knows its copy and its snapshots.",
           "Leave out --copy and --backup.",
