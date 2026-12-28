@@ -281,3 +281,21 @@ it("allows new hit media kinds but flags the loss of an existing kind", async ()
   kinds.splice(kinds.indexOf("transcript"), 1);
   assert.ok(breakingChanges(was, now).some((change) => change.includes("transcript removed")));
 });
+
+it("allows new hit signals but flags the loss of an existing signal", async () => {
+  const was = await readSnapshot();
+  const now = structuredClone(was);
+  type Signals = { items: { properties: { signal: { enum: string[] } } } };
+  const { FindAnswer } = (
+    now.components as {
+      schemas: {
+        FindAnswer: { properties: { hits: { items: { properties: { signals: Signals } } } } };
+      };
+    }
+  ).schemas;
+  const names = FindAnswer.properties.hits.items.properties.signals.items.properties.signal.enum;
+  names.push("another");
+  assert.deepEqual(breakingChanges(was, now), []);
+  names.splice(names.indexOf("words-image"), 1);
+  assert.ok(breakingChanges(was, now).some((change) => change.includes("words-image removed")));
+});

@@ -43,9 +43,9 @@ function schemaBreaks(was: unknown, now: unknown, side: Side, at: string): strin
         if (!to.includes(name))
           breaks.push(`${at}.${name}: ${side === "request" ? "now required" : "now optional"}`);
     } else if (
-      // Within v1 an answer's media kinds can grow (docs/server.md).
+      // Within v1 an answer's media kinds and hit signals can grow (docs/server.md).
       key === "enum" &&
-      (side === "request" || at.endsWith(".media")) &&
+      (side === "request" || at.endsWith(".media") || at.endsWith(".signals.items.signal")) &&
       key in was &&
       key in now
     ) {
