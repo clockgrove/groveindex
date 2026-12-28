@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { listWeb, parseUrlList, readSitemap, readUrlFile } from "../src/web/list.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveWeb } from "./helpers/web.ts";
 
 const distinct = [
@@ -58,7 +58,7 @@ test("a lone percent stays literal", () => {
 
 test("URL files and sitemaps keep the first listed spelling and metadata", async (t) => {
   const dir = await tempDir("spellings");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const paths = ["/%7Eme", "/~me", "/%c3%a9", "/%C3%A9", "/é"];
   const web = await serveWeb(
     Object.fromEntries(paths.map((path, i) => [path, { html: "", lastmod: `2026-01-0${i + 1}` }])),

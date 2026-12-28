@@ -14,11 +14,11 @@ import {
 } from "../src/index.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { keys } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 test("an index and a reranker come from GroveIndex only", async (t) => {
   const dir = await tempDir("own");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const options = { backend: "local", dir, embedder: new ScriptedEmbedder(), fields: {} } as const;
   const index = await openIndex(options);
   t.after(() => index.close());
