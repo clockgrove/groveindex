@@ -655,7 +655,6 @@ test("a removal resumed after a conflict lets a search by example take the lock"
       return rewrite(...args);
     },
   );
-  assert.equal((await index.finishRemoval({ now: true })).complete, false);
   assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
   await search;
   assert.equal(tries, 2);

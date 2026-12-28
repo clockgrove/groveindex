@@ -6,6 +6,7 @@ import { GroveIndexError } from "../errors.ts";
 import { failureOf, operate, Operation, spent, type UpkeepWork } from "../telemetry.ts";
 import type * as Lance from "@lancedb/lancedb";
 import {
+  FRAGMENT_ROWS,
   KEEP_VERSIONS_MS,
   LOOKUP_ROWS,
   REPLACED,
@@ -245,8 +246,18 @@ export abstract class LanceUpkeep extends LanceErasure {
     // Media that was sent and that no job came to name, here and in the folder's copy.
     await (await import("../parts.ts")).sweepParts(this.dir);
     this.copy?.forgetAhead();
-    const behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
-    const uncovered = await this.behindCache();
+    let behind = now ? await this.table(this.layout.rowsName, "read") : await this.behindIndex();
+    let uncovered = await this.behindCache();
+    // A folder from an earlier release may have a single oversized fragment and
+    // fully current indexes. Check at a scheduled look, never on every save.
+    if (this.lookDue) {
+      const large = async (name: string) => {
+        const t = await this.table(name, "read");
+        return t && (await t.stats()).fragmentStats.lengths.max > FRAGMENT_ROWS ? t : undefined;
+      };
+      behind ??= await large(this.layout.rowsName);
+      uncovered ??= await large("vectors");
+    }
     const erasing = await this.eraseDue();
     const outgrown = this.lookDue ? await this.outgrown() : [];
     this.lookDue = false;

@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -60,11 +61,23 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
     attempts++;
     return merge(...args);
   });
-  const coverage = async () => {
+  let children = 0;
+  const builds = channel("child_process");
+  const started = () => {
+    children++;
+  };
+  builds.subscribe(started);
+  t.after(() => {
+    builds.unsubscribe(started);
+  });
+  const coverage = async (indexed: boolean) => {
     assert.equal((await table.listIndices()).length, indexes.length);
     for (const { name } of indexes) {
       const stats = await table.indexStats(name);
-      assert.ok(stats && stats.numUnindexedRows <= FRAGMENT_ROWS + 2 * patches, name);
+      assert.ok(
+        stats && stats.numUnindexedRows <= (indexed ? 0 : FRAGMENT_ROWS) + 2 * patches,
+        name,
+      );
     }
   };
   const inner = store as unknown as { rework(t: Table, step: object): Promise<void> };
@@ -79,10 +92,11 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
       steps++;
     }
     await rework(t, step);
-    if (t === table) await coverage();
+    if (t === table) await coverage("index" in step);
   });
   assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
   assert.deepEqual({ steps, patches, attempts }, { steps: 2, patches: 1, attempts: 1 });
+  assert.ok(children >= steps);
   const after = await Promise.all(ids.map(file));
   assert.deepEqual(
     ids.filter((_, i) => after[i] !== before[i]),

@@ -686,6 +686,7 @@ export class FolderSaves {
             id,
             at: Date.now(),
             rewrittenAt: 0,
+            fragments: {},
             vectors: [],
             media: [],
             unused: true,
@@ -1771,6 +1772,7 @@ export class FolderSaves {
       id,
       at: Date.now(),
       rewrittenAt: 0,
+      fragments: {},
       vectors: [],
       media: [],
       unused: true,
@@ -2447,6 +2449,7 @@ export class FolderSaves {
           id,
           at: Date.now(),
           rewrittenAt: 0,
+          fragments: {},
           vectors: [],
           media: [],
           // The spans of a long one that were embedded while it waited are in the vector cache.

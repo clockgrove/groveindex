@@ -12,10 +12,11 @@ let warned = false;
 export async function buildIndex(
   dir: string,
   table: string,
-  column: string | undefined,
-  inProcess: () => Promise<void>,
+  column?: string,
+  inProcess?: () => Promise<void>,
 ): Promise<Timing | void> {
-  const fallback = () => {
+  const fallback = async () => {
+    if (!inProcess) throw new Error("Index worker could not start");
     if (!warned) {
       warned = true;
       console.warn("Index worker could not start. Building the index in-process.");

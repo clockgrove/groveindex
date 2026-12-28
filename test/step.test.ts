@@ -1041,7 +1041,7 @@ test("a deletion that writes a row for a vector index keeps the version that sea
   assert.equal((await searched.query().toArray()).length, 1010);
 });
 
-test("the files of single saves are merged also when removals keep the indexes complete", {
+test("only a separate optimization merges unrelated single saves after erasure", {
   timeout,
 }, async (t) => {
   const { index, store } = await program(t, await folder(t));
@@ -1059,6 +1059,8 @@ test("the files of single saves are merged also when removals keep the indexes c
   assert.ok(Math.min(...(await files())) > 32);
   await index.remove("own-0");
   await store.erase({ removed: true });
+  assert.ok(Math.min(...(await files())) > 32);
+  await store.optimize();
   const left = await files();
   assert.ok(Math.max(...left) <= 2, `${left} files`);
   assert.equal((await ids(index)).length, 35);

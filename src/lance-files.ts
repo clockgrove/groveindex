@@ -85,16 +85,14 @@ const DATA_FILE = [1, 2, 3, 4, 5, 6, 8];
 const DELETION_FILE = [1, 2, 3, 4];
 const INDEX = [1, 2, 3, 4, 5, 6, 7, 8, 10];
 
-/**
- * The version a manifest file holds and every file that version needs: data files, deletion files
- * and the files of each index.
- */
+/** Physical rows include those hidden by the deletion file. */
 export interface Fragment {
   id: number;
   rows: number;
   deleted: boolean;
 }
 
+/** The version and files of a manifest, optionally collecting its source fragments. */
 export function manifestFiles(
   file: Buffer,
   fragments?: Fragment[],

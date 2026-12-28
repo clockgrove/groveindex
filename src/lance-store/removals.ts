@@ -79,7 +79,8 @@ export abstract class LanceRemovals extends LanceRecords {
     const vectors = new Set<string>();
     const media = new Set<string>();
     const files = new Set<number>();
-    const patches = new Map<string, Removal>();
+    let patchTree = "";
+    const patches = new Map<string, Set<number>>();
     const ids: Record<string, Set<string>> = {};
     const t = await this.table(name, "read");
     if (!t) return;
@@ -97,24 +98,10 @@ export abstract class LanceRemovals extends LanceRecords {
         // A patch keeps the vectors and media. Its old fields follow just this document
         // if a later removal takes one document out of a batch.
         if (patch) {
-          let record = patches.get(row.path);
-          if (!record) {
-            record = {
-              id: randomUUID(),
-              at: Date.now(),
-              rewrittenAt: 0,
-              vectors: [],
-              media: [],
-              unused: false,
-              replaced: true,
-              patch: true,
-              ids: { [row.tree]: [row.path] },
-              fragments: { [name]: [] },
-            };
-            patches.set(row.path, record);
-          }
-          const held = record.fragments![name]!;
-          if (!held.includes(fragment)) held.push(fragment);
+          patchTree = row.tree;
+          const held = patches.get(row.path) ?? new Set<number>();
+          held.add(fragment);
+          patches.set(row.path, held);
           continue;
         }
         files.add(fragment);
@@ -127,7 +114,30 @@ export abstract class LanceRemovals extends LanceRecords {
         }
       }
     }
-    for (const record of patches.values()) await this.recordRemoval(record);
+    // All rows of a patch belong to the same collection. Share one ledger record
+    // among documents with the same footprint, so removing one adds no other file.
+    if (patches.size) {
+      const groups = new Map<string, Removal>();
+      for (const [path, held] of patches) {
+        const fragments = [...held].sort((a, b) => a - b);
+        const key = fragments.join(",");
+        const record = groups.get(key) ?? {
+          id: randomUUID(),
+          at: Date.now(),
+          rewrittenAt: 0,
+          vectors: [],
+          media: [],
+          unused: false,
+          replaced: true,
+          patch: true,
+          ids: { [patchTree]: [] as string[] },
+          fragments: { [name]: fragments },
+        };
+        record.ids![patchTree]!.push(path);
+        groups.set(key, record);
+      }
+      for (const record of groups.values()) await this.recordRemoval(record);
+    }
     if (!files.size) return;
     const removal = this.startRemoval();
     const fragments = removal.fragments!;
@@ -232,7 +242,8 @@ export abstract class LanceRemovals extends LanceRecords {
     replaced,
   }: Pick<Removal, "at" | "rewrittenAt" | "replaced">) =>
     Math.max(at, rewrittenAt) <
-    Date.now() - (replaced && !rewrittenAt ? REPLACED_KEEP_MS : KEEP_VERSIONS_MS);
+    Date.now() -
+      (replaced && !rewrittenAt ? REPLACED_KEEP_MS - 2 * KEEP_VERSIONS_MS : KEEP_VERSIONS_MS);
 
   /** The removals that wait for no rebuild. */
   protected async notRebuilding<T extends Pick<Removal, "at" | "rebuilding">>(

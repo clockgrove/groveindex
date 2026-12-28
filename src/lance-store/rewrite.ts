@@ -136,13 +136,16 @@ export abstract class LanceRewrite extends LanceSearch {
     const selected = new Set(removals.flatMap((r) => r.fragments?.[table] ?? []));
     // Cache deletions are made by forget(), including on a previous interrupted run.
     const legacy = erasing && (table === "vectors" || removals.some((r) => !r.fragments));
-    const ranges: string[] = [];
+    const ranges: { where: string; rows: number }[] = [];
     for (const { id, rows, deleted } of await this.fragments(table)) {
       if (rows <= FRAGMENT_ROWS && !(deleted && (legacy || selected.has(id)))) continue;
       const base = BigInt(id) << 32n;
       for (let offset = 0; offset < rows; offset += FRAGMENT_ROWS) {
         const start = base + BigInt(offset);
-        ranges.push(`_rowid >= ${start} AND _rowid < ${start + BigInt(FRAGMENT_ROWS)}`);
+        ranges.push({
+          where: `_rowid >= ${start} AND _rowid < ${start + BigInt(FRAGMENT_ROWS)}`,
+          rows: Math.min(rows - offset, FRAGMENT_ROWS),
+        });
       }
     }
     const locked = async (step: Rework) => {
@@ -158,13 +161,13 @@ export abstract class LanceRewrite extends LanceSearch {
     // A restart may find the preceding range committed but its indexes unfinished.
     if (ranges.length) {
       for (const { name } of await t.listIndices()) {
-        if ((await t.indexStats(name))?.numUnindexedRows) {
+        if (((await t.indexStats(name))?.numUnindexedRows ?? 0) + ranges[0]!.rows > FRAGMENT_ROWS) {
           await this.rework(t, { index: table });
           break;
         }
       }
     }
-    for (const files of ranges) {
+    for (const { where: files } of ranges) {
       if (!(await locked({ files }))) return false;
       await this.rework(t, { index: table });
     }
@@ -183,13 +186,7 @@ export abstract class LanceRewrite extends LanceSearch {
       if (!indices.length) return;
       if (!(await t.countRows())) {
         for (const { name } of indices) await t.dropIndex(name);
-      } else
-        await buildIndex(this.dir, step.index, undefined, async () => {
-          for (const { columns } of indices) {
-            const column = columns[0]!;
-            await t.createIndex(column, { config: this.indexOf(column), replace: true });
-          }
-        });
+      } else await buildIndex(this.dir, step.index);
     } else await t.delete("false");
   }
 

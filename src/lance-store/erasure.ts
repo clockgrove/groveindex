@@ -16,6 +16,28 @@ import { LanceBeside } from "./beside.ts";
 import { noted } from "./work.ts";
 
 export abstract class LanceErasure extends LanceBeside {
+  /** Capture all source files before dropping a collection, including its build record. */
+  protected async removingTree(name: string, tree: string) {
+    const removal = this.startRemoval();
+    const ids = new Set(removal.ids?.[tree]);
+    const t = await this.table(name, "read");
+    if (!t) return;
+
+    const fragments = new Set(removal.fragments![name]);
+    for await (const batch of t
+      .query()
+      .where(`tree = ${sqlString(tree)}`)
+      .withRowId()
+      .select(["path", "_row"]))
+      for (const { path, _row, _rowid } of batch) {
+        if (_row === "document") ids.add(path);
+        fragments.add(Number(BigInt(_rowid) >> 32n));
+      }
+    removal.fragments![name] = [...fragments];
+    removal.ids = { ...removal.ids, [tree]: [...ids] };
+    await this.recordRemoval(removal);
+  }
+
   /**
    * Takes collections out of the tables of earlier embedders. They are built again in this
    * store's own table, so nothing reads those rows any more. It is a removal like any other.
@@ -33,23 +55,7 @@ export abstract class LanceErasure extends LanceBeside {
         for (const tree of held.filter((tree) => trees.includes(tree))) {
           gone.push([name, `tree = ${sqlString(tree)}`]);
           await this.forgetUnused(tree, rebuilding);
-          const removal = this.startRemoval();
-          const ids = new Set(removal.ids?.[tree]);
-          const t = await this.table(name, "read");
-
-          const fragments = new Set(removal.fragments![name]);
-          for await (const batch of t!
-            .query()
-            .where(`tree = ${sqlString(tree)}`)
-            .withRowId()
-            .select(["path", "_row"]))
-            for (const { path, _row, _rowid } of batch) {
-              if (_row === "document") ids.add(path);
-              fragments.add(Number(BigInt(_rowid) >> 32n));
-            }
-          removal.fragments![name] = [...fragments];
-          removal.ids = { ...removal.ids, [tree]: [...ids] };
-          await this.recordRemoval(removal);
+          await this.removingTree(name, tree);
         }
       // The record comes before the rows go.
       await this.commit();

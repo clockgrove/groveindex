@@ -74,15 +74,15 @@ export async function compact(
  * An explicit optimization always takes all the tasks.
  */
 export function mergeFiles(t: Lance.Table, replacedBefore: number, background = false) {
-  return pastNoVectors(t, replacedBefore, async (before) => {
-    return t.optimize({
+  return pastNoVectors(t, replacedBefore, (before) =>
+    t.optimize({
       cleanupOlderThan: new Date(before),
       compactionOptions: {
         targetRowsPerFragment: FRAGMENT_ROWS,
         ...(background && { maxSourceRows: 2 * FRAGMENT_ROWS }),
       },
-    });
-  });
+    }),
+  );
 }
 
 /**

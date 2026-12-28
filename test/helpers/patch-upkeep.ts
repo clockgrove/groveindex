@@ -55,6 +55,17 @@ export async function patchDuringMerge(
     ]);
   }
 
+  // Replace one eighth of every bulk fragment before the merge. Lance considers
+  // all six for compaction even if the new rows have already been indexed.
+  for (let i = 0; i < 6; i++)
+    await store.putSources(
+      Array.from({ length: 512 }, (_, j) => ({
+        ...sources[0]!,
+        tree: "bulk",
+        path: `${i}-${j + 1}`,
+      })),
+    );
+
   const table = (await store["table"](store.layout.rowsName, "read"))!;
   // The high half of each row id names its fragment. Sample one unchanged
   // row per fragment, so a lost merge counts only once it actually commits.
@@ -75,6 +86,7 @@ export async function patchDuringMerge(
     "optimize",
     async (options: Parameters<typeof optimize>[0]) => {
       if (options?.compactionOptions?.targetRowsPerFragment === 1) return optimize(options);
+      assert.equal(options?.compactionOptions?.maxSourceRows, 16384);
       observe.mock.restore();
       ready.resolve();
       await go.promise;
