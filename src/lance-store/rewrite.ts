@@ -150,13 +150,19 @@ export abstract class LanceRewrite extends LanceSearch {
       table === this.layout.rowsName ? snapshot?.manifest : undefined,
     );
     // A merge can replace a source between goodbye and the delete. Lance assigns
-    // new ids to its outputs. A later patch may mark that same output too, so
-    // only skip it when the patches account for every deleted row.
+    // new ids to its outputs. A later patch may mark that same output too: when only
+    // patches are due, skip it if they account for every deleted row.
     const missing = new Set(selected);
     for (const { id } of fragments) missing.delete(id);
     if (missing.size) {
       let first = Infinity;
       for (const id of missing) first = Math.min(first, id);
+      // Counting tells apart the files of patches alone. After a removal, every later file goes.
+      let removed = Infinity;
+      for (const { patch, fragments } of removals)
+        if (!patch)
+          for (const id of fragments?.[table] ?? [])
+            if (missing.has(id)) removed = Math.min(removed, id);
       const patches = new Map<number, number>();
       for (const record of snapshot?.records ?? []) {
         if (!record.patchRows || record.rewrittenAt) continue;
@@ -164,7 +170,8 @@ export abstract class LanceRewrite extends LanceSearch {
           patches.set(id, (patches.get(id) ?? 0) + record.patchRows[i]!);
       }
       for (const { id, deleted } of fragments)
-        if (id > first && deleted && deleted !== patches.get(id)) selected.add(id);
+        if (deleted && (id > removed || (id > first && deleted !== patches.get(id))))
+          selected.add(id);
     }
     const ranges: { where: string; rows: number }[] = [];
     for (const { id, rows, deleted } of fragments) {
