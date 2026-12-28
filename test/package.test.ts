@@ -31,8 +31,10 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
     join(nodeDir, "../lib/node_modules/npm/bin/npm-cli.js"),
   ].find((candidate) => existsSync(candidate));
   assert.ok(npmCli, `npm-cli.js not found next to ${process.execPath}`);
-  // Registry metadata can advertise a release before its tarball reaches the CDN.
-  const before = new Date(Date.now() - 5 * 60_000).toISOString();
+  // A rolling cutoff can split a coordinated SDK release across its dependencies.
+  // Use a daily snapshot, keeping at least five minutes for CDN propagation.
+  const before = new Date(Date.now() - 5 * 60_000);
+  before.setUTCHours(0, 0, 0, 0);
   execFileSync(
     process.execPath,
     [
@@ -40,7 +42,7 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
       "install",
       tarball,
       ...Object.entries(shared).map(([name, range]) => `${name}@${range}`),
-      `--before=${before}`,
+      `--before=${before.toISOString()}`,
       "--omit=dev",
       "--ignore-scripts",
       "--no-audit",
