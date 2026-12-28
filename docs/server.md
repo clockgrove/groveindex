@@ -151,6 +151,8 @@ curl -s http://127.0.0.1:7700/v1/find \
 
 The results are ranked together, as [`findAcross`](library.md#search-across-indexes) ranks them. The credential must allow every collection named, and the collections must use the same embedders.
 
+When `embedQuery` is omitted, set `"skipWordEmbedding": ["notes"]` to skip paid word embedding for `notes` while leaving `photos` at its default. Each name must appear in `collections`. An explicit `embedQuery` applies to every collection.
+
 ## Read deadlines
 
 For `find`, `outliers`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `held-documents`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections`, `GET /v1/capabilities` and `GET /v1/reindex`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
