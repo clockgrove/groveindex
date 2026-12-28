@@ -12,7 +12,7 @@ let warned = false;
 export async function buildIndex(
   dir: string,
   table: string,
-  column?: string,
+  job: { column: string } | { refresh: boolean },
   inProcess?: () => Promise<void>,
 ): Promise<Timing | void> {
   const fallback = async () => {
@@ -26,7 +26,8 @@ export async function buildIndex(
   let child: ChildProcess;
   try {
     const worker = new URL("./vector-worker" + extname(import.meta.filename), import.meta.url);
-    child = fork(worker, column ? [dir, table, column] : [dir, table], { execArgv: [] });
+    const args = "column" in job ? [job.column] : job.refresh ? ["--refresh"] : [];
+    child = fork(worker, [dir, table, ...args], { execArgv: [] });
   } catch {
     return fallback();
   }

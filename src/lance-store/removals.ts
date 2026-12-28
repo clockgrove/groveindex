@@ -236,14 +236,17 @@ export abstract class LanceRemovals extends LanceRecords {
    * Whether a removal has waited long enough for its next step. The earlier version of a document
    * that was saved again waits longer for its first, the rewrite, unless it goes with another's.
    */
-  protected readonly ripe = ({
+  protected readonly cleanupAt = ({
     at,
     rewrittenAt,
     replaced,
   }: Pick<Removal, "at" | "rewrittenAt" | "replaced">) =>
-    Math.max(at, rewrittenAt) <
-    Date.now() -
-      (replaced && !rewrittenAt ? REPLACED_KEEP_MS - 2 * KEEP_VERSIONS_MS : KEEP_VERSIONS_MS);
+    // Leave time for the versions read before the rewrite to age out too.
+    Math.max(at, rewrittenAt) +
+    (replaced && !rewrittenAt ? REPLACED_KEEP_MS - 2 * KEEP_VERSIONS_MS : KEEP_VERSIONS_MS);
+
+  protected readonly ripe = (record: Pick<Removal, "at" | "rewrittenAt" | "replaced">) =>
+    this.cleanupAt(record) < Date.now();
 
   /** The removals that wait for no rebuild. */
   protected async notRebuilding<T extends Pick<Removal, "at" | "rebuilding">>(

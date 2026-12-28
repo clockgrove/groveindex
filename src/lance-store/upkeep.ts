@@ -116,7 +116,7 @@ export abstract class LanceUpkeep extends LanceErasure {
    * Looks for replaced files at `at`, or before it when an earlier look is set: with no more
    * changes, no other upkeep comes to delete them. Never keeps a process alive.
    */
-  private lookLater(at = Date.now() + KEEP_VERSIONS_MS): void {
+  protected lookLater(at = Date.now() + KEEP_VERSIONS_MS): void {
     if (this.closed || (this.lookTimer && this.lookAt <= at)) return;
     clearTimeout(this.lookTimer);
     this.lookAt = at;
@@ -334,8 +334,7 @@ export abstract class LanceUpkeep extends LanceErasure {
         this.starting = false;
       }
       this.putOff = false;
-      // A retry can spend minutes in a single Lance merge. Let saves run
-      // beside it just as they do on the first attempt.
+      // A merge always runs beside saves. Erasure takes its own lock for each range.
       await alone?.release();
       alone = undefined;
       if (erasing) {
@@ -355,7 +354,7 @@ export abstract class LanceUpkeep extends LanceErasure {
               const inProcess = () =>
                 t.createIndex(column, { config: this.vectorIndex(), replace: true });
               await noted(turn.did, { kind: "indexes", table: rowsName, t, column }, () =>
-                now ? inProcess() : buildIndex(this.dir, rowsName, column, inProcess),
+                now ? inProcess() : buildIndex(this.dir, rowsName, { column }, inProcess),
               );
             }
             const { before } = await this.staying(rowsName, t, cutoff);

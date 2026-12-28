@@ -112,7 +112,7 @@ const optimized = ({ compaction, prune }: Lance.OptimizeStats): Optimized => ({
   deleted: prune.oldVersionsRemoved > 0 || prune.bytesRemoved > 0,
 });
 
-const foundNoVectors = (error: unknown) =>
+export const foundNoVectors = (error: unknown) =>
   error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
 
 /** Writes one row again that has a vector, so the rows the index has yet to cover include one. */

@@ -63,8 +63,9 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
   });
   let children = 0;
   const builds = channel("child_process");
-  const started = () => {
-    children++;
+  const started = (info: unknown) => {
+    const { process } = info as { process: { spawnargs: string[] } };
+    if (process.spawnargs.some((arg) => arg.includes("vector-worker"))) children++;
   };
   builds.subscribe(started);
   t.after(() => {
@@ -110,4 +111,33 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
     const path = join(entry.parentPath, entry.name);
     assert.equal((await readFile(path)).includes(word), false, path);
   }
+});
+
+test("patch cleanup is scheduled even if the folder goes quiet", async (t) => {
+  const dir = await tempDir("patch-deadline");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: { size: "number" },
+  });
+  t.after(() => index.close());
+  const store = index.lanceStore!;
+  await index.put([
+    { id: "one", markdown: "held", fields: { size: 1 } },
+    { id: "two", markdown: "kept", fields: { size: 1 } },
+  ]);
+  await store.idle();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  await index.patch(["one"], { size: 2 });
+  await store.idle();
+  const [patch] = await store.removals();
+  assert.equal(patch?.rewrittenAt, 0);
+  const day = 24 * 60 * 60_000;
+  t.mock.timers.tick(day - 3 * 60_000);
+  await store.idle();
+  assert.ok((await store.removals()).some((r) => r.rewrittenAt > 0));
+  t.mock.timers.tick(3 * 60_000);
+  await store.idle();
+  assert.deepEqual(await store.removals(), []);
 });

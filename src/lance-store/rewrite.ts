@@ -12,7 +12,7 @@ import { buildIndex } from "./build-vector.ts";
 import { LanceSearch } from "./search.ts";
 import { noted } from "./work.ts";
 
-type Rework = { files: string } | { index: string } | { settle: true };
+type Rework = { files: string } | { index: string; refresh?: boolean } | { settle: true };
 /** How often the deletion of replaced files is tried again when a save comes between. */
 const PRUNE_ROUNDS = 20;
 
@@ -162,14 +162,14 @@ export abstract class LanceRewrite extends LanceSearch {
     if (ranges.length) {
       for (const { name } of await t.listIndices()) {
         if (((await t.indexStats(name))?.numUnindexedRows ?? 0) + ranges[0]!.rows > FRAGMENT_ROWS) {
-          await this.rework(t, { index: table });
+          await this.rework(t, { index: table, refresh: true });
           break;
         }
       }
     }
-    for (const { where: files } of ranges) {
+    for (const [i, { where: files }] of ranges.entries()) {
       if (!(await locked({ files }))) return false;
-      await this.rework(t, { index: table });
+      await this.rework(t, { index: table, refresh: i + 1 < ranges.length });
     }
     // Fully deleted fragments disappear immediately, but their index entries remain.
     if (erasing && !ranges.length) await this.rework(t, { index: table });
@@ -186,7 +186,7 @@ export abstract class LanceRewrite extends LanceSearch {
       if (!indices.length) return;
       if (!(await t.countRows())) {
         for (const { name } of indices) await t.dropIndex(name);
-      } else await buildIndex(this.dir, step.index);
+      } else await buildIndex(this.dir, step.index, { refresh: !!step.refresh });
     } else await t.delete("false");
   }
 
