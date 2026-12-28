@@ -77,3 +77,29 @@ for (const resend of [true, false]) {
     assert.equal((await index.status()).builtFrom?.head, "next");
   });
 }
+
+for (const mode of ["queued", "local"]) {
+  it(`a resumed listing cannot replace a newer ${mode} sync head`, async (t) => {
+    const { index } = await setup(t);
+    const jobs = await index.queue();
+    const alpha = listed("alpha");
+    jobs.still(true);
+    const first = await jobs.sync({ head: "first", documents: [alpha] });
+    assert.ok("job" in first);
+    await jobs.control(first.job, "pause");
+    jobs.still(false);
+
+    const next = await (mode === "queued" ? jobs : index).sync({
+      head: "next",
+      documents: [alpha, listed("beta")],
+    });
+    if ("job" in next) await jobs.wait(next.job);
+    const expected = mode === "queued" ? null : "next";
+    assert.equal((await index.status()).builtFrom?.head ?? null, expected);
+    await jobs.control(first.job, "resume");
+    await jobs.wait(first.job);
+    const status = await index.status();
+    assert.equal(status.documents, 2);
+    assert.equal(status.builtFrom?.head ?? null, expected);
+  });
+}
