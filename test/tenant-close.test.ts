@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import type { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import type { Row } from "../src/store.ts";
 import { Tenant } from "../src/tenant.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
-async function switched(t: TestContext) {
+async function switched(t: TestContext, backlog = false) {
   const dir = await tempDir("tenant-close");
   cleanupLast(t, dir);
   const embedder = (id: string) => Object.assign(new ScriptedEmbedder(8), { id }) as never;
@@ -24,6 +25,21 @@ async function switched(t: TestContext) {
   const roomy = await open();
   try {
     await put(roomy, "a");
+    if (backlog) {
+      // Enough rows outside the index make upkeep take its own lock before the step lock.
+      const store = (roomy.indexes.get("default") as LocalIndex).lanceStore!;
+      await store.optimize();
+      const [hit] = await store.query({ vectors: true, limit: 1 });
+      await store.upsert(
+        Array.from({ length: 100 }, (_, i) => ({
+          ...(hit!.row as Row),
+          key: `bulk-${i}`,
+          id: `bulk-${i}`,
+          path: `bulk-${i}`,
+          tree: "bulk",
+        })),
+      );
+    }
   } finally {
     await roomy.close();
   }
@@ -38,16 +54,17 @@ async function switched(t: TestContext) {
   const previous = index();
   const store = previous.lanceStore!;
   // Hold the real disk check just before upkeep opens its lock files.
-  const ready = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<boolean>();
   const outside = store["outsideIndexes"].bind(store);
   store["outsideIndexes"] = async () => {
     const result = await outside();
-    ready.resolve();
+    ready.resolve(result);
     await release.promise;
     return result;
   };
   await assert.rejects(put(tenant, "b"), { code: "disk_full" });
-  await ready.promise;
+  const first = await ready.promise;
+  if (backlog) assert.equal(first, true);
   await tenant.controlReindex("start");
   await until(
     async () => index().lanceStore !== store && (await tenant.reindex()).state === "switched",
@@ -87,7 +104,7 @@ test("close waits for disk-limit upkeep on the previous writer after an embedder
 test("disk-limit upkeep cannot recreate locks after the stop window expires", {
   timeout: 120_000,
 }, async (t) => {
-  const { tenant, dir, store, release } = await switched(t);
+  const { tenant, dir, store, release } = await switched(t, true);
   const upkeep = store.idle();
   await tenant.close();
 
