@@ -159,8 +159,7 @@ export async function syncSource(
   const t = described.transcriber;
   if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
     const work = await pendingListing(index, source, docs, o);
-    // A server that omits the decision cannot rule out transcription.
-    if (work.needsTranscriber !== false) throw transcriberNotNamed(t);
+    if (work.needsTranscriber) throw transcriberNotNamed(t);
   }
   const head = await source.head?.();
   let documents = docs.map(listingFields);

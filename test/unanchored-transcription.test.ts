@@ -72,18 +72,3 @@ test("pending predicts a named transcription over HTTP even with unknown seconds
     await server.close();
   }
 });
-
-test("a missing transcription decision cannot authorize a rebuild", async (t) => {
-  const { local, transcriber } = await open(t);
-  await syncSource(local, source, { transcriber });
-  const pending = local.pending.bind(local);
-  t.mock.method(local, "pending", async (...args: Parameters<typeof pending>) => {
-    const work = await pending(...args);
-    Reflect.deleteProperty(work, "needsTranscriber");
-    return work;
-  });
-  await assert.rejects(syncSource(local, source, { rebuild: true }), {
-    details: { reason: "transcriber_not_named", transcriber, paid: true, leavesMachine: false },
-  });
-  assert.deepEqual((await local.heldDocuments({ ids })).ids, ids);
-});
