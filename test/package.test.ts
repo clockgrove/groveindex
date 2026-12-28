@@ -35,7 +35,7 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
   // Use six-hour snapshots, keeping at least five minutes for CDN propagation.
   const interval = 6 * 60 * 60_000;
   const cutoff = Date.now() - 5 * 60_000;
-  const before = new Date(cutoff - (cutoff % interval)).toISOString();
+  const before = new Date(cutoff - (cutoff % interval));
   execFileSync(
     process.execPath,
     [
@@ -43,7 +43,7 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
       "install",
       tarball,
       ...Object.entries(shared).map(([name, range]) => `${name}@${range}`),
-      `--before=${before}`,
+      `--before=${before.toISOString()}`,
       "--omit=dev",
       "--ignore-scripts",
       "--no-audit",

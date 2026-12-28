@@ -212,20 +212,14 @@ export function folderConversions(root: string, options: ConversionOptions = {})
   ): Promise<FilePlan> {
     const entries = await files();
     const known = entries[relPath];
-    let sha: string;
-    let mediaType: string | undefined;
-    let error: Problem | undefined;
-    if (known && known.size === s.size && known.mtimeMs === s.mtimeMs) {
-      sha = known.sha256;
-      mediaType = known.mediaType;
-      if (mediaType === undefined) error = known.error;
-    } else {
+    let entry = known;
+    if (!entry || entry.size !== s.size || entry.mtimeMs !== s.mtimeMs) {
       const bytes = await read();
-      sha = sha256Hex(bytes);
+      const sha = sha256Hex(bytes);
       const detected = await detect(relPath, bytes);
-      ({ mediaType, error } = detected);
+      const { mediaType, error } = detected;
       const same = known?.sha256 === sha && known.mediaType === mediaType && !known.error;
-      entries[relPath] = {
+      entry = {
         ...(same && known),
         size: s.size,
         mtimeMs: s.mtimeMs,
@@ -235,17 +229,20 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         ...(error ? { error } : {}),
         ...(detected.retry && { retry: true }),
       };
+      entries[relPath] = entry;
       dirty = true;
     }
-    const result: FilePlan = { sha256: sha, size: s.size };
-    const now = entries[relPath];
-    if (now && recordedUnindexed(now)) {
-      result.attachments = true;
-      if (!now.reindex) {
-        now.reindex = true;
-        dirty = true;
-      }
+    if (!entry.reindex && entry.warnings.some((w) => w.code === "attachments_not_indexed")) {
+      entry.reindex = true;
+      dirty = true;
     }
+    return planFromEntry(relPath, entry);
+  }
+
+  async function planFromEntry(relPath: string, entry: LedgerEntry): Promise<FilePlan> {
+    const { sha256: sha, size, mediaType, error } = entry;
+    const result: FilePlan = { sha256: sha, size };
+    if (entry.reindex) result.attachments = true;
     if (mediaType === undefined) {
       result.error = error ?? { code: "unsupported_media", message: "Unsupported media type" };
       return result;
@@ -271,21 +268,10 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       options: optionsHashOf(impl),
     });
     if (impl.id === LITEPARSE) result.ocr = true;
-    const entry = entries[relPath];
-    if (
-      entry?.error &&
-      entry.mediaType !== undefined &&
-      entry.converter === converter.id &&
-      entry.revision === converter.revision &&
-      entry.sha256 === sha
-    ) {
+    if (entry.error && entry.converter === converter.id && entry.revision === converter.revision) {
       result.error = entry.error;
     }
     return result;
-  }
-
-  function recordedUnindexed(e: LedgerEntry): boolean {
-    return e.reindex === true || e.warnings.some((w) => w.code === "attachments_not_indexed");
   }
 
   async function detect(
@@ -448,13 +434,6 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     return out;
   }
 
-  /** The current revision of the converter that made this conversion, when it differs from the one recorded. */
-  function revisedTo(e: LedgerEntry): string | undefined {
-    if (!e.converter || !e.revision || !e.mediaType) return undefined;
-    const current = registry.get(e.converter)?.revision;
-    return current === undefined || current === e.revision ? undefined : current;
-  }
-
   async function status(): Promise<ConversionStatus> {
     const entries = await files();
     const avail = await available();
@@ -492,10 +471,13 @@ export function folderConversions(root: string, options: ConversionOptions = {})
           warnings.push({ id: relPath, ...w, ...(e.converter ? { converter: e.converter } : {}) });
         }
       }
-      const revision = revisedTo(e);
-      if (!present || revision === undefined || !e.converter || !e.revision) continue;
+      if (!present || !e.converter || !e.revision || !e.mediaType) continue;
+      const revision = registry.get(e.converter)?.revision;
+      if (revision === undefined || revision === e.revision) continue;
+      const { converter } = await planFromEntry(relPath, e);
+      if (!converter) continue;
       const kept = `${e.converter}@${e.revision}`;
-      const current = `${e.converter}@${revision}`;
+      const current = `${converter.id}@${converter.revision}`;
       stale.push({
         id: relPath,
         converter: e.converter,
