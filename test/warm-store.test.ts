@@ -14,11 +14,11 @@ import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { modelFolder } from "../src/setup.ts";
 import { installedAudioModels, loadEmbedder } from "../src/surface.ts";
 import { spoken } from "./helpers/wav.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 test("warm opens existing Lance tables once and readiness follows the live root", async (t) => {
   const dir = await tempDir("warm");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const root = join(dir, "store");
   const embedder = new ScriptedEmbedder();
   const options = { embedders: [embedder], fields: {} };
