@@ -67,6 +67,10 @@ export function passage(row: StoredRow, words: string): string | undefined {
   return text.slice(start, end);
 }
 
+function splitsSurrogatePair(text: string, at: number): boolean {
+  return (text.codePointAt(at - 1) ?? 0) > 0xffff;
+}
+
 /** Where to cut `size` characters around the first of the words, on whole characters. */
 function excerpt(text: string, words: string, size: number): [start: number, end: number] {
   if (text.length <= size) return [0, text.length];
@@ -83,8 +87,8 @@ function excerpt(text: string, words: string, size: number): [start: number, end
   }
   let start = Math.max(0, Math.min(text.length - size, match - Math.floor(size / 4)));
   let end = start + size;
-  if (text.charCodeAt(start) >= 0xdc00 && text.charCodeAt(start) <= 0xdfff) start++;
-  if (text.charCodeAt(end) >= 0xdc00 && text.charCodeAt(end) <= 0xdfff) end--;
+  if (splitsSurrogatePair(text, start)) start++;
+  if (splitsSurrogatePair(text, end)) end--;
   return [start, end];
 }
 
@@ -213,10 +217,10 @@ export function textSlice(rows: StoredRow[], request: TextRequest, overlaps: boo
     const spare = Math.max(0, limit - (rows[at]!.text?.length ?? 0));
     start = Math.max(0, Math.min(starts[at]! - Math.floor(spare / 2), text.length - limit));
   }
-  const low = (at: number) => text.charCodeAt(at) >= 0xdc00 && text.charCodeAt(at) <= 0xdfff;
-  if (low(start)) start--;
+  if (splitsSurrogatePair(text, start)) start--;
   let end = Math.min(text.length, start + limit);
-  if (low(end) && end - 1 > start) end--;
+  // A one-unit page must include the entire pair to advance.
+  if (splitsSurrogatePair(text, end)) end += end === start + 1 ? 1 : -1;
   return {
     content: text.slice(start, end),
     offset: Math.min(start, text.length),

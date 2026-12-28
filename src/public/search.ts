@@ -1,6 +1,7 @@
 import { soundOf } from "../media.ts";
 import type { IndexHit } from "../contract/find.ts";
 import { cosine, type Embedder } from "../embedder.ts";
+import { validVector } from "../supplied-vector.ts";
 import { GroveIndexError } from "../errors.ts";
 import { RRF_K } from "../find.ts";
 import {
@@ -120,7 +121,16 @@ export async function searchPublic(
   if (!(PUBLIC_MEDIA as readonly string[]).includes(media)) {
     invalid(`unknown media "${media}"`, `Use one of: ${PUBLIC_MEDIA.join(", ")}.`, { media });
   }
+  const audio = media === "audio";
+  const embedder = audio ? o.audioEmbedder : o.embedder;
   const example = query.like;
+  if (example && "vector" in example && !validVector(example.vector, embedder?.dimension)) {
+    invalid(
+      "Invalid vector example.",
+      "Pass finite Float32 numbers matching the embedding space's dimension.",
+      { space: embedder?.id, dimension: embedder?.dimension },
+    );
+  }
   if (example && "audio" in example && media !== "audio") {
     invalid("an audio example needs media audio", "Pass an image example for image and video.", {
       media,
@@ -184,8 +194,6 @@ export async function searchPublic(
   if (limit === 0 || dryRun) {
     return { hits: [], calls, providers, paidCalls: 0, planned, plannedCalls, dryRun };
   }
-  const audio = media === "audio";
-  const embedder = audio ? o.audioEmbedder : o.embedder;
   const embedClipsOf = audio ? embedder?.embedAudio : embedder?.embedImages;
   if (!embedder || !embedClipsOf) {
     if (audio) {
