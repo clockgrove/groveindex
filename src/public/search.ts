@@ -5,6 +5,7 @@ import { validVector } from "../supplied-vector.ts";
 import { GroveIndexError } from "../errors.ts";
 import { RRF_K } from "../find.ts";
 import {
+  acceptsSiteLicence,
   isLicence,
   mediaOf,
   PREVIEW_MAX_BYTES,
@@ -174,21 +175,17 @@ export async function searchPublic(
   const providers = selected.map((p) => ({ id: p.id, paid: p.paid, rules: p.rules }));
   const calls: PublicCall[] = [];
   const pool = Math.min(Math.max(limit, 1) * 2, PUBLIC_POOL_MAX);
-  const planned = selected.map((p) => ({
-    provider: p.id,
-    paid: p.paid,
-    search:
-      limit === 0
-        ? 0
-        : (p.plan?.({
-            words: query.words,
-            limit: pool,
-            media,
-            ...(licences ? { licences } : {}),
-          }) ?? 1),
-    thumbnails: limit === 0 || media === "audio" ? 0 : pool,
-    previews: limit === 0 || media !== "audio" ? 0 : pool,
-  }));
+  const planned = selected.map((p) => {
+    const request = { words: query.words, limit: pool, media, ...(licences ? { licences } : {}) };
+    const eligible = limit > 0 && (!p.siteLicence || acceptsSiteLicence(request, p.siteLicence));
+    return {
+      provider: p.id,
+      paid: p.paid,
+      search: eligible ? (p.plan?.(request) ?? 1) : 0,
+      thumbnails: eligible && !audio ? pool : 0,
+      previews: eligible && audio ? pool : 0,
+    };
+  });
   const plannedCalls = planned.reduce((n, x) => n + x.search + x.thumbnails + x.previews, 0);
   const dryRun = query.dryRun === true;
   if (limit === 0 || dryRun) {

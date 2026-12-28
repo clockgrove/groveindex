@@ -8,6 +8,8 @@ import {
   providerFetch,
 } from "./provider.ts";
 
+const SITE_LICENCE = "pexels";
+
 export interface PexelsOptions {
   /** default process.env */
   env?: NodeJS.ProcessEnv;
@@ -37,7 +39,7 @@ function toCandidate(p: PexelsPhoto): PublicCandidate | undefined {
     id,
     title: p.alt || id,
     landing: p.url,
-    licence: "pexels",
+    licence: SITE_LICENCE,
     licenceUrl: "https://www.pexels.com/license/",
     attribution,
     backlink: BACKLINK,
@@ -60,6 +62,7 @@ export function pexelsProvider(o: PexelsOptions = {}): PublicProvider {
 
   return {
     id: "pexels",
+    siteLicence: SITE_LICENCE,
     paid: false,
     credential: { variable, present: Boolean(key) },
     rules: {
@@ -68,12 +71,9 @@ export function pexelsProvider(o: PexelsOptions = {}): PublicProvider {
       hotlink: true,
       note: "Pexels image URLs may be hotlinked as returned. Show a link back to Pexels and credit the photographer.",
     },
-    plan(request) {
-      return acceptsSiteLicence(request, "pexels") ? 1 : 0;
-    },
     async search(request, ctx) {
       if (!key) throw credentialMissing("pexels", variable);
-      if (!acceptsSiteLicence(request, "pexels")) return [];
+      if (!acceptsSiteLicence(request, SITE_LICENCE)) return [];
       const params = new URLSearchParams({
         query: request.words,
         per_page: String(Math.min(request.limit, 80)),

@@ -8,6 +8,8 @@ import {
   providerFetch,
 } from "./provider.ts";
 
+const SITE_LICENCE = "unsplash";
+
 export interface UnsplashOptions {
   /** default process.env */
   env?: NodeJS.ProcessEnv;
@@ -39,7 +41,7 @@ function toCandidate(p: UnsplashPhoto): PublicCandidate | undefined {
     id: p.id,
     title: p.alt_description || p.description || p.id,
     landing: p.links.html,
-    licence: "unsplash",
+    licence: SITE_LICENCE,
     licenceUrl: "https://unsplash.com/license",
     attribution,
     backlink: HOME,
@@ -68,6 +70,7 @@ export function unsplashProvider(o: UnsplashOptions = {}): PublicProvider {
 
   return {
     id: "unsplash",
+    siteLicence: SITE_LICENCE,
     paid: false,
     credential: { variable, present: Boolean(key) },
     rules: {
@@ -76,12 +79,9 @@ export function unsplashProvider(o: UnsplashOptions = {}): PublicProvider {
       hotlink: true,
       note: "Unsplash image URLs are hotlinked as returned; saving a photo calls its download_location. Credit the photographer and Unsplash with the referral links.",
     },
-    plan(request) {
-      return acceptsSiteLicence(request, "unsplash") ? 1 : 0;
-    },
     async search(request, ctx) {
       if (!key) throw credentialMissing("unsplash", variable);
-      if (!acceptsSiteLicence(request, "unsplash")) return [];
+      if (!acceptsSiteLicence(request, SITE_LICENCE)) return [];
       const params = new URLSearchParams({
         query: request.words,
         per_page: String(Math.min(request.limit, 30)),

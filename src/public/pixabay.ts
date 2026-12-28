@@ -9,6 +9,8 @@ import {
   providerFetch,
 } from "./provider.ts";
 
+const SITE_LICENCE = "pixabay";
+
 export interface PixabayOptions {
   /** default process.env */
   env?: NodeJS.ProcessEnv;
@@ -40,7 +42,7 @@ function toCandidate(h: PixabayHit): PublicCandidate | undefined {
     id,
     title: h.tags || id,
     landing: h.pageURL,
-    licence: "pixabay",
+    licence: SITE_LICENCE,
     licenceUrl: "https://pixabay.com/service/license-summary/",
     attribution: `Image by ${name ?? "a Pixabay contributor"} from Pixabay (${h.pageURL})`,
     backlink: profile ?? h.pageURL,
@@ -86,6 +88,7 @@ export function pixabayProvider(o: PixabayOptions = {}): PublicProvider {
 
   return {
     id: "pixabay",
+    siteLicence: SITE_LICENCE,
     paid: false,
     credential: { variable, present: Boolean(key) },
     rules: {
@@ -95,12 +98,12 @@ export function pixabayProvider(o: PixabayOptions = {}): PublicProvider {
       note: "Pixabay API replies are cached for 24 hours. Its terms forbid permanent hotlinking: do not embed its image URLs; link the page and credit the contributor.",
     },
     plan(request) {
-      if (!key || !acceptsSiteLicence(request, "pixabay")) return 0;
+      if (!key || !acceptsSiteLicence(request, SITE_LICENCE)) return 0;
       return fresh(searchUrl(request, key)) ? 0 : 1;
     },
     async search(request, ctx) {
       if (!key) throw credentialMissing("pixabay", variable);
-      if (!acceptsSiteLicence(request, "pixabay")) return [];
+      if (!acceptsSiteLicence(request, SITE_LICENCE)) return [];
       const url = searchUrl(request, key);
       let entry = fresh(url);
       if (!entry) {

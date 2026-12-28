@@ -143,6 +143,8 @@ export interface PublicProvider {
   readonly rules: PublicRules;
   /** The kinds of media it searches; absent means ["image"]. */
   readonly media?: readonly PublicMedia[];
+  /** When present, every candidate has this licence. */
+  readonly siteLicence?: SiteLicence;
   /** The requests its search would make now (default 1); 0 when a cached reply would answer. */
   plan?(request: PublicSearchRequest): number;
   /** What the provider's rules ask when a hit is saved, before the image is downloaded. */
