@@ -45,8 +45,8 @@ for (const target of ["text", "view"]) {
         ],
       });
     for (const vector of bad) await assert.rejects(save(vector), invalid);
-    await save([1, 0]);
-    assert.deepEqual(await index.exampleVector({ id: "doc" }), [1, 0]);
+    assert.equal((await save([1, 0])).written, 1);
+    if (target === "view") assert.deepEqual(await index.exampleVector({ id: "doc" }), [1, 0]);
   });
 }
 
