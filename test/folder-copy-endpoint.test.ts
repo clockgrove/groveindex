@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { restoreCopy } from "../src/folder-copy.ts";
+import { copyBucket, restoreCopy } from "../src/folder-copy.ts";
 
 const copy = "s3://bucket/index";
 const backup = "s3://bucket/index/snap";
@@ -41,5 +41,20 @@ test("restore accepts the same bucket on distinct services", async () => {
       restoreCopy("latest", place(copy, "https://host/storage"), place(backup, endpoint)),
       { code: "credential_missing" },
     );
+  }
+});
+
+test("the S3 client receives the endpoint used for overlap checks", async (t) => {
+  for (const endpoint of ["HTTPS://HOST:443/storage", "https://host/storage/"]) {
+    const bucket = copyBucket({
+      ...place(copy, endpoint),
+      env: { ID: "id", SECRET: "secret" },
+    });
+    t.after(() => bucket.close());
+    const address = await bucket.client.config.endpoint?.();
+    assert.equal(address?.protocol, "https:");
+    assert.equal(address?.hostname, "host");
+    assert.equal(address?.port, undefined);
+    assert.equal(address?.path, "/storage/");
   }
 });
