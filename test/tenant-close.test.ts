@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import type { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { Tenant } from "../src/tenant.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
-test("close waits for disk-limit upkeep on the previous writer after an embedder switch", {
-  timeout: 120_000,
-}, async (t) => {
+async function switched(t: TestContext) {
   const dir = await tempDir("tenant-close");
   cleanupLast(t, dir);
   const embedder = (id: string) => Object.assign(new ScriptedEmbedder(8), { id }) as never;
@@ -54,8 +53,14 @@ test("close waits for disk-limit upkeep on the previous writer after an embedder
     async () => index().lanceStore !== store && (await tenant.reindex()).state === "switched",
   );
 
+  return { tenant, dir, store, release, previous, active: index() };
+}
+
+test("close waits for disk-limit upkeep on the previous writer after an embedder switch", {
+  timeout: 120_000,
+}, async (t) => {
+  const { tenant, store, release, previous, active } = await switched(t);
   // Let upkeep proceed when shutdown asks it to stop, or when close returns too soon.
-  const active = index();
   const limits: number[] = [];
   // Both closes must start before the previous writer finishes its upkeep.
   for (const writer of [previous, active]) {
@@ -77,4 +82,22 @@ test("close waits for disk-limit upkeep on the previous writer after an embedder
   const started = await upkeep;
   assert.deepEqual(order, ["upkeep", "close"]);
   assert.deepEqual(started, [5000, 5000]);
+});
+
+test("disk-limit upkeep cannot recreate locks after the stop window expires", {
+  timeout: 120_000,
+}, async (t) => {
+  const { tenant, dir, store, release } = await switched(t);
+  const upkeep = store.idle();
+  await tenant.close();
+
+  // Start removing the folder while the previous writer is still in its disk check.
+  const locks = ["step.wait.lock", "step.lock", "upkeep.wait.lock", "upkeep.lock"];
+  for (const name of locks) await rm(join(dir, name), { force: true });
+  release.resolve();
+  await upkeep;
+  assert.deepEqual(
+    (await readdir(dir)).filter((name) => locks.includes(name)),
+    [],
+  );
 });
