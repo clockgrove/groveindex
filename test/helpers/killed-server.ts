@@ -51,11 +51,15 @@ export async function killedAt(
         hit = true;
         server.child.kill("SIGKILL");
       });
-      await write().catch((error) => {
-        if (!hit) throw error;
-      });
-      for (const until = Date.now() + laterMs; !hit && Date.now() < until; ) await sleep(20);
-      stop();
+      try {
+        await write().catch((error) => {
+          if (!hit) throw error;
+        });
+        for (const until = Date.now() + laterMs; !hit && Date.now() < until; ) await sleep(20);
+      } finally {
+        // A watcher that is left keeps the test's process from ending.
+        stop();
+      }
     }
     assert.ok(hit, `no kill fell while a write was under ${folder}`);
     await server.closed;

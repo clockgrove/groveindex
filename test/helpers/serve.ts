@@ -33,6 +33,7 @@ async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv, ro
   });
   const closed = once(child, "close");
   let errors = "";
+  let output = "";
   t.after(async () => {
     const { exitCode, signalCode } = child;
     child.kill();
@@ -40,15 +41,15 @@ async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv, ro
     // Set in Node 26, and not yet in its types.
     if ((t as { passed?: boolean }).passed) return;
     const end = exitCode ?? signalCode;
+    const failed = output.split("\n").filter((line) => line.includes('"failure"'));
     t.diagnostic(
-      `its server ${end === null ? "was up" : `had ended (${end})`}; it said: ${errors}`,
+      `its server ${end === null ? "was up" : `had ended (${end})`}; it said: ${[errors, ...failed.slice(-5)].join("\n")}`,
     );
   });
   child.stderr.on("data", (chunk) => {
     errors += chunk;
   });
   const address = Promise.withResolvers<string>();
-  let output = "";
   child.stdout.on("data", (chunk) => {
     output += chunk;
     if (output.includes("\n")) address.resolve(output);
