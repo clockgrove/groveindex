@@ -199,7 +199,13 @@ export abstract class LanceRewrite extends LanceSearch {
     }
     for (const [i, { where: files }] of ranges.entries()) {
       if (!(await locked({ files }))) return false;
-      await this.rework(t, { index: table, fallback: !erasing, refresh: i + 1 < ranges.length });
+      // Splitting keeps every live row. Only erasure has to replace the
+      // indexes after the last range to expunge entries for removed rows.
+      await this.rework(t, {
+        index: table,
+        fallback: !erasing,
+        refresh: !erasing || i + 1 < ranges.length,
+      });
     }
     // Fully deleted fragments disappear immediately, but their index entries remain.
     if (erasing && !ranges.length) await this.rework(t, { index: table });
