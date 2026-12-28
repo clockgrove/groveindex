@@ -1,7 +1,7 @@
 /** The app of docs/deploy.md in a Worker with a cron trigger and a Durable Object of its own. */
 import { DurableObject } from "cloudflare:workers";
+import { groveIndex } from "@clockgrove/groveindex/cloudflare";
 import app from "./index.ts";
-import { groveIndex } from "./server.js";
 
 export { GroveIndexRouter, GroveIndexServer } from "./server.js";
 
