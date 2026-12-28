@@ -18,18 +18,7 @@ import { videoStandIn } from "./helpers/video.ts";
 const words = "the harbour bell rings twice";
 const captions = ["red lantern on a porch", "blue rowing boat on a calm lake"];
 
-async function setup(t: TestContext) {
-  const folder = await tempDir("public-folder");
-  const stand = await videoStandIn({
-    "clip.mp4": {
-      video: true,
-      durationS: 4,
-      speech: words,
-      frames: captions.map((caption, i) => ({ t: i * 2, caption })),
-    },
-  });
-  t.after(() => cleanup(folder, stand.dir));
-  await writeFile(join(folder, "clip.mp4"), "container bytes");
+async function picture(t: TestContext) {
   const server = await startPublicServer([
     { path: "/pic", contentType: "image/png", body: "green grass" },
   ]);
@@ -47,6 +36,22 @@ async function setup(t: TestContext) {
     score: 1,
     signals: [],
   };
+  return hit;
+}
+
+async function setup(t: TestContext) {
+  const folder = await tempDir("public-folder");
+  const stand = await videoStandIn({
+    "clip.mp4": {
+      video: true,
+      durationS: 4,
+      speech: words,
+      frames: captions.map((caption, i) => ({ t: i * 2, caption })),
+    },
+  });
+  t.after(() => cleanup(folder, stand.dir));
+  await writeFile(join(folder, "clip.mp4"), "container bytes");
+  const hit = await picture(t);
   const options = {
     folder,
     embedder: "scripted" as const,
@@ -163,4 +168,47 @@ test("MCP status reports the selected speech model", async (t) => {
   const call = await mcp(t, { ...options, index: async () => index });
   const status = (await call("status")) as unknown as IndexStatus;
   assert.equal(status.baseline?.pieces.speech.title, speechModel(options.speech).title);
+});
+
+test("save-public keeps the text indexed with the article converter", async (t) => {
+  const folder = await tempDir("public-article");
+  const state = await tempDir("article-state");
+  t.after(() => cleanup(folder, state));
+  const file = join(state, "hit.json");
+  await writeFile(file, JSON.stringify(await picture(t)));
+  await writeFile(
+    join(folder, "page.html"),
+    `<html><body><nav>Navigation</nav><article><h1>Harbour</h1><p>${"The tide turns at noon. ".repeat(30)}</p></article><footer>Copyright</footer></body></html>`,
+  );
+  const args = [
+    "--folder",
+    folder,
+    "--state",
+    state,
+    "--embedder",
+    "scripted",
+    "--convert-with",
+    "article",
+    "--json",
+  ];
+  const text = async () => {
+    const index = await openSurfaceIndex({ folder, state, embedder: "scripted" });
+    try {
+      return (await index.get({ id: "page.html", text: {} }))?.text?.content;
+    } finally {
+      await closeIndex(index);
+    }
+  };
+  const indexed = await gidx(["index", ...args]);
+  assert.equal(indexed.code, 0, indexed.stderr);
+  const before = await text();
+  assert.ok(before);
+  assert.match(before, /The tide turns at noon/);
+  assert.doesNotMatch(before, /Navigation|Copyright/);
+  const saved = await gidx(["save-public", file, ...args]);
+  assert.equal(saved.code, 0, saved.stderr);
+  assert.equal(JSON.parse(saved.stdout).indexed.written, 1);
+  assert.equal(await text(), before);
+  const status = await gidx(["status", ...args]);
+  assert.equal(status.code, 0, status.stderr);
 });
