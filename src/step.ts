@@ -34,6 +34,7 @@ import {
   missingPaths,
   type RefreshOptions,
   refreshTree,
+  recordBuild,
   type RefreshStats,
   textPieces,
   vecKey,
@@ -185,7 +186,7 @@ class ReadFiles {
 /** What a job records of itself in the ledger: names, numbers and codes. */
 interface Details {
   /** Set by a sync that lists the whole origin: what the collection is then built from. */
-  finish?: { origin: string; head: string };
+  finish?: { origin: string; head: string; requires?: number[] };
   price?: Price;
   counts?: Counts;
   unread?: Pick<UnreadDocument, "id" | "code">[];
@@ -810,21 +811,25 @@ export class FolderSaves {
     const unread: UnreadDocument[] = [];
     host.checkSync(request);
     const origin = host.originOf(request);
-    const { changes, needed, gone } = await host.writing(async () => {
+    const { changes, needed, gone, pending } = await host.writing(async () => {
       if (request.rebuild) await host.store.dropDamaged?.();
       if (!request.rebuild) await host.assertSameEmbedder();
-      const view = pendingView(
-        host.store,
-        (await this.ledger()).waiting(this.collection),
-        host.store.reindex?.wanted(this.collection),
-      );
+      const waiting = (await this.ledger()).waiting(this.collection);
+      const view = pendingView(host.store, waiting, host.store.reindex?.wanted(this.collection));
       const found = await host.listing(request, view);
       const { store } = stagedStore(host.store, (work) => work());
       await host.cacheSent(request, store);
       await host.checkSent(request, found.changes.stale, store);
       if (request.rebuild) await host.startOver(origin);
       const listed = new Set(request.documents.map((d) => d.id));
-      return { ...found, gone: await missingPaths(view, this.collection, origin, listed) };
+      const gone = await missingPaths(view, this.collection, origin, listed);
+      // The comparison includes work that can still fail or be cancelled.
+      const pending = waiting.filter(
+        (row) => row.kind !== "patch" && factsOf(row).origin === origin,
+      );
+      if (!gone.length && !found.changes.stale.length && !pending.length)
+        await recordBuild(host.store, this.collection, request.head);
+      return { ...found, gone, pending };
     });
     const sent = new Map(request.documents.map((d) => [d.id, d]));
     const file: QueueFile = {
@@ -859,8 +864,13 @@ export class FolderSaves {
         } satisfies Facts,
       });
     }
-    const finish = needed.length ? undefined : { origin, head: request.head ?? "" };
     if (works.length) {
+      const writing = new Set(works.map((row) => row.id));
+      const requires = pending.filter((row) => !writing.has(row.id)).map((row) => row.seq);
+      const finish =
+        needed.length || works.length !== gone.length + changes.stale.length
+          ? undefined
+          : { origin, head: request.head ?? "", ...(requires.length && { requires }) };
       const job = await this.enqueue(
         works,
         file,
@@ -876,14 +886,6 @@ export class FolderSaves {
         ...(unread.length && { unread }),
       };
     }
-    // Nothing is left to do, so the listing is what the collection was built from.
-    if (finish)
-      await host.writing(() =>
-        host.store.recordBuiltFrom(this.collection, {
-          head: finish.head,
-          at: new Date().toISOString(),
-        }),
-      );
     return {
       needed,
       written: 0,
@@ -2086,7 +2088,6 @@ export class FolderSaves {
         changes: { stale: [doc], previous: new Map() },
         partial: true,
         span: !whole,
-        recordBuiltFrom: false,
         ...(job && { kept }),
         ...(whole && { partly: unread }),
       });
@@ -2386,8 +2387,7 @@ export class FolderSaves {
               const records = recorded.length ? widenedRecords(recorded, current) : current;
               if (records) await store.recordEmbedders(records);
             }
-            for (const { head } of finishing)
-              await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
+            for (const { head } of finishing) await recordBuild(store, tree, head);
           }),
       );
     // The commit is on the disk. Now the ledger says so, and what each job counts.
@@ -2500,12 +2500,20 @@ export class FolderSaves {
    */
   private finishing(ledger: Ledger, rows: Waiting[], failures: Map<number, unknown>) {
     const ending: { origin: string; head: string }[] = [];
+    const taken = new Set(rows.map(({ seq }) => seq));
     for (const [job, own] of Map.groupBy(rows, (row) => row.job)) {
       const counts = ledger.job(job);
       const finish = (counts?.details as Details | undefined)?.finish;
       if (!counts || !finish || counts.failed || counts.replaced || counts.cancelled) continue;
       if (own.some(({ seq }) => failures.has(seq))) continue;
-      const taken = new Set(rows.map(({ seq }) => seq));
+      // A resend may have supplied only the documents that earlier jobs did not cover.
+      if (finish.requires) {
+        const states = ledger.states(finish.requires);
+        const committed = (seq: number) =>
+          states.get(seq) === "done" ||
+          (states.get(seq) === "waiting" && taken.has(seq) && !failures.has(seq));
+        if (!finish.requires.every(committed)) continue;
+      }
       const first = Math.min(...own.map(({ seq }) => seq));
       const left = ledger.waiting(this.collection).filter(({ seq }) => !taken.has(seq));
       if (left.some((row) => row.job === job || row.seq < first)) continue;

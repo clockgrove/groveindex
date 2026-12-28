@@ -1069,8 +1069,9 @@ export class SearchIndex {
       if (before) await before(this.store);
       checkDeadline();
       // The number is taken before the source is read, so that a newer save of a document stands.
-      const stats = await numbered(this.store, async () => {
-        const stats = await refreshTree({
+      const stats = await numbered(this.store, () =>
+        refreshTree({
+          recordHead,
           store: this.store,
           embedders: this.embedders,
           ...(this.o.transcriber && { transcriber: this.o.transcriber }),
@@ -1079,13 +1080,8 @@ export class SearchIndex {
           tree: this.tree,
           ...(this.o.language !== undefined && { language: this.o.language }),
           onProgress: this.o.onProgress,
-        });
-        if (recordHead) {
-          const head = (await this.o.source.head?.()) ?? "";
-          await this.store.recordBuiltFrom(this.tree, { head, at: new Date().toISOString() });
-        }
-        return stats;
-      });
+        }),
+      );
       // One optimize per batch, under the lock.
       checkDeadline();
       if (stats.written + stats.removed > 0) await tended(this.store);

@@ -161,7 +161,6 @@ export async function put(
       tree: index.collection,
       changes,
       partial: true,
-      recordBuiltFrom: false,
       partly: unread,
     });
     await upkeep(index, stats.written > 0);

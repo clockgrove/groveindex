@@ -79,14 +79,8 @@ async function syncUnder(
       changes,
       skip,
       unread,
-      recordBuiltFrom: needed.length === 0,
+      recordHead: true,
     });
-    if (needed.length === 0) {
-      await index.store.recordBuiltFrom(index.collection, {
-        head: req.head ?? "",
-        at: new Date().toISOString(),
-      });
-    }
     if (stats.written + stats.removed > 0) await tended(index.store);
     // The vectors a paid rebuild needs again are kept until every document is back.
     await tidyAfterWrite(index, {
