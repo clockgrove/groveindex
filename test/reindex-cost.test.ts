@@ -78,9 +78,20 @@ test("reindex shows the disk room checked when going back", async (t) => {
   );
   const { disk } = await rebuild(tenant);
   assert.ok(disk.neededBytes > 0);
-  t.mock.method(index().lanceStore!, "disk", async () => ({ freeBytes: 0, low: false }));
+  const store = index().lanceStore!;
+  let freeBytes = 0;
+  t.mock.method(store, "disk", async () => ({ freeBytes, low: false }));
   await assert.rejects(tenant.controlReindex("back"), {
     code: "disk_full",
     details: { neededBytes: disk.neededBytes, freeBytes: 0 },
   });
+
+  // Keep the return job open while the plan is read.
+  await store.reindex!.stop();
+  freeBytes = disk.neededBytes;
+  const started = await tenant.controlReindex("back");
+  const plan = await tenant.reindex();
+  assert.equal(plan.state, "building");
+  assert.equal(plan.job, started.job);
+  assert.equal(plan.disk.neededBytes, disk.neededBytes);
 });
