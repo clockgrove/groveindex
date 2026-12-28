@@ -1035,9 +1035,21 @@ async function main() {
     const ids = Array.from({ length: values.short ? 20 : 200 }, (_, i) => `bench-file-${i}`);
     const asked = queries("words", ids.length * 2, lines);
     const times = new Map<number, number[]>();
+    const saves: Save[] = [];
+    let again = 0;
     try {
       for (const [i, id] of ids.entries()) {
-        await add(id);
+        // A put may be sent again, as its caller would. The failed one is told below.
+        for (let tries = 1; ; tries++) {
+          try {
+            await add(id, (save) => saves.push(save));
+            break;
+          } catch (error) {
+            if (tries === 3 || !`${error}`.includes("/add: unavailable")) throw error;
+            again++;
+            console.log(redacted(`Put ${i + 1} of ${ids.length}: ${error}`));
+          }
+        }
         if (i % 5 !== 4) continue;
         const files = /^holds (\d+) .*documents_/m.exec(await call<string>("/files"))?.[1];
         if (!files) throw new Error("The server does not say how many files its table has.");
@@ -1051,6 +1063,8 @@ async function main() {
         times.set(tens, [...(times.get(tens) ?? []), ...ms]);
       }
     } finally {
+      await saySlow(saves, "puts one after the other");
+      console.log(`Puts sent again after \`unavailable\` on \`${size}\` (${image}): ${again}.`);
       await call("/remove", { ids });
     }
     for (const [files, ms] of [...times].sort(([a], [b]) => a - b)) {
