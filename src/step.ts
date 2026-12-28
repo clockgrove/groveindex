@@ -183,13 +183,21 @@ class ReadFiles {
   }
 }
 
+// Only fixed diagnostics can be reconstructed safely. A transcriber can put document text in a message.
+const speechMessages = {
+  speech_may_be_missing: "Some speech may be missing.",
+  whisper_vnni:
+    "This processor lacks the VNNI instructions, without which Whisper can leave out speech, above all speech that repeats.",
+};
+type JobWarning = UnreadDocument & { reason?: keyof typeof speechMessages };
+
 /** What a job records of itself in the ledger: names, numbers and codes. */
 interface Details {
   /** Set by a sync that lists the whole origin: what the collection is then built from. */
   finish?: { origin: string; head: string; requires?: number[] };
   price?: Price;
   counts?: Counts;
-  unread?: Pick<UnreadDocument, "id" | "code">[];
+  unread?: Pick<JobWarning, "id" | "code" | "reason">[];
 }
 
 type Prepared = {
@@ -205,7 +213,7 @@ interface Opened {
   /** The document with the fields that patches set while it waited. */
   doc: SourceDocument;
   options: QueueFile["options"];
-  unread: UnreadDocument[];
+  unread: JobWarning[];
   /** Whether the index holds it as sent. */
   same: boolean;
 }
@@ -236,7 +244,7 @@ type Made = {
   /** Rows to write in place of the document's. Absent when what the index holds is as sent. */
   output?: { source: SourceRow; rows: Row[]; vectors: StagedWrites["vectors"] };
   counts: Counts;
-  unread: UnreadDocument[];
+  unread: JobWarning[];
   /** The number of the last patch the document was made with. */
   patchedBy?: number;
   /** Whether the embedders that a reindex changes to have its media too, or none do. */
@@ -611,10 +619,12 @@ export class FolderSaves {
         (typeof COUNTED)[number]
       >),
       ...(details.unread?.length && {
-        unread: details.unread.map(({ id, code }) => ({
+        unread: details.unread.map(({ id, code, reason }) => ({
           id,
           code,
-          message: `Part of the document could not be read (${code}).`,
+          message: reason
+            ? speechMessages[reason]
+            : `Part of the document could not be read (${code}).`,
         })),
       }),
       errors: counts.errors.map(({ id, error }) => ({ id, error: shown(fromLedger(error)) })),
@@ -2091,7 +2101,16 @@ export class FolderSaves {
         partial: true,
         span: !whole,
         ...(job && { kept }),
-        ...(whole && { partly: unread }),
+        ...(whole && {
+          partly: (document, warning) => {
+            if (job && warning === "speech_may_be_missing") {
+              unread.push({
+                ...document,
+                reason: document.message === speechMessages.whisper_vnni ? "whisper_vnni" : warning,
+              });
+            } else unread.push(document);
+          },
+        }),
       });
       for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];
     };
@@ -2437,7 +2456,13 @@ export class FolderSaves {
           if (!result || result === "unchanged") continue;
           for (const [name, n] of Object.entries(result.counts))
             counts[name as keyof Counts] = (counts[name as keyof Counts] ?? 0) + n;
-          unread.push(...result.unread.map(({ id, code }) => ({ id, code })));
+          unread.push(
+            ...result.unread.map(({ id, code, reason }) => ({
+              id,
+              code,
+              ...(reason && { reason }),
+            })),
+          );
         }
         ledger.describe(job, {
           ...details,

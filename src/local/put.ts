@@ -158,7 +158,7 @@ export async function put(
       tree: index.collection,
       changes,
       partial: true,
-      partly: unread,
+      partly: (document) => unread.push(document),
     });
     await upkeep(index, stats.written > 0);
     return {
