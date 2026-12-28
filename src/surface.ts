@@ -124,6 +124,18 @@ export type FolderOptions = Pick<
   retention?: Retention;
 };
 
+/** Settings shared by folder operations. The call selects any additional converters by id. */
+export const folderOptions = (g: FolderOptions): FolderOptions => ({
+  ...(g.state !== undefined && { state: g.state }),
+  ...(g.models !== undefined && { models: g.models }),
+  ...(g.speech !== undefined && { speech: g.speech }),
+  ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+  ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
+  ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
+  ...(g.converters !== undefined && { converters: g.converters }),
+  ...(g.retention !== undefined && { retention: g.retention }),
+});
+
 const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
   checkOwn("index", index);
   const { fields, convertWith } = await index.describe(readOptions());
@@ -207,13 +219,11 @@ export function publicSurface(
     },
     save: async (hit) => {
       const saved = await savePublic(hit, { folder: g.folder, providers });
-      if (shared !== undefined)
-        return { ...saved, indexed: await indexFolder(await shared(), g.folder) };
-      const index = await openSurfaceIndex(g);
+      const index = await (shared ? shared() : openSurfaceIndex(g));
       try {
-        return { ...saved, indexed: await indexFolder(index, g.folder) };
+        return { ...saved, indexed: await indexFolder(index, g.folder, folderOptions(g)) };
       } finally {
-        await closeIndex(index);
+        if (!shared) await closeIndex(index);
       }
     },
   };

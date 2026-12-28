@@ -53,6 +53,7 @@ import { namedService } from "./web/service.ts";
 import {
   closeIndex,
   exampleFromFile,
+  folderOptions,
   folderStatus,
   indexFeeds,
   indexFolder,
@@ -96,6 +97,7 @@ interface Globals extends SurfaceOptions {
   spaceRegion?: string;
   rerankerKeyEnv?: string;
   allowRetention?: boolean;
+  retention?: "provider-terms";
 }
 
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
@@ -215,16 +217,6 @@ function heardLines(h: NonNullable<IndexStatus["heardOtherwise"]>): string[] {
 
 const pieceLine = (p: BaselinePiece): string =>
   p.installed ? `installed, ${p.bytes} bytes, ${p.version}` : "missing";
-
-const folderOptions = (g: Globals) => ({
-  ...(g.state !== undefined && { state: g.state }),
-  ...(g.models !== undefined && { models: g.models }),
-  ...(g.speech !== undefined && { speech: g.speech }),
-  ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
-  ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
-  ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
-  ...(g.allowRetention === true && { retention: "provider-terms" as const }),
-});
 
 const CREDENTIAL_FIELDS = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
 
@@ -890,7 +882,11 @@ export function build(io: Io): Command {
         ),
       ];
     }
-    return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
+    return {
+      ...g,
+      ...(g.frameEvery !== undefined && { frameEveryS: g.frameEvery }),
+      ...(g.allowRetention === true && { retention: "provider-terms" as const }),
+    };
   };
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
     // To show a local index's job starts no work, which the command would then wait for.
@@ -1178,7 +1174,6 @@ export function build(io: Io): Command {
                 ...folderOptions(g),
                 ...(o.feed !== undefined && { feeds: o.feed }),
                 ...(o.opml !== undefined && { opml: o.opml }),
-                ...(g.state !== undefined && { state: g.state }),
               })
             : await indexFolder(index, g.folder, {
                 ...(o.rebuild && { rebuild: true }),
@@ -2135,9 +2130,7 @@ export function build(io: Io): Command {
         readsFiles: true,
         index: openShared,
         ...folderOptions(g),
-        ...(g.state !== undefined && { state: g.state }),
         ...(g.server === undefined && { setup: mcpSetup(g) }),
-        ...(g.models !== undefined && { models: g.models }),
         web: {
           ...(g.state !== undefined && { state: g.state }),
           ...(surfaceCapture(g) !== undefined && { capture: surfaceCapture(g) }),

@@ -26,6 +26,7 @@ import type { SavedPublic } from "./public/save.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
 import {
   exampleFromFile,
+  folderOptions,
   folderStatus,
   indexFeeds,
   indexFolder,
@@ -50,6 +51,8 @@ export interface McpContext {
   setup?: () => Promise<BaselineReadiness>;
   /** The models folder the status tool reads the baseline from; the default one when absent. */
   models?: string;
+  /** Speech model to report in the local baseline. */
+  speech?: string;
   /**
    * Indexes web pages for the `index` tool's `urls` and `sitemap`; only the stdio server, run as
    * the agent's own user, offers them, so a key holder cannot make a server browse URLs it chooses.
@@ -316,13 +319,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           return {
             ...(await indexFolder(await index(), ctx.folder, {
               ...(rebuild && { rebuild: true }),
-              ...(ctx.state !== undefined && { state: ctx.state }),
-              ...(ctx.models !== undefined && { models: ctx.models }),
-              ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
-              ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
-              ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
-              ...(ctx.converters !== undefined && { converters: ctx.converters }),
-              ...(ctx.retention !== undefined && { retention: ctx.retention }),
+              ...folderOptions(ctx),
             })),
           };
         }
@@ -795,15 +792,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     },
     () =>
       run(async () => ({
-        ...(await folderStatus(await index(), ctx.folder, {
-          ...(ctx.state !== undefined && { state: ctx.state }),
-          ...(ctx.models !== undefined && { models: ctx.models }),
-          ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
-          ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
-          ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
-          ...(ctx.converters !== undefined && { converters: ctx.converters }),
-          ...(ctx.retention !== undefined && { retention: ctx.retention }),
-        })),
+        ...(await folderStatus(await index(), ctx.folder, folderOptions(ctx))),
       })),
   );
 
