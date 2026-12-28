@@ -52,18 +52,17 @@ async function vectorIn(
     if (!inputsOf(space).includes(modality)) return null;
     const bytes = fromBase64("image" in ex ? ex.image : ex.audio);
     if (space.paid === true && !embedQuery) {
-      checkDeadline();
-      const found = await index.store.query({
-        filter: [
-          { field: "tree", op: "=", value: index.collection },
-          ...filter,
-          { field: "sha256", op: "=", value: sha256Hex(bytes) },
-        ],
-        kinds: [modality],
-        vectors: true,
-        limit: 1000,
-      });
-      return storedVector(found, space.id) ?? null;
+      return (
+        (await storedVector(index.store, space.id, {
+          filter: [
+            { field: "tree", op: "=", value: index.collection },
+            ...filter,
+            { field: "sha256", op: "=", value: sha256Hex(bytes) },
+          ],
+          modality,
+          limit: 1000,
+        })) ?? null
+      );
     }
     const embed = modality === "image" ? space.embedImages : space.embedAudio;
     if (embed !== undefined) await recordTerms(index, [space]);
@@ -72,17 +71,16 @@ async function vectorIn(
   }
   const field = "id" in ex ? "id" : "uri" in ex ? "uri" : "sha256";
   const value = "id" in ex ? ex.id : "uri" in ex ? ex.uri : ex.sha256;
-  checkDeadline();
-  const found = await index.store.query({
-    filter: [
-      { field: "tree", op: "=", value: index.collection },
-      ...filter,
-      { field, op: "=", value },
-    ],
-    vectors: true,
-    limit: 1000,
-  });
-  return storedVector(found, space.id) ?? null;
+  return (
+    (await storedVector(index.store, space.id, {
+      filter: [
+        { field: "tree", op: "=", value: index.collection },
+        ...filter,
+        { field, op: "=", value },
+      ],
+      limit: 1000,
+    })) ?? null
+  );
 }
 
 /** The record widened before `embedding` sends a query under "provider-terms" (see `recordQueryTerms`). */

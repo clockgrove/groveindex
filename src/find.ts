@@ -942,15 +942,20 @@ export async function sharedFresh(
   return changedSince !== undefined && !(await changedSince(built.head));
 }
 
-/**
- * The stored vector in one space of the first of these rows that is an image or audio view and
- * holds one. A text-bearing row's vector is never taken for the document's media: with no
- * media vector in the space, the answer is undefined.
- */
-export function storedVector(hits: Hit[], space: string): Float32Array | undefined {
-  return hits.find(
-    (h) => (h.row.viewKind === "image" || h.row.viewKind === "audio") && h.row.vectors?.[space],
-  )?.row.vectors?.[space];
+/** Filter before the row limit so transcript segments cannot crowd out media. */
+export async function storedVector(
+  store: Store,
+  space: string,
+  query: { filter: FilterTerm[]; limit: number; modality?: "image" | "audio" },
+): Promise<Float32Array | undefined> {
+  checkDeadline();
+  const hits = await store.query({
+    filter: query.filter,
+    kinds: query.modality ? [query.modality] : ["image", "audio"],
+    vectors: true,
+    limit: query.limit,
+  });
+  return hits.find((h) => h.row.vectors?.[space])?.row.vectors?.[space];
 }
 
 /**
@@ -970,16 +975,13 @@ export async function storedImageVector(
     if (cached) return cached.vec;
   }
   for (const ix of indexes) {
-    checkDeadline();
-    const found = await ix.store.query({
+    const vec = await storedVector(ix.store, ix.embedder.id, {
       filter: [
         ...(o.allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
         { field: "sha256", op: "=", value: sha256 },
       ],
-      vectors: true,
       limit: 50,
     });
-    const vec = storedVector(found, ix.embedder.id);
     if (vec) return vec;
   }
   return undefined;
@@ -998,17 +1000,14 @@ export async function outliers(
   const members: Member[] = [];
   for (const id of new Set(ids)) {
     for (const ix of indexes) {
-      checkDeadline();
-      const found = await ix.store.query({
+      const vector = await storedVector(ix.store, ix.embedder.id, {
         filter: [
           { field: "tree", op: "=", value: ix.tree },
           { field: "id", op: "=", value: id },
           ...filter,
         ],
-        vectors: true,
         limit: 50,
       });
-      const vector = storedVector(found, ix.embedder.id);
       if (vector) {
         members.push({ id, vector });
         break;
@@ -1332,16 +1331,13 @@ export class SearchIndex {
     const field = "id" in like ? "id" : "uri";
     const value = "id" in like ? like.id : like.uri;
     for (const ix of indexes) {
-      checkDeadline();
-      const found = await ix.store.query({
+      const vec = await storedVector(ix.store, ix.embedder.id, {
         filter: [
           ...(allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
           { field, op: "=", value },
         ],
-        vectors: true,
         limit: 50,
       });
-      const vec = storedVector(found, ix.embedder.id);
       if (vec) return vec;
     }
     throw new GroveIndexError("invalid_input", `No indexed image for ${field} ${value}.`, {
