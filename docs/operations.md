@@ -81,7 +81,7 @@ On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does 
 
 An index folder checks the free space of its disk before each batch of saves. `status()` and `gidx status` say when the disk is almost full: fewer bytes are free than the documents table takes, which its upkeep can need for a time. Until there is room again, the upkeep only deletes what was replaced and merges nothing. With still fewer, a save is refused with [`disk_full`](errors.md) before anything of it is written, while searches go on. A removal always goes through, and room is kept for writing the files again without what was removed. Make room, then send the refused saves again.
 
-**Give the index three times its size.** Changes write new files, and the ones they replace stay for 2 minutes, for the searches that read them; where [searches show what the copy holds](#a-disk-that-does-not-outlive-the-server), also until the copy has the new ones. Once a tenth of the rows have changed, the upkeep can write the whole documents table again, so for a time the disk holds two of it, and three when a save came between. While a table changes, its replaced files can stay longer, until they take a quarter of its size. Two minutes after its last change the upkeep deletes them all.
+**Give the index three times its size.** Changes write new files, and the ones they replace stay for 2 minutes, for the searches that read them; where [searches show what the copy holds](#a-disk-that-does-not-outlive-the-server), also until the copy has the new ones. Upkeep moves at most 8,192 live rows of the documents table per step. Several steps and saves can leave old files on disk at the same time, and refreshing the indexes can also take space for a second copy of them. While a table changes, its replaced files can stay longer, until they take a quarter of its size. Two minutes after its last change the upkeep deletes them all.
 
 The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine. On Windows its full path can have 134 characters at most, as the files in it have long names.
 
@@ -358,9 +358,9 @@ A field with no value is left out.
 
 ### What ran beside a slow save
 
-Once about a tenth of the documents have changed, the upkeep writes the documents table again. With `--saved-in-copy`, saves then wait until the copy has those files. In a large index that takes longer than the 45 seconds a save waits, so a save gets `unavailable`: with 100,000 documents, for a minute or two. The [GroveIndex client](library.md#the-groveindex-client) sends a `sync` again by itself. After a `put`, `patch` or `remove` your code does it. Nothing that was answered is lost, and sending the save again is safe. Searches go on.
+With `--saved-in-copy`, saves wait for the copy to take the new files. A large publish can exceed the 45 seconds a save waits. If it gets `unavailable`, the [GroveIndex client](library.md#the-groveindex-client) sends a `sync` again by itself. After a `put`, `patch` or `remove` your code does it. Nothing that was answered is lost, and sending the save again is safe. Searches go on.
 
-A save waits up to 60 seconds for the step lock. The upkeep gives it back between tables when it deletes files that no version names. Even after a conflict with a save, it gives the lock back before merging files. A waiting save can take its turn while a merge that lasts longer than a minute runs. A single exclusive step can still take too long. If the save gets `store_locked`, send it again. On a lock timeout, look for `lockHolder` in the request log. For example, `{"name":"step","work":"upkeep","heldMs":62000}` means the upkeep had held the step lock for 62 seconds when the wait ended. The wait for the copy described above still applies.
+A save waits up to 60 seconds for the step lock. Upkeep gives it back between tables when deleting files that no version names and after each move of up to 8,192 rows when splitting, merging or erasing files. A single exclusive step can still take too long. If the save gets `store_locked`, send it again. On a lock timeout, look for `lockHolder` in the request log. For example, `{"name":"step","work":"upkeep","heldMs":62000}` means the upkeep had held the step lock for 62 seconds when the wait ended. The wait for the copy described above still applies.
 
 Saves go on beside the folder's upkeep and the publishes of its copy, and share the processor, the disk and the network with them. Where saves wait for the copy, a slow publish makes them slow by itself. Such work began `latencyMs` before the `time` of its line. The first upkeep after a start can begin earlier still, as `latencyMs` leaves out the wait between its initial indexing and cleanup:
 
@@ -376,17 +376,18 @@ Saves go on beside the folder's upkeep and the publishes of its copy, and share 
 }
 ```
 
-One upkeep can do several things. To see which ran beside a save, compare its time with each entry of `work`. Background vector builds run one column at a time in a child process so the server keeps its LanceDB threads for other requests. The child inherits the server’s thread settings and asks the operating system for below-normal priority so saves get processor time first when both are busy. If the worker cannot start or load, GroveIndex warns once and builds in the calling process. Saves can take longer during that build.
+One upkeep can do several things. The first upkeep lists its initial index work before any moves that prepared the table for it. To see which ran beside a save, use each entry’s `startedAt` and `latencyMs`. Background vector builds run one column at a time in a child process so the server keeps its LanceDB threads for other requests. The child inherits the server’s thread settings and asks the operating system for below-normal priority so saves get processor time first when both are busy. If the worker cannot start or load, GroveIndex warns once and builds in the calling process. Saves can take longer during that build.
 
 | Field | What it is |
 | --- | --- |
-| `kind` | `indexes`: took new rows into the table's indexes, or built an index of its vectors. `merge`: merged its files. `erasure`: wrote it again without what was removed, its indexes included. `versions`: deleted its old versions. A merge and a deletion also take new rows into the indexes, and a merge deletes old versions. |
+| `kind` | `indexes`: took new rows into the table's indexes, or built an index of its vectors. `merge`: split an oversized file or merged small files. `erasure`: wrote it again without what was removed, its indexes included. `versions`: deleted its old versions. Background moves of document rows leave them outside the indexes. Deleting old versions and compacting the vector cache can also take new rows into the indexes. |
 | `table` | The documents table, or `vectors`, the cache of vectors. |
 | `column` | The vector column when this work built an index for one column. |
 | `startedAt` | When this work began, in milliseconds since the Unix epoch. Absent on a separate report of a counting failure. |
 | `latencyMs` | The time this took. |
 | `behind` | The rows that waited outside the table's index before it: 0 for a table that is gone, whose last files it deleted. Left out when they could not be counted. |
-| `failed` | `true` when it broke off, most often because a save came between. Part of it may be done. The next upkeep does the rest. |
+| `message` | The error text when an upkeep operation failed. Treat logs as private because an error can quote data. |
+| `failed` | `true` when it broke off. Part of it may be done. The next upkeep does the rest. |
 | `failure` | On an entry of its own, after one that lost to a save: why the rows that still waited could not be counted. The work is then tried again as if they were many. It has the form of a request's `failure`. |
 
 ```json

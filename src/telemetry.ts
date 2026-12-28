@@ -56,7 +56,8 @@ export interface UpkeepWork {
   behind?: number;
   /** It broke off, or lost its commit to a save. Part of it may be done. */
   failed?: true;
-  /** Why the rows that still waited after a lost commit could not be counted, an entry of its own. */
+  /** The failed upkeep operation. Counting diagnostics omit the message. */
+  message?: string;
   failure?: Failure;
 }
 /** What a file of a folder's copy is. `queue` is the media of waiting jobs. */

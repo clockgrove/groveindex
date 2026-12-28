@@ -1,6 +1,6 @@
 /** The indexes of the documents table, and when they are due. */
 import type * as Lance from "@lancedb/lancedb";
-import { behind, foundNoVectors } from "./compact.ts";
+import { behind, foundNoVectors, NO_MERGE } from "./compact.ts";
 import { LanceReads } from "./reads.ts";
 
 /**
@@ -41,6 +41,13 @@ const UNINDEXED_ROWS = 500;
  */
 const UNINDEXED_SHARE = 0.005;
 
+export function waitingLimit(stats: { numIndexedRows: number; numUnindexedRows: number }) {
+  return Math.max(
+    UNINDEXED_ROWS,
+    UNINDEXED_SHARE * (stats.numIndexedRows + stats.numUnindexedRows),
+  );
+}
+
 /** The index of a space's vectors. */
 export const vectorIndexOf = ({ Index }: typeof Lance): Lance.Index =>
   Index.ivfRq({ distanceType: "cosine", numBits: 5 });
@@ -59,7 +66,7 @@ export async function updateIndexes(lance: typeof Lance, table: Lance.Table, col
     try {
       await table.optimize({
         cleanupOlderThan: new Date(0),
-        compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
+        compactionOptions: NO_MERGE,
       });
       return;
     } catch (error) {
@@ -98,16 +105,17 @@ export abstract class LanceIndexes extends LanceReads {
     return due;
   }
 
+  protected async textStats(t: Lance.Table) {
+    const text = (await t.listIndices()).find(({ columns }) => columns[0] === "_searchText");
+    return text && t.indexStats(text.name);
+  }
+
   /** The documents table when rows outside its text index are about to slow searches. */
   protected async behindIndex(): Promise<Lance.Table | undefined> {
     const t = await this.table(this.layout.rowsName, "read");
-    const text = t && (await t.listIndices()).find(({ columns }) => columns[0] === "_searchText");
-    const stats = text && (await t.indexStats(text.name));
+    const stats = t && (await this.textStats(t));
     if (!stats) return undefined;
-    const rows = stats.numIndexedRows + stats.numUnindexedRows;
-    return stats.numUnindexedRows > Math.max(UNINDEXED_ROWS, UNINDEXED_SHARE * rows)
-      ? t
-      : undefined;
+    return stats.numUnindexedRows > waitingLimit(stats) ? t : undefined;
   }
 
   protected indexOf(column: string): Lance.Index {

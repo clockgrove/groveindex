@@ -25,7 +25,7 @@ import {
   sizeOfAll,
   sqlList,
 } from "./rows.ts";
-import { KEEP_VERSIONS_MS, type Turn, isConflict, mergeFiles } from "./compact.ts";
+import { KEEP_VERSIONS_MS, type Turn, isConflict } from "./compact.ts";
 import { LanceRewrite } from "./rewrite.ts";
 import { noted } from "./work.ts";
 
@@ -335,13 +335,15 @@ export abstract class LanceBeside extends LanceRewrite {
     try {
       const t = await this.table(name, "read", layout);
       if (!t) return true;
-      if (!(await this.splitLarge(turn, name, t))) return false;
+      if (!(await this.moves(turn, name, t))) return false;
       for (const column of await this.vectorsDue(t, layout))
         await noted(did, { kind: "indexes", table: name, t, column }, () =>
           t.createIndex(column, { config: this.vectorIndex(), replace: true }),
         );
       const { before } = await this.staying(name, t, Date.now() - KEEP_VERSIONS_MS);
-      await noted(did, { kind: "merge", table: name, t }, () => mergeFiles(t, before, true));
+      await noted(did, { kind: "indexes", table: name, t }, () =>
+        this.pruned(name, t, before, false),
+      );
       return true;
     } catch (error) {
       this.untidy = true;

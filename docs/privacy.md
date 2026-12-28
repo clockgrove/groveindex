@@ -90,7 +90,7 @@ A server searches the files in its [index folder](operations.md#a-copy-in-a-buck
 
 `remove` takes documents out of search before it returns. The copies in the store go in two steps, at least 2 minutes apart, so that a search already running can finish:
 
-1. Every file and index that held the documents is written again without them. A folder does this with the removal itself.
+1. The removal records which files held the documents while it holds the step lock. A folder moves the remaining rows of each recorded file still in use and replaces the indexes. A file already replaced needs no further move.
 2. The replaced files are deleted.
 
 Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. With a [copy in a bucket](operations.md#a-copy-in-a-bucket), that includes every object and unfinished upload of the copy there. A [replaced server](operations.md#a-copy-in-a-bucket) can upload a file after that; it goes when the next removal completes. With [two servers](operations.md#two-servers-one-that-takes-over), the one that stands by deletes the files from its own disk some minutes later. When it takes the index over before that, its `removal` is not complete, and has no `since`, until those files are gone. A server that was lost keeps what its disk held until it starts again, so erase the disk of one that never will.

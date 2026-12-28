@@ -46,7 +46,7 @@ export async function noted(
   const behind = t === "gone" ? 0 : t && (await rowsBehind(t, column).catch(() => undefined));
   const startedAt = Date.now();
   const began = performance.now();
-  const add = (kind: WorkKind, failed?: true, timing?: Timing) =>
+  const add = (kind: WorkKind, failed?: { error: unknown }, timing?: Timing) =>
     did.push({
       kind,
       table,
@@ -54,13 +54,16 @@ export async function noted(
       startedAt: timing?.startedAt ?? startedAt,
       ms: timing?.ms ?? performance.now() - began,
       ...(behind !== undefined && { behind }),
-      ...(failed && { failed }),
+      ...(failed && {
+        failed: true,
+        message: failed.error instanceof Error ? failed.error.message : String(failed.error),
+      }),
     });
   let done: Optimized | Timing | boolean | undefined | void;
   try {
     done = await work();
   } catch (error) {
-    add(kind, true);
+    add(kind, { error });
     throw error;
   }
   if (typeof done === "object" && "startedAt" in done) return void add(kind, undefined, done);
