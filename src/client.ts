@@ -50,7 +50,7 @@ import type {
 } from "./contract/sync.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import { checkAll } from "./remove-selector.ts";
+import { checkAllAlone } from "./remove-selector.ts";
 import {
   documentInput,
   fromBase64,
@@ -511,7 +511,7 @@ export class GroveIndexClient implements Index {
   }
 
   async remove(selector: RemoveSelector): Promise<RemoveResult> {
-    checkAll(selector);
+    checkAllAlone(selector);
     return this.call("remove", selection(selector));
   }
 

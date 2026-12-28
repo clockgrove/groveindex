@@ -3,7 +3,7 @@ import type { DocumentSelector, PatchResult } from "../contract/documents.ts";
 import type { RemoveResult, RemoveSelector } from "../contract/removal.ts";
 import { meets, patchIndexed } from "../edits.ts";
 import { publishCheckpoint, SOURCE_BATCH } from "../indexer.ts";
-import { checkAll } from "../remove-selector.ts";
+import { checkAllAlone } from "../remove-selector.ts";
 import type { Chosen } from "../step.ts";
 import { matchesFieldType, PUSH_ORIGIN } from "../source.ts";
 import { readForWrite, writeBatch, type FieldValue } from "../store.ts";
@@ -37,7 +37,7 @@ export async function patch(
 
 export async function remove(index: IndexState, selector: RemoveSelector): Promise<RemoveResult> {
   if (index.o.readOnly) throw invalid("This index is read-only and never writes.");
-  checkAll(selector);
+  checkAllAlone(selector);
   const { changed, queued, job } = await mutateDocuments(index, selector);
   if (!isFilter(selector))
     await index.folderStore?.copy?.forget(

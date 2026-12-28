@@ -14,7 +14,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
 import { GroveIndexError } from "./errors.ts";
-import { checkAll } from "./remove-selector.ts";
+import { checkAllAlone } from "./remove-selector.ts";
 import { operation } from "./telemetry.ts";
 import { serverScope } from "./sandbox.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
@@ -757,7 +757,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     },
     (args) =>
       run(async () => {
-        checkAll(args);
+        checkAllAlone(args);
         const { all } = args;
         return { ...(await (await index()).remove(all ? { all } : await selector(args))) };
       }),

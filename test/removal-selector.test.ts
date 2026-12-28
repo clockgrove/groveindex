@@ -15,7 +15,7 @@ import { gidx } from "./helpers/gidx.ts";
 
 test("remove refuses all alongside a filter or ids and keeps every document", async (t) => {
   const dir = await tempDir("removal-selector");
-  const close = [() => cleanup(dir)];
+  const close: (() => unknown)[] = [() => cleanup(dir)];
   t.after(async () => {
     for (const release of close.reverse()) await release();
   });
@@ -46,6 +46,13 @@ test("remove refuses all alongside a filter or ids and keeps every document", as
   const intact = async () => {
     assert.deepEqual((await local.list()).documents.map((doc) => doc.id).sort(), ["a", "b"]);
   };
+  const key = "GROVEINDEX_REMOVAL_TEST_KEY";
+  process.env[key] = bearer;
+  t.after(() => {
+    delete process.env[key];
+  });
+  const remove = (...args: string[]) =>
+    gidx(["remove", "--all", ...args, "--server", server.url, "--server-key-env", key, "--json"]);
   const filter = [{ field: "folder", op: "=", value: "birds" }];
   for (const choice of [{ filter }, { ids: ["a"] }]) {
     const mixed = { all: true, ...choice };
@@ -65,16 +72,7 @@ test("remove refuses all alongside a filter or ids and keeps every document", as
     await intact();
 
     const args = choice.filter ? ["--where", "folder=birds"] : ["a"];
-    const cli = await gidx([
-      "remove",
-      "--all",
-      ...args,
-      "--folder",
-      dir,
-      "--embedder",
-      "scripted",
-      "--json",
-    ]);
+    const cli = await remove(...args);
     assert.notEqual(cli.code, 0);
     assert.equal(JSON.parse(cli.stderr).error.code, "invalid_input");
     await intact();
@@ -86,4 +84,7 @@ test("remove refuses all alongside a filter or ids and keeps every document", as
       await intact();
     }
   }
+  const all = await remove();
+  assert.equal(all.code, 0, all.stderr);
+  assert.equal(JSON.parse(all.stdout).removed, 2);
 });
