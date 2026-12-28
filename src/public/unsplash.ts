@@ -1,5 +1,6 @@
 import { GroveIndexError } from "../errors.ts";
 import {
+  acceptsSiteLicence,
   credentialMissing,
   PUBLIC_USER_AGENT,
   type PublicCandidate,
@@ -75,9 +76,12 @@ export function unsplashProvider(o: UnsplashOptions = {}): PublicProvider {
       hotlink: true,
       note: "Unsplash image URLs are hotlinked as returned; saving a photo calls its download_location. Credit the photographer and Unsplash with the referral links.",
     },
+    plan(request) {
+      return acceptsSiteLicence(request, "unsplash") ? 1 : 0;
+    },
     async search(request, ctx) {
       if (!key) throw credentialMissing("unsplash", variable);
-      if (request.licences && !request.licences.includes("unsplash")) return [];
+      if (!acceptsSiteLicence(request, "unsplash")) return [];
       const params = new URLSearchParams({
         query: request.words,
         per_page: String(Math.min(request.limit, 30)),

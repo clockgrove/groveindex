@@ -1,5 +1,6 @@
 import { GroveIndexError } from "../errors.ts";
 import {
+  acceptsSiteLicence,
   credentialMissing,
   PUBLIC_USER_AGENT,
   type PublicCandidate,
@@ -67,9 +68,12 @@ export function pexelsProvider(o: PexelsOptions = {}): PublicProvider {
       hotlink: true,
       note: "Pexels image URLs may be hotlinked as returned. Show a link back to Pexels and credit the photographer.",
     },
+    plan(request) {
+      return acceptsSiteLicence(request, "pexels") ? 1 : 0;
+    },
     async search(request, ctx) {
       if (!key) throw credentialMissing("pexels", variable);
-      if (request.licences && !request.licences.includes("pexels")) return [];
+      if (!acceptsSiteLicence(request, "pexels")) return [];
       const params = new URLSearchParams({
         query: request.words,
         per_page: String(Math.min(request.limit, 80)),

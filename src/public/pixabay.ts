@@ -1,5 +1,6 @@
 import { GroveIndexError } from "../errors.ts";
 import {
+  acceptsSiteLicence,
   credentialMissing,
   PUBLIC_USER_AGENT,
   type PublicCandidate,
@@ -82,8 +83,6 @@ export function pixabayProvider(o: PixabayOptions = {}): PublicProvider {
     });
     return `${base}/api/?${params}`;
   };
-  const excluded = (request: PublicSearchRequest) =>
-    Boolean(request.licences && !request.licences.includes("pixabay"));
 
   return {
     id: "pixabay",
@@ -96,12 +95,12 @@ export function pixabayProvider(o: PixabayOptions = {}): PublicProvider {
       note: "Pixabay API replies are cached for 24 hours. Its terms forbid permanent hotlinking: do not embed its image URLs; link the page and credit the contributor.",
     },
     plan(request) {
-      if (!key || excluded(request)) return 0;
+      if (!key || !acceptsSiteLicence(request, "pixabay")) return 0;
       return fresh(searchUrl(request, key)) ? 0 : 1;
     },
     async search(request, ctx) {
       if (!key) throw credentialMissing("pixabay", variable);
-      if (excluded(request)) return [];
+      if (!acceptsSiteLicence(request, "pixabay")) return [];
       const url = searchUrl(request, key);
       let entry = fresh(url);
       if (!entry) {

@@ -128,6 +128,11 @@ export interface PublicSearchRequest {
   media?: PublicMedia;
 }
 
+/** Whether a search can return hits from a provider with a single site licence. */
+export function acceptsSiteLicence(request: PublicSearchRequest, licence: SiteLicence): boolean {
+  return request.licences?.includes(licence) ?? true;
+}
+
 /** A public image library, queried live. Each provider is one file; any key it uses comes only from the environment. */
 export interface PublicProvider {
   readonly id: string;
