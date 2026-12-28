@@ -248,9 +248,15 @@ export interface RequestBodies {
 }
 
 /** A find over several collections. */
-export const FIND_SCHEMA: z.ZodType<FindQuery & { collections: string[] }> = findQuery.extend({
+export const FIND_SCHEMA: z.ZodType<
+  FindQuery & { collections: string[]; skipWordEmbedding?: string[] }
+> = findQuery.extend({
   ...budget,
   collections: z.array(z.string().min(1)).min(1),
+  skipWordEmbedding: z
+    .array(z.string().min(1))
+    .optional()
+    .describe("Collections that skip paid word embedding when embedQuery is omitted."),
 });
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {

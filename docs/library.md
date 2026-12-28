@@ -468,9 +468,11 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 | `findAcross(indexes, query)` | One query over several indexes, local or on a server, merged per signal by score, then fused by rank per input and across inputs. A single index mixes its words' signals by score, which is anchored in that index, so several indexes fuse by rank. Ties break by the order the indexes are given, then each index's own order. They must describe the same spaces, or it fails with `embedder_changed`. |
 | `fuseHits(lists, k?)` | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id. |
 
-The indexes must have the same spaces: the same embedders at the same revisions, whichever machine each index is on. `findAcross` checks this before it searches. A server's index works with a key or token that sees only some documents. Such a credential cannot read an example's vector, so an example must be one that another of the indexes holds, or a `{ vector }`.
+The indexes must have the same spaces: the same embedders at the same revisions, whichever machine each index is on. `findAcross` checks this before it searches. A server's index works with a key or token that sees only some documents. The server can resolve a stored example visible to that credential within a single request. When merging separate requests, the client cannot read an example's vector with that credential, so another index must supply it or the caller must provide a `{ vector }`.
 
-Several collections of one server are searched in a single request, as `findCollections` does. When searching local indexes together or several collections on one server, each space embeds the search words at most once, even with `passages` and `context`. A new search embeds its words afresh.
+Several collections of one server are searched in a single request, as `findCollections` does. Each client keeps its own `embedWords` default unless the query sets `embedQuery`. When searching local indexes together or several collections in one server request, each space embeds the search words at most once, even with `passages` and `context`. A new search embeds its words afresh.
+
+When a word search uses mixed `embedWords` defaults, `findAcross` sends [`skipWordEmbedding`](server.md) to identify the collections that opt out. Servers released before this option reject the request with `invalid_input`. `findAcross` returns that error without retrying the search.
 
 Each example counts as one input across all its spaces. Its order comes from the signals' ranks, so it can differ from a direct `find` on the one index that has hits.
 

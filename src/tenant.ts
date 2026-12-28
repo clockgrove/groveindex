@@ -24,7 +24,7 @@ import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
 import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { RemoveSelector } from "./contract/removal.ts";
 import { type ReadOptions, withDeadline } from "./deadline.ts";
-import { findAcross } from "./find-across.ts";
+import { findIndexes } from "./find-across.ts";
 import type { FolderSaves } from "./step.ts";
 import { confirmedLater, type CopySettings, type Follower } from "./folder-copy.ts";
 import { serverUrl } from "./pass-on.ts";
@@ -946,14 +946,26 @@ export class Tenant {
   }
 
   /** One find over several served collections, each named once. */
-  findCollections(names: string[], query: FindQuery): Promise<FindResult> {
+  findCollections(
+    names: string[],
+    { skipWordEmbedding, ...query }: FindQuery & { skipWordEmbedding?: string[] },
+  ): Promise<FindResult> {
     return this.read(async () => {
       const q = checkedQuery(this.caps, query, names.length);
-      if (new Set(names).size !== names.length)
+      const selected = new Set(names);
+      if (selected.size !== names.length)
         throw new GroveIndexError("invalid_input", "Duplicate collection.");
+      const skip = new Set(skipWordEmbedding);
+      for (const name of skip)
+        if (!selected.has(name))
+          throw new GroveIndexError(
+            "invalid_input",
+            "skipWordEmbedding must name selected collections.",
+          );
       const indexes = names.map((name) => this.indexes.get(name)!);
       await indexes[0]!.format?.();
-      return queried(findAcross(indexes, q));
+      const skipWords = skip.size ? names.map((name) => skip.has(name)) : undefined;
+      return queried(findIndexes(indexes, q, skipWords));
     });
   }
 

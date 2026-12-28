@@ -15,6 +15,7 @@ import { RRF_K, fuseGroups, poolFor } from "./find.ts";
 import { signalOrder } from "./signals.ts";
 import { sharingWords } from "./query-words.ts";
 import { searchPage } from "./search-page.ts";
+import { withEmbedWords } from "./word-preference.ts";
 import { checkOwn } from "./own.ts";
 
 const signalKey = (s: Signal): string => `${s.signal}:${s.space ?? ""}:${s.example ?? ""}`;
@@ -97,18 +98,34 @@ async function searchable(index: Index): Promise<Searchable> {
 
 /** One query across several indexes, local or served; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
-  for (const index of indexes) checkOwn("index", index);
-  return withDeadline(query, () => sharingWords(() => searchIndexes(indexes, query)));
+  return findIndexes(indexes, query);
 }
 
-async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindResult> {
+/** @internal A multi-collection request may opt individual indexes out of paid word embedding. */
+export async function findIndexes(
+  indexes: Index[],
+  query: FindQuery,
+  skipWords: boolean[] = [],
+): Promise<FindResult> {
+  for (const index of indexes) checkOwn("index", index);
+  return withDeadline(query, () => sharingWords(() => searchIndexes(indexes, query, skipWords)));
+}
+
+async function searchIndexes(
+  indexes: Index[],
+  query: FindQuery,
+  skipWords: boolean[],
+): Promise<FindResult> {
   let page = searchPage(query);
   const [first] = indexes;
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
-  if (indexes.length === 1) return first.find({ ...query, ...readOptions() });
+  const queryFor = (at: number) => withEmbedWords(query, !skipWords[at]);
+  if (indexes.length === 1) return first.find({ ...queryFor(0), ...readOptions() });
 
-  const together = first.findTogether?.(indexes, { ...query, ...readOptions() });
-  if (together) return together;
+  if (!skipWords.includes(true)) {
+    const together = first.findTogether?.(indexes, { ...query, ...readOptions() });
+    if (together) return together;
+  }
   const described = await settleReads(indexes.map(searchable));
   const access = query.filter?.filter((term) => term.access);
   const base = described[0]!;
@@ -180,7 +197,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
     indexes.map(async (index, at) => {
       const local = described[at]?.backend === "local";
       const request = {
-        ...query,
+        ...queryFor(at),
         ...readOptions(),
         minScore: unranked ? query.minScore : undefined,
         cursor: undefined,

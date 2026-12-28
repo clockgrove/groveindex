@@ -76,6 +76,7 @@ import {
 } from "./routes.ts";
 import { failureOf, isDocumentFailure, sendInParts, withBase64 } from "./client-parts.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
+import { withEmbedWords } from "./word-preference.ts";
 import { OWN } from "./own.ts";
 
 export type {
@@ -555,19 +556,12 @@ export class GroveIndexClient implements Index {
   }
 
   find(query: FindQuery): Promise<FindResult> {
-    return this.found(this.withEmbedWords(query));
+    return this.found(withEmbedWords(query, this.embedWords));
   }
 
   /** One query over several of the server's collections, ranked together. */
   findCollections(collections: string[], query: FindQuery): Promise<FindResult> {
-    return this.found({ ...this.withEmbedWords(query), collections }, FIND_PATH);
-  }
-
-  /** With `embedWords: false`, a query that leaves `embedQuery` out says false. */
-  private withEmbedWords(query: FindQuery): FindQuery {
-    return this.embedWords || query.embedQuery !== undefined
-      ? query
-      : { ...query, embedQuery: false };
+    return this.found({ ...withEmbedWords(query, this.embedWords), collections }, FIND_PATH);
   }
 
   /**
@@ -601,7 +595,7 @@ export class GroveIndexClient implements Index {
   }
 
   private async found(
-    query: FindQuery & { collections?: string[] },
+    query: FindQuery & { collections?: string[]; skipWordEmbedding?: string[] },
     path?: string,
   ): Promise<FindResult> {
     // The example check and the find share one budget.
@@ -621,6 +615,7 @@ export class GroveIndexClient implements Index {
 
   /** @internal */
   findTogether(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined {
+    const skipWordEmbedding: string[] = [];
     const collections: string[] = [];
     for (const index of indexes) {
       if (
@@ -631,9 +626,19 @@ export class GroveIndexClient implements Index {
       )
         return undefined;
       collections.push(index.collection);
+      if (withEmbedWords(query, index.embedWords).embedQuery === false)
+        skipWordEmbedding.push(index.collection);
     }
     // The server takes each collection once.
     if (new Set(collections).size !== collections.length) return undefined;
+    // Keep example lookup and the shared word vector on the server, even with mixed defaults.
+    if (
+      skipWordEmbedding.length &&
+      skipWordEmbedding.length < collections.length &&
+      query.words?.trim() &&
+      query.mode !== "keyword"
+    )
+      return this.found({ ...query, collections, skipWordEmbedding }, FIND_PATH);
     return this.findCollections(collections, query);
   }
 
