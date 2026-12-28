@@ -133,6 +133,12 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   }
 
   const examples = query.like === undefined ? [] : [query.like].flat();
+  // A filtered first index supplies only labels. Keep its order for ranking.
+  const detailed = described.find((d) => d.spaces[0]?.paid !== undefined);
+  const exampleSpaces =
+    detailed && detailed !== base
+      ? base.spaces.map((space) => detailed.spaces.find((s) => s.id === space.id) ?? space)
+      : base.spaces;
   const skipped: SpaceLeftOut[] = [];
   const resolved: Example[] = [];
   const callerOf: number[] = [];
@@ -144,7 +150,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
     }
     let found = false;
     let refused: unknown;
-    spaces: for (const space of base.spaces) {
+    spaces: for (const space of exampleSpaces) {
       for (const index of indexes) {
         const vector = await index
           .exampleVector(example, space.id, {
@@ -169,7 +175,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
     }
     if (!found) {
       if (refused) throw refused;
-      throw await missingExample(example, base.spaces);
+      throw await missingExample(example, exampleSpaces);
     }
   }
 
