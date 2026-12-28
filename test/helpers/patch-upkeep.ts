@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
+import { FRAGMENT_ROWS } from "../../src/lance-store/compact.ts";
 import { GroveIndexClient } from "../../src/client.ts";
 import { LocalIndex } from "../../src/local.ts";
 import type { StoreSpec } from "../../src/open-store.ts";
@@ -86,7 +87,7 @@ export async function patchDuringMerge(
     "optimize",
     async (options: Parameters<typeof optimize>[0]) => {
       if (options?.compactionOptions?.targetRowsPerFragment === 1) return optimize(options);
-      assert.equal(options?.compactionOptions?.maxSourceRows, 16384);
+      assert.equal(options?.compactionOptions?.maxSourceRows, 3 * FRAGMENT_ROWS);
       observe.mock.restore();
       ready.resolve();
       await go.promise;

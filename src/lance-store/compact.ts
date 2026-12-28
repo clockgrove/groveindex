@@ -70,7 +70,8 @@ export async function compact(
 
 /**
  * A background merge competes with a save for disk and processors, and the copy has to
- * publish the rewritten files too. Aim for two target fragments per background pass.
+ * publish the rewritten files too. LanceDB makes tasks of up to just under three target
+ * fragments, and one over the limit would stop every merge behind it.
  * An explicit optimization always takes all the tasks.
  */
 export function mergeFiles(t: Lance.Table, replacedBefore: number, background = false) {
@@ -79,7 +80,7 @@ export function mergeFiles(t: Lance.Table, replacedBefore: number, background = 
       cleanupOlderThan: new Date(before),
       compactionOptions: {
         targetRowsPerFragment: FRAGMENT_ROWS,
-        ...(background && { maxSourceRows: 2 * FRAGMENT_ROWS }),
+        ...(background && { maxSourceRows: 3 * FRAGMENT_ROWS }),
       },
     }),
   );
