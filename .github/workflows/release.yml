@@ -157,9 +157,12 @@ jobs:
           BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
         run: corepack pnpm test --bucket --test-shard=${{ matrix.part }}
 
-  # Before anything is published. The full image adds only models to the slim one.
+  # Before anything is published. Scan slim and text before releasing any image.
   scan:
-    name: scan the server image
+    name: scan the ${{ matrix.image }} server image
+    strategy:
+      matrix:
+        image: [slim, text]
     needs: pack
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -186,8 +189,8 @@ jobs:
         env:
           TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
         run: |
-          node scripts/image.ts slim --tarball "$TARBALL"
-          echo "image=ghcr.io/clockgrove/groveindex:$(node -p 'require("./package.json").version')-slim" >> "$GITHUB_OUTPUT"
+          node scripts/image.ts "${{ matrix.image }}" --tarball "$TARBALL"
+          echo "image=ghcr.io/clockgrove/groveindex:$(node -p 'require("./package.json").version')-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
 
       - name: Scan for vulnerabilities
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
@@ -200,6 +203,14 @@ jobs:
 
       - name: Refuse a high or critical vulnerability that is not accepted
         run: node scripts/image-findings.ts "$RUNNER_TEMP/findings.json"
+
+      - name: Prove the text image offline on a dry run
+        if: github.event_name == 'workflow_dispatch' && matrix.image == 'text'
+        run: |
+          corepack pnpm install --frozen-lockfile
+          sudo cp deploy/docker/groveindex.apparmor /etc/apparmor.d/groveindex
+          sudo apparmor_parser --replace /etc/apparmor.d/groveindex
+          GROVEINDEX_APPARMOR=groveindex node scripts/prove-image.ts text
 
   publish:
     name: publish to npm
@@ -258,14 +269,14 @@ jobs:
             exit 1
           fi
 
-  # The two server images, from the tarball npm has. Each is used before it is pushed.
+  # The three server images, from the tarball npm has. Each is used before it is pushed.
   images:
     name: ${{ matrix.image }} server image
     needs: [pack, publish]
     strategy:
       fail-fast: false
       matrix:
-        image: [slim, full]
+        image: [full, slim, text]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
@@ -305,7 +316,7 @@ jobs:
         run: |
           node scripts/image.ts "$IMAGE" --tarball "$TARBALL"
           tag="ghcr.io/clockgrove/groveindex:$(node -p 'require("./package.json").version')"
-          if [ "$IMAGE" = slim ]; then tag="$tag-slim"; fi
+          if [ "$IMAGE" != full ]; then tag="$tag-$IMAGE"; fi
           echo "image=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Let containers make user namespaces
@@ -356,7 +367,7 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           tag="ghcr.io/clockgrove/groveindex:${VERSION#v}"
-          if [ "$IMAGE" = slim ]; then tag="$tag-slim"; fi
+          if [ "$IMAGE" != full ]; then tag="$tag-$IMAGE"; fi
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           docker push "$tag"
           docker image inspect "$tag" --format '{{index .RepoDigests 0}}' > "$IMAGE.txt"
@@ -383,7 +394,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [slim, full]
+        image: [full, slim, text]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -457,11 +468,12 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           full="ghcr.io/clockgrove/groveindex:$version@$(cut -d@ -f2 "$DIGESTS/full.txt")"
           slim="ghcr.io/clockgrove/groveindex:$version-slim@$(cut -d@ -f2 "$DIGESTS/slim.txt")"
+          text="ghcr.io/clockgrove/groveindex:$version-text@$(cut -d@ -f2 "$DIGESTS/text.txt")"
           cloudflare=deploy/cloudflare/Dockerfile
           docker=deploy/docker/.env.example
-          sed -i -E "s#^FROM ghcr\.io/\S+ AS full#FROM $full AS full#; s#^FROM ghcr\.io/\S+ AS slim#FROM $slim AS slim#" "$cloudflare"
-          sed -i -E "s|^GROVEINDEX_IMAGE=.*|GROVEINDEX_IMAGE=$full|; s|^#GROVEINDEX_IMAGE=.*|#GROVEINDEX_IMAGE=$slim|" "$docker"
-          for line in "$cloudflare FROM $full AS full" "$cloudflare FROM $slim AS slim" "$docker GROVEINDEX_IMAGE=$full" "$docker #GROVEINDEX_IMAGE=$slim"; do
+          sed -i -E "s#^FROM ghcr\.io/\S+ AS full#FROM $full AS full#; s#^FROM ghcr\.io/\S+ AS slim#FROM $slim AS slim#; s#^(\# )?FROM ghcr\.io/\S+ AS text#FROM $text AS text#" "$cloudflare"
+          sed -i -E "s|^GROVEINDEX_IMAGE=.*|GROVEINDEX_IMAGE=$full|; s|^#GROVEINDEX_IMAGE=.*|#GROVEINDEX_IMAGE=$slim|; s|^# GROVEINDEX_IMAGE=.*|# GROVEINDEX_IMAGE=$text|" "$docker"
+          for line in "$cloudflare FROM $full AS full" "$cloudflare FROM $slim AS slim" "$cloudflare FROM $text AS text" "$docker GROVEINDEX_IMAGE=$full" "$docker #GROVEINDEX_IMAGE=$slim" "$docker # GROVEINDEX_IMAGE=$text"; do
             grep -qxF -- "${line#* }" "${line%% *}" || { echo "::error::${line%% *} does not name the new image"; exit 1; }
           done
           branch="release/images-$version"
