@@ -64,6 +64,29 @@ async function killed(
   return { ...next, dir, rowsName, stray, table, outside, told };
 }
 
+test("a new table packs its batches before the first text index refresh", async (t) => {
+  const dir = await tempDir("first-batches");
+  cleanupLast(t, dir);
+  const { index, store } = await program(t, dir);
+  const pending = t.mock.method(store, "upkeepSoon", () => {});
+  await index.put(Array.from({ length: 192 }, (_, i) => note(String(i))));
+  pending.mock.restore();
+  const table = (await store["table"](store.documentsTable, "read"))!;
+  const stats = () => store["textStats"](table);
+  assert.equal((await stats())?.numIndexedRows, 0);
+  assert.ok((await table.stats()).fragmentStats.numFragments > 1);
+  const optimize = table.optimize.bind(table);
+  const files: number[] = [];
+  t.mock.method(table, "optimize", async (...args: Parameters<typeof optimize>) => {
+    files.push((await table.stats()).fragmentStats.numFragments);
+    return optimize(...args);
+  });
+  store.upkeepSoon();
+  await store.idle();
+  assert.equal(files[0], 1);
+  assert.equal((await stats())?.numUnindexedRows, 0);
+});
+
 for (const low of [false, true])
   test(`a save that comes while a program's first upkeep writes the indexes is answered before that ends${low ? ", also on a disk that is almost full" : ""}`, {
     timeout: 120_000,

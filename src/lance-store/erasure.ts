@@ -147,6 +147,9 @@ export abstract class LanceErasure extends LanceBeside {
     return ready.some(this.ripe) || (await this.leftover()).length > 0;
   }
 
+  protected erasing = 0;
+  protected tendAgain = false;
+
   /**
    * First every file that held a removed document is written again without it, for several removals
    * together. The replaced files go once no search can be reading them.
@@ -156,6 +159,7 @@ export abstract class LanceErasure extends LanceBeside {
     await this.idle();
     const turn: Turn = { held: await this.waited("upkeep"), did: [] };
     const began = performance.now();
+    this.erasing++;
     try {
       return await this.eraseNow(turn, options);
     } catch (error) {
@@ -165,6 +169,8 @@ export abstract class LanceErasure extends LanceBeside {
       return this.removal();
     } finally {
       turn.held?.release();
+      this.erasing--;
+      if (!this.erasing && this.tendAgain) this.upkeepSoon();
       this.tended(began, turn.did);
     }
   }

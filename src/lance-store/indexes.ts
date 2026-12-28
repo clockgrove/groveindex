@@ -105,11 +105,15 @@ export abstract class LanceIndexes extends LanceReads {
     return due;
   }
 
+  protected async textStats(t: Lance.Table) {
+    const text = (await t.listIndices()).find(({ columns }) => columns[0] === "_searchText");
+    return text && t.indexStats(text.name);
+  }
+
   /** The documents table when rows outside its text index are about to slow searches. */
   protected async behindIndex(): Promise<Lance.Table | undefined> {
     const t = await this.table(this.layout.rowsName, "read");
-    const text = t && (await t.listIndices()).find(({ columns }) => columns[0] === "_searchText");
-    const stats = text && (await t.indexStats(text.name));
+    const stats = t && (await this.textStats(t));
     if (!stats) return undefined;
     return stats.numUnindexedRows > waitingLimit(stats) ? t : undefined;
   }

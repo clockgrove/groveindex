@@ -269,7 +269,7 @@ export abstract class LanceRewrite extends LanceSearch {
   }
 
   /** As `pruneTable`, which also takes new rows into the indexes: their size is measured again. */
-  protected async pruned(t: Lance.Table, cutoff: number, alone: boolean) {
+  protected async pruned(name: string, t: Lance.Table, cutoff: number, alone: boolean) {
     try {
       // A save may be recording the file it is about to delete from. Never touch a
       // document row outside its lock to work around a vector-less batch.
@@ -277,7 +277,7 @@ export abstract class LanceRewrite extends LanceSearch {
         t,
         cutoff,
         alone,
-        t.name === "vectors" ? undefined : () => this.rework(t, { index: t.name }),
+        name === "vectors" ? undefined : () => this.rework(t, { index: name }),
       );
     } finally {
       this.usage = undefined;
@@ -298,7 +298,7 @@ export abstract class LanceRewrite extends LanceSearch {
     if (!t) return;
     const staying = await this.staying(name, t, cutoff);
     await noted(did, { kind: "versions", table: name, t }, () =>
-      this.pruned(t, alone ? staying.alone : staying.before, alone),
+      this.pruned(name, t, alone ? staying.alone : staying.before, alone),
     );
   }
 
@@ -329,7 +329,9 @@ export abstract class LanceRewrite extends LanceSearch {
         }
         if (left) continue;
         for (const [table, { t, at }] of cutoffs)
-          await noted(turn.did, { kind: "versions", table, t }, () => this.pruned(t, at, true));
+          await noted(turn.did, { kind: "versions", table, t }, () =>
+            this.pruned(table, t, at, true),
+          );
         return true;
       } finally {
         await alone.release();

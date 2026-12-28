@@ -51,7 +51,6 @@ export abstract class LanceUpkeep extends LanceErasure {
   async optimize(): Promise<void> {
     return this.tendNow();
   }
-  private tendAgain = false;
   protected tendTimer?: NodeJS.Timeout;
   private tendAt = 0;
   /** The last upkeep lost a commit to a save. The next one cleans up under the step lock. */
@@ -72,6 +71,9 @@ export abstract class LanceUpkeep extends LanceErasure {
   upkeepSoon(): void {
     if (this.closed) return;
     this.tendAgain = true;
+    // A patch between erasure steps must not take the upkeep lock from the
+    // erasure while it yields the step lock. Run its request when erasure ends.
+    if (this.erasing) return;
     // It outlives the call that found it due.
     this.tending ??= finishChanges(() =>
       // Nor does what it does count as that call's.
@@ -279,11 +281,24 @@ export abstract class LanceUpkeep extends LanceErasure {
       (!this.short || (await this.outsideIndexes()));
     // The disk check can outlast the server's stop window. Never reopen locks after close.
     if (this.closed) return;
+    let arranged = false;
     if (first) {
       const held = tryLock(this.dir, "upkeep");
       if (!held) return this.leaveLook(outgrown, arrange);
-      await this.atWork({ held, did: took.did }, took, () => this.indexFirst(took.did));
-      if (this.closed) return;
+      const turn: Turn = { held, did: took.did };
+      await this.atWork(turn, took, async () => {
+        // On a new table, pack the initial batches before the first index takes
+        // them in. Moving a freshly indexed prefix while later batches arrive
+        // counts that prefix twice in Lance's text statistics until refresh.
+        if (!now && behind && !erasing && !(await this.disk())?.low) {
+          if ((await this.textStats(behind))?.numIndexedRows === 0) {
+            if (!(await this.moves(turn, this.layout.rowsName, behind))) return;
+            arranged = true;
+          }
+        }
+        await this.indexFirst(took.did);
+      });
+      if (!turn.held || this.closed) return;
     }
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
     // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
@@ -360,7 +375,7 @@ export abstract class LanceUpkeep extends LanceErasure {
           else {
             if (now) {
               if (!(await this.splitLarge(turn, rowsName, t))) return;
-            } else if (!(await this.moves(turn, rowsName, t))) return;
+            } else if (!arranged && !(await this.moves(turn, rowsName, t))) return;
             for (const column of await this.vectorsDue(t)) {
               const inProcess = () =>
                 t.createIndex(column, { config: this.vectorIndex(), replace: true });
