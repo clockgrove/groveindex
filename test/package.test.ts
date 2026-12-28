@@ -31,11 +31,10 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
     join(nodeDir, "../lib/node_modules/npm/bin/npm-cli.js"),
   ].find((candidate) => existsSync(candidate));
   assert.ok(npmCli, `npm-cli.js not found next to ${process.execPath}`);
-  // A rolling cutoff can split a coordinated SDK release across its dependencies.
-  // Use six-hour snapshots, keeping at least five minutes for CDN propagation.
-  const interval = 6 * 60 * 60_000;
-  const cutoff = Date.now() - 5 * 60_000;
-  const before = new Date(cutoff - (cutoff % interval));
+  // Registry metadata can advertise a release before its tarball reaches the CDN.
+  // Use a whole hour so the cutoff avoids the AWS SDK batch published late in the hour.
+  const before = new Date(Date.now() - 5 * 60_000);
+  before.setUTCMinutes(0, 0, 0);
   execFileSync(
     process.execPath,
     [
