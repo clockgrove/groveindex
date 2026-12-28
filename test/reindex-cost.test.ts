@@ -29,6 +29,9 @@ async function changing(t: TestContext, nextEmbedder: Embedder) {
       id: String(i),
       uri: `urn:${i}`,
       version: "1",
+      text,
+      textInViews: true,
+      passageTitle: "Note",
       content: {
         sha256: sha256Hex(text),
         views: [{ view: "words", kind: "text", text, sha256: sha256Hex(text) }],
@@ -58,7 +61,7 @@ test("reindex counts distinct texts and the tokens sent including the check sent
   await rebuild(tenant);
   const sent = route.texts();
   assert.equal(sent.filter((text) => text === CANARY_TEXT).length, 1);
-  assert.deepEqual(sent.sort(), [CANARY_TEXT, "Red lantern", "Green bridge"].sort());
+  assert.deepEqual(sent.sort(), [CANARY_TEXT, "Note\nRed lantern", "Note\nGreen bridge"].sort());
   const [space] = plan.spaces;
   assert.equal(space?.texts, 2);
   assert.equal(space.units?.texts, 2);
