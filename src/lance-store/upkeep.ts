@@ -302,7 +302,14 @@ export abstract class LanceUpkeep extends LanceErasure {
             arranged = true;
           }
         }
-        await this.indexFirst(took.did);
+        // Keep the initial index pass first in the report. Each preparatory
+        // move retains its own start time, including when indexing fails.
+        const initial: UpkeepWork[] = [];
+        try {
+          await this.indexFirst(initial);
+        } finally {
+          took.did.unshift(...initial);
+        }
       });
       if (!turn.held || this.closed) return;
     }

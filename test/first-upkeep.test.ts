@@ -78,6 +78,9 @@ test("a new table packs its batches before the first text index refresh", async 
   assert.ok((await table.stats()).fragmentStats.numFragments > 1);
   const optimize = table.optimize.bind(table);
   const files: number[] = [];
+  const reported: UpkeepWork[] = [];
+  store.onUpkeep = (_, work) =>
+    reported.push(...work.filter((w) => w.table === store.documentsTable));
   t.mock.method(table, "optimize", async (...args: Parameters<typeof optimize>) => {
     files.push((await table.stats()).fragmentStats.numFragments);
     return optimize(...args);
@@ -85,6 +88,11 @@ test("a new table packs its batches before the first text index refresh", async 
   store.upkeepSoon();
   await store.idle();
   assert.equal(files[0], 1);
+  const [refresh, move] = reported;
+  assert.equal(refresh?.kind, "indexes");
+  assert.equal(move?.kind, "merge");
+  assert.ok(move.startedAt && refresh.startedAt && move.startedAt <= refresh.startedAt);
+  assert.ok(move.ms > 0);
   assert.equal((await stats())?.numUnindexedRows, 0);
 });
 

@@ -376,11 +376,11 @@ Saves go on beside the folder's upkeep and the publishes of its copy, and share 
 }
 ```
 
-One upkeep can do several things. To see which ran beside a save, compare its time with each entry of `work`. Background vector builds run one column at a time in a child process so the server keeps its LanceDB threads for other requests. The child inherits the server’s thread settings and asks the operating system for below-normal priority so saves get processor time first when both are busy. If the worker cannot start or load, GroveIndex warns once and builds in the calling process. Saves can take longer during that build.
+One upkeep can do several things. The first upkeep lists its initial index work before any moves that prepared the table for it. To see which ran beside a save, use each entry’s `startedAt` and `latencyMs`. Background vector builds run one column at a time in a child process so the server keeps its LanceDB threads for other requests. The child inherits the server’s thread settings and asks the operating system for below-normal priority so saves get processor time first when both are busy. If the worker cannot start or load, GroveIndex warns once and builds in the calling process. Saves can take longer during that build.
 
 | Field | What it is |
 | --- | --- |
-| `kind` | `indexes`: took new rows into the table's indexes, or built an index of its vectors. `merge`: merged its files. `erasure`: wrote it again without what was removed, its indexes included. `versions`: deleted its old versions. A merge and a deletion also take new rows into the indexes, and a merge deletes old versions. |
+| `kind` | `indexes`: took new rows into the table's indexes, or built an index of its vectors. `merge`: split an oversized file or merged small files. `erasure`: wrote it again without what was removed, its indexes included. `versions`: deleted its old versions. Background moves of document rows leave them outside the indexes. Deleting old versions and compacting the vector cache can also take new rows into the indexes. |
 | `table` | The documents table, or `vectors`, the cache of vectors. |
 | `column` | The vector column when this work built an index for one column. |
 | `startedAt` | When this work began, in milliseconds since the Unix epoch. Absent on a separate report of a counting failure. |
