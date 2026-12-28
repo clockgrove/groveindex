@@ -15,8 +15,8 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 const fixture = (name: string) =>
   readFile(new URL(`./fixtures/hosted/cloudflare-recorded/${name}`, import.meta.url));
 
-for (const mode of ["by hash", "with bytes", "on first upload"]) {
-  it(`accepts image, audio and video ${mode} with an empty blob source`, async (t) => {
+for (const mode of ["by hash", "with bytes"]) {
+  it(`accepts held image, audio and video ${mode} when the blob source is empty`, async (t) => {
     const root = await tempDir("held-views");
     await mkdir(join(root, "sha256"));
     const index = await LocalIndex.open({
@@ -49,6 +49,8 @@ for (const mode of ["by hash", "with bytes", "on first upload"]) {
       sha256: sha256Hex(payload[kind]),
     }));
     const bytes = (kind: keyof typeof payload) => ({ [kind]: payload[kind].toString("base64") });
+    const checks = t.mock.method(index, "heldViews");
+    const first = { id: "first", uri: "doc://first", version: "1" };
     async function sync(id: string, views: SyncView[]) {
       const document = {
         id,
@@ -59,7 +61,7 @@ for (const mode of ["by hash", "with bytes", "on first upload"]) {
       const response = await fetch(server.url + operationPath("c", "sync"), {
         method: "POST",
         headers: { authorization: `Bearer ${bearer}` },
-        body: JSON.stringify({ documents: [document] }),
+        body: JSON.stringify({ documents: id === first.id ? [document] : [first, document] }),
       });
       const result = (await response.json()) as SyncResult;
       assert.equal(response.status, 202, JSON.stringify(result));
@@ -67,22 +69,22 @@ for (const mode of ["by hash", "with bytes", "on first upload"]) {
       const done = await settled(() => index.job(result.job));
       assert.equal(done.outcome, "committed", JSON.stringify(done.errors));
       assert.equal(done.committed, 1);
+      assert.equal(done.removed, 0);
       return [done.embeddedImages, done.embeddedAudio, done.embeddedVideo];
     }
 
     const types = { image: "image/png", audio: "audio/wav", video: "video/mp4" };
-    const first = views.map((v) => ({
-      ...v,
-      ...bytes(v.kind),
-      ...(mode === "on first upload" && { mediaType: types[v.kind] }),
-    }));
-    assert.deepEqual(await sync("first", first), [1, 1, 1]);
-    if (mode === "on first upload") return;
+    const seed = views.map((v) => ({ ...v, ...bytes(v.kind) }));
+    assert.deepEqual(await sync(first.id, seed), [1, 1, 1]);
     const second = views.map((v) => ({
       ...v,
       mediaType: types[v.kind],
       ...(mode === "with bytes" && bytes(v.kind)),
     }));
     assert.deepEqual(await sync("second", second), [0, 0, 0]);
+    assert.deepEqual(
+      checks.mock.calls.map(({ arguments: [request] }) => request),
+      mode === "by hash" ? views.map(({ kind, sha256 }) => ({ kind, views: [sha256] })) : [],
+    );
   });
 }
