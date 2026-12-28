@@ -1,43 +1,58 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import { findAcross } from "../src/find-across.ts";
+import { createKey } from "../src/keys.ts";
 import { LocalIndex } from "../src/local.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
 
+async function setup(t: TestContext, first: string) {
+  const dir = await tempDir("embed-words");
+  const indexes: LocalIndex[] = [];
+  let server: Awaited<ReturnType<typeof startServer>> | undefined;
+  t.after(async () => {
+    await server?.close();
+    for (const index of indexes) await index.close();
+    await cleanup(dir);
+  });
+
+  async function open(collection: string) {
+    const embedder = Object.assign(new CountingEmbedder(), { paid: true });
+    const index = await LocalIndex.open({ dir, collection, embedder, fields: { kind: "string" } });
+    indexes.push(index);
+    await index.put([{ id: "note", markdown: "A red lantern.", fields: { kind: "visible" } }]);
+    embedder.reset();
+    return embedder;
+  }
+
+  const enabled = await open("enabled");
+  const disabled = await open("disabled");
+  const key = createKey({
+    scope: "read",
+    label: "filtered",
+    baseFilter: [{ field: "kind", op: "=", value: "visible" }],
+  });
+  server = await startServer({ indexes, keys: [...keys, key.entry] });
+  const options = { url: server.url };
+  const clientsFor = (key: string) => [
+    new GroveIndexClient({ ...options, key, collection: "enabled" }),
+    new GroveIndexClient({ ...options, key, collection: "disabled", embedWords: false }),
+  ];
+  const clients = clientsFor(bearer);
+  const filtered = clientsFor(key.secret);
+  if (first === "disabled") {
+    clients.reverse();
+    filtered.reverse();
+  }
+  return { clients, filtered, enabled, disabled };
+}
+
 for (const first of ["enabled", "disabled"]) {
   test(`findAcross respects each client's embedWords with ${first} first`, async (t) => {
-    const dir = await tempDir("embed-words");
-    const indexes: LocalIndex[] = [];
-    let server: Awaited<ReturnType<typeof startServer>> | undefined;
-    t.after(async () => {
-      await server?.close();
-      for (const index of indexes) await index.close();
-      await cleanup(dir);
-    });
-
-    async function open(collection: string) {
-      const embedder = Object.assign(new CountingEmbedder(), { paid: true });
-      const index = await LocalIndex.open({ dir, collection, embedder, fields: {} });
-      indexes.push(index);
-      await index.put([{ id: "note", markdown: "A red lantern." }]);
-      embedder.reset();
-      return embedder;
-    }
-
-    const enabled = await open("enabled");
-    const disabled = await open("disabled");
-    server = await startServer({ indexes, keys });
-    const options = { url: server.url, key: bearer };
-    const clients = [
-      new GroveIndexClient({ ...options, collection: "enabled" }),
-      new GroveIndexClient({ ...options, collection: "disabled", embedWords: false }),
-    ];
-    if (first === "disabled") clients.reverse();
-
+    const { clients, enabled, disabled } = await setup(t, first);
     const result = await findAcross(clients, { words: "lantern", mode: "vector" });
     assert.equal(disabled.texts, 0);
     assert.equal(enabled.texts, 1);
@@ -45,5 +60,28 @@ for (const first of ["enabled", "disabled"]) {
       result.hits.map(({ collection, id }) => [collection, id]),
       [["enabled", "note"]],
     );
+  });
+
+  test(`filtered stored examples work with ${first} first`, async (t) => {
+    const { filtered, enabled, disabled } = await setup(t, first);
+    const like = { id: "note" };
+    for (const query of [{ like }, { like, words: "lantern" }]) {
+      const result = await findAcross(filtered, query);
+      assert.deepEqual(result.hits.map((hit) => hit.collection).sort(), ["disabled", "enabled"]);
+      assert.equal(disabled.texts, 0);
+      assert.equal(enabled.texts, query.words ? 1 : 0);
+    }
+  });
+
+  test(`mixed clients share one embedding for passages and context with ${first} first`, async (t) => {
+    const { clients, enabled, disabled } = await setup(t, first);
+    const result = await findAcross(clients, { words: "lantern", passages: 2, context: 100 });
+    assert.equal(disabled.texts, 0);
+    assert.equal(enabled.texts, 1);
+    assert.equal(result.hits.length, 2);
+    for (const hit of result.hits) {
+      assert.ok(hit.passages?.length);
+      assert.ok(hit.context?.length);
+    }
   });
 }
