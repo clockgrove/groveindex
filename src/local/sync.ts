@@ -53,8 +53,16 @@ async function syncUnder(
     await cacheSent(index, req, docs);
     await requireVectors(index, changes.stale, contents, changes.previous);
     const unread: UnreadDocument[] = [];
+    const skip = new Set(needed);
     const source = textImage()
-      ? { ...req, documents: req.documents.map((doc) => syncViews(doc, unread)) }
+      ? {
+          ...req,
+          documents: req.documents.map((doc) => {
+            const readable = syncViews(doc, unread);
+            if (!readable) skip.add(doc.id);
+            return readable ?? doc;
+          }),
+        }
       : req;
     const stats = await refreshTree({
       store: index.store,
@@ -69,7 +77,7 @@ async function syncUnder(
       tree: index.collection,
       onProgress: index.o.onProgress,
       changes,
-      skip: new Set(needed),
+      skip,
       unread,
       recordBuiltFrom: needed.length === 0,
     });

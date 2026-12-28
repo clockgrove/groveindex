@@ -839,7 +839,9 @@ export class FolderSaves {
       const whole = sent.get(doc.id)!;
       if (whole.content === undefined) continue;
       // Its media goes to files of its own, so the queue file holds no more than its words.
-      const kept = await this.parts.keep(syncViews(whole, unread));
+      const readable = syncViews(whole, unread);
+      if (!readable) continue;
+      const kept = await this.parts.keep(readable);
       if (kept.problem) unread.push({ id: doc.id, ...kept.problem });
       this.checkSize(doc.id, kept.doc);
       file.documents[doc.id] = kept.doc;

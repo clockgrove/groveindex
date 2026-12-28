@@ -12,6 +12,7 @@ import { serveCli } from "./helpers/serve.ts";
 
 import { LocalIndex } from "../src/local.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
+import { CHARACTERS } from "../src/passages.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { mediaLayout } from "../src/text-image.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -111,6 +112,22 @@ test("text image keeps words and reports embedded pictures in puts and sync", as
       (await waitForJob(client, synced.job, { signal: AbortSignal.timeout(15000) })).committed,
       1,
     );
+  const refused = await client.sync({
+    documents: [
+      {
+        id: "mixed",
+        uri: "mixed",
+        version: "2",
+        content: {
+          sha256: sha256Hex(PNG),
+          views: [{ kind: "image", view: "logo", image: logo, sha256: sha256Hex(PNG) }],
+        },
+      },
+    ],
+  });
+  assert.deepEqual(refused.unread, [{ id: "mixed", ...refusal }]);
+  assert.ok(!("job" in refused));
+  assert.equal(refused.written, 0);
   for (const [words, id] of [
     ["harbour", "letter"],
     [text, "mixed"],
@@ -131,7 +148,10 @@ test("folder indexing keeps text beside embedded and standalone pictures with th
     dir: join(dir, ".gidx"),
     fields: FOLDER_FIELDS,
     embedder: mediaLayout("image"),
-    spaces: [new ScriptedEmbedder(768, { inputs: ["text"] }), mediaLayout("audio")],
+    spaces: [
+      Object.assign(new ScriptedEmbedder(768, { inputs: ["text"] }), { passageModel: CHARACTERS }),
+      mediaLayout("audio"),
+    ],
   });
   t.after(() => index.close());
   await writeFile(join(dir, "picture.png"), PNG);

@@ -30,11 +30,12 @@ export function availableViews<T extends { kind?: ViewKind }>(
     : { views: text, problem: problemOf(missingMedia()) };
 }
 
-export function syncViews(doc: SyncDocument, unread: UnreadDocument[]): SyncDocument {
+export function syncViews(doc: SyncDocument, unread: UnreadDocument[]): SyncDocument | undefined {
   if (!doc.content) return doc;
   const { views, problem } = availableViews(doc.content.views);
   if (!problem) return doc;
   unread.push({ id: doc.id, ...problem });
+  if (!views.length && !doc.text) return undefined;
   return { ...doc, content: { ...doc.content, views } };
 }
 
