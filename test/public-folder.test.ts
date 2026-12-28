@@ -50,6 +50,7 @@ async function setup(t: TestContext) {
   const options = {
     folder,
     embedder: "scripted" as const,
+    state: stand.dir,
     models: stand.dir,
     ffmpeg: stand.ffmpeg,
   };
@@ -88,6 +89,8 @@ test("save-public keeps two-second video frames", async (t) => {
   const args = [
     "--folder",
     options.folder,
+    "--state",
+    options.state,
     "--models",
     options.models,
     "--embedder",
@@ -121,18 +124,18 @@ test("save-public keeps two-second video frames", async (t) => {
 
 test("a shared save keeps the frames and words indexed with a custom ffmpeg", async (t) => {
   const { options, hit } = await setup(t);
-  const path = process.env.PATH;
-  process.env.PATH = options.models;
-  t.after(() => {
-    if (path === undefined) delete process.env.PATH;
-    else process.env.PATH = path;
-  });
   const index = await openSurfaceIndex(options);
   t.after(() => closeIndex(index));
   const shared = async () => index;
   const call = await mcp(t, { ...options, index: shared });
   await call("index");
   await checkVideo(index);
+  const path = process.env.PATH;
+  process.env.PATH = options.models;
+  t.after(() => {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  });
   const saved = await publicSurface(options, shared).save(hit);
   assert.equal(saved.indexed.written, 1);
   await checkVideo(index);
@@ -146,6 +149,7 @@ test("MCP status reports the selected speech model", async (t) => {
   const folder = await tempDir("speech-status");
   const options = {
     folder,
+    state: folder,
     models: folder,
     embedder: "scripted" as const,
     speech: "whisper-large-v3-turbo",
