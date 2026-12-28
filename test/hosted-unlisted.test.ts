@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { hostedEmbedder } from "../src/hosted/embedder.ts";
+import { twelvelabs } from "../src/hosted/routes/twelvelabs.ts";
+
+const dimension = 256;
+const embedding = Array(dimension).fill(1);
+const options = {
+  retention: "provider-terms",
+  key: { keyEnv: "TEST_KEY" },
+  env: { TEST_KEY: "test" },
+  dimension,
+} as const;
+
+test("TwelveLabs sends the unlisted model for embeddings and tasks", async (t) => {
+  const model = "marengo3.0";
+  const names: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    names.push(JSON.parse(String(init.body)).model_name);
+    return Response.json({ data: [{ embedding }], _id: "task" });
+  });
+  await hostedEmbedder({ ...options, route: "twelvelabs", vendor: "twelvelabs", model }).embedTexts(
+    ["a"],
+  );
+  // The public embedder only exposes jobs for catalogue entries with job inputs.
+  const client = twelvelabs({
+    vendor: "twelvelabs",
+    model,
+    dimension,
+    key: "test",
+    baseUrl: "https://example.invalid",
+    retention: "provider-terms",
+    fetch,
+  });
+  await client.jobs!.submit("video", new Uint8Array([1]));
+  assert.deepEqual(names, [model, model]);
+});
+
+test("TwelveLabs refuses an unsupported model before sending", async (t) => {
+  const send = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: [{ embedding }] }),
+  );
+  const embedder = hostedEmbedder({
+    ...options,
+    route: "twelvelabs",
+    vendor: "twelvelabs",
+    model: "marengo-future",
+  });
+  await assert.rejects(embedder.embedTexts(["a"]), { code: "invalid_input" });
+  assert.equal(send.mock.callCount(), 0);
+});
+
+for (const [route, vendor, field] of [
+  ["gateway", "openai", "dimensions"],
+  ["gateway", "google", "outputDimensionality"],
+  ["gateway", "cohere", "outputDimension"],
+  ["cohere", "cohere", "output_dimension"],
+  ["voyage", "voyage", "output_dimension"],
+] as const) {
+  test(`${route}/${vendor} sends the requested dimension for an unlisted model`, async () => {
+    const model = "embedding-preview";
+    let size: unknown;
+    const embedder = hostedEmbedder({
+      ...options,
+      route,
+      vendor,
+      model,
+      fetch: (async (input, init) => {
+        const body = await new Request(input, init).json();
+        if (route === "gateway") {
+          size = body.providerOptions?.[vendor]?.[field];
+          return Response.json({ embeddings: [embedding], usage: { tokens: 1 } });
+        }
+        size = body[field];
+        return Response.json(
+          route === "cohere"
+            ? {
+                id: "a",
+                embeddings: { float: [embedding] },
+                meta: { api_version: { version: "2" }, billed_units: { input_tokens: 1 } },
+              }
+            : {
+                object: "list",
+                data: [{ object: "embedding", embedding, index: 0 }],
+                model,
+                usage: { total_tokens: 1 },
+              },
+        );
+      }) as typeof fetch,
+    });
+    await embedder.embedTexts(["a"]);
+    assert.equal(size, dimension);
+  });
+}
