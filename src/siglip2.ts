@@ -6,7 +6,8 @@ import { GroveIndexError } from "./errors.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { imagePixels } from "./hosted/media.ts";
 import { inServer } from "./sandbox.ts";
-import { flattenRgba, type RgbImage } from "./flatten.ts";
+import type { Fit } from "./picture.ts";
+import { pictureAside } from "./picture-sandbox.ts";
 import { MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { missingPiece } from "./pieces.ts";
 import { exists, modelFolder } from "./setup.ts";
@@ -51,9 +52,8 @@ export function requireDimension(manifest: ModelManifest): number {
 // biome-ignore lint/suspicious/noExplicitAny: Transformers.js is loaded untyped
 type Tjs = Record<string, any>;
 
-function toTensorImage(img: RgbImage, tjs: Tjs) {
-  return new tjs.RawImage(new Uint8ClampedArray(img.data), img.width, img.height, 3);
-}
+/** What a model's own files call the ways to scale. */
+const RESAMPLE: Record<number, Fit["resample"]> = { 0: "nearest", 2: "bilinear", 3: "bicubic" };
 
 /** The largest picture that is decoded here. Decoded, it takes up to four bytes a pixel. */
 export const MAX_PIXELS = 100_000_000;
@@ -99,6 +99,8 @@ export async function loadSiglip2(
   const opts = { local_files_only: true };
   const tokenizer = await tjs.AutoTokenizer.from_pretrained(name, opts);
   const processor = await tjs.AutoProcessor.from_pretrained(name, opts);
+  const { size, resample } = processor.image_processor;
+  const fit = { width: size.width, height: size.height, resample: RESAMPLE[resample] ?? resample };
   const words = modelSession<Tjs[string]>(modelsDir, "siglip2", (device) =>
     tjs.SiglipTextModel.from_pretrained(name, {
       ...opts,
@@ -156,18 +158,15 @@ export async function loadSiglip2(
       for (const [image, bytes] of images.entries()) {
         checkPixels(bytes, image);
         const scaled = await oneAtATime(async () => {
-          // Every format decodes the same way; anything with an alpha channel is flattened onto the
-          // fixed background (Transformers.js's own rgb() would drop alpha without compositing).
-          const raw = await tjs.RawImage.fromBlob(new Blob([bytes])).catch((cause: unknown) => {
+          const scaled = await pictureAside(bytes, fit).catch((cause: unknown) => {
             throw new GroveIndexError("decode_failed", "The image could not be decoded.", {
               details: { image },
               cause,
             });
           });
+          const { width, height, data } = scaled;
           const { pixel_values } = await processor(
-            raw.channels === 4
-              ? toTensorImage(flattenRgba(raw.width, raw.height, raw.data), tjs)
-              : raw.rgb(),
+            new tjs.RawImage(new Uint8ClampedArray(data), width, height, 3),
           );
           return pixel_values;
         });
