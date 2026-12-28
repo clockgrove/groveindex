@@ -70,6 +70,24 @@ async function setup(t: TestContext, first: string, media = false, fetcher = fet
   return { clients, filtered, enabled, disabled };
 }
 
+// Reproduce the 1.x schema rejection. All actual searches use the running server.
+const older: typeof fetch = async (url, init) => {
+  if (typeof init?.body === "string" && "skipWordEmbedding" in JSON.parse(init.body)) {
+    const issues = [{ code: "unrecognized_keys", keys: ["skipWordEmbedding"], path: [] }];
+    return Response.json(
+      {
+        error: {
+          code: "invalid_input",
+          message: 'Unknown key "skipWordEmbedding" in the request body.',
+          details: { issues },
+        },
+      },
+      { status: 400 },
+    );
+  }
+  return fetch(url, init);
+};
+
 for (const first of ["enabled", "disabled"]) {
   test(`findAcross respects each client's embedWords with ${first} first`, async (t) => {
     const { clients, enabled, disabled } = await setup(t, first);
@@ -83,23 +101,6 @@ for (const first of ["enabled", "disabled"]) {
   });
 
   test(`older strict servers respect embedWords with ${first} first`, async (t) => {
-    // Reproduce the 1.x schema rejection. All actual searches use the running server.
-    const older: typeof fetch = async (url, init) => {
-      if (typeof init?.body === "string" && "skipWordEmbedding" in JSON.parse(init.body)) {
-        const issues = [{ code: "unrecognized_keys", keys: ["skipWordEmbedding"], path: [] }];
-        return Response.json(
-          {
-            error: {
-              code: "invalid_input",
-              message: 'Unknown key "skipWordEmbedding" in the request body.',
-              details: { issues },
-            },
-          },
-          { status: 400 },
-        );
-      }
-      return fetch(url, init);
-    };
     const { clients, enabled, disabled } = await setup(t, first, false, older);
     const result = await findAcross(clients, { words: "lantern", mode: "vector" });
     assert.equal(disabled.texts, 0);
@@ -109,6 +110,33 @@ for (const first of ["enabled", "disabled"]) {
       [["enabled", "note"]],
     );
   });
+
+  for (const like of [
+    { id: "disabled" },
+    { image: Buffer.from("A red lantern.").toString("base64") },
+  ]) {
+    test(`older strict servers resolve filtered ${"id" in like ? "stored" : "image"} examples with ${first} first`, async (t) => {
+      const { filtered, enabled, disabled } = await setup(t, first, true, older);
+      const result = await findAcross(filtered, { like, words: "lantern", mode: "vector" });
+      assert.equal(disabled.texts, 0);
+      assert.equal(enabled.texts, 1);
+      assert.deepEqual(
+        result.indexes.map((i) => i.collection),
+        filtered.map((i) => i.collection),
+      );
+      assert.deepEqual(
+        result.hits.map((h) => h.collection),
+        ["enabled", "disabled"],
+      );
+      for (const hit of result.hits) {
+        assert.ok(hit.signals.some((s) => s.example === 0));
+        assert.equal(
+          hit.signals.some((s) => s.example === undefined),
+          hit.collection === "enabled",
+        );
+      }
+    });
+  }
 
   test(`filtered stored examples work with ${first} first`, async (t) => {
     const { filtered, enabled, disabled } = await setup(t, first, true);
