@@ -2,6 +2,7 @@
 import type { SyncContent, SyncDocument, SyncRequest } from "../contract/sync.ts";
 import { sourceDocument, fromBase64 } from "../portable.ts";
 import { cacheKey, inputsOf } from "../embedder.ts";
+import { validVector } from "../supplied-vector.ts";
 import { GroveIndexError } from "../errors.ts";
 import { mediaSeconds } from "../hosted/media.ts";
 import {
@@ -159,8 +160,6 @@ export function checkVectors(index: IndexState, req: SyncRequest): void {
       d.content?.views.some((v) => asked(v.vectors).length > 0),
   );
   if (!sent) return;
-  const bad = (vec: number[], dimension: number) =>
-    !Array.isArray(vec) || vec.length !== dimension || !vec.every(Number.isFinite);
   const check = (
     space: string,
     vec: number[],
@@ -181,9 +180,9 @@ export function checkVectors(index: IndexState, req: SyncRequest): void {
         },
       );
     }
-    if (bad(vec, e.dimension)) {
+    if (!validVector(vec, e.dimension)) {
       throw invalid(
-        `${what} has a ${space} vector that is not ${e.dimension} finite numbers.`,
+        `${what} has a ${space} vector that is not ${e.dimension} finite Float32 numbers.`,
         where,
       );
     }

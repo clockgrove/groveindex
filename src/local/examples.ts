@@ -4,6 +4,7 @@ import { checkDeadline, type ReadOptions, withDeadline } from "../deadline.ts";
 import type { Example, SpaceLeftOut } from "../contract/find.ts";
 import { fromBase64 } from "../portable.ts";
 import { type Embedder, inputsOf } from "../embedder.ts";
+import { validVector } from "../supplied-vector.ts";
 import { GroveIndexError } from "../errors.ts";
 import { type ExampleVector, storedVector } from "../find.ts";
 import { recordQueryTerms } from "../indexer.ts";
@@ -34,15 +35,14 @@ async function vectorIn(
 ): Promise<Float32Array | null> {
   if ("vector" in ex) {
     const v = ex.vector;
-    if (
-      !Array.isArray(v) ||
-      v.length !== space.dimension ||
-      !v.every((x) => typeof x === "number" && Number.isFinite(x))
-    ) {
-      throw invalid(`A vector example needs ${space.dimension} finite numbers in ${space.id}.`, {
-        space: space.id,
-        dimension: space.dimension,
-      });
+    if (!validVector(v, space.dimension)) {
+      throw invalid(
+        `A vector example needs ${space.dimension} finite Float32 numbers in ${space.id}.`,
+        {
+          space: space.id,
+          dimension: space.dimension,
+        },
+      );
     }
     return Float32Array.from(v);
   }
