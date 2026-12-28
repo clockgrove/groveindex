@@ -47,6 +47,8 @@ test("index --server reports a partly heard recording with the local reason", as
   t.after(() => served.close());
   const server = await startServer({ indexes: [served], keys, host: "127.0.0.1" });
   t.after(() => server.close());
+  const state = await tempDir("recording-state");
+  cleanupLast(t, state);
   const variable = "GROVEINDEX_UNREAD_TEST_KEY";
   process.env[variable] = bearer;
   t.after(() => {
@@ -55,7 +57,17 @@ test("index --server reports a partly heard recording with the local reason", as
   let output = "";
   let error = "";
   const status = await main(
-    ["index", folder, "--server", server.url, "--server-key-env", variable, "--json"],
+    [
+      "index",
+      folder,
+      "--server",
+      server.url,
+      "--server-key-env",
+      variable,
+      "--state",
+      state,
+      "--json",
+    ],
     { stdout: (s) => (output += s), stderr: (s) => (error += s) },
   );
   assert.equal(status, 0, error || output);
