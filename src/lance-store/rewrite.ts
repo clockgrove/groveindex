@@ -15,8 +15,7 @@ import { noted } from "./work.ts";
 
 type Snapshot = { records: Removal[]; manifest: string | undefined };
 
-type Rework =
-  { files: string } | { index: string; refresh?: boolean; fallback?: boolean } | { settle: true };
+type Rework = { files: string } | { index: string; refresh?: boolean } | { settle: true };
 /** How often the deletion of replaced files is tried again when a save comes between. */
 const PRUNE_ROUNDS = 20;
 
@@ -200,7 +199,7 @@ export abstract class LanceRewrite extends LanceSearch {
     if (ranges.length) {
       for (const { name } of await t.listIndices()) {
         if (((await t.indexStats(name))?.numUnindexedRows ?? 0) + ranges[0]!.rows > FRAGMENT_ROWS) {
-          await this.rework(t, { index: table, fallback: !erasing, refresh: true });
+          await this.rework(t, { index: table, refresh: true });
           break;
         }
       }
@@ -211,7 +210,6 @@ export abstract class LanceRewrite extends LanceSearch {
       // indexes after the last range to expunge entries for removed rows.
       await this.rework(t, {
         index: table,
-        fallback: !erasing,
         refresh: !erasing || i + 1 < ranges.length,
       });
     }
@@ -231,13 +229,8 @@ export abstract class LanceRewrite extends LanceSearch {
       if (!(await t.countRows())) {
         for (const { name } of indices) await t.dropIndex(name);
       } else
-        await buildIndex(
-          this.dir,
-          step.index,
-          { refresh: !!step.refresh },
-          step.fallback
-            ? () => updateIndexes(this.m.lancedb, t, step.refresh ? "--refresh" : undefined)
-            : undefined,
+        await buildIndex(this.dir, step.index, { refresh: !!step.refresh }, () =>
+          updateIndexes(this.m.lancedb, t, step.refresh ? "--refresh" : undefined),
         );
     } else await t.delete("false");
   }
