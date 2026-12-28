@@ -37,8 +37,7 @@ export abstract class LanceRewrite extends LanceSearch {
 
   /**
    * The step lock for the upkeep, apart from any save of this store that holds it. A drop of tables
-   * holds it and waits for the upkeep, so it ends this wait. The lock alone: finishing a reset is a
-   * step's work, and it waits for the upkeep.
+   * holds it and waits for the upkeep, so it ends this wait.
    */
   protected async stepLock(): Promise<{ release(): Promise<void> }> {
     const yields = new AbortController();
@@ -51,7 +50,7 @@ export abstract class LanceRewrite extends LanceSearch {
         this.resting.signal,
         ...(ended ? [ended] : []),
       ]);
-      return this.took(await this.waited("step", signal, "upkeep"));
+      return this.took(await this.waited("step", signal, "upkeep"), "waiting");
     } finally {
       this.yielding.delete(yields);
     }
@@ -61,12 +60,14 @@ export abstract class LanceRewrite extends LanceSearch {
    * Runs what closes and deletes tables with no upkeep at them: this store's has ended, and the
    * upkeep lock keeps another program's out.
    */
-  protected async quiet<T>(work: () => Promise<T>): Promise<T> {
+  protected async quiet<T>(work: () => Promise<T>, upkeep?: Held | "waiting"): Promise<T> {
+    // Recovery during upkeep cannot wait for itself. It may already have both locks.
+    if (upkeep && upkeep !== "waiting") return work();
     this.quieting++;
     let turn: Held | undefined;
     try {
       for (const wait of this.yielding) wait.abort();
-      await this.idle();
+      if (!upkeep) await this.idle();
       turn = await lock(this.dir, "upkeep", { timeoutMs: this.lockTimeoutMs });
       return await work();
     } finally {
@@ -81,7 +82,7 @@ export abstract class LanceRewrite extends LanceSearch {
    * `false` when another upkeep came between.
    */
   protected async alone(turn: Turn): Promise<{ release(): Promise<void> } | false> {
-    const free = await this.tryHold("upkeep");
+    const free = await this.tryHold("upkeep", turn.held);
     if (free) return free;
     turn.held?.release();
     turn.held = undefined;
