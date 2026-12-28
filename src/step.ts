@@ -2276,7 +2276,7 @@ export class FolderSaves {
     const paths: string[] = [];
     const gone: string[] = [];
     /** A source's document is saved or removed, so the collection is no longer what it was built from. */
-    let sourced = false;
+    let sourceSeq = 0;
     const outputs: NonNullable<Made["output"]>[] = [];
     const patched = new Map<string, Record<string, FieldValue>>();
     /** The waiting saves that patches of this commit are added to. */
@@ -2312,7 +2312,7 @@ export class FolderSaves {
           applied.add(row.seq);
           if (row.kind === "remove") {
             gone.push(row.id);
-            sourced ||= others;
+            if (others) sourceSeq = Math.max(sourceSeq, row.seq);
           } else if (row.fields) patched.set(row.id, { ...patched.get(row.id), ...row.fields });
         }
         if (row.kind === "patch" && row.fields && save === "waiting" && part !== "held")
@@ -2334,9 +2334,11 @@ export class FolderSaves {
             : result.output,
         );
         paths.push(row.id);
-        sourced ||= others;
+        if (others) sourceSeq = Math.max(sourceSeq, row.seq);
       }
     }
+    // Record before the disk commit so a restart cannot let an older job claim this write.
+    if (sourceSeq) ledger.sourceWrite(tree, sourceSeq);
     const finishing = this.finishing(ledger, rows, failures);
     if (paths.length || gone.length || patched.size || finishing.length)
       await store.stamped(
@@ -2362,7 +2364,7 @@ export class FolderSaves {
               );
             if (paths.length || gone.length) {
               // A document that was put or taken back says nothing of the source.
-              if (sourced) await store.clearBuiltFrom(tree);
+              if (sourceSeq) await store.clearBuiltFrom(tree);
               // Documents that hold the same picture or passage share its vector.
               const vectors = new Map<string, Map<string, CachedVector>>();
               for (const output of outputs)
@@ -2506,6 +2508,7 @@ export class FolderSaves {
       const finish = (counts?.details as Details | undefined)?.finish;
       if (!counts || !finish || counts.failed || counts.replaced || counts.cancelled) continue;
       if (own.some(({ seq }) => failures.has(seq))) continue;
+      if (ledger.overtaken(this.collection, job)) continue;
       // A resend may have supplied only the documents that earlier jobs did not cover.
       if (finish.requires) {
         const states = ledger.states(finish.requires);

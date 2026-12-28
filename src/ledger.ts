@@ -381,7 +381,25 @@ export class Ledger {
     });
   }
 
-  private raise(name: "removed" | "untold", seq: number) {
+  /** A direct build overtakes every job already queued. A step overtakes only earlier jobs. */
+  sourceWrite(collection: string, seq?: number) {
+    this.write(() => this.raise(`source:${collection}`, seq ?? this.last() + 1));
+  }
+
+  /** A job's numbers are consecutive, but its last document may have committed first. */
+  overtaken(collection: string, job: string): boolean {
+    const latest = this.get("SELECT value FROM counter WHERE name = ?", `source:${collection}`);
+    return (
+      !!latest &&
+      !this.get(
+        "SELECT 1 FROM documents WHERE job = ? AND seq >= ? LIMIT 1",
+        job,
+        Number(latest.value),
+      )
+    );
+  }
+
+  private raise(name: "removed" | "untold" | `source:${string}`, seq: number) {
     this.all(
       `INSERT INTO counter VALUES (?1, ?2)
        ON CONFLICT (name) DO UPDATE SET value = max(value, ?2)`,

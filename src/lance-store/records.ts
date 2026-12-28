@@ -177,10 +177,12 @@ export abstract class LanceRecords extends LanceCommits {
   }
 
   async clearBuiltFrom(tree: string): Promise<void> {
+    await this.directBuild(tree);
     return this.change((changes) => changes.remove({ keys: [builtKey(tree)] }));
   }
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {
+    await this.directBuild(tree);
     return this.change((changes) => changes.put([builtRecord(tree, built)]));
   }
 
