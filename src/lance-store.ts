@@ -53,8 +53,8 @@ export class LanceStore extends LanceDamage implements Store {
     if (existsSync(join(dir, ADOPTING)))
       throw new GroveIndexError(
         "store_settings_invalid",
-        `The folder ${dir} was not taken over completely: the adopt command ended early.`,
-        { hint: "Run `gidx adopt` on the folder again." },
+        `The folder ${dir} holds part of a copy: the program that restored it ended early.`,
+        { hint: "Start its server again as before, or run `gidx adopt` on the folder." },
       );
     assertSupportedPlatform(options.platform);
     const { length } = resolve(dir);
