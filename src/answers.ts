@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { CollectionInfo } from "./collections.ts";
 import type { Restored, Snapshot, Snapshots } from "./contract/backup.ts";
-import type { IndexDescription } from "./contract/description.ts";
+import type { IndexDescription, SpaceDescription } from "./contract/description.ts";
 import type {
   HeldDocumentsResult,
   ListResult,
@@ -267,6 +267,9 @@ export const QUEUED_ANSWERS = { put: queued, sync: syncQueued };
 /** The answer a put or sync gives when it wrote, with status 200. */
 export const WRITTEN_ANSWERS = { put: putWritten, sync: syncWritten };
 
+// Even optional properties need a schema key or parsing strips them.
+type AnswerShape<T> = { [K in keyof T]-?: z.ZodType };
+
 export const ANSWERS = {
   warm: z.object({}),
   describe: z.object({
@@ -274,12 +277,17 @@ export const ANSWERS = {
     collection: z.string(),
     embedder,
     spaces: z.array(
-      embedder.extend({
+      z.object({
+        ...embedder.shape,
         inputs: z
           .array(z.enum(["image", "text", "audio", "video"]))
           .describe("The media the space reads. A later server may add a kind; accept it."),
+        localQueries: z
+          .literal(true)
+          .optional()
+          .describe("The hosted space embeds queries with a local copy of its model."),
         hosted: metadata.optional().describe("A hosted space's route, model and prices."),
-      }),
+      } satisfies AnswerShape<SpaceDescription>),
     ),
     media: z
       .array(z.enum(["image", "audio", "video", "text"]))
@@ -298,7 +306,7 @@ export const ANSWERS = {
     partLimit: count
       .optional()
       .describe("From a server that takes media in parts: the most bytes one part may have."),
-  }) as unknown as z.ZodType<IndexDescription>,
+  } satisfies AnswerShape<IndexDescription>),
   status: z.object({
     collection: z.string(),
     backend: z.string(),
@@ -350,6 +358,13 @@ export const ANSWERS = {
       .describe(
         "Waiting documents that a later version queued in a format this server does not read. They stay waiting for a version that does.",
       ),
+    damaged: z
+      .object({
+        table: z.string(),
+        hint: z.string(),
+      } satisfies AnswerShape<NonNullable<IndexStatus["damaged"]>>)
+      .optional()
+      .describe("The table with a missing or unreadable file and how to repair it."),
     disk: z.object({ freeBytes: z.number(), low: z.boolean() }).optional(),
     reindex: reindex.optional().describe("A change of embedders, once one was started."),
     builtFrom,
@@ -382,7 +397,11 @@ export const ANSWERS = {
       })
       .optional(),
     decoders: z.array(metadata).optional(),
+    baseline: metadata.optional(),
+    providers: metadata.optional(),
+    hidden: z.object({ files: count, folders: count }).optional(),
     conversion: metadata.optional(),
+    captureServices: z.array(metadata).optional(),
     retention: z
       .array(
         z.object({
@@ -395,7 +414,7 @@ export const ANSWERS = {
       )
       .optional(),
     drift: z.array(z.object({ space: z.string(), cosine: z.number().nullable() })).optional(),
-  }) as unknown as z.ZodType<IndexStatus>,
+  } satisfies AnswerShape<IndexStatus>),
   sync: z.union([syncWritten, syncQueued]) as z.ZodType<SyncResult>,
   pending: z.object({
     needed: z.array(z.string()),
