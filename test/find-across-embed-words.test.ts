@@ -122,7 +122,7 @@ for (const first of ["enabled", "disabled"]) {
       assert.equal(enabled.texts, 1);
       assert.deepEqual(
         result.indexes.map((i) => i.collection),
-        filtered.map((i) => i.collection),
+        first === "enabled" ? ["enabled", "disabled"] : ["disabled", "enabled"],
       );
       assert.deepEqual(
         result.hits.map((h) => h.collection),
