@@ -10,7 +10,7 @@ import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
 
-async function setup(t: TestContext, first: string, media = false) {
+async function setup(t: TestContext, first: string, media = false, fetcher = fetch) {
   const dir = await tempDir("embed-words");
   const indexes: LocalIndex[] = [];
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
@@ -56,7 +56,7 @@ async function setup(t: TestContext, first: string, media = false) {
     baseFilter: [{ field: "kind", op: "=", value: "visible" }],
   });
   server = await startServer({ indexes, keys: [...keys, key.entry] });
-  const options = { url: server.url };
+  const options = { url: server.url, fetch: fetcher };
   const clientsFor = (key: string) => [
     new GroveIndexClient({ ...options, key, collection: "enabled" }),
     new GroveIndexClient({ ...options, key, collection: "disabled", embedWords: false }),
@@ -73,6 +73,34 @@ async function setup(t: TestContext, first: string, media = false) {
 for (const first of ["enabled", "disabled"]) {
   test(`findAcross respects each client's embedWords with ${first} first`, async (t) => {
     const { clients, enabled, disabled } = await setup(t, first);
+    const result = await findAcross(clients, { words: "lantern", mode: "vector" });
+    assert.equal(disabled.texts, 0);
+    assert.equal(enabled.texts, 1);
+    assert.deepEqual(
+      result.hits.map(({ collection, id }) => [collection, id]),
+      [["enabled", "note"]],
+    );
+  });
+
+  test(`older strict servers respect embedWords with ${first} first`, async (t) => {
+    // Reproduce the 1.x schema rejection. All actual searches use the running server.
+    const older: typeof fetch = async (url, init) => {
+      if (typeof init?.body === "string" && "skipWordEmbedding" in JSON.parse(init.body)) {
+        const issues = [{ code: "unrecognized_keys", keys: ["skipWordEmbedding"], path: [] }];
+        return Response.json(
+          {
+            error: {
+              code: "invalid_input",
+              message: 'Unknown key "skipWordEmbedding" in the request body.',
+              details: { issues },
+            },
+          },
+          { status: 400 },
+        );
+      }
+      return fetch(url, init);
+    };
+    const { clients, enabled, disabled } = await setup(t, first, false, older);
     const result = await findAcross(clients, { words: "lantern", mode: "vector" });
     assert.equal(disabled.texts, 0);
     assert.equal(enabled.texts, 1);
