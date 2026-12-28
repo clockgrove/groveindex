@@ -147,6 +147,9 @@ export class SourceOmitted extends Error {
   }
 }
 
+/** Views available before conversion, including those of copies sharing a conversion. */
+export type PendingViews = (id: string, sha256: string, views: LoadedView[]) => Promise<void>;
+
 export interface Source {
   /** The origin its documents carry; `"source"` when absent. `"push"` is reserved. */
   origin?: string;
@@ -166,7 +169,10 @@ export interface Source {
   /** The audio decoders the source's `load` uses, as `status()` reports them. */
   decoders?(): DecoderStatus[];
   /** Forecasts the conversions loading these documents would run, converting nothing. */
-  forecastConversions?(docs: SourceDocument[]): Promise<ConversionForecast>;
+  forecastConversions?(
+    docs: SourceDocument[],
+    pendingViews?: PendingViews,
+  ): Promise<ConversionForecast>;
   /** The files and folders it passes over because their names start with a dot. */
   hidden?(): Promise<{ files: number; folders: number }>;
   /** What its conversions report: converters missing here, per-file warnings and stale conversions. */

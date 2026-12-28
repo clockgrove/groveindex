@@ -545,7 +545,7 @@ export function folderSource(
       };
     },
     decoders: () => audioDecoders(options),
-    async forecastConversions(docs) {
+    async forecastConversions(docs, pendingViews) {
       const items = [];
       for (const d of docs) {
         checkDeadline();
@@ -572,7 +572,7 @@ export function folderSource(
         });
       }
       checkDeadline();
-      return conversions.forecast(items);
+      return conversions.forecast(items, pendingViews);
     },
     async hidden() {
       const count = { files: 0, folders: 0 };
