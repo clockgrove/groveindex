@@ -39,8 +39,7 @@ function pack(fragments: Fragment[]) {
   return { files: ranges.join(" OR "), rows, candidates: candidates.length };
 }
 
-type Rework =
-  { files: string } | { index: string; refresh?: boolean; fallback?: boolean } | { settle: true };
+type Rework = { files: string } | { index: string; refresh?: boolean } | { settle: true };
 /** How often the deletion of replaced files is tried again when a save comes between. */
 const PRUNE_ROUNDS = 20;
 
@@ -170,7 +169,7 @@ export abstract class LanceRewrite extends LanceSearch {
 
   protected async refresh(turn: Turn, table: string, t: Lance.Table) {
     await noted(turn.did, { kind: "indexes", table, t }, () =>
-      this.rework(t, { index: table, refresh: true, fallback: true }),
+      this.rework(t, { index: table, refresh: true }),
     );
   }
 
@@ -257,13 +256,8 @@ export abstract class LanceRewrite extends LanceSearch {
       if (!(await t.countRows())) {
         for (const { name } of indices) await t.dropIndex(name);
       } else
-        await buildIndex(
-          this.dir,
-          step.index,
-          { refresh: !!step.refresh },
-          step.fallback
-            ? () => updateIndexes(this.m.lancedb, t, step.refresh ? "--refresh" : undefined)
-            : undefined,
+        await buildIndex(this.dir, step.index, { refresh: !!step.refresh }, () =>
+          updateIndexes(this.m.lancedb, t, step.refresh ? "--refresh" : undefined),
         );
     } else await t.delete("false");
   }
@@ -277,7 +271,7 @@ export abstract class LanceRewrite extends LanceSearch {
         t,
         cutoff,
         alone,
-        t.name === "vectors" ? undefined : () => this.rework(t, { index: t.name, fallback: true }),
+        t.name === "vectors" ? undefined : () => this.rework(t, { index: t.name }),
       );
     } finally {
       this.usage = undefined;
