@@ -13,16 +13,22 @@ const options = {
   dimension,
 } as const;
 
-test("TwelveLabs sends the unlisted model for embeddings and tasks", async (t) => {
+function unsupportedSize(model: string) {
+  return (error: Error & { code?: string }) => {
+    assert.equal(error.code, "invalid_input");
+    assert.ok(error.message.includes(model));
+    assert.ok(error.message.includes(String(dimension)));
+    return true;
+  };
+}
+
+test("TwelveLabs refuses an unsupported dimension for embeddings and tasks", async (t) => {
   const model = "marengo3.0";
-  const names: string[] = [];
-  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
-    names.push(JSON.parse(String(init.body)).model_name);
-    return Response.json({ data: [{ embedding }], _id: "task", status: "processing" });
-  });
-  await hostedEmbedder({ ...options, route: "twelvelabs", vendor: "twelvelabs", model }).embedTexts(
-    ["a"],
+  const send = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: [{ embedding: Array(512).fill(1) }], _id: "task", status: "processing" }),
   );
+  const embedder = hostedEmbedder({ ...options, route: "twelvelabs", vendor: "twelvelabs", model });
+  await assert.rejects(embedder.embedTexts(["a"]), unsupportedSize(model));
   // The public embedder only exposes jobs for catalogue entries with job inputs.
   const client = twelvelabs({
     vendor: "twelvelabs",
@@ -33,8 +39,22 @@ test("TwelveLabs sends the unlisted model for embeddings and tasks", async (t) =
     retention: "provider-terms",
     fetch,
   });
-  await client.jobs!.submit("video", new Uint8Array([1]));
-  assert.deepEqual(names, [model, model]);
+  await assert.rejects(client.jobs!.submit("video", new Uint8Array([1])), unsupportedSize(model));
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test("Voyage multimodal refuses an unsupported dimension before sending", async (t) => {
+  const model = "voyage-multimodal-3";
+  const send = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const embedder = hostedEmbedder({
+    ...options,
+    route: "voyage",
+    vendor: "voyage",
+    model,
+    inputs: ["text", "image"],
+  });
+  await assert.rejects(embedder.embedTexts(["a"]), unsupportedSize(model));
+  assert.equal(send.mock.callCount(), 0);
 });
 
 test("TwelveLabs refuses an unsupported model before sending", async (t) => {
@@ -52,6 +72,7 @@ test("TwelveLabs refuses an unsupported model before sending", async (t) => {
 });
 
 for (const [route, vendor, field, model = "embedding-preview", hosts = [vendor]] of [
+  ["gateway", "alibaba", "dimensions", "qwen3-embedding-0.6b", ["deepinfra"]],
   ["gateway", "alibaba", "dimensions", "qwen3-embedding-4b", ["deepinfra"]],
   ["gateway", "alibaba", "dimensions", "qwen3-embedding-8b", ["deepinfra", "nebius"]],
   ["gateway", "amazon", "dimensions", "titan-embed-text-v2", ["bedrock"]],
@@ -129,12 +150,7 @@ for (const [vendor, model] of [
       vendor,
       model,
     });
-    await assert.rejects(embedder.embedTexts(["a"]), (error: Error & { code?: string }) => {
-      assert.equal(error.code, "invalid_input");
-      assert.ok(error.message.includes(`${vendor}/${model}`));
-      assert.ok(error.message.includes(String(dimension)));
-      return true;
-    });
+    await assert.rejects(embedder.embedTexts(["a"]), unsupportedSize(`${vendor}/${model}`));
     assert.equal(send.mock.callCount(), 0);
   });
 }

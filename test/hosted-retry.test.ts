@@ -63,7 +63,7 @@ for (const name of [...ROUTE_NAMES, "cloudflare vendor", "submit", "poll"] as co
             : route === "bedrock"
               ? "amazon.nova-2-multimodal-embeddings-v1:0"
               : "text-embedding-3-large",
-      dimension: 1024,
+      dimension: route === "twelvelabs" ? 512 : 1024,
       baseUrl: "https://example.invalid",
       retention: "provider-terms",
       fetch: fetcher,
