@@ -6,6 +6,7 @@ import { LocalIndex } from "../src/local.ts";
 import { toBase64 } from "../src/portable.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const bytes = Buffer.from("a lighthouse at dusk");
@@ -41,6 +42,18 @@ test("findAcross reports a skipped paid picture space once, as find does", async
   ]);
   assert.deepEqual((await findAcross(indexes, query)).spacesLeftOut, single.spacesLeftOut);
   assert.equal((await findAcross(indexes, { like, embedQuery: true })).spacesLeftOut, undefined);
+
+  await syncSource(indexes[1]!, {
+    async list() {
+      return [{ id: "light", uri: "doc://light", path: "light.png", version: "1", fields: {} }];
+    },
+    async load() {
+      return { bytes, views: [{ view: "", image: bytes }] };
+    },
+  });
+  const stored = await findAcross(indexes, { like });
+  assert.equal(stored.hits[0]?.id, "light");
+  assert.equal(stored.spacesLeftOut, undefined);
 });
 
 test("findAcross explains an unusable picture without returning its bytes", async (t) => {

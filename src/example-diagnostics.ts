@@ -30,13 +30,17 @@ export async function missingExample(
     if (!spaces.some((space) => paidInput(ex, space)))
       return new GroveIndexError("invalid_input", `No indexed media for this ${kind}.`);
     const bytes = fromBase64("image" in ex ? ex.image : ex.audio);
-    return new GroveIndexError(
-      "invalid_input",
-      `This ${kind} is not in the index, and a paid embedder embeds nothing for a query.`,
-      { details: { sha256: await sha256Hex(bytes), reason: "not_indexed" } },
-    );
+    return notIndexed(kind, await sha256Hex(bytes));
   }
   return new GroveIndexError("invalid_input", `No indexed media for ${JSON.stringify(ex)}.`, {
     details: { example: ex },
   });
+}
+
+export function notIndexed(kind: "image" | "audio", sha256: string): GroveIndexError {
+  return new GroveIndexError(
+    "invalid_input",
+    `This ${kind} is not in the index, and a paid embedder embeds nothing for a query.`,
+    { details: { sha256, reason: "not_indexed" } },
+  );
 }
