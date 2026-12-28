@@ -159,7 +159,7 @@ export async function syncSource(
   const t = described.transcriber;
   if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
     const work = await pendingListing(index, source, docs, o);
-    if (work.transcribeS > 0) throw transcriberNotNamed(t);
+    if (work.needsTranscriber) throw transcriberNotNamed(t);
   }
   const head = await source.head?.();
   let documents = docs.map(listingFields);

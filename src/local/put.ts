@@ -2,13 +2,12 @@
 import { refusedMedia } from "../text-image.ts";
 import { outside } from "../deadline.ts";
 import type { PutDocument, PutOptions, PutWritten } from "../contract/documents.ts";
-import { sourceChanges, heardBy, refreshTree } from "../indexer.ts";
+import { transcriptionAudio, sourceChanges, heardBy, refreshTree } from "../indexer.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "../push.ts";
 import {
   type LoadedDocument,
   PUSH_ORIGIN,
   type SourceDocument,
-  viewKind,
   type UnreadDocument,
 } from "../source.ts";
 import { readForWrite } from "../store.ts";
@@ -115,9 +114,7 @@ export async function put(
       const audible = docs.some(
         (d) =>
           stale.has(d.id) &&
-          (canonical.get(d.id) as LoadedDocument).views.some(
-            (v) => viewKind(v) === "audio" && (v.audio?.length ?? 0) > 0,
-          ),
+          transcriptionAudio((canonical.get(d.id) as LoadedDocument).views, "run").length > 0,
       );
       if (audible) throw transcriberNotNamed(t, "put");
     }

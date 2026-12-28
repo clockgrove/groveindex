@@ -40,6 +40,7 @@ export async function readPending(
       })),
       price: { usd: 0 },
       audioWindows: 0,
+      needsTranscriber: false,
       transcribeS: 0,
       fingerprint: "",
     };
