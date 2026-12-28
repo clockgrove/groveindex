@@ -1073,6 +1073,9 @@ interface PendingResult {
   }[];
   price: Price;
   audioWindows: number;
+  /** True when a sync would transcribe audio, even if its duration is unknown. */
+  needsTranscriber: boolean;
+  /** Known seconds of audio to transcribe. */
   transcribeS: number;
   fingerprint: string;
   /** Present when the source converts; counted before any conversion runs. */
@@ -1261,9 +1264,14 @@ interface RemoveResult {
 ```ts
 /** The documents to remove. `all` takes the whole collection, whoever added its documents. */
 type RemoveSelector =
-  | DocumentSelector
+  | (DocumentSelector & {
+      all?: never;
+      ids?: never;
+    })
   | {
       all: true;
+      filter?: never;
+      ids?: never;
     };
 ```
 
@@ -1271,6 +1279,9 @@ type RemoveSelector =
 
 ```ts
 interface ServerRun {
+  /** The server image and the model folders it ships, regardless of active settings. */
+  image?: "full" | "slim" | "text";
+  localModels?: string[];
   /** How many times the server stopped by itself and was started again. */
   restarts?: number;
   /** Where it runs, by the names of Cloudflare, or of another host that gives them. */
@@ -1300,7 +1311,7 @@ interface Signal {
 
 ```ts
 /** The signal a ranking carries. */
-type SignalName = "words-image" | "words-audio" | "words-text" | "words-fulltext" | "example";
+type SignalName = (typeof signalOrder)[number];
 ```
 
 ### SourceReference
@@ -1875,6 +1886,13 @@ interface PassageModel {
 }
 ```
 
+### PendingViews
+
+```ts
+/** Views available before conversion, including those of copies sharing a conversion. */
+type PendingViews = (id: string, sha256: string, views: LoadedView[]) => Promise<void>;
+```
+
 ### PutFormat
 
 ```ts
@@ -1933,7 +1951,10 @@ interface Source {
   /** The audio decoders the source's `load` uses, as `status()` reports them. */
   decoders?(): DecoderStatus[];
   /** Forecasts the conversions loading these documents would run, converting nothing. */
-  forecastConversions?(docs: SourceDocument[]): Promise<ConversionForecast>;
+  forecastConversions?(
+    docs: SourceDocument[],
+    pendingViews?: PendingViews,
+  ): Promise<ConversionForecast>;
   /** The files and folders it passes over because their names start with a dot. */
   hidden?(): Promise<{
     files: number;
@@ -2082,7 +2103,6 @@ type FolderOptions = Pick<
 ### SurfaceOptions
 
 ```ts
-/** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 interface SurfaceOptions {
   folder: string;
   /** False: a search's words go to a hosted embedder only when the request asks. */
@@ -3896,6 +3916,8 @@ interface PublicProvider {
   readonly rules: PublicRules;
   /** The kinds of media it searches; absent means ["image"]. */
   readonly media?: readonly PublicMedia[];
+  /** When present, every candidate has this licence. */
+  readonly siteLicence?: SiteLicence;
   /** The requests its search would make now (default 1); 0 when a cached reply would answer. */
   plan?(request: PublicSearchRequest): number;
   /** What the provider's rules ask when a hit is saved, before the image is downloaded. */
