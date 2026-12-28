@@ -158,6 +158,11 @@ export abstract class LanceCommits extends LanceCached {
     const ledger = await this.ledger(true);
     const numbers = this.numbering.getStore();
     if (numbers?.strict) await this.yieldToNewer(changes, numbers.seq, ledger);
+    // Before anything is recorded: a save that is refused and sent again leaves one record.
+    // What a removal writes, such as the record that a sync ends with, goes through on a full disk.
+    const sent = [...changes.rows.values()];
+    if (changes.vectors.length || sent.some(({ _row }) => _row === "part" || _row === "document"))
+      await this.room(sizeOfAll(sent) + sizeOfAll(changes.vectors));
     // Each commit outside the queue takes a number that no row has, which tells `since` of it.
     const next = changes.empty || (numbers && !numbers.strict) ? ledger.last() : ledger.next();
     const seq = numbers?.seq ?? next;
@@ -186,9 +191,6 @@ export abstract class LanceCommits extends LanceCached {
     const { records, where, bounded, written } = changes.gathered();
     const name = this.layout.rowsName;
     const cached = [...changes.vectors];
-    // What a removal writes, such as the record that a sync ends with, goes through on a full disk.
-    if (cached.length || records.some(({ _row }) => _row === "part" || _row === "document"))
-      await this.room(sizeOfAll(records) + sizeOfAll(cached));
     const t = await this.table(name, records.length ? "write" : "modify");
     if (!t) return written();
     if (records.length) await this.beforeRows(t, ledger);

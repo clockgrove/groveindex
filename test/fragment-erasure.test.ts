@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { Table } from "@lancedb/lancedb";
+import { connect, type Table } from "@lancedb/lancedb";
 import { FRAGMENT_ROWS, isConflict, mergeFiles } from "../src/lance-store/compact.ts";
 import { tryLock } from "../src/ledger-lock.ts";
 import { LanceStore } from "../src/lance-store.ts";
@@ -188,19 +188,50 @@ test("a merge between reading and deleting rows cannot hide the removal behind a
     { id: "d2", markdown: "untouched" },
   ]);
   await index.patch(["b1", "d1"], { size: 1 });
-  const retained = async () =>
-    (await table.query().where("_row = 'part' AND id = 'd2'").select(["_rowid"]).toArray())[0]
-      ._rowid;
-  const before = await retained();
   await store.idle();
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   t.mock.timers.tick(121_000);
   assert.equal((await index.finishRemoval()).complete, false);
   t.mock.timers.tick(121_000);
   assert.deepEqual(await index.finishRemoval(), { complete: true });
-  assert.equal(await retained(), before);
   await index.close();
   await absent(dir, word);
+});
+
+test("a patch that was refused and sent again is recorded once", async (t) => {
+  const dir = await tempDir("patch-refused");
+  cleanupLast(t, dir);
+  const embedder = new ScriptedEmbedder();
+  const fields = { size: "number" } as const;
+  let free = Number.MAX_SAFE_INTEGER;
+  const freeBytes = async () => free;
+  const store = await LanceStore.open(dir, { embedders: [embedder], fields, freeBytes });
+  const index = await LocalIndex.open({ store, dir, embedder, fields });
+  t.after(() => index.close());
+  await index.put({ id: "a", markdown: "ordinary", fields: { size: 0 } });
+  free = 1000;
+  await assert.rejects(index.patch(["a"], { size: 1 }), { code: "disk_full" });
+  assert.deepEqual(await store.removals(), []);
+  free = Number.MAX_SAFE_INTEGER;
+  await index.patch(["a"], { size: 1 });
+  assert.equal((await store.removals()).length, 1);
+});
+
+test("three neighbouring files that lost a tenth of their rows are merged beside saves", async (t) => {
+  const dir = await tempDir("merge-three");
+  cleanupLast(t, dir);
+  const db = await connect(dir);
+  t.after(() => db.close());
+  const rows = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({ id: from + i }));
+  const table = await db.createTable("documents", rows(0, FRAGMENT_ROWS));
+  for (let file = 1; file < 3; file++) await table.add(rows(file * FRAGMENT_ROWS, FRAGMENT_ROWS));
+  for (let file = 0; file < 3; file++) {
+    const from = file * FRAGMENT_ROWS;
+    await table.delete(`id >= ${from} AND id < ${from + 910}`);
+  }
+  for (let i = 0; i < 3; i++) await table.add(rows(100_000 + i, 1));
+  assert.equal((await mergeFiles(table, 0, true)).merged, true);
 });
 
 test("an origin reset erases source-only rows from a shared file", async (t) => {

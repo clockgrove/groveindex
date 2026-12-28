@@ -1,4 +1,5 @@
 import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobStatus } from "./contract/jobs.ts";
 import type {
   PendingResult,
   SyncContent,
@@ -197,18 +198,26 @@ export async function syncSource(
     total.failed = (total.failed ?? 0) + 1;
     total.errors = [...(total.errors ?? []), item];
   };
-  const add = (r: SyncResult) => {
+  const add = (r: SyncResult | IngestJobStatus) => {
     for (const item of r.unread ?? []) {
       unread.set(item.id, item);
       keep(item.id, item);
     }
-    // A document the index refused stays as the index has it, and is not sent again in this run.
-    for (const item of r.errors ?? []) refuse(item);
-    if ("job" in r) {
-      jobs.push(r.job);
-      return;
+    if ("committed" in r) {
+      total.written += r.committed - r.removed;
+      if (r.failed) {
+        total.failed = (total.failed ?? 0) + r.failed;
+        total.errors = [...(total.errors ?? []), ...r.errors];
+      }
+    } else {
+      // A document the index refused stays as the index has it, and is not sent again in this run.
+      for (const item of r.errors ?? []) refuse(item);
+      if ("job" in r) {
+        jobs.push(r.job);
+        return;
+      }
+      total.written += r.written;
     }
-    total.written += r.written;
     total.removed += r.removed;
     total.embeddedImages += r.embeddedImages;
     total.embeddedTexts += r.embeddedTexts;
@@ -294,31 +303,19 @@ export async function syncSource(
     }
   }
   await source.forget?.({ rebuild: o.rebuild === true });
-  const unreadList = unread.size ? [...unread.values()] : undefined;
+  if (o.wait !== false) {
+    for (const id of jobs) add(await waitForJob(index, id));
+  }
+  if (leftOut.length) total.leftOut = leftOut;
+  if (unread.size) total.unread = [...unread.values()];
   if (o.wait === false && jobs.length) {
     return {
       jobs,
       ...(total.errors && { failed: total.failed, errors: total.errors }),
-      ...(leftOut.length && { leftOut }),
-      ...(unreadList && { unread: unreadList }),
+      ...(total.leftOut && { leftOut: total.leftOut }),
+      ...(total.unread && { unread: total.unread }),
     };
   }
-  for (const id of jobs) {
-    const done = await waitForJob(index, id);
-    total.written += done.committed - done.removed;
-    total.removed += done.removed;
-    total.embeddedImages += done.embeddedImages;
-    total.embeddedTexts += done.embeddedTexts;
-    total.embeddedAudio += done.embeddedAudio;
-    total.embeddedVideo += done.embeddedVideo;
-    total.transcribedS += done.transcribedS;
-    if (done.failed) {
-      total.failed = (total.failed ?? 0) + done.failed;
-      total.errors = [...(total.errors ?? []), ...done.errors];
-    }
-  }
-  if (leftOut.length) total.leftOut = leftOut;
-  if (unreadList) total.unread = unreadList;
   return { ...total, needed: result.needed ?? [] };
 }
 
