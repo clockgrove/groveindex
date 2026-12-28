@@ -64,6 +64,12 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
     attempts++;
     return merge(...args);
   });
+  const erasures: number[] = [];
+  store.onUpkeep = (_, work) => {
+    for (const w of work)
+      if (w.table === store.documentsTable && w.kind === "erasure" && w.startedAt)
+        erasures.push(w.ms);
+  };
   let children = 0;
   const builds = channel("child_process");
   const started = (info: unknown) => {
@@ -91,6 +97,7 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
   const inner = store as unknown as { rework(t: Table, step: object): Promise<void> };
   const rework = inner.rework.bind(store);
   t.mock.method(inner, "rework", async (t: Table, step: object) => {
+    if (t === table && "index" in step) assert.equal(steps, 2);
     if (t === table && "files" in step) {
       assert.equal(tryLock(dir, "step"), undefined);
       if (++steps === 1) {
@@ -111,6 +118,7 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
   await patch;
   assert.deepEqual({ steps, patches, attempts }, { steps: 2, patches: 1, attempts: 1 });
   assert.ok(children >= 1);
+  assert.ok(erasures.length >= steps && erasures.every((ms) => ms > 0));
   const after = await Promise.all(ids.map(file));
   assert.deepEqual(
     ids.filter((_, i) => after[i] !== before[i]),
@@ -306,6 +314,53 @@ test("an older removal without fragment ids leaves no text in the store", async 
     (await index.list()).documents.map((d) => d.id),
     ["kept"],
   );
+  await index.close();
+  await absent(dir, word);
+});
+
+test("a gone source is done and a later patch-only file waits for its own erasure", async (t) => {
+  const dir = await tempDir("gone-source");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: { size: "number" },
+  });
+  const store = index.lanceStore!;
+  const name = store.documentsTable;
+  const word = "vanishingindigo";
+  const note = (id: string) => ({
+    id,
+    markdown: id === "gone" ? word : "ordinary",
+    fields: { size: 0 },
+  });
+  await index.put(note("initial"));
+  await store.idle();
+  await store.optimize();
+  await index.put(note("gone"));
+  await index.put([note("patched"), note("neighbour")]);
+  const table = (await store["table"](name, "read"))!;
+  const file = async (id: string) => {
+    const [row] = await table
+      .query()
+      .where(`_row = 'part' AND id = '${id}'`)
+      .select(["_rowid"])
+      .toArray();
+    return Number(BigInt(row._rowid) >> 32n);
+  };
+  const gone = await file("gone");
+  const kept = await file("neighbour");
+  assert.ok(kept > gone);
+  await index.remove("gone");
+  assert.ok((await store.removals()).some((r) => r.fragments?.[name]?.includes(gone)));
+  assert.ok(!(await store["fragments"](name)).some((f) => f.id === gone));
+  await index.patch(["patched"], { size: 1 });
+  await store.idle();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 121000 });
+  assert.equal((await index.finishRemoval()).complete, false);
+  t.mock.timers.tick(121000);
+  assert.deepEqual(await index.finishRemoval(), { complete: true });
+  assert.equal(await file("neighbour"), kept);
   await index.close();
   await absent(dir, word);
 });

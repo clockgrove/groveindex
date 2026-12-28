@@ -40,7 +40,7 @@ export async function patchDuringMerge(
   await store.optimize();
 
   // Put the documents' source rows in the last of six half-size fragments.
-  // Rewriting all six would race the patch for those rows.
+  // A patch of these rows will queue during the first move.
   const sources = await store.sources("default");
   assert.equal(sources.length, ids.length);
   for (let i = 0; i < 6; i++) {
@@ -55,8 +55,7 @@ export async function patchDuringMerge(
     ]);
   }
 
-  // Replace one eighth of every bulk fragment before the merge. Lance considers
-  // all six for compaction even if the new rows have already been indexed.
+  // Replace one eighth of every bulk fragment to make all six small.
   for (let i = 0; i < 6; i++)
     await store.putSources(
       Array.from({ length: 512 }, (_, j) => ({

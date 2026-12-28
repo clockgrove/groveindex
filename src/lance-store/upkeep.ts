@@ -228,11 +228,8 @@ export abstract class LanceUpkeep extends LanceErasure {
   }
 
   /**
-   * One call of a folder's upkeep, when rows outside the text index are about to slow searches,
-   * those outside the cache's indexes to slow lookups, or a removal is to be erased. It holds the
-   * upkeep lock, so one call runs per folder, and not the step lock, so saves go on. LanceDB lets a
-   * save win a conflict; the next call cleans up under the step lock. A program's first call
-   * takes that lock too, to delete what no version names, once the indexes are up to date.
+   * The upkeep lock serializes work on a folder. File moves take the step lock too,
+   * handing it back between updates. Index builds can run alongside saves.
    */
   private async tend(now = false): Promise<void> {
     const over = this.onBeside?.("upkeep");
@@ -270,29 +267,13 @@ export abstract class LanceUpkeep extends LanceErasure {
     }
     const erasing = await this.eraseDue();
     this.lookDue = false;
-    if (
-      !arrange &&
-      !behind &&
-      !uncovered &&
-      !erasing &&
-      !this.short &&
-      !outgrown.length &&
-      !this.putOff
-    )
-      return;
-    // An upkeep that deletes also takes the rows that wait into the indexes, which can be long work.
-    // So the first one does that beside the saves, and leaves little for its hold of the step lock.
-    // After a save that was refused for want of room it deletes at once if hardly a row waits.
-    const filesOnly =
-      arrange &&
-      !behind &&
-      !uncovered &&
-      !erasing &&
-      !this.short &&
-      !outgrown.length &&
-      !this.putOff;
+    const maintenance =
+      behind || uncovered || erasing || this.short || outgrown.length || this.putOff;
+    if (!arrange && !maintenance) return;
+    // File pressure alone must not force an early index build. When cleanup is due,
+    // bring the indexes up to date beside saves before deleting unreferenced files.
     const first =
-      !filesOnly &&
+      maintenance &&
       this.starting &&
       !this.lostUpkeep &&
       (!this.short || (await this.outsideIndexes()));
@@ -300,14 +281,14 @@ export abstract class LanceUpkeep extends LanceErasure {
     if (this.closed) return;
     if (first) {
       const held = tryLock(this.dir, "upkeep");
-      if (!held) return this.leaveLook(outgrown);
+      if (!held) return this.leaveLook(outgrown, arrange);
       await this.atWork({ held, did: took.did }, took, () => this.indexFirst(took.did));
       if (this.closed) return;
     }
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
     // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
     let alone: { release(): Promise<void> } | undefined;
-    if (this.lostUpkeep || (this.untidy && !filesOnly))
+    if (this.lostUpkeep || (this.untidy && maintenance))
       try {
         alone = await this.stepLock();
       } catch (error) {
@@ -325,7 +306,7 @@ export abstract class LanceUpkeep extends LanceErasure {
     if (this.closed) return alone?.release();
     const held = tryLock(this.dir, "upkeep");
     if (!held) {
-      this.leaveLook(outgrown);
+      this.leaveLook(outgrown, arrange);
       if (first) {
         // Its deletion is still to come, though no row may wait any more that makes one due.
         this.putOff = true;
@@ -432,6 +413,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       this.untidy = true;
       this.lookDue = true;
       this.lookLater(Date.now() + LOOK_GAP_MS);
+      // A locked document move cannot lose to a save. Leave a failed one for a later look.
       if (!isConflict(error) || (!now && turn.did.at(-1)?.table === this.layout.rowsName))
         throw error;
       const repeated = this.lostUpkeep;
@@ -485,8 +467,8 @@ export abstract class LanceUpkeep extends LanceErasure {
   }
 
   /** Another program's upkeep is at work, which may not look for replaced files. */
-  private leaveLook(outgrown: string[]): void {
-    if (outgrown.length) this.lookLater(Date.now() + LOOK_GAP_MS);
+  private leaveLook(outgrown: string[], arrange: boolean): void {
+    if (arrange || outgrown.length) this.lookLater(Date.now() + LOOK_GAP_MS);
   }
 
   /** Runs and times the work of an upkeep that holds the upkeep lock, and lets go of that lock. */

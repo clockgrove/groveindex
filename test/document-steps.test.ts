@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { updateIndexes } from "../src/lance-store/indexes.ts";
 import { FRAGMENT_ROWS } from "../src/lance-store/compact.ts";
 import { tryLock } from "../src/ledger-lock.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -64,6 +65,10 @@ test("background optimization never compacts documents and explicit compaction h
   store["untidy"] = true;
   await store["tend"]();
   assert.ok(background > 0);
+  // Exercise the same entry point used in the child, where the parent spy cannot see it.
+  const before = background;
+  await updateIndexes(store["m"].lancedb, table, "--refresh");
+  assert.equal(background, before + 1);
   explicit = true;
   await store.optimize();
   assert.equal(merges, 1);
@@ -72,6 +77,7 @@ test("background optimization never compacts documents and explicit compaction h
 test("one thousand single saves stay bounded and pressure merges before indexing", async (t) => {
   const { store, table, work, add, shape, look } = await fixture(t);
   let saves = 0;
+  let early = false;
   for (let i = 0; i < 1000; i++) {
     await add(i, 1);
     saves++;
@@ -80,7 +86,12 @@ test("one thousand single saves stay bounded and pressure merges before indexing
     store.upkeepSoon();
     await store.idle();
     if (work.some((w) => w.kind === "merge")) {
-      if (i < 100) assert.ok(!work.some((w) => w.kind === "indexes"));
+      if (i < 100) {
+        early = true;
+        assert.ok(!work.some((w) => w.kind === "indexes"));
+        for (const { name } of await table.listIndices())
+          assert.ok((await table.indexStats(name))!.numUnindexedRows > 0);
+      }
       saves = 0;
       work.length = 0;
     }
@@ -88,6 +99,7 @@ test("one thousand single saves stay bounded and pressure merges before indexing
       (await table.stats()).fragmentStats.numFragments <= (2 * numRows) / FRAGMENT_ROWS + 64,
     );
   }
+  assert.ok(early);
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 121000 });
   await look();
   await shape();

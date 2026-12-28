@@ -90,8 +90,8 @@ export function mergeFiles(t: Lance.Table, replacedBefore: number, background = 
 
 /**
  * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
- * temporary file it did not write. The upkeep then runs again with one such row among them. That
- * write replaces the last version, which LanceDB keeps by itself only while it is the last. Reads
+ * temporary file it did not write. Rebuild the indexes when supplied, otherwise touch a row
+ * with a vector. Either replaces the last version, which LanceDB keeps only while it is last. Reads
  * may be at it, so the second run deletes what was made before it at most.
  */
 async function pastNoVectors(
