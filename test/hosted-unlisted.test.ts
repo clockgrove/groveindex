@@ -79,7 +79,9 @@ for (const [route, vendor, field, model = "embedding-preview"] of [
         if (route === "gateway") {
           assert.equal(request.headers.get("ai-model-id"), `${vendor}/${model}`);
           size = body.providerOptions?.[vendor]?.[field];
-          return Response.json({ embeddings: [embedding], usage: { tokens: 1 } });
+          // A gateway that receives no size returns its model's default width.
+          const vector = Array(typeof size === "number" ? size : 1024).fill(1);
+          return Response.json({ embeddings: [vector], usage: { tokens: 1 } });
         }
         size = body.output_dimension;
         return Response.json(
@@ -104,16 +106,18 @@ for (const [route, vendor, field, model = "embedding-preview"] of [
   });
 }
 
-test("gateway refuses an unknown dimension option before sending", async (t) => {
-  const send = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ embeddings: [embedding], usage: { tokens: 1 } }),
-  );
-  const embedder = hostedEmbedder({
-    ...options,
-    route: "gateway",
-    vendor: "unknown",
-    model: "embedding-preview",
+for (const vendor of ["unknown", "constructor"]) {
+  test(`gateway refuses an unknown dimension option before sending (${vendor})`, async (t) => {
+    const send = t.mock.method(globalThis, "fetch", async () =>
+      Response.json({ embeddings: [embedding], usage: { tokens: 1 } }),
+    );
+    const embedder = hostedEmbedder({
+      ...options,
+      route: "gateway",
+      vendor,
+      model: "embedding-preview",
+    });
+    await assert.rejects(embedder.embedTexts(["a"]), { code: "invalid_input" });
+    assert.equal(send.mock.callCount(), 0);
   });
-  await assert.rejects(embedder.embedTexts(["a"]), { code: "invalid_input" });
-  assert.equal(send.mock.callCount(), 0);
-});
+}

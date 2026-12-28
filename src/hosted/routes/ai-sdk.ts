@@ -121,27 +121,29 @@ function cohereCost(result: EmbedResult): RouteCost | undefined {
 // The SDK also accepts arbitrary strings. Only literal model IDs require a mapping.
 type VendorOf<Id> = Id extends `${infer Vendor}/${string}` ? Vendor : never;
 
-const GATEWAY_DIMENSION = new Map(
-  Object.entries({
-    alibaba: "dimensions",
-    amazon: "dimensions",
-    cohere: "outputDimension",
-    google: "outputDimensionality",
-    mistral: "outputDimension",
-    openai: "dimensions",
-    perplexity: "dimensions",
-    voyage: "outputDimension",
-  } satisfies Record<VendorOf<GatewayEmbeddingModelId>, string>),
-);
+const dimensions = (dimensions: number) => ({ dimensions });
+const outputDimension = (outputDimension: number) => ({ outputDimension });
+const sizeOptions = {
+  alibaba: dimensions,
+  amazon: dimensions,
+  cohere: outputDimension,
+  google: (outputDimensionality: number) => ({ outputDimensionality }),
+  mistral: outputDimension,
+  openai: dimensions,
+  perplexity: dimensions,
+  voyage: outputDimension,
+} satisfies Record<VendorOf<GatewayEmbeddingModelId>, (size: number) => Record<string, number>>;
+
+function gatewaySize({ vendor, model, dimension }: RouteContext) {
+  if (!Object.hasOwn(sizeOptions, vendor)) {
+    throw new GroveIndexError("invalid_input", `Unknown gateway dimension option for ${vendor}`);
+  }
+  if (!resizable(catalogModel("gateway", vendor, model))) return {};
+  return { [vendor]: sizeOptions[vendor as keyof typeof sizeOptions](dimension) };
+}
 
 export const gateway = sdkRoute("gateway", async (ctx) => {
-  const size = GATEWAY_DIMENSION.get(ctx.vendor);
-  if (!size) {
-    throw new GroveIndexError(
-      "invalid_input",
-      `Unknown gateway dimension option for ${ctx.vendor}`,
-    );
-  }
+  const size = gatewaySize(ctx);
   const { createGateway } = await loadPeer<typeof import("@ai-sdk/gateway")>("@ai-sdk/gateway");
   const provider = createGateway({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
   return {
@@ -153,9 +155,7 @@ export const gateway = sdkRoute("gateway", async (ctx) => {
         ...(ctx.retention === "zero" ? { zeroDataRetention: true } : {}),
         disallowPromptTraining: true,
       },
-      ...(resizable(catalogModel("gateway", ctx.vendor, ctx.model))
-        ? { [ctx.vendor]: { [size]: ctx.dimension } }
-        : {}),
+      ...size,
     },
     cost: gatewayCost,
   };
@@ -166,7 +166,7 @@ export const openai = sdkRoute("openai", async (ctx) => {
   const provider = createOpenAI({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
   return {
     model: textModel(provider, ctx.model),
-    providerOptions: { openai: { dimensions: ctx.dimension } },
+    providerOptions: { openai: sizeOptions.openai(ctx.dimension) },
   };
 });
 
@@ -190,7 +190,7 @@ export const google = sdkRoute("google", async (ctx) => {
       values: kind === "text" ? (items as string[]) : items.map(() => ""),
       providerOptions: {
         google: {
-          outputDimensionality: ctx.dimension,
+          ...sizeOptions.google(ctx.dimension),
           ...(kind === "text" ? {} : { content: items.map((b) => [part(kind, b as Uint8Array)]) }),
         },
       },
@@ -210,7 +210,7 @@ export const cohere = sdkRoute("cohere", async (ctx) => {
   const options = {
     inputType: "search_document",
     ...(resizable(catalogModel("cohere", ctx.vendor, ctx.model))
-      ? { outputDimension: ctx.dimension }
+      ? sizeOptions.cohere(ctx.dimension)
       : {}),
   };
   return {
@@ -268,7 +268,7 @@ export const voyage = sdkRoute("voyage", async (ctx) => {
     providerOptions: {
       voyage: {
         inputType: "document",
-        ...(resizable(info) ? { outputDimension: ctx.dimension } : {}),
+        ...(resizable(info) ? sizeOptions.voyage(ctx.dimension) : {}),
       },
     },
   };
