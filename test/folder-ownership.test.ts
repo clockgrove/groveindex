@@ -42,7 +42,7 @@ test("all three starts refuse independent tables before replacing anything", asy
     return files;
   };
 
-  // The bucket only has to answer reads of current. No start should try to swap it.
+  // If a start attempts a swap, a changed tag ends it as a lost race.
   const layout = createHash("sha256").update(JSON.stringify(COPIED)).digest("hex").slice(0, 16);
   const current = JSON.stringify({
     format: FOLDER_FORMAT_VERSION,
@@ -55,11 +55,14 @@ test("all three starts refuse independent tables before replacing anything", asy
   const server = createServer((req, res) => {
     if (req.method === "GET" && req.url?.split("?")[0]?.endsWith("/current"))
       return void res
-        .writeHead(200, { etag: '"other"', "content-length": Buffer.byteLength(current) })
+        .writeHead(200, {
+          etag: `"${writes.length}"`,
+          "content-length": Buffer.byteLength(current),
+        })
         .end(current);
     if (req.method !== "HEAD" && req.method !== "GET") writes.push(req.method!);
     req.resume();
-    res.writeHead(404).end();
+    res.writeHead(req.method === "PUT" ? 412 : 404).end();
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server[Symbol.asyncDispose]());

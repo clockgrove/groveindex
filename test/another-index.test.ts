@@ -69,6 +69,7 @@ test("a start never replaces a folder's index with another one", {
   const files = await readdir(old, { recursive: true });
   await assert.rejects(serve(["--follow"], old), /holds an index of its own/);
   await assert.rejects(serve(["--take-over"], old), /another index/);
+  await assert.rejects(serve([], old), /another index/);
   assert.deepEqual((await readdir(old, { recursive: true })).filter(isTable), files);
   assert.deepEqual(await current(), before);
 
