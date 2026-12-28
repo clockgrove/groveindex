@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import type { SyncResult, SyncView } from "../src/contract/sync.ts";
@@ -9,12 +9,14 @@ import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
 import { operationPath } from "../src/wire.ts";
-import { spokenWav } from "./helpers/wav.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-for (const inline of [false, true]) {
-  it(`accepts held image, audio and video ${inline ? "with bytes" : "by hash"} from an empty blob source`, async (t) => {
+const fixture = (name: string) =>
+  readFile(new URL(`./fixtures/hosted/cloudflare-recorded/${name}`, import.meta.url));
+
+for (const mode of ["by hash", "with bytes", "on first upload"]) {
+  it(`accepts image, audio and video ${mode} with an empty blob source`, async (t) => {
     const root = await tempDir("held-views");
     await mkdir(join(root, "sha256"));
     const index = await LocalIndex.open({
@@ -37,9 +39,9 @@ for (const inline of [false, true]) {
     });
 
     const payload = {
-      image: Buffer.from("photo"),
-      audio: Buffer.from(spokenWav("voice")),
-      video: Buffer.from("clip"),
+      image: await fixture("img.png"),
+      audio: await fixture("tone.wav"),
+      video: await fixture("clip.mp4"),
     };
     const views = (["image", "audio", "video"] as const).map((kind) => ({
       view: kind,
@@ -69,24 +71,18 @@ for (const inline of [false, true]) {
     }
 
     const types = { image: "image/png", audio: "audio/wav", video: "video/mp4" };
-    const first = views.map((v) => ({ ...v, ...bytes(v.kind) }));
+    const first = views.map((v) => ({
+      ...v,
+      ...bytes(v.kind),
+      ...(mode === "on first upload" && { mediaType: types[v.kind] }),
+    }));
     assert.deepEqual(await sync("first", first), [1, 1, 1]);
+    if (mode === "on first upload") return;
     const second = views.map((v) => ({
       ...v,
       mediaType: types[v.kind],
-      ...(inline && bytes(v.kind)),
+      ...(mode === "with bytes" && bytes(v.kind)),
     }));
     assert.deepEqual(await sync("second", second), [0, 0, 0]);
-    if (inline) {
-      const video = Buffer.from("another clip");
-      const fresh: SyncView = {
-        view: "video",
-        kind: "video",
-        mediaType: types.video,
-        sha256: sha256Hex(video),
-        video: video.toString("base64"),
-      };
-      assert.deepEqual(await sync("fresh", [fresh]), [0, 0, 1]);
-    }
   });
 }
