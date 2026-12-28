@@ -105,7 +105,7 @@ export class Silence {
 }
 
 /** What a folder with documents of its own gets where the bucket holds another index. */
-export const anotherIndex = (dir: string, landed?: string) =>
+const anotherIndex = (dir: string, landed?: string) =>
   new GroveIndexError(
     "store_settings_invalid",
     `The bucket holds another index than the folder ${dir}. Nothing was changed.`,
@@ -125,6 +125,19 @@ const tablesIn = async (dir: string): Promise<string[]> =>
 export async function ownTables(dir: string): Promise<boolean> {
   const noted = [FOLLOWING, ADOPTING, REPAIRING].some((note) => existsSync(join(dir, note)));
   return !noted && (await tablesIn(dir)).length > 0;
+}
+
+/** Refuse another index before replacing the folder. An unused ledger can sit beside older tables. */
+export async function checkFolderIndex(
+  dir: string,
+  ledger: Ledger | undefined,
+  copy: string | undefined,
+) {
+  const marks = ledger?.marks();
+  const index = marks?.index;
+  const used = (ledger && ledger.last() > 0) || (!index && (await ownTables(dir)));
+  if (used && (!index || index !== copy)) throw anotherIndex(dir, marks?.landed);
+  return marks;
 }
 
 /**
@@ -152,12 +165,11 @@ export async function partAtStart(
   const noted = await repairNoted(dir);
   // Where a second server has downloaded every file again already, it only reads them.
   let damaged = noted !== undefined && (ledgered || noted !== TRIED);
-  if (ledgered) {
-    const ledger = new Ledger(dir);
-    try {
-      const { index, landed, sending, pulse } = ledger.marks();
-      const used = ledger.last() > 0 || (!index && (await ownTables(dir)));
-      if (used && (!index || index !== record.index)) throw anotherIndex(dir, landed);
+  const ledger = ledgered ? new Ledger(dir) : undefined;
+  try {
+    const marks = await checkFolderIndex(dir, ledger, record.index);
+    if (marks) {
+      const { landed, sending, pulse } = marks;
       const own = [landed, sending, pulse].includes(record.mark);
       // With a mark of the folder, the restore that the note is of was not made.
       if (own) await rm(join(dir, RESTORED), { force: true });
@@ -172,10 +184,10 @@ export async function partAtStart(
             hint: "Start this server once with --saved-in-copy and without --take-over: that repairs the index from its copy.",
           });
       }
-    } finally {
-      ledger.close();
     }
-  } else if (await ownTables(dir)) throw anotherIndex(dir);
+  } finally {
+    ledger?.close();
+  }
   if (!takesOver(record) && !follow) throw otherSetting(false);
   await privateFolder(dir);
   const held = await ownFolder(dir);
