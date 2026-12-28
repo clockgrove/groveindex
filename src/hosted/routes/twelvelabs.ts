@@ -1,8 +1,15 @@
 import { retryLimited } from "./retry.ts";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
+import { catalogModel } from "../catalog.ts";
 import { loadPeer } from "../peer.ts";
-import { HttpStatusError, type RouteFactory, type RouteJobStatus } from "../route.ts";
+import {
+  HttpStatusError,
+  type RouteContext,
+  type RouteFactory,
+  type RouteJobStatus,
+  unsupportedDimension,
+} from "../route.ts";
 
 function mean(vectors: number[][]): number[] {
   const out = new Array<number>(vectors[0]?.length ?? 0).fill(0);
@@ -43,7 +50,12 @@ function request<T>(send: () => Promise<T>) {
 
 const sdk = () => loadPeer<typeof import("twelvelabs-js")>("twelvelabs-js");
 
-function modelName<T extends string>(model: string, supported: Record<string, T>): T {
+function modelName<T extends string>(ctx: RouteContext, supported: Record<string, T>): T {
+  const { vendor, model, dimension } = ctx;
+  // Marengo 3.0 rejects embeddingDimension. Only omit it for a known default width.
+  if (catalogModel("twelvelabs", vendor, model)?.dims !== dimension) {
+    throw unsupportedDimension("twelvelabs", ctx);
+  }
   const name = Object.values(supported).find((name) => name === model);
   if (!name) throw new GroveIndexError("invalid_input", `unsupported TwelveLabs model: ${model}`);
   return name;
@@ -72,7 +84,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
       const item = items[0] as string | Uint8Array;
       const payload: Parameters<typeof client.embed.v2.create>[0] = {
         inputType: "multi_input",
-        modelName: modelName(ctx.model, TwelvelabsApi.embed.CreateEmbeddingsRequestModelName),
+        modelName: modelName(ctx, TwelvelabsApi.embed.CreateEmbeddingsRequestModelName),
         multiInput:
           kind === "text"
             ? { inputText: item as string }
@@ -101,7 +113,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
             {
               inputType: kind,
               modelName: modelName(
-                ctx.model,
+                ctx,
                 TwelvelabsApi.embed.v2.CreateAsyncEmbeddingRequestModelName,
               ),
               [kind]: input,

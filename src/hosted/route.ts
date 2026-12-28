@@ -79,6 +79,13 @@ export interface RouteClient {
   };
 }
 
+export function unsupportedDimension(route: RouteName, { vendor, model, dimension }: RouteContext) {
+  return new GroveIndexError(
+    "invalid_input",
+    `Cannot request ${dimension} dimensions for ${route} model ${vendor}/${model}`,
+  );
+}
+
 /** What a service reports for one request; never estimated. */
 export interface RouteUsage {
   promptTokens?: number;

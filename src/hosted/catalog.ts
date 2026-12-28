@@ -190,6 +190,8 @@ const bge = (model: string, dims: number): CatalogModel => ({
   contextTokens: 512,
 });
 
+export const VOYAGE_MULTIMODAL_DIMENSION = 1024;
+
 const both: HostedInput[] = ["text", "image"];
 
 // OpenRouter's model id split at the first "/"; dimensions come from the native catalog row of
@@ -260,7 +262,7 @@ export const CATALOG: readonly CatalogModel[] = [
   m("cohere", "cohere", "embed-v5.0-pro", 2048, both, [256, 512, 768, 1024, 1536]),
   m("cohere", "cohere", "embed-v5.0-fast", 2048, both, [256, 512, 768, 1024, 1536]),
   m("voyage", "voyage", "voyage-4", 1024, ["text"], [256, 512, 2048]),
-  m("voyage", "voyage", "voyage-multimodal-3.5", 1024, both),
+  m("voyage", "voyage", "voyage-multimodal-3.5", VOYAGE_MULTIMODAL_DIMENSION, both),
   m("jina", "jina", "jina-embeddings-v4", 2048, both, [128, 256, 512, 1024]),
   m(
     "bedrock",

@@ -2,7 +2,7 @@ import type { GatewayEmbeddingModelId } from "@ai-sdk/gateway";
 import type * as Ai from "ai";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
-import { catalogModel, resizable } from "../catalog.ts";
+import { catalogModel, resizable, VOYAGE_MULTIMODAL_DIMENSION } from "../catalog.ts";
 import { audioMime, base64, dataUri, imageMime, videoMime } from "../media.ts";
 import { loadPeer } from "../peer.ts";
 import {
@@ -13,6 +13,7 @@ import {
   type RouteFactory,
   type RouteName,
   statusFrom,
+  unsupportedDimension,
 } from "../route.ts";
 import { retryLimited, waitMs } from "./retry.ts";
 
@@ -150,7 +151,8 @@ const sizeOptions = {
   null | ((size: number) => Record<string, number>)
 >;
 
-function gatewaySize({ vendor, model, dimension }: RouteContext): NonNullable<ProviderOptions> {
+function gatewaySize(ctx: RouteContext): NonNullable<ProviderOptions> {
+  const { vendor, model, dimension } = ctx;
   if (!resizable(catalogModel("gateway", vendor, model))) return {};
   const id = `${vendor}/${model}`;
   // @ai-sdk/gateway 4.0.181 lists options by host. The gateway can choose either host for 8B.
@@ -172,10 +174,7 @@ function gatewaySize({ vendor, model, dimension }: RouteContext): NonNullable<Pr
       if (option) return { [vendor]: option(dimension) };
     }
   }
-  throw new GroveIndexError(
-    "invalid_input",
-    `Cannot request ${dimension} dimensions for gateway model ${id}`,
-  );
+  throw unsupportedDimension("gateway", ctx);
 }
 
 export const gateway = sdkRoute("gateway", async (ctx) => {
@@ -278,6 +277,8 @@ export const voyage = sdkRoute("voyage", async (ctx) => {
   const provider = createVoyage({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
   const info = catalogModel("voyage", ctx.vendor, ctx.model);
   if ((ctx.inputs ?? info?.inputs ?? []).includes("image")) {
+    // The multimodal endpoint has no outputDimension option.
+    if (ctx.dimension !== VOYAGE_MULTIMODAL_DIMENSION) throw unsupportedDimension("voyage", ctx);
     return {
       model: provider.multimodalEmbeddingModel(ctx.model) as unknown as EmbeddingModel,
       call: (kind, items) =>
