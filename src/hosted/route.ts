@@ -206,19 +206,24 @@ export function keyRejected(err: unknown, depth = 0): boolean {
   return keyRejected(e.lastError, depth + 1) || keyRejected(e.cause, depth + 1);
 }
 
-function retryAfterMs(e: Record<string, unknown>): number | undefined {
+function errorHeaders(e: Record<string, unknown>) {
   const r = e.response as { headers?: unknown } | undefined;
-  const h = {
+  return {
     ...headersRecord(r?.headers),
     ...headersRecord(e.headers),
     ...headersRecord(e.responseHeaders),
   };
+}
+
+export function retryAfterMs(headers: Headers | Record<string, string>): number | undefined {
+  const h = headersRecord(headers);
   const ms = Number(h["retry-after-ms"]);
-  if (h["retry-after-ms"] !== undefined && Number.isFinite(ms) && ms >= 0) return Math.round(ms);
+  if (h["retry-after-ms"]?.trim() && Number.isFinite(ms) && ms >= 0) return Math.round(ms);
   const ra = h["retry-after"];
   if (ra === undefined) return undefined;
   const s = Number(ra);
-  if (ra.trim() !== "" && Number.isFinite(s) && s >= 0) return Math.round(s * 1000);
+  if (ra.trim() === "") return undefined;
+  if (Number.isFinite(s)) return s >= 0 ? Math.round(s * 1000) : undefined;
   const at = Date.parse(ra);
   return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
 }
@@ -228,7 +233,7 @@ export function rateLimitedFrom(err: unknown, depth = 0): GroveIndexError | unde
   if (!err || typeof err !== "object" || depth > 4) return undefined;
   const e = err as Record<string, unknown>;
   if (statusOf(e) === 429) {
-    const ms = retryAfterMs(e);
+    const ms = retryAfterMs(errorHeaders(e));
     return new GroveIndexError("rate_limited", "the embedding service is rate limiting this key", {
       hint: ms === undefined ? "retry later" : `retry after ${ms} ms`,
       details: { retryAfterMs: ms },

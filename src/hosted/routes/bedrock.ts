@@ -7,6 +7,7 @@ import {
   type RouteClient,
   type RouteContext,
 } from "../route.ts";
+import { retryLimited } from "./retry.ts";
 
 const VIDEO_FORMATS = {
   "video/mp4": "mp4",
@@ -93,6 +94,20 @@ interface SdkError {
   $response?: { headers?: Record<string, string> };
 }
 
+function mapThrottle<Input, Output>(next: (args: Input) => Promise<Output>) {
+  return async (args: Input) => {
+    try {
+      return await next(args);
+    } catch (e) {
+      const err = e as SdkError;
+      if (err.$metadata?.httpStatusCode === 429 || err.name === "ThrottlingException") {
+        throw new HttpStatusError(429, err.$response?.headers ?? {});
+      }
+      throw e;
+    }
+  };
+}
+
 const rejecting = (what: string) => async () => {
   throw new GroveIndexError("credential_missing", `${what} is not given for the bedrock route`);
 };
@@ -149,6 +164,13 @@ export const bedrock = (ctx: RouteContext): RouteClient => {
       ...auth,
       ...(ctx.requestHandler === undefined ? {} : { requestHandler: ctx.requestHandler }),
     } as never);
+    // Hand throttling to our bounded wait before Smithy can shorten it. Other
+    // failures still use the SDK's standard retry strategy.
+    client.middlewareStack.addRelativeTo(mapThrottle, {
+      name: "providerWait",
+      relation: "after",
+      toMiddleware: "retryMiddleware",
+    });
     return {
       send: (command: unknown) => client.send(command as never) as Promise<{ body: Uint8Array }>,
       Command: sdk.InvokeModelCommand as never,
@@ -162,23 +184,17 @@ export const bedrock = (ctx: RouteContext): RouteClient => {
       const body = shape(kind, items[0] as string | Uint8Array, ctx.dimension);
       built ??= build();
       const { send, Command } = await built;
-      try {
-        const out = await send(
+      const out = await retryLimited(() =>
+        send(
           new Command({
             modelId: ctx.model,
             contentType: "application/json",
             accept: "application/json",
             body: JSON.stringify(body),
           }),
-        );
-        return [vectorOf(ctx.model, JSON.parse(Buffer.from(out.body).toString("utf8")))];
-      } catch (e) {
-        const err = e as SdkError;
-        if (err.$metadata?.httpStatusCode === 429 || err.name === "ThrottlingException") {
-          throw new HttpStatusError(429, err.$response?.headers ?? {});
-        }
-        throw e;
-      }
+        ),
+      );
+      return [vectorOf(ctx.model, JSON.parse(Buffer.from(out.body).toString("utf8")))];
     },
   };
 };

@@ -11,8 +11,9 @@ import {
   type RouteCost,
   type RouteFactory,
   type RouteName,
-  rateLimitedFrom,
+  statusFrom,
 } from "../route.ts";
+import { retryLimited, waitMs } from "./retry.ts";
 
 type EmbeddingModel = Parameters<typeof Ai.embedMany>[0]["model"];
 type ProviderOptions = Parameters<typeof Ai.embedMany>[0]["providerOptions"];
@@ -33,18 +34,10 @@ interface Built {
   cost?: (result: EmbedResult) => RouteCost | undefined;
 }
 
-/** Wraps a lazily built SDK model in the route contract; the SDK keeps its default retries. */
+/** Wraps a lazily built SDK model in the route contract. */
 function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>): RouteFactory {
   return (ctx) => {
     const takes = ctx.inputs ?? catalogModel(route, ctx.vendor, ctx.model)?.inputs ?? ["text"];
-    // Some SDKs (the gateway's) drop a 429's headers from the error they throw; keep them here.
-    let limited: Headers | undefined;
-    const seeing: typeof fetch = async (input, init) => {
-      const res = await ctx.fetch(input, init);
-      if (res.status === 429) limited = new Headers(res.headers);
-      return res;
-    };
-    let built: Promise<Built> | undefined;
     const client: RouteClient = {
       async embed(kind: EmbedderInput, items) {
         if (!takes.includes(kind)) {
@@ -53,26 +46,46 @@ function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>
             `${ctx.model} on the ${route} route does not embed ${kind}`,
           );
         }
-        built ??= build({ ...ctx, fetch: seeing });
-        const b = await built;
+        // Gateway can drop response headers. Keep them local to this embed, even for concurrent calls.
+        let response: Response | undefined;
+        const b = await build({
+          ...ctx,
+          async fetch(input, init) {
+            response = undefined;
+            response = await ctx.fetch(input, init);
+            return response;
+          },
+        });
         const call: Call = b.call?.(kind, items) ?? {
           values: items as string[],
           ...(b.providerOptions ? { providerOptions: b.providerOptions } : {}),
         };
         const { embedMany } = await loadPeer<typeof Ai>("ai");
-        try {
-          const result = await embedMany({
-            model: b.model,
-            values: call.values,
-            ...(call.providerOptions ? { providerOptions: call.providerOptions } : {}),
-          });
-          const cost = b.cost?.(result);
-          if (cost) ctx.record?.(cost);
-          return result.embeddings;
-        } catch (err) {
-          if (limited && rateLimitedFrom(err)) throw new HttpStatusError(429, limited);
-          throw err;
-        }
+        // The SDK discards waits of a minute or more. Use one retry budget for all failures.
+        const result = await retryLimited(
+          async () => {
+            try {
+              return await embedMany({
+                model: b.model,
+                values: call.values,
+                maxRetries: 0,
+                ...(call.providerOptions ? { providerOptions: call.providerOptions } : {}),
+              });
+            } catch (err) {
+              if (response?.status === 429 && statusFrom(err) === 429) {
+                throw new HttpStatusError(429, response.headers);
+              }
+              throw err;
+            }
+          },
+          (error, attempt) =>
+            error instanceof Error && "isRetryable" in error && error.isRetryable === true
+              ? waitMs(response?.headers, 2000 * 2 ** attempt)
+              : undefined,
+        );
+        const cost = b.cost?.(result);
+        if (cost) ctx.record?.(cost);
+        return result.embeddings;
       },
     };
     return client;
