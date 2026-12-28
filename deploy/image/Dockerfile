@@ -1,4 +1,4 @@
-# The GroveIndex server. Two targets from one build:
+# The GroveIndex server. Three targets from one build:
 #   text  Bekko and the MiniLM reranker
 #   full  every default local model
 #   slim  its spaces use hosted embedders; one local model embeds the words of searches

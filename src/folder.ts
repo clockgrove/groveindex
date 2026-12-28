@@ -1,4 +1,3 @@
-import { textImage, missingMedia } from "./text-image.ts";
 /**
  * A plain folder as a source: each file is a document whose id is its path relative to the folder.
  * An image file (png, jpg, jpeg, webp, gif) is one image view, followed by the text views
@@ -18,6 +17,7 @@ import { textImage, missingMedia } from "./text-image.ts";
  * The scene threshold and the floor are options and are part of the version and the loaded hash.
  * Without FFmpeg a video yields no views and is indexed by its text and fields alone.
  */
+import { textImage, missingMedia } from "./text-image.ts";
 import type { Stats } from "node:fs";
 import { checkDeadline, readOptions } from "./deadline.ts";
 import { type FileHandle, lstat, readdir, realpath, stat } from "node:fs/promises";

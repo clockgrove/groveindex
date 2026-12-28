@@ -1,4 +1,3 @@
-import { missingMedia, refusedMedia, textImage } from "./text-image.ts";
 /**
  * The saves of an index kept in a folder. Every save, removal and job is written to the folder's
  * ledger first. One step then takes waiting documents under the folder's step lock, converts and
@@ -10,6 +9,7 @@ import { missingMedia, refusedMedia, textImage } from "./text-image.ts";
  * One program at a time prepares the documents of jobs, under the folder's prepare lock. A save
  * that a caller waits for is prepared by the caller's program, which claims it in the ledger.
  */
+import { missingMedia, refusedMedia, textImage } from "./text-image.ts";
 import { askTogether, type AskedText } from "./ask-together.ts";
 import { endedBy, endSignal, finishChanges, outside } from "./deadline.ts";
 import { randomUUID } from "node:crypto";

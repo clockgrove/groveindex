@@ -1,5 +1,5 @@
-import { textImage, missingMedia } from "../text-image.ts";
 /** The vectors an example ranks by. */
+import { textImage, missingMedia } from "../text-image.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "../deadline.ts";
 import type { Example, SpaceLeftOut } from "../contract/find.ts";
 import { fromBase64 } from "../portable.ts";

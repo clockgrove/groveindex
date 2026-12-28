@@ -1,6 +1,6 @@
 /**
  * Proves a built image serves, restricted as deploy/docker restricts it: `node
- * scripts/prove-image.ts <full|slim>`. It prints the image's size, start time and memory. The slim
+ * scripts/prove-image.ts <full|slim|text> [--compare]`. It prints the image's size, start time and memory. The slim
  * image has no model, so it runs on the scripted embedder and must refuse to start without one.
  */
 import assert from "node:assert/strict";
@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createKey } from "../src/keys.ts";
+import { proveText } from "./text-containers.ts";
 
 const slim = process.argv[2] === "slim";
 const root = join(import.meta.dirname, "..");
@@ -17,6 +18,11 @@ const tag = `ghcr.io/clockgrove/groveindex:${version}${slim ? "-slim" : ""}`;
 function docker(...args: string[]) {
   const { status, stdout, stderr } = spawnSync("docker", args, { encoding: "utf8" });
   return { status, stdout: stdout.trim(), stderr };
+}
+
+if (process.argv[2] === "text") {
+  proveText(tag + "-text", process.argv.includes("--compare"));
+  process.exit(0);
 }
 
 if (slim) {

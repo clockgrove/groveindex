@@ -3431,6 +3431,16 @@
           "server": {
             "type": "object",
             "properties": {
+              "image": {
+                "type": "string",
+                "enum": ["full", "slim", "text"]
+              },
+              "localModels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "restarts": {
                 "type": "integer",
                 "minimum": 0,

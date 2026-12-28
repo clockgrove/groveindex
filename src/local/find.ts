@@ -1,5 +1,5 @@
-import { layoutOnly, missingMedia, textImage } from "../text-image.ts";
 /** A search. */
+import { layoutOnly, missingMedia, textImage } from "../text-image.ts";
 import { markdownToText } from "@clockgrove/groveconvert";
 import { checkDeadline } from "../deadline.ts";
 import {

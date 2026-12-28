@@ -1,5 +1,5 @@
-import { refusedMedia } from "../text-image.ts";
 /** Writes pushed documents. */
+import { refusedMedia } from "../text-image.ts";
 import { outside } from "../deadline.ts";
 import type { PutDocument, PutOptions, PutWritten } from "../contract/documents.ts";
 import { sourceChanges, heardBy, refreshTree } from "../indexer.ts";

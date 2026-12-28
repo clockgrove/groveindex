@@ -1,8 +1,8 @@
-import { missingMedia, textImage } from "./text-image.ts";
 /**
  * The canonical document: what GroveIndex makes of markdown or file bytes an agent hands it, so
  * every backend indexes the same views under the same version.
  */
+import { missingMedia, textImage } from "./text-image.ts";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { readInside } from "./inside.ts";

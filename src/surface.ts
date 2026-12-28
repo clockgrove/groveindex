@@ -1,5 +1,5 @@
-import { mediaLayout, missingMedia, textImage } from "./text-image.ts";
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
+import { mediaLayout, missingMedia, textImage } from "./text-image.ts";
 import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
 import { openReal, readInside } from "./inside.ts";

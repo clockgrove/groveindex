@@ -1,3 +1,4 @@
+import { pinTextImage } from "../scripts/pin-text-image.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -15,6 +16,17 @@ test("both recipes check explicit text tags even with digest pins", () => {
     env,
     /^# GROVEINDEX_IMAGE=ghcr\.io\/clockgrove\/groveindex:\S+-text(@sha256:[a-f0-9]{64})?$/m,
   );
+  const digest = "sha256:" + "f".repeat(64);
+  const image = `ghcr.io/clockgrove/groveindex:${NEEDS}-text@${digest}`;
+  const pins = pinTextImage(dockerfile, env, NEEDS, digest);
+  assert.ok(pins.cloudflare.split("\n").includes(`FROM ${image} AS text`));
+  assert.ok(pins.docker.split("\n").includes(`# GROVEINDEX_IMAGE=${image}`));
+  assert.equal(pins.cloudflare.trim().split("\n").at(-1), "FROM full");
+  assert.equal(
+    pins.docker.match(/^GROVEINDEX_IMAGE=.*$/m)?.[0],
+    env.match(/^GROVEINDEX_IMAGE=.*$/m)?.[0],
+  );
+  assert.throws(() => pinTextImage(dockerfile, env, NEEDS, ""));
   for (const suffix of ["", `@sha256:${"f".repeat(64)}`])
     for (const version of ["0.1.0", NEEDS]) {
       const image = `ghcr.io/clockgrove/groveindex:${version}-text${suffix}`;
