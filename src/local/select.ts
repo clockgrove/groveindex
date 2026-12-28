@@ -74,4 +74,4 @@ export const isAll = (s: RemoveSelector): s is { all: true } =>
   typeof s === "object" && "all" in s && s.all === true;
 
 export const isFilter = (s: RemoveSelector): s is { filter: FilterTerm[] } =>
-  typeof s !== "string" && !Array.isArray(s);
+  typeof s !== "string" && !Array.isArray(s) && "filter" in s;
