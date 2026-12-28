@@ -7,10 +7,11 @@ import {
   PUBLIC_USER_AGENT,
   type PublicCall,
   type PublicCandidate,
-  type PublicContext,
   type PublicMedia,
   type PublicProvider,
   providerFetch,
+  recordedContext,
+  redactUrl,
   requireCredential,
 } from "./provider.ts";
 
@@ -132,27 +133,7 @@ export async function savePublic(
   }
 
   const calls: PublicCall[] = [];
-  const doFetch = o.fetch ?? globalThis.fetch;
-  const ctx: PublicContext = {
-    async fetch(purpose, target, init) {
-      const call: PublicCall = {
-        provider: provider.id,
-        purpose,
-        method: init?.method ?? "GET",
-        url: target,
-        status: null,
-      };
-      calls.push(call);
-      try {
-        const response = await doFetch(target, init);
-        call.status = response.status;
-        return response;
-      } catch (e) {
-        call.error = e instanceof Error ? e.message : String(e);
-        throw e;
-      }
-    },
-  };
+  const ctx = recordedContext(provider.id, calls, o.fetch ?? globalThis.fetch);
 
   await provider.save?.(hit, ctx);
   const response = await providerFetch(ctx, "download", url, {
@@ -170,11 +151,11 @@ export async function savePublic(
     ...(hit.licenceVersion !== undefined && { licenceVersion: hit.licenceVersion }),
     ...(hit.licenceUrl !== undefined && { licenceUrl: hit.licenceUrl }),
     attribution: hit.attribution,
-    landing: hit.landing,
+    landing: redactUrl(hit.landing),
     ...(hit.creator !== undefined && { creator: hit.creator }),
     // a video is saved as its poster: the document says it is a video and where the video is
     ...(media === "video" && { media: "video" }),
-    ...(hit.url !== undefined && { mediaUrl: hit.url }),
+    ...(hit.url !== undefined && { mediaUrl: redactUrl(hit.url) }),
   };
   await writeFile(path, bytes);
   const provenance = media === "video" ? { ...fields, gidxPoster: name } : fields;

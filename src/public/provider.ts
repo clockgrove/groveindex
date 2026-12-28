@@ -205,6 +205,32 @@ export function redactUrl(url: string): string {
   return changed ? u.toString() : url;
 }
 
+/** A provider's `fetch`, which records each request in `calls` without its API key. */
+export const recordedContext = (
+  provider: string,
+  calls: PublicCall[],
+  doFetch: typeof fetch,
+): PublicContext => ({
+  async fetch(purpose, url, init) {
+    const call: PublicCall = {
+      provider,
+      purpose,
+      method: init?.method ?? "GET",
+      url: redactUrl(url),
+      status: null,
+    };
+    calls.push(call);
+    try {
+      const response = await doFetch(url, init);
+      call.status = response.status;
+      return response;
+    } catch (e) {
+      call.error = e instanceof Error ? e.message : String(e);
+      throw e;
+    }
+  },
+});
+
 export async function providerFetch(
   ctx: PublicContext,
   purpose: PublicCallPurpose,

@@ -12,6 +12,7 @@ import {
   PREVIEW_MAX_SECONDS,
   PUBLIC_MEDIA,
   type PublicMedia,
+  recordedContext,
   redactUrl,
   requireCredential,
   type PublicCall,
@@ -225,26 +226,7 @@ export async function searchPublic(
   const doFetch = o.fetch ?? globalThis.fetch;
   const allowed = licences ? new Set<PublicLicence>(licences) : undefined;
 
-  const contextFor = (provider: string): PublicContext => ({
-    async fetch(purpose, url, init) {
-      const call: PublicCall = {
-        provider,
-        purpose,
-        method: init?.method ?? "GET",
-        url: redactUrl(url),
-        status: null,
-      };
-      calls.push(call);
-      try {
-        const response = await doFetch(url, init);
-        call.status = response.status;
-        return response;
-      } catch (e) {
-        call.error = e instanceof Error ? e.message : String(e);
-        throw e;
-      }
-    },
-  });
+  const contextFor = (provider: string) => recordedContext(provider, calls, doFetch);
 
   /**
    * Keeps a provider's failure on the call it belongs to, even when that call answered 2xx
