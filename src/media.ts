@@ -96,6 +96,11 @@ export function namedFfmpeg(o: FfmpegLookup) {
 
 /** An FFmpeg: the named one, else the first on PATH, else the build `gidx setup` installed in the models folder. */
 export function resolveFfmpeg(o: FfmpegLookup = {}): string | null {
+  return resolveFfmpegWithFallback(o);
+}
+
+/** Setup can target a different platform or release from the host defaults. */
+export function resolveFfmpegWithFallback(o: FfmpegLookup, pinnedPath?: string): string | null {
   const env = o.env ?? process.env;
   const named = namedFfmpeg(o);
   if (named) return named.executable ? named.path : null;
@@ -106,7 +111,7 @@ export function resolveFfmpeg(o: FfmpegLookup = {}): string | null {
     const candidate = join(dir, name);
     if (isExecutable(candidate)) return candidate;
   }
-  const installed = ffmpegPathFor(o.modelsDir ?? defaultModelsDir(env));
+  const installed = pinnedPath ?? ffmpegPathFor(o.modelsDir ?? defaultModelsDir(env));
   return isExecutable(installed) ? installed : null;
 }
 
