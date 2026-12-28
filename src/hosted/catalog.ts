@@ -133,7 +133,8 @@ export function maxInputsFor(
     route === "openrouter" ||
     (model !== undefined && catalogModel(route, vendor, model)?.vendorPath !== undefined)
   ) {
-    return Object.hasOwn(GATEWAY_LIMITS, vendor) ? GATEWAY_LIMITS[vendor] : ROUTES[route].maxInputs;
+    const limit = GATEWAY_LIMITS[vendor];
+    return typeof limit === "number" ? limit : ROUTES[route].maxInputs;
   }
   return ROUTES[route].maxInputs;
 }
