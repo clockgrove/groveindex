@@ -630,7 +630,10 @@ export class GroveIndexClient implements Index {
   }
 
   /** @internal */
-  async findTogether(indexes: Index[], query: FindQuery): Promise<FindResult | undefined> {
+  async findTogether(
+    indexes: Index[],
+    query: FindQuery,
+  ): Promise<FindResult | Index["find"] | undefined> {
     const skipWordEmbedding: string[] = [];
     const collections: string[] = [];
     for (const index of indexes) {
@@ -657,9 +660,12 @@ export class GroveIndexClient implements Index {
       try {
         return await this.found({ ...query, collections, skipWordEmbedding }, FIND_PATH);
       } catch (error) {
-        // Older strict servers reject the option before searching. Let findAcross fan out.
-        if (rejectsSkipWordEmbedding(error)) return undefined;
-        throw error;
+        if (!rejectsSkipWordEmbedding(error)) throw error;
+        // Older servers reject the option before searching. Filtered keys can still
+        // search by example across collections, but cannot read example vectors.
+        if (query.like && [query.like].flat().some((example) => !("vector" in example)))
+          return (examples) => this.findCollections(collections, examples);
+        return undefined;
       }
     }
     return this.findCollections(collections, query);
