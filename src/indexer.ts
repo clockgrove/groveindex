@@ -784,7 +784,7 @@ export interface PendingWork {
   spaces: SpaceWork[];
   /** Distinct audio views still to embed in at least one space. */
   audioWindows: number;
-  needsTranscriber?: boolean;
+  needsTranscriber: boolean;
   /** Known seconds of audio a sync would transcribe. */
   transcribeS: number;
   /** sha256 hex over the stale documents' versions, the removed paths and every space's key. */
@@ -911,7 +911,7 @@ export async function pendingWork(o: {
     video: spaces.reduce((n, s) => n + s.video, 0),
     spaces,
     audioWindows: windows.size,
-    ...(needsTranscriber && { needsTranscriber }),
+    needsTranscriber,
     transcribeS,
     fingerprint,
   };

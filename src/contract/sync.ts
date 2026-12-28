@@ -156,7 +156,7 @@ export interface PendingResult {
   price: Price;
   audioWindows: number;
   /** True when a sync would transcribe audio, even if its duration is unknown. */
-  needsTranscriber?: boolean;
+  needsTranscriber: boolean;
   /** Known seconds of audio to transcribe. */
   transcribeS: number;
   fingerprint: string;
