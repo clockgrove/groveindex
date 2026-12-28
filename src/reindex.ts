@@ -378,6 +378,7 @@ export interface Unfilled {
   of: Stamped;
   /** What must be embedded. What a cache holds is not among it. */
   wanted: {
+    key: string;
     space: string;
     modality: EmbedderInput;
     content?: Uint8Array | string;
@@ -409,6 +410,7 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
             if (content === undefined && !reads) document.missing = "media";
             else
               document.wanted.push({
+                key,
                 space: space.id,
                 modality,
                 ...(content !== undefined && { content }),
@@ -423,9 +425,10 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
     }
 }
 
-/** The bytes of disk that a second table for `next` can take. */
-export const neededBytes = (store: LanceStore, next: Embedder[]): Promise<number> =>
-  store.besideBytes(store.layoutOf(next));
+/** The way back already has its table and needs room to write it again at most. */
+export async function neededBytes(store: LanceStore, layout: TableLayout, back: boolean) {
+  return (await store.besideBytes(layout)) / (back ? 2 : 1);
+}
 
 /** What the ledger keeps of the job. */
 export interface ReindexDetails {
@@ -595,12 +598,11 @@ export class Reindex {
         "Drop that table with `gidx reindex --finish`, or go back to it with `--back`.",
       );
     const disk = await store.disk(false);
-    // The way back finds its table there, and needs room to write it again at most.
-    const neededBytes = (await store.besideBytes(layout)) / (back ? 2 : 1);
-    if (disk && disk.freeBytes < neededBytes)
+    const required = await neededBytes(store, layout, back);
+    if (disk && disk.freeBytes < required)
       throw new GroveIndexError("disk_full", "The disk has no room for a second table.", {
         hint: "Give the index a larger disk, then start again.",
-        details: { neededBytes, freeBytes: disk.freeBytes },
+        details: { neededBytes: required, freeBytes: disk.freeBytes },
       });
     await locked(store, async () => {
       if ((await this.job())?.open) return;
@@ -991,8 +993,17 @@ export class Reindex {
 
   /** How it stands. Without a build the counts are read, and else are the job's last. */
   async status(): Promise<ReindexStatus> {
-    const { current, next } = this.o;
+    return this.statusFor(await this.job());
+  }
+
+  async statusForPlan() {
     const job = await this.job();
+    const status = await this.statusFor(job);
+    return { status, back: job?.open ? !!job.back : status.state === "switched" };
+  }
+
+  private async statusFor(job: Job | undefined): Promise<ReindexStatus> {
+    const { current, next } = this.o;
     const named = { from: current.map(shown), ...(next && { to: next.map(shown) }) };
     const documents = await this.store.documents();
     if (!job?.open && !(await this.store.aside()).length)

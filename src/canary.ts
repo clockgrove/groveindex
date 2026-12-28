@@ -25,6 +25,12 @@ export async function storedCanary(
   return hit?.vec;
 }
 
+/** The extra input a hosted space needs before its first write. */
+export async function pendingCanary(store: Store, space: Embedder) {
+  if (!isHosted(space) || (await storedCanary(store, space))) return undefined;
+  return { ...key(), modality: "text" as const, content: CANARY_TEXT };
+}
+
 /**
  * Embeds the canary in each hosted space that lacks one and stores it; never rewrites a stored one.
  * Returns how many canaries it embedded, the texts `pending()` counted for them. `kept` is given
@@ -37,11 +43,12 @@ export async function storeCanaries(
 ): Promise<number> {
   let embedded = 0;
   for (const space of spaces) {
-    if (!isHosted(space) || (await storedCanary(store, space))) continue;
-    const [vec] = await space.embedTexts([CANARY_TEXT]);
+    const input = await pendingCanary(store, space);
+    if (!input) continue;
+    const [vec] = await space.embedTexts([input.content]);
     embedded++;
     if (!vec) continue;
-    const made = [{ ...key(), vec }];
+    const made = [{ sha256: input.sha256, view: input.view, vec }];
     await store.cacheVectors(embedderKey(space), made);
     await kept?.(embedderKey(space), made);
   }

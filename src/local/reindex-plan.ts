@@ -1,4 +1,5 @@
 /** What building an index for other embedders takes: what is missing, the price and the disk. */
+import { pendingCanary } from "../canary.ts";
 import { checkDeadline } from "../deadline.ts";
 import type { ReindexPlan, ReindexStatus } from "../contract/reindex.ts";
 import type { Embedder } from "../embedder.ts";
@@ -30,30 +31,44 @@ export async function reindexPlan(
   store: LanceStore,
   next: Embedder[],
   status: ReindexStatus,
+  back: boolean,
 ): Promise<ReindexPlan> {
   const disk = {
-    neededBytes: next.length ? await neededBytes(store, next) : 0,
+    neededBytes: next.length ? await neededBytes(store, store.layoutOf(next), back) : 0,
     freeBytes: (await store.disk(false))?.freeBytes ?? 0,
   };
   if (status.job) return { ...status, spaces: [], price: "unknown", disk };
-  const spaces = next.map((embedder) => {
-    const work: SpaceWork = { space: embedder.id, images: 0, texts: 0, audio: 0, video: 0 };
-    const how = measure(embedder);
-    if (how) work.measured = { tokens: 0, pixels: 0, audioS: 0, videoS: 0 };
-    return { work, how };
-  });
+  const spaces = await Promise.all(
+    next.map(async (embedder) => {
+      const work: SpaceWork = { space: embedder.id, images: 0, texts: 0, audio: 0, video: 0 };
+      const how = measure(embedder);
+      const canary = await pendingCanary(store, embedder);
+      if (how) work.measured = measureOf(canary ? [canary] : [], how);
+      return { work, how, canary, seen: new Set<string>() };
+    }),
+  );
+  let tree: string | undefined;
   const missing = { documents: 0, ids: [] as string[] };
   // Without next embedders there is nothing to build.
   for await (const page of next.length ? unfilled(store, next) : []) {
     checkDeadline();
+    // unfilled groups pages by collection, the scope of each space's vector cache.
+    if (tree !== page[0]?.of.tree) {
+      tree = page[0]?.of.tree;
+      for (const { seen } of spaces) seen.clear();
+    }
     const wanted = page.flatMap((document) => {
       if (!document.missing) return document.wanted;
       missing.documents++;
       if (missing.ids.length < MISSING_SHOWN) missing.ids.push(document.of.path);
       return [];
     });
-    for (const { work, how } of spaces) {
-      const own = wanted.filter(({ space }) => space === work.space);
+    for (const { work, how, seen } of spaces) {
+      const own = wanted.filter(({ space, key }) => {
+        if (space !== work.space || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
       for (const { modality } of own) work[COUNTS[modality]]++;
       if (how) work.measured = plus(work.measured!, measureOf(own, how));
     }
@@ -62,7 +77,10 @@ export async function reindexPlan(
     ...status,
     // After a switch, what the table before lacks concerns only the way back.
     ...(!status.missing && status.state !== "switched" && missing.documents > 0 && { missing }),
-    ...priced({ spaces: next }, { spaces: spaces.map(({ work }) => work) }),
+    ...priced(
+      { spaces: next },
+      { spaces: spaces.map(({ work, canary }) => ({ ...work, canary: !!canary })) },
+    ),
     disk,
   };
 }
