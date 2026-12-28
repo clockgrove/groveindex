@@ -36,7 +36,7 @@ function pack(fragments: Fragment[]) {
     while (ids[i + 1] === ids[i]! + 1) i++;
     ranges.push(range(base(first), base(ids[i]! + 1)));
   }
-  return { files: ranges.join(" OR "), rows, last: ids.length === candidates.length };
+  return { files: ranges.join(" OR "), rows, candidates: candidates.length };
 }
 
 type Rework =
@@ -188,6 +188,7 @@ export abstract class LanceRewrite extends LanceSearch {
     let legacy = erasing && mode.some((r) => !r.fragments);
     let offset = 0;
     let source: number | undefined;
+    let mergesLeft: number | undefined;
     for (;;) {
       const held = await this.alone(turn);
       if (!held) return false;
@@ -209,10 +210,16 @@ export abstract class LanceRewrite extends LanceSearch {
             live(file) <= FRAGMENT_ROWS
               ? range(start, base(file.id + 1))
               : range(start + BigInt(offset), start + BigInt(offset + FRAGMENT_ROWS));
-          move = { files, rows: Math.min(live(file), FRAGMENT_ROWS), last: false };
+          move = { files, rows: Math.min(live(file), FRAGMENT_ROWS), candidates: 0 };
         } else if (mode === "merge") move = pack(fragments);
         if (!move) return true;
-        const { files, rows, last } = move;
+        const { files, rows, candidates } = move;
+        // Every merge removes at least one file. Allow one extra handoff for a save
+        // in progress, then leave any more arrivals for the next pass.
+        if (candidates) {
+          mergesLeft ??= candidates;
+          if (!mergesLeft) return true;
+        }
 
         // Leave room for one full fragment beyond the usual allowance. Several small
         // moves can share an index build, even if one took us just over the allowance.
@@ -229,8 +236,7 @@ export abstract class LanceRewrite extends LanceSearch {
             await this.rework(t, { files });
             return true;
           });
-          // Do not chase a patch that replaces rows of this very output on every turn.
-          if (last) return true;
+          if (candidates && mergesLeft) mergesLeft--;
           offset += FRAGMENT_ROWS;
           continue;
         }
