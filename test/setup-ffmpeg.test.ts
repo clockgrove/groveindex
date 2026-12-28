@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -59,4 +59,24 @@ test("readiness and reading agree on an unusable override and option precedence"
   assert.equal(setup.ready, true);
   assert.equal(setup.pieces.ffmpeg.path, process.execPath);
   assert.equal(resolveFfmpeg(explicit), setup.pieces.ffmpeg.path);
+});
+
+test("setup and reading reject a non-executable installed FFmpeg without a PATH fallback", {
+  skip: process.platform === "win32",
+}, async (t) => {
+  const { options } = await installedBaseline(t);
+  delete process.env.GROVEINDEX_FFMPEG;
+  const previous = process.env.PATH;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
+  });
+  process.env.PATH = "";
+  const path = installedFfmpegPath(options.modelsDir, options.platform);
+  assert.equal(resolveFfmpeg(options), path);
+  await chmod(path, 0o644);
+  assert.equal(resolveFfmpeg(options), null);
+  const status = await setupBaseline(options);
+  assert.equal(status.pieces.ffmpeg.installed, true);
+  assert.equal(status.ready, false);
 });

@@ -5,7 +5,6 @@ import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { namedFfmpeg, resolveFfmpeg } from "./media.ts";
-import { inServer } from "./sandbox.ts";
 import type { BaselinePiece, BaselinePieceName, BaselineReadiness } from "./contract/baseline.ts";
 import { type Download, pinnedDownload } from "./download.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -299,9 +298,7 @@ export async function baselineReadiness(
     path: brPath,
   };
   const installed = BASELINE_PIECES.every((n) => pieces[n].installed);
-  const ready =
-    installed &&
-    (override?.executable ?? (!inServer() || resolveFfmpeg({ ...options, modelsDir }) !== null));
+  const ready = installed && resolveFfmpeg({ ...options, modelsDir }) !== null;
   return { ready, pieces };
 }
 
