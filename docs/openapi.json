@@ -1771,6 +1771,21 @@
                       },
                       "retention": {
                         "type": "string"
+                      },
+                      "localEndpoint": {
+                        "type": "object",
+                        "properties": {
+                          "host": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "local": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": ["host", "model", "local"]
                       }
                     },
                     "required": ["id", "revision", "dimension"]
@@ -3028,6 +3043,13 @@
                 "type": "boolean",
                 "description": "Whether the index and its copy are free of them."
               },
+              "rebuild": {
+                "description": "Collections to rebuild to finish the removal.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "since": {
                 "type": "string"
               },
@@ -3614,6 +3636,42 @@
               "type": "string"
             }
           },
+          "leftOut": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "const": "lfs_pointer"
+                    }
+                  },
+                  "required": ["path", "reason"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "field": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": ["invalid_json", "invalid_value", "invalid_field", "reserved_field"]
+                    }
+                  },
+                  "required": ["id", "reason"]
+                }
+              ]
+            }
+          },
           "unread": {
             "description": "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
             "type": "array",
@@ -3628,6 +3686,10 @@
                 },
                 "message": {
                   "type": "string"
+                },
+                "again": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": ["id", "code", "message"]
@@ -4144,6 +4206,34 @@
               "type": "string"
             }
           },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable. A later server may send a code this version does not define; accept it."
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "hint": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              },
+              "required": ["id", "error"]
+            }
+          },
           "unread": {
             "description": "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
             "type": "array",
@@ -4158,6 +4248,10 @@
                 },
                 "message": {
                   "type": "string"
+                },
+                "again": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": ["id", "code", "message"]
@@ -4282,6 +4376,104 @@
           },
           "fingerprint": {
             "type": "string"
+          },
+          "conversion": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pages": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "hosted": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "converter": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "pages": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "price": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "usd": {
+                              "type": "number"
+                            }
+                          },
+                          "required": ["usd"]
+                        },
+                        {
+                          "type": "string",
+                          "const": "unknown"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["converter", "files", "pages", "price"]
+                }
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["files", "pages", "hosted", "ids"]
+          },
+          "capture": {
+            "type": "object",
+            "properties": {
+              "service": {
+                "type": "string"
+              },
+              "pages": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "price": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "usd": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["usd"]
+                  },
+                  {
+                    "type": "string",
+                    "const": "unknown"
+                  }
+                ]
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["service", "pages", "price", "ids"]
           }
         },
         "required": [
@@ -5568,6 +5760,33 @@
                     "type": "string"
                   },
                   "additionalProperties": {}
+                },
+                "text": {
+                  "type": "object",
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "offset": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991,
+                      "description": "Where `content` starts in the whole text."
+                    },
+                    "length": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991,
+                      "description": "The whole text's length in characters."
+                    },
+                    "nextOffset": {
+                      "description": "Where to go on, when there is more.",
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": ["content", "offset", "length"]
                 }
               },
               "required": ["id", "uri", "fields"]
@@ -5767,6 +5986,10 @@
                 },
                 "message": {
                   "type": "string"
+                },
+                "again": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": ["id", "code", "message"]
@@ -6605,6 +6828,10 @@
                 },
                 "message": {
                   "type": "string"
+                },
+                "again": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": ["id", "code", "message"]
