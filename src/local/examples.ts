@@ -4,7 +4,7 @@ import { checkDeadline, type ReadOptions, withDeadline } from "../deadline.ts";
 import type { Example, SpaceLeftOut } from "../contract/find.ts";
 import { fromBase64 } from "../portable.ts";
 import { type Embedder, inputsOf } from "../embedder.ts";
-import { GroveIndexError } from "../errors.ts";
+import { missingExample, skippedExample } from "../example-diagnostics.ts";
 import { type ExampleVector, storedVector } from "../find.ts";
 import { recordQueryTerms } from "../indexer.ts";
 import { sha256Hex } from "../source.ts";
@@ -125,24 +125,15 @@ export async function exampleVectors(
     checkDeadline();
     const value = await vectorIn(index, ex, space, embedQuery, filter);
     if (value !== null) out.push({ space: space.id, value, example: position });
-    else if (!embedQuery && space.paid === true && ("image" in ex || "audio" in ex)) {
-      if (inputsOf(space).includes("image" in ex ? "image" : "audio"))
-        left?.set(`${space.id}\0example`, {
-          space: space.id,
-          input: "example",
-          reason: "not_asked",
-        });
+    else {
+      const skipped = skippedExample(ex, exampleSpace(space), embedQuery);
+      if (skipped) left?.set(`${space.id}\0example`, skipped);
     }
   }
   if (out.length > 0) return out;
-  const media = "image" in ex ? "image" : "audio" in ex ? "audio" : undefined;
-  if (media !== undefined && spaces.some((e) => e.paid === true && inputsOf(e).includes(media))) {
-    const bytes = fromBase64("image" in ex ? ex.image : (ex as { audio: string }).audio);
-    throw new GroveIndexError(
-      "invalid_input",
-      `This ${media} is not in the index, and a paid embedder embeds nothing for a query.`,
-      { details: { sha256: sha256Hex(bytes), reason: "not_indexed" } },
-    );
-  }
-  throw invalid(`No indexed media for ${JSON.stringify(ex)}.`, { example: ex });
+  throw await missingExample(ex, spaces.map(exampleSpace));
+}
+
+function exampleSpace(space: Embedder) {
+  return { id: space.id, paid: space.paid, inputs: inputsOf(space) };
 }

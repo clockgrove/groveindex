@@ -954,6 +954,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
                   hits: result.hits,
                   nextCursor: result.nextCursor,
                   merge: result.merge,
+                  spacesLeftOut: result.spacesLeftOut,
                   fresh: false,
                   indexes: await Promise.all(
                     result.indexes.map(async ({ collection, backend }) => ({
