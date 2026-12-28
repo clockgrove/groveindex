@@ -47,12 +47,12 @@ function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>
           );
         }
         // Gateway can drop response headers. Keep them local to this embed, even for concurrent calls.
-        const last: { response?: Response } = {};
+        let response: Response | undefined;
         const b = await build({
           ...ctx,
           async fetch(input, init) {
-            const response = await ctx.fetch(input, init);
-            last.response = response;
+            response = undefined;
+            response = await ctx.fetch(input, init);
             return response;
           },
         });
@@ -64,7 +64,6 @@ function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>
         // The SDK discards waits of a minute or more. Use one retry budget for all failures.
         const result = await retryLimited(
           async () => {
-            delete last.response;
             try {
               return await embedMany({
                 model: b.model,
@@ -73,15 +72,15 @@ function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>
                 ...(call.providerOptions ? { providerOptions: call.providerOptions } : {}),
               });
             } catch (err) {
-              if (last.response?.status === 429 && statusFrom(err) === 429) {
-                throw new HttpStatusError(429, last.response.headers);
+              if (response?.status === 429 && statusFrom(err) === 429) {
+                throw new HttpStatusError(429, response.headers);
               }
               throw err;
             }
           },
           (error, attempt) =>
             error instanceof Error && "isRetryable" in error && error.isRetryable === true
-              ? waitMs(last.response?.headers, 2000 * 2 ** attempt)
+              ? waitMs(response?.headers, 2000 * 2 ** attempt)
               : undefined,
         );
         const cost = b.cost?.(result);

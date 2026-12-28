@@ -14,7 +14,7 @@ it("local waits and reported delays agree before the retry cap", () => {
   ] as const) {
     const headers = new Headers(raw);
     assert.equal(waitMs(headers, 500), expected === undefined ? 500 : Math.min(expected, 30000));
-    assert.equal(rateLimitedFrom({ status, headers })?.details.retryAfterMs, expected);
+    assert.equal(rateLimitedFrom({ status: 429, headers })?.details.retryAfterMs, expected);
   }
 });
 
