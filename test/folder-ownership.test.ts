@@ -52,6 +52,7 @@ async function folderWithTables(t: TestContext) {
     ledger: { base: "ledger/x", size: 0, hash: "", grown: 0, changes: 0, layout, chain: "" },
   });
   const writes: string[] = [];
+  const bucketTakes = { swaps: false };
   const server = createServer((req, res) => {
     if (req.method === "GET" && req.url?.split("?")[0]?.endsWith("/current"))
       return void res
@@ -62,7 +63,8 @@ async function folderWithTables(t: TestContext) {
         .end(current);
     if (req.method !== "HEAD" && req.method !== "GET") writes.push(req.method!);
     req.resume();
-    res.writeHead(req.method === "PUT" ? 412 : 404).end();
+    const swapped = req.method === "PUT" && bucketTakes.swaps;
+    res.writeHead(swapped ? 200 : req.method === "PUT" ? 412 : 404, { etag: '"swapped"' }).end();
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server[Symbol.asyncDispose]());
@@ -73,7 +75,7 @@ async function folderWithTables(t: TestContext) {
     credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
     env: { KEY: "test", SECRET: "test" },
   };
-  return { dir, copy, contents, writes };
+  return { dir, copy, contents, writes, bucketTakes };
 }
 
 test("all three starts refuse independent tables before replacing anything", async (t) => {
@@ -107,4 +109,19 @@ test("a saved-in-copy start reaches the swap for copied tables without a ledger"
   await writeFile(join(dir, FOLLOWING), "");
   await assert.rejects(takeOver(dir, copy), { code: "conflict" });
   assert.deepEqual(writes, ["PUT"]);
+});
+
+test("a start goes on with a folder that an earlier start restored in part", async (t) => {
+  const { dir, copy, writes, bucketTakes } = await folderWithTables(t);
+  await writeFile(join(dir, FOLLOWING), "");
+  bucketTakes.swaps = true;
+  // The swap lands, and the bucket then has no ledger to restore.
+  await assert.rejects(takeOver(dir, copy));
+  await rm(join(dir, FOLLOWING), { force: true });
+  assert.ok((await readdir(dir)).some((name) => name.endsWith(".lance")));
+  bucketTakes.swaps = false;
+  // Also after a start that lost the swap to another server.
+  for (let start = 0; start < 2; start++)
+    await assert.rejects(takeOver(dir, copy), { code: "conflict" });
+  assert.deepEqual(writes, ["PUT", "PUT", "PUT"]);
 });

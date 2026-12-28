@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { readdir, rm } from "node:fs/promises";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { ADOPTING } from "../src/index-format.ts";
 import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
@@ -233,7 +234,8 @@ test("a server starts again on its folder, also one that a killed start left hal
   again.child.kill("SIGKILL");
   await again.closed;
 
-  // What a start that is killed while it restores leaves: no ledger yet, and not every file.
+  // What a start that is killed while it restores leaves: its note, no ledger yet, and not every file.
+  await writeFile(join(first.dir, ADOPTING), "");
   for (const name of await readdir(first.dir))
     if (name.startsWith("ledger.db")) await rm(join(first.dir, name));
   const tables = (await readdir(first.dir)).filter((name) => name.endsWith(".lance"));

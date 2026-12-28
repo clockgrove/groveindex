@@ -1110,7 +1110,14 @@ export async function takeOver(dir: string, settings: CopySettings): Promise<boo
     const mark = randomUUID();
     // A start that ends in the middle of this is known by its mark, and the next one does it again.
     if (existsSync(note)) await appendFile(note, `${mark}\n`, { flush: true });
+    // Until the restore is complete, this file says that the folder's tables are the copy's.
+    const began = join(dir, ADOPTING);
+    const inPart = existsSync(began);
+    await writeFile(began, "");
+    await syncFolders(dir, dir);
     const applied = await adopt(bucket, dir, { format, fresh, owned: true, mark });
+    // Without an answer another server won the swap, and this folder is as it was.
+    if (applied || !inPart) await rm(began);
     if (!applied) throw lostRace();
     await rm(note, { force: true });
     return repair;
