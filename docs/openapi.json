@@ -4235,6 +4235,7 @@
           "spaces",
           "price",
           "audioWindows",
+          "needsTranscriber",
           "transcribeS",
           "fingerprint"
         ]
