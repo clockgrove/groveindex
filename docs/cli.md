@@ -186,7 +186,7 @@ Recordings are taken to be in English by default. The default speech model also 
 Everything comes to about 2.3 GB on disk, or 4.6 GB with Whisper.
 
 - **Downloads.** A model file comes from Hugging Face and, when that host fails, from the mirror on this repository's GitHub releases. The speech models have no mirror. A file already present with the right hash is skipped.
-- **FFmpeg.** The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). When one is named and exists, setup does not install its own, and the `ffmpeg` piece reports the named one. Windows x64 FFmpeg is also used on Windows on Arm. On Linux, setup tries BtbN (LGPL) first and Martin Riedl (built with `--enable-gpl` and `--enable-nonfree`) if the download fails. On Windows it tries GyanD (GPL) then BtbN (LGPL). On macOS arm64 only Martin Riedl (GPL) is available. If that download fails, install your own, for example with `brew install ffmpeg`, then run `gidx setup --ffmpeg "$(command -v ffmpeg)"`.
+- **FFmpeg.** The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). When you name another executable, setup checks it and reports it as the `ffmpeg` piece. If it is missing or unusable, correct the path or remove the override and run setup again. Windows x64 FFmpeg is also used on Windows on Arm. On Linux, setup tries BtbN (LGPL) first and Martin Riedl (built with `--enable-gpl` and `--enable-nonfree`) if the download fails. On Windows it tries GyanD (GPL) then BtbN (LGPL). On macOS arm64 only Martin Riedl (GPL) is available. If that download fails, install your own, for example with `brew install ffmpeg`, then run `gidx setup --ffmpeg "$(command -v ffmpeg)"`.
   Each publisher supplies its own archive. Setup checks the archive and executable against that build's SHA-256 hashes. A mismatch stops setup immediately. Status recognizes either build and setup reuses a verified installation. The weekly Model mirror check probes every address without republishing FFmpeg.
 - **Browser.** Its executable is pinned by sha256 per platform and checked after install.
 - **Speech.** The `speech` piece reports the chosen model's title, revision, bytes and path in `gidx status --json` and in the MCP `setup` and `status` output as `pieces.speech`.
@@ -899,7 +899,7 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 | `GROVEINDEX_DEVICE` | local inference | Device mode when `--device` is absent (`auto` or `cpu`) |
 | `GROVEINDEX_EXACT_VECTORS` | every search | `true` compares every vector in place of using the [vector index](bench.md#vector-index), to measure what the index saves. Slow on a large collection |
 | `GROVEINDEX_STATE` | every command | The state directory, when `--state` is not given |
-| `GROVEINDEX_FFMPEG` | commands that decode audio or video | The FFmpeg binary, when `--ffmpeg` is not given |
+| `GROVEINDEX_FFMPEG` | setup and commands that decode audio or video | The FFmpeg binary, when `--ffmpeg` is not given |
 | `XDG_CACHE_HOME`, `LOCALAPPDATA` | every command | Where the default state directory is, when neither `--state` nor `GROVEINDEX_STATE` is given |
 | the names given to `--embedder-key-env`, `--space-key-env`, `--text-key-env` and `--next-embedder-key-env` | commands that embed | The key of each hosted service |
 | `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_API_TOKEN` | a hosted `--reranker` | The key of its route, when `--reranker-key-env` names no other variable |
