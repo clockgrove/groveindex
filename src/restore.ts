@@ -375,6 +375,8 @@ export async function settle(
         id,
         at: Date.now(),
         rewrittenAt: 0,
+        exactFragments: true,
+        fragments: {},
         vectors: [],
         media: [],
         unused: true,

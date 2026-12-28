@@ -183,8 +183,14 @@ export abstract class LanceRewrite extends LanceSearch {
   ): Promise<boolean> {
     const erasing = Array.isArray(mode);
     const kind = erasing ? "erasure" : "merge";
-    const selected = new Set(erasing ? mode.flatMap((r) => r.fragments?.[table] ?? []) : []);
-    let legacy = erasing && mode.some((r) => !r.fragments);
+    const selected = new Set<number>();
+    let legacy = false;
+    if (erasing) {
+      for (const removal of mode) {
+        if (!removal.exactFragments || !removal.fragments) legacy = true;
+        else for (const id of removal.fragments[table] ?? []) selected.add(id);
+      }
+    }
     let offset = 0;
     let source: number | undefined;
     let mergesLeft: number | undefined;
@@ -194,8 +200,8 @@ export abstract class LanceRewrite extends LanceSearch {
       try {
         const fragments = await this.fragments(table);
         if (legacy) {
-          // Earlier ledgers did not name the sources. Only files with deletions can hold
-          // removed rows. Take this snapshot once, before more patches get a turn.
+          // Older writers could compact a recorded source before deleting its rows.
+          // Snapshot all files with deletions once, before more patches get a turn.
           for (const f of fragments) if (f.deleted) selected.add(f.id);
           legacy = false;
         }

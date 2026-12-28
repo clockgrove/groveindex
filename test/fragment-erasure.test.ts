@@ -291,32 +291,46 @@ test("explicit erase clears an unrelated patch alongside a removal", async (t) =
   await absent(dir, word);
 });
 
-test("an older removal without fragment ids leaves no text in the store", async (t) => {
-  const dir = await tempDir("old-removal");
-  cleanupLast(t, dir);
-  const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields: {} });
-  const store = index.lanceStore!;
-  const word = "lostchartreuse";
-  await index.put([
-    { id: "gone", markdown: word },
-    { id: "kept", markdown: "ordinary" },
-  ]);
-  await index.remove("gone");
-  await store.idle();
-  const records = await store.removals();
-  assert.ok(records.some((r) => r.fragments));
-  for (const record of records) {
-    delete record.fragments;
-    await store["recordRemoval"](record);
-  }
-  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
-  assert.deepEqual(
-    (await index.list()).documents.map((d) => d.id),
-    ["kept"],
-  );
-  await index.close();
-  await absent(dir, word);
-});
+for (const sources of ["without", "with stale"]) {
+  test(`an older removal ${sources} fragment ids leaves no text in the store`, async (t) => {
+    const dir = await tempDir("old-removal");
+    cleanupLast(t, dir);
+    const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields: {} });
+    const store = index.lanceStore!;
+    const word = "lostchartreuse";
+    await index.put([
+      { id: "gone", markdown: word },
+      { id: "kept", markdown: "ordinary" },
+    ]);
+    await store.idle();
+    const name = store.documentsTable;
+    const before = await store["fragments"](name);
+    if (sources === "with stale") {
+      await index.put({ id: "another", markdown: "ordinary" });
+      await store.idle();
+      await store.optimize();
+      const after = await store["fragments"](name);
+      assert.ok(before.length && before.every((f) => !after.some((g) => g.id === f.id)));
+    }
+    await index.remove("gone");
+    await store.idle();
+    const records = await store.removals();
+    assert.ok(records.some((r) => r.fragments));
+    for (const record of records) {
+      delete record.exactFragments;
+      if (sources === "without") delete record.fragments;
+      else record.fragments = { [name]: before.map((f) => f.id) };
+      await store["recordRemoval"](record);
+    }
+    assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+    assert.deepEqual(
+      (await index.list()).documents.map((d) => d.id).sort(),
+      sources === "without" ? ["kept"] : ["another", "kept"],
+    );
+    await index.close();
+    await absent(dir, word);
+  });
+}
 
 test("a gone source is done and a later patch-only file waits for its own erasure", async (t) => {
   const dir = await tempDir("gone-source");
