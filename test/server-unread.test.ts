@@ -13,11 +13,14 @@ import { bearer, keys } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
+const whisper =
+  "This processor lacks the VNNI instructions, without which Whisper can leave out speech, above all speech that repeats";
+
 class Lossy extends ScriptedTranscriber {
   override async transcribe(audio: AudioInput) {
     return {
       ...(await super.transcribe(audio)),
-      warnings: [{ code: "speech_may_be_missing" as const, message: "Some speech may be missing" }],
+      warnings: [{ code: "speech_may_be_missing" as const, message: whisper }],
     };
   }
 }
@@ -39,9 +42,9 @@ test("index --server reports a partly heard recording with the local reason", as
   const local = await open();
   t.after(() => local.close());
   const expected = await syncSource(local, folderSource(folder));
-  const reasons = (items?: { id: string; code: string }[]) =>
-    items?.map(({ id, code }) => [id, code]);
-  assert.deepEqual(reasons(expected.unread), [["talk.wav", "decode_failed"]]);
+  assert.deepEqual(expected.unread, [
+    { id: "talk.wav", code: "decode_failed", message: `${whisper}.` },
+  ]);
 
   const served = await open();
   t.after(() => served.close());
@@ -73,6 +76,5 @@ test("index --server reports a partly heard recording with the local reason", as
   assert.equal(status, 0, error || output);
   const result = JSON.parse(output);
   assert.equal(result.written, 1);
-  assert.deepEqual(reasons(result.unread), reasons(expected.unread));
-  assert.ok(result.unread[0].message);
+  assert.deepEqual(result.unread, expected.unread);
 });
