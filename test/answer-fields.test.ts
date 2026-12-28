@@ -73,8 +73,8 @@ it("rejects optional contract fields omitted from the answer schemas", async (t)
     [join(root, "node_modules/typescript/bin/tsc"), "--pretty", "false"],
     { cwd: dir, encoding: "utf8" },
   );
-  assert.equal(result.status, 1, result.stderr || result.stdout);
+  assert.notEqual(result.status, 0, result.stderr || result.stdout);
   for (const field of ["extraStatus", "extraDescription"]) {
-    assert.match(result.stdout, new RegExp(`answers.ts.*${field}`));
+    assert.match(result.stdout, new RegExp(`answers[.]ts.*Property '${field}' is missing`));
   }
 });
