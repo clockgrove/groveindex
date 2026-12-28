@@ -1,7 +1,7 @@
 /** The settings `gidx serve` reads from the environment, so a deploy needs no file and no flag. */
 import type { Command, Option } from "commander";
 import { GroveIndexError } from "./errors.ts";
-import { packageVersion } from "./version.ts";
+import { FULL_IMAGE, missingMedia } from "./text-image.ts";
 
 /** Flags of the command line itself, and of a client. */
 const NOT_SETTINGS = new Set(["--help", "--json", "--server-key-env", "--server", "--version"]);
@@ -24,8 +24,7 @@ const KEYS = {
 /** The same for the settings of `serve` alone. */
 const SERVE_KEYS = { nextEmbedderKeyEnv: "GROVEINDEX_NEXT_EMBEDDER_KEY" } as const;
 
-/** The image a slim one names when it lacks a model. */
-export const FULL_IMAGE = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
+export { FULL_IMAGE };
 
 /** Each setting's variable: `GROVEINDEX_` and its flag's name. */
 export function settings(serve: Command): { variable: string; option: Option; command: Command }[] {
@@ -65,6 +64,25 @@ export function readSettings(serve: Command, env: NodeJS.ProcessEnv = process.en
     for (const [name, variable] of Object.entries(keys))
       if (env[variable] && command.getOptionValue(name) === undefined)
         command.setOptionValueWithSource(name, variable, "env");
+  if (env.GROVEINDEX_VARIANT === "text") {
+    if (
+      serve.getOptionValue("nextEmbedder") === "siglip2" ||
+      (root.getOptionValue("embedder") === "siglip2" &&
+        root.getOptionValueSource("embedder") !== "default")
+    )
+      throw missingMedia();
+    if (root.getOptionValue("embedder") === "siglip2" && root.getOptionValue("space") !== undefined)
+      throw new GroveIndexError(
+        "invalid_input",
+        "The text image cannot combine Bekko with GROVEINDEX_SPACE. Set GROVEINDEX_EMBEDDER to a hosted embedder or run the full image.",
+      );
+    if (
+      root.getOptionValue("embedder") === "siglip2" &&
+      serve.getOptionValue("nextEmbedder") === undefined &&
+      root.getOptionValueSource("reranker") === "default"
+    )
+      root.setOptionValueWithSource("reranker", "bundled", "default");
+  }
   if (env.GROVEINDEX_VARIANT === "slim") {
     refuseLocalModels(root);
     if (serve.getOptionValue("nextEmbedder") === "siglip2")

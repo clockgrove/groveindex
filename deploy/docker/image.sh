@@ -11,7 +11,7 @@ needs=1.0.0
 
 image=$1
 shift
-version=$(echo "$image" | sed -nE 's#^(.*/)?groveindex:([0-9]+\.[0-9]+\.[0-9]+)(-slim)?(@.*)?$#\2#p')
+version=$(echo "$image" | sed -nE 's#^(.*/)?groveindex:([0-9]+\.[0-9]+\.[0-9]+)(-(slim|text))?(@.*)?$#\2#p')
 if [ -n "$version" ] && [ "$(printf '%s\n' "$needs" "$version" | sort -V | head -n 1)" != "$needs" ]; then
   echo "GROVEINDEX_IMAGE names GroveIndex $version, and this recipe needs $needs or later." >&2
   echo "An older server ignores the settings it does not know, such as the index's copy." >&2

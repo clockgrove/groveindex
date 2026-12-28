@@ -5,7 +5,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { unstable_readConfig } from "wrangler";
-import { imageProblem } from "./image.ts";
+import { imageProblem, selectedImage } from "./image.ts";
 
 const dockerfile = readFileSync("Dockerfile", "utf8");
 const problem = imageProblem(dockerfile);
@@ -28,9 +28,7 @@ if (inR2 && store && bucket && store !== bucket) {
   );
   process.exit(1);
 }
-const embedder = String(vars.GROVEINDEX_EMBEDDER ?? "");
-const local = embedder === "" || [embedder, vars.GROVEINDEX_NEXT_EMBEDDER].includes("siglip2");
-const image = local ? "full" : "slim";
+const image = selectedImage(dockerfile, vars.GROVEINDEX_EMBEDDER, vars.GROVEINDEX_NEXT_EMBEDDER);
 const chosen = dockerfile.replace(/^FROM (full|slim)$/m, `FROM ${image}`);
 if (chosen !== dockerfile) writeFileSync("Dockerfile", chosen);
 console.log(`GroveIndex image: ${image}`);

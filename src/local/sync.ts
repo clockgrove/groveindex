@@ -1,4 +1,5 @@
 /** Makes the index hold what a sync request lists. */
+import { syncViews, textImage } from "../text-image.ts";
 import type { SyncRequest, SyncWritten } from "../contract/sync.ts";
 import { startOver } from "../find.ts";
 import { refreshTree } from "../indexer.ts";
@@ -52,6 +53,17 @@ async function syncUnder(
     await cacheSent(index, req, docs);
     await requireVectors(index, changes.stale, contents, changes.previous);
     const unread: UnreadDocument[] = [];
+    const skip = new Set(needed);
+    const source = textImage()
+      ? {
+          ...req,
+          documents: req.documents.map((doc) => {
+            const readable = syncViews(doc, unread);
+            if (!readable) skip.add(doc.id);
+            return readable ?? doc;
+          }),
+        }
+      : req;
     const stats = await refreshTree({
       store: index.store,
       embedders: index.spaces,
@@ -60,12 +72,12 @@ async function syncUnder(
         transcriberNamed: req.transcriber === index.o.transcriber.id,
         ...(index.language !== undefined && { language: index.language }),
       }),
-      source: pushed(req, docs, true),
+      source: pushed(source, docs, true),
       fields: index.o.fields,
       tree: index.collection,
       onProgress: index.o.onProgress,
       changes,
-      skip: new Set(needed),
+      skip,
       unread,
       recordBuiltFrom: needed.length === 0,
     });

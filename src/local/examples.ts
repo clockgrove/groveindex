@@ -1,4 +1,5 @@
 /** The vectors an example ranks by. */
+import { textImage, missingMedia } from "../text-image.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "../deadline.ts";
 import type { Example, SpaceLeftOut } from "../contract/find.ts";
 import { fromBase64 } from "../portable.ts";
@@ -46,6 +47,7 @@ async function vectorIn(
     return Float32Array.from(v);
   }
   if ("image" in ex || "audio" in ex) {
+    if (textImage()) throw missingMedia();
     const modality = "image" in ex ? "image" : "audio";
     if (!inputsOf(space).includes(modality)) return null;
     const bytes = fromBase64("image" in ex ? ex.image : ex.audio);

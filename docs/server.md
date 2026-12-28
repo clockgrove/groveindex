@@ -104,7 +104,7 @@ console.log(server.url); // http://127.0.0.1:7700
 | `listen` | `true` | `false` opens no port: pass requests to the server's `fetch(request)`. |
 | `follow`, `takeOver` | off | With a store that has a `copy`: [follow the copy](operations.md#a-copy-in-a-bucket), or be one of [two servers](operations.md#two-servers-one-that-takes-over) of the index. |
 | `onWriting`, `onFollowEnd` | none | Called once a server that followed the copy writes it, and when a server that follows cannot go on and must be started again. |
-| `run` | none | What is known of this server's own run, `{ restarts?, region?, location?, wantedRegion? }`. `status` answers it as `server`. |
+| `run` | none | What is known of this server's own run, `{ restarts?, region?, location?, wantedRegion?, image?, localModels? }`. `image` names the variant (full, slim or text) and `localModels` lists the bundled model IDs, regardless of the active embedder. `status` answers it as `server`. |
 | `onDamaged` | none | Called when the server found its index damaged and the copy can [repair it](operations.md#a-damaged-index): close the server and start it again. |
 | `onRestored` | none | Called when the index [went back to a snapshot](#snapshots): close the server and start it again. Without it a restore is refused. |
 | `blobSource` | none | A content-addressed source of media bytes ([below](#read-media-by-hash)). |

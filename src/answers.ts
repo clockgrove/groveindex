@@ -364,6 +364,8 @@ export const ANSWERS = {
     localEndpoint: metadata.optional(),
     server: z
       .object({
+        image: z.enum(["full", "slim", "text"]).optional(),
+        localModels: z.array(z.string()).optional(),
         restarts: count.optional(),
         region: z.string().optional(),
         location: z.string().optional(),

@@ -2,14 +2,22 @@
 
 Each release publishes the [GroveIndex server](server.md) as a container image. Run it [on a Docker host](#on-a-docker-host) or [on Cloudflare](#on-cloudflare). Both read the same settings, and neither needs a file edited or an image rebuilt to choose an embedder, a store or a key.
 
-| Image | Local models | Without a configured embedder |
-| --- | --- | --- |
-| `ghcr.io/clockgrove/groveindex:<version>` | SigLIP 2, Bekko, the MiniLM reranker, CLAP, Whisper, Parakeet | Uses the local models |
-| `ghcr.io/clockgrove/groveindex:<version>-slim` | BGE base, for [the words of a search](hosted.md#words-embedded-on-the-server) | Refuses to start, naming the settings |
+| Image | Compressed size | Local models | Use |
+| --- | --- | --- | --- |
+| `ghcr.io/clockgrove/groveindex:<version>` | About 4.0 GB | Bekko, MiniLM, SigLIP 2, CLAP, Whisper, Parakeet, Silero VAD and BGE base | Text, pictures, sound, video and browser capture |
+| `ghcr.io/clockgrove/groveindex:<version>-slim` | About 0.8 GB (estimate) | BGE base for [the words of a search](hosted.md#words-embedded-on-the-server) | Hosted document embeddings and browser capture. Requires an embedder |
+| `ghcr.io/clockgrove/groveindex:<version>-text` | At most 900 MB | Bekko and the MiniLM reranker | Local text search without a provider key or model download |
+
+For text, leave the embedder and reranker unset. Bekko embeds the documents and queries, and MiniLM reranks the best hits. To use the same ranking on full, set `GROVEINDEX_RERANKER=bundled` there. A collection of text documents moves between these images at the same version without rebuilding. Use full for media or pages that need a browser. The text image refuses these with `model_missing`. For documents with embedded pictures, it indexes the text and reports the skipped pictures in `unread`. See `server.image` and `server.localModels` in `status` for the image and its bundled models.
+
+To select text, use the [release digest](#update) of the `-text` tag in both cases.
+
+- **Compose** — Set `GROVEINDEX_IMAGE=ghcr.io/clockgrove/groveindex:<version>-text@sha256:<digest>` in `.env`. The recipe defaults to full.
+- **Cloudflare** — In the template's `Dockerfile`, make sure the line `FROM ghcr.io/clockgrove/groveindex:<version>-text@sha256:<digest> AS text` names the release you want. Change the last line to `FROM text`. To restore automatic selection, change it back to `FROM full`.
 
 Each image is signed: [verify it](#verify-an-image) before you run it. A release does not publish an image with a known high or critical vulnerability, except those without a fixed version that [`accepted-findings.json`](https://github.com/clockgrove/groveindex/blob/main/deploy/image/accepted-findings.json) lists with a reason.
 
-Neither image calls a paid provider unless you name one. The slim image refuses to run on local models, with `model_missing`, naming the full image. Images are for x64 Linux.
+No image calls a paid provider unless you name one. The slim image refuses to run on local models, with `model_missing`, naming the full image. Images are for x64 Linux.
 
 From nothing to a working server, follow the page in this order:
 
@@ -47,7 +55,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_EMBEDDER_KEY` | yes | Its key |
 | `GROVEINDEX_EMBEDDER_DIMENSION` | no | Its vector length, for a model GroveIndex does not know |
 | `GROVEINDEX_NEXT_EMBEDDER`, `GROVEINDEX_NEXT_EMBEDDER_KEY` | key | The embedder to [change to](#change-the-embedder), and its key |
-| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY` | key | A second, text space from a hosted embedder, and its key |
+| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY` | key | A second text space from a hosted embedder, and its key. On the text image, set a hosted `GROVEINDEX_EMBEDDER` to use this option. |
 | `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY` | key | `none`, `bundled` (with the local models only) or a [hosted reranker](models.md#hosted-rerankers), and its key. A `cloudflare` one also needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` |
 | `GROVEINDEX_EMBED_WORDS` | no | `false` stops a search from sending its words to a hosted embedder |
 | `GROVEINDEX_SPEECH` | no | The [speech model](#the-language-of-recordings) |
@@ -62,14 +70,14 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 
 ## Choose an embedder
 
-On Cloudflare, `GROVEINDEX_EMBEDDER=cloudflare/baai/bge-base-en-v1.5` gives the fastest text searches with the small image: the server [embeds the words of a search itself](hosted.md#words-embedded-on-the-server). It also needs `GROVEINDEX_EMBEDDER_KEY`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`.
+On Cloudflare, `GROVEINDEX_EMBEDDER=cloudflare/baai/bge-base-en-v1.5` gives the fastest text searches with the slim image: the server [embeds the words of a search itself](hosted.md#words-embedded-on-the-server). It also needs `GROVEINDEX_EMBEDDER_KEY`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`.
 
 That model is for English only. For other languages, set these before you load documents:
 
 - `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
 - `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
 
-The local text model of the full image reads other languages. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
+The local text model of the full and text images reads other languages. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
 
 ## The language of recordings
 
@@ -163,7 +171,9 @@ To update, run `docker compose up --detach` on the host whose `/writez` answers 
 
 ### Change the embedder
 
-An index holds the vectors of the embedders it was built with. A server with another embedder, or with one more space, is not ready, so `update.sh` refuses it. A release that changes a default model does the same; its notes say so. To change it without a gap in search:
+An index holds the vectors of the embedders it was built with. A server with another embedder, or with one more space, is not ready, so `update.sh` refuses it. A release that changes a default model does the same; its notes say so.
+
+On the text image, automatic MiniLM reranking turns off while `GROVEINDEX_NEXT_EMBEDDER` is set. Both indexes share the reranker setting.
 
 1. Leave `GROVEINDEX_EMBEDDER` as it is, set `GROVEINDEX_NEXT_EMBEDDER` and `GROVEINDEX_NEXT_EMBEDDER_KEY` in `.env`, and run `./update.sh`.
 2. See what it takes, then start it. The server switches by itself once the new table is whole. [Change the embedder](operations.md#change-the-embedder) describes each step.
@@ -410,7 +420,7 @@ On a GitHub runner with 16 GB of memory, the full image was ready 4.7 seconds af
 
 A new size starts a new Container with a new disk. What was on the old disk is gone, as after every restart, and nothing of the index is lost: it is in the bucket.
 
-The deploy uses the slim image when `GROVEINDEX_EMBEDDER`, and `GROVEINDEX_NEXT_EMBEDDER` if it is set, name hosted embedders, and the full image otherwise.
+Unless you select text explicitly, the deploy uses the slim image when `GROVEINDEX_EMBEDDER`, and `GROVEINDEX_NEXT_EMBEDDER` if it is set, name hosted embedders, and the full image otherwise.
 
 ### In your own Worker
 
@@ -609,7 +619,7 @@ An image is named by its version and its digest. The version says which release 
 
 1. **Read the [release's notes](https://github.com/clockgrove/groveindex/releases).** They say when an index must be rebuilt.
 2. **[Back up the index](#back-up).** An older version may not read an index a newer one has written.
-3. **Get the new digest.** Add `-slim` to the version for the slim image:
+3. **Get the new digest.** Append `-slim` or `-text` to the version for that image.
 
    ```sh
    docker buildx imagetools inspect ghcr.io/clockgrove/groveindex:<version> --format '{{.Manifest.Digest}}'
@@ -618,7 +628,7 @@ An image is named by its version and its digest. The version says which release 
 4. **[Verify it](#verify-an-image).**
 5. **Name it and start it.**
    - On a Docker host, set `GROVEINDEX_IMAGE` in `.env` to `ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>` and run [`./update.sh`](#update-without-a-gap).
-   - On Cloudflare, set the version and digest of both images in the template's `Dockerfile` and run `npm run deploy -- --secrets-file secrets.env`.
+   - On Cloudflare, set the version and digest of all three images in the template's `Dockerfile` and run `npm run deploy -- --secrets-file secrets.env`.
    - In your own Worker, set them in `groveindex/Dockerfile`, install the same version of the package, and deploy. For a [new major version](#updates), choose a quiet time.
 6. **[Check it](#check-it).**
 7. **[Remove old images](#remove-old-images)** on Cloudflare.

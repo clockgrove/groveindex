@@ -9,6 +9,7 @@
  * One program at a time prepares the documents of jobs, under the folder's prepare lock. A save
  * that a caller waits for is prepared by the caller's program, which claims it in the ledger.
  */
+import { missingMedia, refusedMedia, syncViews } from "./text-image.ts";
 import { askTogether, type AskedText } from "./ask-together.ts";
 import { endedBy, endSignal, finishChanges, outside } from "./deadline.ts";
 import { randomUUID } from "node:crypto";
@@ -318,9 +319,11 @@ function failureFor(error: unknown): Failure {
 }
 
 const fromLedger = ({ code, details }: Failure) =>
-  new GroveIndexError(code, `The document could not be indexed (${code}).`, {
-    ...(details && { details }),
-  });
+  code === "model_missing" && details?.reason === "text_image"
+    ? missingMedia()
+    : new GroveIndexError(code, `The document could not be indexed (${code}).`, {
+        ...(details && { details }),
+      });
 
 /** The wait before the next try when a service was busy or down, which says nothing of the document. */
 function busyFor(error: unknown): number | undefined {
@@ -836,7 +839,9 @@ export class FolderSaves {
       const whole = sent.get(doc.id)!;
       if (whole.content === undefined) continue;
       // Its media goes to files of its own, so the queue file holds no more than its words.
-      const kept = await this.parts.keep(whole);
+      const readable = syncViews(whole, unread);
+      if (!readable) continue;
+      const kept = await this.parts.keep(readable);
       if (kept.problem) unread.push({ id: doc.id, ...kept.problem });
       this.checkSize(doc.id, kept.doc);
       file.documents[doc.id] = kept.doc;
@@ -1780,14 +1785,14 @@ export class FolderSaves {
    * together.
    */
   private async failed(ledger: Ledger, row: Waiting, error: unknown, at = Date.now()) {
-    if (lacking(error) && !this.waited.has(row.seq)) {
+    if (!refusedMedia(error) && lacking(error) && !this.waited.has(row.seq)) {
       // Another program has what this one lacks. No try is counted.
       this.pauses.set(row.seq, at + RETRY_MS);
       return;
     }
     const direct = this.waited.has(row.seq);
     const busy = busyFor(error);
-    const again = !direct && (busy !== undefined || row.tries + 1 < TRIES);
+    const again = !refusedMedia(error) && !direct && (busy !== undefined || row.tries + 1 < TRIES);
     if (direct) this.results.set(row.seq, { error });
     await this.drop(
       ledger.write(() => {

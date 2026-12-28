@@ -1,4 +1,5 @@
-# The GroveIndex server. Two targets from one build:
+# The GroveIndex server. Three targets from one build:
+#   text  Bekko and the MiniLM reranker
 #   full  every default local model
 #   slim  its spaces use hosted embedders; one local model embeds the words of searches
 # Build with `node scripts/image.ts`, which packs GroveIndex and names its optional packages.
@@ -82,6 +83,10 @@ rmdir /models
 find /layers -exec touch -h -d @0 {} +
 EOF
 
+FROM queries AS textmodels
+RUN node --input-type=module -e 'import { readFileSync } from "node:fs"; import { setupModel } from "@clockgrove/groveindex"; for (const name of ["text", "reranker"]) await setupModel({ modelsDir: "/models", manifest: JSON.parse(readFileSync(`node_modules/@clockgrove/groveindex/dist/${name}-manifest.json`, "utf8")) });' \
+  && sh /split-models
+
 FROM queries AS tools
 RUN gidx setup --no-local-models --models /models > /dev/null \
   && sh /split-models
@@ -120,6 +125,11 @@ FROM server AS slim
 COPY --link --from=tools --chown=10001:10001 /layers/bge-base-en-v1.5/ /
 COPY --link --from=tools --chown=10001:10001 /layers/browsers/ /
 ENV GROVEINDEX_VARIANT=slim
+
+FROM server AS text
+COPY --link --from=textmodels --chown=10001:10001 /layers/bekko-embedding-v1-a25m/ /
+COPY --link --from=textmodels --chown=10001:10001 /layers/ms-marco-MiniLM-L-6-v2/ /
+ENV GROVEINDEX_VARIANT=text
 
 FROM server AS full
 COPY --link --from=models --chown=10001:10001 /layers/bekko-embedding-v1-a25m/ /
