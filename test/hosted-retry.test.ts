@@ -14,7 +14,7 @@ it("local waits and reported delays agree before the retry cap", () => {
   ] as const) {
     const headers = new Headers(raw);
     assert.equal(waitMs(headers, 500), expected === undefined ? 500 : Math.min(expected, 30000));
-    assert.equal(rateLimitedFrom({ status: 429, headers })?.details.retryAfterMs, expected);
+    assert.equal(rateLimitedFrom({ status, headers })?.details.retryAfterMs, expected);
   }
 });
 
@@ -35,7 +35,7 @@ for (const name of [...ROUTE_NAMES, "cloudflare vendor", "submit", "poll"] as co
       "setTimeout",
       (fn: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
         const timer = schedule(fn, ms, ...args);
-        if (ms <= 10_000) queueMicrotask(() => t.mock.timers.tick(ms));
+        if (ms <= 30_000) queueMicrotask(() => t.mock.timers.tick(ms));
         return timer;
       },
     );
@@ -45,10 +45,11 @@ for (const name of [...ROUTE_NAMES, "cloudflare vendor", "submit", "poll"] as co
       calls.push(Date.now());
       return { "content-type": "application/json", ...headers };
     };
+    let status = 429;
     const fetcher = async () =>
       Response.json(
-        { error: { code: 429, message: "slow down" } },
-        { status: 429, headers: limited() },
+        { error: { code: status, message: "slow down" } },
+        { status, headers: limited() },
       );
     if (route === "twelvelabs") t.mock.method(globalThis, "fetch", fetcher);
     const client = factory({
@@ -79,17 +80,25 @@ for (const name of [...ROUTE_NAMES, "cloudflare vendor", "submit", "poll"] as co
         },
       },
     });
-    for (const form of ["seconds", "date", "milliseconds"]) {
+    for (const [form, delay] of [
+      ["seconds", 7000],
+      ["date", 7000],
+      ["seconds", 60000],
+      ["date", 60000],
+      ["milliseconds", 60000],
+      ["milliseconds", 7250],
+    ] as const) {
       calls.length = 0;
       const start = Date.now();
       headers =
         form === "seconds"
-          ? { "retry-after": "7" }
+          ? { "retry-after": String(delay / 1000) }
           : form === "date"
-            ? { "retry-after": new Date(start + 7000).toUTCString() }
-            : { "retry-after-ms": "7250" };
-      const wait = form === "milliseconds" ? 7250 : 7000;
-      const remaining = form === "date" ? 0 : wait;
+            ? { "retry-after": new Date(start + delay).toUTCString() }
+            : { "retry-after-ms": String(delay) };
+      const wait = Math.min(delay, 30000);
+      const secondWait = form === "date" ? delay - wait : wait;
+      const remaining = form === "date" ? 0 : delay;
       const result =
         name === "submit"
           ? client.jobs!.submit("video", new Uint8Array([1]))
@@ -102,8 +111,20 @@ for (const name of [...ROUTE_NAMES, "cloudflare vendor", "submit", "poll"] as co
       });
       assert.deepEqual(
         calls.map((at) => at - start),
-        [0, wait, wait + remaining],
-        form,
+        [0, wait, wait + secondWait],
+        `${form} (${delay} ms)`,
+      );
+    }
+    if (route === "openai" || route === "gateway") {
+      calls.length = 0;
+      status = 503;
+      headers = {};
+      const start = Date.now();
+      await assert.rejects(client.embed("text", ["a"]));
+      assert.deepEqual(
+        calls.map((at) => at - start),
+        [0, 2000, 6000],
+        "SDK backoff",
       );
     }
   });
