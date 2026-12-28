@@ -70,7 +70,8 @@ async function checkVideo(index: Index) {
 }
 
 async function mcp(t: TestContext, ctx: McpContext) {
-  const server = createMcpServer(ctx);
+  // The video fixture runs under Node, outside the Linux server sandbox.
+  const server = createMcpServer(ctx, { sandbox: false });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -130,11 +131,11 @@ test("a shared save keeps the frames and words indexed with a custom ffmpeg", as
   const call = await mcp(t, { ...options, index: shared });
   await call("index");
   await checkVideo(index);
-  const path = process.env.PATH;
-  process.env.PATH = options.models;
+  const previous = process.env.GROVEINDEX_FFMPEG;
+  process.env.GROVEINDEX_FFMPEG = join(options.models, "missing");
   t.after(() => {
-    if (path === undefined) delete process.env.PATH;
-    else process.env.PATH = path;
+    if (previous === undefined) delete process.env.GROVEINDEX_FFMPEG;
+    else process.env.GROVEINDEX_FFMPEG = previous;
   });
   const saved = await publicSurface(options, shared).save(hit);
   assert.equal(saved.indexed.written, 1);
