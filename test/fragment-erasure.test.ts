@@ -183,13 +183,22 @@ test("a merge between reading and deleting rows cannot hide the removal behind a
   });
   await index.remove("a0");
   assert.equal(merged, true);
-  await index.patch(["b1"], { size: 1 });
+  await index.put([
+    { id: "d1", markdown: "another" },
+    { id: "d2", markdown: "untouched" },
+  ]);
+  await index.patch(["b1", "d1"], { size: 1 });
+  const retained = async () =>
+    (await table.query().where("_row = 'part' AND id = 'd2'").select(["_rowid"]).toArray())[0]
+      ._rowid;
+  const before = await retained();
   await store.idle();
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   t.mock.timers.tick(121_000);
   assert.equal((await index.finishRemoval()).complete, false);
   t.mock.timers.tick(121_000);
   assert.deepEqual(await index.finishRemoval(), { complete: true });
+  assert.equal(await retained(), before);
   await index.close();
   await absent(dir, word);
 });

@@ -13,6 +13,8 @@ import { buildIndex } from "./build-vector.ts";
 import { LanceSearch } from "./search.ts";
 import { noted } from "./work.ts";
 
+type Snapshot = { records: Removal[]; manifest: string | undefined };
+
 type Rework =
   { files: string } | { index: string; refresh?: boolean; fallback?: boolean } | { settle: true };
 /** How often the deletion of replaced files is tried again when a save comes between. */
@@ -96,9 +98,9 @@ export abstract class LanceRewrite extends LanceSearch {
   }
 
   /** Physical lengths include deleted tails, which a scan of live row ids cannot see. */
-  private async fragments(table: string) {
+  private async fragments(table: string, manifest?: string) {
     const folder = this.folderOf(table);
-    const version = await newest(folder);
+    const version = manifest ?? (await newest(folder));
     if (!version) throw new Error("Missing table manifest");
     const fragments: Fragment[] = [];
     manifestFiles(await readFile(join(folder, "_versions", version)), fragments);
@@ -112,13 +114,17 @@ export abstract class LanceRewrite extends LanceSearch {
     return this.ranges(turn, table, t, []);
   }
 
-  protected async rewrite(turn: Turn, removals: Removal[]): Promise<false | void> {
+  protected async rewrite(
+    turn: Turn,
+    removals: Removal[],
+    snapshot: Snapshot,
+  ): Promise<false | void> {
     try {
       for (const table of await this.tablesHeld()) {
         const t = (await this.table(table, "read"))!;
         let completed = false;
         await noted(turn.did, { kind: "erasure", table, t }, async () => {
-          completed = await this.ranges(turn, table, t, removals);
+          completed = await this.ranges(turn, table, t, removals, snapshot);
           return completed;
         });
         if (!completed) return false;
@@ -133,21 +139,26 @@ export abstract class LanceRewrite extends LanceSearch {
     table: string,
     t: Lance.Table,
     removals: Removal[],
+    snapshot?: Snapshot,
   ): Promise<boolean> {
     const erasing = removals.length > 0;
     const selected = new Set(removals.flatMap((r) => r.fragments?.[table] ?? []));
     // Old ledgers did not record fragment ids. Only live deletion files matter.
     const legacy = removals.some((r) => !r.fragments);
-    const fragments = await this.fragments(table);
+    const fragments = await this.fragments(
+      table,
+      table === this.layout.rowsName ? snapshot?.manifest : undefined,
+    );
     // A merge can replace a source between goodbye and the delete. Lance assigns
     // new ids to its outputs. A later patch may mark that same output too, so
     // only skip it when the patches account for every deleted row.
     const missing = new Set(selected);
     for (const { id } of fragments) missing.delete(id);
     if (missing.size) {
-      const first = Math.min(...missing);
+      let first = Infinity;
+      for (const id of missing) first = Math.min(first, id);
       const patches = new Map<number, number>();
-      for (const record of await this.removals()) {
+      for (const record of snapshot?.records ?? []) {
         if (!record.patchRows || record.rewrittenAt) continue;
         for (const [i, id] of (record.fragments?.[table] ?? []).entries())
           patches.set(id, (patches.get(id) ?? 0) + record.patchRows[i]!);

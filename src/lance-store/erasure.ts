@@ -3,6 +3,7 @@ import { CANARY_VIEW } from "../canary.ts";
 import { cachePrefix } from "../embedder.ts";
 import { PARTS } from "../documents-table.ts";
 import { deleted, syncFolders } from "../durable.ts";
+import { newest } from "../lance-files.ts";
 import { BESIDE } from "../ledger.ts";
 
 import { fingerprint, type Removal, type RemovalStatus } from "../removal.ts";
@@ -105,7 +106,7 @@ export abstract class LanceErasure extends LanceBeside {
    * are compared whole before it, as saves wait for the lock. Nothing when another upkeep came
    * between.
    */
-  private async erasable(turn: Turn): Promise<Removal[] | undefined> {
+  private async erasable(turn: Turn) {
     const names = await this.aside();
     if (names.length && !names.includes(this.layout.rowsName)) {
       const found = await this.findStale(names, async (read) => {
@@ -123,7 +124,14 @@ export abstract class LanceErasure extends LanceBeside {
     const held = await this.alone(turn);
     if (!held) return undefined;
     try {
-      return (await this.clearAside()) ? await this.removals() : undefined;
+      if (!(await this.clearAside())) return undefined;
+      // Pair the patch counts with exactly this manifest. A later save records
+      // its patch before committing it, so reading the two separately can hide
+      // a deletion. The upkeep lock keeps the manifest until we have read it.
+      return {
+        records: await this.removals(),
+        manifest: await newest(this.folderOf(this.layout.rowsName)),
+      };
     } finally {
       await held.release();
     }
@@ -234,10 +242,12 @@ export abstract class LanceErasure extends LanceBeside {
     // A sync that removed documents rewrites its files at once.
     const atOnce = o.removed;
     let due = unwritten(free);
+    let manifest: string | undefined;
     if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
       const found = await this.erasable(turn);
       if (!found) return this.removal();
-      held = found;
+      held = found.records;
+      manifest = found.manifest;
       due = unwritten(await freeOf(held));
       // A patch has its own deadline, unless this removal also takes its document.
       const removed = new Map<string, Set<string>>();
@@ -265,7 +275,8 @@ export abstract class LanceErasure extends LanceBeside {
     if (due.length > 0 && (await this.trimQueue())) {
       await this.forget(due);
       await this.settleLedger(due);
-      if ((await this.rewrite(turn, due)) === false) return this.removal();
+      if ((await this.rewrite(turn, due, { records: held, manifest })) === false)
+        return this.removal();
       // No earlier than its last versions, also when the clock was set back meanwhile.
       let rewrittenAt = Date.now();
       for (const name of await this.tablesHeld())
