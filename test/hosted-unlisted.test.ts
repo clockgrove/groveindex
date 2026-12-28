@@ -17,7 +17,7 @@ test("TwelveLabs sends the unlisted model for embeddings and tasks", async (t) =
   const names: string[] = [];
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
     names.push(JSON.parse(String(init.body)).model_name);
-    return Response.json({ data: [{ embedding }], _id: "task" });
+    return Response.json({ data: [{ embedding }], _id: "task", status: "processing" });
   });
   await hostedEmbedder({ ...options, route: "twelvelabs", vendor: "twelvelabs", model }).embedTexts(
     ["a"],
