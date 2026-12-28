@@ -118,16 +118,27 @@ function cohereCost(result: EmbedResult): RouteCost | undefined {
 }
 
 /** The provider option each vendor's model takes its size in; the Gateway hands it to whichever host it picks. */
-const GATEWAY_DIMENSION: Record<string, string> = {
-  openai: "dimensions",
-  google: "outputDimensionality",
-  cohere: "outputDimension",
-};
+const GATEWAY_DIMENSION = new Map([
+  ["alibaba", "dimensions"],
+  ["amazon", "dimensions"],
+  ["cohere", "outputDimension"],
+  ["google", "outputDimensionality"],
+  ["mistral", "outputDimension"],
+  ["openai", "dimensions"],
+  ["perplexity", "dimensions"],
+  ["voyage", "outputDimension"],
+]);
 
 export const gateway = sdkRoute("gateway", async (ctx) => {
+  const size = GATEWAY_DIMENSION.get(ctx.vendor);
+  if (!size) {
+    throw new GroveIndexError(
+      "invalid_input",
+      `Unknown gateway dimension option for ${ctx.vendor}`,
+    );
+  }
   const { createGateway } = await loadPeer<typeof import("@ai-sdk/gateway")>("@ai-sdk/gateway");
   const provider = createGateway({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
-  const size = GATEWAY_DIMENSION[ctx.vendor];
   return {
     model: textModel(provider, `${ctx.vendor}/${ctx.model}`),
     // No host is pinned: the Gateway picks any host serving the model, with zero data retention unless retention is "provider-terms".
@@ -137,7 +148,7 @@ export const gateway = sdkRoute("gateway", async (ctx) => {
         ...(ctx.retention === "zero" ? { zeroDataRetention: true } : {}),
         disallowPromptTraining: true,
       },
-      ...(size && resizable(catalogModel("gateway", ctx.vendor, ctx.model))
+      ...(resizable(catalogModel("gateway", ctx.vendor, ctx.model))
         ? { [ctx.vendor]: { [size]: ctx.dimension } }
         : {}),
     },

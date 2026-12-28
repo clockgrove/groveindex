@@ -1,4 +1,5 @@
 import { GroveIndexError } from "../../errors.ts";
+import { catalogModel, resizable } from "../catalog.ts";
 import { imageMime } from "../media.ts";
 import { loadPeer } from "../peer.ts";
 import { HttpStatusError, type RouteFactory } from "../route.ts";
@@ -14,8 +15,8 @@ interface SdkError {
  * (https://docs.mistral.ai/api/endpoint/embeddings). The request is EmbeddingRequest and the response
  * EmbeddingResponse in https://docs.mistral.ai/openapi.yaml: `input` is strings, or for the multimodal
  * model also `{type: "image_url", image_url: "data:<mime>;base64,..."}` chunks (the SDK's `imageUrl`).
- * The API reference has no video input for embeddings, so none is offered; `output_dimension` is not
- * sent. The key and server are passed explicitly, the SDK's own retries are off, and it reaches the
+ * The API reference has no video input for embeddings, so none is offered. Only fixed-size models
+ * omit `output_dimension`. The key and server are passed explicitly, the SDK's own retries are off, and it reaches the
  * network only through `ctx.fetch`, so MISTRAL_API_KEY is never used. At most two bounded retries
  * on 429, then the 429 reaches the core.
  */
@@ -59,10 +60,13 @@ export function mistralRoute(sleep: Sleep): RouteFactory {
         }),
         retryConfig: { strategy: "none" },
       });
+      const outputDimension = resizable(catalogModel("mistral", ctx.vendor, ctx.model))
+        ? ctx.dimension
+        : undefined;
       for (let attempt = 0; ; attempt++) {
         let res: Awaited<ReturnType<typeof client.embeddings.create>>;
         try {
-          res = await client.embeddings.create({ model: ctx.model, inputs });
+          res = await client.embeddings.create({ model: ctx.model, inputs, outputDimension });
         } catch (e) {
           const err = e as SdkError;
           if (err.statusCode !== 429) throw e;
