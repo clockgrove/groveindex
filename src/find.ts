@@ -389,6 +389,7 @@ export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): 
       const kind = MIX_KIND.get(signal) as MixList["kind"];
       return {
         kind,
+        space,
         match: kind === "pictures" ? matchOf(space) : undefined,
         passages: list.map((hit) => {
           rows.set(hit.row.key, hit.row);
