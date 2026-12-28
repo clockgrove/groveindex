@@ -13,7 +13,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
-import { GroveIndexError } from "./errors.ts";
+import { forCaller, GroveIndexError } from "./errors.ts";
 import { checkAllAlone } from "./remove-selector.ts";
 import { operation } from "./telemetry.ts";
 import { serverScope } from "./sandbox.ts";
@@ -156,15 +156,17 @@ function ok(data: Record<string, unknown>) {
 }
 
 function failure(e: unknown) {
-  const err = e instanceof GroveIndexError ? e : null;
-  const error = {
-    code: err?.code ?? "internal",
+  const told = e instanceof GroveIndexError ? forCaller(e) : undefined;
+  const error = told?.error ?? {
+    code: "internal",
     message: e instanceof Error ? e.message : String(e),
-    ...(err?.hint !== undefined && { hint: err.hint }),
-    details: err?.details ?? {},
+    details: {},
   };
   const op = operation();
-  if (op) op.outcome = error.code;
+  if (op) {
+    op.outcome = error.code;
+    op.folder = told?.folder;
+  }
   return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error }) }] };
 }
 

@@ -270,8 +270,9 @@ export class Ledger {
     } catch (error) {
       this.close();
       if (UNREADABLE.includes((error as { errcode?: number }).errcode ?? 0))
-        throw new GroveIndexError("store_corrupt", `The ledger in ${dir} is damaged.`, {
+        throw new GroveIndexError("store_corrupt", `The ledger of the index is damaged: ${dir}`, {
           hint: "Nothing was changed. Where the index has a copy in a bucket, go back to it with a new, empty folder: give that to `gidx serve --saved-in-copy`, or to `gidx adopt` for a copy that follows in the background. Else restore a backup.",
+          details: { path: dir },
           cause: error,
         });
       throw locked(error);

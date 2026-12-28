@@ -113,6 +113,8 @@ export class Operation {
   /** The collections of a find that names several. */
   collections?: string[];
   outcome = "ok";
+  /** The index folder that the outcome is about. */
+  folder?: string;
   /** What broke, when it was not an error GroveIndex answers with. */
   failure?: Failure;
   readonly embedding: { input: string; seconds: number }[] = [];

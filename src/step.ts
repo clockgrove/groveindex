@@ -25,7 +25,7 @@ import type { Price, SyncDocument, SyncRequest, SyncResult } from "./contract/sy
 import { syncFolders } from "./durable.ts";
 import { patchIndexed } from "./edits.ts";
 import { cacheKey, type Embedder, embedderKey, hostedOf } from "./embedder.ts";
-import { GroveIndexError, isDamage } from "./errors.ts";
+import { forCaller, GroveIndexError, isDamage, withoutBucketText } from "./errors.ts";
 import { textRequests } from "./hosted/embedder.ts";
 import {
   cacheMedia,
@@ -304,11 +304,10 @@ export interface StepOptions {
 const invalid = (message: string, details: Record<string, unknown> = {}) =>
   new GroveIndexError("invalid_input", message, { details });
 
-const shown = ({ code, message, hint }: GroveIndexError) => ({
-  code,
-  message,
-  ...(hint !== undefined && { hint }),
-});
+const shown = (thrown: GroveIndexError) => {
+  const { code, message, hint } = forCaller(thrown).error;
+  return { code, message, ...(hint !== undefined && { hint }) };
+};
 
 const typed = (error: unknown) =>
   error instanceof GroveIndexError
@@ -597,7 +596,8 @@ export class FolderSaves {
     const control = counts.control === "paused" && !counts.waiting ? undefined : counts.control;
     const outcome =
       control ?? (counts.waiting || behind ? "running" : counts.failed ? "failed" : "committed");
-    const copy = behind && !counts.waiting ? this.host.store.copy?.status().error : undefined;
+    const failing = behind && !counts.waiting ? this.host.store.copy?.status().error : undefined;
+    const copy = failing && withoutBucketText(failing);
     const blocked = outcome === "running" ? (copy ?? this.blocked) : undefined;
     return {
       job: counts.job,

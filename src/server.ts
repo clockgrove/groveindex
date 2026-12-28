@@ -27,10 +27,10 @@ import type { PutDocument } from "./contract/documents.ts";
 import { heldByKind, mediaKinds } from "./held-views.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, SourceReference } from "./contract/jobs.ts";
-import type { ServerRun } from "./contract/status.ts";
+import type { IndexStatus, ServerRun } from "./contract/status.ts";
 import type { SyncRequest, SyncView } from "./contract/sync.ts";
 import { toBase64 } from "./portable.ts";
-import { GroveIndexError } from "./errors.ts";
+import { forCaller, GroveIndexError, withoutBucketText } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
 import { passOn } from "./pass-on.ts";
 import { openForTexts } from "./parser.ts";
@@ -442,6 +442,7 @@ function errorBody(e: GroveIndexError): ErrorBody {
   if (op) {
     op.outcome = e.code;
     op.lockHolder = lockTimeouts.get(e);
+    op.folder = forCaller(e).folder;
   }
   return bodyOf(e);
 }
@@ -455,14 +456,18 @@ async function spacesOf(tenant: Tenant, collection: string) {
   return spaces.map(({ id, revision }) => ({ id, revision }));
 }
 
-const bodyOf = (e: GroveIndexError): ErrorBody => ({
-  error: {
-    code: e.code,
-    message: e.message,
-    ...(e.hint !== undefined && { hint: e.hint }),
-    details: e.details,
-  },
-});
+const bodyOf = (e: GroveIndexError): ErrorBody => ({ error: forCaller(e).error });
+
+/** The status for a key that does not run the server: that the bucket fails, not what it says. */
+function statusWithoutBucketText(status: IndexStatus): IndexStatus {
+  const plain = <T extends { error?: { code: string; message: string } }>(part: T): T =>
+    part.error ? { ...part, error: withoutBucketText(part.error) } : part;
+  return {
+    ...status,
+    ...(status.copy && { copy: plain(status.copy) }),
+    ...(status.backup && { backup: plain(status.backup) }),
+  };
+}
 
 const bearer = (header = "") => /^Bearer (.+)$/i.exec(header)?.[1] ?? "";
 
@@ -666,6 +671,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       latencyMs: Math.round(op.ms),
       status: disconnected ? 499 : c.res.status,
       outcome: op.outcome,
+      folder: op.folder,
       failure: disconnected ? undefined : op.failure,
       lockHolder: disconnected ? undefined : op.lockHolder,
       usage: op.usage,
@@ -929,11 +935,14 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
             ...(partLimit !== undefined && { partLimit }),
           });
         }
-        case "status":
+        case "status": {
+          const status = await index.status(request);
+          const { scope, collections } = c.var.key;
           return c.json({
-            ...(await index.status(request)),
+            ...(scope === "write" && !collections ? status : statusWithoutBucketText(status)),
             ...(o.run && { server: o.run }),
           });
+        }
         case "pending":
           return c.json(await index.pending(request));
         case "held-views":

@@ -10,12 +10,12 @@ import { LanceTables } from "./tables.ts";
 /** What SQLite's file beside the ledger grows to before it is folded in: 1,000 pages of 4 KiB. */
 const LEDGER_ROOM = 4 * 1024 * 1024;
 const fullDisk = (dir: string, free: number, needed: number) =>
-  new GroveIndexError("disk_full", `The disk of the index folder ${dir} is almost full.`, {
+  new GroveIndexError("disk_full", `The disk of the index folder is almost full: ${dir}`, {
     hint: "Free some space or grow the disk, then send the documents again. Searches and removals go on.",
     details: { path: dir, freeBytes: free, neededBytes: needed },
   });
 const overLimit = (dir: string, free: number, needed: number, limitBytes: number) =>
-  new GroveIndexError("disk_full", `The index folder ${dir} has almost reached its disk limit.`, {
+  new GroveIndexError("disk_full", `The index folder has almost reached its disk limit: ${dir}`, {
     hint: "Raise the limit or remove documents, then send the documents again. Searches and removals go on.",
     details: { path: dir, freeBytes: free, neededBytes: needed, limitBytes },
   });
