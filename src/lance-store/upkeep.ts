@@ -38,6 +38,9 @@ const FEW_ROWS = 64;
 /** How often a first upkeep takes a table's rows in beside the saves when a save wins each time. */
 const BESIDE_TRIES = 3;
 
+/** A longer wait would overflow the timer, which then ends at once. An early look sets the next. */
+const untilLook = (at: number) => Math.min(Math.max(0, at - Date.now()) + 1000, 2 ** 31 - 1);
+
 export abstract class LanceUpkeep extends LanceErasure {
   // Defined by the subjects that build on this one.
   abstract suspect(error: unknown): Promise<boolean>;
@@ -121,14 +124,11 @@ export abstract class LanceUpkeep extends LanceErasure {
     if (this.closed || (this.lookTimer && this.lookAt <= at)) return;
     clearTimeout(this.lookTimer);
     this.lookAt = at;
-    this.lookTimer = setTimeout(
-      () => {
-        this.lookTimer = undefined;
-        this.lookDue = true;
-        this.upkeepSoon();
-      },
-      Math.max(0, at - Date.now()) + 1000,
-    ).unref();
+    this.lookTimer = setTimeout(() => {
+      this.lookTimer = undefined;
+      this.lookDue = true;
+      this.upkeepSoon();
+    }, untilLook(at)).unref();
   }
   private lookAt = 0;
 
@@ -219,13 +219,10 @@ export abstract class LanceUpkeep extends LanceErasure {
     if (this.closed || (this.tendTimer && this.tendAt <= at)) return;
     clearTimeout(this.tendTimer);
     this.tendAt = at;
-    this.tendTimer = setTimeout(
-      () => {
-        this.tendTimer = undefined;
-        this.upkeepSoon();
-      },
-      Math.max(0, at - Date.now()) + 1000,
-    ).unref();
+    this.tendTimer = setTimeout(() => {
+      this.tendTimer = undefined;
+      this.upkeepSoon();
+    }, untilLook(at)).unref();
   }
 
   /**
