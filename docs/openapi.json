@@ -2818,6 +2818,14 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "skipWordEmbedding": {
+            "description": "Collections that skip paid word embedding when embedQuery is omitted.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
         "required": ["collections"],
