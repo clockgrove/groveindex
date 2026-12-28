@@ -1,3 +1,4 @@
+import { mediaLayout, missingMedia, textImage } from "./text-image.ts";
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
@@ -148,7 +149,9 @@ export async function loadEmbedder(
   if (typeof o.embedder === "object") return o.embedder;
   return o.embedder === "scripted"
     ? new ScriptedEmbedder()
-    : lazyEmbedder(MODEL_MANIFEST, "image", () => loadSiglip2(o.models ?? defaultModelsDir()));
+    : textImage()
+      ? mediaLayout("image")
+      : lazyEmbedder(MODEL_MANIFEST, "image", () => loadSiglip2(o.models ?? defaultModelsDir()));
 }
 
 /** The audio–text space public audio is ranked in; without it an audio search cannot run. */
@@ -185,6 +188,7 @@ export function publicSurface(
     search: async (query) => {
       // a dry run makes no request and embeds nothing: it needs no model
       if (query.dryRun === true) return searchPublic(query, { providers });
+      if (textImage()) throw missingMedia();
       // audio is ranked in the audio space alone: the image model is not loaded for it
       if (query.media === "audio") {
         return searchPublic(query, {
@@ -291,7 +295,9 @@ export async function openSurfaceIndex(
   const audio =
     o.embedder === "scripted"
       ? {}
-      : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
+      : textImage()
+        ? { spaces: localModels ? [mediaLayout("audio")] : [] }
+        : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
   // Pending and sync share the source views across spaces. Hosted text must
   // keep its character-sized inputs and cache keys.
   const defaults =
@@ -564,6 +570,7 @@ export interface WebIndexOptions {
 type Skipped = { skipped: { url: string; reason: string }[] };
 
 function webSourceFor(index: Index, o: WebIndexOptions, skipped: Skipped["skipped"]) {
+  if (textImage() && !o.capture && !o.captureWith) throw missingMedia();
   const stateDir = o.state ?? defaultStateDir();
   return webSource({
     ...(o.urls !== undefined && { urls: o.urls }),

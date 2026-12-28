@@ -39,6 +39,7 @@ import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "./keys.ts";
+import { imageInventory } from "./image-inventory.ts";
 import { readSettings } from "./serve-settings.ts";
 import { keepWarming, type ServerOptions, startServer } from "./server.ts";
 import { copyOf, serverStore } from "./tenant.ts";
@@ -397,6 +398,7 @@ function ownRun(o: ServeFlags, env: NodeJS.ProcessEnv = process.env): ServerRun 
   const { CLOUDFLARE_REGION: region, CLOUDFLARE_LOCATION: location } = env;
   const wanted = o.wantedRegion;
   const run: ServerRun = {
+    ...imageInventory(env.GROVEINDEX_VARIANT),
     ...(o.restarts !== undefined && { restarts: parseCount("--restarts", o.restarts) }),
     ...(region && { region }),
     ...(location && { location }),

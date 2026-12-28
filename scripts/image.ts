@@ -1,7 +1,7 @@
 /**
- * Builds the server's images: `node scripts/image.ts [full|slim] [--tarball <file>] [docker build
+ * Builds the server's images: `node scripts/image.ts [full|slim|text] [--tarball <file>] [docker build
  * flags]`. Without a tarball it packs this checkout. The tags are the version, and the version with
- * `-slim`. Each image is also `groveindex:built`, with the same ending: the recipes take that name
+ * `-slim` or `-text`. Each image is also `groveindex:built`, with the same ending: the recipes take that name
  * from a checkout whose version they would refuse, as it is that of the release before.
  */
 import { spawnSync } from "node:child_process";
@@ -11,7 +11,9 @@ import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 const args = process.argv.slice(2);
-const targets = ["full", "slim"].includes(args[0]!) ? [args.shift()!] : ["slim", "full"];
+const targets = ["full", "slim", "text"].includes(args[0]!)
+  ? [args.shift()!]
+  : ["slim", "text", "full"];
 const at = args.indexOf("--tarball");
 const [, tarball] = at < 0 ? [] : args.splice(at, 2);
 
@@ -34,7 +36,7 @@ try {
     (name) => `${name}@${manifest.devDependencies[name]}`,
   );
   for (const target of targets) {
-    const suffix = target === "slim" ? "-slim" : "";
+    const suffix = target === "full" ? "" : `-${target}`;
     const tag = `ghcr.io/clockgrove/groveindex:${manifest.version}${suffix}`;
     const file = join(root, "deploy/image/Dockerfile");
     const packagesArg = `PACKAGES=${packages.join(" ")}`;

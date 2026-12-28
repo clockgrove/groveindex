@@ -32,6 +32,9 @@ export interface StatusOptions extends ReadOptions {
 }
 
 export interface ServerRun {
+  /** The server image and the model folders it ships, regardless of active settings. */
+  image?: "full" | "slim" | "text";
+  localModels?: string[];
   /** How many times the server stopped by itself and was started again. */
   restarts?: number;
   /** Where it runs, by the names of Cloudflare, or of another host that gives them. */

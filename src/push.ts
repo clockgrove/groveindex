@@ -1,3 +1,4 @@
+import { missingMedia, textImage } from "./text-image.ts";
 /**
  * The canonical document: what GroveIndex makes of markdown or file bytes an agent hands it, so
  * every backend indexes the same views under the same version.
@@ -267,6 +268,11 @@ function prepare(
 export async function canonicalizePut(...args: Parameters<typeof prepare>) {
   const input = prepare(...args);
   const { doc, kind, body, assets } = input;
+  if (
+    textImage() &&
+    (/^(image|audio|video)\//.test(bare(input.mediaType)) || doc.screenshot !== undefined)
+  )
+    throw missingMedia();
   if (kind !== "text") return finish(input);
   const type = bare(input.mediaType);
   // Only inline text chooses a converter. A file or fetched source can be mislabelled.

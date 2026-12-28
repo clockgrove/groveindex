@@ -1,3 +1,4 @@
+import { refusedMedia } from "../text-image.ts";
 /** Writes pushed documents. */
 import { outside } from "../deadline.ts";
 import type { PutDocument, PutOptions, PutWritten } from "../contract/documents.ts";
@@ -31,22 +32,27 @@ async function converted(
   const sent: Awaited<ReturnType<typeof readPut>>[] = [];
   for (const d of given) {
     const read = await staged("convert", () => outside(() => readPut(d, limit, within)));
-    sent.push(read);
-    const { source, loaded, warnings } = await staged("convert", () =>
-      outside(() =>
-        canonicalizePut(
-          read.doc,
-          index.o.fields,
-          options,
-          limit,
-          read.sourcePath,
-          index.passageModel,
+    try {
+      const { source, loaded, warnings } = await staged("convert", () =>
+        outside(() =>
+          canonicalizePut(
+            read.doc,
+            index.o.fields,
+            options,
+            limit,
+            read.sourcePath,
+            index.passageModel,
+          ),
         ),
-      ),
-    );
-    docs.push(source);
-    canonical.set(source.id, loaded);
-    for (const { code, message } of warnings) unread.push({ id: source.id, code, message });
+      );
+      sent.push(read);
+      docs.push(source);
+      canonical.set(source.id, loaded);
+      for (const { code, message } of warnings) unread.push({ id: source.id, code, message });
+    } catch (error) {
+      if (given.length === 1 || !refusedMedia(error)) throw error;
+      unread.push({ id: d.id, code: error.code, message: error.message });
+    }
   }
   return { canonical, docs, unread, sent };
 }
@@ -73,6 +79,16 @@ export async function put(
     }
   }
   const { canonical, docs, unread, sent } = await converted(index, given, options, within);
+  if (docs.length === 0 && unread.length)
+    return {
+      writtenIds: [],
+      unchangedIds: [],
+      embeddedImages: 0,
+      embeddedAudio: 0,
+      embeddedTexts: 0,
+      transcribedS: 0,
+      unread,
+    };
   const folder = index.folderStore && (await folderSaves(index));
   const lock = folder ? { release: async () => {} } : await index.engine.acquireWriter();
   try {
@@ -107,6 +123,7 @@ export async function put(
     }
     if (folder) {
       // Written to the ledger first. A step, this program's or another's, commits them.
+      const refused = unread.filter(({ id }) => !canonical.has(id));
       const prepared = docs.map((doc) => ({
         doc,
         loaded: canonical.get(doc.id) as LoadedDocument,
@@ -116,6 +133,7 @@ export async function put(
       canonical.clear();
       docs.length = 0;
       const saved = await folder.put(sent, prepared, options);
+      saved.unread.push(...refused);
       return {
         writtenIds: saved.written,
         unchangedIds: saved.unchanged,

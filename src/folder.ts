@@ -1,3 +1,4 @@
+import { textImage, missingMedia } from "./text-image.ts";
 /**
  * A plain folder as a source: each file is a document whose id is its path relative to the folder.
  * An image file (png, jpg, jpeg, webp, gif) is one image view, followed by the text views
@@ -455,6 +456,14 @@ export function folderSource(
     },
     async load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument> {
       const ext = extname(doc.path).slice(1).toLowerCase();
+      if (textImage() && ["audio", "image", "video"].includes(String(doc.fields?.media))) {
+        return {
+          bytes: new Uint8Array(),
+          sha256: sha256Hex("unread"),
+          views: [],
+          problem: { ...problemOf(missingMedia()), again: true },
+        };
+      }
       const abs = resolveInside(root, doc.path);
       let s: Stats;
       let media: "audio" | "video" | undefined;

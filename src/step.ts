@@ -1,3 +1,4 @@
+import { missingMedia, refusedMedia, textImage } from "./text-image.ts";
 /**
  * The saves of an index kept in a folder. Every save, removal and job is written to the folder's
  * ledger first. One step then takes waiting documents under the folder's step lock, converts and
@@ -318,9 +319,11 @@ function failureFor(error: unknown): Failure {
 }
 
 const fromLedger = ({ code, details }: Failure) =>
-  new GroveIndexError(code, `The document could not be indexed (${code}).`, {
-    ...(details && { details }),
-  });
+  code === "model_missing" && details?.reason === "text_image"
+    ? missingMedia()
+    : new GroveIndexError(code, `The document could not be indexed (${code}).`, {
+        ...(details && { details }),
+      });
 
 /** The wait before the next try when a service was busy or down, which says nothing of the document. */
 function busyFor(error: unknown): number | undefined {
@@ -1780,14 +1783,14 @@ export class FolderSaves {
    * together.
    */
   private async failed(ledger: Ledger, row: Waiting, error: unknown, at = Date.now()) {
-    if (lacking(error) && !this.waited.has(row.seq)) {
+    if (!refusedMedia(error) && lacking(error) && !this.waited.has(row.seq)) {
       // Another program has what this one lacks. No try is counted.
       this.pauses.set(row.seq, at + RETRY_MS);
       return;
     }
     const direct = this.waited.has(row.seq);
     const busy = busyFor(error);
-    const again = !direct && (busy !== undefined || row.tries + 1 < TRIES);
+    const again = !refusedMedia(error) && !direct && (busy !== undefined || row.tries + 1 < TRIES);
     if (direct) this.results.set(row.seq, { error });
     await this.drop(
       ledger.write(() => {
@@ -1856,6 +1859,8 @@ export class FolderSaves {
   ): Promise<Opened> {
     const { host } = this;
     prepared ??= await this.read(row, files);
+    if (textImage() && prepared.loaded.views.some((v) => modalityOf(viewKind(v)) !== "text"))
+      throw missingMedia();
     const { doc: sent, warnings = [] } = prepared;
     const facts = factsOf(row);
     const { patched } = facts as Patched;

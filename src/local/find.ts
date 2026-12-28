@@ -1,3 +1,4 @@
+import { layoutOnly, missingMedia, textImage } from "../text-image.ts";
 /** A search. */
 import { markdownToText } from "@clockgrove/groveconvert";
 import { checkDeadline } from "../deadline.ts";
@@ -52,6 +53,7 @@ import { recordTerms, exampleVectors } from "./examples.ts";
 export async function readFind(index: IndexState, q: FindQuery): Promise<FindResult> {
   const fields = index.o.fields;
   const examples = q.like === undefined ? [] : [q.like].flat();
+  if (textImage() && examples.some((ex) => "image" in ex || "audio" in ex)) throw missingMedia();
   const page = searchPage(q);
   const { limit, mode } = page;
   await index.engine.assertSameEmbedder({ sameTablesOnly: true });
@@ -92,7 +94,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     const embedded = await staged("embed", () =>
       Promise.all(
         free.map(async (e) =>
-          (await index.store.mayHold?.(kindsRanked(e, index.spaces))) === false
+          layoutOnly(e) || (await index.store.mayHold?.(kindsRanked(e, index.spaces))) === false
             ? [NOTHING_HELD]
             : embedWords(e, words),
         ),

@@ -30,7 +30,7 @@ if (inR2 && store && bucket && store !== bucket) {
 }
 const embedder = String(vars.GROVEINDEX_EMBEDDER ?? "");
 const local = embedder === "" || [embedder, vars.GROVEINDEX_NEXT_EMBEDDER].includes("siglip2");
-const image = local ? "full" : "slim";
+const image = /^FROM text$/m.test(dockerfile) ? "text" : local ? "full" : "slim";
 const chosen = dockerfile.replace(/^FROM (full|slim)$/m, `FROM ${image}`);
 if (chosen !== dockerfile) writeFileSync("Dockerfile", chosen);
 console.log(`GroveIndex image: ${image}`);
