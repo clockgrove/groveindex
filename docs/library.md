@@ -625,7 +625,7 @@ A store is a folder, `{ dir, copy?, diskLimit? }`, or `{ memory: true }`. `diskL
 - `documents` is how many documents the collection holds. A store keeps one documents table for each set of embedders, and the count is of one, never a sum: `Index.collections()` counts in the index's own, as `status().documents` does, and `listCollections` takes, for each collection, the one written last. `builtFrom` comes from the same table.
 - `builtFrom` is `{ head, at }`, or `null` when none is recorded.
 
-It never writes: an empty store, or a folder that does not exist, lists `[]`. `Index.collections()` returns the listing of the index's own store.
+Listing never writes. An empty store or a missing folder gives `[]`. If the folder cannot be read, the error names the folder and gives the reason. `Index.collections()` returns the listing of the index's own store.
 
 ## Server and blob source
 

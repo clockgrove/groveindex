@@ -44,13 +44,7 @@ export async function listCollections(
     if ("collections" in store) return describe(store);
     if ("memory" in store) return describe(new MemoryStore());
     const { dir } = store;
-    if (
-      !(await stat(dir).then(
-        () => true,
-        () => false,
-      ))
-    )
-      return [];
+    if (!(await stat(dir, { throwIfNoEntry: false }))) return [];
     checkDeadline();
     const lance = await LanceStore.open(dir, { embedders: [], fields: {}, ...o });
     try {
