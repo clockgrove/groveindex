@@ -20,7 +20,7 @@ import { sharedSession } from "./session.ts";
 export abstract class LanceFolder {
   // Defined by the subjects that build on this one.
   protected abstract highestSeq(): Promise<number>;
-  protected abstract quiet<T>(work: () => Promise<T>): Promise<T>;
+  protected abstract quiet<T>(work: () => Promise<T>, upkeep?: Held | "waiting"): Promise<T>;
 
   readonly pendingHashes: NonNullable<Store["pendingHashes"]> = new WeakMap();
   readonly dir: string;
@@ -126,7 +126,7 @@ export abstract class LanceFolder {
   }
 
   /** Finishes the drop of tables that a reset was killed in. Called with the step lock held. */
-  private async finishDrops(): Promise<void> {
+  private async finishDrops(upkeep?: Held | "waiting"): Promise<void> {
     if (!existsSync(join(this.dir, "ledger.db"))) return;
     const ledger = await this.bare();
     if (!ledger.facts(DROPPING).length) return;
@@ -143,7 +143,7 @@ export abstract class LanceFolder {
         for (const name of names) ledger.fact(DROPPING + name, false);
         ledger.dropped(names);
       });
-    });
+    }, upkeep);
   }
 
   /**
@@ -178,11 +178,15 @@ export abstract class LanceFolder {
    */
   async hold(o: { signal?: AbortSignal } = {}): Promise<{ release(): Promise<void> }> {
     await mkdir(this.dir, { recursive: true });
-    const held = this.took(await staged("lock", () => this.waited("step", o.signal)));
+    return this.took(await staged("lock", () => this.waited("step", o.signal)));
+  }
+
+  /** Only hand a step to its caller once the previous writer's drops are complete. */
+  private async ready(held: Held, upkeep?: Held | "waiting"): Promise<Held> {
     try {
-      await this.finishDrops();
+      await this.finishDrops(upkeep);
     } catch (error) {
-      await held.release();
+      held.release();
       throw error;
     }
     return held;
@@ -211,14 +215,14 @@ export abstract class LanceFolder {
   }
 
   /** As `hold`, or nothing when another program holds the lock or waits for it. */
-  async tryHold(work?: string): Promise<{ release(): Promise<void> } | undefined> {
+  async tryHold(work?: string, upkeep?: Held): Promise<{ release(): Promise<void> } | undefined> {
     await mkdir(this.dir, { recursive: true });
     const held = tryLock(this.dir, "step", work);
-    return held && this.took(held);
+    return held && this.took(held, upkeep);
   }
 
-  protected took(held: Held) {
-    const slot = { held };
+  protected async took(held: Held, upkeep?: Held | "waiting") {
+    const slot = { held: await this.ready(held, upkeep) };
     this.slots.push(slot);
     return {
       release: async () => {
@@ -236,7 +240,7 @@ export abstract class LanceFolder {
     slot.held.release();
     // Nothing is held while it waits.
     slot.held = { release() {} };
-    slot.held = await this.waited("step");
+    slot.held = await this.ready(await this.waited("step"));
   }
 
   /** The name of the table that holds the documents. */
