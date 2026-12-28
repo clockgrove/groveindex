@@ -1,4 +1,5 @@
 /** What jobs and saves need of the index. */
+import { bodyKind } from "../media-type.ts";
 import type { SyncRequest } from "../contract/sync.ts";
 import { hostedOf } from "../embedder.ts";
 import { startOver } from "../find.ts";
@@ -63,7 +64,7 @@ export function jobHost(index: IndexState, store: LanceStore): JobHost {
     cacheSent: (request, into) => cacheSent(index, request, single(request).docs, into),
     checkPut: (mediaType, { transcriber }) => {
       const t = index.o.transcriber;
-      if (t && gated(t) && transcriber !== t.id && mediaType?.startsWith("audio/"))
+      if (t && gated(t) && transcriber !== t.id && bodyKind(mediaType) === "audio")
         throw transcriberNotNamed(t, "put");
     },
     price: async (doc, loaded) =>

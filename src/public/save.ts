@@ -1,3 +1,4 @@
+import { bareMediaType } from "../media-type.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, posix, resolve } from "node:path";
 import { mediaKind } from "../media.ts";
@@ -73,7 +74,7 @@ export function serializeProvenance(fields: Record<string, unknown>): string {
 }
 
 function extensionOf(contentType: string | null, url: string, audio: boolean): string {
-  const type = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+  const type = bareMediaType(contentType);
   const known = audio ? AUDIO_TYPES[type] : EXTENSIONS[type];
   if (known !== undefined) return known;
   try {

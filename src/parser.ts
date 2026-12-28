@@ -77,7 +77,16 @@ export type Request = { name: string } & (
 /** What the sandbox holds: these sources and packages, and the tokenizer's folder. */
 export function runtime(tokenizer?: string) {
   modules ??= nodeRuntime(
-    ["parser-worker", "parser-work", "errors", "cut", "passages", "canonical", "version"],
+    [
+      "parser-worker",
+      "parser-work",
+      "errors",
+      "cut",
+      "media-type",
+      "passages",
+      "canonical",
+      "version",
+    ],
     ["@clockgrove/groveconvert", "ajv", "ajv-formats", "@huggingface/tokenizers"],
   );
   if (tokenizer === undefined) return modules;

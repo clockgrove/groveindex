@@ -1,3 +1,4 @@
+import { bodyKind } from "./media-type.ts";
 import { markdownToText } from "@clockgrove/groveconvert";
 import type {
   Anchor as CanonicalAnchor,
@@ -7,8 +8,6 @@ import type {
 import { plainDocument } from "./canonical.ts";
 import { passages, type Passage, type PassageModel } from "./passages.ts";
 import type { Anchor, LoadedView } from "./source.ts";
-
-export const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 /** What cutting a document gives: its text views, and where each of its pictures stands. */
 export interface Cut {
@@ -143,7 +142,7 @@ export function cutDocument(doc: CanonicalDocument, id = "", model?: PassageMode
 
   const pictures: (Anchor | undefined)[] = [];
   for (const asset of doc.assets) {
-    if (!IMAGE_TYPES.has(asset.mediaType)) continue;
+    if (bodyKind(asset.mediaType) !== "image") continue;
     const explicit = asset.anchor === undefined ? undefined : anchorById.get(asset.anchor);
     const at = markdown.indexOf(asset.name);
     pictures.push(

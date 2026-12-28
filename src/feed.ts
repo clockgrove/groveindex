@@ -8,6 +8,7 @@
  * A timed transcript (VTT, SRT, or any marked `rel="captions"`) becomes the episode's transcript
  * views, so the transcriber does not run; an untimed one joins its text as one text view.
  */
+import { bareMediaType } from "./media-type.ts";
 import { checkDeadline, readOptions } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
 import { readInside } from "./inside.ts";
@@ -90,9 +91,6 @@ function tidy(text: string): string {
     .trim();
 }
 
-const mimeType = (t: string | undefined): string =>
-  (t ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-
 function mediaOf(type: string): string {
   const top = type.split("/")[0] ?? "";
   return top === "" ? "unknown" : top;
@@ -147,7 +145,7 @@ async function parseCues(body: string, url: string, type?: "vtt" | "srt"): Promi
 
 /** How a transcript is read: `vtt`, `srt` and `json` are timed, anything else is plain text. */
 function timedKind(t: TranscriptRef): "vtt" | "srt" | "json" | undefined {
-  const type = mimeType(t.type);
+  const type = bareMediaType(t.type);
   if (VTT_TYPES.includes(type)) return "vtt";
   if (SRT_TYPES.includes(type)) return "srt";
   if (JSON_TYPES.includes(type)) return "json";
@@ -230,7 +228,7 @@ export function feedSource(o: FeedSourceOptions): Source {
       const encUrlRaw: unknown = atom ? enc?.href : enc?.url;
       if (typeof encUrlRaw !== "string" || encUrlRaw === "") continue;
       const encUrl = absolute(encUrlRaw, feedUrl);
-      const type = mimeType(enc?.type);
+      const type = bareMediaType(enc?.type);
       const length = typeof enc?.length === "number" ? enc.length : undefined;
       const guid: string = (atom ? item.id : item.guid?.value) || encUrl;
       const link: string | undefined = atom
@@ -251,7 +249,7 @@ export function feedSource(o: FeedSourceOptions): Source {
         .filter((t) => typeof t.url === "string" && t.url !== "")
         .map((t) => ({
           url: absolute(t.url, feedUrl),
-          type: mimeType(t.type),
+          type: bareMediaType(t.type),
           ...(typeof t.rel === "string" ? { rel: t.rel } : {}),
         }));
       const metadata: EpisodeMeta = {
@@ -288,7 +286,7 @@ export function feedSource(o: FeedSourceOptions): Source {
       .map((t) => ({ t, kind: timedKind(t) }))
       .filter((c): c is { t: TranscriptRef; kind: "vtt" | "srt" | "json" } => c.kind !== undefined);
     const rank = (c: { t: TranscriptRef; kind: string }) => {
-      const type = mimeType(c.t.type);
+      const type = bareMediaType(c.t.type);
       if (VTT_TYPES.includes(type)) return 0;
       if (SRT_TYPES.includes(type)) return 1;
       if (JSON_TYPES.includes(type)) return 2;
@@ -300,7 +298,8 @@ export function feedSource(o: FeedSourceOptions): Source {
       const text = Buffer.from(await cache.read(got)).toString("utf8");
       // GroveConvert tells JSON by its shape, and so captions whose kind the feed does not say.
       const named =
-        VTT_TYPES.includes(mimeType(pick.t.type)) || SRT_TYPES.includes(mimeType(pick.t.type));
+        VTT_TYPES.includes(bareMediaType(pick.t.type)) ||
+        SRT_TYPES.includes(bareMediaType(pick.t.type));
       const cues = await parseCues(
         text,
         pick.t.url,
@@ -321,7 +320,7 @@ export function feedSource(o: FeedSourceOptions): Source {
     const got = await cache.get(plain.url, { maxBytes: MAX_BYTES });
     const raw = Buffer.from(await cache.read(got)).toString("utf8");
     // Only an HTML transcript has markup to read; any other is kept as its text.
-    const text = HTML_TYPES.includes(mimeType(plain.type)) ? htmlToText(raw) : tidy(raw);
+    const text = HTML_TYPES.includes(bareMediaType(plain.type)) ? htmlToText(raw) : tidy(raw);
     return {
       hashes: [got.sha256],
       views: text === "" ? [] : [{ view: "transcript", kind: "text" as const, text }],
