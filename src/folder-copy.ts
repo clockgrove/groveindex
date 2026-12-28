@@ -146,7 +146,7 @@ export type Confirmed = Exclude<Until, "tidied">;
 /** The client reports a failed upload through its error. Its own lines on the console say it twice. */
 const quiet = { trace() {}, debug() {}, info() {}, warn() {}, error() {} };
 
-function decodeAddress(uri: string, value = uri): string {
+function decodeAddress(uri: string, value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
@@ -158,20 +158,14 @@ function decodeAddress(uri: string, value = uri): string {
   }
 }
 
-/** The bucket a copy's settings name. One client serves the program's whole life. */
-export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { close(): void } {
-  const options = storageOptions(settings, settings.env ?? process.env);
-  let root: URL | undefined;
-  let endpoint: URL | undefined;
-  try {
-    root = new URL(settings.uri);
-    endpoint = options.endpoint ? new URL(options.endpoint) : undefined;
-  } catch {}
+function copyTarget(settings: PlaceSettings, what: string): Bucket["target"] {
+  const root = URL.parse(settings.uri);
+  const endpoint = settings.options?.endpoint ? URL.parse(settings.options.endpoint) : undefined;
   const local = endpoint && ["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname);
   if (
     root?.protocol !== "s3:" ||
     !root.hostname ||
-    (options.endpoint &&
+    (settings.options?.endpoint &&
       endpoint?.protocol !== "https:" &&
       !(endpoint?.protocol === "http:" && local))
   )
@@ -187,6 +181,13 @@ export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { c
   while (path[start] === "/") start++;
   while (end > start && path[end - 1] === "/") end--;
   const prefix = path.slice(start, end);
+  return (key) => ({ Bucket: root.hostname, Key: prefix ? `${prefix}/${key}` : key });
+}
+
+/** The bucket a copy's settings name. One client serves the program's whole life. */
+export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { close(): void } {
+  const options = storageOptions(settings, settings.env ?? process.env);
+  const target = copyTarget(settings, what);
   const client = new S3Client({
     ...(options.endpoint && { endpoint: options.endpoint, forcePathStyle: true }),
     region: options.region ?? "us-east-1",
@@ -209,20 +210,20 @@ export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { c
   );
   return {
     client,
-    target: (key) => ({ Bucket: root.hostname, Key: prefix ? `${prefix}/${key}` : key }),
+    target,
     close: () => client.destroy(),
   };
 }
 
 /** Whether one of two places lies in the other. */
 function within(a: PlaceSettings, b: PlaceSettings): boolean {
-  const root = ({ uri }: PlaceSettings) => {
-    let whole = decodeAddress(uri);
-    while (whole.endsWith("/")) whole = whole.slice(0, -1);
-    return `${whole}/`;
-  };
   if ((a.options?.endpoint ?? "") !== (b.options?.endpoint ?? "")) return false;
-  return root(a).startsWith(root(b)) || root(b).startsWith(root(a));
+  const copy = copyTarget(a, "copy")("");
+  const backup = copyTarget(b, "place for snapshots")("");
+  return (
+    copy.Bucket === backup.Bucket &&
+    (copy.Key.startsWith(backup.Key) || backup.Key.startsWith(copy.Key))
+  );
 }
 
 /** The place of a copy's snapshots, when the settings name one. */
