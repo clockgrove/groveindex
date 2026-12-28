@@ -86,6 +86,10 @@ it("rejects contract fields omitted from the answer schemas", async (t) => {
     { cwd: dir, encoding: "utf8" },
   );
   assert.notEqual(result.status, 0, result.stderr || result.stdout);
+  const diagnostics = result.stdout
+    .split(/\r?\n(?=\S)/)
+    .filter((message) => message.includes("answers.ts("))
+    .join("\n");
   for (const field of [
     "extraStatus",
     "extraDescription",
@@ -94,6 +98,6 @@ it("rejects contract fields omitted from the answer schemas", async (t) => {
     "extraPending",
     "extraQueued",
   ]) {
-    assert.match(result.stdout, new RegExp(`answers[.]ts.*\\b${field}\\b`));
+    assert.match(diagnostics, new RegExp(`\\b${field}\\b`));
   }
 });
