@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { loadRoute, rateLimitedFrom, ROUTE_NAMES } from "../src/hosted/route.ts";
-
 import { waitMs } from "../src/hosted/routes/retry.ts";
 
 it("local waits and reported delays agree before the retry cap", () => {
@@ -31,11 +30,15 @@ for (const name of [...ROUTE_NAMES, "cloudflare vendor", "submit", "poll"] as co
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.UTC(2026, 0, 1) });
     // Advance through retry sleeps, leaving longer SDK request timeouts alone.
     const schedule = globalThis.setTimeout;
-    t.mock.method(globalThis, "setTimeout", (fn: () => void, ms: number, ...args: unknown[]) => {
-      const timer = schedule(fn, ms, ...args);
-      if (ms <= 10_000) queueMicrotask(() => t.mock.timers.tick(ms));
-      return timer;
-    });
+    t.mock.method(
+      globalThis,
+      "setTimeout",
+      (fn: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
+        const timer = schedule(fn, ms, ...args);
+        if (ms <= 10_000) queueMicrotask(() => t.mock.timers.tick(ms));
+        return timer;
+      },
+    );
     const calls: number[] = [];
     let headers: Record<string, string> = {};
     const limited = () => {

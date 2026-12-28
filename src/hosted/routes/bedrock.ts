@@ -94,6 +94,20 @@ interface SdkError {
   $response?: { headers?: Record<string, string> };
 }
 
+function mapThrottle<Input, Output>(next: (args: Input) => Promise<Output>) {
+  return async (args: Input) => {
+    try {
+      return await next(args);
+    } catch (e) {
+      const err = e as SdkError;
+      if (err.$metadata?.httpStatusCode === 429 || err.name === "ThrottlingException") {
+        throw new HttpStatusError(429, err.$response?.headers ?? {});
+      }
+      throw e;
+    }
+  };
+}
+
 const rejecting = (what: string) => async () => {
   throw new GroveIndexError("credential_missing", `${what} is not given for the bedrock route`);
 };
@@ -152,20 +166,11 @@ export const bedrock = (ctx: RouteContext): RouteClient => {
     } as never);
     // Hand throttling to our bounded wait before Smithy can shorten it. Other
     // failures still use the SDK's standard retry strategy.
-    client.middlewareStack.addRelativeTo(
-      (next) => async (args) => {
-        try {
-          return await next(args);
-        } catch (e) {
-          const err = e as SdkError;
-          if (err.$metadata?.httpStatusCode === 429 || err.name === "ThrottlingException") {
-            throw new HttpStatusError(429, err.$response?.headers ?? {});
-          }
-          throw e;
-        }
-      },
-      { name: "providerWait", relation: "after", toMiddleware: "retryMiddleware" },
-    );
+    client.middlewareStack.addRelativeTo(mapThrottle, {
+      name: "providerWait",
+      relation: "after",
+      toMiddleware: "retryMiddleware",
+    });
     return {
       send: (command: unknown) => client.send(command as never) as Promise<{ body: Uint8Array }>,
       Command: sdk.InvokeModelCommand as never,
