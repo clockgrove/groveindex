@@ -4,7 +4,7 @@ import { chmod, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { resolveFfmpeg } from "./media.ts";
+import { namedFfmpeg, resolveFfmpeg } from "./media.ts";
 import { inServer } from "./sandbox.ts";
 import type { BaselinePiece, BaselinePieceName, BaselineReadiness } from "./contract/baseline.ts";
 import { type Download, pinnedDownload } from "./download.ts";
@@ -268,7 +268,8 @@ export async function baselineReadiness(
   };
   const builds = ffmpegBuilds(pins, key);
   const pinnedPath = installedFfmpegPath(modelsDir, options.platform, pins);
-  const named = namedFfmpeg(options, pinnedPath);
+  const override = namedFfmpeg(options);
+  const named = override?.executable && override.path !== pinnedPath ? override.path : undefined;
   const ffPath = named ?? pinnedPath;
   const bytes = await sizeOf(ffPath);
   const installedBuild = builds.find((build) => build.bytes === bytes);
@@ -299,20 +300,8 @@ export async function baselineReadiness(
   };
   const installed = BASELINE_PIECES.every((n) => pieces[n].installed);
   const ready =
-    installed &&
-    (!inServer() ||
-      resolveFfmpeg({
-        modelsDir,
-        ...(options.ffmpeg !== undefined && { ffmpeg: options.ffmpeg }),
-      }) !== null);
+    installed && (override?.executable ?? (!inServer() || resolveFfmpeg({ modelsDir }) !== null));
   return { ready, pieces };
-}
-
-/** The FFmpeg the caller or GROVEINDEX_FFMPEG names, when it is there and is not the pinned build at `pinned`. */
-function namedFfmpeg(options: BaselineReadinessOptions, pinned: string): string | undefined {
-  const named = options.ffmpeg ?? process.env.GROVEINDEX_FFMPEG;
-  if (!named || named === pinned) return undefined;
-  return resolveFfmpeg({ ffmpeg: named }) ?? undefined;
 }
 
 function downloadHosts(url: string): string[] {
@@ -443,6 +432,16 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
   assertSupportedPlatform(options.platform);
   const { modelsDir } = options;
   const pins = resolvePins(options.pins);
+  const override = namedFfmpeg(options);
+  const pinned = installedFfmpegPath(modelsDir, options.platform, pins);
+  const named = override?.path === pinned ? undefined : override;
+  if (named && !named.executable) {
+    throw new GroveIndexError(
+      "invalid_input",
+      `${named.source} names a missing or unusable FFmpeg executable: ${named.path}`,
+      { hint: `Set ${named.source} to an executable FFmpeg or remove the override.` },
+    );
+  }
   const say = options.onProgress ?? (() => {});
   const download = options.download ?? pinnedDownload(modelsDir);
   const speech = await speechPin(modelsDir, pins, options.speech);
@@ -465,8 +464,7 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
       });
     }
   }
-  const named = namedFfmpeg(options, installedFfmpegPath(modelsDir, options.platform, pins));
-  say(`ffmpeg: ${named ?? BASELINE_TITLES.ffmpeg}`);
+  say(`ffmpeg: ${named?.path ?? BASELINE_TITLES.ffmpeg}`);
   if (named === undefined) await setupFfmpeg(modelsDir, pins, download, options.platform);
   say(`browser: ${BASELINE_TITLES.browser}`);
   await setupBrowser(
