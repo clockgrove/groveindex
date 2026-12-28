@@ -76,16 +76,21 @@ for (const path of ["hold", "tryHold", "breathe", "stepLock", "alone"]) {
     await mkdir(folder);
     ledger.fact(DROPPING + store.documentsTable);
     const turn = { held: path === "alone" ? tryLock(dir, "upkeep") : undefined, did: [] };
+    const acquire = async () => {
+      if (long) {
+        await store.breathe();
+        return long;
+      }
+      if (path === "alone") {
+        assert.ok(turn.held);
+        return store["alone"](turn);
+      }
+      if (path === "stepLock") return store["stepLock"]();
+      if (path === "tryHold") return store.tryHold();
+      return store.hold();
+    };
     try {
-      const step = long
-        ? (await store.breathe(), long)
-        : path === "alone"
-          ? await store["alone"](turn)
-          : path === "stepLock"
-            ? await store["stepLock"]()
-            : path === "tryHold"
-              ? await store.tryHold()
-              : await store.hold();
+      const step = await acquire();
       assert.ok(step);
       try {
         assert.deepEqual(ledger.facts(DROPPING), []);

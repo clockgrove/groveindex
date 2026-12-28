@@ -182,7 +182,7 @@ export abstract class LanceFolder {
   }
 
   /** Only hand a step to its caller once the previous writer's drops are complete. */
-  private async ready(held: Held, upkeep?: Held | "waiting"): Promise<Held> {
+  private async recoverStep(held: Held, upkeep?: Held | "waiting"): Promise<Held> {
     try {
       await this.finishDrops(upkeep);
     } catch (error) {
@@ -222,7 +222,7 @@ export abstract class LanceFolder {
   }
 
   protected async took(held: Held, upkeep?: Held | "waiting") {
-    const slot = { held: await this.ready(held, upkeep) };
+    const slot = { held: await this.recoverStep(held, upkeep) };
     this.slots.push(slot);
     return {
       release: async () => {
@@ -240,7 +240,7 @@ export abstract class LanceFolder {
     slot.held.release();
     // Nothing is held while it waits.
     slot.held = { release() {} };
-    slot.held = await this.ready(await this.waited("step"));
+    slot.held = await this.recoverStep(await this.waited("step"));
   }
 
   /** The name of the table that holds the documents. */
