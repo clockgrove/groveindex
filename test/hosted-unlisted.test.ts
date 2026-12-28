@@ -88,6 +88,7 @@ for (const [route, vendor, field, model = "embedding-preview"] of [
                 meta: { api_version: { version: "2" }, billed_units: { input_tokens: 1 } },
               }
             : {
+                id: "a",
                 object: "list",
                 data: [{ object: "embedding", embedding, index: 0 }],
                 model,
