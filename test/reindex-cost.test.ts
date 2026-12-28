@@ -6,6 +6,7 @@ import { CANARY_TEXT } from "../src/canary.ts";
 import type { Embedder } from "../src/embedder.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { sha256Hex } from "../src/source.ts";
 import { Tenant } from "../src/tenant.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { hostedSpace, scriptedRoute } from "./helpers/hosted.ts";
@@ -23,14 +24,17 @@ async function changing(t: TestContext, nextEmbedder: Embedder) {
   t.after(() => tenant.close());
   tenant.begin();
   const index = () => tenant.indexes.get("default") as LocalIndex;
-  await tenant
-    .served(index())
-    .put(
-      ["Red lantern", "Red lantern", "Green bridge"].map((markdown, i) => ({
-        id: String(i),
-        markdown,
-      })),
-    );
+  await index().sync({
+    documents: ["Red lantern", "Red lantern", "Green bridge"].map((text, i) => ({
+      id: String(i),
+      uri: `urn:${i}`,
+      version: "1",
+      content: {
+        sha256: sha256Hex(text),
+        views: [{ view: "words", kind: "text", text, sha256: sha256Hex(text) }],
+      },
+    })),
+  });
   return { tenant, index };
 }
 
@@ -54,7 +58,7 @@ test("reindex counts distinct texts and the tokens sent including the check sent
   await rebuild(tenant);
   const sent = route.texts();
   assert.equal(sent.filter((text) => text === CANARY_TEXT).length, 1);
-  assert.equal(sent.length, 3);
+  assert.deepEqual(sent.sort(), [CANARY_TEXT, "Red lantern", "Green bridge"].sort());
   const [space] = plan.spaces;
   assert.equal(space?.texts, 2);
   assert.equal(space.units?.texts, 2);
