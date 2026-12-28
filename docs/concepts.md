@@ -163,18 +163,19 @@ A query's inputs are its words and each example in `like`. Each input produces o
 | --- | --- |
 | `words-image` | The words' vector against image views |
 | `words-audio` | The words' vector against audio views |
+| `words-video` | The words' vector against video views |
 | `words-text` | The words' vector against text, transcript and generated views, including the document's own text, in each space that indexes text views |
 | `words-fulltext` | Full-text match on each document's text |
 | `example` | An example's vector against image and audio views |
 
-Words bring the four `words-*` signals, per space where a space applies. An example brings an `example` signal in each space it has a vector in. Vector signals also name their `space`, and an example signal names the example's position in `like`.
+Words bring the `words-*` signals, per space where a space applies. An example brings an `example` signal in each space it has a vector in. Vector signals also name their `space`, and an example signal names the example's position in `like`.
 
 The words' signals mix by their scores into one list:
 
 - Each telling word and quoted phrase of the query has a best full-text score: what the one passage that matches it best scores for it alone. Their sum is what a passage holding every word at its best would score. A word no passage holds counts as much as the largest of the others.
 - A passage's keyword part is its full-text score over that sum, at most 1. The keyword part of full text's first passage is the keyword weight of the query: near 1 when one passage holds the query's rare words, near 0 when none does.
 - A passage's vector part runs from 1 at its ranking's first passage to 0 at its 100th, and is 0 below.
-- The vector rankings share what the keyword weight leaves. Image views take the probability SigLIP 2 gives that the words match its first image, with the odds multiplied by `pictureOdds` (10), and text views take the rest. A picture embedder of your own states this scale as its `match`. Sound, and a picture embedder without `match`, has no share while a text ranking has passages, since nothing says how its scores compare with text; without text it ranks as the vectors do.
+- The vector rankings share what the keyword weight leaves. Image and video rankings share the visual weight. For SigLIP 2 this is the probability SigLIP 2 gives that the words match its first image, with the odds multiplied by `pictureOdds` (10), and text views take the rest. An image or video embedder of your own states this scale as its `match`. Sound, and a visual embedder without `match`, has no share while a text ranking has passages, since nothing says how its scores compare with text; without text it ranks as the vectors do.
 - A passage scores keyword weight × keyword part + (1 − keyword weight) × vector part. A document scores the same from the best of each part over its passages, and the hit is its best single passage.
 - The document each ranking puts first is always among the first ten hits, so hits are not strictly in score order. `minScore` is a filter on the score: it leaves out the hits below it and keeps the order of the rest.
 
