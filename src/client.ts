@@ -27,6 +27,7 @@ import type {
   OutliersRequest,
   OutliersResult,
 } from "./contract/find.ts";
+import { heldByKind, mediaKinds } from "./held-views.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type {
   IngestJobAction,
@@ -729,24 +730,12 @@ export class GroveIndexClient implements Index {
     }
   }
 
-  private async held(
-    documents: SyncDocument[],
-  ): Promise<Record<"image" | "audio" | "video", Set<string>>> {
-    const held = { image: new Set<string>(), audio: new Set<string>(), video: new Set<string>() };
-    for (const kind of ["image", "audio", "video"] as const) {
-      const hashes = [
-        ...new Set(
-          documents.flatMap((d) =>
-            (d.content?.views ?? [])
-              .filter((v) => v[kind] !== undefined || (v.read && modalityOf(v.kind) === kind))
-              .map((v) => v.sha256),
-          ),
-        ),
-      ];
-      if (hashes.length > 0)
-        held[kind] = new Set((await this.heldViews({ views: hashes, kind })).views);
-    }
-    return held;
+  private held(documents: SyncDocument[]) {
+    return heldByKind(
+      this,
+      documents,
+      (v, kind) => v[kind] !== undefined || (v.read !== undefined && modalityOf(v.kind) === kind),
+    );
   }
 
   private async prepared(request: SyncRequest, withContent: SyncDocument[]): Promise<SyncRequest> {
@@ -806,7 +795,7 @@ export class GroveIndexClient implements Index {
     for (const d of withContent) {
       texts.add(documentInput(sourceDocument(d), served.fields, d.content?.views ?? []));
       for (const v of d.content?.views ?? []) {
-        for (const kind of ["image", "audio", "video"] as const) {
+        for (const kind of mediaKinds) {
           const bytes = v[kind];
           if (bytes !== undefined && !held[kind].has(v.sha256)) media[kind].set(v.sha256, bytes);
         }

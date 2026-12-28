@@ -24,6 +24,7 @@ import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
 import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
 import type { PutDocument } from "./contract/documents.ts";
+import { heldByKind, mediaKinds } from "./held-views.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, SourceReference } from "./contract/jobs.ts";
 import type { ServerRun } from "./contract/status.ts";
@@ -266,13 +267,13 @@ function permits(key: Access, op: string, collection: string) {
 /** Whether a view is sent as its hash and media type alone, for the blob source to fill in. */
 const byteless = (v: SyncView): boolean =>
   v.mediaType !== undefined &&
-  v.image === undefined &&
-  v.audio === undefined &&
-  v.vectors === undefined;
+  v.vectors === undefined &&
+  mediaKinds.every((kind) => v[kind] === undefined);
 
-/** The blob a byte-less view's bytes are read as: audio for an audio view, else an image. */
-const blobKindOf = (kind: ViewKind | undefined): "image" | "audio" =>
-  modalityOf(kind) === "audio" ? "audio" : "image";
+function blobKindOf(kind: ViewKind | undefined) {
+  const input = modalityOf(kind);
+  return input === "text" ? "image" : input;
+}
 
 /** The most bytes of one document an index takes. */
 const documentLimit = (index: Index): number =>
@@ -323,21 +324,12 @@ async function resolveViews(
   source: BlobSource,
   limit: number,
 ): Promise<SyncRequest> {
-  const pending = request.documents.flatMap((d) =>
-    (d.content?.views ?? [])
-      .filter(byteless)
-      .map((v) => ({ id: d.id, view: v.view, sha256: v.sha256, kind: v.kind ?? "image" })),
+  if (!request.documents.some((d) => d.content?.views.some(byteless))) return request;
+  const held = await heldByKind(
+    index,
+    request.documents,
+    (v, kind) => byteless(v) && blobKindOf(v.kind) === kind,
   );
-  if (pending.length === 0) return request;
-  const held = new Set<string>();
-  for (const kind of ["image", "audio"] as const) {
-    const hashes = [
-      ...new Set(pending.filter((p) => blobKindOf(p.kind) === kind).map((p) => p.sha256)),
-    ];
-    if (hashes.length === 0) continue;
-    for (const h of (await index.heldViews({ views: hashes, kind })).views)
-      held.add(`${kind}\0${h}`);
-  }
   return {
     ...request,
     documents: request.documents.map((d) => {
@@ -349,7 +341,7 @@ async function resolveViews(
         content: {
           ...d.content,
           views: d.content.views.map((v) => {
-            if (!byteless(v) || held.has(`${blobKindOf(v.kind)}\0${v.sha256}`)) return v;
+            if (!byteless(v) || held[blobKindOf(v.kind)].has(v.sha256)) return v;
             const { mediaType: _mediaType, ...view } = v;
             return {
               ...view,
