@@ -173,7 +173,7 @@ A hosted embedder's id is `<route>/<vendor>/<model>`, and its revision holds the
 | `credential_missing` | The key's variable is unset or empty, or the service rejects the key: `details.status` has its answer, and the hint names the variable. |
 | `dependency_missing` | The route's package is not installed. The details name the package, the version and the install command. |
 | `invalid_input` | The model needs `retention: "provider-terms"` and did not get it, or a dimension or an input is not one the model takes. |
-| `rate_limited` | A 429 outlasted the SDK's retries. `details.retryAfterMs` is set when the service says. |
+| `rate_limited` | A 429 outlasted the route's retries. `details.retryAfterMs` is set when the service says. |
 | `remote_failed` | Any other failure of the service, with `details.status` when it answered. |
 | `embedder_changed` | A vector's length is not the declared dimension. |
 
@@ -223,7 +223,7 @@ The `gateway`, `google`, `cohere`, `voyage` and `openai` routes go through the A
 - `jina`: `jina-embeddings-v4` (text, image; 2048, or 128, 256, 512 or 1024).
 - `gateway`, text only: OpenAI `text-embedding-3-large` and Google `gemini-embedding-2`. No Gateway host serves Voyage's models with zero data retention, so they are reached through the `voyage` route. The gateway route sends text only; whether the Gateway accepts image input for `gemini-embedding-2` is not verified.
 
-Each SDK retries a 429 twice, honouring `retry-after`. So does the `cloudflare` route, which also retries when the service fails (HTTP 5xx). It does not wait past the search's own `deadlineMs`: it then fails at once. `embedder.spent()` returns what the requests cost; see [the library reference](library.md).
+Hosted routes retry a 429 up to twice. They read `retry-after` as seconds or an HTTP date and give `retry-after-ms` precedence. GroveIndex caps its own waits at 30 seconds but reports the full remaining delay in `details.retryAfterMs`. The `cloudflare` route also retries when the service fails (HTTP 5xx). It does not wait past the search's own `deadlineMs`: it then fails at once. `embedder.spent()` returns what the requests cost; see [the library reference](library.md).
 
 ## OpenRouter
 

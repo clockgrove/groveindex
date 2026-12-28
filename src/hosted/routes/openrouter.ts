@@ -1,3 +1,4 @@
+import { retryLimited } from "./retry.ts";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
 import { catalogModel, openrouterProvider } from "../catalog.ts";
@@ -34,10 +35,10 @@ function part(kind: EmbedderInput, bytes: Uint8Array) {
 }
 
 /** The SDK's error carries the status and the raw response's headers; a route hands them over as a status error. */
-function statusError(err: unknown): unknown {
+function statusError(err: unknown): never {
   const e = err as { statusCode?: number; headers?: Headers; message?: string };
-  if (typeof e?.statusCode !== "number") return err;
-  return new HttpStatusError(e.statusCode, e.headers ?? {}, e.message);
+  if (typeof e?.statusCode !== "number") throw err;
+  throw new HttpStatusError(e.statusCode, e.headers ?? {}, e.message);
 }
 
 export async function openrouterClient(key: string, serverURL: string, fetcher: typeof fetch) {
@@ -72,43 +73,43 @@ export const openrouter: RouteFactory = (ctx) => {
         kind === "text"
           ? (items as string[])
           : (items as Uint8Array[]).map((b) => ({ content: [part(kind, b)] }));
-      try {
-        const c = await client;
-        const res = await c.embeddings.generate({
-          requestBody: {
-            model: `${ctx.vendor}/${ctx.model}`,
-            input,
-            encodingFormat: "float",
-            ...(resizable ? { dimensions: ctx.dimension } : {}),
-            provider: {
-              only: [pinned],
-              allowFallbacks: false,
-              ...(ctx.retention === "zero" ? { zdr: true } : {}),
-              ...(ctx.dataCollection === "deny" ? { dataCollection: "deny" as const } : {}),
+      const c = await client;
+      const res = await retryLimited(() =>
+        c.embeddings
+          .generate({
+            requestBody: {
+              model: `${ctx.vendor}/${ctx.model}`,
+              input,
+              encodingFormat: "float",
+              ...(resizable ? { dimensions: ctx.dimension } : {}),
+              provider: {
+                only: [pinned],
+                allowFallbacks: false,
+                ...(ctx.retention === "zero" ? { zdr: true } : {}),
+                ...(ctx.dataCollection === "deny" ? { dataCollection: "deny" as const } : {}),
+              },
             },
-          },
-        });
-        if (typeof res === "string") {
-          throw new GroveIndexError("remote_failed", "openrouter returned a body that is not JSON");
-        }
-        const data = [...res.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-        const vectors = data.map((d) => {
-          if (typeof d.embedding === "string") {
-            throw new GroveIndexError("remote_failed", "openrouter returned encoded vectors");
-          }
-          return d.embedding;
-        });
-        const usage: RouteUsage = {};
-        if (res.usage?.promptTokens !== undefined) usage.promptTokens = res.usage.promptTokens;
-        if (res.usage?.cost !== undefined) {
-          usage.cost = res.usage.cost;
-          if (Number.isFinite(res.usage.cost)) ctx.record?.({ usd: res.usage.cost });
-        }
-        if (res.usage?.isByok !== undefined) usage.isByok = res.usage.isByok;
-        return { vectors, usage };
-      } catch (err) {
-        throw statusError(err);
+          })
+          .catch(statusError),
+      );
+      if (typeof res === "string") {
+        throw new GroveIndexError("remote_failed", "openrouter returned a body that is not JSON");
       }
+      const data = [...res.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+      const vectors = data.map((d) => {
+        if (typeof d.embedding === "string") {
+          throw new GroveIndexError("remote_failed", "openrouter returned encoded vectors");
+        }
+        return d.embedding;
+      });
+      const usage: RouteUsage = {};
+      if (res.usage?.promptTokens !== undefined) usage.promptTokens = res.usage.promptTokens;
+      if (res.usage?.cost !== undefined) {
+        usage.cost = res.usage.cost;
+        if (Number.isFinite(res.usage.cost)) ctx.record?.({ usd: res.usage.cost });
+      }
+      if (res.usage?.isByok !== undefined) usage.isByok = res.usage.isByok;
+      return { vectors, usage };
     },
   };
 };
