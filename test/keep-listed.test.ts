@@ -5,7 +5,8 @@ import { test, type TestContext } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import type { Index } from "../src/contract/index-interface.ts";
 import { LocalIndex } from "../src/local.ts";
-import { ScriptedEmbedder } from "../src/scripted.ts";
+import { sourceDocument } from "../src/portable.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex, type Source } from "../src/source.ts";
 import { syncSource } from "../src/sync-source.ts";
@@ -37,7 +38,10 @@ async function open(t: TestContext, route: string): Promise<Index> {
   return new GroveIndexClient({
     url: server.url,
     key: bearer,
-    ...(route === "base64" && { embedder: new ScriptedEmbedder() }),
+    ...(route === "base64" && {
+      embedder: new ScriptedEmbedder(),
+      spaces: [new ScriptedAudioEmbedder()],
+    }),
   });
 }
 
@@ -100,8 +104,8 @@ test("an empty keep listing preserves the document through sync and syncSource",
   assert.deepEqual(await index.get(request), before);
 });
 
-test("listing fields cross both directions without private data or content", async () => {
-  const { listingFields, sourceDocument } = await import("../src/portable.ts");
+test("listing fields cross both directions without private data or content", async (t) => {
+  const index = await local(t);
   const fields = {
     id: "a",
     uri: "urn:a",
@@ -109,13 +113,22 @@ test("listing fields cross both directions without private data or content", asy
     text: "",
     textInViews: false,
     passageTitle: "",
-    fields: { name: "one" },
+    fields: {},
     sidecar: { flag: false },
     provenance: { via: "file" },
     keep: false,
   };
   const source = { ...fields, path: "private", metadata: { local: true } };
-  assert.deepEqual(listingFields(source), fields);
+  const sync = index.sync.bind(index);
+  index.sync = async (request) => {
+    const listed = request.documents[0]!;
+    if (!listed.content) assert.deepEqual(listed, fields);
+    return sync(request);
+  };
+  await syncSource(index, {
+    list: async () => [source],
+    load: async () => ({ bytes: new Uint8Array(), views: [] }),
+  });
   assert.deepEqual(sourceDocument({ ...fields, content: { sha256: "a", views: [] } }), {
     ...fields,
     path: fields.id,
