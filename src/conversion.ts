@@ -110,6 +110,11 @@ export interface FileStat {
 }
 
 const LITEPARSE = "liteparse";
+const nativeImages = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+
+export function isNativeImage(path: string): boolean {
+  return nativeImages.has(extname(path).slice(1).toLowerCase());
+}
 
 const problem = (e: unknown): Problem =>
   e instanceof ConvertError || (e instanceof GroveIndexError && e.code === "decode_failed")
@@ -252,6 +257,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       result.error = problem(e);
       return result;
     }
+    // Native images keep their image view. Only local OCR may add text.
+    if (isNativeImage(relPath) && impl.id !== LITEPARSE) return result;
     const converter = describeChoice(impl);
     result.converter = converter;
     result.producerVersion = groveConvertPackage.version;
@@ -384,7 +391,6 @@ export function folderConversions(root: string, options: ConversionOptions = {})
   async function forecast(
     items: { id: string; relPath: string; stat: FileStat; read: () => Promise<Uint8Array> }[],
   ): Promise<ConversionForecast> {
-    const entries = await files();
     const out: ConversionForecast = { files: 0, pages: 0, hosted: [], ids: [] };
     const hosted = new Map<
       string,
@@ -394,7 +400,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       const p = await plan(item.relPath, item.stat, item.read);
       // A file whose conversion failed is converted again by the next index, so it is counted.
       if (!p.converter || !p.key) continue;
-      if (entries[item.relPath]?.key === p.key && (await currentConversion(p))) continue;
+      if (await currentConversion(p)) continue;
       let pages = 1;
       let price: Price | undefined;
       if (p.mediaType) {
