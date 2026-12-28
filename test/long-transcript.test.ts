@@ -33,14 +33,15 @@ const source: Source = {
 
 describe("stored media with long video transcripts", () => {
   let index: LocalIndex;
+  let dir: string;
   before(async () => {
-    const dir = await tempDir("long-transcript");
+    dir = await tempDir("long-transcript");
     index = await LocalIndex.open({ dir, fields: {}, embedder: new ScriptedEmbedder(64) });
-    after(async () => {
-      await index.close();
-      await cleanup(dir);
-    });
     await syncSource(index, source);
+  });
+  after(async () => {
+    await index.close();
+    await cleanup(dir);
   });
 
   it("ranks both videos as outliers alongside the still", async () => {
