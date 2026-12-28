@@ -9,6 +9,7 @@ import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
 import { operationPath } from "../src/wire.ts";
+import { spokenWav } from "./helpers/wav.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -35,12 +36,17 @@ for (const inline of [false, true]) {
       await cleanup(root);
     });
 
+    const payload = {
+      image: Buffer.from("photo"),
+      audio: Buffer.from(spokenWav("voice")),
+      video: Buffer.from("clip"),
+    };
     const views = (["image", "audio", "video"] as const).map((kind) => ({
       view: kind,
       kind,
-      sha256: sha256Hex(kind),
+      sha256: sha256Hex(payload[kind]),
     }));
-    const bytes = (kind: string) => ({ [kind]: Buffer.from(kind).toString("base64") });
+    const bytes = (kind: keyof typeof payload) => ({ [kind]: payload[kind].toString("base64") });
     async function sync(id: string, views: SyncView[]) {
       const document = {
         id,
@@ -71,5 +77,16 @@ for (const inline of [false, true]) {
       ...(inline && bytes(v.kind)),
     }));
     assert.deepEqual(await sync("second", second), [0, 0, 0]);
+    if (inline) {
+      const video = Buffer.from("another clip");
+      const fresh: SyncView = {
+        view: "video",
+        kind: "video",
+        mediaType: types.video,
+        sha256: sha256Hex(video),
+        video: video.toString("base64"),
+      };
+      assert.deepEqual(await sync("fresh", [fresh]), [0, 0, 1]);
+    }
   });
 }
