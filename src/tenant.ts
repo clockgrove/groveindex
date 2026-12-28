@@ -763,8 +763,8 @@ export class Tenant {
     return this.read(() =>
       withDeadline(options, async () => {
         const { store, reindex } = this.changing();
-        const status = await reindex.status();
-        return reindexPlan(store, this.other?.spaces ?? [], status);
+        const { status, back } = await reindex.statusForPlan();
+        return reindexPlan(store, this.other?.spaces ?? [], status, back);
       }),
     );
   }

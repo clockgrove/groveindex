@@ -31,11 +31,10 @@ export async function reindexPlan(
   store: LanceStore,
   next: Embedder[],
   status: ReindexStatus,
+  back: boolean,
 ): Promise<ReindexPlan> {
   const disk = {
-    neededBytes: next.length
-      ? await neededBytes(store, store.layoutOf(next), status.state === "switched")
-      : 0,
+    neededBytes: next.length ? await neededBytes(store, store.layoutOf(next), back) : 0,
     freeBytes: (await store.disk(false))?.freeBytes ?? 0,
   };
   if (status.job) return { ...status, spaces: [], price: "unknown", disk };

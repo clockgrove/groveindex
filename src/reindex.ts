@@ -993,8 +993,17 @@ export class Reindex {
 
   /** How it stands. Without a build the counts are read, and else are the job's last. */
   async status(): Promise<ReindexStatus> {
-    const { current, next } = this.o;
+    return this.statusFor(await this.job());
+  }
+
+  async statusForPlan() {
     const job = await this.job();
+    const status = await this.statusFor(job);
+    return { status, back: job?.open ? !!job.back : status.state === "switched" };
+  }
+
+  private async statusFor(job: Job | undefined): Promise<ReindexStatus> {
+    const { current, next } = this.o;
     const named = { from: current.map(shown), ...(next && { to: next.map(shown) }) };
     const documents = await this.store.documents();
     if (!job?.open && !(await this.store.aside()).length)
