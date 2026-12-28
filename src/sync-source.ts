@@ -11,7 +11,7 @@ import type {
 import { type ReadOptions, checkDeadline, readOptions, withDeadline } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
-import { listingFields, modalityOf, toBase64, waitForJob } from "./portable.ts";
+import { afterRead, listingFields, modalityOf, toBase64, waitForJob } from "./portable.ts";
 import {
   type ListingOmission,
   type LoadedView,
@@ -20,7 +20,6 @@ import {
   SourceOmitted,
   type UnreadDocument,
   contentHash,
-  keptVersion,
   problemOf,
   heldBytes,
   sha256Hex,
@@ -190,10 +189,7 @@ export async function syncSource(
   const wanted = () => (result.needed ?? []).filter((id) => !refused.has(id));
   /** Lists a document as the index keeps it: with what it held before, if it held any. */
   const keep = (id: string, problem?: UnreadDocument) => {
-    if (problem?.again)
-      documents = documents.map((d) =>
-        d.id === id ? { ...d, version: keptVersion(d.version, problem), keep: true } : d,
-      );
+    if (problem?.again) documents = documents.map((d) => (d.id === id ? afterRead(d, problem) : d));
   };
   const refuse = (item: NonNullable<SyncResult["errors"]>[number]) => {
     if (refused.has(item.id)) return;

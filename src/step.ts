@@ -1870,11 +1870,13 @@ export class FolderSaves {
     const options = row.file ? (await this.load(row, files)).options : undefined;
     const held = known.held.get(doc.path);
     checkOwner(doc.id, held, facts.origin);
+    // A queued view can fail its second read after the initial listing was checked.
     const same =
-      held?.version === doc.version &&
-      !host.store.reindex?.wanted(this.collection).has(doc.path) &&
-      held.meta.split(":", 1)[0] === documentMeta(doc, host.fields) &&
-      !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language));
+      (held !== undefined && doc.keep === true) ||
+      (held?.version === doc.version &&
+        !host.store.reindex?.wanted(this.collection).has(doc.path) &&
+        held.meta.split(":", 1)[0] === documentMeta(doc, host.fields) &&
+        !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language)));
     return { prepared, doc, options, unread: warnings.map((w) => ({ id: doc.id, ...w })), same };
   }
 

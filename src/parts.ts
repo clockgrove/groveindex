@@ -19,11 +19,10 @@ import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
-import { modalityOf } from "./portable.ts";
+import { afterRead, modalityOf } from "./portable.ts";
 import {
   changed,
   contentHash,
-  keptVersion,
   problemOf,
   type ReadProblem,
   sha256Hex,
@@ -406,8 +405,7 @@ export class Parts {
     for (const name of names) kept.set(name, await this.kept(name));
     return {
       doc: {
-        ...doc,
-        version: keptVersion(doc.version, problem),
+        ...afterRead(doc, problem),
         content: {
           ...content,
           sha256: contentHash(content.sha256, failed),
