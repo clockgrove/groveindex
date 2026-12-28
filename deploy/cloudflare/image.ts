@@ -20,3 +20,10 @@ export function imageProblem(dockerfile: string): string | undefined {
     if (older(version!, NEEDS))
       return `The Dockerfile names the image of GroveIndex ${version}, and this template needs ${NEEDS} or later. An older server ignores the settings it does not know: it would keep the index on the Container's disk alone, where a restart loses it. Nothing was deployed. Get the template from the main branch again once ${NEEDS} is released there, or name a later image in the Dockerfile.`;
 }
+
+/** Only an explicit FROM text overrides the template's automatic selection. */
+export function selectedImage(dockerfile: string, current?: unknown, next?: unknown) {
+  if (/^FROM text$/m.test(dockerfile)) return "text";
+  const embedder = String(current ?? "");
+  return embedder === "" || [embedder, next].includes("siglip2") ? "full" : "slim";
+}

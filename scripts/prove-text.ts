@@ -34,6 +34,15 @@ if (before.server.image === "text") {
   const models = ["bekko-embedding-v1-a25m", "ms-marco-MiniLM-L-6-v2"];
   assert.deepEqual(before.server.localModels, models);
   assert.deepEqual((await readdir("/models")).sort(), models);
+  const refusal = {
+    code: "model_missing",
+    message: /full image ghcr\.io\/clockgrove\/groveindex:/,
+  };
+  const bytes = "YQ==";
+  for (const mediaType of ["image/png", "audio/wav", "video/mp4"])
+    await assert.rejects(client.put({ id: "unsupported", mediaType, bytes }), refusal);
+  for (const like of [{ image: bytes }, { audio: bytes }])
+    await assert.rejects(client.find({ like }), refusal);
 }
 const reopen = process.argv[2] === "reopen";
 assert.equal(before.documents, reopen ? documents.length : 0);

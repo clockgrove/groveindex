@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { imageProblem, NEEDS } from "../deploy/cloudflare/image.ts";
+import { imageProblem, NEEDS, selectedImage } from "../deploy/cloudflare/image.ts";
 
 test("both recipes check explicit text tags even with digest pins", () => {
   const dockerfile = readFileSync("deploy/cloudflare/Dockerfile", "utf8");
@@ -26,6 +26,10 @@ test("both recipes check explicit text tags even with digest pins", () => {
     pins.docker.match(/^GROVEINDEX_IMAGE=.*$/m)?.[0],
     env.match(/^GROVEINDEX_IMAGE=.*$/m)?.[0],
   );
+  assert.equal(selectedImage(pins.cloudflare), "full");
+  assert.equal(selectedImage(pins.cloudflare, "hosted"), "slim");
+  assert.equal(selectedImage(pins.cloudflare, "hosted", "siglip2"), "full");
+  assert.equal(selectedImage(pins.cloudflare.replace(/^FROM full$/m, "FROM text")), "text");
   assert.throws(() => pinTextImage(dockerfile, env, NEEDS, ""));
   for (const suffix of ["", `@sha256:${"f".repeat(64)}`])
     for (const version of ["0.1.0", NEEDS]) {

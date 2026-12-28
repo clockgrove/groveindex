@@ -1,3 +1,5 @@
+import { build } from "../src/cli.ts";
+import { readSettings } from "../src/serve-settings.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
@@ -13,4 +15,17 @@ test("server status reports the image and its bundled models independently of th
     image: "text",
     localModels: ["bekko-embedding-v1-a25m", "ms-marco-MiniLM-L-6-v2"],
   });
+});
+
+test("only text defaults to bundled reranking and an explicit choice wins", () => {
+  for (const [variant, choice, expected] of [
+    ["text", "", "bundled"],
+    ["text", "none", "none"],
+    ["full", "", "none"],
+  ] as const) {
+    const program = build({ stdout: () => {}, stderr: () => {} });
+    const serve = program.commands.find((c) => c.name() === "serve")!;
+    readSettings(serve, { GROVEINDEX_VARIANT: variant, GROVEINDEX_RERANKER: choice });
+    assert.equal(program.getOptionValue("reranker"), expected);
+  }
 });
