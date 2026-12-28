@@ -2,6 +2,7 @@
  * The canonical document: what GroveIndex makes of markdown or file bytes an agent hands it, so
  * every backend indexes the same views under the same version.
  */
+import { bareMediaType, bodyKind } from "./media-type.ts";
 import { availableViews, missingMedia, textImage } from "./text-image.ts";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
@@ -28,25 +29,13 @@ import type { Fields, Provenance } from "./store.ts";
 
 export const DEFAULT_BODY_LIMIT = 256 * 1024 * 1024;
 
-/** The images indexed as pictures. */
-const IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-
 const invalid = (message: string, details?: Record<string, unknown>): GroveIndexError =>
   new GroveIndexError("invalid_input", message, details === undefined ? {} : { details });
-
-const bare = (mediaType: string): string => mediaType.split(";")[0]?.trim().toLowerCase() ?? "";
 
 function textConverter(type: string) {
   if (type === "text/plain") return "text" as const;
   if (type === "text/markdown") return "markdown" as const;
   return undefined;
-}
-
-/** Images and sound are indexed as themselves. GroveConvert reads everything else, or refuses it. */
-function bodyKind(mediaType: string): "text" | "image" | "audio" {
-  const type = bare(mediaType);
-  if (IMAGES.has(type)) return "image";
-  return type.startsWith("audio/") ? "audio" : "text";
 }
 
 /** Runs GroveConvert on a document's bytes, with its refusal as GroveIndex's own error. */
@@ -171,9 +160,9 @@ export async function readPut(
   let mediaType = doc.mediaType;
   if (mediaType === undefined) {
     mediaType = await reading(doc.id, () => detectFile(new Uint8Array(bytes), basename(path)));
-  } else if (destination === "bytes" && textConverter(bare(mediaType))) {
+  } else if (destination === "bytes" && textConverter(bareMediaType(mediaType))) {
     // A caller sending only bytes loses the path that would trigger detection.
-    const hints = { mediaType: bare(mediaType) };
+    const hints = { mediaType: bareMediaType(mediaType) };
     try {
       const detected = await detectFile(new Uint8Array(bytes), "", hints);
       if (detected !== hints.mediaType) mediaType = detected;
@@ -268,9 +257,9 @@ function prepare(
 export async function canonicalizePut(...args: Parameters<typeof prepare>) {
   const input = prepare(...args);
   const { doc, kind, body, assets } = input;
-  if (textImage() && /^(image|audio|video)\//.test(bare(input.mediaType))) throw missingMedia();
+  const type = bareMediaType(input.mediaType);
+  if (textImage() && /^(image|audio|video)\//.test(type)) throw missingMedia();
   if (kind !== "text") return finish(input);
-  const type = bare(input.mediaType);
   // Only inline text chooses a converter. A file or fetched source can be mislabelled.
   const converter =
     input.sourcePath === undefined && !input.fetched ? textConverter(type) : undefined;
@@ -335,7 +324,7 @@ function finish(
       sorted({
         id: doc.id,
         uri,
-        mediaType: bare(mediaType),
+        mediaType: bareMediaType(mediaType),
         body: canonical === undefined ? sha(body) : undefined,
         canonical,
         attachments: canonical?.children?.length || undefined,
@@ -359,7 +348,7 @@ function finish(
     ...(sourcePath !== undefined && { sourcePath }),
     sha256: sha(body),
     size: body.length,
-    mediaType: bare(mediaType),
+    mediaType: bareMediaType(mediaType),
     ...(canonical !== undefined && {
       converter: {
         id: `${canonical.producer.name}/${canonical.producer.converter}`,

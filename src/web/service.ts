@@ -2,6 +2,7 @@
  * Page capture by a service the caller names, through GroveConvert's `PageCapture`. A page's address
  * leaves the machine, so each service used is recorded under `<stateDir>/web/services`.
  */
+import { bareMediaType } from "../media-type.ts";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ConvertError } from "@clockgrove/groveconvert";
@@ -45,8 +46,10 @@ export function checkTerms(service: PageCapture, accepted: Retention | undefined
   );
 }
 
-export const isHtml = (mediaType: string): boolean =>
-  /^(?:text\/html|application\/xhtml\+xml)\s*(?:;|$)/i.test(mediaType.trim());
+export function isHtml(mediaType: string): boolean {
+  const type = bareMediaType(mediaType);
+  return type === "text/html" || type === "application/xhtml+xml";
+}
 
 /** The service as a `Capture`. A page that did not come throws the service's `ConvertError`. */
 export function serviceCapture(service: PageCapture): Capture {

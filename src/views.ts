@@ -1,5 +1,6 @@
+import { bodyKind } from "./media-type.ts";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
-import { type Cut, IMAGE_TYPES, cutDocument } from "./cut.ts";
+import { type Cut, cutDocument } from "./cut.ts";
 import type { PassageModel } from "./passages.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type LoadedView, sha256Hex } from "./source.ts";
@@ -17,7 +18,7 @@ export function viewsOf(
   let m = 0;
   let k = 0;
   for (const asset of doc.assets) {
-    if (!IMAGE_TYPES.has(asset.mediaType)) continue;
+    if (bodyKind(asset.mediaType) !== "image") continue;
     const image = assetBytes[asset.id];
     if (!image && !asset.sha256) {
       throw new GroveIndexError(
