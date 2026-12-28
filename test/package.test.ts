@@ -32,9 +32,10 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
   ].find((candidate) => existsSync(candidate));
   assert.ok(npmCli, `npm-cli.js not found next to ${process.execPath}`);
   // A rolling cutoff can split a coordinated SDK release across its dependencies.
-  // Use a daily snapshot, keeping at least five minutes for CDN propagation.
-  const before = new Date(Date.now() - 5 * 60_000);
-  before.setUTCHours(0, 0, 0, 0);
+  // Use six-hour snapshots, keeping at least five minutes for CDN propagation.
+  const interval = 6 * 60 * 60_000;
+  const cutoff = Date.now() - 5 * 60_000;
+  const before = new Date(cutoff - (cutoff % interval)).toISOString();
   execFileSync(
     process.execPath,
     [
@@ -42,7 +43,7 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
       "install",
       tarball,
       ...Object.entries(shared).map(([name, range]) => `${name}@${range}`),
-      `--before=${before.toISOString()}`,
+      `--before=${before}`,
       "--omit=dev",
       "--ignore-scripts",
       "--no-audit",
