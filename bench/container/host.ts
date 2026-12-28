@@ -14,6 +14,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { GroveIndexClient } from "../../src/client.ts";
 import { packageVersion } from "../../src/version.ts";
+import type { Deployment } from "../../deploy/cloudflare/src/switch.ts";
 import { type Route, type State, started } from "./awake.ts";
 import {
   followed,
@@ -171,11 +172,11 @@ async function main() {
     }),
     { mode: 0o600 },
   );
-  /** Deploys as the page says, with these settings over its own. */
-  const deploy = async (path: string) => {
+  /** Deploys as the page says, with these settings over its own. Gives the address and the deploy's id. */
+  const deploy = async (path: string, embedder = "scripted") => {
     await configure({
       SERVER_SIZE: "standard-2",
-      GROVEINDEX_EMBEDDER: "scripted",
+      GROVEINDEX_EMBEDDER: embedder,
       GROVEINDEX_COPY: `s3://${bucket}/${PREFIX}/${path}`,
       GROVEINDEX_COPY_ENDPOINT: endpoint,
     });
@@ -185,12 +186,15 @@ async function main() {
       cwd: dir,
       maxBuffer: 64 * 1024 * 1024,
     });
-    return /https:\/\/\S+\.workers\.dev/.exec(stdout)?.[0] ?? "";
+    return {
+      url: /https:\/\/\S+\.workers\.dev/.exec(stdout)?.[0] ?? "",
+      id: /^Current Version ID: (\S+)/m.exec(stdout)?.[1] ?? "",
+    };
   };
 
   let tail: ChildProcess | undefined;
   try {
-    const url = await deploy("index");
+    const { url, id } = await deploy("index");
     tail = followed(dir);
     assert.ok(url, "The account has no workers.dev subdomain.");
     const bench = async (path: "state" | "kill") => {
@@ -203,6 +207,7 @@ async function main() {
         firstCron?: number;
         route?: Route;
         server?: State;
+        deployment: Deployment;
       };
     };
     const search = async () => {
@@ -230,6 +235,23 @@ async function main() {
     await say(
       `That was ${(waited / 1000).toFixed(1)} s after Cloudflare first ran a cron trigger of it.`,
     );
+    assert.deepEqual(begun.deployment, { deploy: id, state: "serving" });
+    /** What `deployment()` says of this deploy, one look a second, until it says one of these. */
+    const told = async (deployed: string, ends: Deployment["state"][], minutes: number) => {
+      const states: string[] = [];
+      let last: Deployment | undefined;
+      const took = await until(
+        `deployment() says ${ends.join(" or ")} after ${states}`,
+        async () => {
+          last = (await bench("state")).deployment;
+          const state = last.deploy === deployed ? last.state : "an earlier deploy";
+          if (states.at(-1) !== state) states.push(state);
+          return last.deploy === deployed && ends.includes(last.state);
+        },
+        minutes,
+      );
+      return { last: last!, line: `deployment() said ${states.join(", then ")}, after ${took}` };
+    };
     const client = new GroveIndexClient({ url, key: writer.secret, retries: 10 });
     const warmed = async () => {
       await client.warm();
@@ -310,8 +332,11 @@ async function main() {
       })();
       let deployed = 0;
       try {
-        await deploy(path);
+        const { id } = await deploy(path);
         deployed = Date.now();
+        const { line } = await told(id, ["serving", "failed"], 10);
+        await say(`${what}: ${line}.`);
+        assert.equal((await bench("state")).deployment.state, "serving");
         const took = await until(
           "the update",
           async () => {
@@ -351,6 +376,20 @@ async function main() {
     await client.put({ id: "later", markdown: "# Pier\n\nThe marrow lantern is lit." });
     assert.deepEqual(await later(), ["later"]);
     await say("It has what was saved before the copy and nothing after, and takes saves.");
+
+    const { route: kept } = await bench("state");
+    const same = await deploy("backup");
+    await say(`Deployed again without a change: ${(await told(same.id, ["serving"], 5)).line}.`);
+    const broken = await deploy("backup", "no-such-embedder");
+    const { last, line } = await told(broken.id, ["serving", "failed"], 15);
+    await say(
+      `Deployed with a setting that no server starts with: ${line}: ${JSON.stringify(last)}.`,
+    );
+    assert.equal(last.state, "failed");
+    assert.deepEqual(await search(), ["note"]);
+    const mended = await deploy("backup");
+    await say(`Deployed the setting from before: ${(await told(mended.id, ["serving"], 5)).line}.`);
+    assert.equal((await bench("state")).route!.serving, kept!.serving);
 
     const pushed = images(wrangler, SERVER);
     assert.equal(pushed.length, 2, "not one image for each of the two");

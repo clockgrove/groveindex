@@ -1,5 +1,6 @@
 /** The app of docs/deploy.md in a Worker with a cron trigger and a Durable Object of its own. */
 import { DurableObject } from "cloudflare:workers";
+import { groveIndex } from "@clockgrove/groveindex/cloudflare";
 import app from "./index.ts";
 
 export { GroveIndexRouter, GroveIndexServer } from "./server.js";
@@ -40,6 +41,7 @@ export default {
       firstCron: await env.OWN.getByName("own").first(),
       ownRuns: await env.OWN.getByName("own").runs(),
       route,
+      deployment: await groveIndex(env).deployment(),
       server: await server?.state(),
     });
   },
