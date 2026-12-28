@@ -66,12 +66,15 @@ for (const [route, vendor, field] of [
       vendor,
       model,
       fetch: (async (input, init) => {
-        const body = await new Request(input, init).json();
+        const body = (await new Request(input, init).json()) as {
+          providerOptions?: Record<string, Record<string, number>>;
+          output_dimension?: number;
+        };
         if (route === "gateway") {
           size = body.providerOptions?.[vendor]?.[field];
           return Response.json({ embeddings: [embedding], usage: { tokens: 1 } });
         }
-        size = body[field];
+        size = body.output_dimension;
         return Response.json(
           route === "cohere"
             ? {
