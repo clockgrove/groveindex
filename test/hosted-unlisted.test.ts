@@ -71,11 +71,13 @@ for (const [route, vendor, field, model = "embedding-preview"] of [
       vendor,
       model,
       fetch: (async (input, init) => {
-        const body = (await new Request(input, init).json()) as {
+        const request = new Request(input, init);
+        const body = (await request.json()) as {
           providerOptions?: Record<string, Record<string, number>>;
           output_dimension?: number;
         };
         if (route === "gateway") {
+          assert.equal(request.headers.get("ai-model-id"), `${vendor}/${model}`);
           size = body.providerOptions?.[vendor]?.[field];
           return Response.json({ embeddings: [embedding], usage: { tokens: 1 } });
         }

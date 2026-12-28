@@ -1,3 +1,4 @@
+import type { GatewayEmbeddingModelId } from "@ai-sdk/gateway";
 import type * as Ai from "ai";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
@@ -117,17 +118,21 @@ function cohereCost(result: EmbedResult): RouteCost | undefined {
   return Object.keys(units).length > 0 ? { billedUnits: units } : undefined;
 }
 
-/** The provider option each vendor's model takes its size in; the Gateway hands it to whichever host it picks. */
-const GATEWAY_DIMENSION = new Map([
-  ["alibaba", "dimensions"],
-  ["amazon", "dimensions"],
-  ["cohere", "outputDimension"],
-  ["google", "outputDimensionality"],
-  ["mistral", "outputDimension"],
-  ["openai", "dimensions"],
-  ["perplexity", "dimensions"],
-  ["voyage", "outputDimension"],
-]);
+// The SDK also accepts arbitrary strings. Only literal model IDs require a mapping.
+type VendorOf<Id> = Id extends `${infer Vendor}/${string}` ? Vendor : never;
+
+const GATEWAY_DIMENSION = new Map(
+  Object.entries({
+    alibaba: "dimensions",
+    amazon: "dimensions",
+    cohere: "outputDimension",
+    google: "outputDimensionality",
+    mistral: "outputDimension",
+    openai: "dimensions",
+    perplexity: "dimensions",
+    voyage: "outputDimension",
+  } satisfies Record<VendorOf<GatewayEmbeddingModelId>, string>),
+);
 
 export const gateway = sdkRoute("gateway", async (ctx) => {
   const size = GATEWAY_DIMENSION.get(ctx.vendor);
