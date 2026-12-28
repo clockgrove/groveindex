@@ -23,7 +23,7 @@ import { checkDeadline, readOptions } from "./deadline.ts";
 import { type FileHandle, lstat, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { type ConversionOptions, folderConversions } from "./conversion.ts";
+import { type ConversionOptions, folderConversions, isNativeImage } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
 import { entriesInside, identity, isMissing, openListed, realFolders } from "./inside.ts";
 import { isLicence } from "./public/provider.ts";
@@ -274,7 +274,6 @@ export function folderSource(
   const videoOptions = checkVideoOptions(options);
   const root = resolve(dir);
   const conversions = folderConversions(root, options);
-  const NATIVE_IMAGES = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
   /** The files as they were listed, by path: a recording is read only while it is the same. */
   const listed = new Map<string, string>();
 
@@ -337,7 +336,7 @@ export function folderSource(
             name: basename(name),
             ext,
             size: s.size,
-            media: NATIVE_IMAGES.has(ext) ? "image" : "text",
+            media: isNativeImage(relPath) ? "image" : "text",
           },
         });
       } finally {
@@ -377,19 +376,26 @@ export function folderSource(
       const media = await mediaIn(abs, opened);
       present.add(relPath);
       listed.set(relPath, identity(s));
-      const native = NATIVE_IMAGES.has(ext) || media !== undefined;
-      const plan = native ? undefined : await conversions.plan(relPath, s, read);
-      const imagePlan = NATIVE_IMAGES.has(ext)
-        ? await conversions.plan(relPath, s, read)
-        : undefined;
-      const conversion = imagePlan?.ocr ? imagePlan : plan;
+      const conversion = media === undefined ? await conversions.plan(relPath, s, read) : undefined;
+      const plan = isNativeImage(relPath) ? undefined : conversion;
       const producer = conversion?.producerVersion;
+      const conversionVersion = [
+        plan?.error
+          ? `:unconverted:${plan.error.code}`
+          : plan?.converter
+            ? `:${plan.converter.id}@${plan.converter.revision}`
+            : "",
+        conversion?.key ? `:${conversion.key}` : "",
+        producer ? `:groveconvert@${producer}` : "",
+        conversion?.ocr ? ":ocr" : "",
+        plan?.attachments ? ":attachments" : "",
+      ].join("");
       checkDeadline();
       out.push({
         id: relPath,
         path: relPath,
         uri: pathToFileURL(abs).href,
-        version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${producer ? `:groveconvert@${producer}` : ""}${conversion?.ocr ? ":ocr" : ""}${plan?.attachments ? ":attachments" : ""}${media ? mediaVersion(media, videoOptions, ffmpeg()) : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
+        version: `${s.size}:${s.mtimeMs}${conversionVersion}${media ? mediaVersion(media, videoOptions, ffmpeg()) : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
         fields: {
           ...sidecar?.fields,
           folder: rel,
@@ -455,7 +461,6 @@ export function folderSource(
       return out;
     },
     async load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument> {
-      const ext = extname(doc.path).slice(1).toLowerCase();
       if (textImage() && ["audio", "image", "video"].includes(String(doc.fields?.media))) {
         return {
           bytes: new Uint8Array(),
@@ -499,7 +504,7 @@ export function folderSource(
         options.onLeftOut?.(omission);
         throw new SourceOmitted(omission);
       }
-      if (!NATIVE_IMAGES.has(ext) && media === undefined) {
+      if (!isNativeImage(doc.path) && media === undefined) {
         const loaded = await conversions.load(doc.path, s, bytes);
         await conversions.persist();
         return {
@@ -527,8 +532,6 @@ export function folderSource(
           { ...options, ...videoOptions },
         );
       const only = { bytes, views: [{ view: "", image: bytes }] };
-      // Only the local OCR converter reads a native image: a hosted one is never called for it.
-      if ((await conversions.plan(doc.path, s, async () => bytes)).ocr !== true) return only;
       const loaded = await conversions.load(doc.path, s, bytes);
       await conversions.persist();
       if (loaded.plan.error || !loaded.document || !loaded.key || !loaded.plan.ocr) return only;
@@ -542,13 +545,11 @@ export function folderSource(
       };
     },
     decoders: () => audioDecoders(options),
-    async forecastConversions(docs) {
+    async forecastConversions(docs, pendingViews) {
       const items = [];
       for (const d of docs) {
         checkDeadline();
-        const ext = extname(d.path).slice(1).toLowerCase();
         const abs = resolveInside(root, d.path);
-        if (NATIVE_IMAGES.has(ext)) continue;
         // What can't be read costs nothing to convert.
         const s = await lstat(abs).catch(() => undefined);
         if (!s?.isFile() || unopened.has(d.path)) continue;
@@ -571,7 +572,7 @@ export function folderSource(
         });
       }
       checkDeadline();
-      return conversions.forecast(items);
+      return conversions.forecast(items, pendingViews);
     },
     async hidden() {
       const count = { files: 0, folders: 0 };

@@ -347,8 +347,17 @@ async function pendingListing(
   const first = await index.pending({ ...request, ...readOptions() });
   const needed = new Set(first.needed);
   checkDeadline();
+  const partial = new Map<string, SyncContent>();
   const forecast = source.forecastConversions
-    ? await source.forecastConversions(docs.filter((d) => needed.has(d.id)))
+    ? await source.forecastConversions(
+        docs.filter((d) => needed.has(d.id)),
+        async (id, sha256, views) => {
+          partial.set(id, {
+            sha256,
+            views: await Promise.all(views.map((v) => syncView(v, "none"))),
+          });
+        },
+      )
     : undefined;
   const withForecast = (r: PendingResult): PendingResult =>
     forecast === undefined ? r : { ...r, conversion: forecast };
@@ -358,6 +367,11 @@ async function pendingListing(
   const withContent: SyncDocument[] = [];
   for (const [i, doc] of docs.entries()) {
     const entry = documents[i] as SyncDocument;
+    const content = partial.get(doc.id);
+    if (content) {
+      withContent.push({ ...entry, content });
+      continue;
+    }
     if (!needed.has(doc.id) || converting.has(doc.id)) {
       withContent.push(entry);
       continue;

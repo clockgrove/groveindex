@@ -28,7 +28,8 @@ import type { ConversionForecast, ConversionStatus } from "./contract/conversion
 import type { Price } from "./contract/sync.ts";
 import { convertFile, detectFile, estimateFile } from "./parser.ts";
 import { neverStarted } from "./sandbox.ts";
-import { sha256Hex } from "./source.ts";
+import { textImage } from "./text-image.ts";
+import { type PendingViews, sha256Hex } from "./source.ts";
 
 export interface ConversionOptions {
   /** GroveIndex's state directory; conversions and their ledger live under `<stateDir>/conversions`. In memory when absent. */
@@ -110,6 +111,11 @@ export interface FileStat {
 }
 
 const LITEPARSE = "liteparse";
+const nativeImages = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+
+export function isNativeImage(path: string): boolean {
+  return nativeImages.has(extname(path).slice(1).toLowerCase());
+}
 
 const problem = (e: unknown): Problem =>
   e instanceof ConvertError || (e instanceof GroveIndexError && e.code === "decode_failed")
@@ -252,6 +258,9 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       result.error = problem(e);
       return result;
     }
+    // Native images keep their image view. Only local OCR may add text.
+    if (isNativeImage(relPath) && (textImage() || impl.id !== LITEPARSE || impl.leavesMachine))
+      return result;
     const converter = describeChoice(impl);
     result.converter = converter;
     result.producerVersion = groveConvertPackage.version;
@@ -383,8 +392,9 @@ export function folderConversions(root: string, options: ConversionOptions = {})
 
   async function forecast(
     items: { id: string; relPath: string; stat: FileStat; read: () => Promise<Uint8Array> }[],
+    pendingViews?: PendingViews,
   ): Promise<ConversionForecast> {
-    const entries = await files();
+    const counted = new Set<string>();
     const out: ConversionForecast = { files: 0, pages: 0, hosted: [], ids: [] };
     const hosted = new Map<
       string,
@@ -394,11 +404,16 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       const p = await plan(item.relPath, item.stat, item.read);
       // A file whose conversion failed is converted again by the next index, so it is counted.
       if (!p.converter || !p.key) continue;
-      if (entries[item.relPath]?.key === p.key && (await currentConversion(p))) continue;
+      if (!counted.has(p.key) && (await currentConversion(p))) continue;
+      // Every path needs content for pending(), even when only the first pays for conversion.
+      const image = pendingViews && isNativeImage(item.relPath) ? await item.read() : undefined;
+      await pendingViews?.(item.id, p.sha256, image ? [{ view: "", image, sha256: p.sha256 }] : []);
+      if (counted.has(p.key)) continue;
+      counted.add(p.key);
       let pages = 1;
       let price: Price | undefined;
       if (p.mediaType) {
-        const bytes = await item.read();
+        const bytes = image ?? (await item.read());
         try {
           const est = await estimateFile(bytes, item.relPath, await choose(p.mediaType));
           pages = est.pages;
