@@ -4,7 +4,14 @@ import { sourceDocument, fromBase64 } from "../portable.ts";
 import { cacheKey, inputsOf } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
 import { mediaSeconds } from "../hosted/media.ts";
-import { sourceChanges, modalityOf, heardBy, TEXT_VIEW, VECTOR_TAG } from "../indexer.ts";
+import {
+  transcriptionAudio,
+  sourceChanges,
+  modalityOf,
+  heardBy,
+  TEXT_VIEW,
+  VECTOR_TAG,
+} from "../indexer.ts";
 import {
   DEFAULT_ORIGIN,
   documentInput,
@@ -136,14 +143,9 @@ export function checkTranscriberNamed(
   const t = index.o.transcriber;
   if (t === undefined || !gated(t) || req.transcriber === t.id) return;
   const contents = new Map(req.documents.map((d) => [d.id, d.content]));
-  // A document with its own transcript views is never transcribed, so is not audible.
-  const audible = docs.some((d) => {
-    const views = contents.get(d.id)?.views ?? [];
-    return (
-      !views.some((v) => v.kind === "transcript") &&
-      views.some((v) => v.kind === "audio" && (v.read || (v.audio ?? "").length > 0))
-    );
-  });
+  const audible = docs.some(
+    (d) => transcriptionAudio(contents.get(d.id)?.views ?? [], "run").length > 0,
+  );
   if (audible) throw transcriberNotNamed(t);
 }
 

@@ -144,7 +144,7 @@ export interface RefreshOptions {
 export function metaSuffix(views: LoadedView[], o: Listening): string {
   const labels = views.flatMap((v) => (v.context === undefined ? [] : [[v.view, v.context]]));
   const context = labels.length ? `:${sha256Hex(JSON.stringify(labels))}` : "";
-  const recording = !ownsTranscript(views) && views.some((v) => viewKind(v) === "audio");
+  const recording = transcriptionAudio(views, "metadata").length > 0;
   return recording ? context + heardMark(heardBy(o)) : context;
 }
 
@@ -356,9 +356,15 @@ function piecesOf(
   return pieces;
 }
 
-/** Whether the document brings its own transcript views, which stand in for transcribing its audio. */
-const ownsTranscript = (views: LoadedView[]): boolean =>
-  views.some((v) => viewKind(v) === "transcript");
+/** Pending and freshness see metadata alone. A run also needs a way to read the audio. */
+export function transcriptionAudio<
+  T extends { kind?: ViewKind; audio?: Uint8Array | string; read?: LoadedView["read"] },
+>(views: T[], mode: "metadata" | "run"): T[] {
+  if (views.some((v) => v.kind === "transcript")) return [];
+  return views.filter(
+    (v) => v.kind === "audio" && (mode === "metadata" || v.read || v.audio?.length),
+  );
+}
 
 const startOf = (a: Anchor | undefined): number => (a && "startS" in a ? a.startS : 0);
 const secondsOf = (a: Anchor | undefined): number | undefined =>
@@ -778,7 +784,8 @@ export interface PendingWork {
   spaces: SpaceWork[];
   /** Distinct audio views still to embed in at least one space. */
   audioWindows: number;
-  /** Seconds of time-anchored audio a sync would transcribe; 0 without a transcriber. */
+  needsTranscriber?: boolean;
+  /** Known seconds of audio a sync would transcribe. */
   transcribeS: number;
   /** sha256 hex over the stale documents' versions, the removed paths and every space's key. */
   fingerprint: string;
@@ -828,6 +835,7 @@ export async function pendingWork(o: {
   for (const k of hashed.keys()) if (k.startsWith(`${tree}\0`)) hashed.delete(k);
   const pieces: Piece[] = [];
   const changed: string[][] = [];
+  let needsTranscriber = false;
   let transcribeS = 0;
   for (const item of stale) {
     checkDeadline();
@@ -844,9 +852,10 @@ export async function pendingWork(o: {
     pieces.push(
       ...(await preparePassages(model, item, piecesOf(loaded.views, item, fields, model, true))),
     );
-    if (o.transcriber && !ownsTranscript(loaded.views)) {
-      for (const v of loaded.views) {
-        if (viewKind(v) === "audio") transcribeS += secondsOf(v.anchor) ?? 0;
+    if (o.transcriber) {
+      for (const v of transcriptionAudio(loaded.views, "metadata")) {
+        needsTranscriber = true;
+        transcribeS += secondsOf(v.anchor) ?? v.seconds ?? 0;
       }
     }
   }
@@ -902,6 +911,7 @@ export async function pendingWork(o: {
     video: spaces.reduce((n, s) => n + s.video, 0),
     spaces,
     audioWindows: windows.size,
+    ...(needsTranscriber && { needsTranscriber }),
     transcribeS,
     fingerprint,
   };
@@ -916,7 +926,7 @@ interface Recording {
 
 /** The document's recordings: every view with a time is a piece of one; each other view is its own. */
 function recordingsOf(views: LoadedView[]): Recording[] {
-  const audio = views.filter((v) => viewKind(v) === "audio" && (v.read || v.audio?.length));
+  const audio = transcriptionAudio(views, "run");
   const timed = audio.filter((v) => secondsOf(v.anchor) !== undefined);
   timed.sort((a, b) => startOf(a.anchor) - startOf(b.anchor));
   return [
@@ -1169,15 +1179,15 @@ async function refreshBatch(
     sources.push({ tree, path: item.path, origin, version, sha256, meta });
     if (identical(sha256, meta)) continue;
     const pieces = piecesOf(loaded.views, item, fields, model);
-    if (o.transcriber && !ownsTranscript(loaded.views)) {
+    if (gate) {
       for (const recording of recordingsOf(loaded.views)) {
-        if (gate && gated(gate) && !o.transcriberNamed) throw transcriberNotNamed(gate);
+        if (gated(gate) && !o.transcriberNamed) throw transcriberNotNamed(gate);
         checkDeadline();
         const { signal } = readOptions();
         let broken: GroveIndexError | undefined;
         const heard = await reading(() =>
           outside(() =>
-            (o.transcriber as Transcriber).transcribe(
+            gate.transcribe(
               samplesOf(recording, (error) => {
                 broken = error;
               }),

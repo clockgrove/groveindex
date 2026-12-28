@@ -403,6 +403,7 @@ export const ANSWERS = {
     spaces: spacesWork,
     price,
     audioWindows: count,
+    needsTranscriber: z.boolean().optional(),
     transcribeS: z.number().nonnegative(),
     fingerprint: z.string(),
   }) as unknown as z.ZodType<PendingResult>,
