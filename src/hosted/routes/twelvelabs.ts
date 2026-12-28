@@ -1,7 +1,7 @@
 import { retryLimited } from "./retry.ts";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
-import { catalogModel } from "../catalog.ts";
+import { MARENGO_DIMENSION } from "../catalog.ts";
 import { loadPeer } from "../peer.ts";
 import {
   HttpStatusError,
@@ -51,13 +51,11 @@ function request<T>(send: () => Promise<T>) {
 const sdk = () => loadPeer<typeof import("twelvelabs-js")>("twelvelabs-js");
 
 function modelName<T extends string>(ctx: RouteContext, supported: Record<string, T>): T {
-  const { vendor, model, dimension } = ctx;
-  // Marengo 3.0 rejects embeddingDimension. Only omit it for a known default width.
-  if (catalogModel("twelvelabs", vendor, model)?.dims !== dimension) {
-    throw unsupportedDimension("twelvelabs", ctx);
-  }
+  const { model, dimension } = ctx;
   const name = Object.values(supported).find((name) => name === model);
   if (!name) throw new GroveIndexError("invalid_input", `unsupported TwelveLabs model: ${model}`);
+  // Marengo 3.0 rejects an explicit embeddingDimension.
+  if (dimension !== MARENGO_DIMENSION) throw unsupportedDimension("twelvelabs", ctx);
   return name;
 }
 

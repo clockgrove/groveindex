@@ -22,24 +22,56 @@ function unsupportedSize(model: string) {
   };
 }
 
-test("TwelveLabs refuses an unsupported dimension for embeddings and tasks", async (t) => {
-  const model = "marengo3.0";
-  const send = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ data: [{ embedding: Array(512).fill(1) }], _id: "task", status: "processing" }),
-  );
-  const embedder = hostedEmbedder({ ...options, route: "twelvelabs", vendor: "twelvelabs", model });
-  await assert.rejects(embedder.embedTexts(["a"]), unsupportedSize(model));
+const marengo = "marengo3.0";
+
+function marengoRoute(dimension: number) {
   // The public embedder only exposes jobs for catalogue entries with job inputs.
-  const client = twelvelabs({
+  return twelvelabs({
     vendor: "twelvelabs",
-    model,
+    model: marengo,
     dimension,
     key: "test",
     baseUrl: "https://example.invalid",
     retention: "provider-terms",
     fetch,
   });
-  await assert.rejects(client.jobs!.submit("video", new Uint8Array([1])), unsupportedSize(model));
+}
+
+test("TwelveLabs sends marengo3.0 at 512 for embeddings and tasks", async (t) => {
+  const names: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    names.push(JSON.parse(String(init.body)).model_name);
+    return Response.json({
+      data: [{ embedding: Array(512).fill(1) }],
+      _id: "task",
+      status: "processing",
+    });
+  });
+  const embedder = hostedEmbedder({
+    ...options,
+    route: "twelvelabs",
+    vendor: "twelvelabs",
+    model: marengo,
+    dimension: 512,
+  });
+  assert.equal((await embedder.embedTexts(["a"]))[0]!.length, 512);
+  assert.equal(await marengoRoute(512).jobs!.submit("video", new Uint8Array([1])), "task");
+  assert.deepEqual(names, [marengo, marengo]);
+});
+
+test("TwelveLabs refuses an unsupported dimension for embeddings and tasks", async (t) => {
+  const send = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: [{ embedding: Array(512).fill(1) }], _id: "task", status: "processing" }),
+  );
+  const embedder = hostedEmbedder({
+    ...options,
+    route: "twelvelabs",
+    vendor: "twelvelabs",
+    model: marengo,
+  });
+  await assert.rejects(embedder.embedTexts(["a"]), unsupportedSize(marengo));
+  const client = marengoRoute(dimension);
+  await assert.rejects(client.jobs!.submit("video", new Uint8Array([1])), unsupportedSize(marengo));
   assert.equal(send.mock.callCount(), 0);
 });
 
@@ -67,7 +99,10 @@ test("TwelveLabs refuses an unsupported model before sending", async (t) => {
     vendor: "twelvelabs",
     model: "marengo-future",
   });
-  await assert.rejects(embedder.embedTexts(["a"]), { code: "invalid_input" });
+  await assert.rejects(embedder.embedTexts(["a"]), {
+    code: "invalid_input",
+    message: "unsupported TwelveLabs model: marengo-future",
+  });
   assert.equal(send.mock.callCount(), 0);
 });
 

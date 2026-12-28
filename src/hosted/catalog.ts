@@ -190,6 +190,7 @@ const bge = (model: string, dims: number): CatalogModel => ({
   contextTokens: 512,
 });
 
+export const MARENGO_DIMENSION = 512;
 export const VOYAGE_MULTIMODAL_DIMENSION = 1024;
 
 const both: HostedInput[] = ["text", "image"];
@@ -276,7 +277,7 @@ export const CATALOG: readonly CatalogModel[] = [
     "twelvelabs",
     "twelvelabs",
     "marengo3.5",
-    512,
+    MARENGO_DIMENSION,
     ["text", "image", "audio", "video"],
     [],
     ["image", "audio", "video"],
