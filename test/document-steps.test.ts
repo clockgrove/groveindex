@@ -166,8 +166,11 @@ test("20,000 rows split with first-try patches of 100 between moves and stable s
   await look();
   await Promise.all(patches);
   await store.idle();
-  assert.deepEqual(order.slice(0, 6), ["move", "patch", "move", "patch", "move", "patch"]);
-  assert.equal(order.filter((x) => x === "patch").length, 3);
+  // Each patch takes two save batches (64 and 36). Neither commit is retried.
+  assert.equal(patches.length, 3);
+  assert.equal(order.filter((x) => x === "patch").length, 6);
+  const starts = order.flatMap((kind, i) => (kind === "move" ? [i] : []));
+  for (const start of starts.slice(0, 3)) assert.equal(order[start + 1], "patch");
   assert.ok(!work.some((w) => w.failed), JSON.stringify(work));
   const steps = work.filter((w) => w.kind === "merge");
   assert.equal(steps.length, moves);

@@ -25,7 +25,7 @@ import {
   sizeOfAll,
   sqlList,
 } from "./rows.ts";
-import { KEEP_VERSIONS_MS, type Turn, isConflict, pruneTable } from "./compact.ts";
+import { KEEP_VERSIONS_MS, type Turn, isConflict } from "./compact.ts";
 import { LanceRewrite } from "./rewrite.ts";
 import { noted } from "./work.ts";
 
@@ -341,7 +341,7 @@ export abstract class LanceBeside extends LanceRewrite {
           t.createIndex(column, { config: this.vectorIndex(), replace: true }),
         );
       const { before } = await this.staying(name, t, Date.now() - KEEP_VERSIONS_MS);
-      await noted(did, { kind: "indexes", table: name, t }, () => pruneTable(t, before));
+      await noted(did, { kind: "indexes", table: name, t }, () => this.pruned(t, before, false));
       return true;
     } catch (error) {
       this.untidy = true;

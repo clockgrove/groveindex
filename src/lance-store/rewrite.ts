@@ -22,7 +22,8 @@ const range = (start: bigint, end: bigint) => `(_rowid >= ${start} AND _rowid < 
 function pack(fragments: Fragment[]) {
   const ids: number[] = [];
   let rows = 0;
-  for (const f of fragments.filter(small).sort((a, b) => live(a) - live(b))) {
+  const candidates = fragments.filter(small).sort((a, b) => live(a) - live(b));
+  for (const f of candidates) {
     if (rows + live(f) > FRAGMENT_ROWS) break;
     rows += live(f);
     ids.push(f.id);
@@ -35,7 +36,7 @@ function pack(fragments: Fragment[]) {
     while (ids[i + 1] === ids[i]! + 1) i++;
     ranges.push(range(base(first), base(ids[i]! + 1)));
   }
-  return ranges.join(" OR ");
+  return { files: ranges.join(" OR "), rows, last: ids.length === candidates.length };
 }
 
 type Rework =
@@ -184,7 +185,7 @@ export abstract class LanceRewrite extends LanceSearch {
     const erasing = Array.isArray(mode);
     const kind = erasing ? "erasure" : "merge";
     const selected = new Set(erasing ? mode.flatMap((r) => r.fragments?.[table] ?? []) : []);
-    const legacy = erasing && mode.some((r) => !r.fragments);
+    let legacy = erasing && mode.some((r) => !r.fragments);
     let offset = 0;
     let source: number | undefined;
     for (;;) {
@@ -192,26 +193,33 @@ export abstract class LanceRewrite extends LanceSearch {
       if (!held) return false;
       try {
         const fragments = await this.fragments(table);
-        const file = fragments.find((f) =>
-          erasing ? selected.has(f.id) || (legacy && f.deleted) : f.rows > FRAGMENT_ROWS,
-        );
-        let files: string | undefined;
+        if (legacy) {
+          // Earlier ledgers did not name the sources. Only files with deletions can hold
+          // removed rows. Take this snapshot once, before more patches get a turn.
+          for (const f of fragments) if (f.deleted) selected.add(f.id);
+          legacy = false;
+        }
+        const file = fragments.find((f) => (erasing ? selected.has(f.id) : f.rows > FRAGMENT_ROWS));
+        let move;
         if (file) {
           if (source !== file.id) offset = 0;
           source = file.id;
           const start = base(file.id);
-          files =
+          const files =
             live(file) <= FRAGMENT_ROWS
               ? range(start, base(file.id + 1))
               : range(start + BigInt(offset), start + BigInt(offset + FRAGMENT_ROWS));
-        } else if (mode === "merge") files = pack(fragments);
-        if (!files) return true;
+          move = { files, rows: Math.min(live(file), FRAGMENT_ROWS), last: false };
+        } else if (mode === "merge") move = pack(fragments);
+        if (!move) return true;
+        const { files, rows, last } = move;
 
-        // A full step can add one fragment to every index's backlog.
+        // Leave room for one full fragment beyond the usual allowance. Several small
+        // moves can share an index build, even if one took us just over the allowance.
         let due = false;
         for (const { name } of await t.listIndices()) {
           const stats = await t.indexStats(name);
-          if (stats && stats.numUnindexedRows > waitingLimit(stats)) {
+          if (stats && stats.numUnindexedRows + rows > waitingLimit(stats) + FRAGMENT_ROWS) {
             due = true;
             break;
           }
@@ -221,6 +229,8 @@ export abstract class LanceRewrite extends LanceSearch {
             await this.rework(t, { files });
             return true;
           });
+          // Do not chase a patch that replaces rows of this very output on every turn.
+          if (last) return true;
           offset += FRAGMENT_ROWS;
           continue;
         }
@@ -253,9 +263,16 @@ export abstract class LanceRewrite extends LanceSearch {
   }
 
   /** As `pruneTable`, which also takes new rows into the indexes: their size is measured again. */
-  private async pruned(t: Lance.Table, cutoff: number, alone: boolean) {
+  protected async pruned(t: Lance.Table, cutoff: number, alone: boolean) {
     try {
-      return await pruneTable(t, cutoff, alone);
+      // A save may be recording the file it is about to delete from. Never touch a
+      // document row outside its lock to work around a vector-less batch.
+      return await pruneTable(
+        t,
+        cutoff,
+        alone,
+        t.name === "vectors" ? undefined : () => this.rework(t, { index: t.name, fallback: true }),
+      );
     } finally {
       this.usage = undefined;
     }

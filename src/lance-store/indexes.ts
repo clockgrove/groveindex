@@ -1,6 +1,6 @@
 /** The indexes of the documents table, and when they are due. */
 import type * as Lance from "@lancedb/lancedb";
-import { behind, foundNoVectors } from "./compact.ts";
+import { behind, foundNoVectors, NO_MERGE } from "./compact.ts";
 import { LanceReads } from "./reads.ts";
 
 /**
@@ -66,7 +66,7 @@ export async function updateIndexes(lance: typeof Lance, table: Lance.Table, col
     try {
       await table.optimize({
         cleanupOlderThan: new Date(0),
-        compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
+        compactionOptions: NO_MERGE,
       });
       return;
     } catch (error) {
