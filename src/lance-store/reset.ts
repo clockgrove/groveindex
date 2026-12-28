@@ -102,6 +102,7 @@ export abstract class LanceReset extends LanceUpkeep {
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
     return this.batch(async () => {
       await this.forgetUnused(tree, o.keepVectors ? tree : undefined);
+      await this.removingTree(this.layout.rowsName, tree);
       // This takes the collection's parts, documents and build record.
       await this.change((changes) => changes.remove({ tree }));
       // What the cached vectors leave in their files is recorded before they go.
@@ -114,6 +115,7 @@ export abstract class LanceReset extends LanceUpkeep {
     await this.clearBuiltFrom(tree);
     if (!o.keepVectors) {
       const own = `starts_with(embedder, ${sqlString(cachePrefix(tree))})`;
+      await this.cacheSources(this.startRemoval(), own);
       await this.deleteFrom("vectors", own);
       (await this.ledger())?.clearVendorJobs(cachePrefix(tree));
     }

@@ -3,8 +3,9 @@ import { CANARY_VIEW } from "../canary.ts";
 import { cachePrefix } from "../embedder.ts";
 import { PARTS } from "../documents-table.ts";
 import { deleted, syncFolders } from "../durable.ts";
+import { newest } from "../lance-files.ts";
 import { BESIDE } from "../ledger.ts";
-import { tryLock } from "../ledger-lock.ts";
+
 import { fingerprint, type Removal, type RemovalStatus } from "../removal.ts";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,6 +17,28 @@ import { LanceBeside } from "./beside.ts";
 import { noted } from "./work.ts";
 
 export abstract class LanceErasure extends LanceBeside {
+  /** Capture all source files before dropping a collection, including its build record. */
+  protected async removingTree(name: string, tree: string) {
+    const removal = this.startRemoval();
+    const ids = new Set(removal.ids?.[tree]);
+    const t = await this.table(name, "read");
+    if (!t) return;
+
+    const fragments = new Set(removal.fragments![name]);
+    for await (const batch of t
+      .query()
+      .where(`tree = ${sqlString(tree)}`)
+      .withRowId()
+      .select(["path", "_row"]))
+      for (const { path, _row, _rowid } of batch) {
+        if (_row === "document") ids.add(path);
+        fragments.add(Number(BigInt(_rowid) >> 32n));
+      }
+    removal.fragments![name] = [...fragments];
+    removal.ids = { ...removal.ids, [tree]: [...ids] };
+    await this.recordRemoval(removal);
+  }
+
   /**
    * Takes collections out of the tables of earlier embedders. They are built again in this
    * store's own table, so nothing reads those rows any more. It is a removal like any other.
@@ -33,14 +56,7 @@ export abstract class LanceErasure extends LanceBeside {
         for (const tree of held.filter((tree) => trees.includes(tree))) {
           gone.push([name, `tree = ${sqlString(tree)}`]);
           await this.forgetUnused(tree, rebuilding);
-          const removal = this.startRemoval();
-          const ids = new Set(removal.ids?.[tree]);
-          const t = await this.table(name, "read");
-          const documents = `_row = 'document' AND tree = ${sqlString(tree)}`;
-          for await (const batch of t!.query().where(documents).select(["path"]))
-            for (const { path } of batch) ids.add(path);
-          removal.ids = { ...removal.ids, [tree]: [...ids] };
-          await this.recordRemoval(removal);
+          await this.removingTree(name, tree);
         }
       // The record comes before the rows go.
       await this.commit();
@@ -90,11 +106,8 @@ export abstract class LanceErasure extends LanceBeside {
    * are compared whole before it, as saves wait for the lock. Nothing when another upkeep came
    * between.
    */
-  private async erasable(
-    turn: Turn,
-    alone?: { release(): Promise<void> },
-  ): Promise<Removal[] | undefined> {
-    const names = alone ? [] : await this.aside();
+  private async erasable(turn: Turn) {
+    const names = await this.aside();
     if (names.length && !names.includes(this.layout.rowsName)) {
       const found = await this.findStale(names, async (read) => {
         const brief = await this.alone(turn);
@@ -108,12 +121,19 @@ export abstract class LanceErasure extends LanceBeside {
       });
       if (!found) return undefined;
     }
-    const held = alone ?? (await this.alone(turn));
+    const held = await this.alone(turn);
     if (!held) return undefined;
     try {
-      return (await this.clearAside()) ? await this.removals() : undefined;
+      if (!(await this.clearAside())) return undefined;
+      // Pair the patch counts with exactly this manifest. A later save records
+      // its patch before committing it, so reading the two separately can hide
+      // a deletion. The upkeep lock keeps the manifest until we have read it.
+      return {
+        records: await this.removals(),
+        manifest: await newest(this.folderOf(this.layout.rowsName)),
+      };
     } finally {
-      if (!alone) await held.release();
+      await held.release();
     }
   }
 
@@ -129,7 +149,9 @@ export abstract class LanceErasure extends LanceBeside {
     if (this.undeleted.error === undefined && ledger?.keeps(Date.now() - KEEP_VERSIONS_MS))
       return true;
     const next = ledger?.nextErasures() ?? [];
-    return (await this.notRebuilding(next)).some(this.ripe) || (await this.leftover()).length > 0;
+    const ready = await this.notRebuilding(next);
+    for (const record of ready) if (!this.ripe(record)) this.tendLater(this.cleanupAt(record));
+    return ready.some(this.ripe) || (await this.leftover()).length > 0;
   }
 
   /**
@@ -142,31 +164,15 @@ export abstract class LanceErasure extends LanceBeside {
     const turn: Turn = { held: await this.waited("upkeep"), did: [] };
     const began = performance.now();
     try {
-      return await this.eraseWith(turn, options);
-    } finally {
-      this.tended(began, turn.did);
-    }
-  }
-
-  private async eraseWith(turn: Turn, options: EraseOptions): Promise<RemovalStatus> {
-    try {
       return await this.eraseNow(turn, options);
     } catch (error) {
       this.untidy = true;
       if (!isConflict(error)) throw error;
+      this.tendLater();
+      return this.removal();
     } finally {
       turn.held?.release();
-    }
-    // A save won the commit. This try runs alone, and takes the step lock first, as every holder
-    // of both does.
-    const alone = await this.hold();
-    turn.held = tryLock(this.dir, "upkeep");
-    try {
-      if (!turn.held) return await this.removal();
-      return await this.eraseNow(turn, options, alone);
-    } finally {
-      turn.held?.release();
-      await alone.release();
+      this.tended(began, turn.did);
     }
   }
 
@@ -222,16 +228,7 @@ export abstract class LanceErasure extends LanceBeside {
     if (failures.length) this.onUndeleted?.(failures[0]);
   }
 
-  /**
-   * `alone` is the step lock, when the caller holds it: it is let go once the files are written.
-   * With `briefly` it is taken for the steps alone that a save can win a conflict with.
-   */
-  protected async eraseNow(
-    turn: Turn,
-    options: EraseOptions = {},
-    alone?: { release(): Promise<void> },
-    briefly = false,
-  ): Promise<RemovalStatus> {
+  protected async eraseNow(turn: Turn, options: EraseOptions = {}): Promise<RemovalStatus> {
     await this.commit();
     await this.dropKept(turn.did, options.now);
     await this.leaveEarlier(await this.leftover(), undefined, turn.did);
@@ -245,11 +242,32 @@ export abstract class LanceErasure extends LanceBeside {
     // A sync that removed documents rewrites its files at once.
     const atOnce = o.removed;
     let due = unwritten(free);
+    let manifest: string | undefined;
     if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
-      const found = await this.erasable(turn, alone);
+      const found = await this.erasable(turn);
       if (!found) return this.removal();
-      held = found;
+      held = found.records;
+      manifest = found.manifest;
       due = unwritten(await freeOf(held));
+      // A patch has its own deadline, unless this removal also takes its document.
+      const removed = new Map<string, Set<string>>();
+      for (const record of due)
+        if (!record.replaced)
+          for (const [tree, paths] of Object.entries(record.ids ?? {})) {
+            const ids = removed.get(tree) ?? new Set<string>();
+            for (const path of paths) ids.add(path);
+            removed.set(tree, ids);
+          }
+      const wholeReset = due.some((r) => r.unused && !r.unusedIn);
+      if (!wholeReset && !o.now)
+        due = due.filter(
+          (r) =>
+            !r.patch ||
+            this.ripe(r) ||
+            Object.entries(r.ids ?? {}).some(([tree, paths]) =>
+              paths.some((path) => removed.get(tree)?.has(path)),
+            ),
+        );
     } else due = [];
     // After the records are read, so that it covers each. Work that only a later release can read
     // may hold a removed document. Then nothing here says that the document is erased, until that
@@ -257,7 +275,7 @@ export abstract class LanceErasure extends LanceBeside {
     if (due.length > 0 && (await this.trimQueue())) {
       await this.forget(due);
       await this.settleLedger(due);
-      if ((await this.rewrite(briefly ? turn : undefined, turn.did)) === false)
+      if ((await this.rewrite(turn, due, { records: held, manifest })) === false)
         return this.removal();
       // No earlier than its last versions, also when the clock was set back meanwhile.
       let rewrittenAt = Date.now();
@@ -272,7 +290,7 @@ export abstract class LanceErasure extends LanceBeside {
       });
     }
     // What follows waits for running searches, and one by example can need the step lock.
-    await alone?.release();
+
     const cutoff = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
     if (done.length === 0 && !o.now) return this.removal();
@@ -295,6 +313,22 @@ export abstract class LanceErasure extends LanceBeside {
     // The copy in a bucket gets a base without the record; `removal` says so until it has.
     await this.copy?.reach();
     return this.removal();
+  }
+
+  /** Record the cache sources before deleting their rows, also on a collection reset. */
+  protected async cacheSources(removal: Removal, where: string, files = new Set<number>()) {
+    const cache = await this.table("vectors", "read");
+    if (!cache) return false;
+    let matched = false;
+    for await (const batch of cache.query().where(where).select(["_rowid"]))
+      for (const { _rowid } of batch) {
+        matched = true;
+        files.add(Number(BigInt(_rowid) >> 32n));
+      }
+    if (!files.size || !removal.fragments) return matched;
+    removal.fragments.vectors = [...new Set([...(removal.fragments.vectors ?? []), ...files])];
+    (await this.ledger(true)).erasure(removal.id, removal);
+    return matched;
   }
 
   /** Drops the cached vectors and vendor jobs of removed documents. */
@@ -333,9 +367,7 @@ export abstract class LanceErasure extends LanceBeside {
       }
     // Nothing reads an entry under no collection's key.
     const stray = `NOT starts_with(embedder, '/') AND view != ${sqlString(CANARY_VIEW)}`;
-    const strays: string[] = [];
-    for (const name of ["vectors"])
-      if (await (await this.table(name, "read"))?.countRows(stray)) strays.push(name);
+    const files = new Set<number>();
     const gone: string[] = [];
     // A picture's vectors in spaces that no table has it in yet are found by its own hash. While a
     // reindex goes on, those of a picture that is still indexed stay for it.
@@ -353,20 +385,23 @@ export abstract class LanceErasure extends LanceBeside {
         ? await this.table("vectors", "read")
         : undefined;
     if (cache)
-      for await (const batch of cache.query().where("starts_with(embedder, '/')"))
+      for await (const batch of cache.query().where("starts_with(embedder, '/')").withRowId())
         for (const row of batch) {
-          if (cachedGoes(row.embedder, row.sha256, row.vec.toArray()))
+          if (cachedGoes(row.embedder, row.sha256, row.vec.toArray())) {
+            files.add(Number(BigInt(row._rowid) >> 32n));
             gone.push(
               `(sha256 = ${sqlString(row.sha256)} AND view = ${sqlString(row.view)} AND embedder = ${sqlString(row.embedder)})`,
             );
+          }
         }
     const ledger = await this.ledger();
     for (const key of ledger?.vendorJobKeys() ?? [])
       if (!key.embedder.startsWith("/") || goes(media, key.embedder, key.sha256))
         ledger!.removeVendorJobs(key.embedder, [key]);
-    if (!strays.length && !gone.length) return;
+    const strays = await this.cacheSources(removals[0]!, stray, files);
+    if (!strays && !gone.length) return;
     await this.batch(async () => {
-      for (const name of strays) await this.deleteFrom(name, stray);
+      if (strays) await this.deleteFrom("vectors", stray);
       for (let i = 0; i < gone.length; i += FORGET_BATCH)
         await this.deleteFrom("vectors", gone.slice(i, i + FORGET_BATCH).join(" OR "));
     });

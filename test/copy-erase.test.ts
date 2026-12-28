@@ -630,7 +630,7 @@ test("a server that saves in its copy deletes a replaced file after two minutes,
   assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 31);
 });
 
-test("a removal whose rewrite lost to a save lets a search by example take the lock", {
+test("a removal resumed after a conflict lets a search by example take the lock", {
   timeout,
 }, async (t) => {
   const { dir, copy, open } = await place(t);
@@ -646,11 +646,15 @@ test("a removal whose rewrite lost to a save lets a search by example take the l
   });
   const rewrite = store["rewrite"].bind(store);
   let tries = 0;
-  t.mock.method(store as unknown as { rewrite(): Promise<void> }, "rewrite", async () => {
-    if (++tries === 1) throw new Error("Retryable commit conflict for version 9");
-    letGo.resolve();
-    await rewrite();
-  });
+  t.mock.method(
+    store as unknown as { rewrite: typeof rewrite },
+    "rewrite",
+    async (...args: Parameters<typeof rewrite>) => {
+      if (++tries === 1) throw new Error("Retryable commit conflict for version 9");
+      letGo.resolve();
+      return rewrite(...args);
+    },
+  );
   assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
   await search;
   assert.equal(tries, 2);

@@ -49,5 +49,5 @@ export async function patchIndexed(
     for (const { row } of page)
       rows.push({ ...(row as Row), fields: { ...row.fields, ...patch(row.path) } });
   // As a document that is saved again. All at once: a page can end inside a document.
-  await store.replacePaths(tree, [...new Set(rows.map((row) => row.path))], rows);
+  await store.replacePaths(tree, [...new Set(rows.map((row) => row.path))], rows, true);
 }

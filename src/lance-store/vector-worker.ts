@@ -1,11 +1,11 @@
 import { constants, getPriority, setPriority } from "node:os";
 import { connectFolder } from "../durable.ts";
-import { vectorIndexOf } from "./indexes.ts";
+import { updateIndexes } from "./indexes.ts";
 
 // The parent owns the upkeep lock. Do not continue writing if it dies.
 process.once("disconnect", () => process.exit(1));
 if (!process.connected) process.exit(1);
-async function build(dir: string, name: string, column: string) {
+async function build(dir: string, name: string, column?: string) {
   // Set priority before loading LanceDB so newly created native threads inherit
   // it. Keep the usual pool sizes so an idle server can train at full speed.
   try {
@@ -19,7 +19,6 @@ async function build(dir: string, name: string, column: string) {
   try {
     const table = await db.openTable(name);
     try {
-      const config = vectorIndexOf(lance);
       // Flush the start marker before writing. Even a fatal exit during
       // createIndex must never cause the parent to repeat the build.
       await new Promise<void>((resolve, reject) => {
@@ -27,7 +26,7 @@ async function build(dir: string, name: string, column: string) {
       });
       const startedAt = Date.now();
       const began = performance.now();
-      await table.createIndex(column, { config, replace: true });
+      await updateIndexes(lance, table, column);
       return { startedAt, ms: performance.now() - began };
     } finally {
       table.close();

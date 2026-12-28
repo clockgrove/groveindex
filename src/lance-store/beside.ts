@@ -25,7 +25,7 @@ import {
   sizeOfAll,
   sqlList,
 } from "./rows.ts";
-import { KEEP_VERSIONS_MS, compact, isConflict } from "./compact.ts";
+import { KEEP_VERSIONS_MS, type Turn, isConflict, mergeFiles } from "./compact.ts";
 import { LanceRewrite } from "./rewrite.ts";
 import { noted } from "./work.ts";
 
@@ -329,27 +329,26 @@ export abstract class LanceBeside extends LanceRewrite {
    */
   async indexBeside(layout: TableLayout): Promise<boolean> {
     const name = layout.rowsName;
-    const held = await this.waited("upkeep");
-    const began = performance.now();
     const did: UpkeepWork[] = [];
+    const turn: Turn = { held: await this.waited("upkeep"), did };
+    const began = performance.now();
     try {
       const t = await this.table(name, "read", layout);
       if (!t) return true;
+      if (!(await this.splitLarge(turn, name, t))) return false;
       for (const column of await this.vectorsDue(t, layout))
         await noted(did, { kind: "indexes", table: name, t, column }, () =>
           t.createIndex(column, { config: this.vectorIndex(), replace: true }),
         );
       const { before } = await this.staying(name, t, Date.now() - KEEP_VERSIONS_MS);
-      await noted(did, { kind: "merge", table: name, t }, () =>
-        compact(t, this.folderOf(name), before),
-      );
+      await noted(did, { kind: "merge", table: name, t }, () => mergeFiles(t, before, true));
       return true;
     } catch (error) {
       this.untidy = true;
       if (!isConflict(error)) throw error;
       return false;
     } finally {
-      held.release();
+      turn.held?.release();
       this.tended(began, did);
     }
   }
