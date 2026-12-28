@@ -1,6 +1,6 @@
 /** Opens the files of a folder, so that what is read is the file that was listed. */
-import { type Dirent, readlinkSync, type Stats } from "node:fs";
-import { type FileHandle, readdir, realpath } from "node:fs/promises";
+import { constants, type Dirent, existsSync, readlinkSync, type Stats } from "node:fs";
+import { type FileHandle, open, readdir, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 import { OPEN_FILES, openRegular } from "./sandbox.ts";
@@ -44,14 +44,41 @@ async function realPathOf(file: FileHandle, path: string): Promise<string> {
   return realpath(path);
 }
 
-/** What a folder below `root`, a real path, holds: nothing when it is gone or leads elsewhere. */
-export async function entriesInside(path: string, root: string): Promise<Dirent[]> {
+/** A folder while it is listed. */
+export interface Listing {
+  entries: Dirent[];
+  /** The path of an entry, for its size and times. */
+  at: (name: string) => string;
+}
+
+/**
+ * Lists a folder below `root`, a real path, for `use`. On Linux the opened folder itself is read, and
+ * `at` leads through it, so that another folder or a link put in its place shows nothing. The folder
+ * holds nothing when it is gone or leads elsewhere.
+ */
+export async function insideFolder<T>(
+  path: string,
+  root: string,
+  use: (listing: Listing) => Promise<T>,
+): Promise<T> {
+  const { O_RDONLY, O_DIRECTORY = 0, O_NOFOLLOW = 0 } = constants;
+  let folder: FileHandle | undefined;
+  let own: string | undefined;
+  let entries: Dirent[] = [];
   try {
-    const entries = await readdir(path, { withFileTypes: true });
-    return isIn(await realpath(path), [root]) ? entries : [];
-  } catch (error) {
-    if (isMissing(error)) return [];
-    throw error;
+    try {
+      if (process.platform === "linux")
+        folder = await open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+      own = folder && existsSync(OPEN_FILES) ? ownPath(folder) : undefined;
+      const read = await readdir(own ?? path, { withFileTypes: true });
+      const real = own ? readlinkSync(own) : await realpath(path);
+      if (isIn(real, [root])) entries = read;
+    } catch (error) {
+      if (!isMissing(error) && (error as NodeJS.ErrnoException).code !== "ELOOP") throw error;
+    }
+    return await use({ entries, at: (name) => join(own ?? path, name) });
+  } finally {
+    await folder?.close();
   }
 }
 

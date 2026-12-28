@@ -1,12 +1,23 @@
 import assert from "node:assert/strict";
 import { renameSync, rmSync, symlinkSync } from "node:fs";
-import { appendFile, chmod, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  lstat,
+  mkdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { syncSource } from "../src/sync-source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource, resolveInside } from "../src/folder.ts";
+import { insideFolder } from "../src/inside.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -221,6 +232,30 @@ describe("a plain folder as a source", () => {
       docs.map((d) => d.id),
       ["a.md", "z.md"],
     );
+  });
+
+  it("lists the subfolder that it opened, not one put in its place meanwhile", {
+    skip: process.platform !== "linux" && "a folder can be listed through its handle on Linux only",
+  }, async () => {
+    const other = await folder({ "z.png": "another note", "more.png": "more" });
+    const root = await folder({ "sub/z.png": "z" });
+    const sub = join(root, "sub");
+    const real = await realpath(root);
+    const names = await insideFolder(sub, real, async ({ entries, at }) => {
+      renameSync(sub, join(root, ".sub"));
+      symlinkSync(other, sub);
+      assert.equal((await lstat(join(sub, "z.png"))).size, 12);
+      assert.equal((await lstat(at("z.png"))).size, 1);
+      await assert.rejects(lstat(at("more.png")), { code: "ENOENT" });
+      return entries.map((e) => e.name);
+    });
+    assert.deepEqual(names, ["z.png"]);
+    // The link itself, and a folder reached through it.
+    assert.deepEqual(await insideFolder(sub, real, async (l) => l.entries), []);
+    await mkdir(join(other, "deep"));
+    await writeFile(join(other, "deep", "a.md"), "a");
+    assert.deepEqual(await insideFolder(join(sub, "deep"), real, async (l) => l.entries), []);
+    assert.deepEqual(await folderSource(root).hidden!(), { files: 0, folders: 1 });
   });
 
   it("reports Git LFS pointers without indexing or embedding them", async () => {
