@@ -61,6 +61,7 @@ export abstract class LanceRemovals extends LanceRecords {
       media: [],
       unused: false,
       replaced: true,
+      fragments: {},
     };
     return this.removing;
   }
@@ -73,10 +74,13 @@ export abstract class LanceRemovals extends LanceRecords {
     where: string,
     replaced = false,
     name = this.layout.rowsName,
+    patch = false,
   ): Promise<void> {
     const vectors = new Set<string>();
     const media = new Set<string>();
-    let found = false;
+    const files = new Set<number>();
+    let patchTree = "";
+    const patches = new Map<string, Map<number, number>>();
     const ids: Record<string, Set<string>> = {};
     const t = await this.table(name, "read");
     if (!t) return;
@@ -86,10 +90,21 @@ export abstract class LanceRemovals extends LanceRecords {
         : await vectorColumns(t);
     for await (const batch of t
       .query()
-      .where(this.parts(where)!)
-      .select(["tree", "path", "sha256", "viewKind", ...columns])) {
+      .where(where)
+      .withRowId()
+      .select(["tree", "path", "sha256", "viewKind", ...(patch ? [] : columns)])) {
       for (const row of batch) {
-        found = true;
+        const fragment = Number(BigInt(row._rowid) >> 32n);
+        // A patch keeps the vectors and media. Its old fields follow just this document
+        // if a later removal takes one document out of a batch.
+        if (patch) {
+          patchTree = row.tree;
+          const held = patches.get(row.path) ?? new Map<number, number>();
+          held.set(fragment, (held.get(fragment) ?? 0) + 1);
+          patches.set(row.path, held);
+          continue;
+        }
+        files.add(fragment);
         (ids[row.tree] ??= new Set()).add(row.path);
         const own = cachePrefix(row.tree);
         if (MEDIA_KINDS.includes(row.viewKind)) media.add(own + row.sha256);
@@ -99,13 +114,42 @@ export abstract class LanceRemovals extends LanceRecords {
         }
       }
     }
-    if (!found) return;
+    // All rows of a patch belong to the same collection. Share one ledger record
+    // among documents with the same footprint, so removing one adds no other file.
+    if (patches.size) {
+      const groups = new Map<string, Removal>();
+      for (const [path, held] of patches) {
+        const fragments = [...held.keys()].sort((a, b) => a - b);
+        const key = fragments.join(",");
+        const record: Removal = groups.get(key) ?? {
+          id: randomUUID(),
+          at: Date.now(),
+          rewrittenAt: 0,
+          vectors: [],
+          media: [],
+          unused: false,
+          replaced: true,
+          patch: true,
+          ids: { [patchTree]: [] as string[] },
+          fragments: { [name]: fragments },
+        };
+        record.patchRows ??= fragments.map(() => 0);
+        for (const [i, id] of fragments.entries())
+          record.patchRows[i] = record.patchRows[i]! + held.get(id)!;
+        record.ids![patchTree]!.push(path);
+        groups.set(key, record);
+      }
+      for (const record of groups.values()) await this.recordRemoval(record);
+    }
+    if (!files.size) return;
     const removal = this.startRemoval();
+    const fragments = removal.fragments!;
+    fragments[name] = [...new Set([...(fragments[name] ?? []), ...files])];
     if (!replaced) delete removal.replaced;
     removal.vectors = [...new Set([...removal.vectors, ...vectors])];
     removal.media = [...new Set([...removal.media, ...media])];
     removal.ids = Object.fromEntries(
-      Object.entries(ids).map(([tree, gone]) => [
+      Object.entries({ ...removal.ids, ...ids }).map(([tree, gone]) => [
         tree,
         [...new Set([...(removal.ids?.[tree] ?? []), ...gone])],
       ]),
@@ -195,13 +239,17 @@ export abstract class LanceRemovals extends LanceRecords {
    * Whether a removal has waited long enough for its next step. The earlier version of a document
    * that was saved again waits longer for its first, the rewrite, unless it goes with another's.
    */
-  protected readonly ripe = ({
+  protected readonly cleanupAt = ({
     at,
     rewrittenAt,
     replaced,
   }: Pick<Removal, "at" | "rewrittenAt" | "replaced">) =>
-    Math.max(at, rewrittenAt) <
-    Date.now() - (replaced && !rewrittenAt ? REPLACED_KEEP_MS : KEEP_VERSIONS_MS);
+    // Leave time for the versions read before the rewrite to age out too.
+    Math.max(at, rewrittenAt) +
+    (replaced && !rewrittenAt ? REPLACED_KEEP_MS - 2 * KEEP_VERSIONS_MS : KEEP_VERSIONS_MS);
+
+  protected readonly ripe = (record: Pick<Removal, "at" | "rewrittenAt" | "replaced">) =>
+    this.cleanupAt(record) < Date.now();
 
   /** The removals that wait for no rebuild. */
   protected async notRebuilding<T extends Pick<Removal, "at" | "rebuilding">>(

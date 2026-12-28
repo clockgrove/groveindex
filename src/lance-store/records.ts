@@ -268,9 +268,7 @@ export abstract class LanceRecords extends LanceCommits {
   }
 
   async removeSources(tree: string, paths: string[]): Promise<void> {
-    if (paths.length === 0) return;
-    return this.change((changes) =>
-      changes.remove({ keys: paths.map((path) => documentKey(tree, path)) }),
-    );
+    // An origin reset can reach a document here without ever seeing a part.
+    return this.remove(paths.map((path) => documentKey(tree, path)));
   }
 }
