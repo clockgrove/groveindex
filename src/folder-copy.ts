@@ -158,7 +158,7 @@ function decodeAddress(uri: string, value: string): string {
   }
 }
 
-function copyTarget(settings: PlaceSettings, what: string): Bucket["target"] {
+function copyTarget(settings: PlaceSettings, what: string) {
   const root = URL.parse(settings.uri);
   const endpoint = settings.options?.endpoint ? URL.parse(settings.options.endpoint) : undefined;
   const local = endpoint && ["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname);
@@ -181,15 +181,24 @@ function copyTarget(settings: PlaceSettings, what: string): Bucket["target"] {
   while (path[start] === "/") start++;
   while (end > start && path[end - 1] === "/") end--;
   const prefix = path.slice(start, end);
-  return (key) => ({ Bucket: root.hostname, Key: prefix ? `${prefix}/${key}` : key });
+  const target: Bucket["target"] = (key) => ({
+    Bucket: root.hostname,
+    Key: prefix ? `${prefix}/${key}` : key,
+  });
+  // S3 appends the bucket to a slash-terminated endpoint path.
+  if (endpoint && !endpoint.pathname.endsWith("/")) endpoint.pathname += "/";
+  return {
+    target,
+    endpoint: endpoint ? endpoint.origin + endpoint.pathname + endpoint.search : undefined,
+  };
 }
 
 /** The bucket a copy's settings name. One client serves the program's whole life. */
 export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { close(): void } {
   const options = storageOptions(settings, settings.env ?? process.env);
-  const target = copyTarget(settings, what);
+  const { target, endpoint } = copyTarget(settings, what);
   const client = new S3Client({
-    ...(options.endpoint && { endpoint: options.endpoint, forcePathStyle: true }),
+    ...(endpoint && { endpoint, forcePathStyle: true }),
     region: options.region ?? "us-east-1",
     ignoreConfiguredEndpointUrls: true,
     credentials: {
@@ -217,9 +226,11 @@ export function copyBucket(settings: PlaceSettings, what = "copy"): Bucket & { c
 
 /** Whether one of two places lies in the other. */
 function within(a: PlaceSettings, b: PlaceSettings): boolean {
-  if ((a.options?.endpoint ?? "") !== (b.options?.endpoint ?? "")) return false;
-  const copy = copyTarget(a, "copy")("");
-  const backup = copyTarget(b, "place for snapshots")("");
+  const left = copyTarget(a, "copy");
+  const right = copyTarget(b, "place for snapshots");
+  if (left.endpoint !== right.endpoint) return false;
+  const copy = left.target("");
+  const backup = right.target("");
   return (
     copy.Bucket === backup.Bucket &&
     (copy.Key.startsWith(backup.Key) || backup.Key.startsWith(copy.Key))
