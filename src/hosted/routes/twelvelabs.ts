@@ -27,6 +27,12 @@ function rethrow(e: unknown): never {
 
 const sdk = () => loadPeer<typeof import("twelvelabs-js")>("twelvelabs-js");
 
+function modelName<T extends string>(model: string, supported: Record<string, T>): T {
+  const name = Object.values(supported).find((name) => name === model);
+  if (!name) throw new GroveIndexError("invalid_input", `unsupported TwelveLabs model: ${model}`);
+  return name;
+}
+
 /**
  * The official twelvelabs-js client (Embed API v2). It calls the global fetch, so this
  * route ignores an injected `ctx.fetch`. The key and base URL are passed explicitly,
@@ -45,12 +51,12 @@ export const twelvelabs: RouteFactory = (ctx) => {
       if (items.length !== 1) {
         throw new GroveIndexError("invalid_input", "twelvelabs embeds one input per request");
       }
-      const { TwelvelabsApiClient } = await sdk();
+      const { TwelvelabsApi, TwelvelabsApiClient } = await sdk();
       const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseUrl });
       const item = items[0] as string | Uint8Array;
       const request: Parameters<typeof client.embed.v2.create>[0] = {
         inputType: "multi_input",
-        modelName: "marengo3.5",
+        modelName: modelName(ctx.model, TwelvelabsApi.embed.CreateEmbeddingsRequestModelName),
         multiInput:
           kind === "text"
             ? { inputText: item as string }
@@ -73,7 +79,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
         if (kind !== "audio" && kind !== "video" && kind !== "image") {
           throw new GroveIndexError("invalid_input", `twelvelabs embeds ${kind} synchronously`);
         }
-        const { TwelvelabsApiClient } = await sdk();
+        const { TwelvelabsApi, TwelvelabsApiClient } = await sdk();
         const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseUrl });
         const input = {
           mediaSource: { base64String: base64(media) },
@@ -83,7 +89,10 @@ export const twelvelabs: RouteFactory = (ctx) => {
           return (
             await client.embed.v2.tasks.create({
               inputType: kind,
-              modelName: "marengo3.5",
+              modelName: modelName(
+                ctx.model,
+                TwelvelabsApi.embed.v2.CreateAsyncEmbeddingRequestModelName,
+              ),
               [kind]: input,
             })
           ).id;

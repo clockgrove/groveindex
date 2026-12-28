@@ -291,6 +291,11 @@ export function catalogModel(route: RouteName, vendor: string, model: string) {
   return CATALOG.find((c) => c.route === route && c.vendor === vendor && c.model === model);
 }
 
+/** An unlisted model requires an explicit dimension. Omit it only for known fixed-size models. */
+export function resizable(model: CatalogModel | undefined) {
+  return model?.allowedDims.length !== 1;
+}
+
 /**
  * The provider slug that serves each OpenRouter embedding model outside the catalog, from
  * `GET https://openrouter.ai/api/v1/models/{id}/endpoints` (docs/openrouter.md): the slug matching

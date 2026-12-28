@@ -1,7 +1,7 @@
 import type * as Ai from "ai";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
-import { catalogModel } from "../catalog.ts";
+import { catalogModel, resizable } from "../catalog.ts";
 import { audioMime, base64, dataUri, imageMime, videoMime } from "../media.ts";
 import { loadPeer } from "../peer.ts";
 import {
@@ -86,9 +86,6 @@ function textModel(provider: unknown, id: string): EmbeddingModel {
   return make.call(provider, id);
 }
 
-const resizable = (route: RouteName, ctx: RouteContext) =>
-  (catalogModel(route, ctx.vendor, ctx.model)?.allowedDims.length ?? 0) > 1;
-
 /** A finite number, or a non-empty numeric string; anything else (null, "", []) is no cost. */
 function usd(value: unknown): number | undefined {
   const n =
@@ -140,7 +137,9 @@ export const gateway = sdkRoute("gateway", async (ctx) => {
         ...(ctx.retention === "zero" ? { zeroDataRetention: true } : {}),
         disallowPromptTraining: true,
       },
-      ...(size && resizable("gateway", ctx) ? { [ctx.vendor]: { [size]: ctx.dimension } } : {}),
+      ...(size && resizable(catalogModel("gateway", ctx.vendor, ctx.model))
+        ? { [ctx.vendor]: { [size]: ctx.dimension } }
+        : {}),
     },
     cost: gatewayCost,
   };
@@ -194,7 +193,9 @@ export const cohere = sdkRoute("cohere", async (ctx) => {
   });
   const options = {
     inputType: "search_document",
-    ...(resizable("cohere", ctx) ? { outputDimension: ctx.dimension } : {}),
+    ...(resizable(catalogModel("cohere", ctx.vendor, ctx.model))
+      ? { outputDimension: ctx.dimension }
+      : {}),
   };
   return {
     model: textModel(provider, ctx.model),
@@ -251,7 +252,7 @@ export const voyage = sdkRoute("voyage", async (ctx) => {
     providerOptions: {
       voyage: {
         inputType: "document",
-        ...(resizable("voyage", ctx) ? { outputDimension: ctx.dimension } : {}),
+        ...(resizable(info) ? { outputDimension: ctx.dimension } : {}),
       },
     },
   };
