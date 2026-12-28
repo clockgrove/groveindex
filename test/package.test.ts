@@ -32,7 +32,9 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
   ].find((candidate) => existsSync(candidate));
   assert.ok(npmCli, `npm-cli.js not found next to ${process.execPath}`);
   // Registry metadata can advertise a release before its tarball reaches the CDN.
-  const before = new Date(Date.now() - 5 * 60_000).toISOString();
+  // Use a whole hour so the cutoff avoids the AWS SDK batch published late in the hour.
+  const before = new Date(Date.now() - 5 * 60_000);
+  before.setUTCMinutes(0, 0, 0);
   execFileSync(
     process.execPath,
     [
@@ -40,7 +42,7 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
       "install",
       tarball,
       ...Object.entries(shared).map(([name, range]) => `${name}@${range}`),
-      `--before=${before}`,
+      `--before=${before.toISOString()}`,
       "--omit=dev",
       "--ignore-scripts",
       "--no-audit",
