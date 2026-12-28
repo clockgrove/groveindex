@@ -146,6 +146,7 @@ export {
   type LoadedDocument,
   type LoadedView,
   type MediaKind,
+  type PendingViews,
   type ReadProblem,
   type SidecarOmission,
   type Source,
