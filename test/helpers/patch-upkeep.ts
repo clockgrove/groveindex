@@ -8,7 +8,7 @@ import { ScriptedEmbedder } from "../../src/scripted.ts";
 import { startServer } from "../../src/server.ts";
 import { bearer, keys } from "./access.ts";
 import { cleanupLast, tempDir } from "./fixture.ts";
-import { within } from "./until.ts";
+import { within, until } from "./until.ts";
 
 export async function patchDuringMerge(
   t: TestContext,
@@ -26,9 +26,8 @@ export async function patchDuringMerge(
   if (copy) assert.equal(store.copy?.savedInCopy, true);
   const server = await startServer({ indexes: [index], keys, log: () => {} });
   const ready = Promise.withResolvers<void>();
-  const go = Promise.withResolvers<void>();
+  const ledger = await store.ledger(true);
   t.after(async () => {
-    go.resolve();
     await server.close();
     await index.close();
   });
@@ -81,34 +80,23 @@ export async function patchDuringMerge(
   };
   const before = await fragments();
   assert.equal(before.size, 6);
-  const optimize = table.optimize.bind(table);
-  const observe = t.mock.method(
-    table,
-    "optimize",
-    async (options: Parameters<typeof optimize>[0]) => {
-      if (options?.compactionOptions?.targetRowsPerFragment === 1) return optimize(options);
-      assert.equal(options?.compactionOptions?.maxSourceRows, 3 * FRAGMENT_ROWS);
-      observe.mock.restore();
-      ready.resolve();
-      await go.promise;
-      return optimize(options);
-    },
-  );
+  const update = table.update.bind(table);
+  const steps: number[] = [];
+  t.mock.method(table, "update", async (options: Parameters<typeof update>[0]) => {
+    ready.resolve();
+    if (!steps.length)
+      await until(async () => ledger.waiting().some((row) => row.kind === "patch"));
+    const result = await update(options);
+    steps.push(result.rowsUpdated);
+    return result;
+  });
   store.upkeepSoon();
   await within(ready.promise, "documents merge");
-  // Start the native merge when the first HTTP patch reaches its documents commit.
-  const merge = table.mergeInsert.bind(table);
-  const commit = t.mock.method(table, "mergeInsert", (...args: Parameters<typeof merge>) => {
-    commit.mock.restore();
-    go.resolve();
-    return merge(...args);
-  });
   const patch = async (size: number) => {
     const result = await client.patch(ids, { size });
     assert.equal(result.patched, ids.length);
   };
   const first = patch(1);
-  await Promise.race([go.promise, first]);
   const [search] = await Promise.all([client.find({ words: "lantern", limit: 1 }), first]);
   assert.equal(search.hits.length, 1);
   await patch(2);
@@ -116,7 +104,8 @@ export async function patchDuringMerge(
   const after = await fragments();
   const count = [...before].filter((file) => !after.has(file)).length;
   assert.ok(after.size < before.size, "the upkeep merged files");
-  assert.ok(count > 0 && count <= 4, `merged ${count} half-size fragments`);
+  assert.equal(count, 6);
+  assert.ok(steps.length >= 3 && steps.every((rows) => rows <= FRAGMENT_ROWS));
   const { documents } = await client.list({ limit: 100 });
   assert.equal(documents.length, ids.length);
   for (const doc of documents) assert.equal(doc.fields?.size, 2);

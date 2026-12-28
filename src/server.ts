@@ -530,16 +530,19 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       log({
         event: "upkeep",
         latencyMs: Math.round(ms),
-        work: work.map(({ kind, table, column, startedAt, ms, behind, failed, failure }) => ({
-          kind,
-          table,
-          column,
-          startedAt,
-          latencyMs: Math.round(ms),
-          behind,
-          failed,
-          failure,
-        })),
+        work: work.map(
+          ({ kind, table, column, startedAt, ms, behind, failed, failure, message }) => ({
+            kind,
+            table,
+            column,
+            startedAt,
+            latencyMs: Math.round(ms),
+            behind,
+            message,
+            failed,
+            failure,
+          }),
+        ),
       }),
     onPublished: ({ ms, tries, files, bytes, largest, failed }) => {
       if (ms <= SLOW_PUBLISH_MS) return;

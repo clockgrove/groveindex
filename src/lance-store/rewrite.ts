@@ -8,12 +8,35 @@ import { type Fragment, manifestFiles, newest } from "../lance-files.ts";
 import type { UpkeepWork } from "../telemetry.ts";
 import { FRAGMENT_ROWS, type Turn, pruneTable } from "./compact.ts";
 import type { Removal } from "../removal.ts";
-import { updateIndexes } from "./indexes.ts";
+import { updateIndexes, waitingLimit } from "./indexes.ts";
 import { buildIndex } from "./build-vector.ts";
 import { LanceSearch } from "./search.ts";
 import { noted } from "./work.ts";
 
-type Snapshot = { records: Removal[]; manifest: string | undefined };
+const live = (f: Fragment) => (Number.isFinite(f.deleted) ? f.rows - f.deleted : f.rows);
+const small = (f: Fragment) => f.rows <= FRAGMENT_ROWS && live(f) < FRAGMENT_ROWS / 2;
+const base = (id: number) => BigInt(id) << 32n;
+const range = (start: bigint, end: bigint) => `(_rowid >= ${start} AND _rowid < ${end})`;
+
+/** Pack smallest first, then coalesce adjacent fragment ids in the update predicate. */
+function pack(fragments: Fragment[]) {
+  const ids: number[] = [];
+  let rows = 0;
+  for (const f of fragments.filter(small).sort((a, b) => live(a) - live(b))) {
+    if (rows + live(f) > FRAGMENT_ROWS) break;
+    rows += live(f);
+    ids.push(f.id);
+  }
+  if (ids.length < 2) return;
+  ids.sort((a, b) => a - b);
+  const ranges: string[] = [];
+  for (let i = 0; i < ids.length; i++) {
+    const first = ids[i]!;
+    while (ids[i + 1] === ids[i]! + 1) i++;
+    ranges.push(range(base(first), base(ids[i]! + 1)));
+  }
+  return ranges.join(" OR ");
+}
 
 type Rework =
   { files: string } | { index: string; refresh?: boolean; fallback?: boolean } | { settle: true };
@@ -99,126 +122,112 @@ export abstract class LanceRewrite extends LanceSearch {
   }
 
   /** Physical lengths include deleted tails, which a scan of live row ids cannot see. */
-  private async fragments(table: string, manifest?: string) {
+  private async fragments(table: string) {
     const folder = this.folderOf(table);
-    const version = manifest ?? (await newest(folder));
+    const version = await newest(folder);
     if (!version) throw new Error("Missing table manifest");
     const fragments: Fragment[] = [];
     manifestFiles(await readFile(join(folder, "_versions", version)), fragments);
     return fragments;
   }
 
-  /** A merge cannot take a source larger than its budget. Split it under the same
-   * lock and coverage rules as an erasure, even on a folder from an older server. */
-  protected async splitLarge(turn: Turn, table: string, t: Lance.Table) {
-    if ((await t.stats()).fragmentStats.lengths.max <= FRAGMENT_ROWS) return true;
-    return this.ranges(turn, table, t, []);
+  protected async crowded(t: Lance.Table) {
+    if ((await t.stats()).fragmentStats.numFragments <= 64) return false;
+    return (await this.fragments(this.layout.rowsName)).filter(small).length > 64;
   }
 
-  protected async rewrite(
-    turn: Turn,
-    removals: Removal[],
-    snapshot: Snapshot,
-  ): Promise<false | void> {
+  protected async splitLarge(turn: Turn, table: string, t: Lance.Table) {
+    if ((await t.stats()).fragmentStats.lengths.max <= FRAGMENT_ROWS) return true;
+    return this.moves(turn, table, t, "split");
+  }
+
+  protected async rewrite(turn: Turn, removals: Removal[]): Promise<false | void> {
     try {
       for (const table of await this.tablesHeld()) {
         const t = (await this.table(table, "read"))!;
-        let completed = false;
-        await noted(turn.did, { kind: "erasure", table, t }, async () => {
-          completed = await this.ranges(turn, table, t, removals, snapshot);
-          return completed;
-        });
-        if (!completed) return false;
+        if (!(await this.moves(turn, table, t, removals))) return false;
+        // Even a file that disappeared on delete can have entries in every index.
+        await noted(turn.did, { kind: "erasure", table, t }, () =>
+          this.rework(t, { index: table }),
+        );
+        const held = await this.alone(turn);
+        if (!held) return false;
+        try {
+          // A version's transaction may contain the predicate that named a deleted document.
+          await noted(turn.did, { kind: "erasure", table, t }, () =>
+            this.rework(t, { settle: true }),
+          );
+        } finally {
+          await held.release();
+        }
       }
     } finally {
       this.usage = undefined;
     }
   }
 
-  private async ranges(
+  protected async refresh(turn: Turn, table: string, t: Lance.Table) {
+    await noted(turn.did, { kind: "indexes", table, t }, () =>
+      this.rework(t, { index: table, refresh: true, fallback: true }),
+    );
+  }
+
+  /** Replan after each handoff. A save can empty a source, or make another one small.
+   * Offsets in a partially split file stay put until its last live row leaves. */
+  protected async moves(
     turn: Turn,
     table: string,
     t: Lance.Table,
-    removals: Removal[],
-    snapshot?: Snapshot,
+    mode: "merge" | "split" | Removal[] = "merge",
   ): Promise<boolean> {
-    const erasing = removals.length > 0;
-    const selected = new Set(removals.flatMap((r) => r.fragments?.[table] ?? []));
-    // Old ledgers did not record fragment ids. Only live deletion files matter.
-    const legacy = removals.some((r) => !r.fragments);
-    const fragments = await this.fragments(
-      table,
-      table === this.layout.rowsName ? snapshot?.manifest : undefined,
-    );
-    // A merge can replace a source between goodbye and the delete. Lance assigns
-    // new ids to its outputs. A later patch may mark that same output too: when only
-    // patches are due, skip it if they account for every deleted row.
-    const missing = new Set(selected);
-    for (const { id } of fragments) missing.delete(id);
-    if (missing.size) {
-      let first = Infinity;
-      for (const id of missing) first = Math.min(first, id);
-      // Counting tells apart the files of patches alone. After a removal, every later file goes.
-      let removed = Infinity;
-      for (const { patch, fragments } of removals)
-        if (!patch)
-          for (const id of fragments?.[table] ?? [])
-            if (missing.has(id)) removed = Math.min(removed, id);
-      const patches = new Map<number, number>();
-      for (const record of snapshot?.records ?? []) {
-        if (!record.patchRows || record.rewrittenAt) continue;
-        for (const [i, id] of (record.fragments?.[table] ?? []).entries())
-          patches.set(id, (patches.get(id) ?? 0) + record.patchRows[i]!);
-      }
-      for (const { id, deleted } of fragments)
-        if (deleted && (id > removed || (id > first && deleted !== patches.get(id))))
-          selected.add(id);
-    }
-    const ranges: { where: string; rows: number }[] = [];
-    for (const { id, rows, deleted } of fragments) {
-      if (rows <= FRAGMENT_ROWS && !(deleted && (legacy || selected.has(id)))) continue;
-      const base = BigInt(id) << 32n;
-      for (let offset = 0; offset < rows; offset += FRAGMENT_ROWS) {
-        const start = base + BigInt(offset);
-        ranges.push({
-          where: `_rowid >= ${start} AND _rowid < ${start + BigInt(FRAGMENT_ROWS)}`,
-          rows: Math.min(rows - offset, FRAGMENT_ROWS),
-        });
-      }
-    }
-    const locked = async (step: Rework) => {
+    const erasing = Array.isArray(mode);
+    const kind = erasing ? "erasure" : "merge";
+    const selected = new Set(erasing ? mode.flatMap((r) => r.fragments?.[table] ?? []) : []);
+    const legacy = erasing && mode.some((r) => !r.fragments);
+    let offset = 0;
+    let source: number | undefined;
+    for (;;) {
       const held = await this.alone(turn);
       if (!held) return false;
       try {
-        await this.rework(t, step);
-        return true;
+        const fragments = await this.fragments(table);
+        const file = fragments.find((f) =>
+          erasing ? selected.has(f.id) || (legacy && f.deleted) : f.rows > FRAGMENT_ROWS,
+        );
+        let files: string | undefined;
+        if (file) {
+          if (source !== file.id) offset = 0;
+          source = file.id;
+          const start = base(file.id);
+          files =
+            live(file) <= FRAGMENT_ROWS
+              ? range(start, base(file.id + 1))
+              : range(start + BigInt(offset), start + BigInt(offset + FRAGMENT_ROWS));
+        } else if (mode === "merge") files = pack(fragments);
+        if (!files) return true;
+
+        // A full step can add one fragment to every index's backlog.
+        let due = false;
+        for (const { name } of await t.listIndices()) {
+          const stats = await t.indexStats(name);
+          if (stats && stats.numUnindexedRows > waitingLimit(stats)) {
+            due = true;
+            break;
+          }
+        }
+        if (!due) {
+          await noted(turn.did, { kind, table, t }, async () => {
+            await this.rework(t, { files });
+            return true;
+          });
+          offset += FRAGMENT_ROWS;
+          continue;
+        }
       } finally {
         await held.release();
       }
-    };
-    // A restart may find the preceding range committed but its indexes unfinished.
-    if (ranges.length) {
-      for (const { name } of await t.listIndices()) {
-        if (((await t.indexStats(name))?.numUnindexedRows ?? 0) + ranges[0]!.rows > FRAGMENT_ROWS) {
-          await this.rework(t, { index: table, fallback: !erasing, refresh: true });
-          break;
-        }
-      }
+      await this.refresh(turn, table, t);
     }
-    for (const [i, { where: files }] of ranges.entries()) {
-      if (!(await locked({ files }))) return false;
-      // Splitting keeps every live row. Only erasure has to replace the
-      // indexes after the last range to expunge entries for removed rows.
-      await this.rework(t, {
-        index: table,
-        fallback: !erasing,
-        refresh: !erasing || i + 1 < ranges.length,
-      });
-    }
-    // Fully deleted fragments disappear immediately, but their index entries remain.
-    if (erasing && !ranges.length) await this.rework(t, { index: table });
-    // A version's transaction may contain the predicate that named a deleted document.
-    return !erasing || locked({ settle: true });
   }
 
   private async rework(t: Lance.Table, step: Rework): Promise<void> {

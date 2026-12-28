@@ -10,6 +10,7 @@ import { tryLock } from "../src/ledger-lock.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { until } from "./helpers/until.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 test("LanceDB's too many concurrent writers is a lost commit", () => {
@@ -85,16 +86,18 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
       );
     }
   };
+  const ledger = await store.ledger(true);
+  let patch: Promise<unknown> | undefined;
   const inner = store as unknown as { rework(t: Table, step: object): Promise<void> };
   const rework = inner.rework.bind(store);
   t.mock.method(inner, "rework", async (t: Table, step: object) => {
-    if (t === table && "index" in step && steps === 1 && patches === 0) {
-      assert.equal((await index.patch(["b3"], { size: 2 })).patched, 1);
-      patches++;
-    }
     if (t === table && "files" in step) {
       assert.equal(tryLock(dir, "step"), undefined);
-      steps++;
+      if (++steps === 1) {
+        patch = index.patch(["b3"], { size: 2 }).then((result) => assert.equal(result.patched, 1));
+        await until(async () => ledger.waiting().some((row) => row.kind === "patch"));
+        patches++;
+      } else assert.equal(attempts, 1);
     }
     await rework(t, step);
     if (t === table) await coverage("index" in step);
@@ -105,8 +108,9 @@ test("fragment erasure keeps patch-only files and yields to a first-try patch be
   assert.equal((await index.finishRemoval()).complete, false);
   t.mock.timers.tick(121_000);
   assert.deepEqual(await index.finishRemoval(), { complete: true });
+  await patch;
   assert.deepEqual({ steps, patches, attempts }, { steps: 2, patches: 1, attempts: 1 });
-  assert.ok(children >= steps);
+  assert.ok(children >= 1);
   const after = await Promise.all(ids.map(file));
   assert.deepEqual(
     ids.filter((_, i) => after[i] !== before[i]),
@@ -155,7 +159,7 @@ test("patch cleanup is scheduled even if the folder goes quiet", async (t) => {
   assert.deepEqual(await store.removals(), []);
 });
 
-test("a merge between reading and deleting rows cannot hide the removal behind a patch", async (t) => {
+test("an explicit merge queued during deletion cannot hide the removal behind a patch", async (t) => {
   const dir = await tempDir("merge-delete");
   cleanupLast(t, dir);
   const index = await LocalIndex.open({
@@ -176,13 +180,15 @@ test("a merge between reading and deleting rows cannot hide the removal behind a
   await store.idle();
   const table = (await store["table"](store.layout.rowsName, "read"))!;
   const remove = table.delete.bind(table);
-  let merged = false;
+  let merging: Promise<void> | undefined;
   t.mock.method(table, "delete", async (where: string) => {
-    if (!merged) merged = (await mergeFiles(table, 0, true)).merged;
+    assert.equal(tryLock(dir, "step"), undefined);
+    merging ??= store.optimize();
     return remove(where);
   });
   await index.remove("a0");
-  assert.equal(merged, true);
+  assert.ok(merging);
+  await merging;
   await index.put([
     { id: "d1", markdown: "another" },
     { id: "d2", markdown: "untouched" },
@@ -217,7 +223,7 @@ test("a patch that was refused and sent again is recorded once", async (t) => {
   assert.equal((await store.removals()).length, 1);
 });
 
-test("three neighbouring files that lost a tenth of their rows are merged beside saves", async (t) => {
+test("native compaction can merge three neighbouring files that lost a tenth of their rows", async (t) => {
   const dir = await tempDir("merge-three");
   cleanupLast(t, dir);
   const db = await connect(dir);
@@ -273,6 +279,33 @@ test("explicit erase clears an unrelated patch alongside a removal", async (t) =
   await index.remove("three");
   assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
   assert.deepEqual(await index.lanceStore!.removals(), []);
+  await index.close();
+  await absent(dir, word);
+});
+
+test("an older removal without fragment ids leaves no text in the store", async (t) => {
+  const dir = await tempDir("old-removal");
+  cleanupLast(t, dir);
+  const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields: {} });
+  const store = index.lanceStore!;
+  const word = "lostchartreuse";
+  await index.put([
+    { id: "gone", markdown: word },
+    { id: "kept", markdown: "ordinary" },
+  ]);
+  await index.remove("gone");
+  await store.idle();
+  const records = await store.removals();
+  assert.ok(records.some((r) => r.fragments));
+  for (const record of records) {
+    delete record.fragments;
+    await store["recordRemoval"](record);
+  }
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  assert.deepEqual(
+    (await index.list()).documents.map((d) => d.id),
+    ["kept"],
+  );
   await index.close();
   await absent(dir, word);
 });

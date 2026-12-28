@@ -41,6 +41,13 @@ const UNINDEXED_ROWS = 500;
  */
 const UNINDEXED_SHARE = 0.005;
 
+export function waitingLimit(stats: { numIndexedRows: number; numUnindexedRows: number }) {
+  return Math.max(
+    UNINDEXED_ROWS,
+    UNINDEXED_SHARE * (stats.numIndexedRows + stats.numUnindexedRows),
+  );
+}
+
 /** The index of a space's vectors. */
 export const vectorIndexOf = ({ Index }: typeof Lance): Lance.Index =>
   Index.ivfRq({ distanceType: "cosine", numBits: 5 });
@@ -104,10 +111,7 @@ export abstract class LanceIndexes extends LanceReads {
     const text = t && (await t.listIndices()).find(({ columns }) => columns[0] === "_searchText");
     const stats = text && (await t.indexStats(text.name));
     if (!stats) return undefined;
-    const rows = stats.numIndexedRows + stats.numUnindexedRows;
-    return stats.numUnindexedRows > Math.max(UNINDEXED_ROWS, UNINDEXED_SHARE * rows)
-      ? t
-      : undefined;
+    return stats.numUnindexedRows > waitingLimit(stats) ? t : undefined;
   }
 
   protected indexOf(column: string): Lance.Index {

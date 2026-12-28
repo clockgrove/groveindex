@@ -15,8 +15,6 @@ export interface Removal {
   fragments?: Record<string, number[]>;
   /** A field patch can wait independently of removals of other documents. */
   patch?: true;
-  /** Rows replaced in each source fragment by this patch, in fragment order. */
-  patchRows?: number[];
   /** Fingerprints of their vectors, to find the cached ones. */
   vectors: string[];
   /** The hashes of their pictures and recordings. */

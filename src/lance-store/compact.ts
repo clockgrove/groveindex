@@ -6,7 +6,7 @@ import { VECTOR_COLUMN_PREFIX } from "../store.ts";
 import type { UpkeepWork } from "../telemetry.ts";
 import type { Optimized } from "./work.ts";
 
-/** The rows a compacted fragment aims for. A small write rewrites fragments below it, not the table. */
+/** The maximum live rows in one move of the documents table. */
 export const FRAGMENT_ROWS = 8192;
 /** How long a replaced version stays on disk, for the reads still using it. */
 export const KEEP_VERSIONS_MS = 2 * 60_000;
@@ -153,7 +153,7 @@ export async function pruneTable(t: Lance.Table, cutoff: number, alone = false) 
     t.optimize({
       cleanupOlderThan: new Date(before),
       deleteUnverified: alone,
-      // No fragment is this small, so none is merged.
+      // At most a single row can be rewritten.
       compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
     }),
   );
