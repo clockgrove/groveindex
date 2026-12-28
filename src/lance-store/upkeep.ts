@@ -58,7 +58,6 @@ export abstract class LanceUpkeep extends LanceErasure {
   private lostUpkeep = false;
   /** The next upkeep looks for replaced files. So does a program's first one. */
   private lookDue = true;
-  private scheduled = false;
   protected lookTimer?: NodeJS.Timeout;
   /** An upkeep that had to run alone did not get the step lock. The next one runs, due or not. */
   private putOff = false;
@@ -127,7 +126,6 @@ export abstract class LanceUpkeep extends LanceErasure {
     this.lookAt = at;
     this.lookTimer = setTimeout(() => {
       this.lookTimer = undefined;
-      this.scheduled = true;
       this.lookDue = true;
       this.upkeepSoon();
     }, untilLook(at)).unref();
@@ -140,7 +138,8 @@ export abstract class LanceUpkeep extends LanceErasure {
    * files wait until its folder takes a quarter more than what is in use. Sets the next look for
    * when the first of the others can go.
    */
-  private async outgrown(): Promise<string[]> {
+  private async outgrown() {
+    let quiet = false;
     const found: string[] = [];
     for (const name of await this.tablesHeld()) {
       const t = (await this.table(name, "read"))!;
@@ -155,6 +154,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       if (backdated) this.untidy = true;
       const goes = backdated || versions.some(({ at }) => at < before);
       const quietAt = (versions.at(-1)?.at ?? 0) + KEEP_VERSIONS_MS;
+      if (name === this.layout.rowsName && quietAt <= now) quiet = true;
       if (
         goes &&
         (quietAt <= now ||
@@ -168,7 +168,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       const due = goes || ready <= now ? Math.max(ready, now + LOOK_GAP_MS) : ready;
       this.lookLater(quietAt > now ? Math.min(due, quietAt) : due);
     }
-    return found;
+    return { found, quiet };
   }
 
   /** Whether this program has looked for vectors that others left outside the cache's indexes. */
@@ -253,8 +253,10 @@ export abstract class LanceUpkeep extends LanceErasure {
     this.copy?.forgetAhead();
     const documents = await this.table(this.layout.rowsName, "read");
     const behind = now ? documents : await this.behindIndex();
-    let arrange = !!documents && (this.scheduled || (await this.crowded(documents)));
-    this.scheduled = false;
+    const { found: outgrown, quiet } = this.lookDue
+      ? await this.outgrown()
+      : { found: [], quiet: false };
+    let arrange = !!documents && !behind && (await this.crowded(documents, quiet));
     let uncovered = await this.behindCache();
     // A folder from an earlier release may have a single oversized fragment and
     // fully current indexes. Check at a scheduled look, never on every save.
@@ -267,7 +269,6 @@ export abstract class LanceUpkeep extends LanceErasure {
       uncovered ??= await large("vectors");
     }
     const erasing = await this.eraseDue();
-    const outgrown = this.lookDue ? await this.outgrown() : [];
     this.lookDue = false;
     if (
       !arrange &&

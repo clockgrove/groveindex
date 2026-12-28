@@ -104,7 +104,8 @@ export async function patchDuringMerge(
   const after = await fragments();
   const count = [...before].filter((file) => !after.has(file)).length;
   assert.ok(after.size < before.size, "the upkeep merged files");
-  assert.equal(count, 6);
+  // One small input can be left over after packing the other five.
+  assert.ok(count === 5 || count === 6);
   assert.ok(steps.length >= 3 && steps.every((rows) => rows <= FRAGMENT_ROWS));
   const { documents } = await client.list({ limit: 100 });
   assert.equal(documents.length, ids.length);

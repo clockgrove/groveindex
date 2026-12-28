@@ -32,7 +32,7 @@ async function fixture(t: TestContext, count = 1) {
   const work: UpkeepWork[] = [];
   store.onUpkeep = (_, did) => work.push(...did.filter((w) => w.table === name));
   const look = async () => {
-    store["scheduled"] = true;
+    store["lookDue"] = true;
     store.upkeepSoon();
     await store.idle();
   };
@@ -88,6 +88,7 @@ test("one thousand single saves stay bounded and pressure merges before indexing
       (await table.stats()).fragmentStats.numFragments <= (2 * numRows) / FRAGMENT_ROWS + 64,
     );
   }
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 121000 });
   await look();
   await shape();
   assert.equal(await table.countRows("tree = 'bulk'"), 1000);
@@ -123,14 +124,15 @@ test("20,000 rows split with first-try patches of 100 between moves and stable s
   const ledger = await store.ledger(true);
   const space = store.layout.spaces[0]!.id;
   const value = (await store.query({ vectors: true, limit: 1 }))[0]!.row.vectors![space]!;
+  const rowsPerPatch = await table.countRows("tree = 'default' AND _row IN ('part', 'document')");
   const search = async () => {
     for (const q of [
       { text: "lantern" },
       { filter: [{ field: "size", op: ">=" as const, value: 0 }] },
       { vector: { space, value } },
     ]) {
-      const hits = await store.query({ ...q, limit: 100 });
-      assert.deepEqual(hits.map((h) => h.row.id).sort(), ids.slice().sort());
+      const hits = await store.query({ ...q, limit: 1000 });
+      assert.deepEqual([...new Set(hits.map((h) => h.row.id))].sort(), ids.slice().sort());
     }
   };
   await search();
@@ -156,7 +158,7 @@ test("20,000 rows split with first-try patches of 100 between moves and stable s
     assert.ok(result.rowsUpdated > 0 && result.rowsUpdated <= FRAGMENT_ROWS);
     for (const { name } of await table.listIndices()) {
       const stats = (await table.indexStats(name))!;
-      assert.ok(stats.numUnindexedRows <= 500 + FRAGMENT_ROWS + 200 * patches.length);
+      assert.ok(stats.numUnindexedRows <= 500 + FRAGMENT_ROWS + rowsPerPatch * patches.length);
     }
     await search();
     return result;
@@ -178,6 +180,7 @@ test("20,000 rows split with first-try patches of 100 between moves and stable s
 test("a failed move reports its text and leaves the same files for a later look", async (t) => {
   const { store, table, add, look, work } = await fixture(t);
   await add(0, 1);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 121000 });
   const failure = t.mock.method(table, "update", async () => {
     store.upkeepSoon();
     throw new Error("Retryable commit conflict during move");

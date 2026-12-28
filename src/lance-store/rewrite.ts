@@ -131,9 +131,10 @@ export abstract class LanceRewrite extends LanceSearch {
     return fragments;
   }
 
-  protected async crowded(t: Lance.Table) {
-    if ((await t.stats()).fragmentStats.numFragments <= 64) return false;
-    return (await this.fragments(this.layout.rowsName)).filter(small).length > 64;
+  protected async crowded(t: Lance.Table, quiet: boolean) {
+    const limit = quiet ? 1 : 64;
+    if ((await t.stats()).fragmentStats.numFragments <= limit) return false;
+    return (await this.fragments(this.layout.rowsName)).filter(small).length > limit;
   }
 
   protected async splitLarge(turn: Turn, table: string, t: Lance.Table) {
