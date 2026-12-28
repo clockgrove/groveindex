@@ -226,17 +226,15 @@ export abstract class LanceUpkeep extends LanceErasure {
   private async tendNow(): Promise<void> {
     await this.commit();
     await this.idle();
-    await this.tend(true);
+    let waiting = await this.tend(true);
     // Once more, when a save won a conflict with it.
-    if (this.lostUpkeep) {
-      const waiting = await this.tend(true);
-      if (waiting) {
-        // Both locks are free. Only wait for the steps present at cleanup,
-        // then replan against the tables they left, even if a save failed.
-        await Promise.allSettled(waiting);
-        await this.idle();
-        await this.tend(true);
-      }
+    if (!waiting && this.lostUpkeep) waiting = await this.tend(true);
+    if (waiting) {
+      // Both locks are free. Only wait for the steps present at cleanup,
+      // then replan against the tables they left, even if a save failed.
+      await Promise.allSettled(waiting);
+      await this.idle();
+      await this.tend(true);
     }
   }
 
