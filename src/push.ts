@@ -2,7 +2,7 @@
  * The canonical document: what GroveIndex makes of markdown or file bytes an agent hands it, so
  * every backend indexes the same views under the same version.
  */
-import { missingMedia, textImage } from "./text-image.ts";
+import { availableViews, missingMedia, textImage } from "./text-image.ts";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { readInside } from "./inside.ts";
@@ -23,7 +23,6 @@ import {
   type SourceDocument,
 } from "./source.ts";
 import type { PassageModel } from "./passages.ts";
-import { modalityOf } from "./portable.ts";
 import { viewsOf } from "./views.ts";
 import type { Fields, Provenance } from "./store.ts";
 
@@ -269,11 +268,7 @@ function prepare(
 export async function canonicalizePut(...args: Parameters<typeof prepare>) {
   const input = prepare(...args);
   const { doc, kind, body, assets } = input;
-  if (
-    textImage() &&
-    (/^(image|audio|video)\//.test(bare(input.mediaType)) || doc.screenshot !== undefined)
-  )
-    throw missingMedia();
+  if (textImage() && /^(image|audio|video)\//.test(bare(input.mediaType))) throw missingMedia();
   if (kind !== "text") return finish(input);
   const type = bare(input.mediaType);
   // Only inline text chooses a converter. A file or fetched source can be mislabelled.
@@ -332,7 +327,8 @@ function finish(
   if (screenshot !== undefined)
     views.push({ view: "screenshot", kind: "image", image: screenshot });
 
-  if (textImage() && views.some((v) => modalityOf(v.kind) !== "text")) throw missingMedia();
+  const kept = availableViews(views);
+  if (kept.problem && !kept.views.length) throw missingMedia();
   const uri = doc.uri ?? doc.sourceUri ?? doc.id;
   const version = sha256Hex(
     JSON.stringify(
@@ -384,5 +380,6 @@ function finish(
   checkDocument(source, fields);
   // The version covers the body and everything around it, so a change to any of them rewrites the rows.
   const warnings = canonical === undefined ? [] : documentWarnings(canonical);
-  return { source, loaded: { bytes: body, sha256: version, views }, warnings };
+  if (kept.problem) warnings.push(kept.problem);
+  return { source, loaded: { bytes: body, sha256: version, views: kept.views }, warnings };
 }

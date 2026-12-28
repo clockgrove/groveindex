@@ -8,7 +8,7 @@ Each release publishes the [GroveIndex server](server.md) as a container image. 
 | `ghcr.io/clockgrove/groveindex:<version>-slim` | About 0.8 GB (estimate) | BGE base for [the words of a search](hosted.md#words-embedded-on-the-server) | Hosted document embeddings and browser capture. Requires an embedder |
 | `ghcr.io/clockgrove/groveindex:<version>-text` | At most 900 MB | Bekko and the MiniLM reranker | Local text search without a provider key or model download |
 
-For text, leave the embedder and reranker unset. Bekko embeds the documents and queries, and MiniLM reranks the best hits. To use the same ranking on full, set `GROVEINDEX_RERANKER=bundled` there. A collection of text documents moves between these images at the same version without rebuilding. Use full for media or pages that need a browser. The text image refuses these with `model_missing`. See `server.image` and `server.localModels` in `status` for the image and its bundled models.
+For text, leave the embedder and reranker unset. Bekko embeds the documents and queries, and MiniLM reranks the best hits. To use the same ranking on full, set `GROVEINDEX_RERANKER=bundled` there. A collection of text documents moves between these images at the same version without rebuilding. Use full for media or pages that need a browser. The text image refuses these with `model_missing`. For documents with embedded pictures, it indexes the text and reports the skipped pictures in `unread`. See `server.image` and `server.localModels` in `status` for the image and its bundled models.
 
 To select text, use the [release digest](#update) of the `-text` tag in both cases.
 
@@ -55,7 +55,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_EMBEDDER_KEY` | yes | Its key |
 | `GROVEINDEX_EMBEDDER_DIMENSION` | no | Its vector length, for a model GroveIndex does not know |
 | `GROVEINDEX_NEXT_EMBEDDER`, `GROVEINDEX_NEXT_EMBEDDER_KEY` | key | The embedder to [change to](#change-the-embedder), and its key |
-| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY` | key | A second, text space from a hosted embedder, and its key |
+| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY` | key | A second text space from a hosted embedder, and its key. On the text image, set a hosted `GROVEINDEX_EMBEDDER` to use this option. |
 | `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY` | key | `none`, `bundled` (with the local models only) or a [hosted reranker](models.md#hosted-rerankers), and its key. A `cloudflare` one also needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` |
 | `GROVEINDEX_EMBED_WORDS` | no | `false` stops a search from sending its words to a hosted embedder |
 | `GROVEINDEX_SPEECH` | no | The [speech model](#the-language-of-recordings) |
@@ -171,7 +171,9 @@ To update, run `docker compose up --detach` on the host whose `/writez` answers 
 
 ### Change the embedder
 
-An index holds the vectors of the embedders it was built with. A server with another embedder, or with one more space, is not ready, so `update.sh` refuses it. A release that changes a default model does the same; its notes say so. To change it without a gap in search:
+An index holds the vectors of the embedders it was built with. A server with another embedder, or with one more space, is not ready, so `update.sh` refuses it. A release that changes a default model does the same; its notes say so.
+
+On the text image, automatic MiniLM reranking turns off while `GROVEINDEX_NEXT_EMBEDDER` is set. Both indexes share the reranker setting.
 
 1. Leave `GROVEINDEX_EMBEDDER` as it is, set `GROVEINDEX_NEXT_EMBEDDER` and `GROVEINDEX_NEXT_EMBEDDER_KEY` in `.env`, and run `./update.sh`.
 2. See what it takes, then start it. The server switches by itself once the new table is whole. [Change the embedder](operations.md#change-the-embedder) describes each step.

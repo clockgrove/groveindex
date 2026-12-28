@@ -29,3 +29,32 @@ test("only text defaults to bundled reranking and an explicit choice wins", () =
     assert.equal(program.getOptionValue("reranker"), expected);
   }
 });
+
+test("text image rejects a second hosted space that would displace Bekko", () => {
+  for (const reranker of ["", "none"]) {
+    const program = build({ stdout: () => {}, stderr: () => {} });
+    const serve = program.commands.find((c) => c.name() === "serve")!;
+    assert.throws(
+      () =>
+        readSettings(serve, {
+          GROVEINDEX_VARIANT: "text",
+          GROVEINDEX_SPACE: "direct/openai/text-embedding-3-small",
+          GROVEINDEX_RERANKER: reranker,
+        }),
+      {
+        code: "invalid_input",
+        message: /Bekko.*GROVEINDEX_SPACE.*GROVEINDEX_EMBEDDER/,
+      },
+    );
+  }
+});
+
+test("text image leaves bundled reranking off during hosted migration", () => {
+  const program = build({ stdout: () => {}, stderr: () => {} });
+  const serve = program.commands.find((c) => c.name() === "serve")!;
+  readSettings(serve, {
+    GROVEINDEX_VARIANT: "text",
+    GROVEINDEX_NEXT_EMBEDDER: "direct/openai/text-embedding-3-small",
+  });
+  assert.equal(program.getOptionValue("reranker"), "none");
+});

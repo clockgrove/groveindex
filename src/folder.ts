@@ -17,7 +17,7 @@
  * The scene threshold and the floor are options and are part of the version and the loaded hash.
  * Without FFmpeg a video yields no views and is indexed by its text and fields alone.
  */
-import { textImage, missingMedia } from "./text-image.ts";
+import { availableViews, textImage, missingMedia } from "./text-image.ts";
 import type { Stats } from "node:fs";
 import { checkDeadline, readOptions } from "./deadline.ts";
 import { type FileHandle, lstat, readdir, realpath, stat } from "node:fs/promises";
@@ -511,11 +511,13 @@ export function folderSource(
               : `convert:${loaded.key}`,
           ),
           // LiteParse's page screenshots come without bytes, so they cannot be embedded.
-          views: loaded.document
-            ? viewsOf(loaded.document, loaded.assets, doc.id, model).filter(
-                (v) => v.kind !== "image" || v.image !== undefined,
-              )
-            : [],
+          ...availableViews(
+            loaded.document
+              ? viewsOf(loaded.document, loaded.assets, doc.id, model).filter(
+                  (v) => v.kind !== "image" || v.image !== undefined,
+                )
+              : [],
+          ),
         };
       }
       if (media !== undefined)

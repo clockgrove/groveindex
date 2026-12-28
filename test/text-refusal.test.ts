@@ -10,6 +10,15 @@ import { bearer } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveCli } from "./helpers/serve.ts";
 
+import { LocalIndex } from "../src/local.ts";
+import { FOLDER_FIELDS } from "../src/folder.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { mediaLayout } from "../src/text-image.ts";
+import { sha256Hex } from "../src/source.ts";
+import { PNG } from "./helpers/hosted.ts";
+
+const logo = Buffer.from(PNG).toString("base64");
+const picture = "data:image/png;base64," + logo;
 const refusal = {
   code: "model_missing",
   message: `The text image has no model for pictures, sound or video and no browser for web pages. Run the full image ${FULL_IMAGE}.`,
@@ -68,4 +77,77 @@ test("a page needing local capture names the full image before opening a browser
     indexWeb(index, { urls: ["http://127.0.0.1:1/"], state: dir, ignoreRobots: true }),
     refusal,
   );
+});
+
+test("text image keeps words and reports embedded pictures in puts and sync", async (t) => {
+  const dir = await tempDir("text-mixed");
+  cleanupLast(t, dir);
+  const url = await serveCli(t, ["--index", dir], { GROVEINDEX_VARIANT: "text" });
+  const client = new GroveIndexClient({ url, key: bearer });
+  const put = await client.put({ id: "letter", markdown: "# Harbour\n\n![logo](" + picture + ")" });
+  assert.ok(!("job" in put));
+  assert.deepEqual(put.unread, [{ id: "letter", ...refusal }]);
+  assert.deepEqual(put.writtenIds, ["letter"]);
+  const text = "orchard";
+  const synced = await client.sync({
+    documents: [
+      {
+        id: "mixed",
+        uri: "mixed",
+        version: "1",
+        content: {
+          sha256: sha256Hex("mixed"),
+          views: [
+            { kind: "text", view: "body", text, sha256: sha256Hex(text) },
+            { kind: "image", view: "logo", image: logo, sha256: sha256Hex(PNG) },
+          ],
+        },
+      },
+    ],
+  });
+  assert.deepEqual(synced.unread, [{ id: "mixed", ...refusal }]);
+  if ("job" in synced)
+    assert.equal(
+      (await waitForJob(client, synced.job, { signal: AbortSignal.timeout(15000) })).committed,
+      1,
+    );
+  for (const [words, id] of [
+    ["harbour", "letter"],
+    [text, "mixed"],
+  ] as const)
+    assert.equal((await client.find({ words, mode: "keyword" })).hits[0]?.id, id);
+});
+
+test("folder indexing keeps text beside embedded and standalone pictures with the text image layout", async (t) => {
+  const dir = await tempDir("text-folder");
+  cleanupLast(t, dir);
+  const old = process.env.GROVEINDEX_VARIANT;
+  process.env.GROVEINDEX_VARIANT = "text";
+  t.after(() => {
+    if (old === undefined) delete process.env.GROVEINDEX_VARIANT;
+    else process.env.GROVEINDEX_VARIANT = old;
+  });
+  const index = await LocalIndex.open({
+    dir: join(dir, ".gidx"),
+    fields: FOLDER_FIELDS,
+    embedder: mediaLayout("image"),
+    spaces: [new ScriptedEmbedder(768, { inputs: ["text"] }), mediaLayout("audio")],
+  });
+  t.after(() => index.close());
+  await writeFile(join(dir, "picture.png"), PNG);
+  await writeFile(join(dir, "note.md"), "violet");
+  await writeFile(join(dir, "letter.html"), `<p>lantern</p><img src="${picture}">`);
+  const saved = await indexFolder(index, dir, { state: join(dir, ".state") });
+  assert.equal(saved.embeddedImages, 0);
+  assert.deepEqual(
+    saved.unread
+      ?.map(({ id, code, message }) => ({ id, code, message }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    ["letter.html", "picture.png"].map((id) => ({ id, ...refusal })),
+  );
+  for (const [words, id] of [
+    ["violet", "note.md"],
+    ["lantern", "letter.html"],
+  ] as const)
+    assert.equal((await index.find({ words, mode: "keyword" })).hits[0]?.id, id);
 });

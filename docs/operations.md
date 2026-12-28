@@ -316,7 +316,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `reason` | unready | What keeps the server from being ready: `starting`, `models`, `store`, `restored` while a [repaired index](#a-damaged-index) is read, or an [error code](errors.md). |
 | `table`, `repair` | damaged | The damaged table, and whether the server ends to be started again and repaired. |
 | `restore`, `snapshot` | restored, restore-failed | The id of the restore and, once it is made, of its snapshot. |
-| `region`, `location`, `wantedRegion`, `restarts` | elsewhere | As in `server` of the status. |
+| `region`, `location`, `wantedRegion`, `restarts`, `image`, `localModels` | elsewhere | As in `server` of the status. |
 | `message` | unready, damaged, restored | The same in words: for `unready`, the error's own message when the reason is an error code. |
 | `work` | upkeep | What it did, below. |
 | `files`, `bytes`, `largest`, `tries` | publish | What it uploaded, below. |

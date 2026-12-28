@@ -9,7 +9,7 @@
  * One program at a time prepares the documents of jobs, under the folder's prepare lock. A save
  * that a caller waits for is prepared by the caller's program, which claims it in the ledger.
  */
-import { missingMedia, refusedMedia, textImage } from "./text-image.ts";
+import { missingMedia, refusedMedia, syncViews } from "./text-image.ts";
 import { askTogether, type AskedText } from "./ask-together.ts";
 import { endedBy, endSignal, finishChanges, outside } from "./deadline.ts";
 import { randomUUID } from "node:crypto";
@@ -839,7 +839,7 @@ export class FolderSaves {
       const whole = sent.get(doc.id)!;
       if (whole.content === undefined) continue;
       // Its media goes to files of its own, so the queue file holds no more than its words.
-      const kept = await this.parts.keep(whole);
+      const kept = await this.parts.keep(syncViews(whole, unread));
       if (kept.problem) unread.push({ id: doc.id, ...kept.problem });
       this.checkSize(doc.id, kept.doc);
       file.documents[doc.id] = kept.doc;
@@ -1859,8 +1859,6 @@ export class FolderSaves {
   ): Promise<Opened> {
     const { host } = this;
     prepared ??= await this.read(row, files);
-    if (textImage() && prepared.loaded.views.some((v) => modalityOf(viewKind(v)) !== "text"))
-      throw missingMedia();
     const { doc: sent, warnings = [] } = prepared;
     const facts = factsOf(row);
     const { patched } = facts as Patched;

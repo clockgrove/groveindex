@@ -71,8 +71,14 @@ export function readSettings(serve: Command, env: NodeJS.ProcessEnv = process.en
         root.getOptionValueSource("embedder") !== "default")
     )
       throw missingMedia();
+    if (root.getOptionValue("embedder") === "siglip2" && root.getOptionValue("space") !== undefined)
+      throw new GroveIndexError(
+        "invalid_input",
+        "The text image cannot combine Bekko with GROVEINDEX_SPACE. Set GROVEINDEX_EMBEDDER to a hosted embedder or run the full image.",
+      );
     if (
       root.getOptionValue("embedder") === "siglip2" &&
+      serve.getOptionValue("nextEmbedder") === undefined &&
       root.getOptionValueSource("reranker") === "default"
     )
       root.setOptionValueWithSource("reranker", "bundled", "default");

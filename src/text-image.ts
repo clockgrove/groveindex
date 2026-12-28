@@ -1,3 +1,6 @@
+import { modalityOf } from "./portable.ts";
+import { problemOf, type ViewKind, type ReadProblem, type UnreadDocument } from "./source.ts";
+import type { SyncDocument } from "./contract/sync.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST } from "./model-manifest.ts";
@@ -14,6 +17,25 @@ export function missingMedia() {
       details: { reason: "text_image", image: FULL_IMAGE },
     },
   );
+}
+
+/** Keep the readable part of a document and report the omitted media once. */
+export function availableViews<T extends { kind?: ViewKind }>(
+  views: T[],
+): { views: T[]; problem?: ReadProblem } {
+  if (!textImage()) return { views };
+  const text = views.filter((v) => modalityOf(v.kind) === "text");
+  return text.length === views.length
+    ? { views }
+    : { views: text, problem: problemOf(missingMedia()) };
+}
+
+export function syncViews(doc: SyncDocument, unread: UnreadDocument[]): SyncDocument {
+  if (!doc.content) return doc;
+  const { views, problem } = availableViews(doc.content.views);
+  if (!problem) return doc;
+  unread.push({ id: doc.id, ...problem });
+  return { ...doc, content: { ...doc.content, views } };
 }
 
 export function refusedMedia(error: unknown): error is GroveIndexError {
