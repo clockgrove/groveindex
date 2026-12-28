@@ -3,7 +3,6 @@ import { CANARY_VIEW } from "../canary.ts";
 import { cachePrefix } from "../embedder.ts";
 import { PARTS } from "../documents-table.ts";
 import { deleted, syncFolders } from "../durable.ts";
-import { newest } from "../lance-files.ts";
 import { BESIDE } from "../ledger.ts";
 
 import { fingerprint, type Removal, type RemovalStatus } from "../removal.ts";
@@ -125,13 +124,7 @@ export abstract class LanceErasure extends LanceBeside {
     if (!held) return undefined;
     try {
       if (!(await this.clearAside())) return undefined;
-      // Pair the patch counts with exactly this manifest. A later save records
-      // its patch before committing it, so reading the two separately can hide
-      // a deletion. The upkeep lock keeps the manifest until we have read it.
-      return {
-        records: await this.removals(),
-        manifest: await newest(this.folderOf(this.layout.rowsName)),
-      };
+      return this.removals();
     } finally {
       await held.release();
     }
@@ -154,6 +147,9 @@ export abstract class LanceErasure extends LanceBeside {
     return ready.some(this.ripe) || (await this.leftover()).length > 0;
   }
 
+  protected erasing = 0;
+  protected tendAgain = false;
+
   /**
    * First every file that held a removed document is written again without it, for several removals
    * together. The replaced files go once no search can be reading them.
@@ -163,6 +159,7 @@ export abstract class LanceErasure extends LanceBeside {
     await this.idle();
     const turn: Turn = { held: await this.waited("upkeep"), did: [] };
     const began = performance.now();
+    this.erasing++;
     try {
       return await this.eraseNow(turn, options);
     } catch (error) {
@@ -172,6 +169,8 @@ export abstract class LanceErasure extends LanceBeside {
       return this.removal();
     } finally {
       turn.held?.release();
+      this.erasing--;
+      if (!this.erasing && this.tendAgain) this.upkeepSoon();
       this.tended(began, turn.did);
     }
   }
@@ -242,12 +241,10 @@ export abstract class LanceErasure extends LanceBeside {
     // A sync that removed documents rewrites its files at once.
     const atOnce = o.removed;
     let due = unwritten(free);
-    let manifest: string | undefined;
     if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
       const found = await this.erasable(turn);
       if (!found) return this.removal();
-      held = found.records;
-      manifest = found.manifest;
+      held = found;
       due = unwritten(await freeOf(held));
       // A patch has its own deadline, unless this removal also takes its document.
       const removed = new Map<string, Set<string>>();
@@ -275,8 +272,7 @@ export abstract class LanceErasure extends LanceBeside {
     if (due.length > 0 && (await this.trimQueue())) {
       await this.forget(due);
       await this.settleLedger(due);
-      if ((await this.rewrite(turn, due, { records: held, manifest })) === false)
-        return this.removal();
+      if ((await this.rewrite(turn, due)) === false) return this.removal();
       // No earlier than its last versions, also when the clock was set back meanwhile.
       let rewrittenAt = Date.now();
       for (const name of await this.tablesHeld())

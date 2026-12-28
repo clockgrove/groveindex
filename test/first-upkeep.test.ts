@@ -64,6 +64,38 @@ async function killed(
   return { ...next, dir, rowsName, stray, table, outside, told };
 }
 
+test("a new table packs its batches before the first text index refresh", async (t) => {
+  const dir = await tempDir("first-batches");
+  cleanupLast(t, dir);
+  const { index, store } = await program(t, dir);
+  const pending = t.mock.method(store, "upkeepSoon", () => {});
+  await index.put(Array.from({ length: 192 }, (_, i) => note(String(i))));
+  pending.mock.restore();
+  const table = (await store["table"](store.documentsTable, "read"))!;
+  const text = (await table.listIndices()).find(({ columns }) => columns[0] === "_searchText")!;
+  const stats = () => table.indexStats(text.name);
+  assert.equal((await stats())?.numIndexedRows, 0);
+  assert.ok((await table.stats()).fragmentStats.numFragments > 1);
+  const optimize = table.optimize.bind(table);
+  const files: number[] = [];
+  const reported: UpkeepWork[] = [];
+  store.onUpkeep = (_, work) =>
+    reported.push(...work.filter((w) => w.table === store.documentsTable));
+  t.mock.method(table, "optimize", async (...args: Parameters<typeof optimize>) => {
+    files.push((await table.stats()).fragmentStats.numFragments);
+    return optimize(...args);
+  });
+  store.upkeepSoon();
+  await store.idle();
+  assert.equal(files[0], 1);
+  const [refresh, move] = reported;
+  assert.equal(refresh?.kind, "indexes");
+  assert.equal(move?.kind, "merge");
+  assert.ok(move.startedAt && refresh.startedAt && move.startedAt <= refresh.startedAt);
+  assert.ok(move.ms > 0);
+  assert.equal((await stats())?.numUnindexedRows, 0);
+});
+
 for (const low of [false, true])
   test(`a save that comes while a program's first upkeep writes the indexes is answered before that ends${low ? ", also on a disk that is almost full" : ""}`, {
     timeout: 120_000,

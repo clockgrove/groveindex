@@ -115,7 +115,7 @@ export function manifestFiles(
     fragments?.push({
       id: Number(one(fragment, 1) ?? 0),
       rows: Number(one(fragment, 4) ?? 0),
-      // An older file with no count cannot be explained by a patch count.
+      // For older files with no count, the physical length bounds the live rows.
       deleted: deletion
         ? Number(one(message(deletion, "deletion file", DELETION_FILE), 4) ?? Infinity)
         : 0,

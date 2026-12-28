@@ -11,12 +11,12 @@ export interface Removal {
   at: number;
   /** When the last file that held them was written again without them; 0 before that. */
   rewrittenAt: number;
+  /** Only writers that exclude compaction between reading and deleting rows set this. */
+  exactFragments?: true;
   /** Source fragment numbers by table, persisted before deletion. Absent on older records. */
   fragments?: Record<string, number[]>;
   /** A field patch can wait independently of removals of other documents. */
   patch?: true;
-  /** Rows replaced in each source fragment by this patch, in fragment order. */
-  patchRows?: number[];
   /** Fingerprints of their vectors, to find the cached ones. */
   vectors: string[];
   /** The hashes of their pictures and recordings. */

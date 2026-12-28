@@ -6,8 +6,10 @@ import { VECTOR_COLUMN_PREFIX } from "../store.ts";
 import type { UpkeepWork } from "../telemetry.ts";
 import type { Optimized } from "./work.ts";
 
-/** The rows a compacted fragment aims for. A small write rewrites fragments below it, not the table. */
+/** The maximum live rows in one move of the documents table. */
 export const FRAGMENT_ROWS = 8192;
+/** At most a single row can be rewritten during an index or version step. */
+export const NO_MERGE = { targetRowsPerFragment: 1, maxSourceRows: 1 };
 /** How long a replaced version stays on disk, for the reads still using it. */
 export const KEEP_VERSIONS_MS = 2 * 60_000;
 /** The size of a table's folder, as a multiple of what is in use, from which replaced files are deleted by themselves. */
@@ -88,22 +90,25 @@ export function mergeFiles(t: Lance.Table, replacedBefore: number, background = 
 
 /**
  * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
- * temporary file it did not write. The upkeep then runs again with one such row among them. That
- * write replaces the last version, which LanceDB keeps by itself only while it is the last. Reads
+ * temporary file it did not write. Rebuild the indexes when supplied, otherwise touch a row
+ * with a vector. Either replaces the last version, which LanceDB keeps only while it is last. Reads
  * may be at it, so the second run deletes what was made before it at most.
  */
 async function pastNoVectors(
   t: Lance.Table,
   cutoff: number,
   upkeep: (before: number) => Promise<Lance.OptimizeStats>,
+  rebuild?: () => Promise<void>,
 ): Promise<Optimized> {
   try {
     return optimized(await upkeep(cutoff));
   } catch (error) {
     if (!foundNoVectors(error)) throw error;
     const last = (await t.listVersions()).reduce((a, b) => (a.version > b.version ? a : b));
-    for (const { columns } of await t.listIndices())
-      if (columns[0]!.startsWith(VECTOR_COLUMN_PREFIX)) await touchVector(t, columns[0]!);
+    if (rebuild) await rebuild();
+    else
+      for (const { columns } of await t.listIndices())
+        if (columns[0]!.startsWith(VECTOR_COLUMN_PREFIX)) await touchVector(t, columns[0]!);
     return optimized(await upkeep(Math.min(cutoff, last.timestamp.getTime())));
   }
 }
@@ -148,13 +153,21 @@ export interface Turn {
  * Deletes the versions made before `cutoff`, and merges no files. With `alone`, also the files that
  * no version names, which a write that was cut off leaves: the caller is then the only writer.
  */
-export async function pruneTable(t: Lance.Table, cutoff: number, alone = false) {
-  return pastNoVectors(t, cutoff, (before) =>
-    t.optimize({
-      cleanupOlderThan: new Date(before),
-      deleteUnverified: alone,
-      // No fragment is this small, so none is merged.
-      compactionOptions: { targetRowsPerFragment: 1, maxSourceRows: 1 },
-    }),
+export async function pruneTable(
+  t: Lance.Table,
+  cutoff: number,
+  alone = false,
+  rebuild?: () => Promise<void>,
+) {
+  return pastNoVectors(
+    t,
+    cutoff,
+    (before) =>
+      t.optimize({
+        cleanupOlderThan: new Date(before),
+        deleteUnverified: alone,
+        compactionOptions: NO_MERGE,
+      }),
+    rebuild,
   );
 }
