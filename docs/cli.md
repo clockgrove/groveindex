@@ -102,7 +102,7 @@ Each group below has a table of its options. [Hosted embedders](hosted.md) and [
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `--allow-retention` | off | Let a hosted model run under its provider's retention terms (`"provider-terms"`): the hosted embedder (`--embedder`, and `--next-embedder` of `serve`), the hosted space (`--space`), the hosted reranker (`--reranker`), the hosted converters `index --convert-with` names and the capture service `index --capture-with` names. Without it, a hosted model that needs it fails with a message naming `--allow-retention`. |
+| `--allow-retention` | off | Let a hosted model run under its provider's retention terms (`"provider-terms"`): the hosted embedder (`--embedder`, and `--next-embedder` of `serve`), the hosted space (`--space`), the hosted reranker (`--reranker`), the hosted converters `index` or `save-public` names with `--convert-with` and the capture service `index --capture-with` names. Without it, a hosted model that needs it fails with a message naming `--allow-retention`. |
 | `--no-embed-words` | words are sent | Never send a search's words to a hosted embedder unless the request asks (`--embed-query`). `GROVEINDEX_EMBED_WORDS=false` does the same for `gidx serve`. |
 
 ### Output
@@ -468,6 +468,8 @@ Opens existing tables and loads the query models for the selected collection. Us
 gidx status
 ```
 
+Use the same repeatable [`--convert-with <id>`](#converters) options as `gidx index` to check the folder with those converters.
+
 It prints lines such as these:
 
 ```text
@@ -691,6 +693,8 @@ jq '.hits[0]' hits.json > hit.json
 gidx save-public hit.json --folder ~/photos
 ```
 
+Saving runs a folder sync. Pass the same folder settings you used for `gidx index`, including each [`--convert-with <id>`](#converters), so existing documents keep their conversions. Hosted converters that require `--allow-retention` still need it here.
+
 Takes one hit as `gidx find-public --json` prints it, from a file or from standard input with `-`. It runs the provider's own save step (Unsplash's `download_location`), downloads the hit to `<folder>/public/<provider>/<id>.<ext>` (an image hit's image, an audio hit's clip, a video hit's poster image), writes the hidden sidecar `.<file>.public.json` beside it with the hit's provider, licence, attribution, landing page and creator, plus `mediaUrl` (the image, clip or video's own URL) and, for a video, `media: video` and the poster filename in `gidxPoster`, then indexes the folder. The sidecar's values become the file's fields, so `--where licence=unsplash` or `--where provider=commons` finds saved hits.
 
 ```text
@@ -900,7 +904,7 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 | the names given to `--embedder-key-env`, `--space-key-env`, `--text-key-env` and `--next-embedder-key-env` | commands that embed | The key of each hosted service |
 | `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_API_TOKEN` | a hosted `--reranker` | The key of its route, when `--reranker-key-env` names no other variable |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` | a `cloudflare` embedder, space or reranker | The account and the [AI Gateway](hosted.md#cloudflare-workers-ai) it goes through |
-| `MISTRAL_API_KEY` | `index --convert-with mistral-ocr` | Mistral's key |
+| `MISTRAL_API_KEY` | `index` or `save-public` with `--convert-with mistral-ocr` | Mistral's key |
 | `CONTEXT_API_KEY` | `index --capture-with context-dev` | Context.dev's key |
 | `CLOUDFLARE_REGION`, `CLOUDFLARE_LOCATION` | `serve` | Where Cloudflare says the container runs. `status` answers them as `server.region` and `server.location` |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | `find-public`, `mcp --public` | Openverse app credentials, for higher rate limits |

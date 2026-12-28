@@ -132,6 +132,7 @@ export const folderOptions = (g: FolderOptions): FolderOptions => ({
   ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
   ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
   ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
+  ...(g.convertWith !== undefined && { convertWith: g.convertWith }),
   ...(g.converters !== undefined && { converters: g.converters }),
   ...(g.retention !== undefined && { retention: g.retention }),
 });
@@ -189,7 +190,7 @@ export interface PublicSurface {
 
 /** Searching and saving public images, sounds and videos over one set of providers; the embedder loads on the first query and is kept. */
 export function publicSurface(
-  g: SurfaceOptions,
+  g: SurfaceOptions & FolderOptions,
   /** The index to sync after a save, left open; a new one is opened and closed when absent. */
   shared?: () => Promise<Index>,
 ): PublicSurface {
