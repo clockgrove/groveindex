@@ -133,7 +133,8 @@ export function maxInputsFor(
     route === "openrouter" ||
     (model !== undefined && catalogModel(route, vendor, model)?.vendorPath !== undefined)
   ) {
-    return GATEWAY_LIMITS[vendor] ?? ROUTES[route].maxInputs;
+    const limit = GATEWAY_LIMITS[vendor];
+    return typeof limit === "number" ? limit : ROUTES[route].maxInputs;
   }
   return ROUTES[route].maxInputs;
 }
@@ -188,6 +189,9 @@ const bge = (model: string, dims: number): CatalogModel => ({
   version: `${model}+cls`,
   contextTokens: 512,
 });
+
+export const MARENGO_DIMENSION = 512;
+export const VOYAGE_MULTIMODAL_DIMENSION = 1024;
 
 const both: HostedInput[] = ["text", "image"];
 
@@ -259,7 +263,7 @@ export const CATALOG: readonly CatalogModel[] = [
   m("cohere", "cohere", "embed-v5.0-pro", 2048, both, [256, 512, 768, 1024, 1536]),
   m("cohere", "cohere", "embed-v5.0-fast", 2048, both, [256, 512, 768, 1024, 1536]),
   m("voyage", "voyage", "voyage-4", 1024, ["text"], [256, 512, 2048]),
-  m("voyage", "voyage", "voyage-multimodal-3.5", 1024, both),
+  m("voyage", "voyage", "voyage-multimodal-3.5", VOYAGE_MULTIMODAL_DIMENSION, both),
   m("jina", "jina", "jina-embeddings-v4", 2048, both, [128, 256, 512, 1024]),
   m(
     "bedrock",
@@ -273,7 +277,7 @@ export const CATALOG: readonly CatalogModel[] = [
     "twelvelabs",
     "twelvelabs",
     "marengo3.5",
-    512,
+    MARENGO_DIMENSION,
     ["text", "image", "audio", "video"],
     [],
     ["image", "audio", "video"],
@@ -289,6 +293,11 @@ export const CATALOG: readonly CatalogModel[] = [
 
 export function catalogModel(route: RouteName, vendor: string, model: string) {
   return CATALOG.find((c) => c.route === route && c.vendor === vendor && c.model === model);
+}
+
+/** An unlisted model requires an explicit dimension. Omit it only for known fixed-size models. */
+export function resizable(model: CatalogModel | undefined) {
+  return model?.allowedDims.length !== 1;
 }
 
 /**

@@ -1,7 +1,8 @@
+import type { GatewayEmbeddingModelId } from "@ai-sdk/gateway";
 import type * as Ai from "ai";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
-import { catalogModel } from "../catalog.ts";
+import { catalogModel, resizable, VOYAGE_MULTIMODAL_DIMENSION } from "../catalog.ts";
 import { audioMime, base64, dataUri, imageMime, videoMime } from "../media.ts";
 import { loadPeer } from "../peer.ts";
 import {
@@ -12,6 +13,7 @@ import {
   type RouteFactory,
   type RouteName,
   statusFrom,
+  unsupportedDimension,
 } from "../route.ts";
 import { retryLimited, waitMs } from "./retry.ts";
 
@@ -99,9 +101,6 @@ function textModel(provider: unknown, id: string): EmbeddingModel {
   return make.call(provider, id);
 }
 
-const resizable = (route: RouteName, ctx: RouteContext) =>
-  (catalogModel(route, ctx.vendor, ctx.model)?.allowedDims.length ?? 0) > 1;
-
 /** A finite number, or a non-empty numeric string; anything else (null, "", []) is no cost. */
 function usd(value: unknown): number | undefined {
   const n =
@@ -133,27 +132,65 @@ function cohereCost(result: EmbedResult): RouteCost | undefined {
   return Object.keys(units).length > 0 ? { billedUnits: units } : undefined;
 }
 
-/** The provider option each vendor's model takes its size in; the Gateway hands it to whichever host it picks. */
-const GATEWAY_DIMENSION: Record<string, string> = {
-  openai: "dimensions",
-  google: "outputDimensionality",
-  cohere: "outputDimension",
-};
+// The SDK also accepts arbitrary strings. Only literal model IDs require a mapping.
+type VendorOf<Id> = Id extends `${infer Vendor}/${string}` ? Vendor : never;
+
+const dimensions = (dimensions: number) => ({ dimensions });
+const outputDimension = (outputDimension: number) => ({ outputDimension });
+const sizeOptions = {
+  alibaba: null,
+  amazon: null,
+  cohere: outputDimension,
+  google: (outputDimensionality: number) => ({ outputDimensionality }),
+  mistral: outputDimension,
+  openai: dimensions,
+  perplexity: dimensions,
+  voyage: outputDimension,
+} satisfies Record<
+  VendorOf<GatewayEmbeddingModelId>,
+  null | ((size: number) => Record<string, number>)
+>;
+
+function gatewaySize(ctx: RouteContext): NonNullable<ProviderOptions> {
+  const { vendor, model, dimension } = ctx;
+  if (!resizable(catalogModel("gateway", vendor, model))) return {};
+  const id = `${vendor}/${model}`;
+  // @ai-sdk/gateway 4.0.181 lists options by host. The gateway can choose either host for 8B.
+  switch (id) {
+    case "amazon/titan-embed-text-v2":
+      return { bedrock: dimensions(dimension) };
+    case "alibaba/qwen3-embedding-0.6b":
+    case "alibaba/qwen3-embedding-4b":
+      return { deepinfra: dimensions(dimension) };
+    case "alibaba/qwen3-embedding-8b":
+      return { deepinfra: dimensions(dimension), nebius: dimensions(dimension) };
+    case "mistral/mistral-embed":
+    case "openai/text-embedding-ada-002":
+      break;
+    default: {
+      const option = Object.hasOwn(sizeOptions, vendor)
+        ? sizeOptions[vendor as keyof typeof sizeOptions]
+        : undefined;
+      if (option) return { [vendor]: option(dimension) };
+    }
+  }
+  throw unsupportedDimension("gateway", ctx);
+}
 
 export const gateway = sdkRoute("gateway", async (ctx) => {
+  const size = gatewaySize(ctx);
   const { createGateway } = await loadPeer<typeof import("@ai-sdk/gateway")>("@ai-sdk/gateway");
   const provider = createGateway({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
-  const size = GATEWAY_DIMENSION[ctx.vendor];
   return {
     model: textModel(provider, `${ctx.vendor}/${ctx.model}`),
     // No host is pinned: the Gateway picks any host serving the model, with zero data retention unless retention is "provider-terms".
-    // It ignores the call's own `dimensions`, so the size goes in the vendor's provider options.
+    // It ignores the call's own `dimensions`, so the size goes in the host's provider options.
     providerOptions: {
       gateway: {
         ...(ctx.retention === "zero" ? { zeroDataRetention: true } : {}),
         disallowPromptTraining: true,
       },
-      ...(size && resizable("gateway", ctx) ? { [ctx.vendor]: { [size]: ctx.dimension } } : {}),
+      ...size,
     },
     cost: gatewayCost,
   };
@@ -164,7 +201,7 @@ export const openai = sdkRoute("openai", async (ctx) => {
   const provider = createOpenAI({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
   return {
     model: textModel(provider, ctx.model),
-    providerOptions: { openai: { dimensions: ctx.dimension } },
+    providerOptions: { openai: sizeOptions.openai(ctx.dimension) },
   };
 });
 
@@ -188,7 +225,7 @@ export const google = sdkRoute("google", async (ctx) => {
       values: kind === "text" ? (items as string[]) : items.map(() => ""),
       providerOptions: {
         google: {
-          outputDimensionality: ctx.dimension,
+          ...sizeOptions.google(ctx.dimension),
           ...(kind === "text" ? {} : { content: items.map((b) => [part(kind, b as Uint8Array)]) }),
         },
       },
@@ -207,7 +244,9 @@ export const cohere = sdkRoute("cohere", async (ctx) => {
   });
   const options = {
     inputType: "search_document",
-    ...(resizable("cohere", ctx) ? { outputDimension: ctx.dimension } : {}),
+    ...(resizable(catalogModel("cohere", ctx.vendor, ctx.model))
+      ? sizeOptions.cohere(ctx.dimension)
+      : {}),
   };
   return {
     model: textModel(provider, ctx.model),
@@ -238,6 +277,8 @@ export const voyage = sdkRoute("voyage", async (ctx) => {
   const provider = createVoyage({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
   const info = catalogModel("voyage", ctx.vendor, ctx.model);
   if ((ctx.inputs ?? info?.inputs ?? []).includes("image")) {
+    // The multimodal endpoint has no outputDimension option.
+    if (ctx.dimension !== VOYAGE_MULTIMODAL_DIMENSION) throw unsupportedDimension("voyage", ctx);
     return {
       model: provider.multimodalEmbeddingModel(ctx.model) as unknown as EmbeddingModel,
       call: (kind, items) =>
@@ -264,7 +305,7 @@ export const voyage = sdkRoute("voyage", async (ctx) => {
     providerOptions: {
       voyage: {
         inputType: "document",
-        ...(resizable("voyage", ctx) ? { outputDimension: ctx.dimension } : {}),
+        ...(resizable(info) ? sizeOptions.voyage(ctx.dimension) : {}),
       },
     },
   };

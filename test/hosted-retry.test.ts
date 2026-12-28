@@ -54,14 +54,16 @@ for (const name of [...ROUTE_NAMES, "cloudflare vendor", "submit", "poll"] as co
     if (route === "twelvelabs") t.mock.method(globalThis, "fetch", fetcher);
     const client = factory({
       key: "test",
-      vendor: name === "cloudflare" ? "qwen" : "openai",
+      vendor: route === "twelvelabs" ? "twelvelabs" : name === "cloudflare" ? "qwen" : "openai",
       model:
-        name === "cloudflare"
-          ? "qwen3-embedding-0.6b"
-          : route === "bedrock"
-            ? "amazon.nova-2-multimodal-embeddings-v1:0"
-            : "text-embedding-3-large",
-      dimension: 1024,
+        route === "twelvelabs"
+          ? "marengo3.5"
+          : name === "cloudflare"
+            ? "qwen3-embedding-0.6b"
+            : route === "bedrock"
+              ? "amazon.nova-2-multimodal-embeddings-v1:0"
+              : "text-embedding-3-large",
+      dimension: route === "twelvelabs" ? 512 : 1024,
       baseUrl: "https://example.invalid",
       retention: "provider-terms",
       fetch: fetcher,

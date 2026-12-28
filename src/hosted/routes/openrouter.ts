@@ -1,7 +1,7 @@
 import { retryLimited } from "./retry.ts";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
-import { catalogModel, openrouterProvider } from "../catalog.ts";
+import { catalogModel, openrouterProvider, resizable } from "../catalog.ts";
 import { audioMime, imageMime, videoMime } from "../media.ts";
 import { loadPeer } from "../peer.ts";
 import { HttpStatusError, type RouteFactory, type RouteUsage } from "../route.ts";
@@ -57,7 +57,6 @@ export async function openrouterClient(key: string, serverURL: string, fetcher: 
 
 export const openrouter: RouteFactory = (ctx) => {
   const info = catalogModel("openrouter", ctx.vendor, ctx.model);
-  const resizable = (info?.allowedDims.length ?? 0) !== 1;
   const pinned = ctx.provider ?? openrouterProvider(ctx.vendor, ctx.model, ctx.retention);
   if (pinned === undefined) {
     throw new GroveIndexError("invalid_input", `give provider for ${ctx.vendor}/${ctx.model}`);
@@ -81,7 +80,7 @@ export const openrouter: RouteFactory = (ctx) => {
               model: `${ctx.vendor}/${ctx.model}`,
               input,
               encodingFormat: "float",
-              ...(resizable ? { dimensions: ctx.dimension } : {}),
+              ...(resizable(info) ? { dimensions: ctx.dimension } : {}),
               provider: {
                 only: [pinned],
                 allowFallbacks: false,
