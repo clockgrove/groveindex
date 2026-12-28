@@ -7,6 +7,7 @@ import { checkDeadline } from "./deadline.ts";
 import { cacheKey, type Embedder, indexedInputs, paidWords } from "./embedder.ts";
 import { phraseWords, tellingWords } from "./common-words.ts";
 import { GroveIndexError } from "./errors.ts";
+import { notIndexed } from "./example-diagnostics.ts";
 import { mixByScores } from "./mix.ts";
 import { MODEL_MANIFEST } from "./model-manifest.ts";
 import { modalityOf, queryText, TEXT_KINDS } from "./portable.ts";
@@ -1318,11 +1319,7 @@ export class SearchIndex {
       }
       const stored = await storedImageVector(indexes, like.image, { allTrees });
       if (stored) return stored;
-      throw new GroveIndexError(
-        "invalid_input",
-        "This image is not in the index, and a paid embedder embeds nothing for a query.",
-        { details: { sha256: sha256Hex(like.image), reason: "not_indexed" } },
-      );
+      throw notIndexed("image", sha256Hex(like.image));
     }
     const field = "id" in like ? "id" : "uri";
     const value = "id" in like ? like.id : like.uri;
