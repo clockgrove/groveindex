@@ -33,6 +33,7 @@ async function open(t: TestContext) {
   const transcribe = t.mock.fn(model.transcribe.bind(model));
   const local = await LocalIndex.open({
     dir,
+    fields: {},
     embedder: new ScriptedEmbedder(768),
     transcriber: { ...model, paid: true, transcribe },
   });
