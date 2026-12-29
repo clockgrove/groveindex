@@ -12,7 +12,7 @@ import { GroveIndexClient } from "../src/client.ts";
 import { bearer } from "./helpers/access.ts";
 import { serveCli } from "./helpers/serve.ts";
 import { sha256Hex } from "../src/source.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 const sample = "ghp_" + "aB2".repeat(12);
 const markdown = `# Deploy\n\nUse ${sample} here.`;
@@ -57,6 +57,7 @@ async function setup(t: TestContext, on = true) {
     assert.equal(hit?.id, id);
     check(hit.text);
     check(inputs);
+    inputs.length = 0;
   };
   const count = (result: object, n = 1) => {
     if (on) assert.equal(Reflect.get(result, "secretsRemoved"), n);
@@ -71,7 +72,7 @@ test("opening settings", async (t) => {
   const out: string[] = [];
   const io = { stdout: (s: string) => out.push(s), stderr: () => {} };
   const folder = await tempDir("cli-secrets");
-  t.after(() => cleanup(folder));
+  cleanupLast(t, folder);
   assert.equal(
     await main(
       [
@@ -139,6 +140,16 @@ async function queued(t: TestContext, on = true) {
     job = submitted.job;
     assert.equal(submitted.outcome, "running");
     count(submitted);
+    const extra = await index.submit({
+      documents: {
+        id: "fields",
+        document: wrapMarkdown(markdown),
+        fields,
+        metadata: { nested: [sample] },
+      },
+    });
+    count(extra, 4);
+    await index.controlJob(extra.job, "pause");
     check(await queueFiles(dir));
     const db = new DatabaseSync(join(dir, "ledger.db"), { readOnly: true });
     try {
@@ -146,7 +157,7 @@ async function queued(t: TestContext, on = true) {
       assert.ok(tables.length);
       for (const { name } of tables) {
         const rows = db.prepare(`SELECT * FROM "${name}"`).all();
-        assert.ok(!JSON.stringify(rows).includes(sample));
+        if (on) assert.ok(!JSON.stringify(rows).includes(sample));
       }
     } finally {
       db.close();
@@ -158,7 +169,7 @@ async function queued(t: TestContext, on = true) {
   assert.equal(done.outcome, "committed");
   count(done);
   await stored("job");
-  const text = `Deploy ${sample}`;
+  const text = `Deploy again ${sample}`;
   const sha256 = sha256Hex(text);
   const sync = await index.sync({
     documents: [
@@ -195,7 +206,8 @@ test("field values", (t) => values(t));
 
 async function heading(t: TestContext, on = true) {
   const { index, expected, inputs, check } = await setup(t, on);
-  await index.put({ id: "a", markdown: `# Deploy ${sample}\n\nStart here.` });
+  const result = await index.put({ id: "a", markdown: `# Deploy ${sample}\n\nStart here.` });
+  if (!on) assert.ok(!("secretsRemoved" in result));
   check((await index.get({ id: "a", text: true }))?.text?.content);
   check(inputs);
   assert.ok(

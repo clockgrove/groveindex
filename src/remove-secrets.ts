@@ -1,3 +1,4 @@
+import { checkCanonical } from "./canonical.ts";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { PutDocument } from "./contract/documents.ts";
 import type { SyncRequest } from "./contract/sync.ts";
@@ -49,7 +50,7 @@ export class SecretRemoval {
       markdown: text,
       segments: doc.segments.map((s) => ({ ...s, start: move(s.start), end: move(s.end) })),
       metadata: this.values(doc.metadata),
-      anchors: doc.anchors.map((a) => ({ ...this.values(a), id: a.id })),
+      anchors: doc.anchors.map(({ id, ...location }) => ({ id, ...this.values(location) })),
       assets: doc.assets.map((a) => ({ ...a, name: this.text(a.name) })),
       warnings: this.values(doc.warnings),
       ...(doc.children && { children: doc.children.map((d) => this.canonical(d)) }),
@@ -60,7 +61,7 @@ export class SecretRemoval {
     return {
       ...doc,
       ...(doc.markdown !== undefined && { markdown: this.text(doc.markdown) }),
-      ...(doc.document && { document: this.canonical(doc.document) }),
+      ...(doc.document && { document: this.canonical(checkCanonical(doc.id, doc.document)) }),
       ...(doc.fields && { fields: this.values(doc.fields) }),
       ...(doc.metadata && { metadata: this.values(doc.metadata) }),
     };
@@ -79,7 +80,8 @@ export class SecretRemoval {
 
   view<T extends Pick<LoadedView, "text" | "plain" | "context" | "anchor" | "sha256">>(v: T): T {
     const text = v.text === undefined ? undefined : this.text(v.text);
-    const plain = v.plain === undefined ? undefined : this.text(v.plain);
+    const plain =
+      v.plain === undefined ? undefined : v.plain === v.text ? text : this.text(v.plain);
     const before = v.plain ?? v.text;
     const after = plain ?? text;
     // A sync verifies the hash of the supplied view. Only translate a valid original hash.

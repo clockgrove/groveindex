@@ -224,6 +224,7 @@ export async function syncSource(
     total.embeddedAudio += r.embeddedAudio;
     total.embeddedVideo += r.embeddedVideo;
     total.transcribedS += r.transcribedS;
+    if (r.secretsRemoved) total.secretsRemoved = (total.secretsRemoved ?? 0) + r.secretsRemoved;
   };
   add(result);
 
