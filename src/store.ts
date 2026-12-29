@@ -95,6 +95,8 @@ export interface Row {
   text?: string;
   /** Contextual passage for full-text search, falling back to text. */
   searchText?: string;
+  /** The exact label before full-text normalization, for embedding a stored passage. */
+  passageLabel?: string;
   /** The values of the collection's declared fields. */
   fields: Record<string, FieldValue>;
   sidecar?: SidecarFields;
@@ -301,10 +303,10 @@ export interface Store {
    */
   hasOthers?(tree: string, origin: string, heardBy?: string): Promise<boolean>;
   /**
-   * Whether the store may hold a row of one of these kinds. A search asks it before it embeds its
-   * words for them. Without it, every kind may be there.
+   * Whether the store may hold a row of one of these kinds with a vector in the given space.
+   * A search asks before embedding its words. Without it, every kind may be there.
    */
-  mayHold?(kinds: readonly ViewKind[]): Promise<boolean>;
+  mayHold?(kinds: readonly ViewKind[], space?: string): Promise<boolean>;
   /** The ledger records for just these paths, across origins. */
   sourcesByPaths?(tree: string, paths: string[]): Promise<SourceRow[]>;
   /** Pages of paths held by one origin, for reconciling a complete listing. */

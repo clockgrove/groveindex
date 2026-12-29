@@ -35,11 +35,13 @@ export function partRecord(
     _searchText: plainWords(r.searchText ?? r.text ?? "") || null,
     provenance: r.provenance ? JSON.stringify(r.provenance) : null,
     // Plain metadata is always an object. A tuple keeps sidecars distinct without a table migration.
-    metadata: r.sidecar
-      ? JSON.stringify([r.metadata ?? null, r.sidecar])
-      : r.metadata
-        ? JSON.stringify(r.metadata)
-        : null,
+    metadata: r.passageLabel
+      ? JSON.stringify([r.metadata ?? null, r.sidecar ?? null, r.passageLabel])
+      : r.sidecar
+        ? JSON.stringify([r.metadata ?? null, r.sidecar])
+        : r.metadata
+          ? JSON.stringify(r.metadata)
+          : null,
   };
   for (const n of Object.keys(fields)) o[n] = r.fields[n] ?? null;
   for (const s of spaces) o[s.column] = r.vectors[s.id] ?? null;

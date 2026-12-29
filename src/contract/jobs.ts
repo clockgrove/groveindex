@@ -33,6 +33,8 @@ export interface IngestJobStatus {
   total: number;
   /** Processed, and waiting for the writer to publish them. */
   embedded: number;
+  /** Searchable by words while their vectors are still due. */
+  wordsOnly?: number;
   /** Published: where a save waits for the index's copy in a bucket, those the copy has. `removed` of them were removals. */
   committed: number;
   removed: number;

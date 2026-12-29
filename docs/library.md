@@ -369,6 +369,10 @@ const { outcome, committed, failed, errors } = await waitForJob(index, job);
 
 `submit({ documents, runId?, client?, transcriber? })` takes documents as `put` does, or by `url` or `sha256`, and returns the job's status as soon as every document is recorded. `transcriber` allows a paid or off-machine transcriber to run on their audio.
 
+A folder publishes submitted documents in two passes. The first converts them in submission order and makes their words searchable, including transcribed speech. `job(id).wordsOnly` counts published documents still waiting for vectors. Their job stays open. If embedding fails for good, the job reports the error and the words remain searchable.
+
+The second pass takes the newest outstanding documents first. While documents arrive faster than the model embeds them, the oldest keep words only. A backlog costs up to one extra words commit per batch of 64 documents, with smaller batches for large documents. The vector update sends only keys and vector columns. When the model keeps up, a single commit can publish both. A direct `put` still waits for its vectors.
+
 | Call | What it does |
 | --- | --- |
 | `index.job(id)` | The `IngestJobStatus`: its `outcome`, its price, documents counted by state, an error for each that failed, and `unread?`, the same list a written `put` answers |
@@ -382,7 +386,7 @@ A client's `put` of 64 documents or more is a job too: it answers only `{ job }`
 A server goes on with its jobs [by itself](server.md#warm-up-and-health).
 
 - **Sources.** `{ id, url, mediaType }` is fetched when the document's turn comes, over public `https` only, up to 64 MiB in 30 seconds. `{ id, sha256, mediaType }` is read from the index's `blobSource`. A document sent in the request may take up to 64 MiB as JSON. A server with less than 4 GB of memory [takes less](operations.md#memory).
-- **Queue.** The folder's [ledger](concepts.md#the-ingest-ledger) is the queue and the record, and submitted documents wait under `queue/` until they are committed. It keeps a URL as given, a signed one included, until the record is dropped, [30 days or more](concepts.md#the-ingest-ledger) after it was sent.
+- **Queue.** The folder's [ledger](concepts.md#the-ingest-ledger) is the queue and the record, and submitted documents wait under `queue/` until their words are committed. A URL, including a signed URL, stays in the original queue file until its last document leaves that file. Media parts stay until their vectors are committed or the work ends.
 - **Price.** Hosted work is priced for the whole job before any of it is sent. The price is `"unknown"` when it is unpublished or a document cannot be read yet.
 - **Failures.** A document gets three attempts, spaced by backoff, and then fails with its error while the rest of the job commits. An embedding service that limits its rate (`rate_limited`) or fails (HTTP 5xx) costs no attempt for the first day: the document waits as long as the service asks, or 10 seconds. When nothing can be processed, for example because another writer holds the store, `blocked` says why and the job tries again without charging a document.
 - **Resends.** The same request is the same job while its result stands, so a resend embeds and writes nothing. If the job failed or its documents changed since, the request becomes a new job. `runId` starts a new run: the same `runId` and documents give the same job while its result stands, and a new `runId` runs again, so URLs are fetched again. It is not an idempotency key.

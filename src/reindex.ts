@@ -140,6 +140,10 @@ function ownOf(rows: Held[]): Held | undefined {
 
 /** The title and headings a held passage was embedded with. The index keeps them as plain words. */
 function labelOf(record: Held): string {
+  if (record.metadata) {
+    const stored = JSON.parse(record.metadata as string);
+    if (Array.isArray(stored) && typeof stored[2] === "string") return stored[2];
+  }
   const words = (record._searchText as string | null) ?? "";
   const text = plainWords(textOf(record));
   if (words === text || !words.endsWith(text)) return "";
@@ -226,16 +230,16 @@ export class Remake {
     next: Embedder[],
     blobs?: BlobSource,
     source?: Source,
-    deferMedia = false,
+    { submitted = false, deferMedia = false }: { submitted?: boolean; deferMedia?: boolean } = {},
   ): Promise<Remake> {
     const recorded = new Set((await store.embedders()).map((r) => `${r.id}@${r.revision}`));
-    const same = next.filter((space) => recorded.has(embedderKey(space)));
+    const same = submitted ? [] : next.filter((space) => recorded.has(embedderKey(space)));
     const made = new Remake(store, next, same);
     const model = passageModelOf(next);
     const ids = same.map(({ id }) => id);
     const rows = await store.rowsOf(tree, paths, ids);
     const byPath = Map.groupBy(rows, (row) => row.path);
-    if (!model)
+    if (!model && !submitted)
       for (const held of byPath.values()) {
         const own = ownOf(held);
         if (own) rows.push(own);
@@ -245,7 +249,7 @@ export class Remake {
       const own = record._row === "part" && record.viewKind === "text" && isOwn(record);
       const whole = own ? holdingAll(record, byPath.get(record.path)!) : undefined;
       // A passage model takes the passages alone, and any other the text they hold as well.
-      if (whole && model) continue;
+      if (whole && model && !submitted) continue;
       if (record._origin === "folder") made.folderPaths.add(record.path as string);
       if (record._row !== "part") made.plain.push(record);
       else if (SEGMENT.test(record.key as string)) {
@@ -1052,7 +1056,7 @@ export class Reindex {
             next,
             this.blobs,
             this.sourceFor(tree),
-            this.folderBuild(tree),
+            { deferMedia: this.folderBuild(tree) },
           );
           const records = await remake.records(tree, spare);
           const rows = Map.groupBy(records, ({ path }) => path as string);

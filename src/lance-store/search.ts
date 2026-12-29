@@ -222,26 +222,28 @@ export abstract class LanceSearch extends LanceCache {
     return (best?._score as number | undefined) ?? 0;
   }
 
-  /** Kinds a row was found of. They may have gone since, which costs a search only time. */
-  private kindsFound = new Set<ViewKind>();
-  /** Kinds no row was found of in this version of the rows. */
-  private kindsMissing?: { table: Lance.Table; version: number; kinds: Set<ViewKind> };
+  private kindsHeld?: { table: Lance.Table; version: number; kinds: Map<string, boolean> };
 
-  async mayHold(kinds: readonly ViewKind[]): Promise<boolean> {
+  async mayHold(kinds: readonly ViewKind[], space?: string): Promise<boolean> {
     const t = await this.table(this.layout.rowsName, "read");
     if (!t) return false;
+    const column = this.layout.spaces.find((s) => s.id === space)?.column;
+    if (space !== undefined && !column) return false;
     const version = await t.version();
-    if (this.kindsMissing?.table !== t || this.kindsMissing.version !== version)
-      this.kindsMissing = { table: t, version, kinds: new Set() };
-    const missing = this.kindsMissing.kinds;
+    if (this.kindsHeld?.table !== t || this.kindsHeld.version !== version)
+      this.kindsHeld = { table: t, version, kinds: new Map() };
+    const held = this.kindsHeld.kinds;
     for (const kind of kinds) {
-      if (this.kindsFound.has(kind)) return true;
-      if (missing.has(kind)) continue;
-      checkDeadline();
-      const where = `viewKind = ${sqlString(kind)}`;
-      const [row] = await t.query().where(where).select(["viewKind"]).limit(1).toArray();
-      (row ? this.kindsFound : missing).add(kind);
-      if (row) return true;
+      const key = `${column ?? ""}:${kind}`;
+      if (!held.has(key)) {
+        checkDeadline();
+        const where =
+          `viewKind = ${sqlString(kind)}` +
+          (column ? ` AND array_element(${column}, 1) IS NOT NULL` : "");
+        const [row] = await t.query().where(where).select(["viewKind"]).limit(1).toArray();
+        held.set(key, !!row);
+      }
+      if (held.get(key)) return true;
     }
     return false;
   }
