@@ -278,26 +278,27 @@ async function listFolder<T>(
   });
 }
 
-type FolderSourceOptions = {
-  /** Continue on malformed JSON and report omitted files, fields and sidecars. */
-  onLeftOut?: (entry: ListingOmission) => void;
-  /** Additional declared columns when the index also serves other sources. */
-  sidecarFields?: Fields;
-  ffmpeg?: string;
-  env?: NodeJS.ProcessEnv;
-  sceneThreshold?: number;
-  frameEveryS?: number;
-  /** Where setup put FFmpeg. Default: the models folder of `env`. */
-  modelsDir?: string;
-} & ConversionOptions;
-
-export function folderSource(dir: string, options: FolderSourceOptions = {}): Source {
+export function folderSource(
+  dir: string,
+  options: {
+    /** Continue on malformed JSON and report omitted files, fields and sidecars. */
+    onLeftOut?: (entry: ListingOmission) => void;
+    /** Additional declared columns when the index also serves other sources. */
+    sidecarFields?: Fields;
+    ffmpeg?: string;
+    env?: NodeJS.ProcessEnv;
+    sceneThreshold?: number;
+    frameEveryS?: number;
+    /** Where setup put FFmpeg. Default: the models folder of `env`. */
+    modelsDir?: string;
+  } & ConversionOptions = {},
+): Source {
   return createFolderSource(dir, options);
 }
 
 function createFolderSource(
   dir: string,
-  options: FolderSourceOptions,
+  options: NonNullable<Parameters<typeof folderSource>[1]>,
   secrets?: Pick<import("./remove-secrets.ts").SecretRemoval, "canonical">,
 ): Source {
   const videoOptions = checkVideoOptions(options);
