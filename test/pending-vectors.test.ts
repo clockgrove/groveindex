@@ -53,7 +53,7 @@ async function folder(t: TestContext, collection = "default", reranker?: Reranke
     await started.promise;
     return job;
   };
-  return { index, embedder, hold, release: gate.resolve };
+  return { dir, index, embedder, hold, release: gate.resolve };
 }
 
 test("bounded ledger reads for 300 committed documents", async (t) => {
@@ -152,7 +152,9 @@ test("failure counts through cleanup until resend or removal", async (t) => {
   };
   const { job } = await index.submit({ documents: [note("B"), note("C", "orchard")] });
   assert.equal((await waitForJob(index, job)).outcome, "failed");
-  (await index.lanceStore!.ledger())!.forget(Date.now() + 1);
+  const ledger = (await index.lanceStore!.ledger())!;
+  ledger.forget(Date.now() + 1);
+  assert.equal(ledger.job(job), undefined);
   assert.equal((await index.find({ words })).pendingVectors, 2);
   await index.remove(["C"]);
   assert.equal((await index.status()).pendingVectors, 1);
@@ -174,7 +176,7 @@ test("merged counts include each reporting index once", async (t) => {
 });
 
 test("surfaces carry the collection count through HTTP, client, MCP and CLI", async (t) => {
-  const { index, hold } = await folder(t);
+  const { dir, index, hold, release } = await folder(t);
   await hold(note("B"), note("C", "orchard"));
   const server = await startServer({ indexes: [index], keys });
   const remote = new GroveIndexClient({ url: server.url, key: bearer, collection: "default" });
@@ -186,13 +188,18 @@ test("surfaces carry the collection count through HTTP, client, MCP and CLI", as
     assert.equal((await remote.status()).pendingVectors, 2);
     await Promise.all([mcp.connect(a), client.connect(b)]);
     const answer = await client.callTool({ name: "find", arguments: { words } });
-    assert.equal(answer.structuredContent?.pendingVectors, 2);
+    assert.ok(
+      answer.structuredContent &&
+        typeof answer.structuredContent === "object" &&
+        "pendingVectors" in answer.structuredContent,
+    );
+    assert.equal(answer.structuredContent.pendingVectors, 2);
     const cli = async (...args: string[]) =>
       (
         await promisify(execFile)(
           process.execPath,
           ["src/cli.ts", "--server", server.url, ...args],
-          { env: { ...process.env, [DEFAULT_KEY_VARIABLE]: bearer } },
+          { env: { ...process.env, XDG_CACHE_HOME: dir, [DEFAULT_KEY_VARIABLE]: bearer } },
         )
       ).stdout;
     assert.equal(JSON.parse(await cli("find", words, "--json")).pendingVectors, 2);
@@ -204,6 +211,7 @@ test("surfaces carry the collection count through HTTP, client, MCP and CLI", as
     );
     assert.match(await cli("status"), /^pendingVectors: 2$/m);
   } finally {
+    release();
     await client.close();
     await mcp.close();
     await server.close();

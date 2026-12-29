@@ -92,9 +92,7 @@ const STATE = `CASE WHEN ${OWED} THEN 'wordsOnly' ELSE state END`;
 const pending = (prefix = "") => `(${prefix}state = 'waiting' OR ${owed(prefix)})`;
 const PENDING = pending();
 // A terminal vector pass leaves the document searchable without leaving runnable work.
-const unfinished = (prefix = "") =>
-  `(${prefix}state IN ('failed', 'cancelled') AND (${prefix}details ->> '$.wordsOnly') IS 1)`;
-const UNFINISHED = unfinished();
+const UNFINISHED = "(state IN ('failed', 'cancelled') AND (details ->> '$.wordsOnly') IS 1)";
 const WORDS_ONLY = `(${OWED} OR ${UNFINISHED})`;
 const INDEXES = [
   `erasures_next ON erasures(${WAITS}, ${LAST})`,
@@ -1276,13 +1274,21 @@ export class Ledger {
   forget(cutoff: number) {
     this.write(() => {
       const ended = `created < ? AND ifnull(details ->> '$.reindex.open', 0) = 0 AND NOT EXISTS
-        (SELECT 1 FROM documents d WHERE d.job = jobs.job AND (${pending("d.")} OR ${unfinished("d.")}))`;
+        (SELECT 1 FROM documents d WHERE d.job = jobs.job AND ${pending("d.")})`;
       const theirs = `job IN (SELECT job FROM jobs WHERE ${ended})`;
       const told = this.get(
         `SELECT max(seq) AS seq FROM documents WHERE ${theirs} AND ${ABSENT}`,
         cutoff,
       );
       if (told?.seq != null) this.raise("untold", Number(told.seq));
+      // Expire the job and its errors. Keep only the write number and identity of a
+      // words-only document until resend or removal clears its marker.
+      this.all(
+        `UPDATE documents SET job = '', state = 'cancelled', tries = 0, error = NULL,
+         details = '{"wordsOnly":1}' WHERE ${theirs} AND ${UNFINISHED}`,
+        cutoff,
+      );
+      this.all("DELETE FROM documents WHERE job = '' AND details IS NULL");
       this.all(`DELETE FROM documents WHERE ${theirs}`, cutoff);
       this.all(`DELETE FROM jobs WHERE ${ended}`, cutoff);
     });
