@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { GroveIndexClient } from "../src/client.ts";
+import type { FindResult } from "../src/contract/find.ts";
 import { findAcross } from "../src/find-across.ts";
 import { LocalIndex } from "../src/local.ts";
 import { createMcpServer } from "../src/mcp.ts";
@@ -98,7 +99,7 @@ it("missing values are unlimited and only retained hits consume array members", 
     [["a", "a"], ["a", "b"], ["b"], [], undefined, undefined].map((tags, i) => ({
       id: String(i),
       markdown: "garden",
-      fields: tags ? { tags } : {},
+      ...(tags && { fields: { tags } }),
     })),
   );
   const result = await index.find({ perValue: { field: "tags", limit: 1 } });
@@ -159,7 +160,10 @@ it("surfaces return the same IDs and scores through HTTP, client, CLI and MCP", 
         headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-    assert.deepEqual(project((await (await post(query)).json()).hits), expected);
+    const response = await post(query);
+    assert.equal(response.status, 200);
+    const resultBody = (await response.json()) as FindResult;
+    assert.deepEqual(project(resultBody.hits), expected);
     await assert.rejects(remote.find({ ...query, perValue: { ...perValue, limit: 0 } }), {
       code: "invalid_input",
       message: /perValue/,

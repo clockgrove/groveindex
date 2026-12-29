@@ -37,6 +37,7 @@ import {
   firstRead,
   kindsRanked,
   NOTHING_HELD,
+  MAX_POOL,
   bestWithin,
   rowsWithin,
   rankingsFor,
@@ -145,14 +146,16 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   const allowed = chosen?.hosted ? mode !== "keyword" : !index.spaces.some(hostedOf);
   const classify =
     words && !examples.length && !q.merge && reorders && allowed ? chosen : undefined;
-  const pool = poolFor(candidateLimit);
+  const depth = (limit: number) =>
+    q.perValue ? Math.min(MAX_POOL, poolFor(limit)) : poolFor(limit);
+  const pool = depth(candidateLimit);
   const perDocument = classify?.passages ?? 1;
   const reads = classify?.documents ?? RERANK_LIMIT;
   const rankings = rankingsFor(
     index.spaces,
     mode === "vector" ? "" : words,
     vectors,
-    Math.max(pool, poolFor(perDocument > 1 ? reads * perDocument : 0)),
+    Math.max(pool, depth(perDocument > 1 ? reads * perDocument : 0)),
   );
   const asked = [{ store: index.store, filter: terms }];
   let ranked: Hit[];
@@ -205,6 +208,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     }
     let target = step;
     // Resume the same ranking after reranking if too few values survived.
+    let exhausted = false;
     const grow = async (needed: number) => {
       for (; canonical.length < needed && !deep.done; target *= 2) {
         deep = await deepRankedLists(asked, rankings, fields, { pool, documents: target }, deep);
@@ -217,19 +221,22 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
           canonical.push(hit);
         }
       }
-      if (canonical.length < needed)
+      if (canonical.length < needed) {
+        exhausted = true;
         for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, whole))) {
           if (seen.has(documentOf(hit))) continue;
           seen.add(documentOf(hit));
           canonical.push(hit);
         }
+      }
       leadingLists = deep.leading;
     };
     await grow(needed);
     if (keep)
       extend = async () => {
+        if (exhausted) return [];
         const start = canonical.length;
-        await grow(start * 2 + 1);
+        await grow(start + 1);
         return canonical.slice(start);
       };
     lists = deep.lists;
