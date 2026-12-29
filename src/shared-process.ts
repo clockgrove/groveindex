@@ -46,6 +46,7 @@ async function run({ base, settings, source }: Start) {
       keys: [entry],
       ...(index ? { indexes: [index] } : { store: { dir: settings.index } }),
       showPaths: true,
+      mcpSync: !!source,
       collection: o.collection,
       embedder: o.embedder,
       models: o.models,

@@ -36,6 +36,7 @@ async function serve(
   const dir = await tempDir("media-in-parts");
   const server = await startServer({
     store: { dir },
+    mcpSync: Client === McpFileClient,
     embedder: "scripted",
     keys: [...keys, reader.entry],
   });
@@ -105,19 +106,67 @@ test("MCP sync queues media and releases uploaded parts before returning", async
   assert.deepEqual(await found(client, "red lantern"), ["lantern"]);
 });
 
-test("MCP sync reports a queued job blocked on credentials", async (t) => {
-  const { client } = await serve(t, McpFileClient);
-  t.mock.method(ScriptedEmbedder.prototype, "embedImages", async () => {
-    throw new GroveIndexError("credential_missing", "No credentials.");
+for (const [code, status] of [
+  ["credential_missing", 401],
+  ["remote_failed", 503],
+  ["rate_limited", 429],
+] as const) {
+  test(`MCP sync reports ${code} and retries immediately on the next index`, async (t) => {
+    const { client } = await serve(t, McpFileClient);
+    const source = pictures({ lantern: [picture("red lantern")] });
+    const failure = t.mock.method(ScriptedEmbedder.prototype, "embedImages", async () => {
+      throw new GroveIndexError(code, "Embedding refused.", { details: { status } });
+    });
+    await assert.rejects(within(syncSource(client, source), "blocked sync", 10000), { code });
+    failure.mock.restore();
+    const result = await within(syncSource(client, source), "retry", 10000);
+    assert.equal(result.written, 1);
+    assert.deepEqual(await found(client, "red lantern"), ["lantern"]);
+    assert.equal(source.reads, 1);
   });
-  await assert.rejects(
-    within(
-      syncSource(client, pictures({ lantern: [picture("red lantern")] })),
-      "blocked sync",
-      10000,
-    ),
-    { code: "credential_missing" },
+}
+
+test("a second MCP session waits for an existing folder job before returning", async (t) => {
+  const { client, server } = await serve(t, McpFileClient);
+  const second = new McpFileClient({ url: server.url, key: bearer });
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const embed = ScriptedEmbedder.prototype.embedImages;
+  t.mock.method(
+    ScriptedEmbedder.prototype,
+    "embedImages",
+    async function (this: ScriptedEmbedder, images: Uint8Array[]) {
+      started.resolve();
+      await release.promise;
+      return embed.call(this, images);
+    },
   );
+  const source = pictures({ lantern: [picture("red lantern")] });
+  const first = syncSource(client, source);
+  const poll = t.mock.method(second, "job");
+  try {
+    await within(started.promise, "first embedding", 10000);
+    const next = syncSource(second, source);
+    try {
+      await within(
+        Promise.race([
+          until(async () => poll.mock.callCount() > 0, 10000),
+          next.then(() => assert.fail("second index returned during embedding")),
+        ]),
+        "second session polling",
+        10000,
+      );
+    } finally {
+      release.resolve();
+    }
+    const result = await next;
+    assert.equal(result.written, 1);
+    assert.deepEqual(await found(second, "red lantern"), ["lantern"]);
+    assert.equal(source.reads, 1);
+  } finally {
+    release.resolve();
+    await first;
+  }
 });
 
 test("media reaches a server in parts, and an interrupted run goes on without sending them twice", async (t) => {

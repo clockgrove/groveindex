@@ -14,9 +14,11 @@ import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts"
 export class McpFileClient extends FileClient {
   override async sync(request: SyncRequest) {
     const result = await super.sync(request);
-    if ("job" in result) {
+    const jobs = result.joining?.map(({ job }) => job) ?? [];
+    if ("job" in result) jobs.push(result.job);
+    for (const job of jobs) {
       await settled(async () => {
-        const status = await this.job(result.job);
+        const status = await this.job(job);
         if (status.blocked) {
           const { code, message, hint } = status.blocked;
           throw new GroveIndexError(code, message, { hint });

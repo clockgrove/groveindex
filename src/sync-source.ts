@@ -187,6 +187,7 @@ export async function syncSource(
     transcribedS: 0,
   };
   const jobs: string[] = [];
+  const joining = new Map<string, IngestJobStatus>();
   const refused = new Set<string>();
   /** How often in a row the index lacked media it had been sent, by document. */
   const lacked = new Map<string, number>();
@@ -202,6 +203,11 @@ export async function syncSource(
     total.errors = [...(total.errors ?? []), item];
   };
   const add = (r: SyncResult | IngestJobStatus) => {
+    if ("joining" in r) {
+      for (const before of r.joining ?? []) {
+        if (!joining.has(before.job)) joining.set(before.job, before);
+      }
+    }
     for (const item of r.unread ?? []) {
       unread.set(item.id, item);
       keep(item.id, item);
@@ -309,6 +315,24 @@ export async function syncSource(
   await source.forget?.({ rebuild: o.rebuild === true });
   if (o.wait !== false) {
     for (const id of jobs) add(await waitForJob(index, id));
+    // A joined job may have published part of an earlier batch before this call.
+    for (const [id, before] of joining) {
+      const after = await waitForJob(index, id);
+      add({
+        ...after,
+        committed: after.committed - before.committed,
+        removed: after.removed - before.removed,
+        failed: after.failed - before.failed,
+        errors: after.errors.slice(before.failed),
+        unread: (after.unread ?? []).slice(before.unread?.length ?? 0),
+        embeddedImages: after.embeddedImages - before.embeddedImages,
+        embeddedTexts: after.embeddedTexts - before.embeddedTexts,
+        embeddedAudio: after.embeddedAudio - before.embeddedAudio,
+        embeddedVideo: after.embeddedVideo - before.embeddedVideo,
+        transcribedS: after.transcribedS - before.transcribedS,
+        secretsRemoved: (after.secretsRemoved ?? 0) - (before.secretsRemoved ?? 0),
+      });
+    }
   }
   if (leftOut.length) total.leftOut = leftOut;
   if (unread.size) total.unread = [...unread.values()];
