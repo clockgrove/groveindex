@@ -822,6 +822,11 @@ export function globalOptions(io: Io) {
 
   const globals = (cmd: Command): Globals => {
     const g = cmd.optsWithGlobals<Globals>();
+    if (g.server !== undefined && g.removeSecrets)
+      throw invalid(
+        "--remove-secrets cannot be used with --server.",
+        "Enable it when starting gidx serve.",
+      );
     if (g.index !== undefined && /^[a-z][a-z0-9+.-]*:\/\//i.test(g.index)) {
       throw invalid(
         `--index is the path of a folder, not "${g.index}".`,

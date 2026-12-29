@@ -167,6 +167,14 @@ const refuses = (status: number): boolean =>
   status >= 400 && status < 500 && status !== 404 && status !== 410;
 
 export function webSource(o: WebSourceOptions): Source {
+  return createWebSource(o);
+}
+
+function createWebSource(
+  o: WebSourceOptions,
+  secrets?: Pick<import("../remove-secrets.ts").SecretRemoval, "text">,
+): Source {
+  const pageDir = (url: string) => webPageDir(o.stateDir, secrets ? "remove-secrets:" + url : url);
   const service = o.captureWith;
   if ((service === undefined) === (o.capture === undefined)) {
     throw new GroveIndexError("invalid_input", "Give a web source either capture or captureWith.");
@@ -229,7 +237,7 @@ export function webSource(o: WebSourceOptions): Source {
           o.onSkip?.(url, "robots.txt");
           continue;
         }
-        const dir = webPageDir(o.stateDir, url);
+        const dir = pageDir(url);
         const prev = await readPrev(dir);
         checkDeadline();
         const keep = (meta: PageMeta, markdown: string) => {
@@ -382,9 +390,10 @@ export function webSource(o: WebSourceOptions): Source {
             // The browser gives the page as text, whatever charset its markup declares.
             hints: { url: page.finalUrl, encoding: "utf-8" },
           });
-          const markdown = document.markdown.trim();
+          const markdown = (secrets?.text(document.markdown) ?? document.markdown).trim();
           checkDeadline();
-          const title = page.title || document.metadata.title || url;
+          const rawTitle = page.title || document.metadata.title || url;
+          const title = secrets?.text(rawTitle) ?? rawTitle;
           const tiles = processed
             ? processed.tiles
             : page.fullPage
@@ -448,6 +457,7 @@ export function webSource(o: WebSourceOptions): Source {
 
   return {
     origin: WEB_ORIGIN,
+    withSecretRemoval: (removal) => createWebSource(o, removal),
 
     async list(): Promise<SourceDocument[]> {
       if (service !== undefined) checkTerms(service, o.retention);
@@ -480,7 +490,7 @@ export function webSource(o: WebSourceOptions): Source {
     },
 
     async load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument> {
-      const dir = webPageDir(o.stateDir, doc.id);
+      const dir = pageDir(doc.id);
       const prev = await readPrev(dir);
       if (prev === undefined) {
         throw new GroveIndexError("invalid_input", `The capture of ${doc.id} is missing.`, {

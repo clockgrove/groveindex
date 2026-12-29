@@ -103,7 +103,7 @@ Each group below has a table of its options. [Hosted embedders](hosted.md) and [
 | Option | Default | What it does |
 | --- | --- | --- |
 | `--allow-retention` | off | Let a hosted model run under its provider's retention terms (`"provider-terms"`): the hosted embedder (`--embedder`, and `--next-embedder` of `serve`), the hosted space (`--space`), the hosted reranker (`--reranker`), the hosted converters `index` or `save-public` names with `--convert-with` and the capture service `index --capture-with` names. Without it, a hosted model that needs it fails with a message naming `--allow-retention`. |
-| `--remove-secrets` | off | Replace known secrets in incoming text and search words with `[secret]`. For `serve`, set `GROVEINDEX_REMOVE_SECRETS=true`. See [limits](privacy.md#removing-secrets). |
+| `--remove-secrets` | off | Replace known secrets in incoming text and search words with `[secret]`. Cannot be combined with `--server`. Set `GROVEINDEX_REMOVE_SECRETS=true` when starting `serve`. See [limits](privacy.md#removing-secrets). |
 | `--no-embed-words` | words are sent | Never send a search's words to a hosted embedder unless the request asks (`--embed-query`). `GROVEINDEX_EMBED_WORDS=false` does the same for `gidx serve`. |
 
 ### Output

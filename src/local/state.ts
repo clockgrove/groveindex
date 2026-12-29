@@ -30,6 +30,8 @@ export class IndexState {
   listed = new Map<string, SourceDocument>();
 
   constructor(o: LocalOptions, store: Store) {
+    if (o.removeSecrets && o.source?.withSecretRemoval)
+      o = { ...o, source: o.source.withSecretRemoval(new SecretRemoval()) };
     this.o = o;
     this.collection = o.collection ?? "default";
     this.store = store;

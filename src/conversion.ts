@@ -134,7 +134,13 @@ export const sortedJson = (v: unknown): string =>
 const optionsHashOf = (c: Converter): string =>
   sha256Hex(sortedJson({ version: groveConvertPackage.version, options: c.options ?? {} }));
 
-export function folderConversions(root: string, options: ConversionOptions = {}) {
+export function folderConversions(
+  root: string,
+  options: ConversionOptions = {},
+  secrets: Pick<SecretRemoval, "canonical"> | undefined = options.removeSecrets
+    ? new SecretRemoval()
+    : undefined,
+) {
   const absRoot = resolve(root);
   const { stateDir } = options;
   const extra = options.converters ?? [];
@@ -269,7 +275,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       revision: converter.revision,
       options: optionsHashOf(impl),
     });
-    if (options.removeSecrets) result.key = sha256Hex("remove-secrets:" + result.key);
+    if (secrets) result.key = sha256Hex("remove-secrets:" + result.key);
     if (impl.id === LITEPARSE) result.ocr = true;
     if (entry.error && entry.converter === converter.id && entry.revision === converter.revision) {
       result.error = entry.error;
@@ -344,9 +350,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
           name: relPath,
           converter: await choose(mediaType),
         });
-        document = options.removeSecrets
-          ? new SecretRemoval().canonical(done.document)
-          : done.document;
+        document = secrets?.canonical(done.document) ?? done.document;
         assetBytes = done.assets;
         await cache.set(key, { document, assets: assetBytes });
         options.onConvert?.(relPath, converter.id);

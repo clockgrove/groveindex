@@ -52,7 +52,7 @@ export class SecretRemoval {
       metadata: this.values(doc.metadata),
       anchors: doc.anchors.map(({ id, ...location }) => ({ id, ...this.values(location) })),
       assets: doc.assets.map((a) => ({ ...a, name: this.text(a.name) })),
-      warnings: this.values(doc.warnings),
+      warnings: doc.warnings.map((w) => ({ ...w, message: this.text(w.message) })),
       ...(doc.children && { children: doc.children.map((d) => this.canonical(d)) }),
     };
   }

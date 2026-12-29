@@ -278,24 +278,31 @@ async function listFolder<T>(
   });
 }
 
-export function folderSource(
+type FolderSourceOptions = {
+  /** Continue on malformed JSON and report omitted files, fields and sidecars. */
+  onLeftOut?: (entry: ListingOmission) => void;
+  /** Additional declared columns when the index also serves other sources. */
+  sidecarFields?: Fields;
+  ffmpeg?: string;
+  env?: NodeJS.ProcessEnv;
+  sceneThreshold?: number;
+  frameEveryS?: number;
+  /** Where setup put FFmpeg. Default: the models folder of `env`. */
+  modelsDir?: string;
+} & ConversionOptions;
+
+export function folderSource(dir: string, options: FolderSourceOptions = {}): Source {
+  return createFolderSource(dir, options);
+}
+
+function createFolderSource(
   dir: string,
-  options: {
-    /** Continue on malformed JSON and report omitted files, fields and sidecars. */
-    onLeftOut?: (entry: ListingOmission) => void;
-    /** Additional declared columns when the index also serves other sources. */
-    sidecarFields?: Fields;
-    ffmpeg?: string;
-    env?: NodeJS.ProcessEnv;
-    sceneThreshold?: number;
-    frameEveryS?: number;
-    /** Where setup put FFmpeg. Default: the models folder of `env`. */
-    modelsDir?: string;
-  } & ConversionOptions = {},
+  options: FolderSourceOptions,
+  secrets?: Pick<import("./remove-secrets.ts").SecretRemoval, "canonical">,
 ): Source {
   const videoOptions = checkVideoOptions(options);
   const root = resolve(dir);
-  const conversions = folderConversions(root, options);
+  const conversions = folderConversions(root, options, secrets);
   /** The files as they were listed, by path: a recording is read only while it is the same. */
   const listed = new Map<string, string>();
 
@@ -456,6 +463,7 @@ export function folderSource(
 
   return {
     origin: "folder",
+    withSecretRemoval: (removal) => createFolderSource(dir, options, removal),
     async list(onOmit, onSidecarOmit) {
       const ok = await stat(root).then(
         (s) => s.isDirectory(),
