@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
-import { access, constants, mkdir, readFile } from "node:fs/promises";
+import { access, constants, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
@@ -102,6 +101,12 @@ interface Globals extends SurfaceOptions {
 }
 
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
+
+export const convertWithOption = () =>
+  new Option(
+    "--convert-with <id>",
+    "a converter to use for folder documents (repeatable)",
+  ).argParser(collect);
 
 const invalid = (message: string, hint?: string): GroveIndexError =>
   new GroveIndexError("invalid_input", message, hint === undefined ? {} : { hint });
@@ -384,6 +389,7 @@ interface ServeFlags extends BlobFlags, CopyFlags, BackupFlags {
   peer?: string[];
   config?: string;
   configJson?: string;
+  socket?: string;
   host?: string | true;
   port?: string;
   allowRoot?: string[];
@@ -482,7 +488,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   // A server is ready on an empty folder, so it makes its own. A follower's is made as it follows.
   if (!o.follow)
     try {
-      await (copy ? privateFolder(store.dir) : mkdir(store.dir, { recursive: true }));
+      await privateFolder(store.dir);
       await access(store.dir, constants.R_OK | constants.W_OK | constants.X_OK);
     } catch (cause) {
       throw new GroveIndexError(
@@ -562,8 +568,14 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     tokenLifetimeCeilingS: config.tokenLifetimeCeilingS,
     clockSkewS: config.clockSkewS,
     fields: config.fields,
+    socket: o.socket,
     host: o.host === true ? "0.0.0.0" : o.host,
-    port: o.port === undefined ? 7700 : parseCount("--port", o.port),
+    port:
+      o.port !== undefined
+        ? parseCount("--port", o.port)
+        : o.socket === undefined
+          ? 7700
+          : undefined,
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
     cacheLimit: o.cacheLimit === undefined ? undefined : parseCount("--cache-limit", o.cacheLimit),
     bodyBudget: o.bodyBudget === undefined ? undefined : parseCount("--body-budget", o.bodyBudget),
@@ -661,7 +673,7 @@ class DeviceCommand extends Command {
   }
 }
 
-export function build(io: Io): Command {
+export function globalOptions(io: Io) {
   const program = new DeviceCommand("gidx")
     .description(
       "Index and search images, audio, video and documents in a folder, podcast feeds and web pages, by words or by example.",
@@ -898,6 +910,11 @@ export function build(io: Io): Command {
       ...(g.allowRetention === true && { retention: "provider-terms" as const }),
     };
   };
+  return { program, globals, hosted };
+}
+
+export function build(io: Io): Command {
+  const { program, globals, hosted } = globalOptions(io);
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
     // To show a local index's job starts no work, which the command would then wait for.
     const shown = () =>
@@ -1050,11 +1067,6 @@ export function build(io: Io): Command {
       );
     });
 
-  const convertWithOption = () =>
-    new Option(
-      "--convert-with <id>",
-      "a converter to use for folder documents (repeatable)",
-    ).argParser(collect);
   const folderGlobals = (cmd: Command) => ({
     ...globals(cmd),
     converters: [mistralOcrConverter({ retention: "provider-terms", keyEnv: "MISTRAL_API_KEY" })],
@@ -1488,6 +1500,7 @@ export function build(io: Io): Command {
     .option("--like-id <id>", "an indexed document as an example (repeatable)", collect)
     .option("--where <expr>", "a field filter (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
+    .option("--per-value <field=n>", "keep the best n hits per value of a declared field")
     .option("--passages <n>", "print up to this many matching passages per hit, 1 to 20")
     .option("--context <n>", "print up to this many characters of text around each hit's matches")
     .option(
@@ -1503,6 +1516,7 @@ export function build(io: Io): Command {
           likeId?: string[];
           where?: string[];
           limit?: string;
+          perValue?: string;
           passages?: string;
           context?: string;
           embedQuery?: boolean;
@@ -1526,6 +1540,12 @@ export function build(io: Io): Command {
           ...(o.context !== undefined && { context: parseCount("--context", o.context) }),
           ...(o.embedQuery !== undefined && { embedQuery: o.embedQuery }),
         };
+        if (o.perValue !== undefined) {
+          const [field, count, extra] = o.perValue.split("=");
+          if (!field || !count || extra !== undefined)
+            throw invalid("Expected --per-value field=n.");
+          query.perValue = { field, limit: parseCount("--per-value", count) };
+        }
         // a query sent under "provider-terms" is recorded in the index, so the index opens writable
         const index = await openSurfaceIndex(g, {
           readOnly: !(o.embedQuery !== false && g.allowRetention === true),
@@ -2055,7 +2075,8 @@ export function build(io: Io): Command {
     .option("--next-embedder-profile <name>", "its AWS profile, when it is a bedrock one")
     .option("--next-embedder-dimension <n>", "its vector dimension")
     .option("--next-embedder-region <region>", "its region")
-    .option("--port <n>", "the port; 0 picks any free one", "7700")
+    .option("--port <n>", "the port (default 7700); 0 picks any free one")
+    .option("--socket <path>", "listen on a local socket or Windows pipe")
     .option(
       "--blob-source <uri>",
       "read byte-less views by hash from this content-addressed source: <root>/sha256/<hex> (a folder, file://, https:// or s3://)",
@@ -2205,5 +2226,4 @@ export async function run(): Promise<void> {
   if (stoppedServing) setTimeout(() => process.exit(), 500).unref();
 }
 
-const entry = process.argv[1];
-if (entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href) await run();
+if (import.meta.main) await run();

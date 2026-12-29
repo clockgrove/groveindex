@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import { link, mkdir, open, readdir, rename, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { SyncDocument, SyncView } from "./contract/sync.ts";
-import { syncFolders } from "./durable.ts";
+import { privateFolder, syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
@@ -180,6 +180,7 @@ export class Parts {
       if (size !== undefined) return { part: name, bytes: size };
     }
     await this.room(2 * (expected ?? limit));
+    await privateFolder(this.dir);
     const made = await mkdir(this.folder, { recursive: true });
     const temporary = join(this.folder, `${randomUUID()}.part`);
     const hash = createHash("sha256");
@@ -287,6 +288,7 @@ export class Parts {
   async name(files: string[]): Promise<void> {
     if (!files.length) return;
     const queue = join(this.dir, QUEUE_FOLDER);
+    await privateFolder(this.dir);
     const made = await mkdir(queue, { recursive: true });
     const now = new Date();
     for (const name of partNames(files)) {

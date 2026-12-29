@@ -45,6 +45,8 @@ gidx find boats leave --context 4000
 gidx find boats leave --json
 ```
 
+When one folder dominates, use `gidx find lantern --per-value folder=2` to keep the two best hits from each folder. Any declared field works. The limit applies after reranking across all pages. Hits without a value are unlimited. The page can be short when the rankings run out.
+
 Words find pictures by what they show, recordings by what is said and heard, and documents by what they say. `--like` finds what looks or sounds like the example. `--where` keeps documents whose field matches: `folder`, `name`, `ext`, `size` and `media` on a folder, with `=`, `!=`, `<`, `>`, `<=` or `>=`. Quote an expression that holds `<` or `>`. An unknown field fails with a hint that lists the fields there are.
 
 ## Read a hit

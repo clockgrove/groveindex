@@ -24,6 +24,14 @@ gidx serve --config server.json --index /data \
 
 Every flag here is also a setting in the environment, `GROVEINDEX_` and the flag's name, as in `GROVEINDEX_COPY_ENDPOINT` ([gidx serve](cli.md#gidx-serve)).
 
+## Shared folder processes
+
+The [shared library backend](library.md#sharing-a-folder-index) starts a detached Node process running the GroveIndex server for one collection. It listens on a local socket or Windows named pipe and shows local paths in answers. It opens no TCP port. Programs using the same state directory share it when the package version, real index path, collection, resolved options and values of named key variables match.
+
+Look in `<state>/shared` for `<digest>.log` and the running process's `<digest>.json`. The [state directory](cli.md#global-options) defaults to `GROVEINDEX_STATE` or the user cache. Match the record's pid to `status().shared.pid`. **Keep the record private.** It contains the socket address and a random write key for this run. On Linux and macOS the record and socket have mode `0600` in directories of mode `0700`. For a long state path the socket directory goes in the system temporary directory. Windows uses a random pipe name from the record.
+
+Closing the last index or losing its program lets the server finish runnable job documents, stop listening, remove the record and close the index. There is no idle timer. Paused jobs and jobs waiting on a service stay in the ledger for the next open. A crash can leave a record behind. The next open checks the socket and process lock before starting a replacement. If startup fails, check `details.reason` on `unavailable` and the log. An error opening the index keeps its own code, such as `model_missing`.
+
 ## Health
 
 Three probes need no credential: `GET /healthz` answers 200 while the process is up, `GET /readyz` once it can answer searches, and `GET /writez` while it takes saves. Otherwise they answer 503. [Warm-up and health](server.md#warm-up-and-health) has the details.

@@ -136,7 +136,7 @@ Over HTTP there is no `setup`, no `find_public` or `save_public`, and `index` ta
 | `status` | none | The index's state: its document count, whether it is `fresh` for the folder, and the local `baseline`. Call it first. |
 | `setup` | none | Installs and verifies the whole local baseline, as `gidx setup` does, and returns its `{ ready, pieces }` object. Call it when `status` has `baseline.ready` false. Absent with `--server` and over HTTP. |
 | `index` | `rebuild?`, `feeds?`, `opml?`, `urls?`, `sitemap?`, `ignoreRobots?` | Brings the index up to date with the server's folder, or with podcast feeds, or with the web pages `urls` or `sitemap` name. Call it before the first `find` and whenever `fresh` is false. |
-| `find` | `words?`, `like?`, `where?`, `filter?`, `limit?`, `cursor?`, `mode?`, `minScore?`, `passages?`, `context?`, `include?`, `embedQuery?`, `deadlineMs?` | Finds documents by words, examples, or both, best first, each with the text around its matches. |
+| `find` | `words?`, `like?`, `where?`, `filter?`, `limit?`, `cursor?`, `mode?`, `minScore?`, `perValue?`, `passages?`, `context?`, `include?`, `embedQuery?`, `deadlineMs?` | Finds documents by words, examples, or both, best first, each with the text around its matches. |
 | `get` | `id`, `view?` or `offset?`, `limit?` | Reads a document's text: from its start, from an offset, or around a hit's passage. Use it when a hit's text is not enough. |
 | `put` | `documents`, or `format` with `result` or `file`; `transcriber?` | Indexes documents the agent hands over, by id: a page it fetched, a note, a tool result. Files in the folder go through `index`. |
 | `patch` | `fields`, and `ids` or `filter`, `where` or both | Sets declared fields on documents of any origin without sending media again. Returns `{ patched, queued }`. |
@@ -221,6 +221,7 @@ Every tool refuses an argument it does not know, by name.
 - Give `words`, `like`, or both. With neither the call is `invalid_input`.
 - `like` is a list of `{ id }` (an indexed document with an image or audio view; a text-only document is `invalid_input`), `{ uri }` (the same, by URI), or `{ file }` (a path inside the server's folder; a path that leaves the folder is refused). An audio file is decoded as the folder's audio is.
 - `where` is a list of [`where` expressions](cli.md#gidx-find), such as `"ext=png"` or `"size<16000"`. `filter` is the same as a list of `{ field, op, value }` terms. All of them must hold. An unknown field is `invalid_input`, and its `hint` lists the fields there are.
+- `perValue` keeps the best hits per value of a declared field across pages. For example, `{"words":"lantern","perValue":{"field":"folder","limit":2}}` keeps at most two per folder after reranking. Missing values are unlimited. See [ranking depth and lists](library.md#find).
 - `limit` is the most hits per page: 10 unless you set it, or 20 with `context` 0. The result has a `nextCursor` when there are more hits: repeat the same call with it as `cursor`.
 - `context` is 8,000 unless you set it: each hit brings up to 8,000 characters of [text around the matches](concepts.md#context). Set `context` to 0 for the matched passage alone. `passages` also lists up to that many matching places of each document.
 - `mode`, `minScore`, `include` and `deadlineMs` mean what they do in the [library's `find`](library.md#find).

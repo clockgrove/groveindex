@@ -404,6 +404,7 @@ gidx find red lantern                              # by words
 gidx find --like photo.png                         # by an example file
 gidx find --like-id lamps/lantern.png --limit 2    # by an indexed document
 gidx find lamp --where folder=lamps --where 'size<16000'
+gidx find lamp --per-value folder=2               # the best two hits from each folder
 gidx find notice period --passages 3               # up to three places in each document
 gidx find notice period --context 4000             # the pages or sections that matched
 ```
@@ -414,6 +415,7 @@ gidx find notice period --context 4000             # the pages or sections that 
 | `--like-id <id>` | An indexed document as an example. Repeatable. |
 | `--where <expr>` | A field filter. Repeatable; all must hold. |
 | `--limit <n>` | The most hits to return. Default 20, or 10 with `--context`. |
+| `--per-value <field=n>` | Keep at most `n` hits per value of a declared field after ranking. Use a positive whole number. Missing values are unlimited. [Ranking depth and lists](library.md#find). |
 | `--passages <n>` | Also print up to this many matching passages of each hit, 1 to 20. |
 | `--context <n>` | Also print up to this many characters of [text around the matches](concepts.md#context) of each hit. |
 | `--embed-query` | Also send an example image or recording to a hosted embedder, which sends it to that service. With `--allow-retention`, the index records the query under `provider-terms` before it is sent. |
@@ -809,6 +811,7 @@ The server prints its address and runs until SIGINT or SIGTERM. It makes the ind
 | `--next-embedder-region <region>` | none | Its region. |
 | `--host [host]` | `127.0.0.1` | Listen on this address. Bare `--host` binds all interfaces (`0.0.0.0`). |
 | `--port <n>` | `7700` | The port. `0` picks a free one. |
+| `--socket <path>` | | Listen on a [local socket or Windows pipe](server.md#local-sockets) without a TCP port. Omit `--host` and `--port`. |
 | `--allow-root <dir>` | none | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root. |
 | `--blob-source <uri>` | none | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`. |
 | `--blob-endpoint <url>` | none | An `s3://` source's endpoint, for an S3-compatible store such as R2. |

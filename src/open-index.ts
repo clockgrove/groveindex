@@ -6,6 +6,7 @@ import { GroveIndexError } from "./errors.ts";
 import { LocalIndex as OpenedIndex, type LocalIndexOptions } from "./local.ts";
 import { readPutFile } from "./push.ts";
 import type { RemovalStatus } from "./removal.ts";
+import type { SharedOptions } from "./shared.ts";
 
 /** An index in this process. Close it when done. */
 export interface LocalIndex extends Index {
@@ -15,7 +16,9 @@ export interface LocalIndex extends Index {
 }
 
 export type OpenIndexOptions =
-  ({ backend: "local" } & LocalIndexOptions) | ({ backend: "server" } & GroveIndexClientOptions);
+  | SharedOptions
+  | ({ backend: "local" } & LocalIndexOptions)
+  | ({ backend: "server" } & GroveIndexClientOptions);
 
 const read = <T extends ClientDocument | PutDocument>(documents: T | T[]) =>
   Promise.all(
@@ -40,13 +43,21 @@ export function openIndex(options: Extract<OpenIndexOptions, { backend: "local" 
       finishRemoval(options?: { now?: boolean }): Promise<RemovalStatus>;
     }
 >;
+export function openIndex(
+  options: Extract<OpenIndexOptions, { backend: "server" }> & { socketPath: string },
+): Promise<Index & { close(): Promise<void> }>;
+export function openIndex(options: SharedOptions): Promise<Index & { close(): Promise<void> }>;
 export function openIndex(options: OpenIndexOptions): Promise<Index>;
 export async function openIndex(o: OpenIndexOptions): Promise<Index> {
   const backend = (o as { backend?: unknown }).backend;
+  if (o.backend === "shared") {
+    const { sharedClient } = await import("./shared.ts");
+    return sharedClient(o, FileClient);
+  }
   if (backend === "local") return OpenedIndex.openFolder(o as LocalIndexOptions);
   if (backend === "server") return new FileClient(o as GroveIndexClientOptions);
   throw new GroveIndexError("invalid_input", `Unknown index backend ${JSON.stringify(backend)}.`, {
-    hint: 'Use "local" or "server".',
+    hint: 'Use "local", "shared" or "server".',
     details: { backend },
   });
 }

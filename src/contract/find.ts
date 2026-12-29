@@ -18,6 +18,8 @@ export type Example =
 export interface FindQuery extends ReadOptions {
   mode?: "hybrid" | "keyword" | "vector";
   minScore?: number;
+  /** Keep at most this many hits per declared field value across all pages, after reranking. */
+  perValue?: { field: string; limit: number };
   cursor?: string;
   include?: "documentText"[];
   /** The most passages each hit lists in `passages`, 1 to 20. Absent, a hit has only its `text`. */

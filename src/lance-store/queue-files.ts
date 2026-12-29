@@ -1,6 +1,6 @@
 /** The files of the documents that wait in the queue. */
 import { randomUUID } from "node:crypto";
-import { syncFolders } from "../durable.ts";
+import { privateFolder, syncFolders } from "../durable.ts";
 import type { IndexStatus } from "../contract/status.ts";
 import { rmSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -17,6 +17,7 @@ export abstract class LanceQueueFiles extends LanceRemovals {
   /** Writes a queue file under a random name. It is on the disk when this returns. */
   async queueFile(bytes: Uint8Array): Promise<string> {
     const folder = join(this.dir, QUEUE_FOLDER);
+    await privateFolder(this.dir);
     const made = await mkdir(folder, { recursive: true });
     const name = randomUUID();
     const part = join(folder, `${name}.part`);

@@ -28,7 +28,7 @@ export interface Held {
 
 const SQLITE_BUSY = 5;
 /** How often a waiting program asks again. */
-const ASK_MS = 15;
+export const ASK_MS = 15;
 
 export const lockPath = (dir: string, name: LockName) => join(dir, `${name}.lock`);
 /** Held by the program that is next, while it waits, so that a program locking again and again cannot keep it out. */
@@ -44,7 +44,7 @@ export const LOCK_FILES = [
   "serving.lock",
 ];
 
-function hold(path: string): Held | undefined {
+export function hold(path: string): Held | undefined {
   const db = new DatabaseSync(path, { timeout: 0 });
   try {
     db.exec("BEGIN IMMEDIATE");

@@ -43,9 +43,33 @@ const index = await openIndex({
 });
 ```
 
-`openIndex(options)` returns an `Index`. `backend` is `"local"` or `"server"`; anything else is `invalid_input`.
+`openIndex(options)` returns an `Index`. Choose `"local"`, `"shared"` or `"server"` for `backend`. Other values give `invalid_input`.
 
 With `backend: "server"`, the result has type `Index`. Use `await index.reindex?.()` and `await index.controlReindex?.("start")` because these methods are optional on `Index`. A `GroveIndexClient` supports both directly.
+
+### Sharing a folder index
+
+Use `backend: "shared"` when several programs on this computer need the same models and index. The first open starts a local server. Each open holds one connection until you close it.
+
+```ts
+const index = await openIndex({
+  backend: "shared",
+  folder: "./photos",
+  collection: "photos",
+  embedder: "siglip2",
+  embedWords: false,
+});
+try {
+  console.log((await index.status()).shared?.pid);
+  console.log(await index.find({ words: "red lantern" }));
+} finally {
+  await index.close();
+}
+```
+
+The index lives in `<folder>/.gidx` unless you supply `index`. Opening it does not scan the folder. Give settings as JSON using the [global options](cli.md#global-options) in camel case, such as `models`, `state`, `textUrl`, `textModel`, `speech`, `language`, `reranker` and `embedderKeyEnv`. Use `convertWith` for an array of converter ids. Give the embedder by name. An embedder object needs `backend: "local"`. Server selection and command output flags do not apply.
+
+Explicit values take precedence over the opening program's environment, including `GROVEINDEX_EMBED_WORDS`. Check `(await index.describe()).embedWords` for the effective setting. Only matching [process settings](operations.md#shared-folder-processes) share a server. If the process dies, the client reconnects and uses its usual retry rules. A write interrupted with `unavailable` may have committed. Resend a put with the same document ids and content.
 
 ### Local options
 
@@ -78,7 +102,8 @@ With `backend: "local"`, `openIndex` returns a `LocalIndex` with one extra metho
 
 | Option | Required | What it is |
 | --- | --- | --- |
-| `url` | yes | The server's base URL. |
+| `url` | unless using `socketPath` | The server's base URL. |
+| `socketPath` | unless using `url` | Node only. Local socket path or Windows named pipe. Omit `url` and `fetch`. |
 | `key` | yes | An API key or a [signed token](access.md#signed-tokens), given by value. |
 | `collection` | | The served collection. Default `"default"`. |
 | `fetch` | | Used for every request in place of the global `fetch`. |
@@ -99,7 +124,7 @@ GroveIndex makes the rest: an index comes from `openIndex` or `GroveIndexClient`
 
 ## The GroveIndex client
 
-`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It implements the shared `Index` methods. Folder operations such as `finishRemoval`, `localPaths` and `close` are unavailable. Its `sync` sends media to a server that keeps its index in a folder [in parts](server.md#media-in-parts), one part at a time. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
+`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It implements the shared `Index` methods. Folder operations such as `finishRemoval` and `localPaths` are unavailable. Its `sync` sends media to a server that keeps its index in a folder [in parts](server.md#media-in-parts), one part at a time. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code for URL clients. In Node:
 
 ```ts
 import { GroveIndexClient } from "@clockgrove/groveindex/client";
@@ -111,6 +136,10 @@ const index = new GroveIndexClient({
 });
 const { hits } = await index.find({ words: "red lantern", deadlineMs: 500 });
 ```
+
+In Node, pass `socket` to `startServer` instead of `host` and `port`. Use the same path as `socketPath` in `new GroveIndexClient({ socketPath, key })` or `await openIndex({ backend: "server", socketPath, key })`. Both socket clients keep one connection open. Call `await client.close()` when done.
+
+The server user can connect to the Unix socket (mode `0600`). Windows pipe permissions determine who can connect there. The usual credentials still apply. Only enable `showPaths: true` for readers trusted with local file addresses and provenance paths. See [Local sockets](server.md#local-sockets).
 
 In a Worker, the key comes from a secret binding. A service binding reaches a server that has no public URL:
 
@@ -217,6 +246,7 @@ const result = await index.find({
 | `where` | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find). |
 | `filter` | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
 | `mode` | `"hybrid"` (default) [mixes full text and vectors by score](concepts.md#how-a-search-ranks). `"keyword"` uses only full text. `"vector"` uses only vectors. There are no per-signal weights. |
+| `perValue` | Keep the best hits per value of a declared field across all pages. `limit` must be a positive integer. |
 | `minScore` | Keep scores at or above this number. Scores depend on which rankings participate. |
 | `passages` | List up to this many matching passages of each hit, 1 to 20, in its `passages`. |
 | `context` | The most characters of text around its matches each hit returns, up to 200,000, in its `context`. Absent or 0, none. See [context](concepts.md#context). |
@@ -225,6 +255,10 @@ const result = await index.find({
 | `collections` | Taken only by `POST /v1/find` (the client's `findCollections`), which searches these collection names. A collection's own `find` refuses it. |
 | `limit` | The most hits per page. Default 20, or 10 with `context`, or the server maximum if smaller. |
 | `embedQuery` | `false` leaves the words out of every embedder; `true` also sends an example picture or recording to a hosted space. Left out, a space is named in `spacesLeftOut`. `embedWords: false` on `openIndex` turns the words off for the index. |
+
+For example, `await index.find({ words: "lantern", limit: 10, perValue: { field: "kind", limit: 2 } })` returns up to ten hits, with at most two of each kind. Declare the field on every index searched. After fusion and reranking, GroveIndex skips hits whose value has reached its limit and looks further down the rankings. It stops at the [ranking depth](concepts.md#how-a-search-ranks) of 10,000 passages per ranking, so a page can be short even if more matches exist beyond that depth.
+
+A missing value or empty list leaves the hit unlimited. For a `strings` field, each retained hit counts once for each distinct member. If any member has reached the limit, the whole hit is skipped.
 
 In a caller's `filter`, a document without the field matches `!=` for every field type. In a key's or token's base filter a missing value fails every comparison, `!=` included; see [base filters](access.md#base-filters).
 
@@ -700,3 +734,7 @@ try {
 ```
 
 `toBase64(bytes)` and `fromBase64(text)` convert media for examples and `put`. `createKey`, `createSigningKeyPair`, `createMetricsKey` and `mintToken` make a server's credentials: see [Access](access.md).
+
+`redactSecrets(text, { key })` returns `{ text, removed }`, counting each replacement. It finds known formats only, including private key blocks, service tokens, authorization values, named secrets, link passwords and link signatures. It can replace text that only looks like a secret and miss secrets in other formats. It runs locally without a model or a network request.
+
+Call `redactSecrets(text)` to replace each value with `[secret]`. Supply a `Uint8Array` key to get `[secret:<h>]`, where `<h>` is the first 10 hex characters of HMAC-SHA256 of the value. Reuse the same key to compare placeholders across texts.

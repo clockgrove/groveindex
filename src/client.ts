@@ -130,7 +130,9 @@ function sendable(documents: ClientDocument | PutDocument | (ClientDocument | Pu
 
 export interface GroveIndexClientOptions {
   /** The server's base URL. */
-  url: string;
+  url?: string;
+  /** Node only. Supply instead of url and fetch. */
+  socketPath?: string;
   /** An API key or a signed token. */
   key: string;
   /** The served collection; "default" when absent. */
@@ -227,7 +229,54 @@ async function bounded<T>(
   }
 }
 
-export class GroveIndexClient implements Index {
+type ClientResponse = Pick<Response, "status" | "ok" | "text"> & {
+  headers: Pick<Headers, "get">;
+};
+type ClientFetch = (
+  url: string,
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string | Uint8Array<ArrayBuffer>;
+    signal?: AbortSignal;
+  },
+) => Promise<ClientResponse>;
+
+/** @internal Keep Node dependencies out of web bundles and load the dispatcher only on the first request. */
+export function socketTransport(socketPath: string, disconnected?: () => void) {
+  const moduleName = "undici";
+  async function connect() {
+    const { Agent, fetch }: typeof import("undici") = await import(moduleName);
+    const dispatcher = new Agent({
+      connections: 1,
+      connect: { socketPath },
+      // Undici requires a positive timeout. Larger native timers overflow to 1 ms.
+      keepAliveTimeout: 2 ** 31 - 1,
+    });
+    if (disconnected) dispatcher.once("disconnect", disconnected);
+    return { dispatcher, fetch };
+  }
+  let agent: ReturnType<typeof connect> | undefined;
+  let closing: Promise<void> | undefined;
+  return {
+    async fetch(...[input, init]: Parameters<ClientFetch>) {
+      if (closing) throw new GroveIndexError("unavailable", "The socket client is closed.");
+      const { dispatcher, fetch } = await (agent ??= connect());
+      return fetch(input, { ...init, dispatcher });
+    },
+    close() {
+      return (closing ??= agent?.then(({ dispatcher }) => dispatcher.close()) ?? Promise.resolve());
+    },
+  };
+}
+
+export class GroveIndexClient<Options extends GroveIndexClientOptions = GroveIndexClientOptions>
+  implements Index
+{
+  /** Socket clients own their connection. URL clients use the caller's fetch. */
+  declare readonly close: Options extends { socketPath: string }
+    ? () => Promise<void>
+    : (() => Promise<void>) | undefined;
   get [OWN]() {
     return "index" as const;
   }
@@ -235,24 +284,40 @@ export class GroveIndexClient implements Index {
   private readonly key: string;
   private readonly collection: string;
   private readonly spaces: Embedder[];
-  private readonly fetcher: typeof fetch;
+  private readonly fetcher: ClientFetch;
   private readonly retries: number;
   private readonly embedWords: boolean;
   private description: Promise<IndexDescription> | undefined;
 
-  constructor(o: GroveIndexClientOptions) {
+  constructor(o: Options) {
     if (!o.key) {
       throw new GroveIndexError("invalid_input", "The GroveIndex client needs a key.", {
         hint: "Pass the server's API key or a signed token as `key`.",
       });
     }
-    let end = o.url.length;
-    while (end > 0 && o.url[end - 1] === "/") end--;
-    this.url = o.url.slice(0, end);
+    if (o.socketPath !== undefined) {
+      if (
+        !o.socketPath ||
+        o.socketPath.includes("\0") ||
+        o.url !== undefined ||
+        o.fetch !== undefined
+      )
+        throw new GroveIndexError("invalid_input", "Supply a socketPath without url or fetch.");
+      const transport = socketTransport(o.socketPath);
+      this.fetcher = transport.fetch;
+      Object.defineProperty(this, "close", { value: transport.close });
+    } else {
+      if (o.url === undefined)
+        throw new GroveIndexError("invalid_input", "Supply url or socketPath.");
+      this.fetcher = o.fetch ?? globalThis.fetch;
+    }
+    const url = o.url ?? "http://localhost";
+    let end = url.length;
+    while (end > 0 && url[end - 1] === "/") end--;
+    this.url = url.slice(0, end);
     this.key = o.key;
     this.collection = o.collection ?? "default";
     this.spaces = o.embedder === undefined ? [] : [o.embedder, ...(o.spaces ?? [])];
-    this.fetcher = o.fetch ?? globalThis.fetch;
     this.retries = o.retries ?? 3;
     this.embedWords = o.embedWords !== false;
     if (!Number.isSafeInteger(this.retries) || this.retries < 0)
@@ -374,6 +439,9 @@ export class GroveIndexClient implements Index {
     await this.request("DELETE", `${SNAPSHOTS_PATH}/${encodeURIComponent(id)}`);
   }
 
+  /** @internal */
+  protected readonly transportFailure: "remote_failed" | "unavailable" = "remote_failed";
+
   private async request<T>(
     method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
@@ -383,7 +451,7 @@ export class GroveIndexClient implements Index {
     const url = this.url + path;
     // Called as a plain function: some runtimes refuse their `fetch` with another `this`.
     const send = this.fetcher;
-    let response: Response;
+    let response: ClientResponse;
     let text: string;
     try {
       response = await send(url, {
@@ -401,7 +469,7 @@ export class GroveIndexClient implements Index {
       text = await response.text();
     } catch (cause) {
       throw new Unreached(
-        "remote_failed",
+        this.transportFailure,
         `The GroveIndex server at ${url} could not be reached.`,
         { details: { url }, cause },
       );

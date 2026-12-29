@@ -11,9 +11,10 @@ import {
 } from "./keys.ts";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { once } from "node:events";
+import { listenSocket } from "./socket.ts";
 import { setTimeout as sleep } from "node:timers/promises";
-import { serve } from "@hono/node-server";
+import { createAdaptorServer } from "@hono/node-server";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -150,6 +151,8 @@ function unrecognized(issues: Issue[]): { path: PropertyKey[]; key: string } | u
 /** Names an unknown key when the body has one, so a misspelled option is not silently dropped. */
 function invalidBodyMessage(issues: Issue[]): string {
   const found = unrecognized(issues);
+  if (!found && issues.some((issue) => issue.path[0] === "perValue"))
+    return "perValue requires a field and a positive integer limit.";
   if (!found) return "The request body is not valid.";
   const where = found.path.length > 0 ? ` at ${found.path.join(".")}` : "";
   return `Unknown key "${found.key}"${where ? where : " in the request body"}.`;
@@ -170,6 +173,9 @@ export interface ServerOptions
   tokenLifetimeCeilingS?: number;
   /** How far ahead of this clock a token's `iat` may be, in seconds; 60 when absent. */
   clockSkewS?: number;
+  socket?: string;
+  /** @internal Arms automatic shutdown once the starter has connected or gone away. */
+  shared?: { armed: Promise<void>; stop(): void };
   host?: string;
   /** False opens no port; the caller passes requests to the server's `fetch`. */
   listen?: boolean;
@@ -203,7 +209,7 @@ export interface ServerOptions
 
 /** What `startServer` returns: a server in this process. */
 export interface RunningServer {
-  /** Where it listens; `http://localhost` when it does not. */
+  /** Where it listens; `http://localhost` for a local socket or when it does not listen. */
   url: string;
   /** Answers one request in this process, as a request to `url` is answered. */
   fetch(request: Request): Promise<Response>;
@@ -472,6 +478,19 @@ function statusWithoutBucketText(status: IndexStatus): IndexStatus {
 const bearer = (header = "") => /^Bearer (.+)$/i.exec(header)?.[1] ?? "";
 
 export async function startServer(o: ServerOptions): Promise<RunningServer> {
+  if (
+    o.socket !== undefined &&
+    (!o.socket ||
+      o.socket.includes("\0") ||
+      o.host !== undefined ||
+      o.port !== undefined ||
+      o.listen === false)
+  ) {
+    throw new GroveIndexError(
+      "invalid_input",
+      "Supply a socket name without host, port or listen: false.",
+    );
+  }
   const authenticate = credentials(o.keys, o.signingKeys, o.tokenLifetimeCeilingS, o.clockSkewS);
   const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > DEFAULT_BODY_LIMIT) {
@@ -932,6 +951,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
             : (await partsOf(raw, most))?.partLimit;
           return c.json({
             ...(await index.describe(options)),
+            ...(o.shared && { embedWords: o.embedWords !== false }),
             ...(partLimit !== undefined && { partLimit }),
           });
         }
@@ -941,6 +961,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
           return c.json({
             ...(scope === "write" && !collections ? status : statusWithoutBucketText(status)),
             ...(o.run && { server: o.run }),
+            ...(o.shared && { shared: { pid: process.pid } }),
           });
         }
         case "pending":
@@ -1237,14 +1258,15 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       close: () => (closing ??= drain().then(() => tenant.close())),
     };
   }
-  const host = o.host ?? "127.0.0.1";
   let server: Server;
   try {
-    server = serve({ fetch: app.fetch, hostname: host, port: o.port ?? 0 }) as Server;
-    await new Promise<void>((resolve, reject) => {
-      server.once("listening", resolve);
-      server.once("error", reject);
-    });
+    if (o.shared) await warm();
+    server = createAdaptorServer({ fetch: app.fetch }) as Server;
+    if (o.socket !== undefined) await listenSocket(server, o.socket);
+    else {
+      server.listen(o.port ?? 0, o.host ?? "127.0.0.1");
+      await once(server, "listening");
+    }
   } catch (error) {
     await tenant.close();
     throw error;
@@ -1255,11 +1277,45 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       if (--sending === 0 && inProgress === 0) idle?.();
     });
   });
-  const { port, address } = server.address() as AddressInfo;
-  log(serverStarted());
-  const shown = address.includes(":") ? `[${address}]` : address;
+  if (o.shared) {
+    const shared = o.shared;
+    let connections = 0;
+    let generation = 0;
+    let armed = false;
+    const check = async () => {
+      if (!armed || connections || stopping) return;
+      // A newer connection can submit another job while this check awaits the old one.
+      const seen = generation;
+      if (inProgress || sending)
+        await new Promise<void>((resolve) => {
+          idle = resolve;
+        });
+      await tenant.untilIdle();
+      if (seen === generation && !connections && !inProgress && !sending && !stopping)
+        shared.stop();
+    };
+    server.on("connection", (socket) => {
+      generation++;
+      connections++;
+      socket.once("close", () => {
+        connections--;
+        void check();
+      });
+    });
+    void shared.armed.then(() => {
+      armed = true;
+      return check();
+    });
+  }
+  const address = server.address();
+  let url = "http://localhost";
+  if (address && typeof address !== "string") {
+    const host = address.address;
+    url = `http://${host.includes(":") ? `[${host}]` : host}:${address.port}`;
+  }
+  log({ ...serverStarted(), socket: o.socket });
   return {
-    url: `http://${shown}:${port}`,
+    url,
     fetch: answer,
     warm,
     takeOver: () => tenant.takeOver(),

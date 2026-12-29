@@ -485,6 +485,19 @@ export class FolderSaves {
   private blocked?: IngestJobStatus["blocked"];
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
+  private waiting = false;
+  private settled?: PromiseWithResolvers<void>;
+
+  /** A service retry can wait in the ledger. A step in progress or ready to run cannot. */
+  async untilIdle() {
+    while (this.running && (!this.waiting || this.woken))
+      await (this.settled ??= Promise.withResolvers<void>()).promise;
+  }
+
+  private notifyIdle() {
+    this.settled?.resolve();
+    this.settled = undefined;
+  }
 
   /** By origin, the last `sync` that was made and that the folder's copy did not confirm in time. */
   private readonly unconfirmed = new Map<
@@ -1293,6 +1306,7 @@ export class FolderSaves {
     this.running ??= finishChanges(() => endedBy(this.cutting.signal, () => this.run())).finally(
       () => {
         this.running = undefined;
+        this.notifyIdle();
         this.leave();
         if (this.woken) this.drive();
       },
@@ -1324,6 +1338,7 @@ export class FolderSaves {
       this.wakeup = Promise.withResolvers<void>();
       this.woken = false;
       let wait: number | undefined;
+      let busy = false;
       try {
         const worked = await this.step();
         if (worked === true || this.woken) {
@@ -1332,8 +1347,10 @@ export class FolderSaves {
         }
         const next = Math.min(...this.pauses.values());
         // Another collection or program prepares its jobs. It may end before it has done these.
-        if (worked === "busy") wait = PREPARE_ASK_MS;
-        else if (!Number.isFinite(next)) return;
+        if (worked === "busy") {
+          busy = true;
+          wait = PREPARE_ASK_MS;
+        } else if (!Number.isFinite(next)) return;
         else wait = Math.max(1, next - Date.now());
       } catch (error) {
         if (this.stopping.signal.aborted) return;
@@ -1348,7 +1365,10 @@ export class FolderSaves {
       // Waiting to try again never keeps a process alive: the ledger remembers.
       const timer = setTimeout(this.wakeup.resolve, wait);
       timer.unref();
+      this.waiting = !busy;
+      if (this.waiting) this.notifyIdle();
       await this.wakeup.promise;
+      this.waiting = false;
       clearTimeout(timer);
     }
   }

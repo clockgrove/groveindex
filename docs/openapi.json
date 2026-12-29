@@ -2779,6 +2779,22 @@
             "type": "string",
             "enum": ["hybrid", "keyword", "vector"]
           },
+          "perValue": {
+            "description": "Keep at most limit hits per declared field value across all pages after reranking. Documents without a value are unlimited.",
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["field", "limit"],
+            "additionalProperties": false
+          },
           "minScore": {
             "type": "number"
           },
@@ -2849,6 +2865,9 @@
       "DescribeAnswer": {
         "type": "object",
         "properties": {
+          "embedWords": {
+            "type": "boolean"
+          },
           "backend": {
             "type": "string"
           },
@@ -2990,6 +3009,17 @@
       "StatusAnswer": {
         "type": "object",
         "properties": {
+          "shared": {
+            "type": "object",
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["pid"]
+          },
           "collection": {
             "type": "string"
           },
@@ -5279,6 +5309,22 @@
           "mode": {
             "type": "string",
             "enum": ["hybrid", "keyword", "vector"]
+          },
+          "perValue": {
+            "description": "Keep at most limit hits per declared field value across all pages after reranking. Documents without a value are unlimited.",
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["field", "limit"],
+            "additionalProperties": false
           },
           "minScore": {
             "type": "number"

@@ -47,6 +47,7 @@ export interface ServerRun {
 }
 
 export interface IndexStatus {
+  shared?: { pid: number };
   /** The persistent store's format and last writer, once initialized. */
   format?: IndexFormat;
   collection: string;

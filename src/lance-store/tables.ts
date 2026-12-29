@@ -1,9 +1,9 @@
 /** Opens and creates the tables, and checks their format and columns. */
-import { connectFolder, syncFolders } from "../durable.ts";
+import { connectFolder, privateFolder, syncFolders } from "../durable.ts";
 import { EMBEDDERS_KEY, RECORD_COLUMNS, toEmbedders } from "../documents-table.ts";
 import { checkDeadline } from "../deadline.ts";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, opendir, readdir, rename, rm } from "node:fs/promises";
+import { mkdtemp, opendir, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
@@ -161,7 +161,7 @@ export abstract class LanceTables extends LanceShown {
     // Lance creates a visible directory before committing its first manifest. Publish both
     // together so concurrent readers see either a new root or a complete format record.
     this.db = undefined;
-    await mkdir(this.dir, { recursive: true });
+    await privateFolder(this.dir);
     const staging = await mkdtemp(join(this.dir, ".format-"));
     try {
       const db = await connectFolder(this.m.lancedb, staging, sharedSession(this.m.lancedb));

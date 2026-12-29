@@ -84,7 +84,7 @@ Standalone local conversion and browser capture, and MCP over stdio on macOS and
 
 ## The folder of a server
 
-A server searches the files in its [index folder](operations.md#a-copy-in-a-bucket). Nothing else serves them: there is no port or socket for the files, and the HTTP server answers a search only with a [credential](access.md). On Linux and macOS, a server with `--copy` makes a new index folder that only its own account can open, and so does `gidx adopt`. A folder that is already there keeps the access it has, so give one you make yourself the mode `0700`. On Windows a folder takes its access from the one above it. An administrator, and any program that runs as the server's account, can read the files.
+A server searches the files in its [index folder](operations.md#a-copy-in-a-bucket). Nothing else serves them: there is no port or socket for the files, and the HTTP server answers a search only with a [credential](access.md). On Linux and macOS, only the account that makes a new index folder can open it, whether a server, `gidx` or your own program made it. A folder that is already there keeps the access it has, so give one you make yourself the mode `0700`. On Windows a folder takes its access from the one above it. An administrator, and any program that runs as the server's account, can read the files.
 
 ## Removed documents
 

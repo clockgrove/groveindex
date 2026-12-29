@@ -1,6 +1,7 @@
 /** A search. */
 import { layoutOnly, missingMedia, textImage } from "../text-image.ts";
 import { markdownToText } from "@clockgrove/groveconvert";
+import { perValue } from "../per-value.ts";
 import { checkDeadline } from "../deadline.ts";
 import {
   CONTEXT_PASSAGES,
@@ -31,10 +32,12 @@ import {
   poolFor,
   type QueryVectors,
   rankAcross,
+  leading,
   RRF_K,
   firstRead,
   kindsRanked,
   NOTHING_HELD,
+  MAX_POOL,
   bestWithin,
   rowsWithin,
   rankingsFor,
@@ -54,6 +57,9 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   const fields = index.o.fields;
   const examples = q.like === undefined ? [] : [q.like].flat();
   if (textImage() && examples.some((ex) => "image" in ex || "audio" in ex)) throw missingMedia();
+  const allowance = perValue(q.perValue, fields);
+  // During a merge each index validates the field, but only the final order consumes places.
+  const keep = q.merge ? undefined : allowance;
   const page = searchPage(q);
   const { limit, mode } = page;
   await index.engine.assertSameEmbedder({ sameTablesOnly: true });
@@ -133,28 +139,41 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
   const chosen = index.o.reranker;
   // It reorders the leading documents, so a page past them stays as it is.
-  const reorders = page.offset < (chosen?.documents ?? RERANK_LIMIT);
+  // With overlapping lists a different order can change even the number retained in the window.
+  // A sidecar can supply a list even for a scalar declaration.
+  const replay = q.perValue !== undefined;
+  const reorders = replay || page.offset < (chosen?.documents ?? RERANK_LIMIT);
   // A keyword search sends nothing to any service.
   const allowed = chosen?.hosted ? mode !== "keyword" : !index.spaces.some(hostedOf);
   const classify =
     words && !examples.length && !q.merge && reorders && allowed ? chosen : undefined;
-  const pool = poolFor(candidateLimit);
+  const depth = (limit: number) =>
+    q.perValue ? Math.min(MAX_POOL, poolFor(limit)) : poolFor(limit);
+  const pool = depth(candidateLimit);
   const perDocument = classify?.passages ?? 1;
   const reads = classify?.documents ?? RERANK_LIMIT;
   const rankings = rankingsFor(
     index.spaces,
     mode === "vector" ? "" : words,
     vectors,
-    Math.max(pool, poolFor(perDocument > 1 ? reads * perDocument : 0)),
+    Math.max(pool, depth(perDocument > 1 ? reads * perDocument : 0)),
   );
   const asked = [{ store: index.store, filter: terms }];
   let ranked: Hit[];
   let lists: Hit[][] = [];
   let total: number | undefined;
   let deeper = false;
+  let extend: (() => Promise<Hit[]>) | undefined;
+  let leadingLists: Hit[][] = [];
   const signals = new Map<string, Signal[]>();
   if (rankings.length === 0 && mode === "vector") {
     ranked = [];
+  } else if (rankings.length === 0 && keep) {
+    // Filter-only searches have no ranking depth. Resolve the ordered names in batches below.
+    const names = await leading(asked[0]!, fields);
+    ranked = [...names.values()]
+      .sort((a, b) => (a.key < b.key ? -1 : 1))
+      .map((row) => ({ row: row as Hit["row"], score: 0 }));
   } else if (rankings.length === 0) {
     // Keep one extra document for nextCursor. Merges also need the full distinct count.
     const documentIds = q.merge ? new Set<string>() : undefined;
@@ -188,35 +207,42 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
       seen.add(documentOf(hit));
       canonical.push(hit);
     }
-    for (let target = step; canonical.length < needed && !deep.done; target *= 2) {
-      deep = await deepRankedLists(asked, rankings, fields, { pool, documents: target }, deep);
-      const finished = (): boolean => canonical.length >= needed || deep.done;
-      for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, mix))) {
-        const doc = documentOf(hit);
-        if (seen.has(doc)) continue;
-        if (canonical.length >= target && !finished()) break;
-        seen.add(doc);
-        canonical.push(hit);
+    let target = step;
+    // Resume the same ranking after reranking if too few values survived.
+    let exhausted = false;
+    const grow = async (needed: number) => {
+      for (; canonical.length < needed && !deep.done; target *= 2) {
+        deep = await deepRankedLists(asked, rankings, fields, { pool, documents: target }, deep);
+        for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, mix))) {
+          const doc = documentOf(hit);
+          if (seen.has(doc)) continue;
+          if (canonical.length >= target && (keep || canonical.length < needed) && !deep.done)
+            break;
+          seen.add(doc);
+          canonical.push(hit);
+        }
       }
-    }
-    if (canonical.length < needed)
-      for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, whole)))
-        if (!seen.has(documentOf(hit))) canonical.push(hit);
+      if (canonical.length < needed) {
+        exhausted = true;
+        for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings, RRF_K, whole))) {
+          if (seen.has(documentOf(hit))) continue;
+          seen.add(documentOf(hit));
+          canonical.push(hit);
+        }
+      }
+      leadingLists = deep.leading;
+    };
+    await grow(needed);
+    if (keep)
+      extend = async () => {
+        if (exhausted) return [];
+        const start = canonical.length;
+        await grow(start + 1);
+        return canonical.slice(start);
+      };
     lists = deep.lists;
     deeper = q.merge !== undefined && !deep.done;
-    // The deeper rows only give a reranker passages: the ranking is the same with or without one.
-    const leading = deep.leading;
     ranked = canonical;
-    leading.forEach((list, li) => {
-      const name = rankings[li] as (typeof rankings)[number];
-      bestViewPerDocument(list).forEach((h, i) => {
-        const doc = documentOf(h);
-        const signal: Signal = { signal: name.signal, rank: i + 1, score: h.score };
-        if (name.space !== undefined && name.signal !== "words-fulltext") signal.space = name.space;
-        if (name.example !== undefined) signal.example = name.example;
-        signals.set(doc, [...(signals.get(doc) ?? []), signal]);
-      });
-    });
   }
   checkDeadline();
   const documents = bestViewPerDocument(ranked);
@@ -270,7 +296,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     const places = groups.flatMap((group, i) => (group.length > 0 ? [i] : []));
     // No service is paid for one passage alone, which has nothing to change places with.
     const paidAlone = classify.hosted !== undefined && groups.flat().length === 1;
-    if (places.length > 0 && places.at(-1)! >= page.offset && !paidAlone) {
+    if (places.length > 0 && (replay || places.at(-1)! >= page.offset) && !paidAlone) {
       try {
         const read = places.map((i) => groups[i]!);
         const reordered = await staged("rerank", () => rerank(words, read, classify));
@@ -289,7 +315,46 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
       checkDeadline();
     }
   }
-  const { hits: top, ...continuation } = page.slice(documents);
+  let eligible = documents;
+  if (keep) {
+    eligible = [];
+    const end = page.offset + limit;
+    let candidates = documents;
+    while (candidates.length && eligible.length <= end) {
+      for (let at = 0; at < candidates.length && eligible.length <= end; at += 100) {
+        checkDeadline();
+        const batch = candidates
+          .slice(at, at + 100)
+          .filter((hit) => hit.score >= (q.minScore ?? -Infinity));
+        const rows = await readRows(
+          asked,
+          batch.map((hit) => resolved.get(hit) ?? hit.row),
+          fields,
+        );
+        for (const [i, hit] of batch.entries()) {
+          const row = rows[i];
+          if (row && keep({ ...row.fields, ...row.sidecar })) {
+            eligible.push({ ...hit, row });
+            if (eligible.length > end) break;
+          }
+        }
+      }
+      if (!extend || eligible.length > end) break;
+      candidates = await extend();
+    }
+  }
+  leadingLists.forEach((list, li) => {
+    const name = rankings[li] as (typeof rankings)[number];
+    bestViewPerDocument(list).forEach((h, i) => {
+      const doc = documentOf(h);
+      const signal: Signal = { signal: name.signal, rank: i + 1, score: h.score };
+      if (name.space !== undefined && name.signal !== "words-fulltext") signal.space = name.space;
+      if (name.example !== undefined) signal.example = name.example;
+      signals.set(doc, [...(signals.get(doc) ?? []), signal]);
+    });
+  });
+
+  const { hits: top, ...continuation } = page.slice(eligible);
   const overlaps = index.passageModel !== undefined;
   // The whole text of a hit is wider than its view, but never than what the caller may read.
   const readable = terms.filter((term) => term.access || term.field !== "view");

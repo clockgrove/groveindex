@@ -75,11 +75,12 @@ function withoutPaths<T extends { id: string; uri: string; provenance?: Provenan
 }
 
 /** Counts a query and its hits for the operation that asked. */
-async function queried(find: Promise<FindResult>): Promise<FindResult> {
+async function queried(showPaths: boolean, find: Promise<FindResult>): Promise<FindResult> {
   const op = operation();
   op?.add("queries", 1);
   const result = await find;
   if (op) op.hits = (op.hits ?? 0) + result.hits.length;
+  if (showPaths) return result;
   return { ...result, hits: result.hits.map((hit) => withoutPaths(hit)) };
 }
 
@@ -119,6 +120,8 @@ export interface TenantOptions
   onPublished?: OnPublished;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
+  /** Keep local file addresses and provenance paths in answers. */
+  showPaths?: boolean;
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
   /**
@@ -333,7 +336,9 @@ export class Tenant {
   private reads = 0;
   private readonly caps: QueryCaps;
 
-  private constructor(caps: QueryCaps, blobs?: BlobSource) {
+  private readonly showPaths: boolean;
+  private constructor(showPaths: boolean, caps: QueryCaps, blobs?: BlobSource) {
+    this.showPaths = showPaths;
     this.caps = caps;
     this.blobs = blobs;
   }
@@ -351,6 +356,7 @@ export class Tenant {
     }
     for (const index of o.indexes ?? []) checkOwn("index", index);
     const tenant = new Tenant(
+      o.showPaths === true,
       queryCaps(o.queryCaps),
       o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
     );
@@ -946,7 +952,7 @@ export class Tenant {
       const indexes = names.map((name) => this.indexes.get(name)!);
       await indexes[0]!.format?.();
       const skipWords = skip.size ? names.map((name) => skip.has(name)) : undefined;
-      return queried(findIndexes(indexes, q, skipWords));
+      return queried(this.showPaths, findIndexes(indexes, q, skipWords));
     });
   }
 
@@ -992,13 +998,16 @@ export class Tenant {
         read(async () => {
           checkFilter(this.caps, request);
           const found = await at().get(request);
-          return found && withoutPaths(found);
+          return this.showPaths ? found : found && withoutPaths(found);
         }),
       list: (request) =>
         read(async () => {
           checkFilter(this.caps, request);
           const { documents, ...rest } = await at().list(request);
-          return { ...rest, documents: documents.map((found) => withoutPaths(found)) };
+          return {
+            ...rest,
+            documents: this.showPaths ? documents : documents.map((found) => withoutPaths(found)),
+          };
         }),
       hasMedia: (request) =>
         read(async () => {
@@ -1009,11 +1018,11 @@ export class Tenant {
         read(async () => {
           const q = checkedQuery(this.caps, query);
           const like = await resolveExamples(this.caps, examples, resolve);
-          return queried(at().find({ ...q, like }));
+          return queried(this.showPaths, at().find({ ...q, like }));
         }),
       find: (query) =>
         read(() => {
-          return queried(at().find(checkedQuery(this.caps, query)));
+          return queried(this.showPaths, at().find(checkedQuery(this.caps, query)));
         }),
       exampleVector: (...args) =>
         read(() => {
@@ -1073,6 +1082,10 @@ export class Tenant {
 
   /** Ends the requests in progress. */
   readonly ending = new AbortController();
+
+  async untilIdle() {
+    await Promise.all([...this.working.values()].map((jobs) => jobs.untilIdle()));
+  }
 
   /** The jobs start nothing more. Answers once the document each is at is done. */
   async rest(): Promise<void> {
