@@ -10,6 +10,7 @@ import { defaultModelsDir } from "./paths.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST, TEXT_MANIFEST } from "./model-manifest.ts";
 import { loadTextModel } from "./text-model.ts";
 import { localPassageModel } from "./local-endpoint.ts";
+import { CHARACTERS } from "./passages.ts";
 import { LocalIndex } from "./local.ts";
 import { Reindex } from "./reindex.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "./scripted.ts";
@@ -33,6 +34,7 @@ function active(record: EmbedderRecord, available: Embedder[]): Embedder {
     ...record,
     // Unchanged transcripts need the same passage boundaries to reuse their cached vectors.
     ...(record.localEndpoint && { passageModel: localPassageModel }),
+    ...(record.retention !== undefined && { passageModel: CHARACTERS }),
     async embedTexts() {
       throw new GroveIndexError("embedder_changed", "A changed file needs the earlier embedder.", {
         hint: "Sync the folder with the earlier options, then resume reindex.",
