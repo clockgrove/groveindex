@@ -69,7 +69,7 @@ async function fixture(t: TestContext, empty = false) {
   const create = t.mock.method(table, "createIndex");
   const touches: boolean[] = [];
   const update = table.update.bind(table);
-  t.mock.method(table, "update", async (...args: Parameters<typeof update>) => {
+  const writes = t.mock.method(table, "update", async (...args: Parameters<typeof update>) => {
     touches.push(locked());
     const [options] = args;
     assert.ok("valuesSql" in options);
@@ -107,7 +107,7 @@ async function fixture(t: TestContext, empty = false) {
       turn.held?.release();
     }
   };
-  return { store, table, create, touches, attempts, fail, refresh, search };
+  return { store, table, create, writes, touches, attempts, fail, refresh, search };
 }
 
 test("locked pruning rewrites one live vector without replacing indexes", async (t) => {
@@ -158,5 +158,23 @@ test("an empty column ends refresh without a retry", async (t) => {
   assert.deepEqual(attempts, [false]);
   assert.deepEqual(touches, []);
   assert.equal(create.mock.callCount(), 0);
+  await search();
+});
+
+test("erasure replaces every index including the vector index", async (t) => {
+  const { store, table, create, writes, search } = await fixture(t);
+  writes.mock.restore();
+  const columns = (await table.listIndices()).flatMap((i) => i.columns).sort();
+  assert.ok(columns.includes(store.layout.spaces[0]!.column));
+  assert.deepEqual(await store.erase({ now: true }), { complete: true });
+  assert.deepEqual(
+    create.mock.calls
+      .map(({ arguments: [column, options] }) => {
+        assert.equal(options?.replace, true);
+        return column;
+      })
+      .sort(),
+    columns,
+  );
   await search();
 });
