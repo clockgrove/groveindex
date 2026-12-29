@@ -79,6 +79,8 @@ export function runtime(tokenizer?: string) {
     [
       "parser-worker",
       "parser-work",
+      "remove-secrets",
+      "secrets",
       "errors",
       "cut",
       "media-type",

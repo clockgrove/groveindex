@@ -1,7 +1,8 @@
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { PutDocument } from "./contract/documents.ts";
 import type { SyncRequest } from "./contract/sync.ts";
-import { sha256Hex, type LoadedView, type SourceDocument } from "./source.ts";
+import { hash } from "node:crypto";
+import type { LoadedView, SourceDocument } from "./source.ts";
 import { redactSecrets, replaceSecrets } from "./secrets.ts";
 
 /** One counter per request. Only copy content, leaving identifiers, addresses and media intact. */
@@ -89,7 +90,7 @@ export class SecretRemoval {
       ...(before !== undefined &&
         after !== undefined &&
         before !== after &&
-        v.sha256 === sha256Hex(before) && { sha256: sha256Hex(after) }),
+        v.sha256 === hash("sha256", before) && { sha256: hash("sha256", after) }),
       ...(v.context !== undefined && { context: this.text(v.context) }),
       ...(v.anchor && { anchor: this.values(v.anchor) }),
     };

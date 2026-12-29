@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { wrapMarkdown } from "../src/canonical.ts";
-import { build, main } from "../src/cli.ts";
+import { main } from "../src/cli.ts";
 import { openIndex, waitForJob } from "../src/index.ts";
 import { tryLock } from "../src/ledger-lock.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { readSettings } from "../src/serve-settings.ts";
+import { GroveIndexClient } from "../src/client.ts";
+import { bearer } from "./helpers/access.ts";
+import { serveCli } from "./helpers/serve.ts";
 import { sha256Hex } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -68,18 +70,35 @@ test("opening settings", async (t) => {
   assert.equal((await index.describe()).removeSecrets, true);
   const out: string[] = [];
   const io = { stdout: (s: string) => out.push(s), stderr: () => {} };
-  const program = build(io);
-  readSettings(program.commands.find((c) => c.name() === "serve")!, {
-    GROVEINDEX_REMOVE_SECRETS: "true",
-  });
-  assert.equal(program.getOptionValue("removeSecrets"), true);
   const folder = await tempDir("cli-secrets");
   t.after(() => cleanup(folder));
   assert.equal(
-    await main(["--folder", folder, "--embedder", "scripted", "--remove-secrets", "status"], io),
+    await main(
+      [
+        "--folder",
+        folder,
+        "--state",
+        folder,
+        "--embedder",
+        "scripted",
+        "--remove-secrets",
+        "status",
+      ],
+      io,
+    ),
     0,
   );
   assert.match(out.join(""), /removeSecrets: true/);
+  const url = await serveCli(t, ["--index", join(folder, "store"), "--state", folder], {
+    GROVEINDEX_REMOVE_SECRETS: "true",
+  });
+  const client = new GroveIndexClient({ url, key: bearer });
+  assert.equal((await client.describe()).removeSecrets, true);
+  const result = await client.put({ id: "html", ...html });
+  assert.equal(Reflect.get(result, "secretsRemoved"), 1);
+  const saved = await client.get({ id: "html", text: true });
+  assert.ok(saved?.text?.content.includes("[secret]"));
+  assert.ok(!saved.text.content.includes(sample));
 });
 
 async function inline(t: TestContext, on = true) {
@@ -97,7 +116,7 @@ async function inline(t: TestContext, on = true) {
   );
   assert.ok(doc.markdown.includes(sample));
 }
-test("inline put", inline);
+test("inline put", (t) => inline(t));
 
 async function queueFiles(dir: string) {
   const root = join(dir, "queue");
@@ -156,7 +175,7 @@ async function queued(t: TestContext, on = true) {
   count(await waitForJob(index, converted.job));
   await stored("html");
 }
-test("queued submit and sync", queued);
+test("queued submit and sync", (t) => queued(t));
 
 async function values(t: TestContext, on = true) {
   const { index, expected, count } = await setup(t, on);
@@ -171,7 +190,7 @@ async function values(t: TestContext, on = true) {
     tags: [expected],
   });
 }
-test("field values", values);
+test("field values", (t) => values(t));
 
 async function heading(t: TestContext, on = true) {
   const { index, expected, inputs, check } = await setup(t, on);
@@ -182,14 +201,14 @@ async function heading(t: TestContext, on = true) {
     inputs.some((text) => text.includes(`Deploy ${expected}\n`) && text.includes("Start here.")),
   );
 }
-test("heading context", heading);
+test("heading context", (t) => heading(t));
 
 async function converted(t: TestContext, on = true) {
   const { index, stored, count } = await setup(t, on);
   count(await index.put({ id: "html", ...html }));
   await stored("html");
 }
-test("converted HTML", converted);
+test("converted HTML", (t) => converted(t));
 
 async function unchanged(t: TestContext, on = true) {
   const { index, stored } = await setup(t, on);
@@ -201,7 +220,7 @@ async function unchanged(t: TestContext, on = true) {
   assert.deepEqual(result.writtenIds, []);
   await stored("a");
 }
-test("unchanged input", unchanged);
+test("unchanged input", (t) => unchanged(t));
 
 async function words(t: TestContext, on = true) {
   const { index, inputs, expected, check } = await setup(t, on);
@@ -211,7 +230,7 @@ async function words(t: TestContext, on = true) {
   check(inputs);
   assert.ok(inputs.includes(expected));
 }
-test("find words", words);
+test("find words", (t) => words(t));
 
 test("default behaviour", async (t) => {
   const { index } = await setup(t, false);

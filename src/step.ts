@@ -747,7 +747,6 @@ export class FolderSaves {
       options,
       documents: {},
       sourcePaths: {},
-      ...(this.host.removeSecrets && { removeSecrets: true }),
     };
     const works: Work[] = [];
     const secrets = this.host.removeSecrets ? new SecretRemoval() : undefined;
