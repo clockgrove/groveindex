@@ -264,6 +264,31 @@ for (const entry of [7, 14]) {
   });
 }
 
+test("a submission taken as a cancelled batch finishes gets its own embedding turn", async (t) => {
+  const { index, model, store, release, commits } = await folder(t);
+  const first = await index.submit({ documents: note("first", "first") });
+  await until(async () => model.calls.length > 0);
+  await index.controlJob(first.job, "cancel");
+
+  // Finish the cancelled request during the next take. Its cache flush needs the
+  // step lock held by that take, so the two passes overlap deterministically.
+  const cache = t.mock.method(
+    FolderSaves.prototype as unknown as { cacheMade: () => Promise<void> },
+    "cacheMade",
+  );
+  const held = store.heldDocuments.bind(store);
+  t.mock.method(store, "heldDocuments", async (tree: string, paths: string[]) => {
+    if (paths.includes("next")) {
+      release();
+      await until(async () => cache.mock.callCount() > 0);
+    }
+    return held(tree, paths);
+  });
+  const next = await index.submit({ documents: note("next", "next") });
+  assert.equal((await waitForJob(index, next.job)).outcome, "committed");
+  assert.equal(await commits(), 1);
+});
+
 for (const all of [false, true]) {
   test(`entry 9 remove ${all ? "all" : "100"} while vectors wait`, async (t) => {
     const { dir, index, job, release, rows, vector } = await backlog(t);
