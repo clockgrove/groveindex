@@ -115,6 +115,8 @@ for (const mode of ["shared", "direct"] as const)
 
       const byFile = await t.call("find", { like: [{ file: "lamps/red-lantern.png" }] });
       assert.equal(byFile.isError, false);
+      assert.equal(byFile.data.fresh, true);
+      assert.match(byFile.data.hits[0].shared.uri, /^file:/);
       assert.equal(byFile.data.hits[0].shared.id, "lamps/red-lantern.png");
 
       const byId = await t.call("find", { like: [{ id: "bridge.png" }], limit: 2 });
@@ -135,6 +137,9 @@ for (const mode of ["shared", "direct"] as const)
       const ranked = await t.call("outliers", { ids: Object.keys(FILES) });
       assert.equal(ranked.data.members, 5);
       assert.equal(ranked.data.ranking[0].shared.id, "outlier.png");
+
+      await writeFile(join(folder, "new.png"), "a new document");
+      assert.equal((await t.call("status")).data.fresh, false);
     });
   });
 
