@@ -2,11 +2,32 @@ import { access, constants, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Index } from "./contract/index-interface.ts";
+import type { SyncRequest } from "./contract/sync.ts";
+import { settled } from "./portable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FileClient } from "./open-index.ts";
 import { defaultStateDir } from "./paths.ts";
 import { sharedClient, type SharedOptions } from "./shared.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
+
+/** Wait between batches without occupying the socket during embedding. */
+export class McpFileClient extends FileClient {
+  override async sync(request: SyncRequest) {
+    const result = await super.sync(request);
+    if ("job" in result) {
+      await settled(async () => {
+        const status = await this.job(result.job);
+        if (status.blocked) {
+          const { code, message, hint } = status.blocked;
+          throw new GroveIndexError(code, message, { hint });
+        }
+        return status;
+      });
+    }
+    // syncSource collects the completed job's counts and any document errors.
+    return result;
+  }
+}
 
 /** The stdio tools and save_public share one opening, including concurrent first calls. */
 export async function mcpSession(g: SurfaceOptions, options?: SharedOptions) {
@@ -27,7 +48,7 @@ export async function mcpSession(g: SurfaceOptions, options?: SharedOptions) {
   async function open() {
     if (options && !reason && g.server === undefined) {
       try {
-        return await sharedClient(options, FileClient, undefined, true);
+        return await sharedClient(options, McpFileClient, undefined, true);
       } catch (error) {
         if (!(error instanceof GroveIndexError) || error.code !== "unavailable") throw error;
         reason = String(error.details.reason ?? error.message);

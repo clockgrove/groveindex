@@ -265,24 +265,39 @@ async function launch(start: Start, env: NodeJS.ProcessEnv) {
 
 async function acquire(start: Start, env: NodeJS.ProcessEnv) {
   try {
-    const deadline = AbortSignal.timeout(REACH_MS);
+    let until = performance.now() + REACH_MS;
+    let deadline = AbortSignal.timeout(REACH_MS);
     for (;;) {
+      const before = performance.now();
       const opened = await connect(start.base, deadline);
       if (opened) return opened;
       // The starter holds the election until its connection is established. The
       // child owns the other lock, which survives the loss of the starter.
       const election = hold(start.base + ".start.lock");
-      if (election) {
-        try {
-          const running = hold(start.base + ".lock");
-          if (running) {
-            running.release();
-            const started = await launch(start, env);
-            if (started) return started;
-          }
-        } finally {
-          election.release();
+      if (!election) {
+        // A cold start can spend longer than REACH_MS warming models before listen.
+        // Probe the new record with a fresh deadline once the starter lets go.
+        for (;;) {
+          await sleep(ASK_MS);
+          const ready = hold(start.base + ".start.lock");
+          if (!ready) continue;
+          ready.release();
+          break;
         }
+        const left = Math.max(1, Math.ceil(until - before));
+        until = performance.now() + left;
+        deadline = AbortSignal.timeout(left);
+        continue;
+      }
+      try {
+        const running = hold(start.base + ".lock");
+        if (running) {
+          running.release();
+          const started = await launch(start, env);
+          if (started) return started;
+        }
+      } finally {
+        election.release();
       }
       if (deadline.aborted) throw Error("The shared process did not answer on its socket.");
       await sleep(ASK_MS);

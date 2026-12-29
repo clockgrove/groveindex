@@ -175,7 +175,7 @@ export interface ServerOptions
   clockSkewS?: number;
   socket?: string;
   /** @internal Arms automatic shutdown once the starter has connected or gone away. */
-  shared?: { waitForSync?: boolean; armed: Promise<void>; stop(): void };
+  shared?: { armed: Promise<void>; stop(): void };
   host?: string;
   /** False opens no port; the caller passes requests to the server's `fetch`. */
   listen?: boolean;
@@ -1119,7 +1119,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       await tenant.write(raw, format);
     }
     // Validated above; the schemas mirror the contract's request types.
-    const index = tenant.served(raw, format, o.shared?.waitForSync);
+    const index = tenant.served(raw, format);
     const body = checked.data;
     switch (op) {
       case "sync": {

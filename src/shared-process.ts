@@ -56,7 +56,7 @@ async function run({ base, settings, source }: Start) {
       rerankWith: o.rerankWith,
       convertWith: o.convertWith,
       embedWords: o.embedWords,
-      shared: { waitForSync: !!source, armed: armed.promise, stop: stopped.resolve },
+      shared: { armed: armed.promise, stop: stopped.resolve },
     });
     const data: RecordFile = { pid: process.pid, key: secret, socket };
     const temporary = record + ".tmp";

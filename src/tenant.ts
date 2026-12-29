@@ -975,11 +975,7 @@ export class Tenant {
     });
   }
 
-  served(
-    index: Index,
-    beforeRead?: () => Promise<unknown>,
-    waitForSync = false,
-  ): Index & ExampleSearch {
+  served(index: Index, beforeRead?: () => Promise<unknown>): Index & ExampleSearch {
     // A change of embedders puts another index in this one's place.
     const at = (): Index =>
       this.other && (index === this.owned || index === this.other) ? this.owned! : index;
@@ -1062,17 +1058,9 @@ export class Tenant {
         }),
       sync: async (request) => {
         await this.ready();
-        // A local MCP caller waits for sync errors. A queued job can instead pause
-        // indefinitely for another program with working credentials.
-        const result = await (!waitForSync && this.jobsOf(at())
+        const result = await (this.jobsOf(at())
           ? queued((_, jobs) => jobs!.sync(request))
-          : saved(async (index) => {
-              const jobs = waitForSync && this.jobsOf(index);
-              if (!jobs) return index.sync(request);
-              const { request: readable, missing } = await jobs.resolveParts(request);
-              const written = await index.sync(readable);
-              return missing.length ? { ...written, missing } : written;
-            }));
+          : saved((index) => index.sync(request)));
         if (!("job" in result)) used(result.written);
         return result;
       },

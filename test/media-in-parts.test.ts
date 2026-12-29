@@ -6,6 +6,7 @@ import { open, readdir, readFile, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { McpFileClient } from "../src/mcp-session.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import type { SyncView } from "../src/contract/sync.ts";
 import { createKey, startServer } from "../src/index.ts";
@@ -19,20 +20,24 @@ import { partPath } from "../src/wire.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { picture, pictures } from "./helpers/pictures.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
-import { until } from "./helpers/until.ts";
+import { until, within } from "./helpers/until.ts";
 
 const MiB = 2 ** 20;
 const reader = createKey({ scope: "read", label: "reader" });
 
 /** A server on a folder with a 2 MiB limit for one part, and a client that counts its requests. */
-async function serve(t: TestContext, waitForSync = false) {
+async function serve(
+  t: TestContext,
+  Client: new (
+    options: ConstructorParameters<typeof GroveIndexClient>[0],
+  ) => GroveIndexClient = GroveIndexClient,
+) {
   t.mock.method(process, "constrainedMemory", () => 128 * MiB);
   const dir = await tempDir("media-in-parts");
   const server = await startServer({
     store: { dir },
     embedder: "scripted",
     keys: [...keys, reader.entry],
-    ...(waitForSync && { shared: { waitForSync, armed: Promise.resolve(), stop() {} } }),
   });
   t.after(() => server.close());
   cleanupLast(t, dir);
@@ -49,7 +54,7 @@ async function serve(t: TestContext, waitForSync = false) {
     if (fail?.(path)) throw new Error("cut off");
     return fetch(input, init);
   };
-  const client = new GroveIndexClient({
+  const client = new Client({
     url: server.url,
     key: bearer,
     fetch: counting,
@@ -71,15 +76,48 @@ async function serve(t: TestContext, waitForSync = false) {
 const found = async (client: GroveIndexClient, words: string) =>
   (await client.find({ words, limit: 1 })).hits.map((h) => h.id);
 
-test("foreground MCP sync reads uploaded media parts before returning", async (t) => {
-  const { client, puts } = await serve(t, true);
-  const result = await syncSource(client, pictures({ lantern: [picture("red lantern")] }), {
-    wait: false,
-  });
+test("MCP sync queues media and releases uploaded parts before returning", async (t) => {
+  const { client, puts, dir, sent } = await serve(t, McpFileClient);
+  const release = Promise.withResolvers<void>();
+  const embed = ScriptedEmbedder.prototype.embedImages;
+  t.mock.method(
+    ScriptedEmbedder.prototype,
+    "embedImages",
+    async function (this: ScriptedEmbedder, images: Uint8Array[]) {
+      await release.promise;
+      return embed.call(this, images);
+    },
+  );
+  const indexing = syncSource(client, pictures({ lantern: [picture("red lantern")] }));
+  try {
+    // A poll before embedding finishes proves sync already released the connection.
+    await until(async () => sent.some((r) => r.path.includes("/jobs/")), 10000);
+    await within(client.status(), "status during sync", 10000);
+    assert.deepEqual(await within(found(client, "red lantern"), "find during sync", 10000), []);
+  } finally {
+    release.resolve();
+  }
+  const result = await indexing;
+  assert.deepEqual(await readdir(join(dir, "parts", sha256Hex("default"))), []);
   assert.equal(puts(), 1);
   assert.ok("written" in result);
   assert.equal(result.written, 1, JSON.stringify(result));
   assert.deepEqual(await found(client, "red lantern"), ["lantern"]);
+});
+
+test("MCP sync reports a queued job blocked on credentials", async (t) => {
+  const { client } = await serve(t, McpFileClient);
+  t.mock.method(ScriptedEmbedder.prototype, "embedImages", async () => {
+    throw new GroveIndexError("credential_missing", "No credentials.");
+  });
+  await assert.rejects(
+    within(
+      syncSource(client, pictures({ lantern: [picture("red lantern")] })),
+      "blocked sync",
+      10000,
+    ),
+    { code: "credential_missing" },
+  );
 });
 
 test("media reaches a server in parts, and an interrupted run goes on without sending them twice", async (t) => {

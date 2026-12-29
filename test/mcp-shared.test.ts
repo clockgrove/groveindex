@@ -142,6 +142,32 @@ test("opt-out reports why the index is local", async (t) => {
   await a.close();
 });
 
+test("the next call waits through a slow election after a killed process", async (t) => {
+  const { session, state } = await fixture(t);
+  const a = await session();
+  const status = await a.call("status");
+  const pid = status.shared.pid;
+  assert.ok(pid > 0, status.reason);
+  process.kill(pid, "SIGKILL");
+  await gone(pid);
+  const dir = join(state, "shared");
+  const name = (await readdir(dir)).find((name) => name.endsWith(".start.lock"));
+  assert.ok(name);
+  const starter = hold(join(dir, name));
+  assert.ok(starter);
+  const release = setTimeout(() => starter.release(), 12000);
+  try {
+    await a.call("put", { documents: [{ id: "note", markdown: "red lantern" }] });
+    const next = (await a.call("status")).shared.pid;
+    assert.ok(next > 0 && next !== pid);
+    await a.close();
+    await gone(next);
+  } finally {
+    clearTimeout(release);
+    starter.release();
+  }
+});
+
 test("an unreachable owner with a held lock falls back and exits", async (t) => {
   const { session, state } = await fixture(t);
   const seed = await session();

@@ -431,7 +431,10 @@ export class FolderSaves {
   private readonly o: StepOptions;
   private readonly stopping = new AbortController();
   /** When a document that failed is tried again, by its number. */
-  private readonly pauses = new Map<number, number>();
+  private readonly pauses = new Map<
+    number,
+    { at: number; job: string; blocked?: IngestJobStatus["blocked"] }
+  >();
   /** Documents this program converted when it took them, by number. */
   private readonly prepared = new Map<number, Prepared>();
   /** What became of the documents of saves that wait here, by number. */
@@ -611,7 +614,12 @@ export class FolderSaves {
       control ?? (counts.waiting || behind ? "running" : counts.failed ? "failed" : "committed");
     const failing = behind && !counts.waiting ? this.host.store.copy?.status().error : undefined;
     const copy = failing && withoutBucketText(failing);
-    const blocked = outcome === "running" ? (copy ?? this.blocked) : undefined;
+    const blocked =
+      outcome === "running"
+        ? (copy ??
+          this.blocked ??
+          [...this.pauses.values()].find((p) => p.job === counts.job && p.blocked)?.blocked)
+        : undefined;
     return {
       job: counts.job,
       collection: counts.collection,
@@ -816,8 +824,9 @@ export class FolderSaves {
     }
   }
 
-  /** Resolve uploaded media for both waiting callers and queued jobs. */
-  async resolveParts(given: SyncRequest) {
+  private async syncNow(given: SyncRequest, wait: CopyWait): Promise<SyncResult> {
+    const { host } = this;
+    this.admit();
     // A document that names a part this collection does not hold is listed without its content.
     const lacking = await this.parts.lacking(given.documents);
     const request: SyncRequest = {
@@ -831,13 +840,6 @@ export class FolderSaves {
       ),
     };
     const missing = [...new Set([...lacking.values()].flat())];
-    return { request, missing };
-  }
-
-  private async syncNow(given: SyncRequest, wait: CopyWait): Promise<SyncResult> {
-    const { host } = this;
-    this.admit();
-    const { request, missing } = await this.resolveParts(given);
     const unread: UnreadDocument[] = [];
     host.checkSync(request);
     const origin = host.originOf(request);
@@ -1351,7 +1353,7 @@ export class FolderSaves {
           failures = 0;
           continue;
         }
-        const next = Math.min(...this.pauses.values());
+        const next = Math.min(...Array.from(this.pauses.values(), (p) => p.at));
         // Another collection or program prepares its jobs. It may end before it has done these.
         if (worked === "busy") {
           busy = true;
@@ -1389,7 +1391,7 @@ export class FolderSaves {
     // A folder nothing was saved to has no ledger, and looking makes none.
     if (!o.only && !(await store.ledger())) return false;
     const now = Date.now();
-    for (const [seq, at] of this.pauses) if (at <= now) this.pauses.delete(seq);
+    for (const [seq, { at }] of this.pauses) if (at <= now) this.pauses.delete(seq);
     const asked = {
       skip: o.only ? [...this.pauses.keys()] : [...this.pauses.keys(), ...this.waited],
       collection: this.collection,
@@ -1829,7 +1831,7 @@ export class FolderSaves {
   private async failed(ledger: Ledger, row: Waiting, error: unknown, at = Date.now()) {
     if (!refusedMedia(error) && lacking(error) && !this.waited.has(row.seq)) {
       // Another program has what this one lacks. No try is counted.
-      this.pauses.set(row.seq, at + RETRY_MS);
+      this.pauses.set(row.seq, { at: at + RETRY_MS, job: row.job, blocked: shown(typed(error)) });
       return;
     }
     const direct = this.waited.has(row.seq);
@@ -1842,7 +1844,7 @@ export class FolderSaves {
         return ledger.fail(row.seq, failureFor(error), again, busy === undefined).files;
       }),
     );
-    if (again) this.pauses.set(row.seq, at + (busy ?? 1000 * 2 ** row.tries));
+    if (again) this.pauses.set(row.seq, { at: at + (busy ?? 1000 * 2 ** row.tries), job: row.job });
     const op = operation();
     if (op) {
       op.outcome = typed(error).code;
