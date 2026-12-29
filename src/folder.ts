@@ -25,7 +25,14 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { pathToFileURL } from "node:url";
 import { type ConversionOptions, folderConversions, isNativeImage } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
-import { entriesInside, identity, isMissing, openListed, realFolders } from "./inside.ts";
+import {
+  identity,
+  insideFolder,
+  isMissing,
+  type Listing,
+  openListed,
+  realFolders,
+} from "./inside.ts";
 import { isLicence } from "./public/provider.ts";
 import { safeName, serializeProvenance } from "./public/save.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
@@ -203,9 +210,9 @@ export async function folderMatches(
   let known = 0;
   let same = true;
   let real: string[] = [];
-  const compare = async (relPath: string, sidecar: boolean) => {
+  const compare = async (relPath: string, listedAt: string, sidecar: boolean) => {
     const abs = join(dir, relPath);
-    const s = await lstat(abs);
+    const s = await lstat(listedAt);
     const version = versions.get(relPath);
     if (version === undefined) {
       if (!pointerSize(s.size) || !isLfsPointer(await contents(() => openListed(abs, real))))
@@ -225,10 +232,9 @@ export async function folderMatches(
   };
   const walk = async (rel: string): Promise<void> => {
     checkDeadline();
-    const entries =
-      rel === ""
-        ? await readdir(dir, { withFileTypes: true })
-        : await entriesInside(join(dir, rel), real[0]!);
+    await listFolder(dir, rel, real[0]!, (folder) => compareAll(rel, folder));
+  };
+  const compareAll = async (rel: string, { entries, at: listedAt }: Listing): Promise<void> => {
     const names = new Set(entries.map((e) => e.name));
     const at = (name: string) => (rel === "" ? name : `${rel}/${name}`);
     const files = entries.filter((e) => e.isFile() && !e.name.startsWith("."));
@@ -236,7 +242,9 @@ export async function folderMatches(
     for (let i = 0; i < files.length; i += 64) {
       checkDeadline();
       await Promise.all(
-        files.slice(i, i + 64).map((e) => compare(at(e.name), names.has(`.${e.name}.public.json`))),
+        files
+          .slice(i, i + 64)
+          .map((e) => compare(at(e.name), listedAt(e.name), names.has(`.${e.name}.public.json`))),
       );
       if (!same && known > 0) return;
     }
@@ -254,6 +262,20 @@ export async function folderMatches(
     same = false;
   }
   return known === 0 && versions.size > 0 ? undefined : same && known === versions.size;
+}
+
+/** Lists the folder `rel` of `dir`, whose real path is `real`. The folder itself may be a link. */
+async function listFolder<T>(
+  dir: string,
+  rel: string,
+  real: string,
+  use: (listing: Listing) => Promise<T>,
+): Promise<T> {
+  if (rel !== "") return insideFolder(join(dir, rel), real, use);
+  return use({
+    entries: await readdir(dir, { withFileTypes: true }),
+    at: (name) => join(dir, name),
+  });
 }
 
 export function folderSource(
@@ -294,10 +316,20 @@ export function folderSource(
     onSidecarOmit?: (item: SidecarOmission) => void,
   ): Promise<void> {
     checkDeadline();
-    const entries =
-      rel === ""
-        ? await readdir(root, { withFileTypes: true })
-        : await entriesInside(join(root, rel), real![0]!);
+    await listFolder(root, rel, real![0]!, (folder) =>
+      describeAll(rel, folder, out, present, ffmpeg, onOmit, onSidecarOmit),
+    );
+  }
+
+  async function describeAll(
+    rel: string,
+    { entries, at }: Listing,
+    out: SourceDocument[],
+    present: Set<string>,
+    ffmpeg: () => string | null,
+    onOmit?: (item: SourceOmission) => void,
+    onSidecarOmit?: (item: SidecarOmission) => void,
+  ): Promise<void> {
     checkDeadline();
     const names = new Set(entries.map((e) => e.name));
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -315,7 +347,7 @@ export function folderSource(
     async function list(name: string, relPath: string) {
       const abs = join(root, relPath);
       const ext = extname(name).slice(1).toLowerCase();
-      const s = await lstat(abs);
+      const s = await lstat(at(name));
       // As a link is passed over, so is a file that has become one.
       if (!s.isFile()) return;
       let file: FileHandle | undefined;
@@ -553,9 +585,11 @@ export function folderSource(
         // What can't be read costs nothing to convert.
         const s = await lstat(abs).catch(() => undefined);
         if (!s?.isFile() || unopened.has(d.path)) continue;
+        let seen: Stats;
         try {
           const file = await openFile(abs);
           try {
+            seen = await file.stat();
             if ((await mediaIn(abs, async () => file)) !== undefined) continue;
           } finally {
             await file.close();
@@ -567,7 +601,7 @@ export function folderSource(
         items.push({
           id: d.id,
           relPath: d.path,
-          stat: s,
+          stat: seen,
           read: () => contents(() => openFile(abs)),
         });
       }
@@ -576,16 +610,15 @@ export function folderSource(
     },
     async hidden() {
       const count = { files: 0, folders: 0 };
-      const look = async (dir: string): Promise<void> => {
+      const [real] = await realFolders([root]);
+      if (real === undefined) return count;
+      const look = async (rel: string): Promise<void> => {
         checkDeadline();
-        const entries = await readdir(dir, { withFileTypes: true }).catch((e) => {
-          if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-          throw e;
-        });
+        const entries = await listFolder(root, rel, real, async (folder) => folder.entries);
         const names = new Set(entries.map((e) => e.name));
         for (const e of entries) {
           if (!e.name.startsWith(".")) {
-            if (e.isDirectory()) await look(join(dir, e.name));
+            if (e.isDirectory()) await look(join(rel, e.name));
           } else if (e.isDirectory()) count.folders++;
           // A sidecar is read with the file it describes.
           else if (e.isFile() && !names.has(/^\.(.+)\.public\.json$/.exec(e.name)?.[1] ?? "")) {
@@ -593,7 +626,7 @@ export function folderSource(
           }
         }
       };
-      await look(root);
+      await look("");
       return count;
     },
     conversionStatus: () => conversions.status(),

@@ -381,6 +381,8 @@ FFmpeg may open only files, and only as one of a fixed list of media containers,
 
 HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates and built-in GroveConvert conversions, for the files of a folder and for pushed files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
 
+The local picture model's pictures, those of a search too, are decoded and scaled down one at a time, each in a process like it. Where no sandbox can start, the server decodes them itself.
+
 Everything done with a pushed document's content up to its passages runs in this sandbox, under the same limits:
 
 - **A file** has a process of its own. Its bytes are converted by GroveConvert and the result cut into passages there.

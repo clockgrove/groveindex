@@ -51,6 +51,36 @@ export class GroveIndexError extends Error {
   }
 }
 
+/**
+ * The errors that say where the index folder is, for the one who runs the program: in `details.path`
+ * and at the end of the message, after a colon.
+ */
+const AT_FOLDER: string[] = ["disk_full", "store_corrupt"] satisfies GroveIndexErrorCode[];
+
+/** What a caller is told of an error, and the folder that it named, which only the log gets. */
+export function forCaller({ code, message, hint, details }: GroveIndexError) {
+  const { path, ...rest } = details;
+  const folder = AT_FOLDER.includes(code) && typeof path === "string" ? path : undefined;
+  return {
+    folder,
+    error: {
+      code,
+      message: message.endsWith(`: ${folder}`)
+        ? `${message.slice(0, -2 - folder!.length)}.`
+        : message,
+      ...(hint !== undefined && { hint }),
+      details: folder === undefined ? details : rest,
+    },
+  };
+}
+
+/** An error of the index's bucket for a key that does not run the server: not what the bucket says. */
+export const withoutBucketText = ({ code }: { code: string }) => ({
+  code,
+  message:
+    "The index's bucket cannot be used now. The server's status says why to a key that may write everything.",
+});
+
 // What LanceDB says of a file that is missing, cut short or not its own.
 const DAMAGE =
   /corrupt file|Invalid format|failed to fill whole buffer|Not found: .*\.lance|Invalid range \S+ for object|Dataset at path .* was not found/;

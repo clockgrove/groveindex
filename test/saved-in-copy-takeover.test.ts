@@ -179,17 +179,18 @@ test("a reset is in the copy with the save after it, also on a follower that too
   t.after(() => go.resolve());
   const view = first.store.copy as unknown as { show: (copy: unknown) => void };
   const show = view.show;
+  // Every publish waits here, also one of the upkeep that ends first.
   view.show = async (copy) => {
-    view.show = show;
     showing.resolve();
     await go.promise;
-    view.show(copy);
+    show.call(view, copy);
   };
   embedder.embedTexts = texts;
   embed.resolve();
   await showing.promise;
   assert.equal((await jobs.known(job))?.outcome, "running");
   assert.deepEqual(await found(first.index), ["a", "b"]);
+  view.show = show;
   go.resolve();
   assert.equal((await jobs.wait(job)).outcome, "committed");
   assert.deepEqual(await found(first.index), ["a", "b", "late"]);

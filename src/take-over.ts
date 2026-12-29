@@ -180,8 +180,9 @@ export async function partAtStart(
         damaged ||= takesOver(record) && (await repairAsked(bucket));
         if (!damaged) return "writer";
         if (!takesOver(record))
-          throw new GroveIndexError("store_corrupt", `The index in ${dir} is damaged.`, {
+          throw new GroveIndexError("store_corrupt", `The index is damaged: ${dir}`, {
             hint: "Start this server once with --saved-in-copy and without --take-over: that repairs the index from its copy.",
+            details: { path: dir },
           });
       }
     }

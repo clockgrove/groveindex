@@ -365,3 +365,34 @@ test("missing and mismatched poster filenames both reject media for built-in pro
     }
   });
 });
+
+test("a save records its calls and its provenance as a search records its calls", async () => {
+  await withSetup(async ({ server, folder }) => {
+    const provider: PublicProvider = {
+      ...publicProviders({ env: {} }).find((p) => p.id === "commons")!,
+      id: "own",
+    };
+    delete provider.save;
+    const hit = {
+      provider: "own",
+      id: "pic",
+      licence: "cc0" as const,
+      attribution: "",
+      landing: `${server.base}/page?key=example&page=2`,
+      url: `${server.base}/plain/pic?size=1&api_key=example`,
+    };
+    const saved = await savePublic(hit as Parameters<typeof savePublic>[0], {
+      folder,
+      providers: [provider],
+    });
+    assert.match(server.requests[0]!.path, /api_key=example/);
+    assert.deepEqual(
+      saved.calls.map(({ url }) => url),
+      [`${server.base}/plain/pic?size=1`],
+    );
+    assert.equal(saved.fields.mediaUrl, `${server.base}/plain/pic?size=1`);
+    assert.equal(saved.fields.landing, `${server.base}/page?page=2`);
+    const sidecar = await readFile(`${folder}/public/own/.pic.png.public.json`, "utf8");
+    assert.doesNotMatch(sidecar, /example/);
+  });
+});

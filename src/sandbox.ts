@@ -71,6 +71,21 @@ export function nodeRuntime(sources: string[], dependencies: string[]) {
   return { files, links };
 }
 
+/** The arguments that start one of these sources in `nodeRuntime`, and its environment. */
+export function nodeWorker(source: string): string[] {
+  return [
+    // Limit Wasm reservations to 4096 pages (256 MiB) so Node can load
+    // TypeScript and start the GroveConvert worker within RLIMIT_AS.
+    "--disable-wasm-trap-handler",
+    "--wasm-max-mem-pages=4096",
+    "--v8-pool-size=1",
+    `/app/src/${source}${extname(import.meta.filename)}`,
+  ];
+}
+// RLIMIT_AS counts what a process reserves, not what it uses. LiteParse starts a thread for each
+// processor, and glibc reserves 64 MiB for each thread. PDFium's allocator reserves 1 GiB at once.
+nodeWorker.env = { MALLOC_ARENA_MAX: "2", MIMALLOC_ARENA_RESERVE: "64MiB" };
+
 interface Options {
   browser?: boolean;
   stdin?: Uint8Array;

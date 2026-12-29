@@ -37,12 +37,11 @@ import {
   inServer,
   neverStarted,
   nodeRuntime,
+  nodeWorker,
   OpenSandbox,
   runSandbox,
   turn,
 } from "./sandbox.ts";
-
-const ext = extname(import.meta.filename);
 
 let modules: ReturnType<typeof nodeRuntime> | undefined;
 type Assets = [string, string][];
@@ -92,18 +91,8 @@ export function runtime(tokenizer?: string) {
   if (tokenizer === undefined) return modules;
   return { ...modules, files: [...modules.files, [tokenizer, "/tokenizer"] as [string, string]] };
 }
-// Limit Wasm reservations to 4096 pages (256 MiB) so Node can load
-// TypeScript and start the GroveConvert worker within RLIMIT_AS.
-const WORKER = [
-  "--disable-wasm-trap-handler",
-  "--wasm-max-mem-pages=4096",
-  "--v8-pool-size=1",
-  "/app/src/parser-worker" + ext,
-];
-
-// RLIMIT_AS counts what a process reserves, not what it uses. LiteParse starts a thread for each
-// processor, and glibc reserves 64 MiB for each thread. PDFium's allocator reserves 1 GiB at once.
-const ENV = { MALLOC_ARENA_MAX: "2", MIMALLOC_ARENA_RESERVE: "64MiB" };
+const WORKER = nodeWorker("parser-worker");
+const ENV = nodeWorker.env;
 
 /** How long a sandbox that has read texts stays open with nothing to do. A new one then takes its place. */
 const IDLE_MS = 60_000;

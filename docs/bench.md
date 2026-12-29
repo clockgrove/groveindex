@@ -796,7 +796,7 @@ On the newer processors `standard-4` met the interactive ceiling of 1,000 ms for
 
 With the slim image and 10,000 documents, 95% of the puts took up to 2,245 ms in all.
 
-**While a field changes** in 1% of the documents each minute, in ten patches a minute. With 100,000 documents on `standard-4` at commit `727aca00`, over 30 minutes, none of the 300 patches was refused. Half were answered within 2.4 seconds and 95% within 8.4. Two in a row met long work of the upkeep and took 116 seconds each, and the next longest took 14. With 10,000 documents on the slim image, at commit `96a9c4ef`, the longest took 9.1 seconds. With 1,000,000 documents saves were refused with `store_locked` for over four minutes in a row.
+**While a field changes** in 1% of the documents each minute, in ten patches a minute. With 100,000 documents on `standard-4` at commit `4034da59`, over 30 minutes, none of the 300 patches was refused. Half were answered within 4.4 seconds, 95% within 9.4, and the longest took 15.4. With 10,000 documents on the slim image, at commit `96a9c4ef`, the longest took 9.1 seconds. With 1,000,000 documents saves were refused with `store_locked` for over four minutes in a row.
 
 The longest commit of the documents table in one of these puts took 499 ms with 100,000 documents on the EPYC 9684X, and 878 ms with 1,000,000.
 
