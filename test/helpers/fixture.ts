@@ -173,8 +173,14 @@ export async function snapshot(dir: string): Promise<string[]> {
   return out;
 }
 
+/**
+ * Removes the folders. The process that sessions share closes just after the last of them, and
+ * Windows removes no file that is still open, so a refusal is tried again for some seconds.
+ */
 export const cleanup = (...dirs: string[]) =>
-  Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
+  Promise.all(
+    dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 })),
+  );
 
 /**
  * Removes the folders after every other hook of the test, so that what the test opened in them is
