@@ -200,6 +200,8 @@ test("folder reindex masks changed text and honors converter selection", async (
   const note = join(folder, "note.md");
   await writeFile(note, "initial");
   await run("index", "--remove-secrets");
+  const scan = join(folder, "scan.pdf");
+  await writeFile(scan, "%PDF-1.4\n");
   const denied = await gidx([
     "reindex",
     "--start",
@@ -215,6 +217,7 @@ test("folder reindex masks changed text and honors converter selection", async (
   ]);
   assert.equal(denied.code, 1);
   assert.match(denied.stderr, /--allow-retention/);
+  await rm(scan);
   const sample = "ghp_" + "aB2".repeat(12);
   await writeFile(note, "heron " + sample);
   await run("reindex", "--start", "--remove-secrets", ...next);
