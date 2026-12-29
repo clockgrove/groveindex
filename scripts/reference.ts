@@ -30,7 +30,7 @@ const SECTIONS: [title: string, places: string[]][] = [
   ],
   [
     "Documents and sources",
-    ["source", "folder", "feed", "push", "formats", "conversion", "passages"],
+    ["source", "folder", "feed", "push", "secrets", "formats", "conversion", "passages"],
   ],
   ["Folders and the state folder", ["surface", "paths"]],
   ["Embedders and transcribers", ["embedder", "transcriber", "local-endpoint", "scripted"]],

@@ -709,3 +709,7 @@ try {
 ```
 
 `toBase64(bytes)` and `fromBase64(text)` convert media for examples and `put`. `createKey`, `createSigningKeyPair`, `createMetricsKey` and `mintToken` make a server's credentials: see [Access](access.md).
+
+`redactSecrets(text, { key })` returns `{ text, removed }`, counting each replacement. It finds known formats only, including private key blocks, service tokens, authorization values, named secrets, link passwords and link signatures. It can replace text that only looks like a secret and miss secrets in other formats. It runs locally without a model or a network request.
+
+Call `redactSecrets(text)` to replace each value with `[secret]`. Supply a `Uint8Array` key to get `[secret:<h>]`, where `<h>` is the first 10 hex characters of HMAC-SHA256 of the value. Reuse the same key to compare placeholders across texts.
