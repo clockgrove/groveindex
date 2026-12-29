@@ -1596,6 +1596,7 @@ export class FolderSaves {
     ledger: Ledger,
     asked: { collection: string; skip: number[]; holder: string },
     jobs: Set<string>,
+    vectorsFinished?: () => boolean,
   ) {
     const { store } = this.host;
     let count = 0;
@@ -1617,7 +1618,9 @@ export class FolderSaves {
       await sleep(SUBMIT_IDLE_MS);
     }
     const taken = await staged("queue", () => locked(store, () => this.take(ledger, current())));
-    if (!taken) return;
+    // The model may have become free while we collected submissions or waited
+    // for the lock. Leave this batch for the next step's one-commit path.
+    if (!taken || vectorsFinished?.()) return;
     const { rows } = taken;
     await this.priced(ledger, rows);
     const files = new ReadFiles(this.documentLimit);
@@ -1839,12 +1842,13 @@ export class FolderSaves {
           group.resolve();
         }
       }
-      await this.cacheMade();
     };
-    const vectors = work().finally(() => {
-      finished = true;
-      group.resolve();
-    });
+    const vectors = work()
+      .finally(() => {
+        finished = true;
+      })
+      .then(() => this.cacheMade())
+      .finally(group.resolve);
     vectors.catch(() => {});
     try {
       if (fast) {
@@ -1874,7 +1878,7 @@ export class FolderSaves {
       }
       while (!finished && !this.stopping.signal.aborted && !this.resting) {
         this.wakeup = Promise.withResolvers<void>();
-        const batch = await this.words(ledger, asked, jobs);
+        const batch = await this.words(ledger, asked, jobs, () => finished);
         if (batch) await publish(batch);
         else {
           const timer = setTimeout(this.wakeup.resolve, PREPARE_ASK_MS);
