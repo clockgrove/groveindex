@@ -244,7 +244,7 @@ export class LocalIndex implements Index {
       if (next && (!store || !first.durable))
         throw invalid("Changing embedders with next needs a writable folder.");
       if (!store) return first;
-      const kept = (await store.aside()).includes(store.layout.rowsName);
+      const kept = await store.isAside();
       if (!next) {
         if (kept)
           throw new GroveIndexError("embedder_changed", "The folder switched to other embedders.", {

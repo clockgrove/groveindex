@@ -61,6 +61,14 @@ export abstract class LanceRecords extends LanceCommits {
     return { current, over, waiting };
   }
 
+  /** Is this layout set aside? An ordinary reopen must not start a new ledger WAL. */
+  async isAside(): Promise<boolean> {
+    if (!existsSync(join(this.dir, "ledger.db"))) return false;
+    const names = await this.documentTables();
+    if (names.length < 2 || !names.includes(this.layout.rowsName)) return false;
+    return (await this.aside()).includes(this.layout.rowsName);
+  }
+
   /** The tables of a reindex: every one that is marked and there, but the one that counts. */
   async aside(): Promise<string[]> {
     if (!existsSync(join(this.dir, "ledger.db"))) return [];
