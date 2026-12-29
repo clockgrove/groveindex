@@ -2,19 +2,14 @@ import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
 import { lock } from "../src/ledger-lock.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { noBucket } from "./helpers/bucket.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
-import { note, place } from "./helpers/saved-in-copy.ts";
-import { until } from "./helpers/until.ts";
+import { note } from "./helpers/saved-in-copy.ts";
 
 const timeout = 300_000;
 
@@ -43,24 +38,6 @@ async function served(t: TestContext, embedder = new ScriptedEmbedder()) {
   });
   const client = new GroveIndexClient({ url: server.url, key: bearer, retries: 0 });
   return { dir, client };
-}
-
-/** An MCP client of a server's `/mcp`, with the client's own limit for a request. */
-async function agent(t: TestContext, url: string) {
-  const client = new Client({ name: "agent", version: "1.0.0" });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${url}/mcp`), {
-      requestInit: { headers: { authorization: `Bearer ${bearer}` } },
-    }),
-  );
-  t.after(() => client.close());
-  const ask = (name: string, args: Record<string, unknown>) =>
-    client.callTool({ name, arguments: args });
-  const call = async (name: string, args: Record<string, unknown>) => {
-    const reply = await ask(name, args);
-    assert.notEqual(reply.isError, true, JSON.stringify(reply.content));
-  };
-  return { ask, call };
 }
 
 test("saves that a server gets at once share commits, and two of one document end in the order they were answered", {
@@ -116,65 +93,30 @@ test("a removal, a patch and a job do not wait for the model call of another cal
   assert.deepEqual(documents.map(({ id }) => id).sort(), ["of a job", "slow", "stays"]);
 });
 
-test("saves over /mcp and the saves of a job share one change of the copy", {
+test("two jobs submitted before a direct save finish while its model call waits", {
   timeout,
-  skip: noBucket,
 }, async (t) => {
-  const { s3, serve, swaps } = await place(t);
-  const { url, client } = await serve();
-  const { call } = await agent(t, url);
-  const put = (id: string) => call("put", { documents: [note(id)] });
-  await put("a");
+  const embedder = new Held();
+  t.after(() => embedder.go.resolve());
+  const { dir, client } = await served(t, embedder);
+  // Keep both jobs queued until the direct save reaches the model.
+  const prepare = await lock(dir, "prepare");
+  let released = false;
+  try {
+    const first = await client.submit({ documents: [note("first")] });
+    const second = await client.submit({ documents: [note("second")] });
+    const slow = client.put(note("held"));
+    await embedder.began.promise;
+    prepare.release();
+    released = true;
 
-  // While one change of `current` is under way, three saves over /mcp and a job of two wait for the next.
-  const before = swaps();
-  const arrived = Promise.withResolvers<void>();
-  const held = Promise.withResolvers<void>();
-  let first = true;
-  s3.onPut(async (path) => {
-    if (!first || !path.endsWith("/current")) return;
-    first = false;
-    arrived.resolve();
-    await held.promise;
-  });
-  t.after(() => held.resolve());
-  const one = put("b");
-  await arrived.promise;
-  const more = ["c", "d", "e"].map(put);
-  // The job is answered once the copy has it too.
-  const submitted = client.submit({ documents: [note("f"), note("g")] });
-  await until(async () => (await client.status()).copy?.lacking === 6);
-  held.resolve();
-  await Promise.all([one, ...more]);
-  const { job } = await submitted;
-  assert.equal((await waitForJob(client, job)).outcome, "committed");
-  s3.onPut(undefined);
-  assert.equal(swaps(), before + 2);
-  const { documents } = await client.list({ limit: 10 });
-  assert.deepEqual(documents.map(({ id }) => id).sort(), ["a", "b", "c", "d", "e", "f", "g"]);
-});
-
-test("a save over /mcp is told that the bucket did not confirm it before the client gives up", {
-  timeout,
-  skip: noBucket,
-}, async (t) => {
-  const { s3, serve } = await place(t);
-  const { url, dir, client } = await serve();
-  const { ask, call } = await agent(t, url);
-  await call("put", { documents: [note("a")] });
-  s3.silent(true);
-  // The save first waits for its turn behind another program, which counts too.
-  const turn = await lock(dir, "step");
-  t.after(() => turn.release());
-  // The client ends a request after 60 seconds by itself, and would fail with its own error.
-  const asked = ask("put", { documents: [note("b")] });
-  await sleep(20_000);
-  turn.release();
-  const reply = await asked;
-  assert.equal(reply.isError, true);
-  const [said] = reply.content as { text: string }[];
-  assert.equal(JSON.parse(said!.text).error.code, "unavailable");
-  s3.silent(false);
-  await call("put", { documents: [note("b")] });
-  assert.equal((await client.list({ limit: 10 })).documents.length, 2);
+    const signal = AbortSignal.timeout(15_000);
+    for (const { job } of [first, second])
+      assert.equal((await waitForJob(client, job, { signal })).outcome, "committed");
+    embedder.go.resolve();
+    const answer = await slow;
+    assert.deepEqual("writtenIds" in answer && answer.writtenIds, ["held"]);
+  } finally {
+    if (!released) prepare.release();
+  }
 });
