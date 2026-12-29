@@ -246,7 +246,20 @@ A local index and a server can build a second table while searches and saves con
 
 ### In a local folder
 
-Open the folder with its current embedders and give `next` the complete replacement set. To change only an additional space, keep the first embedder and give `next.spaces` the new list. Omitting that list removes all additional spaces.
+Run `gidx reindex --folder <dir>` with the embedder options you want to use next. The folder records what searches use now. Check the plan, then repeat with `--start`. For example, to add a local text endpoint to a scripted index, run
+
+```sh
+gidx reindex --folder ./library --embedder scripted --text-url http://127.0.0.1:8080/v1 --text-model local
+gidx reindex --folder ./library --embedder scripted --text-url http://127.0.0.1:8080/v1 --text-model local --start
+```
+
+Keep searching with the old options until the command reports the switch. Another start shows progress while the first holds the folder lock. Ctrl+C lets the current batch finish. Run the same command again to continue.
+
+The command embeds stored text, including pushed Markdown, then syncs the folder once to read pictures and sound and remove files that disappeared. If media is still missing, it lists the ids and exits successfully. Send pushed documents again with `gidx put`. Repeat the original `gidx index --feed` or `gidx index --url-file` for feeds or pages. Resume with `--start`, or use the same target options with `--switch` to switch without the missing media.
+
+After the switch, search with the new options. Run `gidx reindex --folder <dir> --back` with the earlier options to catch up and switch back. Run `gidx reindex --folder <dir> --finish` to discard the inactive table and free its space.
+
+With the library, open the folder with its current embedders and give `next` the complete replacement set. To change only an additional space, keep the first embedder and give `next.spaces` the new list. Omitting that list removes all additional spaces.
 
 ```ts
 const index = await openIndex({

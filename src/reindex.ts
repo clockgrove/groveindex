@@ -10,7 +10,7 @@
  * A document without one is `missing`.
  */
 import { randomUUID } from "node:crypto";
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { reindexMedia } from "./local/reindex-media.ts";
 import type { Source } from "./source.ts";
 import type { BlobSource } from "./blob-source.ts";
@@ -224,6 +224,7 @@ export class Remake {
     next: Embedder[],
     blobs?: BlobSource,
     source?: Source,
+    deferMedia = false,
   ): Promise<Remake> {
     const recorded = new Set((await store.embedders()).map((r) => `${r.id}@${r.revision}`));
     const same = next.filter((space) => recorded.has(embedderKey(space)));
@@ -246,9 +247,19 @@ export class Remake {
       if (record._row !== "part") made.plain.push(record);
       else if (SEGMENT.test(record.key as string)) {
         // A part that a space's job cut of a clip is that space's alone.
-        if (ids.some((id) => present(record[store.columnOf(id)]))) made.plain.push(record);
+        if (!deferMedia && ids.some((id) => present(record[store.columnOf(id)])))
+          made.plain.push(record);
       } else {
         const piece = pieceOf(record);
+        if (deferMedia && piece.modality !== "text") {
+          // A folder sync supplies fresh media. Leave the view for missing-media detection.
+          made.plain.push(
+            Object.fromEntries(
+              Object.entries(record).filter(([key]) => !key.startsWith(VECTOR_COLUMN_PREFIX)),
+            ),
+          );
+          continue;
+        }
         if (piece.modality !== "text")
           piece.read = () =>
             reindexMedia(store, tree, record.path as string, piece.sha256, blobs, source);
@@ -401,8 +412,18 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
       const pieces = made.documents;
       for (const of of batch) {
         const document: Unfilled = { of, wanted: [] };
+        const parts = pieces.get(of.path) ?? [];
+        if (
+          store.reindex?.folderBuild &&
+          parts.some(
+            (p) =>
+              p.modality !== "text" &&
+              next.some((s) => indexedInputs(s, next).includes(p.modality)),
+          )
+        )
+          document.missing = "media";
         for (const { space, cached, segmented, submitted } of asked) {
-          const wanted = wantedBy(space, next, pieces.get(of.path) ?? [], made.skip);
+          const wanted = wantedBy(space, next, parts, made.skip);
           for (const [key, { modality, content, reads, seconds, pixels }] of wanted) {
             if (cached.has(key) || segmented.has(key) || submitted.has(key)) continue;
             if (content === undefined && !(await reads?.[0]?.())) document.missing = "media";
@@ -464,6 +485,8 @@ export interface ReindexOptions {
   calm: (limitMs: number) => Promise<(() => void) | undefined>;
   /** Has the program serve the table that counts now. */
   switched: () => Promise<void>;
+  /** The foreground caller owns the reindex lock across rounds. */
+  folder?: { sync(): Promise<void>; progress(done: number, documents: number): void };
   onStep?: (job: string, op: Operation) => void;
 }
 
@@ -720,8 +743,62 @@ export class Reindex {
     };
   }
 
+  private synced = false;
+  private back = false;
+
+  get folderBuild() {
+    return !!this.o.folder && !this.back && !this.synced;
+  }
+
+  /** Run with the folder lock already held. A missing input ends this invocation. */
+  async foreground(
+    action: "start" | "back" | "switch",
+    signal: AbortSignal,
+  ): Promise<ReindexStatus> {
+    const job = await this.job();
+    if (job?.open && job.table !== this.layout?.rowsName)
+      throw refused(
+        "A build is under way for different embedders.",
+        "Repeat the options of the build in progress.",
+      );
+    this.back = job?.open ? !!job.back : action === "back";
+    const initial = action === "switch" ? await this.anyway() : await this.start(this.back);
+    if (!initial.job || initial.state === "paused") return initial;
+    this.building = true;
+    this.afresh(initial.job);
+    this.o.folder!.progress(initial.done, initial.documents);
+    const stop = () => {
+      this.finishing = true;
+    };
+    signal.addEventListener("abort", stop);
+    try {
+      while (!signal.aborted) {
+        const wait = await this.round();
+        if (wait === undefined) {
+          const documents = await this.store.documents();
+          return {
+            state: "switched",
+            from: this.next.map(shown),
+            to: this.o.current.map(shown),
+            documents,
+            done: documents,
+          };
+        }
+        if (wait && this.known.size && this.filled !== undefined && !(await this.job())?.anyway)
+          break;
+        if (wait) await sleep(wait);
+        if (!(await this.goes())) break;
+      }
+      return this.status();
+    } finally {
+      signal.removeEventListener("abort", stop);
+      this.calmed();
+    }
+  }
+
   /** Goes on with an open job, and learns what a finished one left missing. */
   drive() {
+    if (this.o.folder) return;
     this.woken = true;
     this.wakeup.resolve();
     if (this.finishing || this.stopping.signal.aborted) return;
@@ -882,6 +959,7 @@ export class Reindex {
             next,
             this.blobs,
             this.sourceFor(tree),
+            this.folderBuild,
           );
           const records = await remake.records(tree, spare);
           const rows = Map.groupBy(records, ({ path }) => path as string);
@@ -907,6 +985,10 @@ export class Reindex {
             this.spare.set(key, kept);
           }
           looked.lacking -= compared.length;
+          if (this.o.folder) {
+            const total = await store.documents();
+            this.o.folder.progress(total - looked.lacking, total);
+          }
           store.copy?.soon();
         }
       // From here on only what is written after the mark can differ.
@@ -931,6 +1013,11 @@ export class Reindex {
       this.looked = looked;
       if (!lacking.length && !over.length) this.filled = seen;
       else if (this.held) return 0;
+    }
+    if (this.o.folder && !this.synced && !this.finishing) {
+      this.synced = true;
+      await this.o.folder.sync();
+      return 0;
     }
     if (this.known.size && !(await this.job())?.anyway) {
       this.calmed();

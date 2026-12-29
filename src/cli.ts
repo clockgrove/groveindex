@@ -15,6 +15,7 @@ import type { Index } from "./contract/index-interface.ts";
 import type { Snapshot, SomeDocuments } from "./contract/backup.ts";
 import type { BackupSettings } from "./folder-copy.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
+import { reindexFolder } from "./folder-reindex.ts";
 import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import { REINDEX_ACTIONS } from "./routes.ts";
 import type { IndexStatus, ServerRun } from "./contract/status.ts";
@@ -1366,7 +1367,7 @@ export function build(io: Io): Command {
     );
 
   const reindex = sub("reindex").description(
-    "change a server's embedders without a gap: show what building the index for --next-embedder takes, or start, switch, go back or finish",
+    "change a folder's or server's embedders without a gap: show the plan, start, switch, go back or finish",
   );
   const reindexing: Record<ReindexAction, string> = {
     start:
@@ -1380,12 +1381,19 @@ export function build(io: Io): Command {
   reindex.action(async (o: Partial<Record<ReindexAction, true>>, cmd: Command) => {
     const actions = REINDEX_ACTIONS.filter((action) => o[action]);
     if (actions.length > 1) throw invalid("Give one of --start, --switch, --back and --finish.");
-    const g = globals(cmd);
-    if (g.server === undefined)
-      throw invalid(
-        "reindex changes the embedders of a server.",
-        "Add --server <url>. For a local index, run gidx index --rebuild with the new embedder.",
-      );
+    const g = folderGlobals(cmd);
+    if (g.server === undefined) {
+      const result = await reindexFolder(g, actions[0], (line) => {
+        if (!g.json) io.stdout(line + "\n");
+      });
+      const lines = "spaces" in result && !result.job ? planLines(result) : reindexLines(result);
+      if (result.missing)
+        lines.push(
+          "Send missing media again with gidx put, gidx index --feed or gidx index --url-file. To switch without it, run gidx reindex --switch.",
+        );
+      print(g, result, lines.join("\n"));
+      return;
+    }
     const client = new GroveIndexClient({ url: g.server, key: serverKey(g.serverKeyEnv) });
     if (actions[0]) {
       const status = await client.controlReindex(actions[0]);

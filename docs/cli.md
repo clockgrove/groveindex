@@ -139,7 +139,7 @@ The same embedder options go on every command that opens the index: indexing, se
 | `gidx collections` | List an index's collections |
 | `gidx put [file]` | Index documents you hand over, by id |
 | `gidx job <id>` | Follow, pause, resume or cancel an ingest job |
-| `gidx reindex` | Change a server's embedder without a gap |
+| `gidx reindex` | Change a folder's or server's embedders without a gap |
 | `gidx patch [ids...]` | Set declared fields on documents of any origin |
 | `gidx remove [ids...]` | Remove documents you put, or the whole collection |
 | `gidx erase` | Delete every copy of removed documents now |
@@ -583,11 +583,17 @@ Works on a local index and with `--server`. With `--wait`, the command exits 1 i
 ### gidx reindex
 
 ```sh
+gidx reindex --folder <dir> --embedder <name>
+gidx reindex --folder <dir> --embedder <name> --start
 gidx reindex --server <url>            # what it takes, and how far it is
 gidx reindex --server <url> --start
 ```
 
-Builds a server's index for the embedder its `--next-embedder` names, beside the one in use, and switches to it. [Change the embedder](operations.md#change-the-embedder) describes the steps. Without an option it prints the documents, those that are missing, the price and the disk space, and changes nothing. While a build goes on, it prints how far that is. `gidx job <id>` pauses, resumes or cancels the build. `gidx status` shows it too.
+Builds a second table while searches use the first. With no action it shows the document count, missing ids, work per space, price and disk estimate, or the progress of a running build. See [Change the embedder](operations.md#change-the-embedder).
+
+For a folder, the index records the current embedders. Give the complete next set with the global embedder options. The build runs here, embeds stored text and syncs the folder once for media and removals. Ctrl+C stops after the batch in progress. Repeat the command to continue. For `--back`, give the earlier set. For `--finish`, the folder alone is enough.
+
+With `--server`, the server's `--next-embedder` names the replacement. The server runs the job. Use `gidx job <id>` to pause, resume or cancel it and `gidx status` to see progress.
 
 | Option | What it does |
 | --- | --- |
@@ -596,7 +602,7 @@ Builds a server's index for the embedder its `--next-embedder` names, beside the
 | `--back` | Go back to the embedder from before the switch. |
 | `--finish` | Drop the table that searches no longer read. There is no way back after it. |
 
-It works with `--server` only. For a local index, run `gidx index --rebuild` with the new embedder.
+For a clean start, `gidx index --rebuild` remains available.
 
 ### gidx patch
 
@@ -926,8 +932,8 @@ Without `--json`, output is the short text shown above. With `--json`, each comm
 A failure exits 1 and prints the code and message to stderr, then the hint when there is one:
 
 ```text
-error invalid_input: reindex changes the embedders of a server.
-hint: Add --server <url>. For a local index, run gidx index --rebuild with the new embedder.
+error invalid_input: The folder has no recorded embedders.
+hint: Run gidx index first.
 ```
 
 | Exit code | Means |

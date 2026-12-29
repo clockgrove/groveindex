@@ -260,6 +260,42 @@ function declaredFields(own: Fields): Fields {
   return { ...SURFACE_FIELDS, ...own };
 }
 
+export async function surfaceModels(o: SurfaceOptions, load = loadEmbedder, later = false) {
+  const localModels = o.embedder === undefined || o.embedder === "siglip2";
+  const endpoint = o.textEndpoint && (await localTextEmbedder(o.textEndpoint));
+  const embedder = await load(o);
+  const audio =
+    o.embedder === "scripted"
+      ? {}
+      : textImage()
+        ? { spaces: localModels ? [mediaLayout("audio")] : [] }
+        : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
+  // Pending and sync share the source views across spaces. Hosted text must
+  // keep its character-sized inputs and cache keys.
+  const defaults =
+    localModels && !o.spaces?.some((space) => hostedOf(space) && inputsOf(space).includes("text"));
+  const spaces = [
+    ...(defaults && !endpoint && !o.spaces?.some((space) => space.passageModel)
+      ? [
+          await loadTextModel(o.models ?? defaultModelsDir(), undefined, {
+            later,
+          }),
+        ]
+      : []),
+    ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
+    ...(endpoint ? [endpoint] : []),
+    ...(o.spaces ?? []),
+  ];
+  await queriesHere([embedder, ...spaces], o.models ?? defaultModelsDir());
+  const { spaces: _audioSpaces, ...audioRest } = audio;
+  return {
+    embedder,
+    spaces,
+    ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
+    ...audioRest,
+  };
+}
+
 export async function openSurfaceIndex(
   o: SurfaceOptions,
   {
@@ -305,32 +341,8 @@ export async function openSurfaceIndex(
       ...(o.embedWords === false && { embedWords: false }),
     });
   }
-  const endpoint = o.textEndpoint && (await localTextEmbedder(o.textEndpoint));
-  const embedder = await load(o);
-  const audio =
-    o.embedder === "scripted"
-      ? {}
-      : textImage()
-        ? { spaces: localModels ? [mediaLayout("audio")] : [] }
-        : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
-  // Pending and sync share the source views across spaces. Hosted text must
-  // keep its character-sized inputs and cache keys.
-  const defaults =
-    localModels && !o.spaces?.some((space) => hostedOf(space) && inputsOf(space).includes("text"));
-  const spaces = [
-    ...(defaults && !endpoint && !o.spaces?.some((space) => space.passageModel)
-      ? [
-          await loadTextModel(o.models ?? defaultModelsDir(), undefined, {
-            later: store !== undefined,
-          }),
-        ]
-      : []),
-    ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
-    ...(endpoint ? [endpoint] : []),
-    ...(o.spaces ?? []),
-  ];
-  await queriesHere([embedder, ...spaces], o.models ?? defaultModelsDir());
-  const { spaces: _audioSpaces, ...audioRest } = audio;
+  const models = await surfaceModels(o, load, store !== undefined);
+  const { embedder, spaces } = models;
   // A server's index can take minutes to come from its copy. What embeds a search's words loads
   // meanwhile, one model after the other. What fails here fails again when the server warms, which
   // reports it.
@@ -342,10 +354,7 @@ export async function openSurfaceIndex(
     dir: o.index ?? join(o.folder, ".gidx"),
     store,
     collection,
-    embedder,
-    ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
-    ...audioRest,
-    ...(spaces.length > 0 && { spaces }),
+    ...models,
     ...(o.rerankWith
       ? { reranker: o.rerankWith }
       : o.reranker === "bundled" && {
