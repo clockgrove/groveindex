@@ -10,7 +10,7 @@ import { after, before, describe, it } from "node:test";
 const repo = join(import.meta.dirname, "..");
 
 const shared = {
-  "@clockgrove/grovestore": "^1.3.12",
+  "@clockgrove/grovestore": "^1.3.14",
   "@clockgrove/groveconvert": "^1.11.1",
 };
 

@@ -7,8 +7,16 @@ Every export of `@clockgrove/groveindex`, as TypeScript declares it. [Use the li
 ### GroveIndexClient
 
 ```ts
-class GroveIndexClient implements Index {
-  constructor(o: GroveIndexClientOptions);
+class GroveIndexClient<Options extends GroveIndexClientOptions = GroveIndexClientOptions>
+  implements Index
+{
+  /** Socket clients own their connection. URL clients use the caller's fetch. */
+  readonly close: Options extends {
+    socketPath: string;
+  }
+    ? () => Promise<void>
+    : (() => Promise<void>) | undefined;
+  constructor(o: Options);
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   collections(options?: ReadOptions): Promise<CollectionInfo[]>;
   /** The snapshots of the server's index, the newest first. */
@@ -82,8 +90,28 @@ function openIndex(
     }
   >,
 ): Promise<
-  LocalIndex & {
-    finishRemoval(options?: { now?: boolean }): Promise<RemovalStatus>;
+  LocalIndex &
+    Required<Pick<Index, "reindex" | "controlReindex">> & {
+      finishRemoval(options?: { now?: boolean }): Promise<RemovalStatus>;
+    }
+>;
+function openIndex(
+  options: Extract<
+    OpenIndexOptions,
+    {
+      backend: "server";
+    }
+  > & {
+    socketPath: string;
+  },
+): Promise<
+  Index & {
+    close(): Promise<void>;
+  }
+>;
+function openIndex(options: SharedOptions): Promise<
+  Index & {
+    close(): Promise<void>;
   }
 >;
 function openIndex(options: OpenIndexOptions): Promise<Index>;
@@ -105,7 +133,9 @@ type ClientDocument = Omit<PutDocument, "file"> | SourceReference;
  */
 interface GroveIndexClientOptions {
   /** The server's base URL. */
-  url: string;
+  url?: string;
+  /** Node only. Supply instead of url and fetch. */
+  socketPath?: string;
   /** An API key or a signed token. */
   key: string;
   /** The served collection; "default" when absent. */
@@ -146,8 +176,15 @@ interface LocalIndexOptions {
   embedder: Embedder;
   /** Whether a find whose query leaves `embedQuery` out embeds its words in hosted spaces; true when absent. */
   embedWords?: boolean;
+  /** Remove known secret formats from incoming text and query words. */
+  removeSecrets?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
+  /** The complete alternative set of embedders for a change in a folder. */
+  next?: {
+    embedder: Embedder;
+    spaces?: Embedder[];
+  };
   /** The factor on the picture model's match odds in a words query's mix; the model's own when absent. A library of mostly pictures may raise it. */
   pictureOdds?: number;
   /** Rescore the leading fused documents for local words-only queries. */
@@ -182,6 +219,7 @@ interface LocalIndexOptions {
 
 ```ts
 type OpenIndexOptions =
+  | SharedOptions
   | ({
       backend: "local";
     } & LocalIndexOptions)
@@ -526,6 +564,11 @@ type Example =
 interface FindQuery extends ReadOptions {
   mode?: "hybrid" | "keyword" | "vector";
   minScore?: number;
+  /** Keep at most this many hits per declared field value across all pages, after reranking. */
+  perValue?: {
+    field: string;
+    limit: number;
+  };
   cursor?: string;
   include?: "documentText"[];
   /** The most passages each hit lists in `passages`, 1 to 20. Absent, a hit has only its `text`. */
@@ -554,6 +597,8 @@ interface FindQuery extends ReadOptions {
 
 ```ts
 interface FindResult {
+  /** Committed documents searchable by words alone. Absent when none. */
+  pendingVectors?: number;
   nextCursor?: string;
   hits: IndexHit[];
   /** Set when a hosted reranker was asked, which it is only where it can change the page; with `error`, it failed and the hits keep the order they had without it. */
@@ -574,7 +619,7 @@ interface FindResult {
 interface GetRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   id: string;
   /** Also return the document's text, or part of it. */
-  text?: TextRequest;
+  text?: TextRequest | true;
 }
 ```
 
@@ -735,6 +780,9 @@ interface Index {
  * text), every space, the media it ranks, its transcriber if any, and declared fields.
  */
 interface IndexDescription {
+  embedWords?: boolean;
+  /** Remove known secret formats from incoming text and query words. */
+  removeSecrets?: boolean;
   backend: string;
   collection: string;
   embedder: EmbedderIdentity;
@@ -808,10 +856,16 @@ interface IndexHit {
 
 ```ts
 interface IndexStatus {
+  /** Committed documents searchable by words alone. Absent when none. */
+  pendingVectors?: number;
+  shared?: {
+    pid: number;
+  };
   /** The persistent store's format and last writer, once initialized. */
   format?: IndexFormat;
   collection: string;
   backend: string;
+  removeSecrets?: boolean;
   embedder: EmbedderIdentity;
   /** The endpoint that made the stored text vectors. */
   localEndpoint?: LocalEndpoint & {
@@ -922,6 +976,7 @@ type IngestJobAction = "pause" | "resume" | "cancel";
 ```ts
 /** An ingest job: its documents counted by the state each one is in. */
 interface IngestJobStatus {
+  secretsRemoved?: number;
   job: string;
   collection: string;
   /** `failed` when the job ended with at least one failed document; the others are committed. */
@@ -929,6 +984,8 @@ interface IngestJobStatus {
   total: number;
   /** Processed, and waiting for the writer to publish them. */
   embedded: number;
+  /** Searchable by words while their vectors are still due. */
+  wordsOnly?: number;
   /** Published: where a save waits for the index's copy in a bucket, those the copy has. `removed` of them were removals. */
   committed: number;
   removed: number;
@@ -1150,6 +1207,7 @@ type PutResult = PutWritten | Queued;
 
 ```ts
 interface PutWritten {
+  secretsRemoved?: number;
   writtenIds: string[];
   unchangedIds: string[];
   embeddedImages: number;
@@ -1516,7 +1574,7 @@ interface SyncRequest {
 ### SyncResult
 
 ```ts
-type SyncResult = SyncWritten | SyncQueued;
+type SyncResult = (SyncWritten | SyncQueued) & {};
 ```
 
 ### SyncSourceOptions
@@ -1571,6 +1629,7 @@ interface SyncView {
 ```ts
 /** What a sync wrote. `needed` lists the ids whose content the backend still wants. */
 interface SyncWritten {
+  secretsRemoved?: number;
   /** Parts that documents in `needed` name and the server does not hold: send them again. */
   missing?: string[];
   /** Files, sidecars and individual fields omitted during sync. */
@@ -1688,6 +1747,23 @@ function fromFormat(
 function readPutFile(doc: PutDocument, limit?: number): Promise<PutDocument>;
 ```
 
+### redactSecrets
+
+```ts
+/** Replace known secret formats locally, counting each occurrence. */
+function redactSecrets(
+  text: string,
+  {
+    key,
+  }?: {
+    key?: Uint8Array;
+  },
+): {
+  text: string;
+  removed: number;
+};
+```
+
 ### sha256Hex
 
 ```ts
@@ -1738,6 +1814,7 @@ type Anchor =
 
 ```ts
 interface ConversionOptions {
+  removeSecrets?: boolean;
   /** GroveIndex's state directory; conversions and their ledger live under `<stateDir>/conversions`. In memory when absent. */
   stateDir?: string;
   /** Converters beyond GroveConvert's built-ins, such as a hosted one; one that leaves the machine runs only when named. */
@@ -1930,6 +2007,10 @@ interface SidecarOmission {
 
 ```ts
 interface Source {
+  /** Bind removal before listing, caching converted text or cutting passages. Leave the original source usable by other indexes. */
+  withSecretRemoval?(
+    secrets: Pick<import("./remove-secrets.ts").SecretRemoval, "canonical" | "text">,
+  ): Source;
   /** The origin its documents carry; `"source"` when absent. `"push"` is reserved. */
   origin?: string;
   list(
@@ -2107,6 +2188,8 @@ interface SurfaceOptions {
   folder: string;
   /** False: a search's words go to a hosted embedder only when the request asks. */
   embedWords?: boolean;
+  /** Remove known secret formats from incoming text and query words. */
+  removeSecrets?: boolean;
   /** The local index's folder; `<folder>/.gidx` when absent. */
   index?: string;
   /** The collection's name; "default" when absent, whatever the paths. */
@@ -4194,7 +4277,7 @@ interface QueryCaps {
 ```ts
 /** What `startServer` returns: a server in this process. */
 interface RunningServer {
-  /** Where it listens; `http://localhost` when it does not. */
+  /** Where it listens; `http://localhost` for a local socket or when it does not listen. */
   url: string;
   /** Answers one request in this process, as a request to `url` is answered. */
   fetch(request: Request): Promise<Response>;
@@ -4224,6 +4307,7 @@ interface ServerOptions
   tokenLifetimeCeilingS?: number;
   /** How far ahead of this clock a token's `iat` may be, in seconds; 60 when absent. */
   clockSkewS?: number;
+  socket?: string;
   host?: string;
   /** False opens no port; the caller passes requests to the server's `fetch`. */
   listen?: boolean;
@@ -4278,6 +4362,7 @@ interface TenantOptions
     | "reranker"
     | "rerankWith"
     | "embedWords"
+    | "removeSecrets"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long the sandbox may take to read one file or pushed document and cut it into passages, in
@@ -4287,6 +4372,8 @@ interface TenantOptions
   onBeside?: OnBeside;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
+  /** Keep local file addresses and provenance paths in answers. */
+  showPaths?: boolean;
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
   /**
