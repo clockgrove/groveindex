@@ -233,6 +233,41 @@ test("folder reindex masks changed text and honors converter selection", async (
   assert.ok(!result.includes(sample));
 });
 
+test("folder reindex drops a hosted space without resending an unchanged transcript", async (t) => {
+  const { folder, run } = await fixture(t);
+  const audio = join(folder, "stream.wav");
+  await writeFile(audio, spokenWav("rushing stream"));
+  const previous = process.env.GIDX_TEST_SPACE_KEY;
+  process.env.GIDX_TEST_SPACE_KEY = "fixture";
+  t.after(() => {
+    if (previous === undefined) delete process.env.GIDX_TEST_SPACE_KEY;
+    else process.env.GIDX_TEST_SPACE_KEY = previous;
+  });
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    const { input } = JSON.parse(String(init.body));
+    const texts: string[] = Array.isArray(input) ? input : [input];
+    sent.push(...texts);
+    return Response.json({
+      data: texts.map((_, index) => ({ index, embedding: Array(3072).fill(1) })),
+      usage: { prompt_tokens: 1, total_tokens: 1 },
+    });
+  });
+  await run(
+    "index",
+    "--allow-retention",
+    "--space",
+    "openai/openai/text-embedding-3-large",
+    "--space-key-env",
+    "GIDX_TEST_SPACE_KEY",
+  );
+  assert.ok(sent.some((text) => text.includes("rushing stream")));
+  sent.length = 0;
+  assert.match(await run("reindex", "--start"), /searches use the new table/);
+  assert.deepEqual(sent, []);
+  assert.equal(JSON.parse(await run("find", "--like", audio, "--json")).hits[0].id, "stream.wav");
+});
+
 test("folder reindex missing status across endpoint changes excludes folder edits", async (t) => {
   const { folder, run, put, next } = await fixture(t);
   const replacement = await fixture(t);
