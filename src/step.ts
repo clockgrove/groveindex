@@ -485,6 +485,18 @@ export class FolderSaves {
   private blocked?: IngestJobStatus["blocked"];
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
+  private waiting = false;
+  private settled = Promise.withResolvers<void>();
+
+  /** A service retry can wait in the ledger. A step in progress or ready to run cannot. */
+  async untilIdle() {
+    while (this.running && (!this.waiting || this.woken)) await this.settled.promise;
+  }
+
+  private notifyIdle() {
+    this.settled.resolve();
+    this.settled = Promise.withResolvers<void>();
+  }
 
   /** By origin, the last `sync` that was made and that the folder's copy did not confirm in time. */
   private readonly unconfirmed = new Map<
@@ -1293,6 +1305,7 @@ export class FolderSaves {
     this.running ??= finishChanges(() => endedBy(this.cutting.signal, () => this.run())).finally(
       () => {
         this.running = undefined;
+        this.notifyIdle();
         this.leave();
         if (this.woken) this.drive();
       },
@@ -1348,7 +1361,10 @@ export class FolderSaves {
       // Waiting to try again never keeps a process alive: the ledger remembers.
       const timer = setTimeout(this.wakeup.resolve, wait);
       timer.unref();
+      this.waiting = true;
+      this.notifyIdle();
       await this.wakeup.promise;
+      this.waiting = false;
       clearTimeout(timer);
     }
   }

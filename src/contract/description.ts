@@ -26,6 +26,7 @@ export type SpaceDescription = EmbedderIdentity & {
  * text), every space, the media it ranks, its transcriber if any, and declared fields.
  */
 export interface IndexDescription {
+  embedWords?: boolean;
   backend: string;
   collection: string;
   embedder: EmbedderIdentity;

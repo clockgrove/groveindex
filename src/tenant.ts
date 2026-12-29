@@ -1102,6 +1102,10 @@ export class Tenant {
   /** Ends the requests in progress. */
   readonly ending = new AbortController();
 
+  async untilIdle() {
+    await Promise.all([...this.working.values()].map((jobs) => jobs.untilIdle()));
+  }
+
   /** The jobs start nothing more. Answers once the document each is at is done. */
   async rest(): Promise<void> {
     await Promise.all([...this.working.values()].map((jobs) => jobs.rest()));
