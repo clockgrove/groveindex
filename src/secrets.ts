@@ -82,9 +82,10 @@ export function redactSecrets(
     for (const match of text.matchAll(format))
       record(match.index + (match[1] ?? "").length, match[2] ?? "");
   }
-  for (const match of text.matchAll(/(\b(?:Bearer|Basic)[ \t]+)([\w.+~/-]+=*)/gi)) {
-    const value = match[2] ?? "";
-    if (looksSecret(value)) record(match.index + (match[1] ?? "").length, value);
+  const authorization = /(\b(Authorization:[ \t]*)?(?:Bearer|Basic)[ \t]+)([\w.+~/-]*[\w+~/-]=*)/gi;
+  for (const match of text.matchAll(authorization)) {
+    const [, prefix = "", header, value = ""] = match;
+    if (header || looksSecret(value)) record(match.index + prefix.length, value);
   }
 
   const assigned =
