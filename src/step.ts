@@ -816,9 +816,8 @@ export class FolderSaves {
     }
   }
 
-  private async syncNow(given: SyncRequest, wait: CopyWait): Promise<SyncResult> {
-    const { host } = this;
-    this.admit();
+  /** Resolve uploaded media for both waiting callers and queued jobs. */
+  async resolveParts(given: SyncRequest) {
     // A document that names a part this collection does not hold is listed without its content.
     const lacking = await this.parts.lacking(given.documents);
     const request: SyncRequest = {
@@ -832,6 +831,13 @@ export class FolderSaves {
       ),
     };
     const missing = [...new Set([...lacking.values()].flat())];
+    return { request, missing };
+  }
+
+  private async syncNow(given: SyncRequest, wait: CopyWait): Promise<SyncResult> {
+    const { host } = this;
+    this.admit();
+    const { request, missing } = await this.resolveParts(given);
     const unread: UnreadDocument[] = [];
     host.checkSync(request);
     const origin = host.originOf(request);

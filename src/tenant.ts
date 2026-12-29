@@ -1064,9 +1064,14 @@ export class Tenant {
         await this.ready();
         // A local MCP caller waits for sync errors. A queued job can instead pause
         // indefinitely for another program with working credentials.
-        const result = await (!waitForSync && this.jobsOf(at())
-          ? queued((_, jobs) => jobs!.sync(request))
-          : saved((index) => index.sync(request)));
+        if (!waitForSync && this.jobsOf(at())) return queued((_, jobs) => jobs!.sync(request));
+        const result = await saved(async (index) => {
+          const jobs = this.jobsOf(index);
+          if (!jobs) return index.sync(request);
+          const { request: readable, missing } = await jobs.resolveParts(request);
+          const written = await index.sync(readable);
+          return missing.length ? { ...written, missing } : written;
+        });
         if (!("job" in result)) used(result.written);
         return result;
       },

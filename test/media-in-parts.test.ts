@@ -25,13 +25,14 @@ const MiB = 2 ** 20;
 const reader = createKey({ scope: "read", label: "reader" });
 
 /** A server on a folder with a 2 MiB limit for one part, and a client that counts its requests. */
-async function serve(t: TestContext) {
+async function serve(t: TestContext, waitForSync = false) {
   t.mock.method(process, "constrainedMemory", () => 128 * MiB);
   const dir = await tempDir("media-in-parts");
   const server = await startServer({
     store: { dir },
     embedder: "scripted",
     keys: [...keys, reader.entry],
+    ...(waitForSync && { shared: { waitForSync, armed: Promise.resolve(), stop() {} } }),
   });
   t.after(() => server.close());
   cleanupLast(t, dir);
@@ -69,6 +70,17 @@ async function serve(t: TestContext) {
 
 const found = async (client: GroveIndexClient, words: string) =>
   (await client.find({ words, limit: 1 })).hits.map((h) => h.id);
+
+test("foreground MCP sync reads uploaded media parts before returning", async (t) => {
+  const { client, puts } = await serve(t, true);
+  const result = await syncSource(client, pictures({ lantern: [picture("red lantern")] }), {
+    wait: false,
+  });
+  assert.equal(puts(), 1);
+  assert.ok("written" in result);
+  assert.equal(result.written, 1, JSON.stringify(result));
+  assert.deepEqual(await found(client, "red lantern"), ["lantern"]);
+});
 
 test("media reaches a server in parts, and an interrupted run goes on without sending them twice", async (t) => {
   const { dir, client, sent, puts, cut } = await serve(t);
