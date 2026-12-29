@@ -1,5 +1,5 @@
 # The published images, by digest. `node select-image.ts` writes the last line.
-FROM ghcr.io/clockgrove/groveindex:1.3.0@sha256:b9b495a0474068c7fca89e65c6dcce1c874a631597184f2ee25f43b7ddb77319 AS full
-FROM ghcr.io/clockgrove/groveindex:1.3.0-slim@sha256:755d57cc4338822a72817e3491a35545e747b45783eb91626f8944d270f4200c AS slim
-FROM ghcr.io/clockgrove/groveindex:1.3.0-text@sha256:a45ed23851295034c14962e7f69f0a6fd49a15c515558674dfca4712d5f2e119 AS text
+FROM ghcr.io/clockgrove/groveindex:1.4.0@sha256:58dc98d36606ad65b860968fb6ec5e9a2f963074cdf9d6def8690fbd3606152e AS full
+FROM ghcr.io/clockgrove/groveindex:1.4.0-slim@sha256:8e6bf157bf8d310fd5ad9f8f951bc72b41163647ce51f1d50579bd073ce1b040 AS slim
+FROM ghcr.io/clockgrove/groveindex:1.4.0-text@sha256:f863e4372ab09d66ade219b08964ab8f671f495ee7f249a1e54c2cbf4772df60 AS text
 FROM full
