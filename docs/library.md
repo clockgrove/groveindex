@@ -81,6 +81,7 @@ Explicit values take precedence over the opening program's environment, includin
 | `collection` | | The collection's name. Default `"default"`. |
 | `spaces` | | More embedders, one space each, with distinct ids. |
 | `removeSecrets` | | Set to `true` to [remove known secrets](privacy.md#removing-secrets) from incoming text and search words. Off by default. |
+| `next` | | `{ embedder, spaces? }`, the complete set to [switch to](operations.md#change-the-embedder) in a writable folder. |
 | `embedWords` | | `false`: a find that leaves `embedQuery` out sends its words to no hosted space. Default `true`. |
 | `pictureOdds` | | The factor on the picture model's match odds when a words search [mixes its rankings](concepts.md#how-a-search-ranks); 10 when absent. A higher factor brings pictures without text ahead of documents more readily, so a library of mostly pictures may raise it. |
 | `reranker` | | The local cross-encoder for the [first ten documents](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order. |
@@ -190,7 +191,7 @@ A local index and the client have the same methods. Except for the library-only 
 | `heldDocuments({ ids, where?, filter? })` | `{ ids, queued }` | Which of these documents are indexed, and which of the others [wait to be](#which-documents-are-indexed) |
 | `submit(request)` | `IngestJobStatus` | Records an [ingest job](#ingest-jobs) for documents given inline, by URL or by hash |
 | `job(id)`, `controlJob(id, action)` | `IngestJobStatus` | Reads a job, or applies `"pause"`, `"resume"` or `"cancel"` to it. An unknown job is `not_found`. |
-| `reindex()`, `controlReindex(action)` | `ReindexPlan`, `ReindexStatus` | On a client: what [a change of the server's embedder](operations.md#change-the-embedder) takes, or `"start"`, `"switch"`, `"back"` and `"finish"` |
+| `reindex()`, `controlReindex(action)` | `ReindexPlan`, `ReindexStatus` | With local `next` or on a client, what [a change of embedders](operations.md#change-the-embedder) takes, or `"start"`, `"switch"`, `"back"` and `"finish"` |
 | `exampleVector(example, space?, { embedQuery? })` | `number[] \| null` | The vector an example ranks by in one space, or `null` when there is none. A hosted space embeds an image or audio example only with `embedQuery: true`; otherwise it answers from stored vectors. |
 
 ### Which documents are indexed

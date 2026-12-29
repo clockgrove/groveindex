@@ -242,7 +242,26 @@ The copy is in the same form as the folder, and only GroveIndex reads it: downlo
 
 ## Change the embedder
 
-An index only answers with the embedders it was built with. A server can build it for another embedder beside the one in use, while searches and saves go on:
+A local index and a server can build a second table while searches and saves continue on the first. The switch takes one commit. See [what carries over](concepts.md#fields).
+
+### In a local folder
+
+Open the folder with its current embedders and give `next` the complete replacement set. To change only an additional space, keep the first embedder and give `next.spaces` the new list. Omitting that list removes all additional spaces.
+
+```ts
+const index = await openIndex({
+  backend: "local", dir, fields, embedder,
+  next: { embedder: replacement, spaces: [textSpace] },
+});
+const plan = await index.reindex();
+await index.controlReindex("start");
+```
+
+Inspect the plan before starting. It includes the document count, embedding work, missing media and disk estimate. Without `next`, both calls fail with `invalid_input`. The job runs in this process. Check `(await index.status()).reindex` or call `await index.reindex()` for progress. Keep the index open while the job runs. To interrupt it, `await index.close()` lets the current batch finish. Reopen with the same options and call `controlReindex("start")` to continue.
+
+The index switches automatically when the new table is ready. At `missing`, send the media again or call `controlReindex("switch")` and send it later. After the switch, open with the new embedders. With both sets configured, the index uses the active table and `controlReindex("back")` updates and switches to the earlier table. Call `controlReindex("finish")` to drop the inactive table and give up that way back.
+
+### On a server
 
 1. **Name the next embedder.** Set `--next-embedder` and its key, in the environment `GROVEINDEX_NEXT_EMBEDDER` and `GROVEINDEX_NEXT_EMBEDDER_KEY`, and [update the server](deploy.md#change-the-embedder). Other spaces stay as they are.
 2. **Look first.** `gidx reindex --server <url>` prints how many documents there are, which ones are missing, what each embedder has to embed, the price, and the disk it needs beside what is free. It spends nothing, and reads every document, so it takes longer the larger the index is. While a build goes on, it prints how far that is, at once. The price is `unknown` where a hosted model charges by the token and the server has no tokenizer for it, as with every one that `gidx serve` opens: the number of texts then says how much it is.

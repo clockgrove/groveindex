@@ -144,7 +144,7 @@ export interface Chosen {
  * A request's queue file: its documents as they were sent, and what was asked with them. This form
  * is the first, which names no format. Another one begins with its number: see `queueFormat`.
  */
-type QueueFile = {
+export type QueueFile = {
   removeSecrets?: boolean;
   options?: PutOptions & Pick<SyncRequest, "vectorsBy">;
   /** Where each document sent as a file was read from. */

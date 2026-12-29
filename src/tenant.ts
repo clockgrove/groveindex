@@ -23,7 +23,7 @@ import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, IngestJobStatus } from "./contract/jobs.ts";
 import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { RemoveSelector } from "./contract/removal.ts";
-import { type ReadOptions, withDeadline } from "./deadline.ts";
+import type { ReadOptions } from "./deadline.ts";
 import { findIndexes } from "./find-across.ts";
 import type { FolderSaves } from "./step.ts";
 import { confirmedLater, type CopySettings, type Follower } from "./folder-copy.ts";
@@ -33,8 +33,6 @@ import { type LanceStore, retired } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { defaultDocumentLimit } from "./memory.ts";
 import type { ObjectStoreSettings, StoreSpec } from "./open-store.ts";
-import { reindexPlan } from "./local/reindex-plan.ts";
-import { Reindex } from "./reindex.ts";
 import type { Fields, Provenance } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import {
@@ -638,12 +636,7 @@ export class Tenant {
     const { owned, other, blobs, onStep } = this;
     if (!(owned instanceof LocalIndex) || !owned.durable) return;
     const { collection } = owned;
-    const store = owned.lanceStore!;
-    store.reindex = new Reindex({
-      store,
-      collection,
-      current: owned.spaces,
-      ...(other && { next: other.spaces }),
+    owned.watchReindex(other, {
       ...(blobs && { blobs }),
       ...(onStep && { onStep: (job, op) => onStep(collection, job, op) }),
       calm: () => this.calmed(),
@@ -765,34 +758,22 @@ export class Tenant {
     }
   }
 
-  private changing(): { store: LanceStore; reindex: Reindex } {
-    const store = this.owned instanceof LocalIndex ? this.owned.lanceStore : undefined;
-    if (!store?.reindex)
+  private changing(): LocalIndex {
+    if (!(this.owned instanceof LocalIndex) || !this.owned.lanceStore?.reindex)
       throw new GroveIndexError(
         "invalid_input",
         "Only a server that writes an index in a folder can change its embedders.",
       );
-    return { store, reindex: store.reindex };
+    return this.owned;
   }
 
-  /** What a change to the other embedders would do, or how it stands. Spends nothing. */
   async reindex(options?: ReadOptions): Promise<ReindexPlan> {
-    return this.read(() =>
-      withDeadline(options, async () => {
-        const { store, reindex } = this.changing();
-        const { status, back } = await reindex.statusForPlan();
-        return reindexPlan(store, this.other?.spaces ?? [], status, back);
-      }),
-    );
+    return this.read(() => this.changing().reindex(options));
   }
 
-  /** Starts, switches, goes back or finishes the change of embedders. */
   async controlReindex(action: ReindexAction): Promise<ReindexStatus> {
     this.admit();
-    const { reindex } = this.changing();
-    if (action === "switch") return reindex.anyway();
-    if (action === "finish") return reindex.finish();
-    return reindex.start(action === "back");
+    return this.changing().controlReindex(action);
   }
 
   /**

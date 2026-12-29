@@ -6,6 +6,9 @@ import { SecretRemoval } from "./remove-secrets.ts";
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { ReindexAction, ReindexStatus, ReindexPlan } from "./contract/reindex.ts";
+import { Reindex, type ReindexOptions } from "./reindex.ts";
+import { reindexPlan } from "./local/reindex-plan.ts";
 import type { RemovalStatus } from "./removal.ts";
 import { endedBy, type ReadOptions, uncut, withDeadline } from "./deadline.ts";
 import type { IndexDescription } from "./contract/description.ts";
@@ -51,7 +54,7 @@ import { openStore } from "./open-store.ts";
 import type { Embedder } from "./embedder.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import { operate, Operation, operation } from "./telemetry.ts";
-import type { LocalOptions } from "./local/options.ts";
+import type { LocalIndexOptions, LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
 import { readFormat, warm, warmMedia, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
@@ -78,12 +81,27 @@ const within = new AsyncLocalStorage<object>();
 const wasClosed = (cause?: unknown) =>
   new GroveIndexError("unavailable", "The index was closed.", { cause });
 
+// Even reading a job can start the folder queue.
+const writerMethods = [
+  "controlJob",
+  "finishRemoval",
+  "job",
+  "jobs",
+  "patch",
+  "put",
+  "remove",
+  "submit",
+  "sync",
+] as const;
+
 /** Makes a call of each of the index's methods one that `close` ends and waits for. */
 function reportsDamage(index: LocalIndex): LocalIndex {
   const methods = [
+    ...writerMethods,
+    "reindex",
+    "controlReindex",
     "describe",
     "collections",
-    "sync",
     "heldViews",
     "heldDocuments",
     "pending",
@@ -92,18 +110,10 @@ function reportsDamage(index: LocalIndex): LocalIndex {
     "list",
     "hasMedia",
     "find",
-    "put",
-    "patch",
-    "remove",
     "outliers",
     "status",
     "warm",
     "localPaths",
-    "jobs",
-    "submit",
-    "job",
-    "controlJob",
-    "finishRemoval",
   ] as const;
   for (const name of methods) {
     const method = index[name] as (...args: unknown[]) => Promise<unknown>;
@@ -229,6 +239,161 @@ export class LocalIndex implements Index {
 
   sharesStore(other: Index): boolean {
     return other instanceof LocalIndex && this.state.root === other.state.root;
+  }
+
+  /** Opens a caller's folder. A server coordinates its own readers and writers. */
+  static async openFolder({ next, ...o }: LocalIndexOptions): Promise<LocalIndex> {
+    const first = await LocalIndex.open(o);
+    const store = first.lanceStore;
+    let second: LocalIndex | undefined;
+    try {
+      if (next && (!store || !first.durable))
+        throw invalid("Changing embedders with next needs a writable folder.");
+      if (!store) return first;
+      const kept = await store.isAside();
+      if (!next) {
+        if (kept)
+          throw new GroveIndexError("embedder_changed", "The folder switched to other embedders.", {
+            hint: 'Open with the current embedders and name the earlier ones in next. To go back, use reindex() and controlReindex("back").',
+          });
+        return first;
+      }
+      second = await LocalIndex.open({
+        ...o,
+        embedder: next.embedder,
+        spaces: next.spaces ?? [],
+        readOnly: true,
+      });
+      const other = second.lanceStore!;
+      if (store.layout.rowsName === other.layout.rowsName)
+        throw invalid("next must name different embedders.");
+      other.sharesUndeleted(store);
+      const switched = await store.counts(other.layout.rowsName);
+      const copy = o.store && "dir" in o.store ? o.store.copy : undefined;
+      if (kept && !switched) throw invalid("Neither set of embedders matches the current folder.");
+      if (switched) {
+        await first.becomeReader();
+        await second.becomeWriter(copy);
+        return second.changingWith(first, copy);
+      }
+      return first.changingWith(second, copy);
+    } catch (error) {
+      await Promise.all([first.close(), second?.close()]);
+      throw error;
+    }
+  }
+
+  /** Keep calls on their original reader until they end, even across a switch. */
+  private changingWith(other: LocalIndex, copy?: CopySettings): LocalIndex {
+    let current: LocalIndex = this;
+    let waiting: Promise<void> | undefined;
+    let writing = 0;
+    let drained: (() => void) | undefined;
+    let closing: Promise<void> | undefined;
+    const watch = () => {
+      current.watchReindex(other, {
+        ...(current.state.o.source && { source: current.state.o.source }),
+        ...(current.state.blobs && { blobs: current.state.blobs }),
+        calm: async (limitMs) => {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          waiting = promise;
+          const release = () => {
+            waiting = undefined;
+            resolve();
+          };
+          // Never retire the writer while a conversion or queued save still needs it.
+          if (writing && !closing) {
+            const drain = Promise.withResolvers<void>();
+            drained = drain.resolve;
+            const timer = setTimeout(drained, limitMs);
+            await drain.promise;
+            clearTimeout(timer);
+            drained = undefined;
+            if (writing) {
+              release();
+              return undefined;
+            }
+          }
+          return release;
+        },
+        switched: async () => {
+          const before = current;
+          const resume = !!before.state.opened;
+          await before.becomeReader();
+          other.reopen();
+          await other.becomeWriter(copy);
+          before.lanceStore!.reindex = undefined;
+          current = other;
+          other = before;
+          watch();
+          if (resume && !closing) await current.jobs();
+        },
+      });
+    };
+    watch();
+    const close = async () => {
+      // Closing the stores cancels unfinished calls, so the driver must not wait for them.
+      drained?.();
+      await current.lanceStore!.reindex!.stopAfterBatch();
+      await Promise.all([current.close(), other.close()]);
+    };
+    return new Proxy(this, {
+      get(_target, key) {
+        if (key === "close") return () => (closing ??= close());
+        const value = Reflect.get(current, key);
+        if (typeof value !== "function") return value;
+        const writer = writerMethods.some((name) => key === name);
+        return async (...args: unknown[]) => {
+          while (waiting && (writer || !drained)) await waiting;
+          if (closing) throw wasClosed();
+          const index = current;
+          const call = () => Reflect.apply(Reflect.get(index, key), index, args);
+          if (!writer) return call();
+          writing++;
+          try {
+            return await call();
+          } finally {
+            if (--writing === 0) drained?.();
+          }
+        };
+      },
+    });
+  }
+
+  /** Installs the folder's driver, with the writer's coordination at the switch. */
+  watchReindex(
+    other: LocalIndex | undefined,
+    hooks: Omit<ReindexOptions, "store" | "collection" | "current" | "next">,
+  ) {
+    const store = this.lanceStore!;
+    store.reindex = new Reindex({
+      store,
+      collection: this.collection,
+      current: this.spaces,
+      ...(other && { next: other.spaces }),
+      ...hooks,
+    });
+  }
+
+  private change() {
+    const driver = this.lanceStore?.reindex;
+    if (!driver) throw invalid("To change embedders, open a local folder with next.");
+    return driver;
+  }
+
+  async reindex(options?: ReadOptions): Promise<ReindexPlan> {
+    return withDeadline(options, async () => {
+      const driver = this.change();
+      const { status, back } = await driver.statusForPlan();
+      return reindexPlan(this.lanceStore!, driver.next, status, back);
+    });
+  }
+
+  async controlReindex(action: ReindexAction): Promise<ReindexStatus> {
+    const driver = this.change();
+    if (action === "switch") return driver.anyway();
+    if (action === "finish") return driver.finish();
+    return driver.start(action === "back");
   }
 
   static async open(o: LocalOptions): Promise<LocalIndex> {
