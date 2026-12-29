@@ -132,7 +132,10 @@ export interface SyncQueued {
   unread?: UnreadDocument[];
 }
 
-export type SyncResult = SyncWritten | SyncQueued;
+export type SyncResult = (SyncWritten | SyncQueued) & {
+  /** @internal Earlier jobs this folder sync joins, as they stood at listing time. */
+  joining?: IngestJobStatus[];
+};
 
 /** What a hosted space's pending work costs: a figure, or `"unknown"` where the price is unpublished or the work unmeasured; never 0 for lack of knowledge. */
 export type Price = { usd: number } | "unknown";

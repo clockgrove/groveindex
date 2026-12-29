@@ -104,10 +104,10 @@ describe("gidx --allow-retention", () => {
 });
 
 describe("the MCP server's retention settings", () => {
-  test("status lists the embedder's retention; the flag follows the subcommand", async () => {
+  async function withEmbedder(preload: string, check: (client: Client) => Promise<void>) {
     const root = await tempDir("retention-mcp");
     const fetchStub = join(root, "fetch.mjs");
-    await writeFile(fetchStub, PRELOAD);
+    await writeFile(fetchStub, preload);
     const docs = join(root, "docs");
     await mkdir(docs);
     await writeFile(join(docs, "lantern.txt"), "red lantern glowing on a wooden porch");
@@ -117,8 +117,6 @@ describe("the MCP server's retention settings", () => {
         new StdioClientTransport({
           command: process.execPath,
           args: [
-            "--import",
-            pathToFileURL(fetchStub).href,
             "src/cli.ts",
             "mcp",
             "--allow-retention",
@@ -126,19 +124,45 @@ describe("the MCP server's retention settings", () => {
             ...["--folder", docs],
           ],
           cwd: ROOT,
-          env: { ...(process.env as Record<string, string>), GIDX_TEST_KEY: "sk-mcp-SECRET" },
+          env: {
+            ...(process.env as Record<string, string>),
+            GIDX_TEST_KEY: "sk-mcp-SECRET",
+            NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=" + pathToFileURL(fetchStub).href]
+              .filter(Boolean)
+              .join(" "),
+          },
           stderr: "ignore",
         }),
       );
+      await check(client);
+    } finally {
+      await client.close();
+      await cleanup(root);
+    }
+  }
+
+  test("status lists the embedder's retention; the flag follows the subcommand", async () => {
+    await withEmbedder(PRELOAD, async (client) => {
       const indexed = await client.callTool({ name: "index", arguments: {} });
       assert.notEqual(indexed.isError, true, JSON.stringify(indexed.content));
       const r = await client.callTool({ name: "status", arguments: {} });
       const status = JSON.parse((r.content as { text: string }[])[0]?.text ?? "");
       assert.equal(status.retention[0].kind, "embedder");
       assert.equal(status.retention[0].retention, "provider-terms");
-    } finally {
-      await client.close();
-      await cleanup(root);
-    }
+    });
+  });
+
+  test("index reports credential_missing when the embedder rejects the key", async () => {
+    await withEmbedder(
+      'globalThis.fetch = async () => new Response("Rejected", { status: 401 });',
+      async (client) => {
+        const indexed = await client.callTool({ name: "index", arguments: {} });
+        assert.equal(indexed.isError, true);
+        assert.equal(
+          JSON.parse((indexed.content as { text: string }[])[0]!.text).error.code,
+          "credential_missing",
+        );
+      },
+    );
   });
 });

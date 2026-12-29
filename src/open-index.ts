@@ -28,7 +28,7 @@ const read = <T extends ClientDocument | PutDocument>(documents: T | T[]) =>
   );
 
 /** The client in Node, which reads a document's `file` before sending it. */
-class FileClient extends GroveIndexClient {
+export class FileClient extends GroveIndexClient {
   override async put(documents: ClientDocument | ClientDocument[], options?: PutOptions) {
     return super.put(await read(documents), options);
   }

@@ -123,6 +123,8 @@ export interface TenantOptions
   indexes?: Index[];
   /** Keep local file addresses and provenance paths in answers. */
   showPaths?: boolean;
+  /** @internal Local MCP sessions wait for work already queued for their folder. */
+  mcpSync?: boolean;
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
   /**
@@ -338,6 +340,7 @@ export class Tenant {
   private readonly caps: QueryCaps;
 
   private readonly showPaths: boolean;
+  private mcpSync = false;
   private constructor(showPaths: boolean, caps: QueryCaps, blobs?: BlobSource) {
     this.showPaths = showPaths;
     this.caps = caps;
@@ -361,6 +364,7 @@ export class Tenant {
       queryCaps(o.queryCaps),
       o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
     );
+    tenant.mcpSync = o.mcpSync === true;
     if (o.takeOver) tenant.peers = (o.takeOver.peers ?? []).map((url) => serverUrl(url, "--peer"));
     /** The copy a server follows and may take over. */
     let copy: CopySettings | undefined;
@@ -1051,7 +1055,7 @@ export class Tenant {
       sync: async (request) => {
         await this.ready();
         const result = await (this.jobsOf(at())
-          ? queued((_, jobs) => jobs!.sync(request))
+          ? queued((_, jobs) => jobs!.sync(request, this.mcpSync))
           : saved((index) => index.sync(request)));
         if (!("job" in result)) used(result.written);
         return result;

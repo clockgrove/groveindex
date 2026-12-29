@@ -15,6 +15,10 @@ Every [global option](cli.md#global-options) works with `gidx mcp`. `--public` a
 
 ### Local
 
+Sessions on the same folder with matching settings share one local process that holds the index and search models and checks folder freshness. There is nothing to start or stop. The process starts on demand and exits after the last session disconnects and pending work finishes. Each session still reads and converts files with its own permissions.
+
+The `status` tool reports `shared: { pid }` with the process ID. Use `--no-shared` to open the index in the session itself. A sandbox that hides the state directory or blocks local sockets gets this same behaviour automatically. In either case `status` reports `shared: false` and a `reason`.
+
 On macOS and Windows, `gidx mcp` reads files as `gidx index` does. On Linux it parses them in a [sandbox](server.md#ffmpeg-sandbox), which needs Bubblewrap and a user other than root. A file the sandbox could not start for is listed in the `unread` of the `index` result.
 
 `gidx mcp --folder <dir>` serves the folder over stdio. Claude Desktop (`claude_desktop_config.json`), Cursor (`.cursor/mcp.json`), Windsurf and most other clients take this `mcpServers` form:

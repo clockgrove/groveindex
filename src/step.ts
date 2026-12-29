@@ -434,7 +434,10 @@ export class FolderSaves {
   private readonly o: StepOptions;
   private readonly stopping = new AbortController();
   /** When a document that failed is tried again, by its number. */
-  private readonly pauses = new Map<number, number>();
+  private readonly pauses = new Map<
+    number,
+    { at: number; job: string; blocked?: IngestJobStatus["blocked"] }
+  >();
   /** Documents this program converted when it took them, by number. */
   private readonly prepared = new Map<number, Prepared>();
   /** What became of the documents of saves that wait here, by number. */
@@ -614,7 +617,12 @@ export class FolderSaves {
       control ?? (counts.waiting || behind ? "running" : counts.failed ? "failed" : "committed");
     const failing = behind && !counts.waiting ? this.host.store.copy?.status().error : undefined;
     const copy = failing && withoutBucketText(failing);
-    const blocked = outcome === "running" ? (copy ?? this.blocked) : undefined;
+    const blocked =
+      outcome === "running"
+        ? (copy ??
+          this.blocked ??
+          [...this.pauses.values()].find((p) => p.job === counts.job && p.blocked)?.blocked)
+        : undefined;
     return {
       job: counts.job,
       collection: counts.collection,
@@ -795,14 +803,14 @@ export class FolderSaves {
   }
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
-  async sync(request: SyncRequest): Promise<SyncResult> {
+  async sync(request: SyncRequest, mcp = false): Promise<SyncResult> {
     const wait: CopyWait = {};
     for (;;) {
       try {
         const origin = this.host.originOf(request);
         const before = this.unconfirmed.get(origin);
         const known = before && Date.now() < before.until && before.callId === request.callId;
-        const result = known ? before.result : await this.syncNow(request, wait);
+        const result = known ? before.result : await this.syncNow(request, wait, mcp);
         this.unconfirmed.delete(origin);
         try {
           await this.confirmed(wait);
@@ -826,7 +834,7 @@ export class FolderSaves {
     }
   }
 
-  private async syncNow(given: SyncRequest, wait: CopyWait): Promise<SyncResult> {
+  private async syncNow(given: SyncRequest, wait: CopyWait, mcp: boolean): Promise<SyncResult> {
     const { host } = this;
     this.admit();
     const secrets = host.removeSecrets ? new SecretRemoval() : undefined;
@@ -847,10 +855,12 @@ export class FolderSaves {
     const unread: UnreadDocument[] = [];
     host.checkSync(request);
     const origin = host.originOf(request);
+    const joining: IngestJobStatus[] = [];
     const { changes, needed, gone, pending } = await host.writing(async () => {
       if (request.rebuild) await host.store.dropDamaged?.();
       if (!request.rebuild) await host.assertSameEmbedder();
-      const waiting = (await this.ledger()).waiting(this.collection);
+      const ledger = await this.ledger();
+      const waiting = ledger.waiting(this.collection);
       const view = pendingView(host.store, waiting, host.store.reindex?.wanted(this.collection));
       const found = await host.listing(request, view);
       const { store } = stagedStore(host.store, (work) => work());
@@ -863,6 +873,22 @@ export class FolderSaves {
       const pending = waiting.filter(
         (row) => row.kind !== "patch" && factsOf(row).origin === origin,
       );
+      if (mcp && pending.length) {
+        // The pending view already credits these writes. A second index must wait
+        // for them, except where this listing replaces them with different work.
+        const replacing = new Set([...gone, ...found.changes.stale.map((doc) => doc.id)]);
+        const jobs = new Set<string>();
+        for (const row of pending) {
+          if (replacing.has(row.id)) continue;
+          jobs.add(row.job);
+          if (this.pauses.get(row.seq)?.blocked) this.pauses.delete(row.seq);
+        }
+        for (const job of jobs) {
+          const counts = ledger.job(job);
+          if (counts) joining.push(this.statusOf(counts, false, { documents: 0, removals: 0 }));
+        }
+        if (jobs.size) this.wake();
+      }
       if (!gone.length && !found.changes.stale.length && !pending.length)
         await recordBuild(host.store, this.collection, request.head);
       return { ...found, gone, pending };
@@ -917,12 +943,14 @@ export class FolderSaves {
       );
       return {
         job,
+        ...(joining.length && { joining }),
         ...(needed.length && { needed }),
         ...(missing.length && { missing }),
         ...(unread.length && { unread }),
       };
     }
     return {
+      ...(joining.length && { joining }),
       needed,
       written: 0,
       removed: 0,
@@ -1363,7 +1391,7 @@ export class FolderSaves {
           failures = 0;
           continue;
         }
-        const next = Math.min(...this.pauses.values());
+        const next = Math.min(...Array.from(this.pauses.values(), (p) => p.at));
         // Another collection or program prepares its jobs. It may end before it has done these.
         if (worked === "busy") {
           busy = true;
@@ -1401,7 +1429,7 @@ export class FolderSaves {
     // A folder nothing was saved to has no ledger, and looking makes none.
     if (!o.only && !(await store.ledger())) return false;
     const now = Date.now();
-    for (const [seq, at] of this.pauses) if (at <= now) this.pauses.delete(seq);
+    for (const [seq, { at }] of this.pauses) if (at <= now) this.pauses.delete(seq);
     const asked = {
       skip: o.only ? [...this.pauses.keys()] : [...this.pauses.keys(), ...this.waited],
       collection: this.collection,
@@ -1841,7 +1869,7 @@ export class FolderSaves {
   private async failed(ledger: Ledger, row: Waiting, error: unknown, at = Date.now()) {
     if (!refusedMedia(error) && lacking(error) && !this.waited.has(row.seq)) {
       // Another program has what this one lacks. No try is counted.
-      this.pauses.set(row.seq, at + RETRY_MS);
+      this.pauses.set(row.seq, { at: at + RETRY_MS, job: row.job, blocked: shown(typed(error)) });
       return;
     }
     const direct = this.waited.has(row.seq);
@@ -1854,7 +1882,12 @@ export class FolderSaves {
         return ledger.fail(row.seq, failureFor(error), again, busy === undefined).files;
       }),
     );
-    if (again) this.pauses.set(row.seq, at + (busy ?? 1000 * 2 ** row.tries));
+    if (again)
+      this.pauses.set(row.seq, {
+        at: at + (busy ?? 1000 * 2 ** row.tries),
+        job: row.job,
+        ...(busy !== undefined && { blocked: shown(typed(error)) }),
+      });
     const op = operation();
     if (op) {
       op.outcome = typed(error).code;

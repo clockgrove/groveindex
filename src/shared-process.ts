@@ -8,6 +8,7 @@ import { createKey } from "./keys.ts";
 import { hold } from "./ledger-lock.ts";
 import { localTextEmbedder } from "./local-endpoint.ts";
 import { type RunningServer, startServer } from "./server.ts";
+import { openSurfaceIndex, closeIndex } from "./surface.ts";
 import type { RecordFile, Start } from "./shared.ts";
 
 // IPC bridges the gap before the first socket connects, even if the starter dies.
@@ -17,10 +18,11 @@ const send = (message: unknown) => {
   if (process.connected) process.send!(message);
 };
 
-async function run({ base, settings }: Start) {
+async function run({ base, settings, source }: Start) {
   const lock = hold(base + ".lock");
   if (!lock) return send({ busy: true });
   let server: RunningServer | undefined;
+  let index: Awaited<ReturnType<typeof openSurfaceIndex>> | undefined;
   let directory: string | undefined;
   const record = base + ".json";
   try {
@@ -37,15 +39,18 @@ async function run({ base, settings }: Start) {
       if (Buffer.byteLength(socket) > 103) throw Error("Shared socket path is too long.");
     }
     const stopped = Promise.withResolvers<void>();
+    if (source)
+      index = await openSurfaceIndex({ ...o, folder: source.folder, index: source.index });
     server = await startServer({
       socket,
       keys: [entry],
-      store: { dir: settings.index },
+      ...(index ? { indexes: [index] } : { store: { dir: settings.index } }),
       showPaths: true,
+      mcpSync: !!source,
       collection: o.collection,
       embedder: o.embedder,
       models: o.models,
-      spaces: o.textEndpoint ? [await localTextEmbedder(o.textEndpoint)] : o.spaces,
+      spaces: !index && o.textEndpoint ? [await localTextEmbedder(o.textEndpoint)] : o.spaces,
       speech: o.speech,
       language: o.language,
       reranker: o.reranker,
@@ -67,6 +72,7 @@ async function run({ base, settings }: Start) {
       const closing = server?.close();
       await rm(record, { force: true });
       await closing;
+      if (index) await closeIndex(index);
       if (directory) await rm(directory, { recursive: true, force: true });
     } finally {
       lock.release();

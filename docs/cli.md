@@ -890,7 +890,7 @@ gidx mcp --folder ~/photos
 gidx mcp --folder ~/photos --public
 ```
 
-Runs the MCP server over stdio. `--public` adds the `find_public` and `save_public` tools. `--allow-retention` sets `"provider-terms"` for the hosted models the server's tools use; the `status` tool carries the same `retention` record as `gidx status --json`. It uses the browser that `gidx setup` chose. See [MCP server](mcp.md).
+Runs the MCP server over stdio. Local sessions share models by default. Use `--no-shared` to open the index in the session itself. `--public` adds the `find_public` and `save_public` tools. `--allow-retention` sets `"provider-terms"` for the hosted models the server's tools use; the `status` tool carries the same `retention` record as `gidx status --json`. It uses the browser that `gidx setup` chose. See [MCP server](mcp.md).
 
 ## Environment variables
 

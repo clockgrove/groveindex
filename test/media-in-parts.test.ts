@@ -6,6 +6,7 @@ import { open, readdir, readFile, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
+import { McpFileClient } from "../src/mcp-session.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import type { SyncView } from "../src/contract/sync.ts";
 import { createKey, startServer } from "../src/index.ts";
@@ -19,17 +20,23 @@ import { partPath } from "../src/wire.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { picture, pictures } from "./helpers/pictures.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
-import { until } from "./helpers/until.ts";
+import { until, within } from "./helpers/until.ts";
 
 const MiB = 2 ** 20;
 const reader = createKey({ scope: "read", label: "reader" });
 
 /** A server on a folder with a 2 MiB limit for one part, and a client that counts its requests. */
-async function serve(t: TestContext) {
+async function serve(
+  t: TestContext,
+  Client: new (
+    options: ConstructorParameters<typeof GroveIndexClient>[0],
+  ) => GroveIndexClient = GroveIndexClient,
+) {
   t.mock.method(process, "constrainedMemory", () => 128 * MiB);
   const dir = await tempDir("media-in-parts");
   const server = await startServer({
     store: { dir },
+    mcpSync: Client === McpFileClient,
     embedder: "scripted",
     keys: [...keys, reader.entry],
   });
@@ -48,7 +55,7 @@ async function serve(t: TestContext) {
     if (fail?.(path)) throw new Error("cut off");
     return fetch(input, init);
   };
-  const client = new GroveIndexClient({
+  const client = new Client({
     url: server.url,
     key: bearer,
     fetch: counting,
@@ -69,6 +76,98 @@ async function serve(t: TestContext) {
 
 const found = async (client: GroveIndexClient, words: string) =>
   (await client.find({ words, limit: 1 })).hits.map((h) => h.id);
+
+test("MCP sync queues media and releases uploaded parts before returning", async (t) => {
+  const { client, puts, dir, sent } = await serve(t, McpFileClient);
+  const release = Promise.withResolvers<void>();
+  const embed = ScriptedEmbedder.prototype.embedImages;
+  t.mock.method(
+    ScriptedEmbedder.prototype,
+    "embedImages",
+    async function (this: ScriptedEmbedder, images: Uint8Array[]) {
+      await release.promise;
+      return embed.call(this, images);
+    },
+  );
+  const indexing = syncSource(client, pictures({ lantern: [picture("red lantern")] }));
+  try {
+    // A poll before embedding finishes proves sync already released the connection.
+    await until(async () => sent.some((r) => r.path.includes("/jobs/")), 10000);
+    await within(client.status(), "status during sync", 10000);
+    assert.deepEqual(await within(found(client, "red lantern"), "find during sync", 10000), []);
+  } finally {
+    release.resolve();
+  }
+  const result = await indexing;
+  assert.deepEqual(await readdir(join(dir, "parts", sha256Hex("default"))), []);
+  assert.equal(puts(), 1);
+  assert.ok("written" in result);
+  assert.equal(result.written, 1, JSON.stringify(result));
+  assert.deepEqual(await found(client, "red lantern"), ["lantern"]);
+});
+
+for (const [code, status] of [
+  ["credential_missing", 401],
+  ["remote_failed", 503],
+  ["rate_limited", 429],
+] as const) {
+  test(`MCP sync reports ${code} and retries immediately on the next index`, async (t) => {
+    const { client } = await serve(t, McpFileClient);
+    const source = pictures({ lantern: [picture("red lantern")] });
+    const failure = t.mock.method(ScriptedEmbedder.prototype, "embedImages", async () => {
+      throw new GroveIndexError(code, "Embedding refused.", { details: { status } });
+    });
+    await assert.rejects(within(syncSource(client, source), "blocked sync", 10000), { code });
+    failure.mock.restore();
+    const result = await within(syncSource(client, source), "retry", 10000);
+    assert.equal(result.written, 1);
+    assert.deepEqual(await found(client, "red lantern"), ["lantern"]);
+    assert.equal(source.reads, 1);
+  });
+}
+
+test("a second MCP session waits for an existing folder job before returning", async (t) => {
+  const { client, server } = await serve(t, McpFileClient);
+  const second = new McpFileClient({ url: server.url, key: bearer });
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const embed = ScriptedEmbedder.prototype.embedImages;
+  t.mock.method(
+    ScriptedEmbedder.prototype,
+    "embedImages",
+    async function (this: ScriptedEmbedder, images: Uint8Array[]) {
+      started.resolve();
+      await release.promise;
+      return embed.call(this, images);
+    },
+  );
+  const source = pictures({ lantern: [picture("red lantern")] });
+  const first = syncSource(client, source);
+  const poll = t.mock.method(second, "job");
+  try {
+    await within(started.promise, "first embedding", 10000);
+    const next = syncSource(second, source);
+    try {
+      await within(
+        Promise.race([
+          until(async () => poll.mock.callCount() > 0, 10000),
+          next.then(() => assert.fail("second index returned during embedding")),
+        ]),
+        "second session polling",
+        10000,
+      );
+    } finally {
+      release.resolve();
+    }
+    const result = await next;
+    assert.equal(result.written, 1);
+    assert.deepEqual(await found(second, "red lantern"), ["lantern"]);
+    assert.equal(source.reads, 1);
+  } finally {
+    release.resolve();
+    await first;
+  }
+});
 
 test("media reaches a server in parts, and an interrupted run goes on without sending them twice", async (t) => {
   const { dir, client, sent, puts, cut } = await serve(t);

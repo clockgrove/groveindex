@@ -1,5 +1,6 @@
 import { bearer, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
+import { assertMcpMode } from "./helpers/mcp-mode.ts";
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -77,106 +78,118 @@ async function exercise(client: Client, folder: string, withSetup: boolean) {
   return { call: (n: string, a?: Record<string, unknown>) => call(client, n, a), folder };
 }
 
-describe("the MCP server over stdio", () => {
-  let folder: string;
-  let client: Client;
-  before(async () => {
-    folder = await makeFolder();
-    client = new Client({ name: "test", version: "0" });
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: [
-          "src/cli.ts",
-          "mcp",
-          "--embedder",
-          "scripted",
-          "--folder",
-          folder,
-          "--models",
-          join(folder, "..", "no-models-here"),
-        ],
-        cwd: ROOT,
-        env: process.env as Record<string, string>,
-        stderr: "ignore",
-      }),
-    );
-  });
-  after(async () => {
-    await client?.close();
-    await cleanup(folder);
-  });
+for (const mode of ["shared", "direct"] as const)
+  describe(`the MCP server over stdio (${mode})`, () => {
+    const flags = mode === "direct" ? ["--no-shared"] : [];
+    let folder: string;
+    let client: Client;
+    before(async () => {
+      folder = await makeFolder();
+      client = new Client({ name: "test", version: "0" });
+      await client.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: [
+            "src/cli.ts",
+            "mcp",
+            ...flags,
+            "--embedder",
+            "scripted",
+            "--folder",
+            folder,
+            "--models",
+            join(folder, "..", "no-models-here"),
+          ],
+          cwd: ROOT,
+          env: process.env as Record<string, string>,
+          stderr: "ignore",
+        }),
+      );
+      await assertMcpMode(client, mode);
+    });
+    after(async () => {
+      await client?.close();
+      await cleanup(folder);
+    });
 
-  test("lists tools, indexes, finds, ranks and reports status", async () => {
-    const t = await exercise(client, folder, true);
+    test("lists tools, indexes, finds, ranks and reports status", async () => {
+      const t = await exercise(client, folder, true);
 
-    const byFile = await t.call("find", { like: [{ file: "lamps/red-lantern.png" }] });
-    assert.equal(byFile.isError, false);
-    assert.equal(byFile.data.hits[0].shared.id, "lamps/red-lantern.png");
+      const byFile = await t.call("find", { like: [{ file: "lamps/red-lantern.png" }] });
+      assert.equal(byFile.isError, false);
+      assert.equal(byFile.data.fresh, true);
+      assert.match(byFile.data.hits[0].shared.uri, /^file:/);
+      assert.equal(byFile.data.hits[0].shared.id, "lamps/red-lantern.png");
 
-    const byId = await t.call("find", { like: [{ id: "bridge.png" }], limit: 2 });
-    assert.equal(byId.data.hits[0].shared.id, "bridge.png");
-    assert.ok(byId.data.hits.length <= 2);
+      const byId = await t.call("find", { like: [{ id: "bridge.png" }], limit: 2 });
+      assert.equal(byId.data.hits[0].shared.id, "bridge.png");
+      assert.ok(byId.data.hits.length <= 2);
 
-    const outside = await t.call("find", { like: [{ file: "../x" }] });
-    assert.equal(outside.isError, true);
-    assert.equal(outside.data.error.code, "invalid_input");
+      const outside = await t.call("find", { like: [{ file: "../x" }] });
+      assert.equal(outside.isError, true);
+      assert.equal(outside.data.error.code, "invalid_input");
 
-    const missing = await t.call("find", { like: [{ file: "no-such.png" }] });
-    assert.equal(missing.isError, true);
-    assert.equal(missing.data.error.code, "invalid_input");
+      const missing = await t.call("find", { like: [{ file: "no-such.png" }] });
+      assert.equal(missing.isError, true);
+      assert.equal(missing.data.error.code, "invalid_input");
 
-    const none = await t.call("find", {});
-    assert.equal(none.data.error.code, "invalid_input");
+      const none = await t.call("find", {});
+      assert.equal(none.data.error.code, "invalid_input");
 
-    const ranked = await t.call("outliers", { ids: Object.keys(FILES) });
-    assert.equal(ranked.data.members, 5);
-    assert.equal(ranked.data.ranking[0].shared.id, "outlier.png");
-  });
-});
+      const ranked = await t.call("outliers", { ids: Object.keys(FILES) });
+      assert.equal(ranked.data.members, 5);
+      assert.equal(ranked.data.ranking[0].shared.id, "outlier.png");
 
-describe("the MCP server over stdio with audio", () => {
-  let folder: string;
-  let client: Client;
-  before(async () => {
-    folder = await makeFolder();
-    await writeFile(
-      join(folder, "talk.wav"),
-      spokenWav("birdsong chirp\nhello grove", { leadS: 12 }),
-    );
-    client = new Client({ name: "test", version: "0" });
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: ["src/cli.ts", "mcp", "--embedder", "scripted", "--folder", folder],
-        cwd: ROOT,
-        env: process.env as Record<string, string>,
-        stderr: "ignore",
-      }),
-    );
-  });
-  after(async () => {
-    await client?.close();
-    await cleanup(folder);
+      await writeFile(join(folder, "new.png"), "a new document");
+      assert.equal((await t.call("status")).data.fresh, false);
+    });
   });
 
-  test("hits carry the anchor and the moment, and an audio file is an example", async () => {
-    const indexed = await call(client, "index");
-    assert.equal(indexed.isError, false, JSON.stringify(indexed.data));
+for (const mode of ["shared", "direct"] as const)
+  describe(`the MCP server over stdio with audio (${mode})`, () => {
+    const flags = mode === "direct" ? ["--no-shared"] : [];
+    let folder: string;
+    let client: Client;
+    before(async () => {
+      folder = await makeFolder();
+      await writeFile(
+        join(folder, "talk.wav"),
+        spokenWav("birdsong chirp\nhello grove", { leadS: 12 }),
+      );
+      client = new Client({ name: "test", version: "0" });
+      await client.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: ["src/cli.ts", "mcp", ...flags, "--embedder", "scripted", "--folder", folder],
+          cwd: ROOT,
+          env: process.env as Record<string, string>,
+          stderr: "ignore",
+        }),
+      );
+      await assertMcpMode(client, mode);
+    });
+    after(async () => {
+      await client?.close();
+      await cleanup(folder);
+    });
 
-    const found = await call(client, "find", { words: "hello grove" });
-    const hit = found.data.hits.find((h: Data) => h.shared.id === "talk.wav");
-    assert.equal(typeof hit.anchor.startS, "number");
-    assert.match(hit.moment, /^\d+:\d\d\.\d–\d+:\d\d\.\d$/);
+    test("hits carry the anchor and the moment, and an audio file is an example", async () => {
+      const indexed = await call(client, "index");
+      assert.equal(indexed.isError, false, JSON.stringify(indexed.data));
 
-    const like = await call(client, "find", { like: [{ file: "talk.wav" }] });
-    assert.equal(like.isError, false, JSON.stringify(like.data));
-    const first = like.data.hits[0];
-    assert.equal(first.shared.id, "talk.wav");
-    assert.equal(typeof first.anchor.startS, "number");
-    assert.equal(typeof first.moment, "string");
+      const found = await call(client, "find", { words: "hello grove" });
+      const hit = found.data.hits.find((h: Data) => h.shared.id === "talk.wav");
+      assert.equal(typeof hit.anchor.startS, "number");
+      assert.match(hit.moment, /^\d+:\d\d\.\d–\d+:\d\d\.\d$/);
+
+      const like = await call(client, "find", { like: [{ file: "talk.wav" }] });
+      assert.equal(like.isError, false, JSON.stringify(like.data));
+      const first = like.data.hits[0];
+      assert.equal(first.shared.id, "talk.wav");
+      assert.equal(typeof first.anchor.startS, "number");
+      assert.equal(typeof first.moment, "string");
+    });
   });
-});
 
 describe("the MCP server over Streamable HTTP", () => {
   let folder: string;
