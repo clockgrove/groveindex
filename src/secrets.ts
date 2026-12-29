@@ -52,13 +52,15 @@ export function redactSecrets(
   }
 
   text = privateKeys(text, replace);
+  text = text.replace(/\bsk-ant-[\w-]{20,}/g, (value) =>
+    /\d/.test(value) ? replace(value) : value,
+  );
   const providers = [
     /\b(?:gh[pousr]_|npm_)[a-zA-Z0-9]{36}\b/g,
     /\bgithub_pat_\w{60,}\b/g,
     /\bglpat-[\w-]{20,}/g,
     /\b(?:AKIA|ASIA)[A-Z2-7]{16}\b/g,
     /\bAIza[\w-]{35}/g,
-    /\bsk-ant-(?=[\w-]*\d)[\w-]{20,}/g,
     /\bsk-(?!ant-)[\w-]{20,}/g,
     /\b(?:sk|rk)_(?:live|test)_[a-zA-Z0-9]{20,}/g,
     /\bxox[baprs]-[\w-]{20,}/g,
@@ -74,7 +76,7 @@ export function redactSecrets(
   text = text.replace(/((?:^|\s)-u\s+["']?[^\s:'"]+:)([^\s'"]+)/g, credential);
 
   const assigned =
-    /(\b(?:secret|token|password|passphrase|credential|signature|(?:api|private|access|secret)[ _-]?key|(?:access|auth|refresh|api|bearer)[ _-]?token|client[ _-]?secret)["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"',;&]+))/gi;
+    /(\b(?:(?<!\[)secret|token|password|passphrase|credential|signature|(?:api|private|access|secret)[ _-]?key|(?:access|auth|refresh|api|bearer)[ _-]?token|client[ _-]?secret)["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"',;&]+))/gi;
   text = text.replace(assigned, (match, prefix, double, single, bare) => {
     const value = double ?? single ?? bare;
     if (!value || !looksSecret(value)) return match;
