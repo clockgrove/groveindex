@@ -86,12 +86,13 @@ export async function mergeFiles(t: Lance.Table, replacedBefore: number, backgro
       },
     }),
   );
-  return result === false ? { merged: false, deleted: false } : optimized(result);
+  return result === false ? { merged: false, deleted: false, deferred: true } : optimized(result);
 }
 
 /**
  * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
- * temporary file it did not write. A save can add another such batch before the retry.
+ * temporary file it did not write or tries to train on zero vectors. A save can add another
+ * such batch before the retry.
  * Return false when the step must wait for a later look.
  */
 export async function pastNoVectors<T>(
@@ -145,7 +146,10 @@ const optimized = ({ compaction, prune }: Lance.OptimizeStats): Optimized => ({
 });
 
 const foundNoVectors = (error: unknown) =>
-  error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
+  error instanceof Error &&
+  /KMeans cannot train \d+ centroids with 0 vectors\b|Not found: .*[\\/]ivf_\d+\.lance/.test(
+    error.message,
+  );
 
 export const isConflict = (error: unknown) =>
   error instanceof Error &&

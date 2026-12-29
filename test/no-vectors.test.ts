@@ -178,3 +178,30 @@ test("erasure replaces every index including the vector index", async (t) => {
   );
   await search();
 });
+
+test("an empty column permits optimization and erasure after removing the last vector", async (t) => {
+  const { store, table, writes, search } = await fixture(t, true);
+  writes.mock.restore();
+  await store.optimize();
+  await search();
+  assert.deepEqual(await store.erase({ now: true }), { complete: true });
+  const column = store.layout.spaces[0]!.column;
+  assert.equal(
+    (await table.listIndices()).some((i) => i.columns.includes(column)),
+    false,
+  );
+  await search();
+});
+
+test("repeated merge failures leave a lost upkeep unfinished", async (t) => {
+  const { store, attempts, fail, search } = await fixture(t);
+  store["lostUpkeep"] = true;
+  fail(3);
+  await store["tend"](true);
+  assert.deepEqual(attempts, [true, true, true]);
+  assert.equal(store["lostUpkeep"], true);
+  await search();
+  await store.optimize();
+  assert.equal(store["lostUpkeep"], false);
+  await search();
+});

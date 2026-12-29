@@ -432,9 +432,10 @@ export abstract class LanceUpkeep extends LanceErasure {
               if (!exclusive) return;
               try {
                 const { before } = await this.staying(rowsName, t, cutoff);
-                await noted(turn.did, { kind: "merge", table: rowsName, t }, () =>
+                const done = await noted(turn.did, { kind: "merge", table: rowsName, t }, () =>
                   mergeFiles(t, before),
                 );
+                if (done === false) return;
               } finally {
                 await exclusive.release();
               }
@@ -459,9 +460,10 @@ export abstract class LanceUpkeep extends LanceErasure {
         } else {
           if (!(await this.splitLarge(turn, "vectors", cache))) return;
           const { before } = await this.staying("vectors", cache, cutoff);
-          await noted(turn.did, { kind: "merge", table: "vectors", t: cache }, () =>
+          const done = await noted(turn.did, { kind: "merge", table: "vectors", t: cache }, () =>
             compact(cache, this.folderOf("vectors"), before, !now),
           );
+          if (done === false) return;
         }
       }
       // The work above deleted those of the documents table.

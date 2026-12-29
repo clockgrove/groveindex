@@ -9,6 +9,7 @@ export interface Timing {
 
 /** What one call of LanceDB's `optimize` did, beside taking rows into the indexes. */
 export interface Optimized {
+  deferred?: boolean;
   merged: boolean;
   deleted: boolean;
 }
@@ -70,6 +71,7 @@ export async function noted(
   if (done === false) return false;
   if (kind === "indexes" || kind === "erasure" || done === true) return void add(kind);
   if (!done) return;
+  if (done.deferred) return false;
   const { merged, deleted } = done;
   const kinds: Partial<Record<WorkKind, boolean>> = {
     merge: merged,
