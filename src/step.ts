@@ -1626,9 +1626,14 @@ export class FolderSaves {
     const files = new ReadFiles(this.documentLimit);
     const made = new Map<number, Made | "unchanged">();
     let bytes = 0;
+    let split = false;
     for (const row of rows) {
       jobs.add(row.job);
-      if (bytes > this.documentLimit || this.stopping.signal.aborted || this.resting) break;
+      if (this.stopping.signal.aborted || this.resting) break;
+      if (bytes > this.documentLimit) {
+        split = true;
+        break;
+      }
       try {
         const result = await staged("make", () =>
           this.compute(() => this.make(row, files, taken.known, false, undefined, [])),
@@ -1649,7 +1654,7 @@ export class FolderSaves {
         await this.failed(ledger, row, error);
       }
     }
-    return { taken, made };
+    return { taken, made, split };
   }
 
   /** A text input can be read back from its row. Only the media needs a queue file. */
@@ -1781,6 +1786,10 @@ export class FolderSaves {
           resets !== ledger.resets()
         )
           break;
+        // A byte-limited words batch can leave newer short texts behind a long one.
+        // Finish the hosted request already made, then take again so those texts
+        // can share the next request with the older ones.
+        if (first?.split && ahead.size && !ahead.has(row.seq)) break;
         // A newer submission changes the next take. Already queued words can
         // continue concurrently without cutting this group into single writes.
         if (i > 0 && ledger.last() > through) {
