@@ -2865,6 +2865,9 @@
       "DescribeAnswer": {
         "type": "object",
         "properties": {
+          "embedWords": {
+            "type": "boolean"
+          },
           "backend": {
             "type": "string"
           },
@@ -3006,6 +3009,17 @@
       "StatusAnswer": {
         "type": "object",
         "properties": {
+          "shared": {
+            "type": "object",
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["pid"]
+          },
           "collection": {
             "type": "string"
           },
