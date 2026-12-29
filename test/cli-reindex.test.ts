@@ -103,8 +103,8 @@ test("folder reindex switch keeps searches live, syncs the folder, goes back and
   assert.match(result, /building, 4 of 4 documents/);
   assert.match(result, /searches use the new table, 3 of 3 documents/);
   assert.deepEqual(calls.filter((s) => s.includes("passage")).sort(), [
-    "heron passage",
-    "lily passage",
+    "agent\nlily passage",
+    "note.md\nheron passage",
   ]);
   const found = await hit("heron", ...next);
   assert.equal(found.id, "note.md");
@@ -152,6 +152,6 @@ test("folder reindex interrupt commits the current batch and resumes once per pa
   assert.match(await run("reindex", "--start", ...next), /searches use the new table/);
   assert.deepEqual(
     calls.filter((s) => s.includes("passage")).sort(),
-    docs.map((d) => d.markdown).sort(),
+    docs.map((d) => d.id + "\n" + d.markdown).sort(),
   );
 });

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { Index } from "./contract/index-interface.ts";
 import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -78,7 +79,15 @@ export async function reindexFolder(
       folder: {
         progress: (done, total) => progress(`reindex: building, ${done} of ${total} documents`),
         sync: async () => {
-          await indexFolder(index, o.folder, folderOptions(o));
+          // The queued sync asks for missing media even when a file's version is unchanged,
+          // and caches each view for both tables. Queue files need bytes, not read callbacks.
+          const jobs = await index.jobs();
+          const queued: Index = Object.create(index);
+          queued.sync = (request) => jobs.sync(request);
+          Object.defineProperty(queued, "readsViews", { value: false });
+          const result = await indexFolder(queued, o.folder, folderOptions(o));
+          const error = result.errors?.[0]?.error;
+          if (error) throw new GroveIndexError(error.code, error.message);
         },
       },
     });
