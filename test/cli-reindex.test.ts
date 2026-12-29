@@ -59,10 +59,10 @@ async function fixture(t: TestContext) {
     assert.equal(result.code, 0, result.stderr);
     return result.stdout;
   };
-  const put = async (doc: unknown) => {
+  const put = async (doc: unknown, ...flags: string[]) => {
     const file = join(state, "documents.json");
     await writeFile(file, JSON.stringify(doc));
-    await run("put", file);
+    return run("put", file, ...flags);
   };
   async function during(work: () => Promise<void>) {
     const building = run("reindex", "--start", ...next);
@@ -124,17 +124,26 @@ test("folder reindex missing pushed PNG waits for a resend or explicit switch", 
   const { run, put, next, folder } = await fixture(t);
   await writeFile(join(folder, "note.md"), "lilies");
   await run("index");
-  await put({
+  const png = {
     id: "pushed",
     mediaType: "image/png",
-    bytes: Buffer.from("stone bridge").toString("base64"),
-  });
+    bytes:
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+  };
+  await put(png);
   assert.match(await run("reindex", ...next), /missing: 1 documents.*pushed/);
   const result = await run("reindex", "--start", ...next);
   assert.match(result, /waiting for documents/);
   assert.match(result, /missing: 1 documents.*pushed/);
   assert.match(result, /gidx put.*gidx index --feed.*gidx index --url-file/);
   assert.match(await run("reindex", "--switch", ...next), /searches use the new table/);
+  assert.match(await put(png, ...next), /1 written/);
+  const example = join(folder, "example.png");
+  await writeFile(example, Buffer.from(png.bytes, "base64"));
+  assert.equal(
+    JSON.parse(await run("find", "--like", example, "--json", ...next)).hits[0].id,
+    "pushed",
+  );
 });
 
 test("folder reindex interrupt commits the current batch and resumes once per passage", async (t) => {

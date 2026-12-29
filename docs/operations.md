@@ -255,7 +255,7 @@ gidx reindex --folder ./library --embedder scripted --text-url http://127.0.0.1:
 
 Keep searching with the old options until the command reports the switch. Another start shows progress while the first holds the folder lock. Ctrl+C lets the current batch finish. Run the same command again to continue.
 
-The command embeds stored text, including pushed Markdown, then syncs the folder once to read pictures and sound and remove files that disappeared. If media is still missing, it lists the ids and exits successfully. Send pushed documents again with `gidx put`. Repeat the original `gidx index --feed` or `gidx index --url-file` for feeds or pages. Resume with `--start`, or use the same target options with `--switch` to switch without the missing media.
+The command embeds stored text, including pushed Markdown, then syncs the folder once to read pictures and sound and remove files that disappeared. If media is still missing, it lists the ids and exits successfully. Resume with `--start` after restoring missing files, or use the same target options with `--switch` to switch without the missing media. Then send pushed documents again with `gidx put` and the new options. Repeat the original `gidx index --feed` or `gidx index --url-file` with the new options for feeds or pages.
 
 After the switch, search with the new options. Run `gidx reindex --folder <dir> --back` with the earlier options to catch up and switch back. Run `gidx reindex --folder <dir> --finish` to discard the inactive table and free its space.
 

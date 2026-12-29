@@ -121,7 +121,7 @@ Each group below has a table of its options. [Hosted embedders](hosted.md) and [
 - **Models of a local index.** With the default `siglip2`, SigLIP 2 embeds images and [Bekko](models.md) embeds document and transcript passages. The CLAP audio space and the chosen speech model are added once all of their files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 - **Reranker.** With `--reranker bundled`, a MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten documents of a words search before the limit applies. It is refused beside a hosted embedder or space: use `none` or a hosted reranker there.
 
-The same embedder options go on every command that opens the index: indexing, searching and `gidx mcp`. An index answers only with the embedders it was built with, so after changing one, run `gidx index --rebuild`.
+The same embedder options go on every command that opens the index: indexing, searching and `gidx mcp`. To change them, give [`gidx reindex`](#gidx-reindex) the next options. Keep searching with the current options until the switch.
 
 - **`--text-url` and `--text-model`** go together, on a local index or `gidx serve`. They are refused with `--server`, with `--space` and with a hosted `--embedder`.
 - **A hosted `--space`** cuts [passages by characters](documents.md#views), for cost estimates and for indexing. SigLIP 2 still embeds text beside it, and Bekko is left out.
@@ -240,7 +240,7 @@ The last three choose the browser that [web indexing](#index-web-pages) captures
 
 After setup, video and audio other than WAV are indexed with the installed FFmpeg; nothing is fetched while indexing. Scanned PDFs and images (`png`, `jpg`, `jpeg`, `webp`, `gif`) are read by OCR in English on this machine with no setup: GroveConvert's install carries the OCR data.
 
-Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Speech is transcribed in the language `--language` names; without it, Whisper detects each recording's language from its first 30 seconds.
+Once installed, the audio models are used by every command that opens the local index. For an index built before they were installed, run `gidx reindex --start` with the new options. Speech is transcribed in the language `--language` names; without it, Whisper detects each recording's language from its first 30 seconds.
 
 ### gidx index
 

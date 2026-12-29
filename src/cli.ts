@@ -15,7 +15,7 @@ import type { Index } from "./contract/index-interface.ts";
 import type { Snapshot, SomeDocuments } from "./contract/backup.ts";
 import type { BackupSettings } from "./folder-copy.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
-import { reindexFolder } from "./folder-reindex.ts";
+import { receiveMissing, reindexFolder } from "./folder-reindex.ts";
 import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import { REINDEX_ACTIONS } from "./routes.ts";
 import type { IndexStatus, ServerRun } from "./contract/status.ts";
@@ -1157,8 +1157,10 @@ export function build(io: Io): Command {
           process.env.LANCEDB_LOG ??=
             "warn,lance_index::vector::kmeans=error,lance::index::vector::builder=error";
         }
-        const index = await openSurfaceIndex(g);
+        const opened = await openSurfaceIndex(g);
         try {
+          const index =
+            (web || feeds) && !o.rebuild && !o.dryRun ? await receiveMissing(opened) : opened;
           if (web) {
             const capture = surfaceCapture(g);
             const options = {
@@ -1247,7 +1249,7 @@ export function build(io: Io): Command {
           );
           refuseFailed("errors" in r ? r.errors : []);
         } finally {
-          await closeIndex(index);
+          await closeIndex(opened);
         }
       },
     );
@@ -1323,6 +1325,10 @@ export function build(io: Io): Command {
         }
         const index = await openSurfaceIndex(g);
         try {
+          await receiveMissing(
+            index,
+            documents.map((d) => d.id),
+          );
           const r = await index.put(documents, options);
           if ("job" in r) return await reportJob(g, index, r.job, o.wait);
           print(
@@ -1389,7 +1395,7 @@ export function build(io: Io): Command {
       const lines = "spaces" in result && !result.job ? planLines(result) : reindexLines(result);
       if (result.missing)
         lines.push(
-          "Send missing media again with gidx put, gidx index --feed or gidx index --url-file. To switch without it, run gidx reindex --switch.",
+          "To switch without missing media, run gidx reindex --switch with the same options. After the switch, send it again with gidx put, gidx index --feed or gidx index --url-file.",
         );
       print(g, result, lines.join("\n"));
       return;

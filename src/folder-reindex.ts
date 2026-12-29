@@ -32,6 +32,33 @@ function active(record: EmbedderRecord, available: Embedder[]): Embedder {
   };
 }
 
+// The queued sync asks for missing media even when a version is unchanged, and
+// caches each view for both tables. Queue files need bytes, not read callbacks.
+async function queuedSync(index: LocalIndex): Promise<Index> {
+  const jobs = await index.jobs();
+  const queued: Index = Object.create(index);
+  queued.sync = (request) => jobs.sync(request);
+  Object.defineProperty(queued, "readsViews", { value: false });
+  return queued;
+}
+
+const foregroundHooks = { calm: async () => () => {}, switched: async () => {} };
+
+/** An unchanged document sent again after --switch can still lack media. */
+export async function receiveMissing(index: Index, paths?: string[]): Promise<Index> {
+  if (!(index instanceof LocalIndex) || !index.lanceStore) return index;
+  const store = index.lanceStore;
+  const driver = new Reindex({
+    store,
+    current: index.spaces,
+    collection: index.collection,
+    ...foregroundHooks,
+  });
+  if (!(await driver.receiveMissing(paths))) return index;
+  store.reindex = driver;
+  return paths ? index : queuedSync(index);
+}
+
 export async function reindexFolder(
   o: SurfaceOptions,
   action: ReindexAction | undefined,
@@ -65,8 +92,9 @@ export async function reindexFolder(
   const store = index.lanceStore!;
   const controller = new AbortController();
   const interrupt = () => controller.abort();
-  const held = action && tryLock(dir, "reindex");
+  let held;
   try {
+    held = action && tryLock(dir, "reindex");
     if (!(await store.counts()))
       throw new GroveIndexError("conflict", "The active table changed. Run reindex again.");
     const driver = new Reindex({
@@ -74,18 +102,11 @@ export async function reindexFolder(
       current,
       collection: index.collection,
       ...(next && { next }),
-      calm: async () => () => {},
-      switched: async () => {},
+      ...foregroundHooks,
       folder: {
         progress: (done, total) => progress(`reindex: building, ${done} of ${total} documents`),
         sync: async () => {
-          // The queued sync asks for missing media even when a file's version is unchanged,
-          // and caches each view for both tables. Queue files need bytes, not read callbacks.
-          const jobs = await index.jobs();
-          const queued: Index = Object.create(index);
-          queued.sync = (request) => jobs.sync(request);
-          Object.defineProperty(queued, "readsViews", { value: false });
-          const result = await indexFolder(queued, o.folder, folderOptions(o));
+          const result = await indexFolder(await queuedSync(index), o.folder, folderOptions(o));
           const error = result.errors?.[0]?.error;
           if (error) throw new GroveIndexError(error.code, error.message);
         },

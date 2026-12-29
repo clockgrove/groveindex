@@ -200,6 +200,7 @@ const aheadOf = (store: LanceStore) => stagedStore(store, (write) => locked(stor
 
 /** Documents of the index as the next embedders take them: text is cut again only where it is too long for them. */
 export class Remake {
+  readonly folderPaths = new Set<string>();
   private readonly parts: { record: Held; pieces: Piece[] }[] = [];
   /** The rows that go over as they are. */
   private readonly plain: Held[] = [];
@@ -244,6 +245,7 @@ export class Remake {
       const whole = own ? holdingAll(record, byPath.get(record.path)!) : undefined;
       // A passage model takes the passages alone, and any other the text they hold as well.
       if (whole && model) continue;
+      if (record._origin === "folder") made.folderPaths.add(record.path as string);
       if (record._row !== "part") made.plain.push(record);
       else if (SEGMENT.test(record.key as string)) {
         // A part that a space's job cut of a clip is that space's alone.
@@ -415,6 +417,7 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
         const parts = pieces.get(of.path) ?? [];
         if (
           store.reindex?.folderBuild &&
+          !made.folderPaths.has(of.path) &&
           parts.some(
             (p) =>
               p.modality !== "text" &&
@@ -587,6 +590,21 @@ export class Reindex {
   /** The next embedders failed for a save, which stands without them. */
   failedSave() {
     this.savesAfter = Date.now() + RETRY_MS;
+  }
+
+  /** A new CLI process has no in-memory comparison after an explicit switch. */
+  async receiveMissing(paths?: string[]): Promise<boolean> {
+    const job = await this.job();
+    if (!job?.anyway || job.open || job.table !== this.store.layout.rowsName) return false;
+    const tree = this.o.collection;
+    const missing = new Set<string>();
+    for (const page of paths ? pagesOf(new Map([[tree, paths]])) : [undefined]) {
+      const rows = await this.store.withoutVector(job.table, this.takes(this.o.current), page);
+      for (const row of rows.values()) if (row.tree === tree) missing.add(row.path);
+    }
+    if (!missing.size) return false;
+    this.looked = { lacking: 0, missing: new Map([[tree, missing]]), at: Date.now(), tookMs: 0 };
+    return true;
   }
 
   /** The documents of a collection that a sync has to send again for their media. */
