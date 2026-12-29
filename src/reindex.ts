@@ -460,8 +460,8 @@ export interface ReindexOptions {
   next?: Embedder[];
   blobs?: BlobSource;
   source?: Source;
-  /** Holds new saves back until it is called again. */
-  calm: () => Promise<() => void>;
+  /** Returns the release function, or nothing if the drain timed out and saves resumed. */
+  calm: (limitMs: number) => Promise<(() => void) | undefined>;
   /** Has the program serve the table that counts now. */
   switched: () => Promise<void>;
   onStep?: (job: string, op: Operation) => void;
@@ -938,7 +938,9 @@ export class Reindex {
       return Math.max(LOOK_MS, 10 * (this.looked?.tookMs ?? 0));
     }
     if (!this.held) {
-      this.held = { release: await this.o.calm(), until: Date.now() + CALM_MS };
+      const release = await this.o.calm(CALM_MS);
+      if (!release) return CALM_MS;
+      this.held = { release, until: Date.now() + CALM_MS };
       return 0;
     }
     const switched = await locked(store, async () => {

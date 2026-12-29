@@ -293,20 +293,27 @@ export class LocalIndex implements Index {
       current.watchReindex(other, {
         ...(current.state.o.source && { source: current.state.o.source }),
         ...(current.state.blobs && { blobs: current.state.blobs }),
-        calm: async () => {
+        calm: async (limitMs) => {
           const { promise, resolve } = Promise.withResolvers<void>();
           waiting = promise;
-          // Let conversions and queued saves finish before the driver compares tables again.
-          if (writing && !closing) {
-            await new Promise<void>((done) => {
-              drained = done;
-            });
-            drained = undefined;
-          }
-          return () => {
+          const release = () => {
             waiting = undefined;
             resolve();
           };
+          // Never retire the writer while a conversion or queued save still needs it.
+          if (writing && !closing) {
+            const drain = Promise.withResolvers<void>();
+            drained = drain.resolve;
+            const timer = setTimeout(drained, limitMs);
+            await drain.promise;
+            clearTimeout(timer);
+            drained = undefined;
+            if (writing) {
+              release();
+              return undefined;
+            }
+          }
+          return release;
         },
         switched: async () => {
           const before = current;
