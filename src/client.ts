@@ -256,16 +256,15 @@ function socketTransport(socketPath: string) {
     return { dispatcher, fetch };
   }
   let agent: ReturnType<typeof connect> | undefined;
-  let closed = false;
+  let closing: Promise<void> | undefined;
   return {
     async fetch(...[input, init]: Parameters<ClientFetch>) {
-      if (closed) throw new GroveIndexError("unavailable", "The socket client is closed.");
+      if (closing) throw new GroveIndexError("unavailable", "The socket client is closed.");
       const { dispatcher, fetch } = await (agent ??= connect());
       return fetch(input, { ...init, dispatcher });
     },
-    async close() {
-      closed = true;
-      await (await agent)?.dispatcher.close();
+    close() {
+      return (closing ??= agent?.then(({ dispatcher }) => dispatcher.close()) ?? Promise.resolve());
     },
   };
 }
