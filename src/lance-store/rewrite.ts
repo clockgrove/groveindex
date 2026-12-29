@@ -5,8 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Lance from "@lancedb/lancedb";
 import { type Fragment, manifestFiles, newest } from "../lance-files.ts";
-import type { UpkeepWork } from "../telemetry.ts";
-import { FRAGMENT_ROWS, type Turn, pruneTable } from "./compact.ts";
+import { FRAGMENT_ROWS, type Turn, pastNoVectors, pruneTable } from "./compact.ts";
 import type { Removal } from "../removal.ts";
 import { updateIndexes, waitingLimit } from "./indexes.ts";
 import { buildIndex } from "./build-vector.ts";
@@ -168,8 +167,13 @@ export abstract class LanceRewrite extends LanceSearch {
   }
 
   protected async refresh(turn: Turn, table: string, t: Lance.Table) {
-    await noted(turn.did, { kind: "indexes", table, t }, () =>
-      this.rework(t, { index: table, refresh: true }),
+    return noted(turn.did, { kind: "indexes", table, t }, () =>
+      pastNoVectors(
+        t,
+        0,
+        () => this.rework(t, { index: table, refresh: true }),
+        () => this.alone(turn),
+      ),
     );
   }
 
@@ -248,7 +252,7 @@ export abstract class LanceRewrite extends LanceSearch {
       } finally {
         await held.release();
       }
-      await this.refresh(turn, table, t);
+      if ((await this.refresh(turn, table, t)) === false) return false;
     }
   }
 
@@ -269,16 +273,13 @@ export abstract class LanceRewrite extends LanceSearch {
   }
 
   /** As `pruneTable`, which also takes new rows into the indexes: their size is measured again. */
-  protected async pruned(name: string, t: Lance.Table, cutoff: number, alone: boolean) {
+  protected async pruned(t: Lance.Table, cutoff: number, turn: Turn | "alone") {
     try {
       // A save may be recording the file it is about to delete from. Never touch a
       // document row outside its lock to work around a vector-less batch.
-      return await pruneTable(
-        t,
-        cutoff,
-        alone,
-        name === "vectors" ? undefined : () => this.rework(t, { index: name }),
-      );
+      return turn === "alone"
+        ? await pruneTable(t, cutoff, true)
+        : await pruneTable(t, cutoff, false, () => this.alone(turn));
     } finally {
       this.usage = undefined;
     }
@@ -288,17 +289,12 @@ export abstract class LanceRewrite extends LanceSearch {
    * Deletes the versions of a table that were replaced before `cutoff` and that no search reads.
    * With `alone`, the caller holds the step lock.
    */
-  protected async pruneHeld(
-    did: UpkeepWork[],
-    name: string,
-    cutoff: number,
-    alone = false,
-  ): Promise<void> {
+  protected async pruneHeld(turn: Turn, name: string, cutoff: number, alone = false) {
     const t = await this.table(name, "read");
     if (!t) return;
     const staying = await this.staying(name, t, cutoff);
-    await noted(did, { kind: "versions", table: name, t }, () =>
-      this.pruned(name, t, alone ? staying.alone : staying.before, alone),
+    return noted(turn.did, { kind: "versions", table: name, t }, () =>
+      this.pruned(t, alone ? staying.alone : staying.before, alone ? "alone" : turn),
     );
   }
 
@@ -328,10 +324,12 @@ export abstract class LanceRewrite extends LanceSearch {
           cutoffs.set(name, { t, at });
         }
         if (left) continue;
-        for (const [table, { t, at }] of cutoffs)
-          await noted(turn.did, { kind: "versions", table, t }, () =>
-            this.pruned(table, t, at, true),
+        for (const [table, { t, at }] of cutoffs) {
+          const done = await noted(turn.did, { kind: "versions", table, t }, () =>
+            this.pruned(t, at, "alone"),
           );
+          if (done === false) return false;
+        }
         return true;
       } finally {
         await alone.release();

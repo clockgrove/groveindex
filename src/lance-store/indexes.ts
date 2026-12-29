@@ -1,6 +1,7 @@
 /** The indexes of the documents table, and when they are due. */
 import type * as Lance from "@lancedb/lancedb";
-import { behind, foundNoVectors, NO_MERGE } from "./compact.ts";
+import { VECTOR_COLUMN_PREFIX } from "../store.ts";
+import { behind, NO_MERGE } from "./compact.ts";
 import { LanceReads } from "./reads.ts";
 
 /**
@@ -56,28 +57,38 @@ export function indexFor(lance: typeof Lance, column: string): Lance.Index {
   const { Index } = lance;
   if (column === "_searchText") return Index.fts(FULL_TEXT);
   if (column === "_row") return Index.bitmap();
-  return column.startsWith("vec_") ? vectorIndexOf(lance) : Index.btree();
+  return column.startsWith(VECTOR_COLUMN_PREFIX) ? vectorIndexOf(lance) : Index.btree();
 }
+
+const hasVector = async (table: Lance.Table, column: string) =>
+  (
+    await table
+      .query()
+      .where(`array_element(${column}, 1) IS NOT NULL`)
+      .select(["key"])
+      .limit(1)
+      .toArray()
+  ).length > 0;
 
 export async function updateIndexes(lance: typeof Lance, table: Lance.Table, column?: string) {
   // Between ranges, bring in just the rows outside the indexes. Only the
   // final replacement must discard every previous index entry.
   if (column === "--refresh") {
-    try {
-      await table.optimize({
-        cleanupOlderThan: new Date(0),
-        compactionOptions: NO_MERGE,
-      });
-      return;
-    } catch (error) {
-      // No vector in the new rows. Rebuild without writing a dummy row.
-      if (!foundNoVectors(error)) throw error;
-      column = undefined;
-    }
+    // Only the parent can take the step lock to recover a vectorless batch.
+    await table.optimize({
+      cleanupOlderThan: new Date(0),
+      compactionOptions: NO_MERGE,
+    });
+    return;
   }
-  const columns = column ? [column] : (await table.listIndices()).map((i) => i.columns[0]!);
-  for (const field of columns)
-    await table.createIndex(field, { config: indexFor(lance, field), replace: true });
+  if (column) return table.createIndex(column, { config: indexFor(lance, column), replace: true });
+  for (const { name, columns } of await table.listIndices()) {
+    const field = columns[0]!;
+    // Erasure must discard the old index even when there is nothing left to train on.
+    if (field.startsWith(VECTOR_COLUMN_PREFIX) && !(await hasVector(table, field)))
+      await table.dropIndex(name);
+    else await table.createIndex(field, { config: indexFor(lance, field), replace: true });
+  }
 }
 
 export abstract class LanceIndexes extends LanceReads {
@@ -96,7 +107,7 @@ export abstract class LanceIndexes extends LanceReads {
       const stats = index && (await t.indexStats(index.name));
       if (
         stats
-          ? (stats.numIndices ?? 1) > INDEX_PARTS || behind(stats)
+          ? ((stats.numIndices ?? 1) > INDEX_PARTS || behind(stats)) && (await hasVector(t, column))
           : // `IS NOT NULL` on the column itself takes seconds once some rows have no vector.
             (await t.countRows(`array_element(${column}, 1) IS NOT NULL`)) >= least
       )
