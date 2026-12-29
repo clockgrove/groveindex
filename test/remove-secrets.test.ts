@@ -97,7 +97,8 @@ test("opening settings", async (t) => {
   const result = await client.put({ id: "html", ...html });
   assert.equal(Reflect.get(result, "secretsRemoved"), 1);
   const saved = await client.get({ id: "html", text: true });
-  assert.ok(saved?.text?.content.includes("[secret]"));
+  assert.ok(saved?.text);
+  assert.ok(saved.text.content.includes("[secret]"));
   assert.ok(!saved.text.content.includes(sample));
 });
 
