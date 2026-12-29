@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { PNG } from "pngjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { cleanup } from "./helpers/fixture.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
@@ -148,9 +149,7 @@ describe("README checked blocks", () => {
       GIDX_CLI: CLI,
     };
   });
-  after(async () => {
-    await rm(dir, { recursive: true, force: true });
-  });
+  after(() => cleanup(dir));
 
   it("has at least one sh block and exactly one ts block", () => {
     assert.ok(shBlocks.length >= 1);
