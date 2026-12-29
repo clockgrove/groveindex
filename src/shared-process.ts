@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { globals, globalOptions } from "./cli.ts";
+import { globalOptions } from "./cli.ts";
 import { GroveIndexError } from "./errors.ts";
 import { createKey } from "./keys.ts";
 import { hold } from "./ledger-lock.ts";
@@ -10,6 +10,7 @@ import { localTextEmbedder } from "./local-endpoint.ts";
 import { type RunningServer, startServer } from "./server.ts";
 import type { RecordFile, Start } from "./shared.ts";
 
+// IPC bridges the gap before the first socket connects, even if the starter dies.
 const armed = Promise.withResolvers<void>();
 process.once("disconnect", armed.resolve);
 const send = (message: unknown) => {
@@ -23,7 +24,7 @@ async function run({ base, settings }: Start) {
   let directory: string | undefined;
   const record = base + ".json";
   try {
-    const root = globalOptions({ stdout: () => {}, stderr: () => {} });
+    const { program: root, globals } = globalOptions({ stdout: () => {}, stderr: () => {} });
     for (const [name, value] of Object.entries(settings))
       root.setOptionValueWithSource(name, value, "cli");
     const o = globals(root);
@@ -54,7 +55,8 @@ async function run({ base, settings }: Start) {
       shared: { armed: armed.promise, stop: stopped.resolve },
     });
     const data: RecordFile = { pid: process.pid, key: secret, socket };
-    const temporary = record + "." + process.pid;
+    const temporary = record + ".tmp";
+    await rm(temporary, { force: true });
     await writeFile(temporary, JSON.stringify(data), { mode: 0o600, flag: "wx" });
     await rename(temporary, record);
     send({ ready: true });

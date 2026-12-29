@@ -667,8 +667,8 @@ class DeviceCommand extends Command {
   }
 }
 
-export function globalOptions(io: Io): Command {
-  return new DeviceCommand("gidx")
+export function globalOptions(io: Io) {
+  const program = new DeviceCommand("gidx")
     .description(
       "Index and search images, audio, video and documents in a folder, podcast feeds and web pages, by words or by example.",
     )
@@ -753,9 +753,7 @@ export function globalOptions(io: Io): Command {
     .option("--json", "print JSON")
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
-}
 
-function parsers() {
   const hosted = (
     flag: string,
     name: string,
@@ -906,12 +904,11 @@ function parsers() {
       ...(g.allowRetention === true && { retention: "provider-terms" as const }),
     };
   };
-  return { globals, hosted };
+  return { program, globals, hosted };
 }
-export const { globals, hosted } = parsers();
 
 export function build(io: Io): Command {
-  const program = globalOptions(io);
+  const { program, globals, hosted } = globalOptions(io);
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
     // To show a local index's job starts no work, which the command would then wait for.
     const shown = () =>

@@ -49,6 +49,11 @@ const KEY_ENV = {
 
 type RerankerRoute = keyof typeof KEY_ENV;
 
+export function rerankerKeyEnv(name: string): string | undefined {
+  const route = name.split("/")[0]!;
+  return Object.hasOwn(KEY_ENV, route) ? KEY_ENV[route as RerankerRoute] : undefined;
+}
+
 /** Any reranking model of a route, or a decision model in `HOSTED_RERANKERS`. */
 export type HostedRerankerName =
   | `gateway/${string}/${string}`

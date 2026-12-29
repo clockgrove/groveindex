@@ -7,6 +7,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { globalOptions } from "./cli.ts";
 import { type GroveIndexClient, type GroveIndexClientOptions, socketTransport } from "./client.ts";
 import { GroveIndexError } from "./errors.ts";
+import { rerankerKeyEnv } from "./hosted/reranker.ts";
+import { checkVideoOptions } from "./media.ts";
 import { ASK_MS, hold } from "./ledger-lock.ts";
 import { defaultModelsDir, defaultStateDir } from "./paths.ts";
 import { readSettings } from "./serve-settings.ts";
@@ -68,7 +70,7 @@ function unavailable(cause: unknown) {
 }
 
 function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv) {
-  const root = globalOptions({ stdout: () => {}, stderr: () => {} });
+  const { program: root } = globalOptions({ stdout: () => {}, stderr: () => {} });
   const serve = root.command("shared").option("--convert-with <id>");
   for (const [name, value] of Object.entries(o)) {
     if (name === "backend" || value === undefined) continue;
@@ -100,23 +102,34 @@ function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv) {
   }
   if (!o.folder) throw new GroveIndexError("invalid_input", "A shared index needs a folder.");
   readSettings(serve, env);
-  const settings = serve.optsWithGlobals<SharedOptions>();
+  const { serverKeyEnv: _, ...settings } = serve.optsWithGlobals<
+    SharedOptions & { serverKeyEnv: string }
+  >();
+  const video = checkVideoOptions({
+    sceneThreshold: settings.sceneThreshold,
+    frameEveryS: settings.frameEvery,
+  });
+  settings.sceneThreshold = video.sceneThreshold;
+  settings.frameEvery = video.frameEveryS;
+  if (settings.reranker) settings.rerankerKeyEnv ??= rerankerKeyEnv(settings.reranker);
   if (settings.device && !["auto", "cpu"].includes(settings.device))
     throw new GroveIndexError("invalid_input", "Choose auto or cpu for device.");
-  delete (settings as { serverKeyEnv?: string }).serverKeyEnv;
-  settings.state = resolve(settings.state ?? defaultStateDir(env));
+  const state = resolve(settings.state ?? defaultStateDir(env));
   settings.models = resolve(settings.models ?? defaultModelsDir(env));
   settings.embedWords ??= true;
   const index = resolve(settings.index ?? join(o.folder, ".gidx"));
-  return { ...settings, index, collection: settings.collection ?? "default" };
+  return { ...settings, state, index, collection: settings.collection ?? "default" };
 }
 
 async function address(o: SharedOptions, version: string) {
   const env = { ...process.env };
   const settings = resolveOptions(o, env);
+  // Only the digest includes key values. The record has a separate, per-run write key.
   const keys: NodeJS.ProcessEnv = Object.create(null);
   for (const [name, value] of Object.entries(settings))
     if (name.endsWith("KeyEnv") && typeof value === "string") keys[value] = env[value];
+  // Keep the starter's environment, replacing GroveIndex defaults used by lower layers
+  // with their values at open, including on a later restart.
   for (const name of Object.keys(env)) if (name.startsWith("GROVEINDEX_")) delete env[name];
   Object.assign(env, keys, {
     GROVEINDEX_MODELS: settings.models,
@@ -127,7 +140,7 @@ async function address(o: SharedOptions, version: string) {
     GROVEINDEX_VARIANT: process.env.GROVEINDEX_VARIANT,
   });
   try {
-    const dir = join(settings.state!, "shared");
+    const dir = join(settings.state, "shared");
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const stat = await lstat(dir);
     if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()))
@@ -175,6 +188,9 @@ async function connect(base: string) {
       return {
         record,
         transport,
+        invalidate() {
+          gone = true;
+        },
         get gone() {
           return gone;
         },
@@ -227,6 +243,8 @@ async function acquire(start: Start, env: NodeJS.ProcessEnv) {
     for (;;) {
       const opened = await connect(start.base);
       if (opened) return opened;
+      // The starter holds the election until its connection is established. The
+      // child owns the other lock, which survives the loss of the starter.
       const election = hold(start.base + ".start.lock");
       if (election) {
         try {
@@ -267,7 +285,9 @@ export async function sharedClient(
     fetch: async (input, init) => {
       if (closed) throw Error("Index closed");
       if (current.gone) {
-        opening ??= acquire(start, env)
+        opening ??= current.transport
+          .close()
+          .then(() => acquire(start, env))
           .then((next) => (current = next))
           .finally(() => {
             opening = undefined;
@@ -276,7 +296,13 @@ export async function sharedClient(
       }
       const options = init as Parameters<typeof current.transport.fetch>[1];
       options.headers.authorization = "Bearer " + current.record.key;
-      return current.transport.fetch(String(input), options) as unknown as Promise<Response>;
+      const connection = current;
+      try {
+        return (await connection.transport.fetch(String(input), options)) as unknown as Response;
+      } catch (error) {
+        connection.invalidate();
+        throw error;
+      }
     },
   });
   return Object.assign(client, {
