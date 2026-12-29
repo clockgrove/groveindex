@@ -15,6 +15,23 @@ const rows: [string, string, string][] = [
     "\nafter",
   ],
   ["token=", token, ";"],
+  ["https://", token, "@github.com/o/r.git"],
+  ["curl -u ", "sk_live_" + "abc1".repeat(6), ":"],
+  ["https://[secret:0123456789]:", "hunter2", "@example.com"],
+  ['password = "', "abc123 " + token + " def456", '"'],
+  ["DB_PASSWORD=", "hunter2abc", ""],
+  ["GITHUB_TOKEN=", "abc123def456", ""],
+  ["OPENAI_API_KEY=", "abc123def456", ""],
+  ["aws_secret_access_key = ", "ab12cd34", ""],
+  ["dbPassword=", "hunter2abc", ""],
+  ["[the file](https://x.com/a?token=", "abc123", ") for more"],
+  ["(password=", "abc(123)", ")"],
+  ["[token=", "abc123", "]"],
+  ["{token=", "abc123", "}"],
+  ["https://example.com/a?signature=", "abc123", "#section"],
+  ["https://example.com/a?X-Amz-Signature=", "abc123", "#section"],
+  ["https://example.com/a?X-Goog-Signature=", "abc123", "#section"],
+  ["[link](https://example.com/?sig=", "abc123", ")"],
   ["(", "github_pat_" + "ab_1".repeat(15), ")"],
   ["use ", "npm_" + "ab1".repeat(12), "."],
   ["id ", "AKIA" + "AZ27".repeat(4), "!"],
@@ -77,6 +94,8 @@ test("unchanged text includes stand-ins and ordinary identifiers", () => {
     "sha256:" + "abcd1234".repeat(8),
     "abcd1234".repeat(5),
     "The token economy grew.",
+    "Universal basic income is a basic human right.",
+    "Use a bearer key here.",
     "https://example.com/a?page=2",
     "password = simple",
     "sk-ant-" + "a".repeat(25),
@@ -116,9 +135,11 @@ test("large prose is unchanged", { timeout: 10000 }, async (t) => {
     `
     const { parentPort, workerData } = require("node:worker_threads");
     import(workerData).then(({ redactSecrets }) => {
-      const text = "The token economy grew. The next page explains how. ".repeat(22000).slice(0, 1024 * 1024);
+      const text = "The token economy grew. The next page explains how. Universal basic income is a basic human right. Use a bearer key here. ".repeat(22000).slice(0, 1024 * 1024);
       const result = redactSecrets(text);
-      parentPort.postMessage([result.text === text, result.removed]);
+      const run = "eyJ-".repeat(256 * 1024);
+      const repeated = redactSecrets(run);
+      parentPort.postMessage([result.text === text, result.removed, repeated.text === run, repeated.removed]);
     });
   `,
     { eval: true, workerData: new URL("../src/secrets.ts", import.meta.url).href },
@@ -126,5 +147,5 @@ test("large prose is unchanged", { timeout: 10000 }, async (t) => {
   t.after(async () => {
     await worker.terminate();
   });
-  assert.deepEqual(await once(worker, "message"), [[true, 0]]);
+  assert.deepEqual(await once(worker, "message"), [[true, 0, true, 0]]);
 });

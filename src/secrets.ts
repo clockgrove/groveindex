@@ -4,8 +4,7 @@ function standIn(value: string): boolean {
   return (
     /^(?:[$<{[(%]|(?:process|env|os)\.|(?:your|my|example|changeme)-)/i.test(value) ||
     /^(.)\1*$/u.test(value) ||
-    value.includes("[secret:") ||
-    value.includes("[secret]")
+    /\[secret(?::[a-f0-9]{10})?\]/.test(value)
   );
 }
 
@@ -17,24 +16,32 @@ function looksSecret(value: string): boolean {
 }
 
 // Pair markers in one scan even if many BEGIN lines have no matching END.
-function privateKeys(text: string, replace: (value: string) => string): string {
+function privateKeys(text: string, record: (start: number, value: string) => void): void {
   const markers = /-----(BEGIN|END) ((?:[A-Z0-9]+ )*PRIVATE KEY)-----/g;
   let start = 0;
   let label: string | undefined;
-  let copied = 0;
-  let result = "";
   for (const marker of text.matchAll(markers)) {
     if (marker[1] === "BEGIN") {
       start = marker.index;
       label = marker[2];
     } else if (label === marker[2]) {
       const end = marker.index + marker[0].length;
-      result += text.slice(copied, start) + replace(text.slice(start, end));
-      copied = end;
+      record(start, text.slice(start, end));
       label = undefined;
     }
   }
-  return result + text.slice(copied);
+}
+
+// Bare values may contain balanced brackets inside surrounding markup.
+function bareValue(value: string): string {
+  const closing: string[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const char = value.charAt(i);
+    const open = "([{".indexOf(char);
+    if (open >= 0) closing.push(")]}".charAt(open));
+    else if (")]}".includes(char) && closing.pop() !== char) return value.slice(0, i);
+  }
+  return value;
 }
 
 /** Replace known secret formats locally, counting each occurrence. */
@@ -42,19 +49,16 @@ export function redactSecrets(
   text: string,
   { key }: { key?: Uint8Array } = {},
 ): { text: string; removed: number } {
-  let removed = 0;
-  function replace(value: string): string {
-    if (standIn(value)) return value;
-    removed++;
-    if (key === undefined) return "[secret]";
-    const hash = createHmac("sha256", key).update(value).digest("hex").slice(0, 10);
-    return `[secret:${hash}]`;
+  // Match the original text so a nested token cannot hide part of a password.
+  const matches: { start: number; value: string }[] = [];
+  function record(start: number, value: string) {
+    if (value && !standIn(value)) matches.push({ start, value });
   }
 
-  text = privateKeys(text, replace);
-  text = text.replace(/\bsk-ant-[\w-]{20,}/g, (value) =>
-    /\d/.test(value) ? replace(value) : value,
-  );
+  privateKeys(text, record);
+  for (const match of text.matchAll(/\bsk-ant-[\w-]{20,}/g)) {
+    if (/\d/.test(match[0])) record(match.index, match[0]);
+  }
   const providers = [
     /\b(?:gh[pousr]_|npm_)[a-zA-Z0-9]{36}\b/g,
     /\bgithub_pat_\w{60,}\b/g,
@@ -64,28 +68,52 @@ export function redactSecrets(
     /\bsk-(?!ant-)[\w-]{20,}/g,
     /\b(?:sk|rk)_(?:live|test)_[a-zA-Z0-9]{20,}/g,
     /\bxox[baprs]-[\w-]{20,}/g,
+    /(?<![\w-])eyJ[\w-]*\.[\w-]+\.[\w-]+/g,
   ];
-  for (const format of providers) text = text.replace(format, replace);
-  text = text.replace(/\beyJ[\w-]*\.[\w-]+\.[\w-]+/g, replace);
-
-  function credential(_match: string, prefix: string, value: string): string {
-    return prefix + replace(value);
+  for (const format of providers) {
+    for (const match of text.matchAll(format)) record(match.index, match[0]);
   }
-  text = text.replace(/(:\/\/[^\s/:@?#]*:)([^\s/@?#]+)(?=@)/g, credential);
-  text = text.replace(/(\b(?:Bearer|Basic)[ \t]+)([\w.+~/-]+=*)/gi, credential);
-  text = text.replace(/((?:^|\s)-u\s+["']?[^\s:'"]+:)([^\s'"]+)/g, credential);
+
+  const credentials = [
+    /(:\/\/(?:\[secret(?::[a-f0-9]{10})?\]|[^\s/:@?#[]*):)([^\s/@?#]+)(?=@)/g,
+    /((?:^|\s)-u\s+["']?(?:\[secret(?::[a-f0-9]{10})?\]|[^\s:'"[]+):)([^\s'"]+)/g,
+  ];
+  for (const format of credentials) {
+    for (const match of text.matchAll(format))
+      record(match.index + (match[1] ?? "").length, match[2] ?? "");
+  }
+  for (const match of text.matchAll(/(\b(?:Bearer|Basic)[ \t]+)([\w.+~/-]+=*)/gi)) {
+    const value = match[2] ?? "";
+    if (looksSecret(value)) record(match.index + (match[1] ?? "").length, value);
+  }
 
   const assigned =
-    /(\b(?:(?<!\[)secret|token|password|passphrase|credential|signature|(?:api|private|access|secret)[ _-]?key|(?:access|auth|refresh|api|bearer)[ _-]?token|client[ _-]?secret)["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"',;&]+))/gi;
-  text = text.replace(assigned, (match, prefix, double, single, bare) => {
-    const value = double ?? single ?? bare;
-    if (!value || !looksSecret(value)) return match;
-    const quote = bare ? "" : double !== undefined ? '"' : "'";
-    return prefix + quote + replace(value) + quote;
-  });
-  text = text.replace(
-    /([?&](?:sig|hmac|(?:x-amz-|x-goog-)?signature)=)([^&#\s"'<>]+)/gi,
-    credential,
-  );
-  return { text, removed };
+    /(\b\w*?(?:(?<!\[)secret|token|password|passphrase|credential|signature|(?:api|private|access|secret)[ _-]?key|(?:access|auth|refresh|api|bearer)[ _-]?token|client[ _-]?secret)["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"',;&#]+))/gi;
+  for (const match of text.matchAll(assigned)) {
+    const [, prefix = "", double, single, bare = ""] = match;
+    const value = double ?? single ?? bareValue(bare);
+    if (looksSecret(value)) record(match.index + prefix.length + (bare ? 0 : 1), value);
+  }
+  const signature = /([?&](?:sig|hmac|(?:x-amz-|x-goog-)?signature)=)([^&#\s"'<>]+)/gi;
+  for (const match of text.matchAll(signature)) {
+    record(match.index + (match[1] ?? "").length, bareValue(match[2] ?? ""));
+  }
+
+  // At a shared start the longest value owns all enclosed matches.
+  matches.sort((a, b) => a.start - b.start || b.value.length - a.value.length);
+  let removed = 0;
+  let copied = 0;
+  let result = "";
+  for (const { start, value } of matches) {
+    if (start < copied) continue;
+    result += text.slice(copied, start);
+    if (key === undefined) result += "[secret]";
+    else {
+      const hash = createHmac("sha256", key).update(value).digest("hex").slice(0, 10);
+      result += `[secret:${hash}]`;
+    }
+    copied = start + value.length;
+    removed++;
+  }
+  return { text: result + text.slice(copied), removed };
 }
