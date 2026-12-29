@@ -18,6 +18,8 @@ export interface LocalIndexOptions {
   embedWords?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
+  /** The complete alternative set of embedders for a change in a folder. */
+  next?: { embedder: Embedder; spaces?: Embedder[] };
   /** The factor on the picture model's match odds in a words query's mix; the model's own when absent. A library of mostly pictures may raise it. */
   pictureOdds?: number;
   /** Rescore the leading fused documents for local words-only queries. */

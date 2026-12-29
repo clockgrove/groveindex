@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { LocalIndexOptions } from "../src/local.ts";
+import { type LocalIndex, openIndex } from "../src/open-index.ts";
+import { waitForJob } from "../src/portable.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { sha256Hex } from "../src/source.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
+
+const words = ["herons", "lanterns", "orchards", "rivers", "summits"];
+const notes = words.map((id) => ({ id, markdown: `Many ${id} nearby` }));
+const picture = {
+  id: "pixel",
+  mediaType: "image/png",
+  bytes:
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+};
+const png = Buffer.from(picture.bytes, "base64");
+const named = (id: string, textOnly = false) =>
+  Object.assign(new ScriptedEmbedder(128, textOnly ? { inputs: ["text"] } : {}), {
+    id,
+  }) as ScriptedEmbedder;
+
+async function folder(t: TestContext) {
+  const dir = await tempDir("local-reindex");
+  cleanupLast(t, dir);
+  const first = new ScriptedEmbedder(128);
+  const second = named("second");
+  const next = { embedder: second };
+  const open = async (options: Partial<LocalIndexOptions> = { next }) => {
+    const index = await openIndex({
+      backend: "local",
+      dir,
+      fields: {},
+      embedder: first,
+      ...options,
+    });
+    t.after(() => index.close());
+    return index;
+  };
+  return { dir, first, second, next, open };
+}
+
+async function fill(index: LocalIndex) {
+  await index.put(notes.slice(0, 3));
+  const job = await index.submit({ documents: notes[3]! });
+  assert.equal((await waitForJob(index, job.job)).outcome, "committed");
+  const { id, markdown: text } = notes[4]!;
+  await index.sync({
+    documents: [
+      {
+        id,
+        uri: "doc://" + id,
+        version: "1",
+        text,
+        content: { sha256: sha256Hex(text), views: [] },
+      },
+    ],
+  });
+}
+
+async function reaches(index: LocalIndex, state: string, step?: () => Promise<void>) {
+  for (let i = 0; i < 500; i++) {
+    await step?.();
+    const status = await index.reindex();
+    assert.equal(status.blocked, undefined, JSON.stringify(status.blocked));
+    if (status.state === state) return status;
+    await sleep(10);
+  }
+  assert.fail(JSON.stringify(await index.reindex()));
+}
+
+test("local reindex 1 requires next for both operations", async (t) => {
+  const { open } = await folder(t);
+  const index = await open({});
+  const error = { code: "invalid_input", message: /next/ };
+  await assert.rejects(index.reindex(), error);
+  await assert.rejects(index.controlReindex("start"), error);
+});
+
+test("local reindex 2 keeps put, submit and sync searchable and embeds each text once", async (t) => {
+  const { open, first, second } = await folder(t);
+  const index = await open();
+  await fill(index);
+  const plan = await index.reindex();
+  assert.equal(plan.state, "none");
+  assert.equal(plan.documents, 5);
+  assert.equal(plan.missing, undefined);
+  assert.ok(plan.spaces.some((s) => s.space === second.id && s.texts > 0));
+  const record = (space: ScriptedEmbedder) => {
+    const calls: string[] = [];
+    const embed = space.embedTexts.bind(space);
+    space.embedTexts = async (texts) => {
+      calls.push(...texts.filter((text) => text.includes("nearby")));
+      return embed(texts);
+    };
+    return calls;
+  };
+  const before = record(first),
+    after = record(second);
+  const search = async () => {
+    assert.equal((await index.find({ words: "herons", limit: 1 })).hits[0]?.id, "herons");
+  };
+  await index.controlReindex("start");
+  await reaches(index, "switched", search);
+  assert.equal((await index.status()).reindex?.state, "switched");
+  assert.deepEqual(before, []);
+  assert.deepEqual(after.sort(), notes.map((n) => n.markdown).sort());
+  await index.close();
+  const reopened = await open({ embedder: second });
+  for (const word of words) {
+    const hit = (await reopened.find({ words: word, limit: 1 })).hits[0];
+    assert.equal(hit?.id, word);
+    assert.ok(
+      hit?.signals.some(
+        (s) => s.space === second.id && ["words-image", "words-text"].includes(s.signal),
+      ),
+    );
+  }
+});
+
+test("local reindex 3 waits for missing media and accepts a fresh put after switch", async (t) => {
+  const { open } = await folder(t);
+  const index = await open();
+  await fill(index);
+  await index.put(picture);
+  const missing = { documents: 1, ids: [picture.id] };
+  assert.deepEqual((await index.reindex()).missing, missing);
+  await index.controlReindex("start");
+  assert.deepEqual((await reaches(index, "missing")).missing, missing);
+  await index.controlReindex("switch");
+  await reaches(index, "switched");
+  await index.put(picture);
+  assert.equal((await index.find({ like: { image: picture.bytes } })).hits[0]?.id, picture.id);
+});
+
+test("local reindex 4 reads a PNG from the blob source and switches automatically", async (t) => {
+  const { dir, open, next } = await folder(t);
+  const uri = join(dir, "blobs");
+  await mkdir(join(uri, "sha256"), { recursive: true });
+  const index = await open({ next, blobSource: { uri } });
+  await fill(index);
+  await index.put(picture);
+  await writeFile(join(uri, "sha256", sha256Hex(png)), png);
+  assert.equal((await index.reindex()).missing, undefined);
+  await index.controlReindex("start");
+  assert.equal((await reaches(index, "switched")).missing, undefined);
+  assert.equal((await index.find({ like: { image: picture.bytes } })).hits[0]?.id, picture.id);
+});
+
+test("local reindex 5 catches up the kept table on back and drops it on finish", async (t) => {
+  const { open, first } = await folder(t);
+  const index = await open();
+  await index.put(notes[0]!);
+  await index.controlReindex("start");
+  await reaches(index, "switched");
+  await index.put(notes[1]!);
+  await index.controlReindex("back");
+  await reaches(index, "switched");
+  assert.equal((await index.status()).recordedEmbedder?.id, first.id);
+  assert.equal((await index.find({ words: "lanterns" })).hits[0]?.id, "lanterns");
+  assert.equal((await index.controlReindex("finish")).state, "none");
+  await assert.rejects(index.controlReindex("back"), { code: "conflict" });
+});
+
+test("local reindex 6 closes after one batch and resumes without repeating it", async (t) => {
+  const { open, second } = await folder(t);
+  const index = await open();
+  const docs = Array.from({ length: 40 }, (_, i) => ({
+    id: String(i),
+    markdown: `Orchard number ${i}`,
+  }));
+  await index.put(docs);
+  const embed = second.embedTexts.bind(second);
+  const paid: string[] = [];
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  second.embedTexts = async (texts) => {
+    paid.push(...texts.filter((text) => text.includes("Orchard")));
+    if (paid.length) {
+      started.resolve();
+      await resume.promise;
+    }
+    return embed(texts);
+  };
+  await index.controlReindex("start");
+  await started.promise;
+  const closing = index.close();
+  resume.resolve();
+  await closing;
+  assert.equal(paid.length, 32);
+  const reopened = await open();
+  await reopened.controlReindex("start");
+  await reaches(reopened, "switched");
+  assert.deepEqual(paid.sort(), docs.map((d) => d.markdown).sort());
+});
+
+test("local reindex 7 adds, replaces and removes a secondary text space", async (t) => {
+  const { open, first } = await folder(t);
+  let spaces: ScriptedEmbedder[] = [];
+  for (const target of [[named("text-a", true)], [named("text-b", true)], []]) {
+    const index = await open({ spaces, next: { embedder: first, spaces: target } });
+    if (!spaces.length) await index.put(notes[0]!);
+    await index.controlReindex("start");
+    await reaches(index, "switched");
+    assert.deepEqual(
+      (await index.status()).recordedEmbedders.map((e) => e.id),
+      [first, ...target].map((e) => e.id),
+    );
+    const hit = (await index.find({ words: "herons" })).hits[0];
+    assert.equal(hit?.id, "herons");
+    for (const space of target) assert.ok(hit?.signals.some((s) => s.space === space.id));
+    await index.controlReindex("finish");
+    await index.close();
+    spaces = target;
+  }
+});
+
+test("local reindex 8 opening the earlier table explains how to go back", async (t) => {
+  const { open } = await folder(t);
+  const index = await open();
+  await index.put(notes[0]!);
+  await index.controlReindex("start");
+  await reaches(index, "switched");
+  await index.close();
+  await assert.rejects(open({}), {
+    code: "embedder_changed",
+    hint: /^(?!.*rebuild).*reindex.*back/i,
+  });
+  const both = await open();
+  assert.equal((await both.status()).recordedEmbedder?.id, "second");
+});

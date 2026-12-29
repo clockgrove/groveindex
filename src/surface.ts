@@ -24,6 +24,7 @@ import { FOLDER_FIELDS, folderMatches, folderSource } from "./folder.ts";
 import { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 import type { StoreSpec } from "./open-store.ts";
 import { checkFields, type Fields } from "./store.ts";
+import { LocalIndex } from "./local.ts";
 import { openIndex } from "./open-index.ts";
 import { defaultModelsDir, defaultStateDir } from "./paths.ts";
 import { publicProviders } from "./public/providers.ts";
@@ -334,8 +335,7 @@ export async function openSurfaceIndex(
     void (async () => {
       for (const space of textFirst([embedder, ...spaces])) await space.warm?.();
     })().catch(() => {});
-  return openIndex({
-    backend: "local",
+  return LocalIndex.open({
     dir: o.index ?? join(o.folder, ".gidx"),
     store,
     collection,

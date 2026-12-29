@@ -10,6 +10,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
+import { reindexMedia } from "./local/reindex-media.ts";
+import type { Source } from "./source.ts";
 import type { BlobSource } from "./blob-source.ts";
 import { storeCanaries } from "./canary.ts";
 import { wrapMarkdown } from "./canonical.ts";
@@ -153,7 +155,7 @@ function labelOf(record: Held): string {
   );
 }
 
-function pieceOf(record: Held, blobs?: BlobSource): Piece {
+function pieceOf(record: Held): Piece {
   const kind = record.viewKind as ViewKind;
   const modality = modalityOf(kind);
   const anchor = anchorOf(record);
@@ -175,16 +177,7 @@ function pieceOf(record: Held, blobs?: BlobSource): Piece {
       ...(content !== piece.text && { markdown: true as const }),
     };
   }
-  const sha256 = record.sha256 as string;
-  return { ...piece, sha256, ...(blobs && { read: () => mediaOf(blobs, sha256) }) };
-}
-
-async function mediaOf(blobs: BlobSource, sha256: string): Promise<Uint8Array> {
-  const read = await blobs.read(sha256);
-  if (read.found) return read.bytes;
-  throw new GroveIndexError("decode_failed", "The blob source does not have this media.", {
-    details: { sha256, reason: read.reason },
-  });
+  return { ...piece, sha256: record.sha256 as string };
 }
 
 /** Does the work with the step lock of the store held. */
@@ -229,6 +222,7 @@ export class Remake {
     paths: string[],
     next: Embedder[],
     blobs?: BlobSource,
+    source?: Source,
   ): Promise<Remake> {
     const recorded = new Set((await store.embedders()).map((r) => `${r.id}@${r.revision}`));
     const same = next.filter((space) => recorded.has(embedderKey(space)));
@@ -253,7 +247,10 @@ export class Remake {
         // A part that a space's job cut of a clip is that space's alone.
         if (ids.some((id) => present(record[store.columnOf(id)]))) made.plain.push(record);
       } else {
-        const piece = pieceOf(record, blobs);
+        const piece = pieceOf(record);
+        if (piece.modality !== "text")
+          piece.read = () =>
+            reindexMedia(store, tree, record.path as string, piece.sha256, blobs, source);
         if (whole) {
           const words = plainWords(whole.map(textOf).join("\n"));
           piece.content =
@@ -398,7 +395,7 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
       const page: Unfilled[] = [];
       const batch = group.slice(i, i + BATCH);
       const paths = batch.map(({ path }) => path);
-      const made = await Remake.of(store, tree, paths, next, blobs);
+      const made = await Remake.of(store, tree, paths, next, blobs, store.reindex?.sourceFor(tree));
       const asked = await missingBy(store, tree, next, made.pieces, made.skip);
       const pieces = made.documents;
       for (const of of batch) {
@@ -407,7 +404,7 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
           const wanted = wantedBy(space, next, pieces.get(of.path) ?? [], made.skip);
           for (const [key, { modality, content, reads, seconds, pixels }] of wanted) {
             if (cached.has(key) || segmented.has(key) || submitted.has(key)) continue;
-            if (content === undefined && !reads) document.missing = "media";
+            if (content === undefined && !(await reads?.[0]?.())) document.missing = "media";
             else
               document.wanted.push({
                 key,
@@ -461,6 +458,7 @@ export interface ReindexOptions {
   /** The other set of embedders that the settings name. */
   next?: Embedder[];
   blobs?: BlobSource;
+  source?: Source;
   /** Holds new saves back until it is called again. */
   calm: () => Promise<() => void>;
   /** Has the program serve the table that counts now. */
@@ -482,6 +480,10 @@ const refused = (message: string, hint: string) =>
 
 /** The change of embedders of one folder, in the program that serves it. */
 export class Reindex {
+  sourceFor(tree: string) {
+    return tree === this.o.collection ? this.o.source : undefined;
+  }
+
   readonly blobs?: BlobSource;
   private readonly o: ReindexOptions;
   private readonly store: LanceStore;
@@ -527,6 +529,10 @@ export class Reindex {
     this.store = o.store;
     this.blobs = o.blobs;
     this.layout = o.next && o.store.layoutOf(o.next);
+  }
+
+  get next(): Embedder[] {
+    return this.o.next ?? [];
   }
 
   private async job(): Promise<Job | undefined> {
@@ -579,7 +585,10 @@ export class Reindex {
       throw new GroveIndexError("invalid_input", "The server's settings name no other embedder.", {
         hint: "Set GROVEINDEX_NEXT_EMBEDDER, or start the server with --next-embedder.",
       });
-    if ((await this.job())?.open) return this.status();
+    if ((await this.job())?.open) {
+      this.drive();
+      return this.status();
+    }
     const aside = await store.aside();
     if (back && !aside.length)
       throw refused(
@@ -714,7 +723,7 @@ export class Reindex {
   drive() {
     this.woken = true;
     this.wakeup.resolve();
-    if (this.stopping.signal.aborted) return;
+    if (this.finishing || this.stopping.signal.aborted) return;
     this.running ??= finishChanges(() => endedBy(this.stopping.signal, () => this.run()))
       .catch(() => {})
       .finally(() => {
@@ -722,6 +731,16 @@ export class Reindex {
         this.running = undefined;
         if (this.woken) this.drive();
       });
+  }
+
+  private finishing = false;
+
+  /** Let a paid batch reach the other table before the local caller closes both stores. */
+  async stopAfterBatch(): Promise<void> {
+    this.finishing = true;
+    this.wakeup.resolve();
+    await this.running;
+    this.stopping.abort();
   }
 
   /** Ends after the write in progress. The job goes on with the next program. */
@@ -733,7 +752,7 @@ export class Reindex {
 
   private async run() {
     const { store, layout } = this;
-    for (let failures = 0; !this.stopping.signal.aborted; ) {
+    for (let failures = 0; !this.finishing && !this.stopping.signal.aborted; ) {
       this.woken = false;
       this.wakeup = Promise.withResolvers<void>();
       let wait = LOOK_MS;
@@ -775,7 +794,7 @@ export class Reindex {
       } finally {
         working?.release();
       }
-      if (this.woken || wait === 0) continue;
+      if (this.finishing || this.woken || wait === 0) continue;
       const timer = setTimeout(this.wakeup.resolve, wait);
       timer.unref();
       await this.wakeup.promise;
@@ -838,7 +857,7 @@ export class Reindex {
         });
       for (const [tree, group] of Map.groupBy(lacking, (of) => of.tree))
         for (let i = 0; i < group.length; i += BATCH) {
-          if (!(await this.goes())) return 0;
+          if (this.finishing || !(await this.goes())) return 0;
           if ((await store.disk(false))?.low)
             throw new GroveIndexError("disk_full", "The disk is almost full.", {
               hint: "Give the index a larger disk. The job then goes on.",
@@ -855,7 +874,14 @@ export class Reindex {
             continue;
           }
           const paths = batch.map(({ path }) => path);
-          const remake = await Remake.of(store, tree, paths, next, this.blobs);
+          const remake = await Remake.of(
+            store,
+            tree,
+            paths,
+            next,
+            this.blobs,
+            this.sourceFor(tree),
+          );
           const records = await remake.records(tree, spare);
           const rows = Map.groupBy(records, ({ path }) => path as string);
           const documents = batch.map((of) => ({ of, records: rows.get(of.path) ?? [] }));
@@ -915,7 +941,7 @@ export class Reindex {
       return 0;
     }
     const switched = await locked(store, async () => {
-      if (!(await this.goes()) || (await store.written()) !== seen) return false;
+      if (this.finishing || !(await this.goes()) || (await store.written()) !== seen) return false;
       await store.switchTo(layout, next.map(embedderRecord));
       // In the same hold, so that no step that waits for the lock writes to this table any more.
       store.retired = true;

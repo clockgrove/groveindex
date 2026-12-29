@@ -9,6 +9,8 @@ import type { RemovalStatus } from "./removal.ts";
 
 /** An index in this process. Close it when done. */
 export interface LocalIndex extends Index {
+  reindex: NonNullable<Index["reindex"]>;
+  controlReindex: NonNullable<Index["controlReindex"]>;
   /** Maps document ids to their paths in the index's `source`. */
   localPaths(ids: string[]): Promise<Record<string, string>>;
   close(): void | Promise<void>;
@@ -40,7 +42,7 @@ export function openIndex(
 export function openIndex(options: OpenIndexOptions): Promise<Index>;
 export async function openIndex(o: OpenIndexOptions): Promise<Index> {
   const backend = (o as { backend?: unknown }).backend;
-  if (backend === "local") return OpenedIndex.open(o as LocalIndexOptions);
+  if (backend === "local") return OpenedIndex.openFolder(o as LocalIndexOptions);
   if (backend === "server") return new FileClient(o as GroveIndexClientOptions);
   throw new GroveIndexError("invalid_input", `Unknown index backend ${JSON.stringify(backend)}.`, {
     hint: 'Use "local" or "server".',

@@ -5,6 +5,9 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { ReindexAction, ReindexStatus, ReindexPlan } from "./contract/reindex.ts";
+import { Reindex, type ReindexOptions } from "./reindex.ts";
+import { reindexPlan } from "./local/reindex-plan.ts";
 import type { RemovalStatus } from "./removal.ts";
 import { endedBy, type ReadOptions, uncut, withDeadline } from "./deadline.ts";
 import type { IndexDescription } from "./contract/description.ts";
@@ -80,6 +83,8 @@ const wasClosed = (cause?: unknown) =>
 /** Makes a call of each of the index's methods one that `close` ends and waits for. */
 function reportsDamage(index: LocalIndex): LocalIndex {
   const methods = [
+    "reindex",
+    "controlReindex",
     "describe",
     "collections",
     "sync",
@@ -228,6 +233,131 @@ export class LocalIndex implements Index {
 
   sharesStore(other: Index): boolean {
     return other instanceof LocalIndex && this.state.root === other.state.root;
+  }
+
+  /** Opens a caller's folder. A server coordinates its own readers and writers. */
+  static async openFolder({ next, ...o }: LocalOptions): Promise<LocalIndex> {
+    const first = await LocalIndex.open(o);
+    const store = first.lanceStore;
+    let second: LocalIndex | undefined;
+    try {
+      if (next && (!store || !first.durable))
+        throw invalid("Changing embedders with next needs a writable folder.");
+      if (!store) return first;
+      const kept = (await store.aside()).includes(store.layout.rowsName);
+      if (!next) {
+        if (kept)
+          throw new GroveIndexError("embedder_changed", "The folder switched to other embedders.", {
+            hint: 'Open with the current embedders and name the earlier ones in next. To go back, use reindex() and controlReindex("back").',
+          });
+        return first;
+      }
+      second = await LocalIndex.open({
+        ...o,
+        embedder: next.embedder,
+        spaces: next.spaces ?? [],
+        readOnly: true,
+      });
+      const other = second.lanceStore!;
+      if (store.layout.rowsName === other.layout.rowsName)
+        throw invalid("next must name different embedders.");
+      other.sharesUndeleted(store);
+      if (kept && !(await store.counts(other.layout.rowsName)))
+        throw invalid("Neither set of embedders matches the current folder.");
+      if (await store.counts(other.layout.rowsName)) {
+        await first.becomeReader();
+        await second.becomeWriter();
+        return second.changingWith(first);
+      }
+      return first.changingWith(second);
+    } catch (error) {
+      await Promise.all([first.close(), second?.close()]);
+      throw error;
+    }
+  }
+
+  /** Keep calls on their original reader until they end, even across a switch. */
+  private changingWith(other: LocalIndex): LocalIndex {
+    let current: LocalIndex = this;
+    let waiting: Promise<void> | undefined;
+    let closing: Promise<void> | undefined;
+    const watch = () => {
+      current.watchReindex(other, {
+        ...(current.state.o.source && { source: current.state.o.source }),
+        ...(current.state.blobs && { blobs: current.state.blobs }),
+        calm: async () => {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          waiting = promise;
+          return () => {
+            waiting = undefined;
+            resolve();
+          };
+        },
+        switched: async () => {
+          const before = current;
+          await before.becomeReader();
+          other.reopen();
+          await other.becomeWriter();
+          before.lanceStore!.reindex = undefined;
+          current = other;
+          other = before;
+          watch();
+        },
+      });
+    };
+    watch();
+    const close = async () => {
+      await current.lanceStore!.reindex!.stopAfterBatch();
+      await Promise.all([current.close(), other.close()]);
+    };
+    return new Proxy(this, {
+      get(_target, key) {
+        if (key === "close") return () => (closing ??= close());
+        const value = Reflect.get(current, key);
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          if (waiting) await waiting;
+          if (closing) throw wasClosed();
+          return Reflect.apply(Reflect.get(current, key), current, args);
+        };
+      },
+    });
+  }
+
+  /** Installs the folder's driver, with the writer's coordination at the switch. */
+  watchReindex(
+    other: LocalIndex | undefined,
+    hooks: Omit<ReindexOptions, "store" | "collection" | "current" | "next">,
+  ) {
+    const store = this.lanceStore!;
+    store.reindex = new Reindex({
+      store,
+      collection: this.collection,
+      current: this.spaces,
+      ...(other && { next: other.spaces }),
+      ...hooks,
+    });
+  }
+
+  private change() {
+    const driver = this.lanceStore?.reindex;
+    if (!driver) throw invalid("To change embedders, open a local folder with next.");
+    return driver;
+  }
+
+  async reindex(options?: ReadOptions): Promise<ReindexPlan> {
+    return withDeadline(options, async () => {
+      const driver = this.change();
+      const { status, back } = await driver.statusForPlan();
+      return reindexPlan(this.lanceStore!, driver.next, status, back);
+    });
+  }
+
+  async controlReindex(action: ReindexAction): Promise<ReindexStatus> {
+    const driver = this.change();
+    if (action === "switch") return driver.anyway();
+    if (action === "finish") return driver.finish();
+    return driver.start(action === "back");
   }
 
   static async open(o: LocalOptions): Promise<LocalIndex> {
