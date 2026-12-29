@@ -352,10 +352,10 @@ test("a put takes the step between two vector rows of a running job", async (t) 
 
   // Resume the vector pass while the put holds the step for its read.
   // Give the pass a full turn to start row two if it skips the queue.
-  let rowsDuringTake = 0;
+  let rowsDuringTake: number | undefined;
   const held = store.heldDocuments.bind(store);
   t.mock.method(store, "heldDocuments", async (tree: string, paths: string[]) => {
-    if (paths.includes("direct")) {
+    if (rowsDuringTake === undefined && paths.includes("direct")) {
       taking.resolve();
       await setImmediate();
       rowsDuringTake = vectors.mock.callCount();
