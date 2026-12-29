@@ -371,6 +371,21 @@ test("a removal of an indexed document leaves no vector of the save that waited 
   assert.equal(await vectorsIn(store), 100);
 });
 
+test("short texts share a hosted request across a words batch split by a long document", {
+  timeout,
+}, async (t) => {
+  const { jobs, asked } = await setup(t, { bodyLimit: 200_000 });
+  const { job } = await jobs.submit({
+    documents: [note("one", "Quillon one."), note("long", long(90)), note("two", "Quillon two.")],
+  });
+  assert.equal((await jobs.wait(job)).committed, 3);
+  const short = asked().filter((texts) => texts.some((text) => text.includes("Quillon")));
+  assert.deepEqual(
+    short.map((texts) => texts.map((text) => text.trim())),
+    [["Quillon two.", "Quillon one."]],
+  );
+});
+
 test("looking past long documents keeps no more of the queue than one document may take", {
   timeout,
 }, async (t) => {
