@@ -229,21 +229,23 @@ test("local reindex 5 releases queued saves when a put outlasts the hold", async
     return calm(...args);
   };
   const slow = index.put(notes[1]!);
+  let job: string;
   try {
     await started.promise;
     await index.controlReindex("start");
     await held.promise;
-    const queued = index.put(notes[2]!);
+    const queued = index.submit({ documents: notes[2]! });
     t.mock.timers.tick(30_000);
     t.mock.timers.reset();
     const saved = await Promise.race([queued, sleep(5000, undefined, { ref: false })]);
-    assert.ok(saved && "writtenIds" in saved, "queued put still waiting for the slow put");
-    assert.deepEqual(saved.writtenIds, ["orchards"]);
+    assert.ok(saved, "submit still waiting for the slow put");
+    job = saved.job;
     assert.equal((await index.reindex()).state, "building");
   } finally {
     resume.resolve();
     await slow;
   }
+  assert.equal((await waitForJob(index, job)).outcome, "committed");
   driver.drive();
   await reaches(index, "switched");
   const ids = words.slice(0, 3);
