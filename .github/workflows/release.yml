@@ -6,8 +6,9 @@ name: Release
 # with provenance through npm trusted publishing (OIDC, no npm token), only after the owner approves in the
 # `npm-release` environment, and pushes and attests the server images made from it. The version is x.y.z, published as
 # `latest`, or x.y.z-rc.n for a release candidate, published as `rc`. A server image with a high or critical
-# vulnerability that is not accepted stops the release. A run by hand packs, attests, verifies and scans, and publishes
-# nothing.
+# vulnerability that is not accepted stops the release. Everything that can fail is checked before npm, so a version
+# commit on main is tagged without a run by hand first. A run by hand packs, attests, verifies and scans a candidate that
+# has no tag, and publishes nothing.
 on:
   push:
     tags: ["v*"]
@@ -204,8 +205,8 @@ jobs:
       - name: Refuse a high or critical vulnerability that is not accepted
         run: node scripts/image-findings.ts "$RUNNER_TEMP/findings.json"
 
-      - name: Prove the text image offline on a dry run
-        if: github.event_name == 'workflow_dispatch' && matrix.image == 'text'
+      - name: Start the text image offline and use it
+        if: matrix.image == 'text'
         run: |
           corepack pnpm install --frozen-lockfile
           sudo cp deploy/docker/groveindex.apparmor /etc/apparmor.d/groveindex
