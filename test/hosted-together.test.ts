@@ -119,13 +119,7 @@ test("a document whose text the model refuses fails alone, with its own error", 
   const details = new Map(ledger.job(job)!.errors.map(({ id, error }) => [id, error.details]));
   assert.equal(details.get("poison")?.status, 400);
   assert.equal(details.get("dense")?.contextTokens, 512);
-  assert.deepEqual(
-    await ids(),
-    documents
-      .map(({ id }) => id)
-      .filter((id) => id !== "poison" && id !== "dense")
-      .sort(),
-  );
+  assert.deepEqual(await ids(), documents.map(({ id }) => id).sort());
   // It was refused among others, which were then answered once each, still together.
   const [refused, answered] = [true, false].map((which) =>
     asked().filter((texts) => texts.some((text) => text.includes("poison")) === which),
@@ -145,7 +139,7 @@ test("a request that fails for a passing reason uses up no try of its documents"
   const { job } = await jobs.submit({ documents: notes(3) });
   await until(async () => limited >= 9);
   assert.deepEqual(
-    ledger.waiting().map(({ tries }) => tries),
+    ledger.owed(3, { collection: ledger.job(job)!.collection, skip: [] }).map(({ tries }) => tries),
     [0, 0, 0],
   );
   const done = await jobs.wait(job);
@@ -297,11 +291,11 @@ test("documents whose request lost its connection stay together, and one that al
     done.errors.map(({ id }) => id),
     ["b-poison"],
   );
-  assert.equal((await ids()).length, 10);
+  assert.equal((await ids()).length, 11);
   // All together on each of three tries. Only the last one, failed, is sent again in halves.
   assert.deepEqual(
     asked().map((texts) => texts.length),
-    [6, 6, 6, 3, 3, 2, 1],
+    [6, 6, 6, 3, 2, 1, 1, 1, 3],
   );
 });
 

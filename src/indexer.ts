@@ -110,6 +110,8 @@ export interface RefreshStats {
 }
 
 export interface RefreshOptions {
+  /** Prepare searchable rows and hand their inputs to the vector pass. */
+  deferVectors?: Piece[];
   secrets?: import("./remove-secrets.ts").SecretRemoval;
   store: Store;
   /** The spaces, one embedder each; the first is the image-text space. */
@@ -717,7 +719,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
       if (widened) await store.recordEmbedders(widened);
     }
   });
-  stats.embeddedTexts += await storeCanaries(store, o.embedders, o.kept);
+  if (!o.deferVectors) stats.embeddedTexts += await storeCanaries(store, o.embedders, o.kept);
   return stats;
 }
 
@@ -1039,6 +1041,17 @@ const pagesOf = (views: LoadedView[]) =>
 /** Embeds this content, and has what each request is answered kept at once. */
 type KeepAll = (some: Wanted[], embed: () => Promise<Float32Array[]>) => Promise<Float32Array[]>;
 
+export function vectorsOf(p: Piece, embedders: Embedder[], bySpace: Embedded["bySpace"]) {
+  const vectors: Row["vectors"] = {};
+  for (const space of embedders) {
+    if (!indexedInputs(space, embedders).includes(p.modality)) continue;
+    const hash = space.passageModel && p.passage ? p.passage.sha256 : p.sha256;
+    const vec = bySpace.get(space.id)?.get(vecKey(hash, VECTOR_TAG[p.modality]));
+    if (vec) vectors[space.id] = vec;
+  }
+  return vectors;
+}
+
 /** The vectors of a batch's pieces. */
 interface Embedded {
   asked: Awaited<ReturnType<typeof missingBy>>;
@@ -1247,12 +1260,11 @@ async function refreshBatch(
   }
 
   const damaged = new Map<string, GroveIndexError>();
-  const { asked, bySpace, fresh } = await embedPieces(
-    o,
-    toWrite.flatMap((w) => w.pieces),
-    stats,
-    o.unread && damaged,
-  );
+  const inputs = toWrite.flatMap((w) => w.pieces);
+  o.deferVectors?.push(...inputs);
+  const { asked, bySpace, fresh }: Embedded = o.deferVectors
+    ? { asked: [], bySpace: new Map(), fresh: new Map() }
+    : await embedPieces(o, inputs, stats, o.unread && damaged);
   for (const { item, pieces } of [...toWrite]) {
     const error = pieces.map((p) => damaged.get(p.sha256)).find((e) => e !== undefined);
     // The transcriber may have reported it.
@@ -1275,13 +1287,7 @@ async function refreshBatch(
   }
   const rows: Row[] = toWrite.flatMap(({ item, sha256, pieces }) =>
     pieces.flatMap((p) => {
-      const vectors: Row["vectors"] = {};
-      for (const space of embedders) {
-        if (!indexedInputs(space, embedders).includes(p.modality)) continue;
-        const hash = space.passageModel && p.passage ? p.passage.sha256 : p.sha256;
-        const vec = bySpace.get(space.id)?.get(vecKey(hash, VECTOR_TAG[p.modality]));
-        if (vec) vectors[space.id] = vec;
-      }
+      const vectors = vectorsOf(p, embedders, bySpace);
       const context = p.modality === "text" ? passageContext(item, p) : "";
       const own = {
         tree,
@@ -1292,6 +1298,7 @@ async function refreshBatch(
         sha256: p.modality === "text" ? sha256 : p.sha256,
         viewKind: p.kind,
         text: p.text,
+        ...(o.deferVectors && context && { passageLabel: context }),
         ...(context && { searchText: `${context}\n${p.text}` }),
         fields: Object.fromEntries(
           Object.entries(item.fields ?? {}).filter(([, value]) => value !== undefined),

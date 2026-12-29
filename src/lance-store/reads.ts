@@ -107,7 +107,8 @@ export abstract class LanceReads extends LanceRoom {
       const stored = JSON.parse(o.metadata as string);
       if (Array.isArray(stored)) {
         if (stored[0] !== null) r.metadata = stored[0];
-        r.sidecar = stored[1];
+        if (stored[1]) r.sidecar = stored[1];
+        if (stored[2]) r.passageLabel = stored[2];
       } else r.metadata = stored;
     }
     if (this.layout.spaces.some((s) => o[s.column] !== undefined)) {
@@ -134,7 +135,7 @@ export abstract class LanceReads extends LanceRoom {
     for (const row of rows) {
       if (byId.has(row.id)) continue;
       const stored = JSON.parse(row.metadata);
-      if (Array.isArray(stored)) byId.set(row.id, stored[1]);
+      if (Array.isArray(stored) && stored[1]) byId.set(row.id, stored[1]);
     }
     return byId;
   }

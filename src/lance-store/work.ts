@@ -1,5 +1,6 @@
 /** Notes what an upkeep does to each table, for the server's log. */
 import type * as Lance from "@lancedb/lancedb";
+import type { FixedSizeList } from "apache-arrow";
 import type { UpkeepWork, WorkKind } from "../telemetry.ts";
 
 export interface Timing {
@@ -14,6 +15,31 @@ export interface Optimized {
   deleted: boolean;
 }
 
+/** Lance counts whole fragments, including their nulls. Only the index itself knows how many
+ * vectors it covers. Ask for distances alone so none of the stored vectors have to be read back. */
+export async function vectorsBehind(
+  t: Lance.Table,
+  column: string,
+  stats?: { numIndexedRows: number; numUnindexedRows: number },
+) {
+  if (stats?.numUnindexedRows === 0) return 0;
+  const total = await t.countRows(`array_element(${column}, 1) IS NOT NULL`);
+  if (!stats?.numIndexedRows || !total) return total;
+  const field = (await t.schema()).fields.find((field) => field.name === column)!;
+  const dimension = (field.type as FixedSizeList).listSize;
+  const indexed = t
+    .vectorSearch(new Float32Array(dimension).fill(1))
+    .column(column)
+    .distanceType("cosine")
+    .fastSearch()
+    .searchEffort(1)
+    .select(["_distance"])
+    .limit(Math.min(total, stats.numIndexedRows));
+  let waiting = total;
+  for await (const batch of indexed) waiting -= batch.numRows;
+  return waiting;
+}
+
 /**
  * The rows outside the index of `column`, all that have a vector when it has none yet. Without a
  * column, those outside the text index, or the first index of a table without one.
@@ -24,8 +50,9 @@ async function rowsBehind(t: Lance.Table, column?: string): Promise<number | und
     column === undefined
       ? (all.find(({ columns }) => columns[0] === "_searchText") ?? all[0])
       : all.find(({ columns }) => columns.includes(column));
-  if (index) return (await t.indexStats(index.name))?.numUnindexedRows;
-  return column === undefined ? 0 : t.countRows(`array_element(${column}, 1) IS NOT NULL`);
+  const stats = index && (await t.indexStats(index.name));
+  if (column !== undefined) return vectorsBehind(t, column, stats);
+  return index ? stats?.numUnindexedRows : 0;
 }
 
 /**

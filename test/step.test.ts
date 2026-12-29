@@ -169,7 +169,7 @@ test("a program killed while it prepares a job loses none of it, and its finishe
   };
   const { index, ledger } = await program(t, dir, { embedder });
   (await index.jobs()).start();
-  await until(async () => ledger.waiting().length === 0);
+  await until(async () => ledger.backlog().waiting === 0);
   assert.deepEqual(await ids(index), ["first", "second"]);
   assert.ok(asked.some((text) => text.includes("second")));
   assert.deepEqual(

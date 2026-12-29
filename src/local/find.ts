@@ -100,7 +100,8 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     const embedded = await staged("embed", () =>
       Promise.all(
         free.map(async (e) =>
-          layoutOnly(e) || (await index.store.mayHold?.(kindsRanked(e, index.spaces))) === false
+          layoutOnly(e) ||
+          (await index.store.mayHold?.(kindsRanked(e, index.spaces), e.id)) === false
             ? [NOTHING_HELD]
             : embedWords(e, words),
         ),

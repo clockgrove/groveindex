@@ -6,7 +6,7 @@ import { finishChanges } from "../deadline.ts";
 import { fingerprint, type Removal } from "../removal.ts";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { rowsFor } from "../arrow-table.ts";
+import { arrowTable, rowsFor } from "../arrow-table.ts";
 import type * as Lance from "@lancedb/lancedb";
 import { damaged, isDamage } from "../errors.ts";
 import { VECTOR_COLUMN_PREFIX } from "../store.ts";
@@ -314,6 +314,35 @@ export abstract class LanceCommits extends LanceCached {
 
   async upsert(rows: Row[]): Promise<void> {
     await this.putRows(rows);
+  }
+
+  async mergeVectors(
+    rows: { key: string; vectors: Record<string, Float32Array> }[],
+    seqs: Map<string, number>,
+  ): Promise<void> {
+    if (!rows.length) return;
+    const t = await this.table(this.layout.rowsName, "modify");
+    if (!t) return;
+    // A partial merge cannot reliably refer to target._seq on indexed fragments.
+    // The step lock excludes writes between this key lookup and the merge.
+    const current = new Set<string>();
+    for await (const batch of t
+      .query()
+      .where(`key IN (${sqlList([...seqs.keys()])})`)
+      .select(["key", "_seq"])) {
+      for (const row of batch) if (seqs.get(row.key) === Number(row._seq)) current.add(row.key);
+    }
+    const records: Record<string, unknown>[] = [];
+    for (const { key, vectors } of rows) {
+      if (!current.has(key)) continue;
+      const record: Record<string, unknown> = { key };
+      for (const { id, column } of this.layout.spaces) record[column] = vectors[id] ?? null;
+      records.push(record);
+    }
+    if (!records.length) return;
+    await this.room(sizeOfAll(records));
+    const data = await arrowTable(this.m.lancedb, records, await t.schema());
+    await this.surely(t, () => t.mergeInsert("key").whenMatchedUpdateAll().execute(data));
   }
 
   async replacePaths(tree: string, paths: string[], rows: Row[], patch = false): Promise<void> {

@@ -259,6 +259,7 @@ const job: z.ZodType<IngestJobStatus> = answer<IngestJobStatus>()(
       .describe("The one closed set: a later server within v1 sends no other outcome."),
     total: count,
     embedded: count.describe("Processed, and waiting to be published."),
+    wordsOnly: count.optional().describe("Searchable by words while vectors are due."),
     committed: count.describe("Published, removals included."),
     removed: count,
     failed: count,

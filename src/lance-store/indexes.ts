@@ -2,6 +2,7 @@
 import type * as Lance from "@lancedb/lancedb";
 import { VECTOR_COLUMN_PREFIX } from "../store.ts";
 import { behind, NO_MERGE } from "./compact.ts";
+import { vectorsBehind } from "./work.ts";
 import { LanceReads } from "./reads.ts";
 
 /**
@@ -107,9 +108,11 @@ export abstract class LanceIndexes extends LanceReads {
       const stats = index && (await t.indexStats(index.name));
       if (
         stats
-          ? ((stats.numIndices ?? 1) > INDEX_PARTS || behind(stats)) && (await hasVector(t, column))
+          ? ((stats.numIndices ?? 1) > INDEX_PARTS && (await hasVector(t, column))) ||
+            (behind(stats) &&
+              behind({ ...stats, numUnindexedRows: await vectorsBehind(t, column, stats) }))
           : // `IS NOT NULL` on the column itself takes seconds once some rows have no vector.
-            (await t.countRows(`array_element(${column}, 1) IS NOT NULL`)) >= least
+            (await vectorsBehind(t, column)) >= least
       )
         due.push(column);
     }
