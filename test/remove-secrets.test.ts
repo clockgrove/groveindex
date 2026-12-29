@@ -95,9 +95,9 @@ test("opening settings", async (t) => {
   });
   const client = new GroveIndexClient({ url, key: bearer });
   assert.equal((await client.describe()).removeSecrets, true);
-  const result = await client.put({ id: "html", ...html });
+  const result = await client.put({ id: "inline", markdown });
   assert.equal(Reflect.get(result, "secretsRemoved"), 1);
-  const saved = await client.get({ id: "html", text: true });
+  const saved = await client.get({ id: "inline", text: true });
   assert.ok(saved?.text);
   assert.ok(saved.text.content.includes("[secret]"));
   assert.ok(!saved.text.content.includes(sample));
