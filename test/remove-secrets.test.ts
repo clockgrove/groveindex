@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
+import { wrapMarkdown } from "../src/canonical.ts";
+import { build, main } from "../src/cli.ts";
+import { openIndex, waitForJob } from "../src/index.ts";
+import { tryLock } from "../src/ledger-lock.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { readSettings } from "../src/serve-settings.ts";
+import { sha256Hex } from "../src/source.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+const sample = "ghp_" + "aB2".repeat(12);
+const markdown = `# Deploy\n\nUse ${sample} here.`;
+const html = {
+  mediaType: "text/html",
+  bytes: Buffer.from(`<p>Deploy ${sample}</p>`).toString("base64"),
+};
+const fields = { label: sample, tags: ["other", sample] };
+
+async function setup(t: TestContext, on = true) {
+  const dir = await tempDir("remove-secrets");
+  const inputs: string[] = [];
+  class Recording extends ScriptedEmbedder {
+    readonly passageModel = { window: 512, count: (s: string) => s.length };
+    override embedTexts(texts: string[]) {
+      inputs.push(...texts);
+      return super.embedTexts(texts);
+    }
+  }
+  const index = await openIndex({
+    backend: "local",
+    dir,
+    fields: { label: "string", tags: "strings" },
+    embedder: new Recording(),
+    ...(on && { removeSecrets: true }),
+  });
+  t.after(async () => {
+    await index.close();
+    await cleanup(dir);
+  });
+  const expected = on ? "[secret]" : sample;
+  const check = (value: unknown) => {
+    const s = JSON.stringify(value);
+    assert.ok(s?.includes(expected));
+    assert.equal(s.includes(sample), !on);
+  };
+  const stored = async (id: string) => {
+    check((await index.get({ id, text: true }))?.text?.content);
+    const hit = (
+      await index.find({ words: "deploy", filter: [{ field: "id", op: "=", value: id }] })
+    ).hits[0];
+    assert.equal(hit?.id, id);
+    check(hit.text);
+    check(inputs);
+  };
+  const count = (result: object, n = 1) => {
+    if (on) assert.equal(Reflect.get(result, "secretsRemoved"), n);
+    else assert.ok(!("secretsRemoved" in result));
+  };
+  return { index, dir, inputs, expected, stored, count, check };
+}
+
+test("opening settings", async (t) => {
+  const { index } = await setup(t);
+  assert.equal((await index.describe()).removeSecrets, true);
+  const out: string[] = [];
+  const io = { stdout: (s: string) => out.push(s), stderr: () => {} };
+  const program = build(io);
+  readSettings(program.commands.find((c) => c.name() === "serve")!, {
+    GROVEINDEX_REMOVE_SECRETS: "true",
+  });
+  assert.equal(program.getOptionValue("removeSecrets"), true);
+  const folder = await tempDir("cli-secrets");
+  t.after(() => cleanup(folder));
+  assert.equal(
+    await main(["--folder", folder, "--embedder", "scripted", "--remove-secrets", "status"], io),
+    0,
+  );
+  assert.match(out.join(""), /removeSecrets: true/);
+});
+
+async function inline(t: TestContext, on = true) {
+  const { index, stored, count } = await setup(t, on);
+  count(await index.put({ id: "a", markdown }));
+  await stored("a");
+  const doc = wrapMarkdown(markdown);
+  doc.segments = [{ start: 0, end: markdown.length, anchors: [] }];
+  count(await index.put({ id: "canonical", document: doc, metadata: { nested: [sample] } }), 2);
+  await stored("canonical");
+  assert.ok(
+    JSON.stringify((await index.get({ id: "canonical" }))?.metadata)?.includes(
+      on ? "[secret]" : sample,
+    ),
+  );
+  assert.ok(doc.markdown.includes(sample));
+}
+test("inline put", inline);
+
+async function queueFiles(dir: string) {
+  const root = join(dir, "queue");
+  const files = await readdir(root, { recursive: true, withFileTypes: true });
+  const contents = await Promise.all(
+    files.filter((f) => f.isFile()).map((f) => readFile(join(f.parentPath, f.name), "utf8")),
+  );
+  assert.ok(contents.length);
+  return contents.join("");
+}
+
+async function queued(t: TestContext, on = true) {
+  const { index, stored, count, dir, check } = await setup(t, on);
+  const lock = tryLock(dir, "prepare");
+  assert.ok(lock);
+  let job: string;
+  try {
+    const submitted = await index.submit({ documents: { id: "job", markdown } });
+    job = submitted.job;
+    assert.equal(submitted.outcome, "running");
+    count(submitted);
+    check(await queueFiles(dir));
+    const db = new DatabaseSync(join(dir, "ledger.db"), { readOnly: true });
+    try {
+      const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
+      assert.ok(tables.length);
+      for (const { name } of tables) {
+        const rows = db.prepare(`SELECT * FROM "${name}"`).all();
+        assert.ok(!JSON.stringify(rows).includes(sample));
+      }
+    } finally {
+      db.close();
+    }
+  } finally {
+    lock.release();
+  }
+  const done = await waitForJob(index, job);
+  assert.equal(done.outcome, "committed");
+  count(done);
+  await stored("job");
+  const text = `Deploy ${sample}`;
+  const sha256 = sha256Hex(text);
+  const sync = await index.sync({
+    documents: [
+      {
+        id: "sync",
+        uri: "doc://sync",
+        version: "1",
+        content: { sha256, views: [{ kind: "text", view: "body", text, sha256 }] },
+      },
+    ],
+  });
+  count(sync);
+  await stored("sync");
+  const converted = await index.submit({ documents: { id: "html", ...html } });
+  count(await waitForJob(index, converted.job));
+  await stored("html");
+}
+test("queued submit and sync", queued);
+
+async function values(t: TestContext, on = true) {
+  const { index, expected, count } = await setup(t, on);
+  count(await index.put({ id: "a", markdown: "Deploy", fields }), 2);
+  assert.deepEqual((await index.get({ id: "a" }))?.fields, {
+    label: expected,
+    tags: ["other", expected],
+  });
+  await index.patch("a", { label: "new " + sample, tags: [sample] });
+  assert.deepEqual((await index.get({ id: "a" }))?.fields, {
+    label: "new " + expected,
+    tags: [expected],
+  });
+}
+test("field values", values);
+
+async function heading(t: TestContext, on = true) {
+  const { index, expected, inputs, check } = await setup(t, on);
+  await index.put({ id: "a", markdown: `# Deploy ${sample}\n\nStart here.` });
+  check((await index.get({ id: "a", text: true }))?.text?.content);
+  check(inputs);
+  assert.ok(
+    inputs.some((text) => text.includes(`Deploy ${expected}\n`) && text.includes("Start here.")),
+  );
+}
+test("heading context", heading);
+
+async function converted(t: TestContext, on = true) {
+  const { index, stored, count } = await setup(t, on);
+  count(await index.put({ id: "html", ...html }));
+  await stored("html");
+}
+test("converted HTML", converted);
+
+async function unchanged(t: TestContext, on = true) {
+  const { index, stored } = await setup(t, on);
+  const doc = { id: "a", markdown };
+  await index.put(doc);
+  const result = await index.put(doc);
+  assert.ok("unchangedIds" in result);
+  assert.deepEqual(result.unchangedIds, ["a"]);
+  assert.deepEqual(result.writtenIds, []);
+  await stored("a");
+}
+test("unchanged input", unchanged);
+
+async function words(t: TestContext, on = true) {
+  const { index, inputs, expected, check } = await setup(t, on);
+  await index.put({ id: "a", markdown: "Deploy" });
+  inputs.length = 0;
+  await index.find({ words: sample });
+  check(inputs);
+  assert.ok(inputs.includes(expected));
+}
+test("find words", words);
+
+test("default behaviour", async (t) => {
+  const { index } = await setup(t, false);
+  assert.ok(!(await index.describe()).removeSecrets);
+  for (const exercise of [inline, queued, values, heading, converted, unchanged, words])
+    await exercise(t, false);
+});
+
+test("addresses", async (t) => {
+  const { index, dir } = await setup(t);
+  const uri = "doc://" + sample;
+  const sourceUri = "https://example.test/" + sample;
+  await index.put({ id: sample, uri, sourceUri, markdown: "Deploy" });
+  const hit = (await index.find({ words: "deploy" })).hits[0]!;
+  assert.ok(hit.id === sample && hit.uri === uri && hit.provenance.sourceUri === sourceUri);
+  const lock = tryLock(dir, "prepare");
+  assert.ok(lock);
+  try {
+    const { job } = await index.submit({
+      documents: { id: "url", url: sourceUri, mediaType: "text/html" },
+    });
+    await index.controlJob(job, "pause");
+    assert.ok((await queueFiles(dir)).includes(sourceUri));
+  } finally {
+    lock.release();
+  }
+});

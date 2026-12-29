@@ -53,7 +53,7 @@ const receivedCut = ({ views, pictures }: SentCut): Cut => ({
 type Prepared = { mediaType: string; forecast?: Estimate };
 type Hosted = { model: string; route?: VisionRoute };
 type Extension = Pick<Converter, "id" | "revision" | "leavesMachine" | "retention" | "accepts">;
-export type CutRequest = { id: string; model?: ModelSpec };
+export type CutRequest = { removeSecrets?: boolean; id: string; model?: ModelSpec };
 /** The most bytes the text of a document's file may take. */
 export type TextLimit = { id: string; limit: number };
 export type Request = { name: string } & (
@@ -510,6 +510,7 @@ export async function readDocument(
   id: string,
   model?: PassageModel,
   limit?: number,
+  removeSecrets = false,
 ): Promise<{ document: CanonicalDocument; assets: Map<string, Uint8Array>; cut?: Cut }> {
   // Each one converted in this process has a worker thread of its own: they take turns as the
   // files do. A server converts a file in its sandbox, which takes its turn there.
@@ -527,6 +528,7 @@ export async function readDocument(
   if (!inServer()) return inProcess();
   const known = !model || model.measure !== undefined;
   const { cut, tokenizer } = known ? cutting(id, model) : {};
+  if (cut && removeSecrets) cut.removeSecrets = true;
   try {
     if ("bytes" in body)
       return await documentInSandbox(

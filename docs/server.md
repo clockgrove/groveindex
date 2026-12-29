@@ -131,6 +131,8 @@ Anyone the operating system lets connect can reach the public probes. Protected 
 
 A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A client sends only the server's API key, no vendor key.
 
+Start `gidx serve --remove-secrets` or set `GROVEINDEX_REMOVE_SECRETS=true` to [remove known secrets](privacy.md#removing-secrets) from every incoming write and search. The server setting (`removeSecrets` with a store) defaults to off. Clients cannot override it.
+
 Hosted embedders run only when named. A `find` sends its words to a hosted space unless the body says `embedQuery: false` or the server runs with `GROVEINDEX_EMBED_WORDS=false` (`--no-embed-words`); `mode: "keyword"` sends nothing, not even to a hosted reranker. An example picture or recording is sent only with `embedQuery: true`, otherwise it is found by its content hash among stored vectors, and `example-vector` takes the same `embedQuery` flag. The answer's `spacesLeftOut` is `[{ space, input: "words" | "example", reason }]`, with `reason` `query`, `setting`, `not_asked` or `read_only`. `pending` returns each space's `pixels` and `seconds` and its `price`, and the total, as a local index does. `status` with `checkDrift` has the server re-embed each hosted space's canary.
 
 ## Call it

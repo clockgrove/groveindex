@@ -27,6 +27,8 @@ export type SpaceDescription = EmbedderIdentity & {
  */
 export interface IndexDescription {
   embedWords?: boolean;
+  /** Remove known secret formats from incoming text and query words. */
+  removeSecrets?: boolean;
   backend: string;
   collection: string;
   embedder: EmbedderIdentity;

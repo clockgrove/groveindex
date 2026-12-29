@@ -284,6 +284,7 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
         offset: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(1).max(200_000).optional(),
       })
+      .or(z.literal(true))
       .optional(),
   }),
   list: read.extend({

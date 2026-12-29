@@ -99,6 +99,7 @@ export interface HeldViewsResult {
 
 /** What a sync wrote. `needed` lists the ids whose content the backend still wants. */
 export interface SyncWritten {
+  secretsRemoved?: number;
   /** Parts that documents in `needed` name and the server does not hold: send them again. */
   missing?: string[];
   /** Files, sidecars and individual fields omitted during sync. */

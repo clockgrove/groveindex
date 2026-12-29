@@ -1,3 +1,4 @@
+import { SecretRemoval } from "../remove-secrets.ts";
 /** The state an index's operations share. */
 import type { BlobSource } from "../blob-source.ts";
 import { checkDeadline } from "../deadline.ts";
@@ -44,7 +45,8 @@ export class IndexState {
         const docs = await source.list();
         checkDeadline();
         this.listed = new Map(docs.map((d) => [d.id, d]));
-        return docs.map((d) => ({ ...d, path: d.id }));
+        const secrets = o.removeSecrets ? new SecretRemoval() : undefined;
+        return docs.map((d) => ({ ...(secrets?.listed(d) ?? d), path: d.id }));
       },
       load: async (doc) => {
         checkDeadline();
@@ -52,7 +54,10 @@ export class IndexState {
         if (source === undefined || original === undefined) {
           throw invalid(`The source did not list "${doc.id}".`, { id: doc.id });
         }
-        return source.load(original, this.passageModel);
+        const loaded = await source.load(original, this.passageModel);
+        if (!o.removeSecrets) return loaded;
+        const secrets = new SecretRemoval();
+        return { ...loaded, views: loaded.views.map((v) => secrets.view(v)) };
       },
       ...(source?.head && { head: () => source.head!() }),
       ...(source?.changedSince && { changedSince: (c: string) => source.changedSince!(c) }),

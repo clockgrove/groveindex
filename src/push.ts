@@ -210,6 +210,7 @@ function prepare(
   sourcePath?: string,
   model?: PassageModel,
   fetched = false,
+  secrets?: import("./remove-secrets.ts").SecretRemoval,
 ) {
   checkShape(doc);
   if (doc.file !== undefined) throw invalid(`Document "${doc.id}" still names a file.`);
@@ -243,6 +244,7 @@ function prepare(
     options,
     limit,
     sourcePath,
+    secrets,
     fetched: fetched || resolvedBlob in doc,
     model,
     mediaType,
@@ -274,12 +276,14 @@ export async function canonicalizePut(...args: Parameters<typeof prepare>) {
     document,
     assets: found,
     cut,
-  } = await reading(doc.id, () => readDocument(pushed, doc.id, input.model, input.limit));
+  } = await reading(doc.id, () =>
+    readDocument(pushed, doc.id, input.model, input.limit, !!input.secrets),
+  );
   for (const { id, sha256 } of document.assets) {
     const bytes = sha256 === undefined ? undefined : found.get(sha256);
     if (bytes) assets[id] = bytes;
   }
-  return finish(input, document, cut);
+  return finish(input, input.secrets?.canonical(document) ?? document, cut);
 }
 
 function finish(
