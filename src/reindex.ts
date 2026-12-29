@@ -497,8 +497,8 @@ export interface ReindexOptions {
   switched: () => Promise<void>;
   /** The foreground caller owns the reindex lock across rounds. */
   folder?: {
-    syncAfterSwitch?: boolean;
-    sync(): Promise<number>;
+    deferred: Set<string>;
+    sync(switched: boolean): Promise<number>;
     progress(done: number, documents: number): void;
   };
   onStep?: (job: string, op: Operation) => void;
@@ -608,7 +608,8 @@ export class Reindex {
   /** A new CLI process has no in-memory comparison after an explicit switch. */
   async receiveMissing(paths?: string[]): Promise<boolean> {
     const job = await this.job();
-    if (!job?.anyway || job.open || job.table !== this.store.layout.rowsName) return false;
+    if ((!job?.anyway && !job?.syncPending) || job.open || job.table !== this.store.layout.rowsName)
+      return false;
     return this.requestMissing(paths);
   }
 
@@ -721,7 +722,13 @@ export class Reindex {
 
   /** Drops the table that no longer counts. */
   async finish(): Promise<ReindexStatus> {
-    if ((await this.job())?.open)
+    const job = await this.job();
+    if (job?.syncPending && job.table === this.store.layout.rowsName)
+      throw refused(
+        "Folder sync pending.",
+        "Run gidx reindex --start with the same folder and target options to resume.",
+      );
+    if (job?.open)
       throw refused(
         "The other table is still being built.",
         this.o.folder
@@ -792,6 +799,11 @@ export class Reindex {
   }
 
   /** The process may have ended between switching the table and closing its job. */
+  async pendingFolderSync() {
+    const job = await this.job();
+    return job?.syncPending && job.table === this.store.layout.rowsName;
+  }
+
   async recoverSwitch() {
     const job = await this.job();
     const { store } = this;
@@ -803,7 +815,7 @@ export class Reindex {
   }
 
   async syncSwitchedFolder() {
-    const documents = await this.o.folder!.sync();
+    const documents = await this.o.folder!.sync(true);
     this.note(await this.store.ledger(true), { syncPending: false });
     return documents;
   }
@@ -843,7 +855,7 @@ export class Reindex {
         const wait = await this.round();
         if (wait === undefined) {
           const documents =
-            !this.back && this.o.folder?.syncAfterSwitch
+            !this.back && this.o.folder?.deferred.size
               ? await this.syncSwitchedFolder()
               : await this.store.documents();
           return {
@@ -1080,7 +1092,8 @@ export class Reindex {
     }
     if (this.o.folder && !this.synced && !this.finishing && this.filled === seen) {
       this.synced = true;
-      if (!this.o.folder.syncAfterSwitch) await this.o.folder.sync();
+      await this.o.folder.sync(false);
+      this.omitDeferred(this.known);
       return 0;
     }
     if (this.o.folder && !this.synced) return 0;
@@ -1097,7 +1110,7 @@ export class Reindex {
     }
     const switched = await locked(store, async () => {
       if (this.finishing || !(await this.goes()) || (await store.written()) !== seen) return false;
-      if (!this.back && this.o.folder?.syncAfterSwitch)
+      if (!this.back && this.o.folder?.deferred.size)
         this.note(await store.ledger(true), { syncPending: true });
       await store.switchTo(layout, next.map(embedderRecord));
       // In the same hold, so that no step that waits for the lock writes to this table any more.
@@ -1133,6 +1146,13 @@ export class Reindex {
     );
   }
 
+  private omitDeferred(found: Look["missing"]) {
+    const paths = found.get(this.o.collection);
+    if (!paths || !this.o.folder) return;
+    for (const path of this.o.folder.deferred) paths.delete(path);
+    if (!paths.size) found.delete(this.o.collection);
+  }
+
   /** The documents whose media lacks a vector in the later table, and had one in the earlier. */
   private async missing(building: boolean, only?: Map<string, string[]>): Promise<Look["missing"]> {
     const { current, next } = this.o;
@@ -1156,16 +1176,7 @@ export class Reindex {
         found.set(tree, paths.add(path));
       }
     }
-    // A sync through the incoming models will supply this folder, but no pushed documents.
-    if (building && !this.back && this.o.folder?.syncAfterSwitch) {
-      const tree = this.o.collection;
-      const paths = found.get(tree);
-      if (paths) {
-        for await (const page of this.store.sourcePaths(tree, "folder"))
-          for (const path of page) paths.delete(path);
-        if (!paths.size) found.delete(tree);
-      }
-    }
+    if (building) this.omitDeferred(found);
     return found;
   }
 
@@ -1199,6 +1210,14 @@ export class Reindex {
     const { current, next } = this.o;
     const named = { from: current.map(shown), ...(next && { to: next.map(shown) }) };
     const documents = await this.store.documents();
+    if (job?.syncPending && (this.store.retired || job.table === this.store.layout.rowsName))
+      return {
+        state: "switched",
+        from: (this.store.retired ? this.next : current).map(shown),
+        documents,
+        done: documents,
+        syncPending: true,
+      };
     if (!job?.open && !(await this.store.aside()).length)
       return { state: "none", ...named, documents, done: 0 };
     const building = job?.open === true && job.table === this.layout?.rowsName;

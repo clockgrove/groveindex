@@ -9,6 +9,8 @@ import { tryLock } from "./ledger-lock.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST, TEXT_MANIFEST } from "./model-manifest.ts";
 import { loadTextModel } from "./text-model.ts";
+import { sourceChanges } from "./indexer.ts";
+import { sourceDocument } from "./portable.ts";
 import { LocalIndex } from "./local.ts";
 import { Reindex } from "./reindex.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "./scripted.ts";
@@ -40,10 +42,36 @@ function active(record: EmbedderRecord, available: Embedder[]): Embedder {
 
 // The queued sync asks for missing media even when a version is unchanged, and
 // caches each view for both tables. Queue files need bytes, not read callbacks.
-async function queuedSync(index: LocalIndex, signal?: AbortSignal): Promise<Index> {
+async function queuedSync(
+  index: LocalIndex,
+  signal?: AbortSignal,
+  deferred?: Set<string>,
+): Promise<Index> {
   const jobs = await index.jobs();
   const queued: Index = Object.create(index);
-  queued.sync = (request) => {
+  let held: Set<string> | undefined;
+  queued.sync = async (request) => {
+    // A full listing still removes vanished files. Keep old versions of edits
+    // and omit additions until writes can use the newly selected endpoint.
+    if (deferred) {
+      if (!held) {
+        const { stale, previous } = await sourceChanges(
+          index.lanceStore!,
+          index.collection,
+          request.documents.map(sourceDocument),
+          "folder",
+          SURFACE_FIELDS,
+        );
+        held = new Set(previous.keys());
+        for (const doc of stale) deferred.add(doc.id);
+      }
+      request = {
+        ...request,
+        documents: request.documents
+          .filter((doc) => !deferred.has(doc.id) || held!.has(doc.id))
+          .map((doc) => (deferred.has(doc.id) ? { ...doc, keep: true } : doc)),
+      };
+    }
     signal?.throwIfAborted();
     return jobs.sync(request);
   };
@@ -100,7 +128,7 @@ export async function reindexFolder(
       available.push(await loadTextModel(dir, undefined, { later: true }));
   }
   const current = records.map((record) => active(record, available));
-  const syncAfterSwitch = current.some((space) => !available.includes(space));
+  const deferEdits = current.some((space) => !available.includes(space));
   const open = (spaces: Embedder[]) =>
     LocalIndex.open({
       dir,
@@ -120,6 +148,7 @@ export async function reindexFolder(
     held = action && tryLock(dir, "reindex");
     if (!(await store.counts()))
       throw new GroveIndexError("conflict", "The active table changed. Run reindex again.");
+    const deferred = new Set<string>();
     const driver = new Reindex({
       store,
       current,
@@ -127,11 +156,12 @@ export async function reindexFolder(
       ...(next && { next }),
       ...foregroundHooks,
       folder: {
-        syncAfterSwitch,
+        deferred,
         progress: (done, total) => progress(`reindex: building, ${done} of ${total} documents`),
-        sync: async () => {
+        sync: async (switched) => {
           // Never send edits to an endpoint on the authority of its stored record.
-          const writer = syncAfterSwitch ? await open(next!) : index;
+          if (switched) progress("reindex: searches use the new table, syncing folder edits");
+          const writer = switched && store.retired ? await open(next!) : index;
           try {
             if (writer !== index || !driver.building) {
               const store = writer.lanceStore!;
@@ -145,7 +175,11 @@ export async function reindexFolder(
               store.reindex = receiving;
             }
             const result = await indexFolder(
-              await queuedSync(writer, controller.signal),
+              await queuedSync(
+                writer,
+                controller.signal,
+                !switched && deferEdits ? deferred : undefined,
+              ),
               o.folder,
               folderOptions(o),
             );
@@ -154,6 +188,7 @@ export async function reindexFolder(
               const { code, message, hint } = failure.error;
               throw new GroveIndexError(code, `${failure.id}: ${message}`, hint ? { hint } : {});
             }
+            controller.signal.throwIfAborted();
             return await writer.lanceStore!.documents();
           } finally {
             if (writer !== index) await writer.close();
@@ -167,29 +202,30 @@ export async function reindexFolder(
       return await driver.status();
     }
     if (held) process.on("SIGINT", interrupt);
-    const job = held && (await driver.recoverSwitch());
-    if (action === "cancel") {
-      await driver.control("cancel");
-      return await driver.status();
-    }
-    if (action === "finish") return await driver.finish();
-    if (
-      action !== "back" &&
-      job &&
-      !job.open &&
-      job.table === store.layout.rowsName &&
-      documentsTableName(current) === documentsTableName(next!) &&
-      (await store.aside()).length
-    ) {
-      if (job.syncPending) await driver.syncSwitchedFolder();
-      return await driver.status();
-    }
-    if (action !== "back" && documentsTableName(current) === documentsTableName(next!))
-      throw new GroveIndexError("invalid_input", "The folder already uses these embedders.", {
-        hint: "Name the next set with the embedder options.",
-      });
-    if (!action) return await index.reindex();
     try {
+      const job = held ? await driver.recoverSwitch() : undefined;
+      if (action === "cancel") {
+        await driver.control("cancel");
+        return await driver.status();
+      }
+      if (action === "finish") return await driver.finish();
+      if (
+        action !== "back" &&
+        job &&
+        !job.open &&
+        job.table === store.layout.rowsName &&
+        documentsTableName(current) === documentsTableName(next!) &&
+        (await store.aside()).length
+      ) {
+        if (job.syncPending) await driver.syncSwitchedFolder();
+        return await driver.status();
+      }
+      if (!action && (await driver.pendingFolderSync())) return await driver.status();
+      if (action !== "back" && documentsTableName(current) === documentsTableName(next!))
+        throw new GroveIndexError("invalid_input", "The folder already uses these embedders.", {
+          hint: "Name the next set with the embedder options.",
+        });
+      if (!action) return await index.reindex();
       return await driver.foreground(action, controller.signal);
     } catch (error) {
       if (controller.signal.aborted && controller.signal.reason === error)

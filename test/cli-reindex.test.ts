@@ -13,7 +13,7 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
 import { gidx } from "./helpers/gidx.ts";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, onInput?: (input: string[]) => void) {
   const folder = await tempDir("reindex-folder");
   const state = await tempDir("reindex-state");
   t.after(() => cleanup(folder));
@@ -24,6 +24,7 @@ async function fixture(t: TestContext) {
   const server = createServer(async (req, res) => {
     const { input } = (await json(req)) as { input: string[] };
     calls.push(...input);
+    onInput?.(input);
     if (input.some((text) => text.includes("passage"))) {
       started.resolve();
       await resume.promise;
@@ -250,6 +251,42 @@ test("folder reindex changes endpoints with edits and recovers a switched job", 
   await writeFile(join(folder, "note.md"), "recovered edit");
   assert.match(await run("reindex", "--start", ...replacement.next), /searches use the new table/);
   assert.ok(replacement.calls.some((text) => text.includes("recovered edit")));
+  assert.match(await run("reindex", "--finish"), /not started/);
+});
+
+test("folder reindex interrupt during endpoint edits keeps media and reports pending sync on resume", async (t) => {
+  const { folder, run, next, calls } = await fixture(t);
+  const replacement = await fixture(t, (input) => {
+    if (input.some((text) => text.includes("interrupt here"))) process.emit("SIGINT", "SIGINT");
+  });
+  const note = join(folder, "note.md");
+  const picture = join(folder, "bridge.png");
+  await writeFile(picture, "stone bridge");
+  await writeFile(note, "first");
+  await run("index", ...next);
+  calls.length = 0;
+  const target = replacement.next;
+  const plan = JSON.parse(await run("reindex", "--json", ...target));
+  await writeFile(note, "interrupt here once");
+  const stopped = JSON.parse(await run("reindex", "--start", "--json", ...target));
+  assert.equal(stopped.syncPending, true);
+  assert.deepEqual(stopped.from, plan.to);
+  assert.deepEqual(calls, []);
+  assert.equal(
+    JSON.parse(await run("find", "--like", picture, "--json", ...target)).hits[0].id,
+    "bridge.png",
+  );
+  assert.match(await run("reindex", ...target), /sync pending.*gidx reindex --start/);
+  const finish = await gidx(["reindex", "--folder", folder, "--finish"]);
+  assert.equal(finish.code, 1);
+  assert.match(finish.stderr, /gidx reindex --start/);
+  await writeFile(note, "interrupt here twice");
+  assert.match(await run("reindex", "--start", ...target), /sync pending.*gidx reindex --start/);
+  assert.equal(JSON.parse(await run("reindex", "--json", ...target)).syncPending, true);
+  await writeFile(note, "last edit");
+  await run("index", ...target);
+  assert.ok(replacement.calls.some((text) => text.includes("last edit")));
+  assert.doesNotMatch(await run("reindex", "--start", ...target), /sync pending/);
   assert.match(await run("reindex", "--finish"), /not started/);
 });
 

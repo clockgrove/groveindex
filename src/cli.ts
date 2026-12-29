@@ -1163,8 +1163,7 @@ export function build(io: Io): Command {
         }
         const opened = await openSurfaceIndex(g);
         try {
-          const index =
-            (web || feeds) && !o.rebuild && !o.dryRun ? await receiveMissing(opened) : opened;
+          const index = !o.rebuild && !o.dryRun ? await receiveMissing(opened) : opened;
           if (web) {
             const capture = surfaceCapture(g);
             const options = {
@@ -1400,6 +1399,10 @@ export function build(io: Io): Command {
       }).catch(converterError);
       const lines =
         "spaces" in result && !result.job ? planLines(result) : reindexLines(result, true);
+      if (result.syncPending)
+        lines.push(
+          "Folder sync pending. Run gidx reindex --start with the same folder and target options to resume.",
+        );
       if (result.missing)
         lines.push(
           "To switch without missing media, run gidx reindex --switch with the same options. After the switch, send it again with gidx put, gidx index --feed or gidx index --url-file.",
