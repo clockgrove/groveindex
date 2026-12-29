@@ -761,7 +761,18 @@ export class FolderSaves {
     return settled(() => this.status(job), options);
   }
 
+  private submitting = 0;
+
   async submit(request: IngestRequest): Promise<IngestJobStatus> {
+    this.submitting++;
+    try {
+      return await this.submitDocuments(request);
+    } finally {
+      this.submitting--;
+    }
+  }
+
+  private async submitDocuments(request: IngestRequest): Promise<IngestJobStatus> {
     this.admit();
     const { client, transcriber, runId, within } = request;
     const options: PutOptions = { ...(client && { client }), ...(transcriber && { transcriber }) };
@@ -1588,18 +1599,21 @@ export class FolderSaves {
   ) {
     const { store } = this.host;
     let count = 0;
+    let changed = performance.now();
     // A caller may have claimed more writes since the vector group began.
     const current = () => ({ ...asked, skip: [...this.waited, ...this.pauses.keys()] });
     for (;;) {
       const waiting = ledger.take(STEP_DOCUMENTS, current());
       if (!waiting.length || !submitted(waiting[0]!)) return;
-      if (
-        waiting.length === STEP_DOCUMENTS ||
-        waiting.length === count ||
-        this.stopping.signal.aborted
-      )
-        break;
-      count = waiting.length;
+      if (waiting.length === STEP_DOCUMENTS || this.stopping.signal.aborted) break;
+      // A queue file may still be syncing to disk when the idle interval expires.
+      // Give an active submit up to a second without progress to join the batch.
+      if (waiting.length === count) {
+        if (!this.submitting || performance.now() - changed >= 1000) break;
+      } else {
+        count = waiting.length;
+        changed = performance.now();
+      }
       await sleep(SUBMIT_IDLE_MS);
     }
     const taken = await staged("queue", () => locked(store, () => this.take(ledger, current())));
