@@ -564,6 +564,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     reranker: o.reranker,
     rerankWith: o.rerankWith,
     embedWords: o.embedWords,
+    removeSecrets: o.removeSecrets,
     keys: config.keys,
     signingKeys: config.signingKeys,
     metricsKeys: config.metricsKeys,
@@ -758,6 +759,10 @@ export function globalOptions(io: Io) {
       "--no-embed-words",
       "never send a search's words to a hosted embedder unless the request asks (--embed-query)",
     )
+    .option(
+      "--remove-secrets",
+      "replace known secrets in incoming text and search words with [secret]",
+    )
     .option("--json", "print JSON")
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
@@ -819,6 +824,11 @@ export function globalOptions(io: Io) {
 
   const globals = (cmd: Command): Globals => {
     const g = cmd.optsWithGlobals<Globals>();
+    if (g.server !== undefined && g.removeSecrets)
+      throw invalid(
+        "--remove-secrets cannot be used with --server.",
+        "Enable it when starting gidx serve.",
+      );
     if (g.index !== undefined && /^[a-z][a-z0-9+.-]*:\/\//i.test(g.index)) {
       throw invalid(
         `--index is the path of a folder, not "${g.index}".`,
@@ -1734,6 +1744,7 @@ export function build(io: Io): Command {
           [
             `collection: ${s.collection}`,
             `backend: ${s.backend}`,
+            ...(s.removeSecrets ? ["removeSecrets: true"] : []),
             ...(s.format
               ? [
                   `formatVersion: ${s.format.formatVersion}`,

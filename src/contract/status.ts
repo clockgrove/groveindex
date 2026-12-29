@@ -52,6 +52,7 @@ export interface IndexStatus {
   format?: IndexFormat;
   collection: string;
   backend: string;
+  removeSecrets?: boolean;
   embedder: EmbedderIdentity;
   /** The endpoint that made the stored text vectors. */
   localEndpoint?: LocalEndpoint & { dimension: number };

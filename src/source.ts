@@ -151,6 +151,10 @@ export class SourceOmitted extends Error {
 export type PendingViews = (id: string, sha256: string, views: LoadedView[]) => Promise<void>;
 
 export interface Source {
+  /** Bind removal before listing, caching converted text or cutting passages. Leave the original source usable by other indexes. */
+  withSecretRemoval?(
+    secrets: Pick<import("./remove-secrets.ts").SecretRemoval, "canonical" | "text">,
+  ): Source;
   /** The origin its documents carry; `"source"` when absent. `"push"` is reserved. */
   origin?: string;
   list(

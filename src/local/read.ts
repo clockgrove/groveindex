@@ -21,7 +21,10 @@ export async function readGet(
     const rows = await textRows(index.store, { tree: index.collection, id }, index.o.fields, terms);
     checkDeadline();
     return rows.length > 0
-      ? { ...found, text: textSlice(rows, text, index.passageModel !== undefined) }
+      ? {
+          ...found,
+          text: textSlice(rows, text === true ? {} : text, index.passageModel !== undefined),
+        }
       : found;
   }
 }

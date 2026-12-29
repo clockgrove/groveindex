@@ -102,6 +102,15 @@ export function redactSecrets(
   text: string,
   { key }: { key?: Uint8Array } = {},
 ): { text: string; removed: number } {
+  return replaceSecrets(text, key);
+}
+
+/** Also report the ranges so canonical segment offsets can follow the replacements. */
+export function replaceSecrets(
+  text: string,
+  key?: Uint8Array,
+  replaced?: (start: number, end: number, after: number) => void,
+) {
   // Scan only the gaps between keys so a partial assignment cannot claim a PEM header.
   const matches: { start: number; end: number }[] = [];
   let offset = 0;
@@ -138,6 +147,7 @@ export function redactSecrets(
       const hash = createHmac("sha256", key).update(value).digest("hex").slice(0, 10);
       result += `[secret:${hash}]`;
     }
+    replaced?.(start, end, result.length);
     copied = end;
   }
   return { text: result + text.slice(copied), removed: spans.length };

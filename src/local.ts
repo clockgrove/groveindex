@@ -1,3 +1,4 @@
+import { SecretRemoval } from "./remove-secrets.ts";
 /**
  * The local backend of the index contract: the existing embedders and stores behind `Index`, the
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
@@ -270,6 +271,7 @@ export class LocalIndex implements Index {
       ...(o.spaces && { spaces: o.spaces }),
       ...(o.transcriber && { transcriber: o.transcriber }),
       source: index.state.wrapped,
+      removeSecrets: o.removeSecrets,
       fields: o.fields,
       tree: index.collection,
       ...(index.state.language !== undefined && { language: index.state.language }),
@@ -323,7 +325,8 @@ export class LocalIndex implements Index {
   }
 
   async sync(req: SyncRequest): Promise<SyncWritten> {
-    const written = await syncNow(this.state, req);
+    const secrets = this.state.o.removeSecrets ? new SecretRemoval() : undefined;
+    const written = await syncNow(this.state, secrets?.sync(req) ?? req, secrets);
     // Where a save waits for the folder's copy, so does this.
     await this.state.folderStore?.copy?.confirmed();
     return written;
@@ -340,7 +343,9 @@ export class LocalIndex implements Index {
   }
 
   async pending(req: SyncRequest & ReadOptions): Promise<PendingResult> {
-    return withDeadline(req, () => readPending(this.state, req));
+    return withDeadline(req, () =>
+      readPending(this.state, this.state.o.removeSecrets ? new SecretRemoval().sync(req) : req),
+    );
   }
 
   exampleVector(
@@ -368,7 +373,12 @@ export class LocalIndex implements Index {
   async find(q: FindQuery): Promise<FindResult> {
     return withDeadline(q, () =>
       this.shown(async () => {
-        const result = await readFind(this.state, q);
+        const result = await readFind(
+          this.state,
+          this.state.o.removeSecrets && q.words
+            ? { ...q, words: new SecretRemoval().text(q.words) }
+            : q,
+        );
         if (result.hits.length === 0) await this.state.engine.assertNotElsewhere();
         return result;
       }),
@@ -380,7 +390,11 @@ export class LocalIndex implements Index {
   }
 
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult> {
-    return patch(this.state, selector, fields);
+    return patch(
+      this.state,
+      selector,
+      this.state.o.removeSecrets ? new SecretRemoval().values(fields) : fields,
+    );
   }
 
   remove(selector: RemoveSelector): Promise<RemoveResult> {

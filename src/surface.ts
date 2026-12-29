@@ -75,6 +75,8 @@ export interface SurfaceOptions {
   folder: string;
   /** False: a search's words go to a hosted embedder only when the request asks. */
   embedWords?: boolean;
+  /** Remove known secret formats from incoming text and query words. */
+  removeSecrets?: boolean;
   /** The local index's folder; `<folder>/.gidx` when absent. */
   index?: string;
   /** The collection's name; "default" when absent, whatever the paths. */
@@ -139,9 +141,10 @@ export const folderOptions = (g: FolderOptions): FolderOptions => ({
 
 const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
   checkOwn("index", index);
-  const { fields, convertWith } = await index.describe(readOptions());
+  const { fields, convertWith, removeSecrets } = await index.describe(readOptions());
   return folderSource(folder, {
     sidecarFields: fields,
+    ...(removeSecrets && { removeSecrets }),
     stateDir: o.state ?? defaultStateDir(),
     ...(o.converters !== undefined && { converters: o.converters }),
     convertWith: [...new Set([...(o.convertWith ?? []), ...(convertWith ?? [])])],
@@ -362,6 +365,7 @@ export async function openSurfaceIndex(
       },
     }),
     ...(readOnly === true && { readOnly }),
+    ...(o.removeSecrets && { removeSecrets: true }),
     ...(o.embedWords === false && { embedWords: false }),
   });
 }

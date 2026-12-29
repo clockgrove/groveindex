@@ -18,7 +18,11 @@ import {
 } from "./sent.ts";
 import { tidyAfterWrite, tidyReleased } from "./upkeep.ts";
 
-export async function syncNow(index: IndexState, req: SyncRequest): Promise<SyncWritten> {
+export async function syncNow(
+  index: IndexState,
+  req: SyncRequest,
+  secrets?: import("../remove-secrets.ts").SecretRemoval,
+): Promise<SyncWritten> {
   if (index.o.readOnly) {
     throw invalid("This index is read-only and never writes.");
   }
@@ -29,7 +33,7 @@ export async function syncNow(index: IndexState, req: SyncRequest): Promise<Sync
   try {
     // Before the number, which reads the documents.
     if (req.rebuild) await index.store.dropDamaged?.();
-    return await numbered(index.store, () => syncUnder(index, req, docs, origin));
+    return await numbered(index.store, () => syncUnder(index, req, docs, origin, secrets));
   } finally {
     await lock.release();
     await tidyReleased(index);
@@ -42,6 +46,7 @@ async function syncUnder(
   req: SyncRequest,
   docs: SourceDocument[],
   origin: string,
+  secrets?: import("../remove-secrets.ts").SecretRemoval,
 ): Promise<SyncWritten> {
   {
     const { contents, changes, needed } = await readForWrite(index.store, async () => {
@@ -65,6 +70,7 @@ async function syncUnder(
         }
       : req;
     const stats = await refreshTree({
+      secrets,
       store: index.store,
       embedders: index.spaces,
       ...(index.o.transcriber && {
@@ -91,6 +97,7 @@ async function syncUnder(
     return {
       needed,
       ...(unread.length > 0 && { unread }),
+      ...secrets?.result,
       written: stats.written,
       removed: stats.removed,
       embeddedImages: stats.embeddedImages,

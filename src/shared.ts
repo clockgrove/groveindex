@@ -46,6 +46,7 @@ export interface SharedOptions {
   speech?: string;
   allowRetention?: boolean;
   embedWords?: boolean;
+  removeSecrets?: boolean;
   convertWith?: string[];
 }
 

@@ -40,6 +40,7 @@ export interface PutOptions {
 }
 
 export interface PutWritten {
+  secretsRemoved?: number;
   writtenIds: string[];
   unchangedIds: string[];
   embeddedImages: number;
@@ -95,7 +96,7 @@ export interface StoredDocument {
 export interface GetRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   id: string;
   /** Also return the document's text, or part of it. */
-  text?: TextRequest;
+  text?: TextRequest | true;
 }
 
 export interface ListRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
