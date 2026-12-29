@@ -199,6 +199,7 @@ test("local reindex 5 keeps concurrent saves during back", async (t) => {
   assert.equal((await index.status()).recordedEmbedder?.id, first.id);
   for (const [i, save] of saves.entries()) {
     if (save.status === "rejected") throw save.reason;
+    assert.ok("writtenIds" in save.value);
     assert.deepEqual(save.value.writtenIds, [ids[i]]);
   }
   assert.deepEqual((await index.heldDocuments({ ids })).ids.sort(), ids.sort());
