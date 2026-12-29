@@ -44,7 +44,8 @@ test("a picture is scaled as the model's own library scales it", async () => {
 });
 
 test("a server's pictures are decoded in the sandbox, and it goes on meanwhile", {
-  skip: process.platform !== "linux" && "the sandbox needs Linux",
+  // Where no sandbox can start, a server decodes them itself.
+  skip: process.env.GROVEINDEX_TEST_SANDBOX !== "1" && "needs a machine where a sandbox can start",
   timeout: 240_000,
 }, async () => {
   const side = 9_900;
