@@ -205,6 +205,51 @@ test("local reindex 5 keeps concurrent saves during back", async (t) => {
   assert.deepEqual((await index.heldDocuments({ ids })).ids.sort(), ids.sort());
 });
 
+test("local reindex 5 releases queued saves when a put outlasts the hold", async (t) => {
+  const { open, first } = await folder(t);
+  const index = await open();
+  await index.put(notes[0]!);
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const embed = first.embedTexts.bind(first);
+  first.embedTexts = async (texts) => {
+    if (texts.some((text) => text.includes("lanterns"))) {
+      started.resolve();
+      await resume.promise;
+    }
+    return embed(texts);
+  };
+  const driver = (index as Opened).lanceStore!.reindex!;
+  const held = Promise.withResolvers<void>();
+  const calm = driver["o"].calm;
+  driver["o"].calm = (...args) => {
+    driver["o"].calm = calm;
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    held.resolve();
+    return calm(...args);
+  };
+  const slow = index.put(notes[1]!);
+  try {
+    await started.promise;
+    await index.controlReindex("start");
+    await held.promise;
+    const queued = index.put(notes[2]!);
+    t.mock.timers.tick(30_000);
+    t.mock.timers.reset();
+    const saved = await Promise.race([queued, sleep(5000, undefined, { ref: false })]);
+    assert.ok(saved && "writtenIds" in saved, "queued put still waiting for the slow put");
+    assert.deepEqual(saved.writtenIds, ["orchards"]);
+    assert.equal((await index.reindex()).state, "building");
+  } finally {
+    resume.resolve();
+    await slow;
+  }
+  driver.drive();
+  await reaches(index, "switched");
+  const ids = words.slice(0, 3);
+  assert.deepEqual((await index.heldDocuments({ ids })).ids.sort(), ids.sort());
+});
+
 test("local reindex 6 closes after one batch and resumes without repeating it", async (t) => {
   const { open, second } = await folder(t);
   const index = await open();
