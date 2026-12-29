@@ -382,7 +382,7 @@ test("short texts share a hosted request across a words batch split by a long do
   const short = asked().filter((texts) => texts.some((text) => text.includes("Quillon")));
   assert.deepEqual(
     short.map((texts) => texts.map((text) => text.trim())),
-    [["Quillon two.", "Quillon one."]],
+    [["two\nQuillon two.", "one\nQuillon one."]],
   );
 });
 
