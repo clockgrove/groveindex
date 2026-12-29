@@ -381,6 +381,12 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           .enum(["hybrid", "keyword", "vector"])
           .optional()
           .describe("keyword matches the words, vector their meaning; hybrid, the default, both"),
+        perValue: z
+          .strictObject({ field: z.string(), limit: z.number() })
+          .optional()
+          .describe(
+            "Keep at most limit hits per declared field value across all pages after reranking. Documents without a value are unlimited.",
+          ),
         minScore: z.number().optional().describe("leave out hits scoring below this"),
         passages: z
           .number()
