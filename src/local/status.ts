@@ -51,6 +51,7 @@ export async function readStatus(index: IndexState, options?: StatusOptions): Pr
   return {
     collection: index.collection,
     backend: "local",
+    ...(index.o.removeSecrets && { removeSecrets: true }),
     embedder: identity(index),
     ...(format && { format }),
     ...(endpoint?.localEndpoint && {

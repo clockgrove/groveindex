@@ -1,3 +1,4 @@
+import { SecretRemoval } from "./remove-secrets.ts";
 /**
  * The saves of an index kept in a folder. Every save, removal and job is written to the folder's
  * ledger first. One step then takes waiting documents under the folder's step lock, converts and
@@ -106,7 +107,7 @@ const COUNTED = [
   "embeddedVideo",
   "transcribedS",
 ] as const;
-type Counts = Partial<Record<(typeof COUNTED)[number] | "removed", number>>;
+type Counts = Partial<Record<(typeof COUNTED)[number] | "removed" | "secretsRemoved", number>>;
 
 /** What a waiting document's work needs beside the documents of its request. */
 type Facts =
@@ -144,6 +145,7 @@ export interface Chosen {
  * is the first, which names no format. Another one begins with its number: see `queueFormat`.
  */
 export type QueueFile = {
+  removeSecrets?: boolean;
   options?: PutOptions & Pick<SyncRequest, "vectorsBy">;
   /** Where each document sent as a file was read from. */
   sourcePaths?: Record<string, string>;
@@ -201,6 +203,7 @@ interface Details {
 }
 
 type Prepared = {
+  secrets?: SecretRemoval;
   doc: SourceDocument;
   loaded: LoadedDocument;
   seed?: SyncRequest;
@@ -617,6 +620,7 @@ export class FolderSaves {
       collection: counts.collection,
       outcome,
       total: counts.total,
+      ...(details.counts?.secretsRemoved && { secretsRemoved: details.counts.secretsRemoved }),
       embedded: 0,
       // Another program can commit or publish between the two counts.
       committed: Math.max(0, counts.done - lacking.documents),
@@ -739,9 +743,15 @@ export class FolderSaves {
     const { client, transcriber, runId, within } = request;
     const options: PutOptions = { ...(client && { client }), ...(transcriber && { transcriber }) };
     const seen = new Set<string>();
-    const file: QueueFile = { options, documents: {}, sourcePaths: {} };
+    const file: QueueFile = {
+      options,
+      documents: {},
+      sourcePaths: {},
+    };
     const works: Work[] = [];
-    for (const doc of [request.documents].flat()) {
+    const secrets = this.host.removeSecrets ? new SecretRemoval() : undefined;
+    for (const original of [request.documents].flat()) {
+      const doc = secrets?.put(original) ?? original;
       if (seen.has(doc?.id))
         throw invalid(`Document id "${doc.id}" is given twice.`, { id: doc.id });
       seen.add(doc?.id);
@@ -779,7 +789,7 @@ export class FolderSaves {
       });
     }
     if (!works.length) throw invalid("A job needs at least one document.");
-    const job = await this.enqueue(works, file, {}, runId);
+    const job = await this.enqueue(works, file, { counts: secrets?.result }, runId);
     await this.confirmed();
     return this.status(job);
   }
@@ -819,6 +829,8 @@ export class FolderSaves {
   private async syncNow(given: SyncRequest, wait: CopyWait): Promise<SyncResult> {
     const { host } = this;
     this.admit();
+    const secrets = host.removeSecrets ? new SecretRemoval() : undefined;
+    if (secrets) given = secrets.sync(given);
     // A document that names a part this collection does not hold is listed without its content.
     const lacking = await this.parts.lacking(given.documents);
     const request: SyncRequest = {
@@ -898,7 +910,7 @@ export class FolderSaves {
       const job = await this.enqueue(
         works,
         file,
-        { ...(finish && { finish }) },
+        { ...(finish && { finish }), counts: secrets?.result },
         undefined,
         [...new Set(parts)],
         wait,
@@ -951,6 +963,7 @@ export class FolderSaves {
   ): Promise<string> {
     const ledger = await this.ledger();
     const { collection } = this;
+    if (this.host.removeSecrets) file.removeSecrets = true;
     const bytes = Buffer.from(JSON.stringify(file));
     const named = Object.keys(file.documents).length > 0;
     let request = runId;
@@ -1072,7 +1085,12 @@ export class FolderSaves {
     options: PutOptions,
   ): Promise<Saved> {
     this.admit();
-    const file: QueueFile = { options, documents: {}, sourcePaths: {} };
+    const file: QueueFile = {
+      options,
+      documents: {},
+      sourcePaths: {},
+      ...(this.host.removeSecrets && { removeSecrets: true }),
+    };
     for (const { doc, sourcePath } of documents) {
       file.documents[doc.id] = doc;
       if (sourcePath !== undefined) file.sourcePaths![doc.id] = sourcePath;
@@ -1856,17 +1874,19 @@ export class FolderSaves {
     const file = await this.load(row, files);
     const sent = file.documents[row.id];
     if (!sent) throw new GroveIndexError("unavailable", "The submitted document is missing.");
+    const secrets = host.removeSecrets || file.removeSecrets ? new SecretRemoval() : undefined;
     const canonical = async (doc: PutDocument): Promise<Prepared> => {
       const { source, loaded, warnings } = await canonicalizePut(
-        doc,
+        secrets?.put(doc) ?? doc,
         host.fields,
         file.options?.client ? { client: file.options.client } : {},
         host.bodyLimit,
         file.sourcePaths?.[row.id],
         host.spaces.find((space) => space.passageModel)?.passageModel,
         "kind" in facts && (facts.kind === "fetch" || (facts.kind === "put" && facts.resolvedBlob)),
+        secrets,
       );
-      return { doc: source, loaded, warnings };
+      return { doc: source, loaded, warnings, secrets };
     };
     if ("kind" in facts && facts.kind === "fetch") {
       const { url, sha256, ...rest } = sent as SourceReference & { url?: string; sha256?: string };
@@ -1883,7 +1903,8 @@ export class FolderSaves {
         origin: facts.origin,
         ...(file.options?.vectorsBy && { vectorsBy: file.options.vectorsBy }),
       };
-      return { ...host.loadSent(seed), seed };
+      const clean = secrets?.sync(seed) ?? seed;
+      return { ...host.loadSent(clean), seed: clean, secrets };
     }
     return canonical(sent as PutDocument);
   }
@@ -2107,8 +2128,10 @@ export class FolderSaves {
     }
     const counts: Counts = begun?.counts ?? (ahead ? { embeddedTexts: ahead.embedded } : {});
     const refresh = async (into: Store, content: LoadedDocument, whole: boolean) => {
+      const secrets = prepared.secrets ?? (host.removeSecrets ? new SecretRemoval() : undefined);
       const stats: RefreshStats = await refreshTree({
         store: into,
+        secrets,
         embedders: host.spaces,
         ...(whole &&
           host.transcriber && {
@@ -2134,6 +2157,7 @@ export class FolderSaves {
           },
         }),
       });
+      if (secrets?.removed) counts.secretsRemoved = secrets.removed;
       for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];
     };
     // A long source is embedded span by span. The vectors of those that ended go to the vector

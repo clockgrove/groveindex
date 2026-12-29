@@ -1,3 +1,4 @@
+import { SecretRemoval } from "./remove-secrets.ts";
 import {
   convert,
   ConvertError,
@@ -114,6 +115,11 @@ export async function run(request: Request, bytes: Uint8Array) {
   return {
     document,
     assets: Array.from(assets, ([hash, data]) => [hash, Buffer.from(data).toString("base64")]),
-    ...(wanted && { cut: await cut(document, wanted) }),
+    ...(wanted && {
+      cut: await cut(
+        wanted.removeSecrets ? new SecretRemoval().canonical(document) : document,
+        wanted,
+      ),
+    }),
   };
 }

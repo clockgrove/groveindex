@@ -97,6 +97,7 @@ export interface TenantOptions
     | "reranker"
     | "rerankWith"
     | "embedWords"
+    | "removeSecrets"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long the sandbox may take to read one file or pushed document and cut it into passages, in
@@ -430,6 +431,7 @@ export class Tenant {
             reranker: o.reranker,
             rerankWith: o.rerankWith,
             embedWords: o.embedWords,
+            removeSecrets: o.removeSecrets,
           },
           {
             // One that follows can become the writer.
@@ -599,7 +601,16 @@ export class Tenant {
     const { reranker, rerankWith, embedWords, nextEmbedder: embedder } = o;
     const given = { collection, spaces, models, speech, language, convertWith };
     const other = (await openSurfaceIndex(
-      { ...given, reranker, rerankWith, embedWords, folder: dir, index: dir, embedder },
+      {
+        ...given,
+        reranker,
+        rerankWith,
+        embedWords,
+        removeSecrets: o.removeSecrets,
+        folder: dir,
+        index: dir,
+        embedder,
+      },
       {
         store: { dir, diskLimit: this.diskLimit },
         fields: o.fields,

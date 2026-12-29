@@ -16,6 +16,8 @@ export interface LocalIndexOptions {
   embedder: Embedder;
   /** Whether a find whose query leaves `embedQuery` out embeds its words in hosted spaces; true when absent. */
   embedWords?: boolean;
+  /** Remove known secret formats from incoming text and query words. */
+  removeSecrets?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
   /** The complete alternative set of embedders for a change in a folder. */

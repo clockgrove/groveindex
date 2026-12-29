@@ -616,7 +616,7 @@ export class GroveIndexClient<Options extends GroveIndexClientOptions = GroveInd
   }
 
   get(request: GetRequest): Promise<StoredDocument | null> {
-    return this.read("get", request);
+    return this.read("get", request.text === true ? { ...request, text: {} } : request);
   }
 
   list(request: ListRequest = {}): Promise<ListResult> {

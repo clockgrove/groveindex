@@ -268,6 +268,7 @@ const job: z.ZodType<IngestJobStatus> = answer<IngestJobStatus>()(
     ...embedded,
     embeddedVideo: count,
     transcribedS,
+    secretsRemoved: count.optional(),
     unread,
     errors: itemErrors,
     blocked: problem.optional().describe("Why no document can be processed right now."),
@@ -297,6 +298,7 @@ const putWritten = answer<PutWritten>()(
     unchangedIds: z.array(z.string()),
     ...embedded,
     transcribedS,
+    secretsRemoved: count.optional(),
     unread,
   }),
 );
@@ -324,6 +326,7 @@ const syncWritten = answer<SyncWritten>()(
     ...embedded,
     embeddedVideo: count,
     transcribedS,
+    secretsRemoved: count.optional(),
   }),
 );
 
@@ -338,6 +341,7 @@ export const ANSWERS = {
     z.object({
       embedWords: z.boolean().optional(),
       backend: z.string(),
+      removeSecrets: z.boolean().optional(),
       collection: z.string(),
       embedder,
       spaces: z.array(
@@ -377,6 +381,7 @@ export const ANSWERS = {
       shared: z.object({ pid: count }).optional(),
       collection: z.string(),
       backend: z.string(),
+      removeSecrets: z.boolean().optional(),
       embedder,
       recordedEmbedder: revision.extend({ dimension: count }).nullable(),
       documents: count,

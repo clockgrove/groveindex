@@ -134,3 +134,13 @@ Some things stay:
 - When a folder is found empty, its conversions stay until `--rebuild`, in case its drive is not mounted. Those of a folder that no longer exists stay 30 days from the first `gidx index` of another folder that finds it gone, and go at the next one after that.
 - Captured web pages and the podcast cache stay in the state directory.
 - Backups, snapshots and undelete tools are outside GroveIndex's reach.
+
+## Removing secrets
+
+Open a local index with `removeSecrets: true`, run `gidx --remove-secrets`, or set `GROVEINDEX_REMOVE_SECRETS=true` for `gidx serve`. The program opening the index chooses this each time. It defaults to off. When enabled, `describe()` and `gidx status` show `removeSecrets: true`.
+
+GroveIndex uses `redactSecrets` without a key to replace known secret formats with `[secret]`. It cleans inline Markdown, canonical documents, fields and metadata before writing the queue or ledger. It cleans converted text, transcripts and generated descriptions as they become available, before making passages or embedding them. It cleans search words before full-text search and embedding. Put and sync results and job status report replacements as `secretsRemoved` when present. A completed folder sync includes replacements made during conversion. Reusing a cleaned conversion adds nothing to the count.
+
+Folder and web sources keep cleaned conversions and captures under separate cache keys. If you supply a custom source that caches text or cuts passages, implement `withSecretRemoval` to clean the complete text first. A secret split across views can escape detection when the index only receives the pieces.
+
+Only known formats are found. Text that just looks like a secret can be replaced. This does not remove personal data in general. Pictures, sound and video are not scanned for secrets. File bytes wait in the queue as given until the document is indexed. A converter sees the original input. IDs and addresses, including URLs, are kept as given. Previously saved documents and snapshots stay as they were. A vector made by a client reflects the text the client had.
