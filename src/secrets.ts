@@ -16,7 +16,7 @@ function looksSecret(value: string): boolean {
 }
 
 // Pair markers in one scan even if many BEGIN lines have no matching END.
-function privateKeys(text: string, record: (start: number, value: string) => void): void {
+function privateKeys(text: string, record: (start: number, end: number) => void): void {
   const markers = /-----(BEGIN|END) ((?:[A-Z0-9]+ )*PRIVATE KEY)-----/g;
   let start = 0;
   let label: string | undefined;
@@ -26,7 +26,7 @@ function privateKeys(text: string, record: (start: number, value: string) => voi
       label = marker[2];
     } else if (label === marker[2]) {
       const end = marker.index + marker[0].length;
-      record(start, text.slice(start, end));
+      record(start, end);
       label = undefined;
     }
   }
@@ -39,23 +39,17 @@ function bareValue(value: string): string {
     const char = value.charAt(i);
     const open = "([{".indexOf(char);
     if (open >= 0) closing.push(")]}".charAt(open));
-    else if (")]}".includes(char) && closing.pop() !== char) return value.slice(0, i);
+    else if (")]}".includes(char) && closing.pop() !== char) {
+      value = value.slice(0, i);
+      break;
+    }
   }
-  return value;
+  let end = value.length;
+  while (end && ".!?:".includes(value.charAt(end - 1))) end--;
+  return value.slice(0, end);
 }
 
-/** Replace known secret formats locally, counting each occurrence. */
-export function redactSecrets(
-  text: string,
-  { key }: { key?: Uint8Array } = {},
-): { text: string; removed: number } {
-  // Match the original text so a nested token cannot hide part of a password.
-  const matches: { start: number; value: string }[] = [];
-  function record(start: number, value: string) {
-    if (value && !standIn(value)) matches.push({ start, value });
-  }
-
-  privateKeys(text, record);
+function credentialsIn(text: string, record: (start: number, value: string) => void): void {
   for (const match of text.matchAll(/\bsk-ant-[\w-]{20,}/g)) {
     if (/\d/.test(match[0])) record(match.index, match[0]);
   }
@@ -76,7 +70,7 @@ export function redactSecrets(
 
   const credentials = [
     /(:\/\/(?:\[secret(?::[a-f0-9]{10})?\]|[^\s/:@?#[]*):)([^\s/@?#]+)(?=@)/g,
-    /((?:^|\s)-u\s+["']?(?:\[secret(?::[a-f0-9]{10})?\]|[^\s:'"[]+):)([^\s'"]+)/g,
+    /((?:^|\s)-u\s+["']?(?:\[secret(?::[a-f0-9]{10})?\]|[^\s:'"[]+):)(?!\/\/)([^\s'"]+)/g,
   ];
   for (const format of credentials) {
     for (const match of text.matchAll(format))
@@ -89,32 +83,62 @@ export function redactSecrets(
   }
 
   const assigned =
-    /(\b\w*?(?:(?<!\[)secret|token|password|passphrase|credential|signature|(?:api|private|access|secret)[ _-]?key|(?:access|auth|refresh|api|bearer)[ _-]?token|client[ _-]?secret)["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"',;&#]+))/gi;
+    /(\b\w*?(?:(?<!\[)secret|token|password|passphrase|credential|signature|(?:api|private|access|secret)[ _-]?key|(?:access|auth|refresh|api|bearer)[ _-]?token|client[ _-]?secret)["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|`([^`\r\n]*)`|([^\s"'`<>,;&#]+))/gi;
   for (const match of text.matchAll(assigned)) {
-    const [, prefix = "", double, single, bare = ""] = match;
-    const value = double ?? single ?? bareValue(bare);
+    const [, prefix = "", double, single, backtick, bare = ""] = match;
+    const value = double ?? single ?? backtick ?? bareValue(bare);
+    // A link has its own password and signature fields.
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) continue;
     if (looksSecret(value)) record(match.index + prefix.length + (bare ? 0 : 1), value);
   }
-  const signature = /([?&](?:sig|hmac|(?:x-amz-|x-goog-)?signature)=)([^&#\s"'<>]+)/gi;
+  const signature = /([?&](?:sig|hmac|(?:x-amz-|x-goog-)?signature)=)([^&#\s"'`<>]+)/gi;
   for (const match of text.matchAll(signature)) {
     record(match.index + (match[1] ?? "").length, bareValue(match[2] ?? ""));
   }
+}
 
-  // At a shared start the longest value owns all enclosed matches.
-  matches.sort((a, b) => a.start - b.start || b.value.length - a.value.length);
-  let removed = 0;
+/** Replace known secret formats locally, counting each occurrence. */
+export function redactSecrets(
+  text: string,
+  { key }: { key?: Uint8Array } = {},
+): { text: string; removed: number } {
+  // Scan only the gaps between keys so a partial assignment cannot claim a PEM header.
+  const matches: { start: number; end: number }[] = [];
+  let offset = 0;
+  function scan(end: number) {
+    credentialsIn(text.slice(offset, end), (start, value) => {
+      if (value && !standIn(value)) {
+        matches.push({ start: offset + start, end: offset + start + value.length });
+      }
+    });
+  }
+  privateKeys(text, (start, end) => {
+    scan(start);
+    matches.push({ start, end });
+    offset = end;
+  });
+  scan(text.length);
+
+  // Cover the union of overlapping values before hashing the original text.
+  matches.sort((a, b) => a.start - b.start);
+  const spans: typeof matches = [];
+  for (const match of matches) {
+    const previous = spans.at(-1);
+    if (previous && match.start < previous.end) previous.end = Math.max(previous.end, match.end);
+    else spans.push(match);
+  }
+
   let copied = 0;
   let result = "";
-  for (const { start, value } of matches) {
-    if (start < copied) continue;
+  for (const { start, end } of spans) {
+    const value = text.slice(start, end);
     result += text.slice(copied, start);
     if (key === undefined) result += "[secret]";
     else {
       const hash = createHmac("sha256", key).update(value).digest("hex").slice(0, 10);
       result += `[secret:${hash}]`;
     }
-    copied = start + value.length;
-    removed++;
+    copied = end;
   }
-  return { text: result + text.slice(copied), removed };
+  return { text: result + text.slice(copied), removed: spans.length };
 }
