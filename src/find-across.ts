@@ -220,7 +220,11 @@ async function searchIndexes(
   const leftOut = new Map<string, SpaceLeftOut>();
   for (const omissions of [...results.map((r) => r.spacesLeftOut ?? []), skipped])
     for (const l of omissions) leftOut.set(JSON.stringify([l.space, l.input, l.reason]), l);
-  const left = leftOut.size > 0 ? { spacesLeftOut: [...leftOut.values()] } : {};
+  const pendingVectors = results.reduce((sum, r) => sum + (r.pendingVectors ?? 0), 0);
+  const left = {
+    ...(pendingVectors && { pendingVectors }),
+    ...(leftOut.size > 0 && { spacesLeftOut: [...leftOut.values()] }),
+  };
 
   if (query.limit === undefined) {
     const effective = Math.min(limit, ...results.map((r) => r.merge?.limit ?? limit));

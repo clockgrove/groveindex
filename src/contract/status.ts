@@ -47,6 +47,8 @@ export interface ServerRun {
 }
 
 export interface IndexStatus {
+  /** Committed documents searchable by words alone. Absent when none. */
+  pendingVectors?: number;
   shared?: { pid: number };
   /** The persistent store's format and last writer, once initialized. */
   format?: IndexFormat;

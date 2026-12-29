@@ -1,4 +1,5 @@
 /** The state of an index, as `status` reports it. */
+import { LanceStore } from "../lance-store.ts";
 import { checkDeadline } from "../deadline.ts";
 import type { IndexStatus, StatusOptions } from "../contract/status.ts";
 import { checkDrift } from "../canary.ts";
@@ -36,6 +37,8 @@ export async function readStatus(index: IndexState, options?: StatusOptions): Pr
       retention: r.retention,
     })),
   ];
+  const ledger = index.store instanceof LanceStore ? await index.store.ledger() : undefined;
+  const pendingVectors = ledger?.pendingVectors(index.collection);
   const disk = await index.folderStore?.disk();
   const newerWork = await index.folderStore?.newerWork(index.collection);
   const damage = index.keptStore?.damage;
@@ -62,6 +65,7 @@ export async function readStatus(index: IndexState, options?: StatusOptions): Pr
         ? null
         : { id: recorded.id, revision: recorded.revision, dimension: recorded.dimension },
     documents: engine.files,
+    ...(pendingVectors && { pendingVectors }),
     ...(removed && { removal: removed }),
     ...(disk?.low && { disk }),
     ...(copy && { copy }),

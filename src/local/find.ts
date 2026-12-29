@@ -2,6 +2,7 @@
 import { layoutOnly, missingMedia, textImage } from "../text-image.ts";
 import { markdownToText } from "@clockgrove/groveconvert";
 import { perValue } from "../per-value.ts";
+import { LanceStore } from "../lance-store.ts";
 import { checkDeadline } from "../deadline.ts";
 import {
   CONTEXT_PASSAGES,
@@ -27,6 +28,7 @@ import {
   deepRankedLists,
   documentOf,
   fuseInputs,
+  fullTextAt,
   hitRows,
   readRows,
   poolFor,
@@ -159,6 +161,8 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     vectors,
     Math.max(pool, depth(perDocument > 1 ? reads * perDocument : 0)),
   );
+  const ledger = index.store instanceof LanceStore ? await index.store.ledger() : undefined;
+  const pendingVectors = ledger?.pendingVectors(index.collection);
   const asked = [{ store: index.store, filter: terms }];
   let ranked: Hit[];
   let lists: Hit[][] = [];
@@ -200,7 +204,30 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     const canonical: Hit[] = [];
     const seen = new Set<string>();
     const read = await firstRead(asked, rankings, mode === "vector" ? "" : words, fields, pool);
-    const whole = { tops: read.tops, spaces: index.spaces, pictureOdds: index.o.pictureOdds };
+    const keyword = fullTextAt(rankings);
+    let wordsOnly: Set<string> | undefined;
+    if (ledger && pendingVectors && keyword > 0) {
+      // Collect the keyword candidates for every depth this page can need before the
+      // single ledger lookup. Keep the original depths for stable page boundaries.
+      const { lists, fetched } = read.from;
+      const candidates = await deepRankedLists(
+        asked,
+        [rankings[keyword]!],
+        fields,
+        { pool, documents: keep ? MAX_POOL : needed },
+        { lists: [lists[keyword]!], depths: [pool], fetched: [fetched[keyword]!] },
+      );
+      lists[keyword] = candidates.lists[0]!;
+      fetched[keyword] = candidates.fetched[0]!;
+      const ids = [...new Set(candidates.leading[0]!.map((h) => h.row.id))];
+      if (ids.length) wordsOnly = ledger.pendingVectorIds(index.collection, ids);
+    }
+    const whole = {
+      wordsOnly,
+      tops: read.tops,
+      spaces: index.spaces,
+      pictureOdds: index.o.pictureOdds,
+    };
     // Documents that only a ranking without a share found follow all that the others find.
     const mix = { ...whole, shared: true };
     let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 }, read.from);
@@ -432,6 +459,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   return {
     ...(deeper && { nextCursor: String(page.offset + top.length) }),
     ...continuation,
+    ...(pendingVectors && { pendingVectors }),
     ...(q.merge && {
       merge: {
         limit: candidateLimit,

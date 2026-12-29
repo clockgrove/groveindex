@@ -157,6 +157,8 @@ In short:
 - **Several inputs**, such as words and an example, each make a list, and the lists fuse by rank with equal weight.
 - **Filters** narrow every ranking first.
 
+A document committed with words alone scores each passage by its keyword part alone until its vectors arrive. Missing vectors contribute no penalty. A passage that matches every telling word at its best scores 1. A reranker still reads the text. The result's `pendingVectors` counts these documents across the collection, including those whose embedding failed, and is absent when none wait.
+
 The rest of this section is the detail, for reading a hit's `score` and `signals`.
 
 A query's inputs are its words and each example in `like`. Each input produces one or more rankings, called signals:

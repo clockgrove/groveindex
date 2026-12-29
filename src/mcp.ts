@@ -454,6 +454,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         return {
           notice: SHARED_NOTICE,
           fresh: r.fresh,
+          ...(r.pendingVectors && { pendingVectors: r.pendingVectors }),
           ...(r.reranked !== undefined && { reranked: r.reranked }),
           ...(r.nextCursor !== undefined && { nextCursor: r.nextCursor }),
           ...(r.spacesLeftOut !== undefined && { spacesLeftOut: r.spacesLeftOut }),
