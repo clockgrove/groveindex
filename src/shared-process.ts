@@ -53,7 +53,6 @@ async function run({ base, settings }: Start) {
       embedWords: o.embedWords,
       shared: { armed: armed.promise, stop: stopped.resolve },
     });
-    await server.warm();
     const data: RecordFile = { pid: process.pid, key: secret, socket };
     const temporary = record + "." + process.pid;
     await writeFile(temporary, JSON.stringify(data), { mode: 0o600, flag: "wx" });

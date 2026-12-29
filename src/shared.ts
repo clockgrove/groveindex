@@ -5,7 +5,7 @@ import { chmod, lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { globalOptions } from "./cli.ts";
-import { GroveIndexClient, socketTransport } from "./client.ts";
+import { type GroveIndexClient, type GroveIndexClientOptions, socketTransport } from "./client.ts";
 import { GroveIndexError } from "./errors.ts";
 import { ASK_MS, hold } from "./ledger-lock.ts";
 import { defaultModelsDir, defaultStateDir } from "./paths.ts";
@@ -101,6 +101,8 @@ function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv) {
   if (!o.folder) throw new GroveIndexError("invalid_input", "A shared index needs a folder.");
   readSettings(serve, env);
   const settings = serve.optsWithGlobals<SharedOptions>();
+  if (settings.device && !["auto", "cpu"].includes(settings.device))
+    throw new GroveIndexError("invalid_input", "Choose auto or cpu for device.");
   delete (settings as { serverKeyEnv?: string }).serverKeyEnv;
   settings.state = resolve(settings.state ?? defaultStateDir(env));
   settings.models = resolve(settings.models ?? defaultModelsDir(env));
@@ -112,9 +114,9 @@ function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv) {
 async function address(o: SharedOptions, version: string) {
   const env = { ...process.env };
   const settings = resolveOptions(o, env);
-  const keys: NodeJS.ProcessEnv = {};
+  const keys: NodeJS.ProcessEnv = Object.create(null);
   for (const [name, value] of Object.entries(settings))
-    if (name.endsWith("KeyEnv")) keys[value] = env[value];
+    if (name.endsWith("KeyEnv") && typeof value === "string") keys[value] = env[value];
   for (const name of Object.keys(env)) if (name.startsWith("GROVEINDEX_")) delete env[name];
   Object.assign(env, keys, {
     GROVEINDEX_MODELS: settings.models,
@@ -185,21 +187,18 @@ async function connect(base: string) {
 
 async function launch(start: Start, env: NodeJS.ProcessEnv) {
   const fd = openSync(start.base + ".log", "a", 0o600);
-  const spawn = () =>
-    fork(new URL("./shared-process" + extname(import.meta.filename), import.meta.url), [], {
+  let child: ReturnType<typeof fork>;
+  try {
+    child = fork(new URL("./shared-process" + extname(import.meta.filename), import.meta.url), [], {
       detached: true,
       execArgv: [],
       env,
       stdio: ["ignore", fd, fd, "ipc"],
       windowsHide: true,
     });
-  const child = (() => {
-    try {
-      return spawn();
-    } finally {
-      closeSync(fd);
-    }
-  })();
+  } finally {
+    closeSync(fd);
+  }
   try {
     const reply = await new Promise<Reply>((resolve, reject) => {
       child.once("message", resolve);
@@ -251,7 +250,7 @@ async function acquire(start: Start, env: NodeJS.ProcessEnv) {
 
 export async function sharedClient(
   o: SharedOptions,
-  Client: typeof GroveIndexClient,
+  Client: new (options: GroveIndexClientOptions) => GroveIndexClient,
   version = packageVersion,
 ) {
   const { start, env } = await address(o, version);

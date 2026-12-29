@@ -1260,6 +1260,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   }
   let server: Server;
   try {
+    if (o.shared) await warm();
     server = createAdaptorServer({ fetch: app.fetch }) as Server;
     if (o.socket !== undefined) await listenSocket(server, o.socket);
     else {

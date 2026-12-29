@@ -216,9 +216,11 @@ test("shared 7 reports startup and model errors separately", async (t) => {
   if (process.platform !== "win32") {
     await chmod(options.state, 0o500);
     try {
-      await assert.rejects(openIndex(options), {
-        code: "unavailable",
-        details: { reason: /EACCES|EPERM/ },
+      await assert.rejects(openIndex(options), (error) => {
+        assert.ok(error instanceof Error && "code" in error && "details" in error);
+        assert.equal(error.code, "unavailable");
+        assert.match((error.details as { reason: string }).reason, /EACCES|EPERM/);
+        return true;
       });
     } finally {
       await chmod(options.state, 0o700);

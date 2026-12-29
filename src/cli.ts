@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { access, constants, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
@@ -756,152 +755,161 @@ export function globalOptions(io: Io): Command {
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
 }
 
-const hosted = (
-  flag: string,
-  name: string,
-  keyEnv: [flag: string, value: string | undefined],
-  profile: [flag: string, value: string | undefined] | undefined,
-  dimension: [flag: string, value: string | undefined],
-  region: string | undefined,
-  allowRetention: boolean | undefined,
-  inputs?: EmbedderInput[],
-): Embedder => {
-  const parts = name.split("/");
-  if (parts.length !== 3 || parts.some((part) => part === "")) {
-    throw invalid(
-      `Unknown embedder "${name}" for ${flag}.`,
-      `Use ${flag === "--space" ? "" : "siglip2, scripted, or "}<route>/<vendor>/<model>.`,
-    );
-  }
-  const [route, vendor, model] = parts as [string, string, string];
-  if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
-    throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
-  }
-  if (profile === undefined) {
-    if (keyEnv[1] === undefined) {
-      throw invalid(`The hosted embedder ${name} needs ${keyEnv[0]}.`);
-    }
-  } else if ((keyEnv[1] === undefined) === (profile[1] === undefined)) {
-    throw invalid(
-      `The hosted embedder ${name} needs exactly one of ${keyEnv[0]} and ${profile[0]}.`,
-    );
-  }
-  try {
-    return hostedEmbedder({
-      route: route as RouteName,
-      vendor,
-      model,
-      key:
-        keyEnv[1] !== undefined
-          ? { keyEnv: keyEnv[1] }
-          : { profile: (profile as [string, string])[1] },
-      ...(dimension[1] !== undefined && { dimension: parseCount(dimension[0], dimension[1]) }),
-      ...(region !== undefined && { region }),
-      ...(inputs !== undefined && { inputs }),
-      retention: allowRetention === true ? "provider-terms" : "zero",
-    });
-  } catch (e) {
-    if (e instanceof GroveIndexError && e.details.option === "retention") {
+function parsers() {
+  const hosted = (
+    flag: string,
+    name: string,
+    keyEnv: [flag: string, value: string | undefined],
+    profile: [flag: string, value: string | undefined] | undefined,
+    dimension: [flag: string, value: string | undefined],
+    region: string | undefined,
+    allowRetention: boolean | undefined,
+    inputs?: EmbedderInput[],
+  ): Embedder => {
+    const parts = name.split("/");
+    if (parts.length !== 3 || parts.some((part) => part === "")) {
       throw invalid(
-        e.message,
-        "--allow-retention accepts the service's retention terms in place of zero data retention.",
+        `Unknown embedder "${name}" for ${flag}.`,
+        `Use ${flag === "--space" ? "" : "siglip2, scripted, or "}<route>/<vendor>/<model>.`,
       );
     }
-    throw e;
-  }
-};
-
-export const globals = (cmd: Command): Globals => {
-  const g = cmd.optsWithGlobals<Globals>();
-  if (g.index !== undefined && /^[a-z][a-z0-9+.-]*:\/\//i.test(g.index)) {
-    throw invalid(
-      `--index is the path of a folder, not "${g.index}".`,
-      "To keep a copy of the folder in a bucket, give gidx serve --copy <s3 url>.",
-    );
-  }
-  if (g.speech !== undefined && !isSpeechModel(g.speech)) {
-    throw invalid(
-      `Unknown speech model "${g.speech}".`,
-      `Choose one of: ${speechModelIds.join(", ")}.`,
-    );
-  }
-  if (
-    g.textUrl !== undefined ||
-    g.textModel !== undefined ||
-    g.textKeyEnv !== undefined ||
-    g.textDimension !== undefined ||
-    g.allowPublicText
-  ) {
-    if (!g.textUrl || !g.textModel) throw invalid("Give both --text-url and --text-model.");
-    if (
-      g.server !== undefined ||
-      g.space !== undefined ||
-      (g.embedder !== "siglip2" && g.embedder !== "scripted")
-    ) {
-      throw invalid("--text-url requires a local index and local media embedder without --space.");
+    const [route, vendor, model] = parts as [string, string, string];
+    if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
+      throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
     }
-    g.textEndpoint = {
-      baseUrl: g.textUrl,
-      model: g.textModel,
-      keyEnv: g.textKeyEnv,
-      dimension:
-        g.textDimension === undefined ? undefined : parseCount("--text-dimension", g.textDimension),
-      allowPublic: g.allowPublicText,
-    };
-  }
-  const reranker = g.reranker as string | undefined;
-  if (reranker !== undefined && reranker !== "none" && reranker !== "bundled") {
-    if (g.server !== undefined) throw invalid(`--reranker ${reranker} applies to a local index.`);
+    if (profile === undefined) {
+      if (keyEnv[1] === undefined) {
+        throw invalid(`The hosted embedder ${name} needs ${keyEnv[0]}.`);
+      }
+    } else if ((keyEnv[1] === undefined) === (profile[1] === undefined)) {
+      throw invalid(
+        `The hosted embedder ${name} needs exactly one of ${keyEnv[0]} and ${profile[0]}.`,
+      );
+    }
     try {
-      g.rerankWith = hostedReranker(reranker as HostedRerankerName, {
-        ...(g.rerankerKeyEnv !== undefined && { keyEnv: g.rerankerKeyEnv }),
-        retention: g.allowRetention === true ? "provider-terms" : "zero",
+      return hostedEmbedder({
+        route: route as RouteName,
+        vendor,
+        model,
+        key:
+          keyEnv[1] !== undefined
+            ? { keyEnv: keyEnv[1] }
+            : { profile: (profile as [string, string])[1] },
+        ...(dimension[1] !== undefined && { dimension: parseCount(dimension[0], dimension[1]) }),
+        ...(region !== undefined && { region }),
+        ...(inputs !== undefined && { inputs }),
+        retention: allowRetention === true ? "provider-terms" : "zero",
       });
     } catch (e) {
       if (e instanceof GroveIndexError && e.details.option === "retention") {
         throw invalid(
-          `The reranker ${reranker} keeps data under its service's own retention terms; pass --allow-retention.`,
+          e.message,
           "--allow-retention accepts the service's retention terms in place of zero data retention.",
         );
       }
       throw e;
     }
-  }
-  const name: unknown = g.embedder;
-  if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
-    g.embedder = hosted(
-      "--embedder",
-      name,
-      ["--embedder-key-env", g.embedderKeyEnv],
-      ["--embedder-profile", g.embedderProfile],
-      ["--embedder-dimension", g.embedderDimension],
-      g.embedderRegion,
-      g.allowRetention,
-    );
-  }
-  const space: unknown = g.space;
-  if (typeof space === "string") {
-    if (g.server !== undefined) throw invalid("--space applies to a local index.");
-    g.spaces = [
-      hosted(
-        "--space",
-        space,
-        ["--space-key-env", g.spaceKeyEnv],
-        undefined,
-        ["--space-dimension", g.spaceDimension],
-        g.spaceRegion,
-        g.allowRetention,
-        // A text space: images, audio and video stay in the image-text space, even with a multimodal model.
-        ["text"],
-      ),
-    ];
-  }
-  return {
-    ...g,
-    ...(g.frameEvery !== undefined && { frameEveryS: g.frameEvery }),
-    ...(g.allowRetention === true && { retention: "provider-terms" as const }),
   };
-};
+
+  const globals = (cmd: Command): Globals => {
+    const g = cmd.optsWithGlobals<Globals>();
+    if (g.index !== undefined && /^[a-z][a-z0-9+.-]*:\/\//i.test(g.index)) {
+      throw invalid(
+        `--index is the path of a folder, not "${g.index}".`,
+        "To keep a copy of the folder in a bucket, give gidx serve --copy <s3 url>.",
+      );
+    }
+    if (g.speech !== undefined && !isSpeechModel(g.speech)) {
+      throw invalid(
+        `Unknown speech model "${g.speech}".`,
+        `Choose one of: ${speechModelIds.join(", ")}.`,
+      );
+    }
+    if (
+      g.textUrl !== undefined ||
+      g.textModel !== undefined ||
+      g.textKeyEnv !== undefined ||
+      g.textDimension !== undefined ||
+      g.allowPublicText
+    ) {
+      if (!g.textUrl || !g.textModel) throw invalid("Give both --text-url and --text-model.");
+      if (
+        g.server !== undefined ||
+        g.space !== undefined ||
+        (g.embedder !== "siglip2" && g.embedder !== "scripted")
+      ) {
+        throw invalid(
+          "--text-url requires a local index and local media embedder without --space.",
+        );
+      }
+      g.textEndpoint = {
+        baseUrl: g.textUrl,
+        model: g.textModel,
+        keyEnv: g.textKeyEnv,
+        dimension:
+          g.textDimension === undefined
+            ? undefined
+            : parseCount("--text-dimension", g.textDimension),
+        allowPublic: g.allowPublicText,
+      };
+    }
+    const reranker = g.reranker as string | undefined;
+    if (reranker !== undefined && reranker !== "none" && reranker !== "bundled") {
+      if (g.server !== undefined) throw invalid(`--reranker ${reranker} applies to a local index.`);
+      try {
+        g.rerankWith = hostedReranker(reranker as HostedRerankerName, {
+          ...(g.rerankerKeyEnv !== undefined && { keyEnv: g.rerankerKeyEnv }),
+          retention: g.allowRetention === true ? "provider-terms" : "zero",
+        });
+      } catch (e) {
+        if (e instanceof GroveIndexError && e.details.option === "retention") {
+          throw invalid(
+            `The reranker ${reranker} keeps data under its service's own retention terms; pass --allow-retention.`,
+            "--allow-retention accepts the service's retention terms in place of zero data retention.",
+          );
+        }
+        throw e;
+      }
+    }
+    const name: unknown = g.embedder;
+    if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
+      g.embedder = hosted(
+        "--embedder",
+        name,
+        ["--embedder-key-env", g.embedderKeyEnv],
+        ["--embedder-profile", g.embedderProfile],
+        ["--embedder-dimension", g.embedderDimension],
+        g.embedderRegion,
+        g.allowRetention,
+      );
+    }
+    const space: unknown = g.space;
+    if (typeof space === "string") {
+      if (g.server !== undefined) throw invalid("--space applies to a local index.");
+      g.spaces = [
+        hosted(
+          "--space",
+          space,
+          ["--space-key-env", g.spaceKeyEnv],
+          undefined,
+          ["--space-dimension", g.spaceDimension],
+          g.spaceRegion,
+          g.allowRetention,
+          // A text space: images, audio and video stay in the image-text space, even with a multimodal model.
+          ["text"],
+        ),
+      ];
+    }
+    return {
+      ...g,
+      ...(g.frameEvery !== undefined && { frameEveryS: g.frameEvery }),
+      ...(g.allowRetention === true && { retention: "provider-terms" as const }),
+    };
+  };
+  return { globals, hosted };
+}
+export const { globals, hosted } = parsers();
+
 export function build(io: Io): Command {
   const program = globalOptions(io);
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
@@ -2220,10 +2228,4 @@ export async function run(): Promise<void> {
   if (stoppedServing) setTimeout(() => process.exit(), 500).unref();
 }
 
-const entry = process.argv[1];
-if (
-  entry !== undefined &&
-  existsSync(entry) &&
-  import.meta.url === pathToFileURL(realpathSync(entry)).href
-)
-  await run();
+if (import.meta.main) await run();

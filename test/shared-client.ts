@@ -9,8 +9,10 @@ export function observeStarts() {
   const watch = (event: unknown) => {
     const child = (event as { process: ChildProcess }).process;
     child.once("spawn", () => {
-      if (child.pid && child.spawnargs.some((arg) => arg.endsWith("shared-process.ts")))
+      if (child.pid && child.spawnargs.some((arg) => arg.endsWith("shared-process.ts"))) {
+        child.once("disconnect", () => child.ref());
         exits.set(child.pid, once(child, "exit"));
+      }
     });
   };
   starts.subscribe(watch);

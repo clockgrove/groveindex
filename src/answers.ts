@@ -336,6 +336,7 @@ export const ANSWERS = {
   warm: z.object({}),
   describe: answer<IndexDescription>()(
     z.object({
+      embedWords: z.boolean().optional(),
       backend: z.string(),
       collection: z.string(),
       embedder,
@@ -373,6 +374,7 @@ export const ANSWERS = {
   ),
   status: answer<IndexStatus>()(
     z.object({
+      shared: z.object({ pid: count }).optional(),
       collection: z.string(),
       backend: z.string(),
       embedder,

@@ -6,6 +6,7 @@ import { GroveIndexError } from "./errors.ts";
 import { LocalIndex as OpenedIndex, type LocalIndexOptions } from "./local.ts";
 import { readPutFile } from "./push.ts";
 import type { RemovalStatus } from "./removal.ts";
+import type { SharedOptions } from "./shared.ts";
 
 /** An index in this process. Close it when done. */
 export interface LocalIndex extends Index {
@@ -13,8 +14,6 @@ export interface LocalIndex extends Index {
   localPaths(ids: string[]): Promise<Record<string, string>>;
   close(): void | Promise<void>;
 }
-
-import type { SharedOptions } from "./shared.ts";
 
 export type OpenIndexOptions =
   | SharedOptions
