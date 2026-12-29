@@ -44,7 +44,7 @@ export const LOCK_FILES = [
   "serving.lock",
 ];
 
-function hold(path: string): Held | undefined {
+export function hold(path: string): Held | undefined {
   const db = new DatabaseSync(path, { timeout: 0 });
   try {
     db.exec("BEGIN IMMEDIATE");

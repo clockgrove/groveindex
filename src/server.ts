@@ -11,9 +11,10 @@ import {
 } from "./keys.ts";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { once } from "node:events";
+import { listenSocket } from "./socket.ts";
 import { setTimeout as sleep } from "node:timers/promises";
-import { serve } from "@hono/node-server";
+import { createAdaptorServer } from "@hono/node-server";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -172,6 +173,7 @@ export interface ServerOptions
   tokenLifetimeCeilingS?: number;
   /** How far ahead of this clock a token's `iat` may be, in seconds; 60 when absent. */
   clockSkewS?: number;
+  socket?: string;
   host?: string;
   /** False opens no port; the caller passes requests to the server's `fetch`. */
   listen?: boolean;
@@ -205,7 +207,7 @@ export interface ServerOptions
 
 /** What `startServer` returns: a server in this process. */
 export interface RunningServer {
-  /** Where it listens; `http://localhost` when it does not. */
+  /** Where it listens; `http://localhost` for a local socket or when it does not listen. */
   url: string;
   /** Answers one request in this process, as a request to `url` is answered. */
   fetch(request: Request): Promise<Response>;
@@ -474,6 +476,19 @@ function statusWithoutBucketText(status: IndexStatus): IndexStatus {
 const bearer = (header = "") => /^Bearer (.+)$/i.exec(header)?.[1] ?? "";
 
 export async function startServer(o: ServerOptions): Promise<RunningServer> {
+  if (
+    o.socket !== undefined &&
+    (!o.socket ||
+      o.socket.includes("\0") ||
+      o.host !== undefined ||
+      o.port !== undefined ||
+      o.listen === false)
+  ) {
+    throw new GroveIndexError(
+      "invalid_input",
+      "Supply a socket name without host, port or listen: false.",
+    );
+  }
   const authenticate = credentials(o.keys, o.signingKeys, o.tokenLifetimeCeilingS, o.clockSkewS);
   const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > DEFAULT_BODY_LIMIT) {
@@ -1239,14 +1254,14 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       close: () => (closing ??= drain().then(() => tenant.close())),
     };
   }
-  const host = o.host ?? "127.0.0.1";
   let server: Server;
   try {
-    server = serve({ fetch: app.fetch, hostname: host, port: o.port ?? 0 }) as Server;
-    await new Promise<void>((resolve, reject) => {
-      server.once("listening", resolve);
-      server.once("error", reject);
-    });
+    server = createAdaptorServer({ fetch: app.fetch }) as Server;
+    if (o.socket !== undefined) await listenSocket(server, o.socket);
+    else {
+      server.listen(o.port ?? 0, o.host ?? "127.0.0.1");
+      await once(server, "listening");
+    }
   } catch (error) {
     await tenant.close();
     throw error;
@@ -1257,11 +1272,15 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       if (--sending === 0 && inProgress === 0) idle?.();
     });
   });
-  const { port, address } = server.address() as AddressInfo;
-  log(serverStarted());
-  const shown = address.includes(":") ? `[${address}]` : address;
+  const address = server.address();
+  let url = "http://localhost";
+  if (address && typeof address !== "string") {
+    const host = address.address;
+    url = `http://${host.includes(":") ? `[${host}]` : host}:${address.port}`;
+  }
+  log({ ...serverStarted(), socket: o.socket });
   return {
-    url: `http://${shown}:${port}`,
+    url,
     fetch: answer,
     warm,
     takeOver: () => tenant.takeOver(),

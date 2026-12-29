@@ -37,6 +37,9 @@ class FileClient extends GroveIndexClient {
 export function openIndex(
   options: Extract<OpenIndexOptions, { backend: "local" }>,
 ): Promise<LocalIndex & { finishRemoval(options?: { now?: boolean }): Promise<RemovalStatus> }>;
+export function openIndex(
+  options: Extract<OpenIndexOptions, { backend: "server" }> & { socketPath: string },
+): Promise<Index & { close(): Promise<void> }>;
 export function openIndex(options: OpenIndexOptions): Promise<Index>;
 export async function openIndex(o: OpenIndexOptions): Promise<Index> {
   const backend = (o as { backend?: unknown }).backend;
