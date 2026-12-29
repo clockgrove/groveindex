@@ -130,7 +130,9 @@ function sendable(documents: ClientDocument | PutDocument | (ClientDocument | Pu
 
 export interface GroveIndexClientOptions {
   /** The server's base URL. */
-  url: string;
+  url?: string;
+  /** Node only. Supply instead of url and fetch. */
+  socketPath?: string;
   /** An API key or a signed token. */
   key: string;
   /** The served collection; "default" when absent. */
@@ -227,7 +229,41 @@ async function bounded<T>(
   }
 }
 
-export class GroveIndexClient implements Index {
+// Keep Node dependencies out of web bundles and load the dispatcher only on the first request.
+function socketTransport(socketPath: string) {
+  const moduleName = "undici";
+  async function connect() {
+    const { Agent }: typeof import("undici") = await import(moduleName);
+    return new Agent({
+      connections: 1,
+      connect: { socketPath },
+      // Undici requires a positive timeout. Use the longest Node timer.
+      keepAliveTimeout: 2 ** 31 - 1,
+    });
+  }
+  let agent: ReturnType<typeof connect> | undefined;
+  let closed = false;
+  return {
+    async fetch(...[input, init]: Parameters<typeof fetch>) {
+      if (closed) throw new GroveIndexError("unavailable", "The socket client is closed.");
+      const dispatcher = await (agent ??= connect());
+      const options = { ...init, dispatcher };
+      return globalThis.fetch(input, options);
+    },
+    async close() {
+      closed = true;
+      await (await agent)?.close();
+    },
+  };
+}
+
+export class GroveIndexClient<Options extends GroveIndexClientOptions = GroveIndexClientOptions>
+  implements Index
+{
+  /** Socket clients own their connection. URL clients use the caller's fetch. */
+  declare readonly close: Options extends { socketPath: string }
+    ? () => Promise<void>
+    : (() => Promise<void>) | undefined;
   get [OWN]() {
     return "index" as const;
   }
@@ -240,19 +276,35 @@ export class GroveIndexClient implements Index {
   private readonly embedWords: boolean;
   private description: Promise<IndexDescription> | undefined;
 
-  constructor(o: GroveIndexClientOptions) {
+  constructor(o: Options) {
     if (!o.key) {
       throw new GroveIndexError("invalid_input", "The GroveIndex client needs a key.", {
         hint: "Pass the server's API key or a signed token as `key`.",
       });
     }
-    let end = o.url.length;
-    while (end > 0 && o.url[end - 1] === "/") end--;
-    this.url = o.url.slice(0, end);
+    if (o.socketPath !== undefined) {
+      if (
+        !o.socketPath ||
+        o.socketPath.includes("\0") ||
+        o.url !== undefined ||
+        o.fetch !== undefined
+      )
+        throw new GroveIndexError("invalid_input", "Supply a socketPath without url or fetch.");
+      const transport = socketTransport(o.socketPath);
+      this.fetcher = transport.fetch;
+      Object.defineProperty(this, "close", { value: transport.close });
+    } else {
+      if (o.url === undefined)
+        throw new GroveIndexError("invalid_input", "Supply url or socketPath.");
+      this.fetcher = o.fetch ?? globalThis.fetch;
+    }
+    const url = o.url ?? "http://localhost";
+    let end = url.length;
+    while (end > 0 && url[end - 1] === "/") end--;
+    this.url = url.slice(0, end);
     this.key = o.key;
     this.collection = o.collection ?? "default";
     this.spaces = o.embedder === undefined ? [] : [o.embedder, ...(o.spaces ?? [])];
-    this.fetcher = o.fetch ?? globalThis.fetch;
     this.retries = o.retries ?? 3;
     this.embedWords = o.embedWords !== false;
     if (!Number.isSafeInteger(this.retries) || this.retries < 0)

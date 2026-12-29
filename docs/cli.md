@@ -809,6 +809,7 @@ The server prints its address and runs until SIGINT or SIGTERM. It makes the ind
 | `--next-embedder-region <region>` | none | Its region. |
 | `--host [host]` | `127.0.0.1` | Listen on this address. Bare `--host` binds all interfaces (`0.0.0.0`). |
 | `--port <n>` | `7700` | The port. `0` picks a free one. |
+| `--socket <path>` | | Listen on a [local socket or Windows pipe](server.md#local-sockets) without a TCP port. Omit `--host` and `--port`. |
 | `--allow-root <dir>` | none | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root. |
 | `--blob-source <uri>` | none | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`. |
 | `--blob-endpoint <url>` | none | An `s3://` source's endpoint, for an S3-compatible store such as R2. |

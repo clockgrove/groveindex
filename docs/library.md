@@ -77,7 +77,8 @@ With `backend: "local"`, `openIndex` returns a `LocalIndex` with one extra metho
 
 | Option | Required | What it is |
 | --- | --- | --- |
-| `url` | yes | The server's base URL. |
+| `url` | unless using `socketPath` | The server's base URL. |
+| `socketPath` | unless using `url` | Node only. Local socket path or Windows named pipe. Omit `url` and `fetch`. |
 | `key` | yes | An API key or a [signed token](access.md#signed-tokens), given by value. |
 | `collection` | | The served collection. Default `"default"`. |
 | `fetch` | | Used for every request in place of the global `fetch`. |
@@ -98,7 +99,7 @@ GroveIndex makes the rest: an index comes from `openIndex` or `GroveIndexClient`
 
 ## The GroveIndex client
 
-`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It implements the shared `Index` methods. Folder operations such as `finishRemoval`, `localPaths` and `close` are unavailable. Its `sync` sends media to a server that keeps its index in a folder [in parts](server.md#media-in-parts), one part at a time. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
+`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It implements the shared `Index` methods. Folder operations such as `finishRemoval` and `localPaths` are unavailable. Its `sync` sends media to a server that keeps its index in a folder [in parts](server.md#media-in-parts), one part at a time. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code for URL clients. In Node:
 
 ```ts
 import { GroveIndexClient } from "@clockgrove/groveindex/client";
@@ -110,6 +111,10 @@ const index = new GroveIndexClient({
 });
 const { hits } = await index.find({ words: "red lantern", deadlineMs: 500 });
 ```
+
+In Node, pass `socket` to `startServer` instead of `host` and `port`. Use the same path as `socketPath` in `new GroveIndexClient({ socketPath, key })` or `await openIndex({ backend: "server", socketPath, key })`. Both socket clients keep one connection open. Call `await client.close()` when done.
+
+The server user can connect to the Unix socket (mode `0600`). Windows pipe permissions determine who can connect there. The usual credentials still apply. Only enable `showPaths: true` for readers trusted with local file addresses and provenance paths. See [Local sockets](server.md#local-sockets).
 
 In a Worker, the key comes from a secret binding. A service binding reaches a server that has no public URL:
 

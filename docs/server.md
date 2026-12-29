@@ -93,6 +93,8 @@ console.log(server.url); // http://127.0.0.1:7700
 | `clockSkewS` | 60 | Tolerance for a token issued in the future, in seconds. |
 | `host` | `127.0.0.1` | The address to listen on. |
 | `port` | `0` (any free port) | The port. |
+| `socket` | | [Local socket](#local-sockets) path or Windows named pipe. Omit `host` and `port`. |
+| `showPaths` | `false` | Return file addresses and provenance paths to authorized readers. Library only. |
 | `bodyLimit` | 256 MiB | The largest request body, in bytes (1 to 268435456). |
 | `cacheLimit` | a quarter of memory | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory). |
 | `bodyBudget` | an eighth of memory | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory). |
@@ -115,6 +117,14 @@ The server rejects mixed or unverifiable store roots with `invalid_input`. Index
 
 A server without a key fails to start with `invalid_input`. There are no accounts or built-in TLS. Put the server behind your own TLS terminator before it leaves the machine, as [both templates](deploy.md) do.
 
+## Local sockets
+
+Run `gidx serve --config server.json --index ./index --socket ./grove.sock` or pass `socket: "./grove.sock"` to `startServer`. Leave out both host and port. The server opens no TCP port. Its URL is `http://localhost` for constructing HTTP requests. The started log line names the endpoint. Give that path to a Node client's `socketPath`.
+
+On Linux and macOS, use a private directory owned by the server user. The socket has mode `0600`. Reserve the path and its adjacent `.lock` file for GroveIndex. The server removes the socket on close and replaces a stale socket after a crash. Leave the lock file in place. On Windows use a pipe name such as `\\.\pipe\grove`. Windows controls access through pipe permissions and removes the pipe when its handles close.
+
+Anyone the operating system lets connect can reach the public probes. Protected requests still require the same key or token and permissions as over TCP. Use `showPaths: true` only when all readers can be trusted with the server user's paths. It changes answers for every connection to that server and grants no permissions. The CLI always hides paths.
+
 ## Audio and hosted spaces
 
 `gidx serve` opens the index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--server`. Recordings are taken to be in English, or another European language, unless you start it with [`--speech whisper-large-v3-turbo`](models.md#the-language-of-recordings). The server embeds audio windows a client sends as 48 kHz mono WAV, as `gidx index --server` does, and embeds hosted spaces itself. A recording of any length reaches it [in parts](#media-in-parts).
@@ -136,7 +146,7 @@ curl -s http://127.0.0.1:7700/v1/collections/default/find \
 
 The [library and client](library.md#find) use the same query and result. `mode` defaults to `hybrid`, which [mixes full text and vectors by score](concepts.md#how-a-search-ranks). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`, or `"passages": 3` for up to three [matching passages](concepts.md#passages) of each document, or `"context": 4000` for the [text around the matches](concepts.md#context).
 
-No answer names a file's path. Where a document's `uri` is a `file:` address, a server gives its `id` as the `uri`, and it leaves out the file paths in `provenance`. Name such a document by `id`. A filter compares `uri` and `path` only with `=` and `!=` there.
+By default, answers hide local paths. Where a document's `uri` is a `file:` address, a server gives its `id` as the `uri`, and it leaves out the file paths in `provenance`. Name such a document by `id`. A filter compares `uri` and `path` only with `=` and `!=` there.
 
 The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Ranks go on from page to page, [up to 10,000 passages](concepts.md#how-a-search-ranks) in each ranking. `limit` defaults to 20 or the configured maximum if smaller.
 

@@ -384,6 +384,7 @@ interface ServeFlags extends BlobFlags, CopyFlags, BackupFlags {
   peer?: string[];
   config?: string;
   configJson?: string;
+  socket?: string;
   host?: string | true;
   port?: string;
   allowRoot?: string[];
@@ -562,8 +563,14 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     tokenLifetimeCeilingS: config.tokenLifetimeCeilingS,
     clockSkewS: config.clockSkewS,
     fields: config.fields,
+    socket: o.socket,
     host: o.host === true ? "0.0.0.0" : o.host,
-    port: o.port === undefined ? 7700 : parseCount("--port", o.port),
+    port:
+      o.port !== undefined
+        ? parseCount("--port", o.port)
+        : o.socket === undefined
+          ? 7700
+          : undefined,
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
     cacheLimit: o.cacheLimit === undefined ? undefined : parseCount("--cache-limit", o.cacheLimit),
     bodyBudget: o.bodyBudget === undefined ? undefined : parseCount("--body-budget", o.bodyBudget),
@@ -2055,7 +2062,8 @@ export function build(io: Io): Command {
     .option("--next-embedder-profile <name>", "its AWS profile, when it is a bedrock one")
     .option("--next-embedder-dimension <n>", "its vector dimension")
     .option("--next-embedder-region <region>", "its region")
-    .option("--port <n>", "the port; 0 picks any free one", "7700")
+    .option("--port <n>", "the port (default 7700); 0 picks any free one")
+    .option("--socket <path>", "listen on a local socket or Windows pipe")
     .option(
       "--blob-source <uri>",
       "read byte-less views by hash from this content-addressed source: <root>/sha256/<hex> (a folder, file://, https:// or s3://)",
