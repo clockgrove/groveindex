@@ -1804,8 +1804,9 @@ export class FolderSaves {
             break;
           through = ledger.last();
         }
-        if (this.waited.size && [...this.took.values()].some(({ row }) => row.kind === "put"))
-          await this.callers(async () => {});
+        // Let callers take or commit their step first. Their separate preparation
+        // slot can be held by a model call for the whole time this job runs.
+        if (this.waited.size) await this.asking(async () => {});
         if (ledger.paused(row.job)) continue;
         const state = ledger.states([row.seq]).get(row.seq);
         if (state !== "waiting" && state !== "wordsOnly") continue;
