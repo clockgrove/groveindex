@@ -35,8 +35,8 @@ import { localTextEmbedder } from "./local-endpoint.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
 import { type HostedRerankerName, hostedReranker } from "./hosted/reranker.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
-import { FileClient } from "./open-index.ts";
-import { sharedClient, type SharedOptions } from "./shared.ts";
+import { mcpSession } from "./mcp-session.ts";
+import type { SharedOptions } from "./shared.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
@@ -2155,54 +2155,39 @@ export function build(io: Io): Command {
     )
     .option("--no-shared", "open the local index in this session alone")
     .action(async (o: { public?: boolean; shared: boolean }, cmd: Command) => {
-      const g = globals(cmd);
-      let reason = o.shared ? undefined : "--no-shared";
-      let opened: Promise<Index> | undefined;
-      const open = async () => {
-        if (g.server === undefined && !reason) {
-          const {
-            serverKeyEnv: _,
-            json: _json,
-            ...options
-          } = program.opts<SharedOptions & { serverKeyEnv: string; json?: boolean }>();
-          try {
-            return await sharedClient(
-              { ...options, backend: "shared" },
-              FileClient,
-              packageVersion,
-              true,
-            );
-          } catch (error) {
-            if (!(error instanceof GroveIndexError) || error.code !== "unavailable") throw error;
-            reason = String(error.details.reason ?? error.message);
-          }
-        }
-        return openSurfaceIndex(g);
-      };
-      const openShared = () =>
-        (opened ??= open().catch((error) => {
-          opened = undefined;
-          throw error;
-        }));
       const closed = new Promise<void>((resolve) => process.stdin.once("close", resolve));
-      const surface = o.public ? publicSurface(g, openShared) : undefined;
-      await serveMcpStdio({
-        folder: g.folder,
-        readsFiles: true,
-        index: openShared,
-        ...folderOptions(g),
-        ...(g.server === undefined && { setup: mcpSetup(g), localReason: () => reason }),
-        web: {
-          ...(g.state !== undefined && { state: g.state }),
-          ...(surfaceCapture(g) !== undefined && { capture: surfaceCapture(g) }),
-        },
-        ...(surface !== undefined && {
-          public: surface.search,
-          savePublic: surface.save,
-        }),
-      });
-      await closed;
-      if (opened !== undefined) await closeIndex(await opened);
+      const g = globals(cmd);
+      const {
+        serverKeyEnv: _,
+        json: _json,
+        ...options
+      } = program.opts<Omit<SharedOptions, "backend"> & { serverKeyEnv: string; json?: boolean }>();
+      const session = await mcpSession(
+        g,
+        o.shared && g.server === undefined ? { ...options, backend: "shared" } : undefined,
+      );
+      g.state = session.state;
+      try {
+        const surface = o.public ? publicSurface(g, session.index) : undefined;
+        await serveMcpStdio({
+          folder: g.folder,
+          readsFiles: true,
+          index: session.index,
+          ...folderOptions(g),
+          ...(g.server === undefined && { setup: mcpSetup(g), localReason: session.localReason }),
+          web: {
+            ...(g.state !== undefined && { state: g.state }),
+            ...(surfaceCapture(g) !== undefined && { capture: surfaceCapture(g) }),
+          },
+          ...(surface !== undefined && {
+            public: surface.search,
+            savePublic: surface.save,
+          }),
+        });
+        await closed;
+      } finally {
+        await session.close();
+      }
     });
 
   return program;

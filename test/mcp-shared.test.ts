@@ -95,7 +95,7 @@ test("two sessions share writes and exit after stdin closes", async (t) => {
   const b = await session();
   const first = await a.call("status");
   const pid = first.shared.pid;
-  assert.ok(pid > 0);
+  assert.ok(pid > 0, first.reason);
   assert.deepEqual((await b.call("status")).shared, { pid });
   await writeFile(join(folder, "bird.md"), "heron");
   await a.call("index");
@@ -120,8 +120,9 @@ test("next call reconnects after a killed process", async (t) => {
   const { session } = await fixture(t);
   const a = await session();
   await a.call("put", { documents: [{ id: "note", markdown: "red lantern" }] });
-  const pid = (await a.call("status")).shared.pid;
-  assert.ok(pid > 0);
+  const status = await a.call("status");
+  const pid = status.shared.pid;
+  assert.ok(pid > 0, status.reason);
   process.kill(pid, "SIGKILL");
   await gone(pid);
   assert.equal((await a.call("find", { words: "lantern" })).hits[0].shared.id, "note");

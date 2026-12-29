@@ -22,7 +22,7 @@ import { loadSiglip2 } from "../src/siglip2.ts";
 import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
 import { speechModels } from "@clockgrove/groveconvert/media";
 import { chooseSpeech, chosenSpeech, speechManifests } from "../src/speech.ts";
-import { openIndex } from "../src/open-index.ts";
+import { mcpSession } from "../src/mcp-session.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BaselineReadiness } from "../src/contract/baseline.ts";
@@ -505,18 +505,14 @@ describe("setup", () => {
     const ffmpeg = installedFfmpegPath(models, { platform: "linux", arch: "x64" });
     const options = await counted();
     const folder = await mkdtemp(join(tmpdir(), "gi-setup-folder-"));
-    const index = await openIndex({
-      backend: "shared",
-      folder,
-      models,
-      state,
-      embedder: "scripted",
-    });
+    const config = { folder, models, state, embedder: "scripted" } as const;
+    const session = await mcpSession(config, { backend: "shared", ...config });
     const server = createMcpServer({
       folder,
       models,
       state,
-      index: async () => index,
+      index: session.index,
+      localReason: session.localReason,
       setup: mcpSetup({ models, state, ffmpeg }, options),
     });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -551,7 +547,7 @@ describe("setup", () => {
       assert.deepEqual(await readBrowserChoice(state), { connect: "ws://127.0.0.1:1" });
     } finally {
       await client.close();
-      await index.close();
+      await session.close();
       await rm(folder, { recursive: true, force: true });
     }
     await rm(models, { recursive: true, force: true });
