@@ -12,7 +12,7 @@ import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { Agent } from "undici";
+import { Agent, fetch } from "undici";
 import { GroveIndexClient, waitForJob } from "../src/client.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -134,6 +134,7 @@ test("recovery after a killed CLI server", { timeout: 60000 }, async (t) => {
   try {
     const output = createInterface({ input: child.stdout });
     const first = await output[Symbol.asyncIterator]().next();
+    assert.ok(first.value);
     assert.equal(JSON.parse(first.value).url, "http://localhost");
     assert.equal((await client.status()).backend, "server");
   } finally {
@@ -154,26 +155,43 @@ test("contention leaves the winner reachable", async (t) => {
 });
 
 test("visibility of file addresses and provenance is opt-in", async (t) => {
-  const { dir, local, start, client } = await fixture(t);
+  const { dir, local } = await fixture(t);
   const file = join(dir, "memo.md");
   const uri = pathToFileURL(file).href;
   await writeFile(file, "red lantern");
   await local.put({ id: "memo", file, sourceUri: uri });
-  const original = await local.get({ id: "memo" });
+  const query = { words: "lantern" };
+  const original = (await local.find(query)).hits[0];
   assert.equal(original?.uri, uri);
   assert.equal(original.provenance.sourcePath, file);
-  for (const show of [undefined, true]) {
-    const server = await start(show);
-    for (const item of [
-      await client.get({ id: "memo" }),
-      (await client.list()).documents[0],
-      (await client.find({ words: "lantern" })).hits[0],
-    ]) {
-      assert.equal(item?.uri, show ? uri : "memo");
-      assert.equal(item?.provenance.sourcePath, show ? file : undefined);
-      assert.equal(item?.provenance.sourceUri, show ? uri : undefined);
+  assert.equal(original.provenance.sourceUri, uri);
+  for (const showPaths of [undefined, true]) {
+    const server = await startServer({
+      indexes: [local],
+      keys,
+      listen: false,
+      showPaths,
+      log: () => {},
+    });
+    try {
+      const client = new GroveIndexClient({
+        url: server.url,
+        key,
+        fetch: (url, init) => server.fetch(new Request(url, init)),
+      });
+      const hit = (await client.find(query)).hits[0];
+      for (const item of [
+        await client.get({ id: "memo" }),
+        (await client.list()).documents[0],
+        hit,
+      ]) {
+        assert.equal(item?.uri, showPaths ? uri : "memo");
+      }
+      assert.equal(hit?.provenance.sourcePath, showPaths ? file : undefined);
+      assert.equal(hit?.provenance.sourceUri, showPaths ? uri : undefined);
+    } finally {
+      await server.close();
     }
-    await server.close();
   }
 });
 

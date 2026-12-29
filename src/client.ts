@@ -229,30 +229,43 @@ async function bounded<T>(
   }
 }
 
+type ClientResponse = Pick<Response, "status" | "ok" | "text"> & {
+  headers: Pick<Headers, "get">;
+};
+type ClientFetch = (
+  url: string,
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string | Uint8Array<ArrayBuffer>;
+    signal?: AbortSignal;
+  },
+) => Promise<ClientResponse>;
+
 // Keep Node dependencies out of web bundles and load the dispatcher only on the first request.
 function socketTransport(socketPath: string) {
   const moduleName = "undici";
   async function connect() {
-    const { Agent }: typeof import("undici") = await import(moduleName);
-    return new Agent({
+    const { Agent, fetch }: typeof import("undici") = await import(moduleName);
+    const dispatcher = new Agent({
       connections: 1,
       connect: { socketPath },
-      // Undici requires a positive timeout. Use the longest Node timer.
-      keepAliveTimeout: 2 ** 31 - 1,
+      // Undici requires a finite positive idle timeout.
+      keepAliveTimeout: Number.MAX_SAFE_INTEGER,
     });
+    return { dispatcher, fetch };
   }
   let agent: ReturnType<typeof connect> | undefined;
   let closed = false;
   return {
-    async fetch(...[input, init]: Parameters<typeof fetch>) {
+    async fetch(...[input, init]: Parameters<ClientFetch>) {
       if (closed) throw new GroveIndexError("unavailable", "The socket client is closed.");
-      const dispatcher = await (agent ??= connect());
-      const options = { ...init, dispatcher };
-      return globalThis.fetch(input, options);
+      const { dispatcher, fetch } = await (agent ??= connect());
+      return fetch(input, { ...init, dispatcher });
     },
     async close() {
       closed = true;
-      await (await agent)?.close();
+      await (await agent)?.dispatcher.close();
     },
   };
 }
@@ -271,7 +284,7 @@ export class GroveIndexClient<Options extends GroveIndexClientOptions = GroveInd
   private readonly key: string;
   private readonly collection: string;
   private readonly spaces: Embedder[];
-  private readonly fetcher: typeof fetch;
+  private readonly fetcher: ClientFetch;
   private readonly retries: number;
   private readonly embedWords: boolean;
   private description: Promise<IndexDescription> | undefined;
@@ -435,7 +448,7 @@ export class GroveIndexClient<Options extends GroveIndexClientOptions = GroveInd
     const url = this.url + path;
     // Called as a plain function: some runtimes refuse their `fetch` with another `this`.
     const send = this.fetcher;
-    let response: Response;
+    let response: ClientResponse;
     let text: string;
     try {
       response = await send(url, {
