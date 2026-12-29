@@ -83,13 +83,20 @@ const LAST = `max(${of("at")}, ${of("rewrittenAt")})`;
 /** What a job that changes the folder's embedders records of itself. */
 const REINDEX = "(details ->> '$.reindex')";
 
-const PENDING = "state IN ('waiting', 'wordsOnly')";
+// A previous release counts published rows by state alone. Keep that count through a
+// rollback, and distinguish the intermediate state in the ledger's per-write details.
+const owed = (prefix = "") =>
+  `(${prefix}state = 'done' AND (${prefix}details ->> '$.wordsOnly') IS 1)`;
+const OWED = owed();
+const STATE = `CASE WHEN ${OWED} THEN 'wordsOnly' ELSE state END`;
+const pending = (prefix = "") => `(${prefix}state = 'waiting' OR ${owed(prefix)})`;
+const PENDING = pending();
 const INDEXES = [
   `erasures_next ON erasures(${WAITS}, ${LAST})`,
   `erasures_since ON erasures(${of("at")}) WHERE ${of("replaced")} IS NULL`,
   "documents_waiting ON documents(collection, id) WHERE state = 'waiting'",
   "documents_order ON documents(seq) WHERE state = 'waiting'",
-  "documents_owed ON documents(collection, seq) WHERE state = 'wordsOnly'",
+  `documents_owed ON documents(collection, seq) WHERE ${OWED}`,
   `documents_pending ON documents(collection, id) WHERE ${PENDING}`,
   `documents_pending_order ON documents(seq) WHERE ${PENDING}`,
   `documents_pending_file ON documents(file) WHERE ${PENDING}`,
@@ -553,7 +560,7 @@ export class Ledger {
   /** The state of each of these numbers that the ledger still holds. */
   states(seqs: number[]): Map<number, State> {
     const rows = this.all(
-      `SELECT seq, state FROM documents WHERE seq IN ${IN}`,
+      `SELECT seq, ${STATE} AS state FROM documents WHERE seq IN ${IN}`,
       JSON.stringify(seqs),
     );
     return new Map(rows.map(({ seq, state }) => [Number(seq), state as State]));
@@ -608,8 +615,8 @@ export class Ledger {
         let incomplete = false;
         if (kind !== "patch") {
           const older = this.all(
-            `SELECT seq,state FROM documents WHERE collection = ? AND id = ? AND ${PENDING}
-             AND kind <> 'remove' AND (? = 0 OR state = 'wordsOnly')`,
+            `SELECT seq, ${STATE} AS state FROM documents WHERE collection = ? AND id = ? AND ${PENDING}
+             AND kind <> 'remove' AND (? = 0 OR ${OWED})`,
             collection,
             id,
             Number(!!beside),
@@ -713,7 +720,8 @@ export class Ledger {
       for (const { seq } of rows) {
         const kept = media.get(Number(seq));
         this.all(
-          "UPDATE documents SET state = 'wordsOnly', tries = 0, error = NULL, fields = NULL, file = ? WHERE seq = ?",
+          `UPDATE documents SET state = 'done', details = json_set(ifnull(details, '{}'), '$.wordsOnly', 1),
+          tries = 0, error = NULL, fields = NULL, file = ? WHERE seq = ?`,
           kept?.file ?? null,
           Number(seq),
         );
@@ -728,7 +736,7 @@ export class Ledger {
 
   owedFor(collection: string, ids: string[]): Map<string, number> {
     const rows = this.all(
-      `SELECT id, seq FROM documents WHERE ${PENDING} AND state = 'wordsOnly' AND collection = ? AND id IN ${IN}`,
+      `SELECT id, seq FROM documents WHERE ${PENDING} AND ${OWED} AND collection = ? AND id IN ${IN}`,
       collection,
       JSON.stringify(ids),
     );
@@ -741,7 +749,7 @@ export class Ledger {
 
   owed(limit: number, o: { collection: string; skip: number[]; only?: number[] }): Waiting[] {
     return this.all(
-      `SELECT * FROM documents d WHERE state = 'wordsOnly' AND collection = ?
+      `SELECT * FROM documents d WHERE ${OWED} AND collection = ?
        AND seq NOT IN ${IN} AND (? IS NULL OR seq IN ${IN})
        AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.job = d.job AND j.control = 'paused')
        ORDER BY seq DESC LIMIT ?`,
@@ -800,9 +808,9 @@ export class Ledger {
       const waiting = this.all(
         "SELECT seq FROM documents WHERE state = 'waiting' ORDER BY seq",
       ).map(({ seq }) => Number(seq));
-      const wordsOnly = this.all(
-        "SELECT seq FROM documents WHERE state = 'wordsOnly' ORDER BY seq",
-      ).map(({ seq }) => Number(seq));
+      const wordsOnly = this.all(`SELECT seq FROM documents WHERE ${OWED} ORDER BY seq`).map(
+        ({ seq }) => Number(seq),
+      );
       const now = { last, resets, waiting, wordsOnly };
       if (!mark || mark.resets !== resets) return { mark: now };
       const pending = [...mark.waiting, ...(mark.wordsOnly ?? [])];
@@ -916,7 +924,7 @@ export class Ledger {
   made(seqs: number[]) {
     if (!seqs.length) return;
     this.all(
-      `UPDATE documents SET details = '${MADE}' WHERE state = 'done' AND seq IN ${IN}`,
+      `UPDATE documents SET details = '${MADE}' WHERE state = 'done' AND NOT ${OWED} AND seq IN ${IN}`,
       JSON.stringify(seqs),
     );
   }
@@ -1081,7 +1089,7 @@ export class Ledger {
     for (const row of this.all(
       `SELECT file, id, json_extract(details, '$.patched') AS patched FROM documents
        WHERE ${PENDING} AND file IN (SELECT d.file FROM documents d
-         WHERE d.${PENDING} AND d.file IS NOT NULL
+         WHERE ${pending("d.")} AND d.file IS NOT NULL
          AND (json_extract(d.details, '$.patched') IS NOT NULL OR EXISTS
            (SELECT 1 FROM documents e WHERE e.job = d.job AND e.state <> d.state)))`,
     )) {
@@ -1149,9 +1157,10 @@ export class Ledger {
     const row = this.get("SELECT * FROM jobs WHERE job = ?", job);
     if (!row) return undefined;
     const counts: Record<string, number> = Object.fromEntries(
-      this.all("SELECT state, count(*) AS n FROM documents WHERE job = ? GROUP BY state", job).map(
-        ({ state, n }) => [state, Number(n)],
-      ),
+      this.all(
+        `SELECT ${STATE} AS state, count(*) AS n FROM documents WHERE job = ? GROUP BY 1`,
+        job,
+      ).map(({ state, n }) => [state, Number(n)]),
     );
     const failed = this.all(
       "SELECT * FROM documents WHERE job = ? AND state = 'failed' ORDER BY seq",
@@ -1225,7 +1234,7 @@ export class Ledger {
   forget(cutoff: number) {
     this.write(() => {
       const ended = `created < ? AND ifnull(details ->> '$.reindex.open', 0) = 0 AND NOT EXISTS
-        (SELECT 1 FROM documents d WHERE d.job = jobs.job AND d.${PENDING})`;
+        (SELECT 1 FROM documents d WHERE d.job = jobs.job AND ${pending("d.")})`;
       const theirs = `job IN (SELECT job FROM jobs WHERE ${ended})`;
       const told = this.get(
         `SELECT max(seq) AS seq FROM documents WHERE ${theirs} AND ${ABSENT}`,
@@ -1245,7 +1254,7 @@ export class Ledger {
    */
   erase(collection: string, ids: string[], through = this.last()) {
     const list = JSON.stringify(ids);
-    const settled = `collection = ? AND state NOT IN ('waiting', 'wordsOnly') AND seq <= ${through} AND id IN ${IN}`;
+    const settled = `collection = ? AND NOT ${PENDING} AND seq <= ${through} AND id IN ${IN}`;
     this.write(() => {
       const jobs = this.all(
         `SELECT job, details FROM jobs WHERE details IS NOT NULL

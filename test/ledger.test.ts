@@ -28,6 +28,33 @@ const seqs = (ledger: Ledger) => ledger.take(64).map(({ seq }) => seq);
 const dump = (db: DatabaseSync) =>
   JSON.stringify(Object.keys(COPIED).map((name) => db.prepare(`SELECT * FROM ${name}`).all()));
 
+test("published words count on rollback and still owe vectors after reopening", (t) => {
+  const { dir, open } = folder(t);
+  const ledger = open();
+  const { seqs } = ledger.queue({ job: "j", collection: "c", documents: [put("a"), put("b")] });
+  ledger.wordsOnly(seqs, new Map());
+  ledger.made(seqs);
+  ledger.done([seqs[0]!]);
+  // The previous release groups jobs by the physical state alone.
+  const db = new DatabaseSync(join(dir, "ledger.db"), { readOnly: true });
+  try {
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM documents WHERE job = 'j' AND state = 'done'").get()?.n,
+      2,
+    );
+  } finally {
+    db.close();
+  }
+  const again = open();
+  assert.partialDeepStrictEqual(again.job("j"), { done: 1, waiting: 1, wordsOnly: 1 });
+  assert.deepEqual(
+    again.owed(2, { collection: "c", skip: [] }).map((r) => r.id),
+    ["b"],
+  );
+  again.done(seqs);
+  assert.partialDeepStrictEqual(again.job("j"), { done: 2, waiting: 0, wordsOnly: 0 });
+});
+
 test("a damaged ledger is refused, with what to do, and stays as it is", (t) => {
   const { dir, open } = folder(t);
   const path = join(dir, "ledger.db");
