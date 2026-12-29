@@ -6,12 +6,17 @@ import { GroveIndexError } from "./errors.ts";
 import { LanceStore } from "./lance-store.ts";
 import { documentsTableName } from "./lance-store/layout.ts";
 import { tryLock } from "./ledger-lock.ts";
+import { defaultModelsDir } from "./paths.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST, TEXT_MANIFEST } from "./model-manifest.ts";
+import { loadTextModel } from "./text-model.ts";
 import { LocalIndex } from "./local.ts";
 import { Reindex } from "./reindex.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "./scripted.ts";
 import type { EmbedderRecord } from "./store.ts";
 import {
   folderOptions,
+  loadEmbedder,
+  installedAudioModels,
   indexFolder,
   SURFACE_FIELDS,
   surfaceModels,
@@ -34,10 +39,13 @@ function active(record: EmbedderRecord, available: Embedder[]): Embedder {
 
 // The queued sync asks for missing media even when a version is unchanged, and
 // caches each view for both tables. Queue files need bytes, not read callbacks.
-async function queuedSync(index: LocalIndex): Promise<Index> {
+async function queuedSync(index: LocalIndex, signal?: AbortSignal): Promise<Index> {
   const jobs = await index.jobs();
   const queued: Index = Object.create(index);
-  queued.sync = (request) => jobs.sync(request);
+  queued.sync = (request) => {
+    signal?.throwIfAborted();
+    return jobs.sync(request);
+  };
   Object.defineProperty(queued, "readsViews", { value: false });
   return queued;
 }
@@ -79,6 +87,17 @@ export async function reindexFolder(
   const models = action === "finish" ? undefined : await surfaceModels(o);
   const next = models && [models.embedder, ...models.spaces];
   const available = [...(next ?? []), new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
+  // Reopen installed models for any changes the final sync must write to the live table.
+  if (action && action !== "finish") {
+    const needs = (id: string) =>
+      records.some((r) => r.id === id) && !available.some((e) => e.id === id);
+    const dir = o.models ?? defaultModelsDir();
+    if (needs(MODEL_MANIFEST.id)) available.push(await loadEmbedder({ models: dir }));
+    if (needs(CLAP_MANIFEST.id))
+      available.push(...((await installedAudioModels(dir)).spaces ?? []));
+    if (needs(TEXT_MANIFEST.id))
+      available.push(await loadTextModel(dir, undefined, { later: true }));
+  }
   const current = records.map((record) => active(record, available));
   const index = await LocalIndex.open({
     dir,
@@ -106,7 +125,11 @@ export async function reindexFolder(
       folder: {
         progress: (done, total) => progress(`reindex: building, ${done} of ${total} documents`),
         sync: async () => {
-          const result = await indexFolder(await queuedSync(index), o.folder, folderOptions(o));
+          const result = await indexFolder(
+            await queuedSync(index, controller.signal),
+            o.folder,
+            folderOptions(o),
+          );
           const error = result.errors?.[0]?.error;
           if (error) throw new GroveIndexError(error.code, error.message);
         },
@@ -124,7 +147,13 @@ export async function reindexFolder(
       });
     if (!action) return await index.reindex();
     process.on("SIGINT", interrupt);
-    return await driver.foreground(action, controller.signal);
+    try {
+      return await driver.foreground(action, controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted && controller.signal.reason === error)
+        return await driver.status();
+      throw error;
+    }
   } finally {
     process.off("SIGINT", interrupt);
     held?.release();

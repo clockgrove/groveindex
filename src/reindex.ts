@@ -937,7 +937,8 @@ export class Reindex {
       const began = performance.now();
       const ledger = await store.ledger(true);
       const { mark, written } = await locked(store, async () => ledger.since(this.mark), signal);
-      const { lacking, over } = await store.differences(layout.rowsName, written);
+      const { lacking, over, total } = await store.differences(layout.rowsName, written);
+      const documentsInIndex = this.o.folder && written ? await store.documents() : total;
       const looked: Look = {
         lacking: lacking.length,
         missing: this.unchecked ? this.known : (this.looked?.missing ?? this.known),
@@ -1003,10 +1004,7 @@ export class Reindex {
             this.spare.set(key, kept);
           }
           looked.lacking -= compared.length;
-          if (this.o.folder) {
-            const total = await store.documents();
-            this.o.folder.progress(total - looked.lacking, total);
-          }
+          this.o.folder?.progress(documentsInIndex - looked.lacking, documentsInIndex);
           store.copy?.soon();
         }
       // From here on only what is written after the mark can differ.
@@ -1032,11 +1030,12 @@ export class Reindex {
       if (!lacking.length && !over.length) this.filled = seen;
       else if (this.held) return 0;
     }
-    if (this.o.folder && !this.synced && !this.finishing) {
+    if (this.o.folder && !this.synced && !this.finishing && this.filled === seen) {
       this.synced = true;
       await this.o.folder.sync();
       return 0;
     }
+    if (this.o.folder && !this.synced) return 0;
     if (this.known.size && !(await this.job())?.anyway) {
       this.calmed();
       // To compare again reads the tables, which must not become all that the disk does.

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { json } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { spokenWav } from "./helpers/wav.ts";
 import { gidx } from "./helpers/gidx.ts";
 
 async function fixture(t: TestContext) {
@@ -81,14 +82,17 @@ test("folder reindex switch keeps searches live, syncs the folder, goes back and
   const { folder, run, put, during, calls, next } = await fixture(t);
   const picture = join(folder, "bridge.png");
   await writeFile(picture, "stone bridge");
+  const audio = join(folder, "stream.wav");
+  await writeFile(audio, spokenWav("rushing stream"));
   await writeFile(join(folder, "gone.png"), "golden gate");
   await writeFile(join(folder, "note.md"), "heron passage");
   await run("index");
   await put({ id: "agent", markdown: "lily passage" });
   await rm(join(folder, "gone.png"));
   const plan = await run("reindex", ...next);
-  assert.match(plan, /0 of 4 documents/);
+  assert.match(plan, /0 of 5 documents/);
   assert.match(plan, /embedders in use: scripted@1, scripted-audio@1\n/);
+  assert.doesNotMatch(plan, /missing:/);
   assert.match(plan, /to embed with local-endpoint: [1-9]\d* texts/);
   const hit = async (word: string, ...flags: string[]) =>
     JSON.parse(await run("find", word, "--json", ...flags)).hits[0];
@@ -97,11 +101,11 @@ test("folder reindex switch keeps searches live, syncs the folder, goes back and
     assert.equal((await hit("heron")).id, "note.md");
     assert.match(
       await run("reindex", "--start", ...next),
-      /build is under way[\s\S]*0 of 4 documents/,
+      /build is under way[\s\S]*0 of 5 documents/,
     );
   });
-  assert.match(result, /building, 4 of 4 documents/);
-  assert.match(result, /searches use the new table, 3 of 3 documents/);
+  assert.match(result, /building, 5 of 5 documents/);
+  assert.match(result, /searches use the new table, 4 of 4 documents/);
   assert.deepEqual(calls.filter((s) => s.includes("passage")).sort(), [
     "agent\nlily passage",
     "note.md\nheron passage",
@@ -114,10 +118,16 @@ test("folder reindex switch keeps searches live, syncs the folder, goes back and
     JSON.parse(await run("find", "--like", picture, "--json", ...next)).hits[0].id,
     "bridge.png",
   );
+  assert.equal(
+    JSON.parse(await run("find", "--like", audio, "--json", ...next)).hits[0].id,
+    "stream.wav",
+  );
   assert.match(await run("reindex", "--back"), /searches use the new table/);
   assert.equal((await hit("heron")).id, "note.md");
   assert.match(await run("reindex", "--finish"), /reindex: not started/);
-  assert.match(await run("reindex", ...next), /to embed with local-endpoint/);
+  const finished = JSON.parse(await run("reindex", "--json", ...next));
+  assert.equal(finished.state, "none");
+  assert.equal(finished.documents, 4);
 });
 
 test("folder reindex missing pushed PNG waits for a resend or explicit switch", async (t) => {
@@ -137,13 +147,12 @@ test("folder reindex missing pushed PNG waits for a resend or explicit switch", 
   assert.match(result, /missing: 1 documents.*pushed/);
   assert.match(result, /gidx put.*gidx index --feed.*gidx index --url-file/);
   assert.match(await run("reindex", "--switch", ...next), /searches use the new table/);
-  assert.match(await put(png, ...next), /1 written/);
   const example = join(folder, "example.png");
   await writeFile(example, Buffer.from(png.bytes, "base64"));
-  assert.equal(
-    JSON.parse(await run("find", "--like", example, "--json", ...next)).hits[0].id,
-    "pushed",
-  );
+  const like = async () => JSON.parse(await run("find", "--like", example, "--json", ...next)).hits;
+  assert.deepEqual(await like(), []);
+  assert.match(await put(png, ...next), /1 written/);
+  assert.equal((await like())[0].id, "pushed");
 });
 
 test("folder reindex interrupt commits the current batch and resumes once per passage", async (t) => {
