@@ -290,6 +290,45 @@ test("folder reindex changes endpoints when a transcriber becomes available", as
   );
 });
 
+test("folder reindex interrupt during media sync keeps the old endpoint searchable", async (t) => {
+  const { folder, state, run, next } = await fixture(t);
+  const replacement = await fixture(t);
+  const images = Array.from({ length: 6 }, (_, i) => "bridge " + i);
+  for (const [i, text] of images.entries()) await writeFile(join(folder, i + ".png"), text);
+  await writeFile(join(folder, "note.md"), "heron");
+  await run("index", ...next);
+  const seen: string[] = [];
+  const embedder = Object.assign(new ScriptedEmbedder(), { id: "incoming" });
+  const embed = embedder.embedImages.bind(embedder);
+  embedder.embedImages = async (batch) => {
+    for (const image of batch) {
+      const text = Buffer.from(image).toString();
+      if (!images.includes(text)) continue;
+      seen.push(text);
+      if (seen.length === 1) process.emit("SIGINT", "SIGINT");
+    }
+    return embed(batch);
+  };
+  const start = () =>
+    reindexFolder(
+      {
+        folder,
+        state,
+        embedder,
+        textEndpoint: { baseUrl: replacement.next[1]!, model: "test", dimension: 2 },
+      },
+      "start",
+      () => {},
+    );
+  const stopped = await start();
+  assert.equal(seen.length, 1);
+  assert.equal(stopped.state, "building");
+  assert.equal(stopped.missing, undefined);
+  assert.equal(JSON.parse(await run("find", "heron", "--json", ...next)).hits[0].id, "note.md");
+  assert.equal((await start()).state, "switched");
+  assert.deepEqual(seen.sort(), images);
+});
+
 test("folder reindex interrupt stops queued edits and joins remaining jobs on resume", async (t) => {
   const { folder, run, next } = await fixture(t);
   let interrupted = false;
