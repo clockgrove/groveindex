@@ -8,6 +8,7 @@ const NOT_SETTINGS = new Set(["--help", "--json", "--server-key-env", "--server"
 const REPEATABLE = new Set([
   "--allow-root",
   "--blob-credential",
+  "--convert-with",
   "--copy-credential",
   "--backup-credential",
   "--peer",

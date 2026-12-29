@@ -102,6 +102,12 @@ interface Globals extends SurfaceOptions {
 
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
 
+export const convertWithOption = () =>
+  new Option(
+    "--convert-with <id>",
+    "a converter to use for folder documents (repeatable)",
+  ).argParser(collect);
+
 const invalid = (message: string, hint?: string): GroveIndexError =>
   new GroveIndexError("invalid_input", message, hint === undefined ? {} : { hint });
 
@@ -1061,11 +1067,6 @@ export function build(io: Io): Command {
       );
     });
 
-  const convertWithOption = () =>
-    new Option(
-      "--convert-with <id>",
-      "a converter to use for folder documents (repeatable)",
-    ).argParser(collect);
   const folderGlobals = (cmd: Command) => ({
     ...globals(cmd),
     converters: [mistralOcrConverter({ retention: "provider-terms", keyEnv: "MISTRAL_API_KEY" })],

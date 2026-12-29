@@ -4,7 +4,7 @@ import { closeSync, openSync } from "node:fs";
 import { chmod, lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { globalOptions } from "./cli.ts";
+import { convertWithOption, globalOptions } from "./cli.ts";
 import { type GroveIndexClient, type GroveIndexClientOptions, socketTransport } from "./client.ts";
 import { GroveIndexError } from "./errors.ts";
 import { rerankerKeyEnv } from "./hosted/reranker.ts";
@@ -71,7 +71,7 @@ function unavailable(cause: unknown) {
 
 function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv) {
   const { program: root } = globalOptions({ stdout: () => {}, stderr: () => {} });
-  const serve = root.command("shared").option("--convert-with <id>");
+  const serve = root.command("shared").addOption(convertWithOption());
   for (const [name, value] of Object.entries(o)) {
     if (name === "backend" || value === undefined) continue;
     const option = root.options.find((option) => option.attributeName() === name);

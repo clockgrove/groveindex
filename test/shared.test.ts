@@ -200,6 +200,16 @@ test("shared 5 resolves embedWords in the opening program", async (t) => {
   await Promise.all([a.call("close"), b.call("close")]);
 });
 
+test("shared 5 resolves converter IDs from the environment and respects explicit options", async (t) => {
+  const { program } = await fixture(t);
+  const ids = ["mistral-ocr", "other"];
+  const a = await program({ GROVEINDEX_CONVERT_WITH: ids.join(",") });
+  const b = await program({ GROVEINDEX_CONVERT_WITH: "markdown" }, { convertWith: ids });
+  assert.deepEqual(a.description.convertWith, ids);
+  assert.equal(a.pid, b.pid);
+  await Promise.all([a.call("close"), b.call("close")]);
+});
+
 test("shared 6 separates values of a named key", async (t) => {
   const { program } = await fixture(t);
   const run = (value: string) =>
