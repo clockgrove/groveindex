@@ -34,9 +34,7 @@ class FileClient extends GroveIndexClient {
   }
 }
 
-export function openIndex(
-  options: Extract<OpenIndexOptions, { backend: "local" }>,
-): Promise<
+export function openIndex(options: Extract<OpenIndexOptions, { backend: "local" }>): Promise<
   LocalIndex &
     Required<Pick<Index, "reindex" | "controlReindex">> & {
       finishRemoval(options?: { now?: boolean }): Promise<RemovalStatus>;

@@ -65,12 +65,16 @@ async function fill(index: Folder) {
   });
 }
 
-async function reaches(index: Folder, state: string) {
+async function reaches(
+  index: Folder,
+  state: "missing" | "switched",
+  from: "missing" | "building" = "building",
+) {
   for (let ms = 20; ; ms = Math.min(1000, ms * 2)) {
     const status = await index.reindex();
     assert.equal(status.blocked, undefined, JSON.stringify(status.blocked));
     if (status.state === state) return status;
-    assert.equal(status.state, "building", JSON.stringify(status));
+    assert.equal(status.state, from, JSON.stringify(status));
     await sleep(ms);
   }
 }
@@ -144,7 +148,7 @@ test("local reindex 3 waits for missing media and accepts a fresh put after swit
   await index.controlReindex("start");
   assert.deepEqual((await reaches(index, "missing")).missing, missing);
   await index.controlReindex("switch");
-  await reaches(index, "switched");
+  await reaches(index, "switched", "missing");
   await index.put(picture);
   assert.equal((await index.find({ like: { image: picture.bytes } })).hits[0]?.id, picture.id);
 });
