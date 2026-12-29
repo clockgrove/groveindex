@@ -329,6 +329,51 @@ test("entry 9 patch and optimize preserve fields and rows across vector writes",
   assert.equal(after.find((r) => r.id === "doc299")?.shelf, "pine");
 });
 
+test("a put takes the step between two vector rows of a running job", async (t) => {
+  const { index, store, release } = await folder(t);
+  release();
+  const first = Promise.withResolvers<void>();
+  const taking = Promise.withResolvers<void>();
+  const steps = FolderSaves.prototype as unknown as {
+    cache: FolderSaves["cache"];
+    vectors: FolderSaves["vectors"];
+  };
+  const vectors = t.mock.method(steps, "vectors");
+  const cache = steps.cache;
+  t.mock.method(
+    steps,
+    "cache",
+    async function (this: FolderSaves, ...args: Parameters<typeof cache>) {
+      await cache.apply(this, args);
+      first.resolve();
+      await taking.promise;
+    },
+  );
+
+  // Resume the vector pass while the put holds the step for its read.
+  // Give the pass a full turn to start row two if it skips the queue.
+  let rowsDuringTake = 0;
+  const held = store.heldDocuments.bind(store);
+  t.mock.method(store, "heldDocuments", async (tree: string, paths: string[]) => {
+    if (paths.includes("direct")) {
+      taking.resolve();
+      await setImmediate();
+      rowsDuringTake = vectors.mock.callCount();
+    }
+    return held(tree, paths);
+  });
+  const { job } = await index.submit({ documents: documents.slice(0, 2) });
+  try {
+    await within(first.promise, "first vector row");
+    await within(index.put(note("direct", "replacement")), "direct put");
+  } finally {
+    taking.resolve();
+  }
+  assert.equal((await waitForJob(index, job)).outcome, "committed");
+  assert.equal(vectors.mock.callCount(), 2);
+  assert.equal(rowsDuringTake, 1);
+});
+
 for (const id of ["doc299", "other"]) {
   test(`entry 9 put ${id} goes ahead of waiting jobs and retains its vectors`, async (t) => {
     const { index, job, model, release, rows, vector } = await backlog(t);
