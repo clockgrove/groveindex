@@ -2871,6 +2871,9 @@
           "backend": {
             "type": "string"
           },
+          "removeSecrets": {
+            "type": "boolean"
+          },
           "collection": {
             "type": "string"
           },
@@ -3025,6 +3028,9 @@
           },
           "backend": {
             "type": "string"
+          },
+          "removeSecrets": {
+            "type": "boolean"
           },
           "embedder": {
             "type": "object",
@@ -3802,6 +3808,11 @@
           "transcribedS": {
             "type": "number",
             "minimum": 0
+          },
+          "secretsRemoved": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -6027,6 +6038,11 @@
             "type": "number",
             "minimum": 0
           },
+          "secretsRemoved": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
           "unread": {
             "description": "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
             "type": "array",
@@ -6868,6 +6884,11 @@
           "transcribedS": {
             "type": "number",
             "minimum": 0
+          },
+          "secretsRemoved": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "unread": {
             "description": "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
