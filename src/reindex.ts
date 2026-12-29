@@ -608,7 +608,11 @@ export class Reindex {
   /** A new CLI process has no in-memory comparison after an explicit switch. */
   async receiveMissing(paths?: string[]): Promise<boolean> {
     const job = await this.job();
-    if ((!job?.anyway && !job?.syncPending) || job.open || job.table !== this.store.layout.rowsName)
+    if (
+      !job ||
+      job.table !== this.store.layout.rowsName ||
+      (!job.syncPending && (job.open || !job.anyway))
+    )
       return false;
     return this.requestMissing(paths);
   }
@@ -798,12 +802,21 @@ export class Reindex {
     };
   }
 
-  /** The process may have ended between switching the table and closing its job. */
   async pendingFolderSync() {
     const job = await this.job();
-    return job?.syncPending && job.table === this.store.layout.rowsName;
+    if (!job?.syncPending || (!this.store.retired && job.table !== this.store.layout.rowsName))
+      return;
+    const documents = await this.store.documents();
+    return {
+      state: "switched" as const,
+      from: (await this.store.embedders()).map(shown),
+      documents,
+      done: documents,
+      syncPending: true,
+    };
   }
 
+  /** The process may have ended between switching the table and closing its job. */
   async recoverSwitch() {
     const job = await this.job();
     const { store } = this;
@@ -1210,14 +1223,6 @@ export class Reindex {
     const { current, next } = this.o;
     const named = { from: current.map(shown), ...(next && { to: next.map(shown) }) };
     const documents = await this.store.documents();
-    if (job?.syncPending && (this.store.retired || job.table === this.store.layout.rowsName))
-      return {
-        state: "switched",
-        from: (this.store.retired ? this.next : current).map(shown),
-        documents,
-        done: documents,
-        syncPending: true,
-      };
     if (!job?.open && !(await this.store.aside()).length)
       return { state: "none", ...named, documents, done: 0 };
     const building = job?.open === true && job.table === this.layout?.rowsName;

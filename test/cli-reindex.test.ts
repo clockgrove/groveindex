@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { rm, writeFile } from "node:fs/promises";
+import { rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
@@ -288,6 +288,37 @@ test("folder reindex interrupt during endpoint edits keeps media and reports pen
   assert.ok(replacement.calls.some((text) => text.includes("last edit")));
   assert.doesNotMatch(await run("reindex", "--start", ...target), /sync pending/);
   assert.match(await run("reindex", "--finish"), /not started/);
+});
+
+test("folder reindex lets index recover unchanged missing media while sync is pending", async (t) => {
+  const { folder, state, run, next } = await fixture(t);
+  const replacement = await fixture(t);
+  const picture = join(folder, "gate.png");
+  const held = join(state, "gate.png");
+  await writeFile(picture, "golden gate");
+  await run("index", ...next);
+  await rename(picture, held);
+  await writeFile(picture, "replacement picture");
+  const result = await reindexFolder(
+    {
+      folder,
+      state,
+      embedder: "scripted",
+      textEndpoint: { baseUrl: replacement.next[1]!, model: "test", dimension: 2 },
+    },
+    "start",
+    (line) => {
+      if (line.includes("searches use the new table")) process.emit("SIGINT", "SIGINT");
+    },
+  );
+  assert.equal(result.syncPending, true);
+  // Restore the exact version held by the old table, including its timestamp.
+  await rename(held, picture);
+  const like = async () =>
+    JSON.parse(await run("find", "--like", picture, "--json", ...replacement.next)).hits;
+  assert.deepEqual(await like(), []);
+  assert.match(await run("index", ...replacement.next), /1 written/);
+  assert.equal((await like())[0].id, "gate.png");
 });
 
 test("folder reindex plans new image work and carries other collections' vectors", async (t) => {

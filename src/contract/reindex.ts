@@ -22,8 +22,6 @@ export interface ReindexStatus {
   done: number;
   /** Documents that a sync has to send again, of which `ids` names the first 100. */
   missing?: { documents: number; ids: string[] };
-  /** Folder edits remain after the switch. */
-  syncPending?: boolean;
   blocked?: { code: string; message: string };
 }
 

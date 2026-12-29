@@ -100,7 +100,7 @@ export async function reindexFolder(
   o: SurfaceOptions,
   action: ReindexAction | "cancel" | undefined,
   progress: (line: string) => void,
-): Promise<ReindexStatus | ReindexPlan> {
+): Promise<(ReindexStatus | ReindexPlan) & { syncPending?: boolean }> {
   const dir = o.index ?? join(o.folder, ".gidx");
   const reader = await LanceStore.open(dir, { embedders: [], fields: {} });
   let records: EmbedderRecord[];
@@ -197,16 +197,17 @@ export async function reindexFolder(
       },
     });
     store.reindex = driver;
+    const status = async () => (await driver.pendingFolderSync()) ?? driver.status();
     if (action && !held) {
       progress("A build is under way.");
-      return await driver.status();
+      return await status();
     }
     if (held) process.on("SIGINT", interrupt);
     try {
       const job = held ? await driver.recoverSwitch() : undefined;
       if (action === "cancel") {
         await driver.control("cancel");
-        return await driver.status();
+        return await status();
       }
       if (action === "finish") return await driver.finish();
       if (
@@ -218,9 +219,12 @@ export async function reindexFolder(
         (await store.aside()).length
       ) {
         if (job.syncPending) await driver.syncSwitchedFolder();
-        return await driver.status();
+        return await status();
       }
-      if (!action && (await driver.pendingFolderSync())) return await driver.status();
+      if (!action) {
+        const pending = await driver.pendingFolderSync();
+        if (pending) return pending;
+      }
       if (action !== "back" && documentsTableName(current) === documentsTableName(next!))
         throw new GroveIndexError("invalid_input", "The folder already uses these embedders.", {
           hint: "Name the next set with the embedder options.",
@@ -228,8 +232,7 @@ export async function reindexFolder(
       if (!action) return await index.reindex();
       return await driver.foreground(action, controller.signal);
     } catch (error) {
-      if (controller.signal.aborted && controller.signal.reason === error)
-        return await driver.status();
+      if (controller.signal.aborted && controller.signal.reason === error) return await status();
       throw error;
     }
   } finally {
