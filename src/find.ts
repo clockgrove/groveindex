@@ -1,3 +1,4 @@
+import { SecretRemoval } from "./remove-secrets.ts";
 /**
  * The search index of one tree: fresh before every query
  * unless another process holds the write lock, in which case the query answers at once from the
@@ -886,6 +887,7 @@ export interface SearchIndexOptions {
   /** Further spaces, each its own embedder. */
   spaces?: Embedder[];
   /** Transcribes the audio of changed documents into transcript views. */
+  removeSecrets?: boolean;
   transcriber?: Transcriber;
   source: Source;
   /** The collection's field declaration. */
@@ -1056,6 +1058,7 @@ export class SearchIndex {
       // The number is taken before the source is read, so that a newer save of a document stands.
       const stats = await numbered(this.store, () =>
         refreshTree({
+          secrets: this.o.removeSecrets ? new SecretRemoval() : undefined,
           recordHead,
           store: this.store,
           embedders: this.embedders,

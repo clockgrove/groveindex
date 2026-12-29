@@ -1,3 +1,4 @@
+import { SecretRemoval } from "../remove-secrets.ts";
 /** Writes pushed documents. */
 import { refusedMedia } from "../text-image.ts";
 import { outside } from "../deadline.ts";
@@ -23,6 +24,7 @@ async function converted(
   given: PutDocument[],
   options: PutOptions,
   within: PutOptions["within"],
+  secrets?: SecretRemoval,
 ) {
   const limit = index.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   const canonical = new Map<string, LoadedDocument>();
@@ -41,6 +43,8 @@ async function converted(
             limit,
             read.sourcePath,
             index.passageModel,
+            false,
+            secrets,
           ),
         ),
       );
@@ -62,7 +66,8 @@ export async function put(
   { within, ...options }: PutOptions = {},
 ): Promise<PutWritten> {
   if (index.o.readOnly) throw invalid("This index is read-only and never writes.");
-  const given = [documents].flat();
+  const secrets = index.o.removeSecrets ? new SecretRemoval() : undefined;
+  const given = [documents].flat().map((d) => secrets?.put(d) ?? d);
   const seen = new Set<string>();
   for (const d of given) {
     if (seen.has(d?.id)) throw invalid(`Document id "${d.id}" is given twice.`, { id: d.id });
@@ -77,9 +82,10 @@ export async function put(
       );
     }
   }
-  const { canonical, docs, unread, sent } = await converted(index, given, options, within);
+  const { canonical, docs, unread, sent } = await converted(index, given, options, within, secrets);
   if (docs.length === 0 && unread.length)
     return {
+      ...secrets?.result,
       writtenIds: [],
       unchangedIds: [],
       embeddedImages: 0,
@@ -131,7 +137,9 @@ export async function put(
       docs.length = 0;
       const saved = await folder.put(sent, prepared, options);
       saved.unread.push(...refused);
+      if (secrets) secrets.removed += saved.counts.secretsRemoved ?? 0;
       return {
+        ...secrets?.result,
         writtenIds: saved.written,
         unchangedIds: saved.unchanged,
         embeddedImages: saved.counts.embeddedImages ?? 0,
@@ -142,6 +150,7 @@ export async function put(
       };
     }
     const stats = await refreshTree({
+      secrets,
       store: index.store,
       embedders: index.spaces,
       ...(t && {
@@ -162,6 +171,7 @@ export async function put(
     });
     await upkeep(index, stats.written > 0);
     return {
+      ...secrets?.result,
       writtenIds: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
       unchangedIds: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
       embeddedImages: stats.embeddedImages,

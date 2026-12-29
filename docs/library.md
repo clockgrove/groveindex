@@ -80,6 +80,7 @@ Explicit values take precedence over the opening program's environment, includin
 | `fields` | yes | The collection's declared fields, `{ name: type }`. |
 | `collection` | | The collection's name. Default `"default"`. |
 | `spaces` | | More embedders, one space each, with distinct ids. |
+| `removeSecrets` | | Set to `true` to [remove known secrets](privacy.md#removing-secrets) from incoming text and search words. Off by default. |
 | `embedWords` | | `false`: a find that leaves `embedQuery` out sends its words to no hosted space. Default `true`. |
 | `pictureOdds` | | The factor on the picture model's match odds when a words search [mixes its rankings](concepts.md#how-a-search-ranks); 10 when absent. A higher factor brings pictures without text ahead of documents more readily, so a library of mostly pictures may raise it. |
 | `reranker` | | The local cross-encoder for the [first ten documents](concepts.md#how-a-search-ranks), or a [hosted one](models.md#hosted-rerankers), applied before the limit. Omit to keep the original order. |

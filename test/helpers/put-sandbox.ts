@@ -7,7 +7,8 @@ import { openIndex, readPutFile, waitForJob } from "../../src/index.ts";
 import { startServer } from "../../src/server.ts";
 import { sha256Hex } from "../../src/source.ts";
 import { bearer, keys } from "./access.ts";
-import { cleanup, tempDir } from "./fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./fixture.ts";
+import { serveCli } from "./serve.ts";
 
 async function open(t: TestContext) {
   const dir = await tempDir("put-sandbox");
@@ -32,6 +33,29 @@ const refused = (id: string) => ({
 
 /** The sandbox CI job requires conversion. Restricted hosts must refuse the same bytes. */
 export function testSandboxPuts(available: boolean) {
+  it("removes secrets from HTML converted by gidx serve", async (t) => {
+    const folder = await tempDir("serve-secrets");
+    cleanupLast(t, folder);
+    const url = await serveCli(t, ["--index", join(folder, "store"), "--state", folder], {
+      GROVEINDEX_REMOVE_SECRETS: "true",
+    });
+    const client = new GroveIndexClient({ url, key: bearer });
+    assert.equal((await client.describe()).removeSecrets, true);
+    const sample = "ghp_" + "aB2".repeat(12);
+    const put = client.put({
+      id: "html",
+      mediaType: "text/html",
+      bytes: Buffer.from(`<p>Deploy ${sample}</p>`).toString("base64"),
+    });
+    if (!available) return assert.rejects(put, refused("html"));
+    const result = await put;
+    assert.equal(Reflect.get(result, "secretsRemoved"), 1);
+    const saved = await client.get({ id: "html", text: true });
+    assert.ok(saved?.text);
+    assert.ok(saved.text.content.includes("[secret]"));
+    assert.ok(!saved.text.content.includes(sample));
+  });
+
   it("checks text-labelled files through readPutFile and the Node client", async (t) => {
     const { remote, dir } = await open(t);
     const file = join(dir, "note.txt");

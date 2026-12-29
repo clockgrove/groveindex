@@ -110,6 +110,7 @@ export interface RefreshStats {
 }
 
 export interface RefreshOptions {
+  secrets?: import("./remove-secrets.ts").SecretRemoval;
   store: Store;
   /** The spaces, one embedder each; the first is the image-text space. */
   embedders: Embedder[];
@@ -1219,7 +1220,8 @@ async function refreshBatch(
             else o.partly?.(document, code);
           }
         }
-        (unknown ? [] : segments).forEach(({ startS, endS, text }, i) => {
+        (unknown ? [] : segments).forEach(({ startS, endS, text: raw }, i) => {
+          const text = o.secrets?.text(raw) ?? raw;
           pieces.push({
             view: view === undefined ? `t${i}` : `${view}#t${i}`,
             keyView: view === undefined ? `#t${i}` : `${keyPart(view)}#t${i}`,

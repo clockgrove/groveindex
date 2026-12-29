@@ -25,6 +25,7 @@ export interface IngestRequest extends PutOptions {
 
 /** An ingest job: its documents counted by the state each one is in. */
 export interface IngestJobStatus {
+  secretsRemoved?: number;
   job: string;
   collection: string;
   /** `failed` when the job ended with at least one failed document; the others are committed. */

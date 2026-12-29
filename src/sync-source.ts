@@ -1,3 +1,4 @@
+import { SecretRemoval } from "./remove-secrets.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
 import type {
@@ -151,6 +152,8 @@ export async function syncSource(
     );
   }
   const described = await index.describe();
+  const secrets = described.removeSecrets ? new SecretRemoval() : undefined;
+  if (secrets && source.withSecretRemoval) source = source.withSecretRemoval(secrets);
   const leftOut: ListingOmission[] = [];
   const unread = new Map<string, UnreadDocument>();
   const collect = (item: ListingOmission) => leftOut.push(item);
@@ -224,6 +227,7 @@ export async function syncSource(
     total.embeddedAudio += r.embeddedAudio;
     total.embeddedVideo += r.embeddedVideo;
     total.transcribedS += r.transcribedS;
+    if (r.secretsRemoved) total.secretsRemoved = (total.secretsRemoved ?? 0) + r.secretsRemoved;
   };
   add(result);
 
@@ -316,6 +320,7 @@ export async function syncSource(
       ...(total.unread && { unread: total.unread }),
     };
   }
+  if (secrets?.removed) total.secretsRemoved = (total.secretsRemoved ?? 0) + secrets.removed;
   return { ...total, needed: result.needed ?? [] };
 }
 
@@ -327,6 +332,8 @@ export async function pendingSource(
 ): Promise<PendingResult> {
   checkOwn("index", index);
   return withDeadline(o, async () => {
+    if (source.withSecretRemoval && (await index.describe(readOptions())).removeSecrets)
+      source = source.withSecretRemoval(new SecretRemoval());
     if (!source.forecastCaptures) return pendingListing(index, source, await source.list(), o);
     const { docs, capture } = await source.forecastCaptures();
     const work = await pendingListing(index, source, docs, o);

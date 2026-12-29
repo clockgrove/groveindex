@@ -1,3 +1,4 @@
+import { SecretRemoval } from "./remove-secrets.ts";
 /**
  * A folder's conversions: each file that is not natively an image, audio or video is converted to a
  * canonical document through GroveConvert. The source file is never kept. What is kept, under `<stateDir>/conversions`, is the
@@ -32,6 +33,7 @@ import { textImage } from "./text-image.ts";
 import { type PendingViews, sha256Hex } from "./source.ts";
 
 export interface ConversionOptions {
+  removeSecrets?: boolean;
   /** GroveIndex's state directory; conversions and their ledger live under `<stateDir>/conversions`. In memory when absent. */
   stateDir?: string;
   /** Converters beyond GroveConvert's built-ins, such as a hosted one; one that leaves the machine runs only when named. */
@@ -132,7 +134,13 @@ export const sortedJson = (v: unknown): string =>
 const optionsHashOf = (c: Converter): string =>
   sha256Hex(sortedJson({ version: groveConvertPackage.version, options: c.options ?? {} }));
 
-export function folderConversions(root: string, options: ConversionOptions = {}) {
+export function folderConversions(
+  root: string,
+  options: ConversionOptions = {},
+  secrets: Pick<SecretRemoval, "canonical"> | undefined = options.removeSecrets
+    ? new SecretRemoval()
+    : undefined,
+) {
   const absRoot = resolve(root);
   const { stateDir } = options;
   const extra = options.converters ?? [];
@@ -267,6 +275,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       revision: converter.revision,
       options: optionsHashOf(impl),
     });
+    if (secrets) result.key = sha256Hex("remove-secrets:" + result.key);
     if (impl.id === LITEPARSE) result.ocr = true;
     if (entry.error && entry.converter === converter.id && entry.revision === converter.revision) {
       result.error = entry.error;
@@ -341,7 +350,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
           name: relPath,
           converter: await choose(mediaType),
         });
-        document = done.document;
+        document = secrets?.canonical(done.document) ?? done.document;
         assetBytes = done.assets;
         await cache.set(key, { document, assets: assetBytes });
         options.onConvert?.(relPath, converter.id);

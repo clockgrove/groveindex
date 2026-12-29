@@ -32,6 +32,7 @@ export function jobHost(index: IndexState, store: LanceStore): JobHost {
     collection: index.collection,
     spaces: index.spaces,
     fields: index.o.fields,
+    removeSecrets: index.o.removeSecrets,
     ...(index.o.transcriber && { transcriber: index.o.transcriber }),
     ...(index.language !== undefined && { language: index.language }),
     bodyLimit: index.o.bodyLimit ?? DEFAULT_BODY_LIMIT,

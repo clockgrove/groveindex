@@ -293,9 +293,17 @@ export function folderSource(
     modelsDir?: string;
   } & ConversionOptions = {},
 ): Source {
+  return createFolderSource(dir, options);
+}
+
+function createFolderSource(
+  dir: string,
+  options: NonNullable<Parameters<typeof folderSource>[1]>,
+  secrets?: Pick<import("./remove-secrets.ts").SecretRemoval, "canonical">,
+): Source {
   const videoOptions = checkVideoOptions(options);
   const root = resolve(dir);
-  const conversions = folderConversions(root, options);
+  const conversions = folderConversions(root, options, secrets);
   /** The files as they were listed, by path: a recording is read only while it is the same. */
   const listed = new Map<string, string>();
 
@@ -456,6 +464,7 @@ export function folderSource(
 
   return {
     origin: "folder",
+    withSecretRemoval: (removal) => createFolderSource(dir, options, removal),
     async list(onOmit, onSidecarOmit) {
       const ok = await stat(root).then(
         (s) => s.isDirectory(),

@@ -1,0 +1,112 @@
+import { checkCanonical } from "./canonical.ts";
+import type { CanonicalDocument } from "@clockgrove/groveconvert";
+import type { PutDocument } from "./contract/documents.ts";
+import type { SyncRequest } from "./contract/sync.ts";
+import { hash } from "node:crypto";
+import type { LoadedView, SourceDocument } from "./source.ts";
+import { redactSecrets, replaceSecrets } from "./secrets.ts";
+
+/** One counter per request. Only copy content, leaving identifiers, addresses and media intact. */
+export class SecretRemoval {
+  removed = 0;
+
+  get result() {
+    return this.removed ? { secretsRemoved: this.removed } : {};
+  }
+
+  text(value: string) {
+    const { text, removed } = redactSecrets(value);
+    this.removed += removed;
+    return text;
+  }
+
+  values<T>(value: T): T {
+    if (typeof value === "string") return this.text(value) as T;
+    if (Array.isArray(value)) return value.map((v) => this.values(v)) as T;
+    if (value && typeof value === "object")
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.values(v)])) as T;
+    return value;
+  }
+
+  canonical(doc: CanonicalDocument): CanonicalDocument {
+    // Segment boundaries are UTF-16 offsets in the original markdown.
+    const offsets = new Map<number, number>();
+    const positions = [...new Set(doc.segments.flatMap((s) => [s.start, s.end]))].sort(
+      (a, b) => a - b,
+    );
+    let next = 0;
+    let delta = 0;
+    const { text, removed } = replaceSecrets(doc.markdown, undefined, (start, end, after) => {
+      while (next < positions.length && positions[next]! < end) {
+        const p = positions[next++]!;
+        offsets.set(p, Math.min(p, start) + delta);
+      }
+      delta = after - end;
+    });
+    this.removed += removed;
+    const move = (p: number) => offsets.get(p) ?? p + delta;
+    return {
+      ...doc,
+      markdown: text,
+      segments: doc.segments.map((s) => ({ ...s, start: move(s.start), end: move(s.end) })),
+      metadata: this.values(doc.metadata),
+      anchors: doc.anchors.map(({ id, ...location }) => ({ id, ...this.values(location) })),
+      assets: doc.assets.map((a) => ({ ...a, name: this.text(a.name) })),
+      warnings: doc.warnings.map((w) => ({ ...w, message: this.text(w.message) })),
+      ...(doc.children && { children: doc.children.map((d) => this.canonical(d)) }),
+    };
+  }
+
+  put<T extends PutDocument>(doc: T): T {
+    return {
+      ...doc,
+      ...(doc.markdown !== undefined && { markdown: this.text(doc.markdown) }),
+      ...(doc.document && { document: this.canonical(checkCanonical(doc.id, doc.document)) }),
+      ...(doc.fields && { fields: this.values(doc.fields) }),
+      ...(doc.metadata && { metadata: this.values(doc.metadata) }),
+    };
+  }
+
+  listed<T extends Partial<SourceDocument>>(doc: T): T {
+    return {
+      ...doc,
+      ...(doc.text !== undefined && { text: this.text(doc.text) }),
+      ...(doc.passageTitle !== undefined && { passageTitle: this.text(doc.passageTitle) }),
+      ...(doc.fields && { fields: this.values(doc.fields) }),
+      ...(doc.metadata && { metadata: this.values(doc.metadata) }),
+      ...(doc.sidecar && { sidecar: this.values(doc.sidecar) }),
+    };
+  }
+
+  view<T extends Pick<LoadedView, "text" | "plain" | "context" | "anchor" | "sha256">>(v: T): T {
+    const text = v.text === undefined ? undefined : this.text(v.text);
+    const plain =
+      v.plain === undefined ? undefined : v.plain === v.text ? text : this.text(v.plain);
+    const before = v.plain ?? v.text;
+    const after = plain ?? text;
+    // A sync verifies the hash of the supplied view. Only translate a valid original hash.
+    return {
+      ...v,
+      ...(text !== undefined && { text }),
+      ...(plain !== undefined && { plain }),
+      ...(before !== undefined &&
+        after !== undefined &&
+        before !== after &&
+        v.sha256 === hash("sha256", before) && { sha256: hash("sha256", after) }),
+      ...(v.context !== undefined && { context: this.text(v.context) }),
+      ...(v.anchor && { anchor: this.values(v.anchor) }),
+    };
+  }
+
+  sync<T extends SyncRequest>(req: T): T {
+    return {
+      ...req,
+      documents: req.documents.map((d) => ({
+        ...this.listed(d),
+        ...(d.content && {
+          content: { ...d.content, views: d.content.views.map((v) => this.view(v)) },
+        }),
+      })),
+    };
+  }
+}

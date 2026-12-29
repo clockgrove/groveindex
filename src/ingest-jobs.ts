@@ -12,6 +12,7 @@ export interface JobHost {
   collection: string;
   spaces: Embedder[];
   fields: Fields;
+  removeSecrets?: boolean;
   transcriber?: Transcriber;
   language?: string;
   bodyLimit: number;
