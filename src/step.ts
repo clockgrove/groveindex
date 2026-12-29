@@ -1932,7 +1932,7 @@ export class FolderSaves {
         new Map([...all].filter(([, v]) => !cached.has(v.vec))),
       ]),
     );
-    return { updates, counts, vectors: staged.vectors, fresh: uncached };
+    return { updates, counts: counts as Counts, vectors: staged.vectors, fresh: uncached };
   }
 
   /**

@@ -52,9 +52,10 @@ async function rowsBehind(t: Lance.Table, column?: string): Promise<number | und
       : all.find(({ columns }) => columns.includes(column));
   const stats = index && (await t.indexStats(index.name));
   if (column !== undefined) return vectorsBehind(t, column, stats);
-  if (!index || !stats?.numUnindexedRows) return stats?.numUnindexedRows ?? 0;
-  // Fragment statistics can include superseded rows until the next compaction.
-  return Math.min(stats.numUnindexedRows, await t.countRows());
+  if (index?.columns[0] !== "_searchText" || !stats?.numUnindexedRows)
+    return stats?.numUnindexedRows ?? 0;
+  // Fragment statistics include bookkeeping rows that have no searchable text.
+  return Math.min(stats.numUnindexedRows, await t.countRows("_searchText IS NOT NULL"));
 }
 
 /**
