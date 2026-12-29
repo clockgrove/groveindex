@@ -1475,20 +1475,7 @@ export class FolderSaves {
       return await operate(op, async () => {
         const ledger = await this.ledger();
         const first = ledger.take(1, asked)[0];
-        if (!first || submitted(first)) {
-          const began = performance.now();
-          try {
-            return await this.passes(ledger, asked, jobs);
-          } finally {
-            op.computeMs += performance.now() - began;
-            // A step may publish several batches. Report their combined commit time once.
-            const commits = op.stages.filter(({ stage }) => stage === "commit");
-            for (const part of commits.slice(1)) {
-              commits[0]!.seconds += part.seconds;
-              op.stages.splice(op.stages.indexOf(part), 1);
-            }
-          }
-        }
+        if (!first || submitted(first)) return this.passes(ledger, asked, jobs, op);
         held = await store.hold({ signal: this.stopping.signal });
         const taken = await staged("queue", () => this.take(ledger, asked));
         if (!taken) return false;
@@ -1582,6 +1569,17 @@ export class FolderSaves {
     }
   }
 
+  /** Only the preparation work of the two passes contributes to computeS. */
+  private async compute<T>(work: () => Promise<T>): Promise<T> {
+    const op = operation()!;
+    const began = performance.now();
+    try {
+      return await outside(work);
+    } finally {
+      op.computeMs += performance.now() - began;
+    }
+  }
+
   /** Coalesce a stream of small submissions without holding the writer lock. */
   private async words(
     ledger: Ledger,
@@ -1616,7 +1614,7 @@ export class FolderSaves {
       if (bytes > this.documentLimit || this.stopping.signal.aborted || this.resting) break;
       try {
         const result = await staged("make", () =>
-          outside(() => this.make(row, files, taken.known, false, undefined, [])),
+          this.compute(() => this.make(row, files, taken.known, false, undefined, [])),
         );
         if (!result) break;
         made.set(row.seq, result);
@@ -1663,20 +1661,30 @@ export class FolderSaves {
     result.media = { file, parts: kept.files };
   }
 
-  /** Let callers that already have their saves ready ask for the step lock first.
-   * The words pass publishes before this group’s vector commit. */
-  private publishJob(write: () => Promise<void>) {
-    return this.turn(this.asking, () => locked(this.host.store, () => staged("commit", write)));
-  }
-
   /** Both passes belong to this hold of prepare. While the model works, wake on a local
    * submission or check the ledger for another program's submissions. */
   private async passes(
     ledger: Ledger,
     asked: { collection: string; skip: number[]; holder: string },
     jobs: Set<string>,
+    op: Operation,
   ) {
     const { store } = this.host;
+    // One step can write several batches. Count the time inside the lock together,
+    // leaving the waits for callers and for the lock in their own stages.
+    const commit = { stage: "commit" as const, seconds: 0 };
+    const publishJob = (write: () => Promise<void>) =>
+      this.turn(this.asking, () =>
+        locked(store, async () => {
+          const began = performance.now();
+          try {
+            await write();
+          } finally {
+            if (!op.stages.includes(commit)) op.stages.push(commit);
+            commit.seconds += (performance.now() - began) / 1000;
+          }
+        }),
+      );
     const first = await this.words(ledger, asked, jobs);
     type Batch = NonNullable<typeof first>;
     const publish = async ({ taken, made }: Batch) => {
@@ -1684,7 +1692,7 @@ export class FolderSaves {
         const result = made.get(row.seq);
         if (result && result !== "unchanged") await this.retain(row, result);
       }
-      await this.publishJob(() => this.committed(ledger, taken, made));
+      await publishJob(() => this.committed(ledger, taken, made));
       for (const result of made.values())
         if (result !== "unchanged" && result.media) {
           await this.parts.recorded(result.media.parts);
@@ -1788,7 +1796,7 @@ export class FolderSaves {
           }
           const began = this.now();
           const result = await endedBy(this.stopping.signal, () =>
-            outside(async () => {
+            this.compute(async () => {
               if (!ahead.has(row.seq))
                 await this.askAhead(
                   ledger,
@@ -1867,7 +1875,7 @@ export class FolderSaves {
       await vectors;
     }
     if (completed.size || errors.size)
-      await this.publishJob(async () => {
+      await publishJob(async () => {
         if (ledger.resets() !== resets) return;
         const live = ledger.owed(rows.length, { ...asked, only: rows.map((r) => r.seq) });
         const updates: Awaited<ReturnType<FolderSaves["vectors"]>>["updates"] = [];
