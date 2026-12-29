@@ -1169,9 +1169,11 @@ test("a save winning an index commit does not restart the removal rewrite", {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 180_000 });
   store.upkeepSoon();
   await store.idle();
+  await index.put(note("later"));
+  await store.idle();
   assert.equal(rewrites.mock.callCount(), 1);
   assert.equal(attempts, 2);
-  assert.deepEqual(await ids(index), ["a", "b", "beside"]);
+  assert.deepEqual(await ids(index), ["a", "b", "beside", "later"]);
 });
 
 test("a removal writes no file while the upkeep deletes those without a version", {
