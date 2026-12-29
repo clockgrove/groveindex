@@ -5,10 +5,20 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { wrapMarkdown } from "../src/canonical.ts";
 import { main } from "../src/cli.ts";
-import { FOLDER_FIELDS, folderSource, openIndex, waitForJob } from "../src/index.ts";
+import {
+  FOLDER_FIELDS,
+  folderSource,
+  openIndex,
+  waitForJob,
+  WEB_FIELDS,
+  syncSource,
+  webSource,
+} from "../src/index.ts";
 import { tryLock } from "../src/ledger-lock.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { GroveIndexClient } from "../src/client.ts";
+import { ScriptedCapture } from "../src/web/scripted-capture.ts";
+import { serveWeb } from "./helpers/web.ts";
 import { bearer } from "./helpers/access.ts";
 import { serveCli } from "./helpers/serve.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -331,7 +341,8 @@ test("an attached folder cleans before caching and cutting passages", async (t) 
     inputs.join(" "),
     await fileContents(join(stateDir, "conversions", "documents")),
   ]) {
-    assert.ok(text?.includes("[secret]"));
+    assert.ok(text);
+    assert.ok(text.includes("[secret]"));
     assert.ok(!text.includes(marker));
   }
 });
@@ -343,4 +354,39 @@ test("canonical warnings retain anchor references and clean messages", async (t)
   document.warnings.push({ code: "notice", message: sample, anchor: sample });
   count(await index.put({ id: "warn", document }));
   assert.equal((await index.get({ id: "warn" }))?.id, "warn");
+});
+
+test("web sync cleans the capture before saving passages", async (t) => {
+  const stateDir = await tempDir("secret-web");
+  const dir = await tempDir("secret-web-index");
+  const web = await serveWeb({
+    "/page": {
+      html: `<title>Deploy</title><article><p>Use ${sample} here. ${"Some body text. ".repeat(20)}</p></article>`,
+    },
+  });
+  t.after(() => web.close());
+  const index = await openIndex({
+    backend: "local",
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: WEB_FIELDS,
+    removeSecrets: true,
+  });
+  t.after(async () => {
+    await index.close();
+    await cleanup(dir, stateDir);
+  });
+  const url = web.url("/page");
+  const source = webSource({
+    stateDir,
+    urls: [url],
+    viewport: { width: 32, height: 24 },
+    capture: () => new ScriptedCapture(),
+  });
+  const result = await syncSource(index, source);
+  assert.equal(result.secretsRemoved, 1);
+  const cached = await fileContents(join(stateDir, "web", "pages"));
+  assert.ok(cached.includes("[secret]"));
+  assert.ok(!cached.includes(sample));
+  assert.ok((await index.get({ id: url, text: true }))?.text?.content.includes("[secret]"));
 });
