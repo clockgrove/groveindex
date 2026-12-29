@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { hold } from "../src/ledger-lock.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 async function fixture(t: TestContext) {
@@ -139,6 +140,34 @@ test("opt-out reports why the index is local", async (t) => {
   assert.equal(status.shared, false);
   assert.equal(status.reason, "--no-shared");
   await a.close();
+});
+
+test("an unreachable owner with a held lock falls back and exits", async (t) => {
+  const { session, state } = await fixture(t);
+  const seed = await session();
+  const { shared } = await seed.call("status");
+  await seed.close();
+  if (shared) await gone(shared.pid);
+  const dir = join(state, "shared");
+  const election = (await readdir(dir)).find((name) => name.endsWith(".start.lock"));
+  assert.ok(election);
+  const base = join(dir, election.slice(0, -".start.lock".length));
+  const lock = hold(base + ".lock");
+  assert.ok(lock);
+  try {
+    await writeFile(
+      base + ".json",
+      JSON.stringify({ socket: join(state, "absent"), key: "unused" }),
+    );
+    const client = await session();
+    const status = await client.call("status");
+    assert.equal(status.shared, false);
+    assert.match(status.reason, /did not answer on its socket/);
+    await client.call("index");
+    await client.close();
+  } finally {
+    lock.release();
+  }
 });
 
 test("read-only state falls back to a working local index", async (t) => {

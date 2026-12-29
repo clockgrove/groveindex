@@ -18,7 +18,7 @@ import { browserChoiceFile, readBrowserChoice } from "../src/web/setup.ts";
 import { type PinnedDownload, pinnedDownload } from "../src/download.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { isPinned, MODEL_MANIFEST, type ModelManifest } from "../src/model-manifest.ts";
-import { loadSiglip2 } from "../src/siglip2.ts";
+import { assertModelFiles, loadSiglip2 } from "../src/siglip2.ts";
 import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
 import { speechModels } from "@clockgrove/groveconvert/media";
 import { chooseSpeech, chosenSpeech, speechManifests } from "../src/speech.ts";
@@ -511,7 +511,10 @@ describe("setup", () => {
       folder,
       models,
       state,
-      index: session.index,
+      index: async () => {
+        await assertModelFiles(models, options.pins.models.siglip2);
+        return session.index();
+      },
       localReason: session.localReason,
       setup: mcpSetup({ models, state, ffmpeg }, options),
     });
@@ -519,6 +522,12 @@ describe("setup", () => {
     const client = new Client({ name: "test", version: "0" });
     await Promise.all([server.connect(a), client.connect(b)]);
     try {
+      const blocked = await client.callTool({ name: "find", arguments: { words: "lantern" } });
+      assert.equal(blocked.isError, true);
+      assert.equal(
+        JSON.parse((blocked.content as { text: string }[])[0]!.text).error.code,
+        "model_missing",
+      );
       const before = await client.callTool({ name: "status", arguments: {} });
       assert.equal(
         (before.structuredContent as { baseline: BaselineReadiness }).baseline.ready,

@@ -1,5 +1,6 @@
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
+import { assertMcpMode } from "./helpers/mcp-mode.ts";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -155,6 +156,7 @@ for (const mode of ["shared", "direct"] as const)
       await mkdir(folder);
       const client = await connect([...flags, "--folder", folder]);
       try {
+        await assertMcpMode(client, mode);
         await exercise(client, dir);
       } finally {
         await client.close();
@@ -166,6 +168,7 @@ for (const mode of ["shared", "direct"] as const)
       await mkdir(folder);
       const client = await connect([...flags, "--folder", folder]);
       try {
+        await assertMcpMode(client, mode);
         const scrape = JSON.parse(await readFile(join(FORMATS, "firecrawl-scrape.json"), "utf8"));
         const a = await call(client, "put", { format: "firecrawl", result: scrape });
         assert.equal(a.isError, false, JSON.stringify(a.data));
@@ -189,6 +192,7 @@ for (const mode of ["shared", "direct"] as const)
       await writeFile(join(folder, "saved.png"), "relative path wombat burrow");
       const client = await connect([...flags, "--folder", folder], folder);
       try {
+        await assertMcpMode(client, mode);
         const r = await call(client, "put", {
           documents: [{ id: "rel", file: "saved.png", mediaType: "image/png" }],
         });
@@ -204,6 +208,7 @@ for (const mode of ["shared", "direct"] as const)
       await writeFile(join(folder, "a.png"), "red lantern on a porch");
       const client = await connect([...flags, "--folder", folder]);
       try {
+        await assertMcpMode(client, mode);
         assert.equal((await call(client, "index")).data.written, 1);
         await call(client, "put", { documents: [{ id: "kept", markdown: "pelican beaks" }] });
         const again = await call(client, "index");

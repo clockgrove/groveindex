@@ -181,7 +181,9 @@ async function address(o: SharedOptions, version: string, session: boolean) {
   }
 }
 
-async function connect(base: string) {
+const REACH_MS = 10_000;
+
+async function connect(base: string, signal = AbortSignal.timeout(REACH_MS)) {
   let record: RecordFile;
   try {
     record = JSON.parse(await readFile(base + ".json", "utf8"));
@@ -203,6 +205,7 @@ async function connect(base: string) {
   try {
     const response = await transport.fetch("http://localhost/healthz", {
       method: "GET",
+      signal,
       headers: {},
     });
     await response.text();
@@ -262,8 +265,9 @@ async function launch(start: Start, env: NodeJS.ProcessEnv) {
 
 async function acquire(start: Start, env: NodeJS.ProcessEnv) {
   try {
+    const deadline = AbortSignal.timeout(REACH_MS);
     for (;;) {
-      const opened = await connect(start.base);
+      const opened = await connect(start.base, deadline);
       if (opened) return opened;
       // The starter holds the election until its connection is established. The
       // child owns the other lock, which survives the loss of the starter.
@@ -280,6 +284,7 @@ async function acquire(start: Start, env: NodeJS.ProcessEnv) {
           election.release();
         }
       }
+      if (deadline.aborted) throw Error("The shared process did not answer on its socket.");
       await sleep(ASK_MS);
     }
   } catch (error) {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertMcpMode } from "./helpers/mcp-mode.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -39,6 +40,7 @@ for (const mode of ["shared", "direct"] as const)
           stderr: "ignore",
         }),
       );
+      await assertMcpMode(client, mode);
       assert.equal((await call(client, "index", {})).isError, false);
     });
     after(async () => {

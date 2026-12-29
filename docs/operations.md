@@ -26,7 +26,7 @@ Every flag here is also a setting in the environment, `GROVEINDEX_` and the flag
 
 ## Shared folder processes
 
-The [shared library backend](library.md#sharing-a-folder-index) starts a detached Node process running the GroveIndex server for one collection. It listens on a local socket or Windows named pipe and shows local paths in answers. It opens no TCP port. Programs using the same state directory share it when the package version, real index path, collection, resolved options and values of named key variables match.
+Local [`gidx mcp`](mcp.md#local) sessions and the [shared library backend](library.md#sharing-a-folder-index) automatically start a detached Node process running the GroveIndex server for one collection. It listens on a local socket or Windows named pipe and shows local paths in answers. It opens no TCP port. Programs using the same state directory share it when the package version, real index path, collection, resolved options and values of named key variables match. MCP also includes the absolute source folder and whether the index path was supplied explicitly so it can report folder freshness. An MCP session and a library client therefore use separate processes even for the same index.
 
 Look in `<state>/shared` for `<digest>.log` and the running process's `<digest>.json`. The [state directory](cli.md#global-options) defaults to `GROVEINDEX_STATE` or the user cache. Match the record's pid to `status().shared.pid`. **Keep the record private.** It contains the socket address and a random write key for this run. On Linux and macOS the record and socket have mode `0600` in directories of mode `0700`. For a long state path the socket directory goes in the system temporary directory. Windows uses a random pipe name from the record.
 

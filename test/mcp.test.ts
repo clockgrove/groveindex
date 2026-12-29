@@ -1,5 +1,6 @@
 import { bearer, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
+import { assertMcpMode } from "./helpers/mcp-mode.ts";
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -104,6 +105,7 @@ for (const mode of ["shared", "direct"] as const)
           stderr: "ignore",
         }),
       );
+      await assertMcpMode(client, mode);
     });
     after(async () => {
       await client?.close();
@@ -164,6 +166,7 @@ for (const mode of ["shared", "direct"] as const)
           stderr: "ignore",
         }),
       );
+      await assertMcpMode(client, mode);
     });
     after(async () => {
       await client?.close();
