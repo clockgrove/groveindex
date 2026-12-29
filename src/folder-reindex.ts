@@ -14,6 +14,7 @@ import { Reindex } from "./reindex.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "./scripted.ts";
 import type { EmbedderRecord } from "./store.ts";
 import {
+  folderIndexOptions,
   folderOptions,
   loadEmbedder,
   installedAudioModels,
@@ -69,7 +70,7 @@ export async function receiveMissing(index: Index, paths?: string[]): Promise<In
 
 export async function reindexFolder(
   o: SurfaceOptions,
-  action: ReindexAction | undefined,
+  action: ReindexAction | "cancel" | undefined,
   progress: (line: string) => void,
 ): Promise<ReindexStatus | ReindexPlan> {
   const dir = o.index ?? join(o.folder, ".gidx");
@@ -84,11 +85,11 @@ export async function reindexFolder(
     throw new GroveIndexError("invalid_input", "The folder has no recorded embedders.", {
       hint: "Run gidx index first.",
     });
-  const models = action === "finish" ? undefined : await surfaceModels(o);
+  const models = action === "finish" || action === "cancel" ? undefined : await surfaceModels(o);
   const next = models && [models.embedder, ...models.spaces];
   const available = [...(next ?? []), new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
   // Reopen installed models for any changes the final sync must write to the live table.
-  if (action && action !== "finish") {
+  if (models && action && action !== "back") {
     const needs = (id: string) =>
       records.some((r) => r.id === id) && !available.some((e) => e.id === id);
     const dir = o.models ?? defaultModelsDir();
@@ -99,15 +100,18 @@ export async function reindexFolder(
       available.push(await loadTextModel(dir, undefined, { later: true }));
   }
   const current = records.map((record) => active(record, available));
-  const index = await LocalIndex.open({
-    dir,
-    fields: SURFACE_FIELDS,
-    collection: o.collection ?? "default",
-    embedder: current[0]!,
-    spaces: current.slice(1),
-    ...(models?.transcriber && { transcriber: models.transcriber }),
-    ...(o.language && { language: o.language }),
-  });
+  const syncAfterSwitch = current.some((space) => !available.includes(space));
+  const open = (spaces: Embedder[]) =>
+    LocalIndex.open({
+      dir,
+      fields: SURFACE_FIELDS,
+      collection: o.collection ?? "default",
+      embedder: spaces[0]!,
+      spaces: spaces.slice(1),
+      ...(models?.transcriber && { transcriber: models.transcriber }),
+      ...folderIndexOptions(o),
+    });
+  const index = await open(current);
   const store = index.lanceStore!;
   const controller = new AbortController();
   const interrupt = () => controller.abort();
@@ -123,15 +127,36 @@ export async function reindexFolder(
       ...(next && { next }),
       ...foregroundHooks,
       folder: {
+        syncAfterSwitch,
         progress: (done, total) => progress(`reindex: building, ${done} of ${total} documents`),
         sync: async () => {
-          const result = await indexFolder(
-            await queuedSync(index, controller.signal),
-            o.folder,
-            folderOptions(o),
-          );
-          const error = result.errors?.[0]?.error;
-          if (error) throw new GroveIndexError(error.code, error.message);
+          // Never send edits to an endpoint on the authority of its stored record.
+          const writer = syncAfterSwitch ? await open(next!) : index;
+          try {
+            if (writer !== index) {
+              const store = writer.lanceStore!;
+              const driver = new Reindex({
+                store,
+                current: writer.spaces,
+                collection: writer.collection,
+                ...foregroundHooks,
+              });
+              await driver.requestMissing();
+              store.reindex = driver;
+            }
+            const result = await indexFolder(
+              await queuedSync(writer, controller.signal),
+              o.folder,
+              folderOptions(o),
+            );
+            const failure = result.errors?.[0];
+            if (failure) {
+              const { code, message, hint } = failure.error;
+              throw new GroveIndexError(code, `${failure.id}: ${message}`, hint ? { hint } : {});
+            }
+          } finally {
+            if (writer !== index) await writer.close();
+          }
         },
       },
     });
@@ -140,8 +165,21 @@ export async function reindexFolder(
       progress("A build is under way.");
       return await driver.status();
     }
+    const job = held && (await driver.recoverSwitch());
+    if (action === "cancel") {
+      await driver.control("cancel");
+      return await driver.status();
+    }
     if (action === "finish") return await driver.finish();
-    if (documentsTableName(current) === documentsTableName(next!))
+    if (
+      job &&
+      !job.open &&
+      job.table === store.layout.rowsName &&
+      documentsTableName(current) === documentsTableName(next!) &&
+      (await store.aside()).length
+    )
+      return await driver.status();
+    if (action !== "back" && documentsTableName(current) === documentsTableName(next!))
       throw new GroveIndexError("invalid_input", "The folder already uses these embedders.", {
         hint: "Name the next set with the embedder options.",
       });

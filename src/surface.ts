@@ -296,6 +296,13 @@ export async function surfaceModels(o: SurfaceOptions, load = loadEmbedder, late
   };
 }
 
+export const folderIndexOptions = (o: SurfaceOptions) => ({
+  ...(o.language !== undefined && { language: o.language }),
+  ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
+  ...(o.removeSecrets && { removeSecrets: true }),
+  ...(o.embedWords === false && { embedWords: false }),
+});
+
 export async function openSurfaceIndex(
   o: SurfaceOptions,
   {
@@ -360,8 +367,7 @@ export async function openSurfaceIndex(
       : o.reranker === "bundled" && {
           reranker: await loadReranker(o.models ?? defaultModelsDir()),
         }),
-    ...(o.language !== undefined && { language: o.language }),
-    ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
+    ...folderIndexOptions(o),
     fields,
     ...(bodyLimit !== undefined && { bodyLimit }),
     // A server's store is filled by its callers, not from a folder.
@@ -374,8 +380,6 @@ export async function openSurfaceIndex(
       },
     }),
     ...(readOnly === true && { readOnly }),
-    ...(o.removeSecrets && { removeSecrets: true }),
-    ...(o.embedWords === false && { embedWords: false }),
   });
 }
 

@@ -591,12 +591,14 @@ gidx reindex --server <url> --start
 
 Builds a second table while searches use the first. With no action it shows the document count, missing ids, work per space, price and disk estimate, or the progress of a running build. See [Change the embedder](operations.md#change-the-embedder).
 
-For a folder, the index records the current embedders. Give the complete next set with the global embedder options. The build runs here, embeds stored text and syncs the folder once for media and removals. Ctrl+C stops after the batch in progress. Repeat the command to continue. For `--back`, give the earlier set. For `--finish`, the folder alone is enough.
+For a folder, the index records the current embedders. Give the complete next set with the global embedder options. The build runs here, embeds stored text and syncs the folder once for media and removals. Ctrl+C stops after the batch in progress. Repeat the command to continue. Repeat the original `--remove-secrets` and `--convert-with` options for the sync. For `--back`, give the earlier set. It catches up indexed changes without reading disk edits. For `--finish`, the folder alone is enough.
 
 With `--server`, the server's `--next-embedder` names the replacement. The server runs the job. Use `gidx job <id>` to pause, resume or cancel it and `gidx status` to see progress.
 
 | Option | What it does |
 | --- | --- |
+| `--cancel` | Give up a stopped folder build. A cancelled rollback keeps its table. |
+| `--convert-with <id>` | Use this converter during the folder sync. Repeat for each converter. |
 | `--start` | Build the new table, and switch to it once it is whole. |
 | `--switch` | Switch with documents still missing. Searches do not find their media until it is sent. |
 | `--back` | Go back to the embedder from before the switch. |

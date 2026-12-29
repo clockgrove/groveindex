@@ -5,6 +5,10 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
+import { Ledger } from "../src/ledger.ts";
+import type { ReindexDetails } from "../src/reindex.ts";
+import { reindexFolder } from "../src/folder-reindex.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
 import { gidx } from "./helpers/gidx.ts";
@@ -122,9 +126,24 @@ test("folder reindex switch keeps searches live, syncs the folder, goes back and
     JSON.parse(await run("find", "--like", audio, "--json", ...next)).hits[0].id,
     "stream.wav",
   );
+  await writeFile(join(folder, "note.md"), "unsaved edit");
+  const wrong = await gidx([
+    "reindex",
+    "--folder",
+    folder,
+    "--embedder",
+    "scripted",
+    "--back",
+    ...next,
+  ]);
+  assert.equal(wrong.code, 1);
+  assert.match(wrong.stderr, /embedder options/);
+  assert.doesNotMatch(wrong.stderr, /GROVEINDEX_NEXT/);
   assert.match(await run("reindex", "--back"), /searches use the new table/);
   assert.equal((await hit("heron")).id, "note.md");
-  assert.match(await run("reindex", "--finish"), /reindex: not started/);
+  const finish = await run("reindex", "--finish");
+  assert.match(finish, /reindex: not started/);
+  assert.doesNotMatch(finish, /--next-embedder/);
   const finished = JSON.parse(await run("reindex", "--json", ...next));
   assert.equal(finished.state, "none");
   assert.equal(finished.documents, 4);
@@ -146,6 +165,8 @@ test("folder reindex missing pushed PNG waits for a resend or explicit switch", 
   assert.match(result, /waiting for documents/);
   assert.match(result, /missing: 1 documents.*pushed/);
   assert.match(result, /gidx put.*gidx index --feed.*gidx index --url-file/);
+  assert.match(await run("reindex", "--cancel"), /not started/);
+  assert.match(await run("reindex", "--start", ...next), /waiting for documents/);
   assert.match(await run("reindex", "--switch", ...next), /searches use the new table/);
   const example = join(folder, "example.png");
   await writeFile(example, Buffer.from(png.bytes, "base64"));
@@ -172,4 +193,80 @@ test("folder reindex interrupt commits the current batch and resumes once per pa
     calls.filter((s) => s.includes("passage")).sort(),
     docs.map((d) => d.id + "\n" + d.markdown).sort(),
   );
+});
+
+test("folder reindex masks changed text and honors converter selection", async (t) => {
+  const { folder, run, calls, next } = await fixture(t);
+  const note = join(folder, "note.md");
+  await writeFile(note, "initial");
+  await run("index", "--remove-secrets");
+  const denied = await gidx([
+    "reindex",
+    "--start",
+    "--folder",
+    folder,
+    "--embedder",
+    "scripted",
+    ...next,
+    "--convert-with",
+    "mistral-ocr",
+  ]);
+  assert.equal(denied.code, 1);
+  assert.match(denied.stderr, /--allow-retention/);
+  const sample = "ghp_" + "aB2".repeat(12);
+  await writeFile(note, "heron " + sample);
+  await run("reindex", "--start", "--remove-secrets", ...next);
+  assert.ok(calls.some((text) => text.includes("heron [secret]")));
+  assert.ok(!calls.some((text) => text.includes(sample)));
+  const result = await run("find", "heron", ...next);
+  assert.match(result, /\[secret\]/);
+  assert.ok(!result.includes(sample));
+});
+
+test("folder reindex changes endpoints with edits and recovers a switched job", async (t) => {
+  const { folder, run, next, calls } = await fixture(t);
+  const replacement = await fixture(t);
+  await writeFile(join(folder, "note.md"), "first");
+  await run("index", ...next);
+  calls.length = 0;
+  await writeFile(join(folder, "note.md"), "edited heron");
+  assert.match(await run("reindex", "--start", ...replacement.next), /searches use the new table/);
+  assert.deepEqual(calls, []);
+  assert.ok(replacement.calls.some((text) => text.includes("edited heron")));
+  const ledger = new Ledger(join(folder, ".gidx"));
+  try {
+    const job = ledger.reindexing<ReindexDetails>()!;
+    job.details.reindex.open = true;
+    ledger.describe(job.job, job.details);
+  } finally {
+    ledger.close();
+  }
+  assert.match(await run("reindex", "--finish"), /not started/);
+});
+
+test("folder reindex plans new image work and carries other collections' vectors", async (t) => {
+  const { folder, run, next } = await fixture(t);
+  const picture = join(folder, "gate.png");
+  await writeFile(picture, "golden gate");
+  await run("index", "--collection", "b");
+  const plan = await reindexFolder(
+    { folder, collection: "b", embedder: Object.assign(new ScriptedEmbedder(), { id: "other" }) },
+    undefined,
+    () => {},
+  );
+  assert.ok("spaces" in plan);
+  assert.equal(plan.missing, undefined);
+  assert.equal(plan.spaces.find((space) => space.space === "other")?.images, 1);
+  await rm(picture);
+  await writeFile(join(folder, "note.md"), "heron");
+  await run("index", "--collection", "a");
+  assert.match(
+    await run("reindex", "--start", "--collection", "a", ...next),
+    /searches use the new table/,
+  );
+  await writeFile(picture, "golden gate");
+  const found = JSON.parse(
+    await run("find", "--like", picture, "--collection", "b", "--json", ...next),
+  );
+  assert.equal(found.hits[0].id, "gate.png");
 });

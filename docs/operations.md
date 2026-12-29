@@ -253,11 +253,11 @@ gidx reindex --folder ./library --embedder scripted --text-url http://127.0.0.1:
 gidx reindex --folder ./library --embedder scripted --text-url http://127.0.0.1:8080/v1 --text-model local --start
 ```
 
-Keep searching with the old options until the command reports the switch. Another start shows progress while the first holds the folder lock. Ctrl+C lets the current batch finish. Run the same command again to continue.
+Keep searching with the old options until the command reports the switch. Another start shows progress while the first holds the folder lock. Ctrl+C lets the current batch finish. Run the same command again to continue. To abandon a stopped build, run `gidx reindex --folder <dir> --cancel`.
 
-The command embeds stored text, including pushed Markdown, then syncs the folder once to read pictures and sound and remove files that disappeared. If media is still missing, it lists the ids and exits successfully. Resume with `--start` after restoring missing files, or use the same target options with `--switch` to switch without the missing media. Then send pushed documents again with `gidx put` and the new options. Repeat the original `gidx index --feed` or `gidx index --url-file` with the new options for feeds or pages.
+Repeat the folder’s `--remove-secrets` and `--convert-with` options. The command embeds stored text, including pushed Markdown, then syncs the folder once to read pictures and sound and remove files that disappeared. If the outgoing endpoint is unavailable from the command options, the folder sync runs through the incoming models immediately after the switch. If media is still missing, it lists the ids and exits successfully. Resume with `--start` after restoring missing files, or use the same target options with `--switch` to switch without the missing media. Then send pushed documents again with `gidx put` and the new options. Repeat the original `gidx index --feed` or `gidx index --url-file` with the new options for feeds or pages.
 
-After the switch, search with the new options. Run `gidx reindex --folder <dir> --back` with the earlier options to catch up and switch back. Run `gidx reindex --folder <dir> --finish` to discard the inactive table and free its space.
+After the switch, search with the new options. Run `gidx reindex --folder <dir> --back` with the earlier options to catch up indexed saves and switch back. Run `gidx index` separately to bring in unindexed disk edits. Run `gidx reindex --folder <dir> --finish` to discard the inactive table and free its space.
 
 With the library, open the folder with its current embedders and give `next` the complete replacement set. To change only an additional space, keep the first embedder and give `next.spaces` the new list. Omitting that list removes all additional spaces.
 

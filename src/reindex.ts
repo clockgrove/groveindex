@@ -416,7 +416,7 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
         const document: Unfilled = { of, wanted: [] };
         const parts = pieces.get(of.path) ?? [];
         if (
-          store.reindex?.folderBuild &&
+          store.reindex?.folderBuild(tree) &&
           !made.folderPaths.has(of.path) &&
           parts.some(
             (p) =>
@@ -429,7 +429,12 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
           const wanted = wantedBy(space, next, parts, made.skip);
           for (const [key, { modality, content, reads, seconds, pixels }] of wanted) {
             if (cached.has(key) || segmented.has(key) || submitted.has(key)) continue;
-            if (content === undefined && !(await reads?.[0]?.())) document.missing = "media";
+            if (
+              content === undefined &&
+              !(store.reindex?.folderBuild(tree) && made.folderPaths.has(of.path)) &&
+              !(await reads?.[0]?.())
+            )
+              document.missing = "media";
             else
               document.wanted.push({
                 key,
@@ -489,7 +494,11 @@ export interface ReindexOptions {
   /** Has the program serve the table that counts now. */
   switched: () => Promise<void>;
   /** The foreground caller owns the reindex lock across rounds. */
-  folder?: { sync(): Promise<void>; progress(done: number, documents: number): void };
+  folder?: {
+    syncAfterSwitch?: boolean;
+    sync(): Promise<void>;
+    progress(done: number, documents: number): void;
+  };
   onStep?: (job: string, op: Operation) => void;
 }
 
@@ -596,10 +605,18 @@ export class Reindex {
   async receiveMissing(paths?: string[]): Promise<boolean> {
     const job = await this.job();
     if (!job?.anyway || job.open || job.table !== this.store.layout.rowsName) return false;
+    return this.requestMissing(paths);
+  }
+
+  async requestMissing(paths?: string[]): Promise<boolean> {
     const tree = this.o.collection;
     const missing = new Set<string>();
     for (const page of paths ? pagesOf(new Map([[tree, paths]])) : [undefined]) {
-      const rows = await this.store.withoutVector(job.table, this.takes(this.o.current), page);
+      const rows = await this.store.withoutVector(
+        this.store.layout.rowsName,
+        this.takes(this.o.current),
+        page,
+      );
       for (const row of rows.values()) if (row.tree === tree) missing.add(row.path);
     }
     if (!missing.size) return false;
@@ -641,7 +658,11 @@ export class Reindex {
       throw new GroveIndexError(
         "invalid_input",
         "The table that is kept was made with other embedders than the ones the settings name.",
-        { hint: "Set GROVEINDEX_NEXT_EMBEDDER to the embedder from before the change." },
+        {
+          hint: this.o.folder
+            ? "Give gidx reindex --back the embedder options from before the change."
+            : "Set GROVEINDEX_NEXT_EMBEDDER to the embedder from before the change.",
+        },
       );
     if (!back && aside.length)
       throw refused(
@@ -697,7 +718,12 @@ export class Reindex {
   /** Drops the table that no longer counts. */
   async finish(): Promise<ReindexStatus> {
     if ((await this.job())?.open)
-      throw refused("The other table is still being built.", "Cancel its job, or let it end.");
+      throw refused(
+        "The other table is still being built.",
+        this.o.folder
+          ? "Use gidx reindex --cancel, or let the build end."
+          : "Cancel its job, or let it end.",
+      );
     await locked(this.store, () => this.store.dropBeside());
     this.looked = undefined;
     await this.store.copy?.confirmed();
@@ -761,11 +787,22 @@ export class Reindex {
     };
   }
 
+  /** The process may have ended between switching the table and closing its job. */
+  async recoverSwitch() {
+    const job = await this.job();
+    const { store } = this;
+    if (job?.open && job.table === store.layout.rowsName && (await store.counts())) {
+      this.note(await store.ledger(true), { open: false });
+      job.open = false;
+    }
+    return job;
+  }
+
   private synced = false;
   private back = false;
 
-  get folderBuild() {
-    return !!this.o.folder && !this.back && !this.synced;
+  folderBuild(tree: string) {
+    return tree === this.o.collection && !!this.o.folder && !this.back && !this.synced;
   }
 
   /** Run with the folder lock already held. A missing input ends this invocation. */
@@ -780,6 +817,8 @@ export class Reindex {
         "Repeat the options of the build in progress.",
       );
     this.back = job?.open ? !!job.back : action === "back";
+    // Like a server, back catches up indexed saves, not unindexed disk edits.
+    this.synced = this.back;
     const initial = action === "switch" ? await this.anyway() : await this.start(this.back);
     if (!initial.job || initial.state === "paused") return initial;
     this.building = true;
@@ -793,6 +832,7 @@ export class Reindex {
       while (!signal.aborted) {
         const wait = await this.round();
         if (wait === undefined) {
+          if (!this.back && this.o.folder?.syncAfterSwitch) await this.o.folder.sync();
           const documents = await this.store.documents();
           return {
             state: "switched",
@@ -854,11 +894,7 @@ export class Reindex {
       let wait = LOOK_MS;
       let working: { release(): void } | undefined;
       try {
-        const job = await this.job();
-        // It switched, and the program ended before it said so. A program whose settings name only
-        // the next embedder opens on that table too, before any switch.
-        if (job?.open && job.table === store.layout.rowsName && (await store.counts()))
-          this.note(await store.ledger(true), { open: false });
+        const job = await this.recoverSwitch();
         this.building = job?.open === true && job.table === layout?.rowsName;
         if (!job || !this.building) {
           if ((await store.aside()).length) await this.look(false);
@@ -978,7 +1014,7 @@ export class Reindex {
             next,
             this.blobs,
             this.sourceFor(tree),
-            this.folderBuild,
+            this.folderBuild(tree),
           );
           const records = await remake.records(tree, spare);
           const rows = Map.groupBy(records, ({ path }) => path as string);
@@ -1032,7 +1068,7 @@ export class Reindex {
     }
     if (this.o.folder && !this.synced && !this.finishing && this.filled === seen) {
       this.synced = true;
-      await this.o.folder.sync();
+      if (!this.o.folder.syncAfterSwitch) await this.o.folder.sync();
       return 0;
     }
     if (this.o.folder && !this.synced) return 0;
@@ -1104,6 +1140,16 @@ export class Reindex {
         if (before.has(key)) continue;
         const paths = found.get(tree) ?? new Set();
         found.set(tree, paths.add(path));
+      }
+    }
+    // A sync through the incoming models will supply this folder, but no pushed documents.
+    if (building && !this.back && this.o.folder?.syncAfterSwitch) {
+      const tree = this.o.collection;
+      const paths = found.get(tree);
+      if (paths) {
+        for await (const page of this.store.sourcePaths(tree, "folder"))
+          for (const path of page) paths.delete(path);
+        if (!paths.size) found.delete(tree);
       }
     }
     return found;
