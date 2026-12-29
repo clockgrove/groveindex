@@ -1,12 +1,12 @@
 /** The state of an open index folder: its settings, its ledger and its step lock. */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { connectFolder, refuseNetworkDrive, syncFolders } from "../durable.ts";
+import { connectFolder, privateFolder, refuseNetworkDrive, syncFolders } from "../durable.ts";
 import type { FolderCopy } from "../folder-copy.ts";
 import { Ledger } from "../ledger.ts";
 import { type Held, lock, tryLock } from "../ledger-lock.ts";
 import { checkDeadline, endSignal } from "../deadline.ts";
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Lance from "@lancedb/lancedb";
 import { GroveIndexError } from "../errors.ts";
@@ -93,7 +93,7 @@ export abstract class LanceFolder {
   /** The ledger before the documents are read, for what must work in a folder with damage. */
   protected bare(): Promise<Ledger> {
     this.opened ??= (async () => {
-      await mkdir(this.dir, { recursive: true });
+      await privateFolder(this.dir);
       await refuseNetworkDrive(this.dir);
       if (this.closed) throw new GroveIndexError("unavailable", "The index was closed.");
       // It would be an index of its own in the folder of a server that stands by.
@@ -177,7 +177,7 @@ export abstract class LanceFolder {
    * and a killed one frees it at once. Fails with `store_locked` after the lock timeout.
    */
   async hold(o: { signal?: AbortSignal } = {}): Promise<{ release(): Promise<void> }> {
-    await mkdir(this.dir, { recursive: true });
+    await privateFolder(this.dir);
     return this.took(await staged("lock", () => this.waited("step", o.signal)));
   }
 
@@ -216,7 +216,7 @@ export abstract class LanceFolder {
 
   /** As `hold`, or nothing when another program holds the lock or waits for it. */
   async tryHold(work?: string, upkeep?: Held): Promise<{ release(): Promise<void> } | undefined> {
-    await mkdir(this.dir, { recursive: true });
+    await privateFolder(this.dir);
     const held = tryLock(this.dir, "step", work);
     return held && this.took(held, upkeep);
   }
