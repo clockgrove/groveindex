@@ -466,6 +466,8 @@ export interface ReindexDetails {
     open: boolean;
     /** It goes back to the table that was kept. */
     back?: true;
+    /** Disk edits that require the incoming models still need a sync. */
+    syncPending?: boolean;
     /** It switches with documents missing. */
     anyway?: true;
   };
@@ -496,7 +498,7 @@ export interface ReindexOptions {
   /** The foreground caller owns the reindex lock across rounds. */
   folder?: {
     syncAfterSwitch?: boolean;
-    sync(): Promise<void>;
+    sync(): Promise<number>;
     progress(done: number, documents: number): void;
   };
   onStep?: (job: string, op: Operation) => void;
@@ -508,6 +510,7 @@ interface Job {
   open: boolean;
   table: string;
   back?: true;
+  syncPending?: boolean;
   anyway?: true;
 }
 
@@ -583,6 +586,7 @@ export class Reindex {
       ...(control && { control }),
       ...(back && { back }),
       ...(anyway && { anyway }),
+      ...(details.reindex.syncPending && { syncPending: true }),
     };
   }
 
@@ -798,6 +802,12 @@ export class Reindex {
     return job;
   }
 
+  async syncSwitchedFolder() {
+    const documents = await this.o.folder!.sync();
+    this.note(await this.store.ledger(true), { syncPending: false });
+    return documents;
+  }
+
   private synced = false;
   private back = false;
 
@@ -832,8 +842,10 @@ export class Reindex {
       while (!signal.aborted) {
         const wait = await this.round();
         if (wait === undefined) {
-          if (!this.back && this.o.folder?.syncAfterSwitch) await this.o.folder.sync();
-          const documents = await this.store.documents();
+          const documents =
+            !this.back && this.o.folder?.syncAfterSwitch
+              ? await this.syncSwitchedFolder()
+              : await this.store.documents();
           return {
             state: "switched",
             from: this.next.map(shown),
@@ -1085,6 +1097,8 @@ export class Reindex {
     }
     const switched = await locked(store, async () => {
       if (this.finishing || !(await this.goes()) || (await store.written()) !== seen) return false;
+      if (!this.back && this.o.folder?.syncAfterSwitch)
+        this.note(await store.ledger(true), { syncPending: true });
       await store.switchTo(layout, next.map(embedderRecord));
       // In the same hold, so that no step that waits for the lock writes to this table any more.
       store.retired = true;

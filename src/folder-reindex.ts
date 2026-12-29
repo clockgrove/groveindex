@@ -133,16 +133,16 @@ export async function reindexFolder(
           // Never send edits to an endpoint on the authority of its stored record.
           const writer = syncAfterSwitch ? await open(next!) : index;
           try {
-            if (writer !== index) {
+            if (writer !== index || !driver.building) {
               const store = writer.lanceStore!;
-              const driver = new Reindex({
+              const receiving = new Reindex({
                 store,
                 current: writer.spaces,
                 collection: writer.collection,
                 ...foregroundHooks,
               });
-              await driver.requestMissing();
-              store.reindex = driver;
+              await receiving.requestMissing();
+              store.reindex = receiving;
             }
             const result = await indexFolder(
               await queuedSync(writer, controller.signal),
@@ -154,6 +154,7 @@ export async function reindexFolder(
               const { code, message, hint } = failure.error;
               throw new GroveIndexError(code, `${failure.id}: ${message}`, hint ? { hint } : {});
             }
+            return await writer.lanceStore!.documents();
           } finally {
             if (writer !== index) await writer.close();
           }
@@ -165,6 +166,7 @@ export async function reindexFolder(
       progress("A build is under way.");
       return await driver.status();
     }
+    if (held) process.on("SIGINT", interrupt);
     const job = held && (await driver.recoverSwitch());
     if (action === "cancel") {
       await driver.control("cancel");
@@ -178,14 +180,15 @@ export async function reindexFolder(
       job.table === store.layout.rowsName &&
       documentsTableName(current) === documentsTableName(next!) &&
       (await store.aside()).length
-    )
+    ) {
+      if (job.syncPending) await driver.syncSwitchedFolder();
       return await driver.status();
+    }
     if (action !== "back" && documentsTableName(current) === documentsTableName(next!))
       throw new GroveIndexError("invalid_input", "The folder already uses these embedders.", {
         hint: "Name the next set with the embedder options.",
       });
     if (!action) return await index.reindex();
-    process.on("SIGINT", interrupt);
     try {
       return await driver.foreground(action, controller.signal);
     } catch (error) {

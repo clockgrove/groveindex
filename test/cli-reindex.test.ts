@@ -223,7 +223,7 @@ test("folder reindex masks changed text and honors converter selection", async (
   await run("reindex", "--start", "--remove-secrets", ...next);
   assert.ok(calls.some((text) => text.includes("heron [secret]")));
   assert.ok(!calls.some((text) => text.includes(sample)));
-  const result = await run("find", "heron", ...next);
+  const result = await run("get", "note.md", "--text", "--json", ...next);
   assert.match(result, /\[secret\]/);
   assert.ok(!result.includes(sample));
 });
@@ -242,10 +242,14 @@ test("folder reindex changes endpoints with edits and recovers a switched job", 
   try {
     const job = ledger.reindexing<ReindexDetails>()!;
     job.details.reindex.open = true;
+    job.details.reindex.syncPending = true;
     ledger.describe(job.job, job.details);
   } finally {
     ledger.close();
   }
+  await writeFile(join(folder, "note.md"), "recovered edit");
+  assert.match(await run("reindex", "--start", ...replacement.next), /searches use the new table/);
+  assert.ok(replacement.calls.some((text) => text.includes("recovered edit")));
   assert.match(await run("reindex", "--finish"), /not started/);
 });
 
