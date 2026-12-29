@@ -259,7 +259,7 @@ test("folder reindex missing status across endpoint changes excludes folder edit
 });
 
 test("folder reindex changes endpoints when a transcriber becomes available", async (t) => {
-  const { folder, run, next, calls } = await fixture(t);
+  const { folder, state, run, next, calls } = await fixture(t);
   const replacement = await fixture(t);
   await writeFile(join(folder, "stream.wav"), spokenWav("rushing stream"));
   const index = await LocalIndex.open({
@@ -273,7 +273,7 @@ test("folder reindex changes endpoints when a transcriber becomes available", as
     ],
   });
   try {
-    await indexFolder(index, folder);
+    await indexFolder(index, folder, { state });
   } finally {
     await index.close();
   }

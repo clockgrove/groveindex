@@ -56,7 +56,7 @@ function destination(baseUrl: string, allowPublic: boolean) {
   return { base: url.href.replace(/\/+$/, ""), host: url.host, local };
 }
 
-const passageModel: PassageModel = {
+export const localPassageModel: PassageModel = {
   window: 512,
   count: (text) => Buffer.byteLength(text),
   measure: "bytes",
@@ -144,13 +144,13 @@ export async function localTextEmbedder({
   }
 
   if (dimension === undefined) dimension = (await batch(["dimension probe"]))[0]!.length;
-  const revision = sha256Hex(JSON.stringify([base, model, dimension, passageModel.window]));
+  const revision = sha256Hex(JSON.stringify([base, model, dimension, localPassageModel.window]));
   return {
     id: "local-endpoint",
     revision,
     dimension,
     localEndpoint: { host, model, local },
-    passageModel: { ...passageModel },
+    passageModel: { ...localPassageModel },
     async embedTexts(texts) {
       const vectors: Float32Array[] = [];
       for (let i = 0; i < texts.length; i += batchSize) {
