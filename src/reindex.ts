@@ -37,6 +37,7 @@ import {
   modalityOf,
   type Piece,
   rowKey,
+  sourceBatches,
   TEXT_VIEW,
   VECTOR_TAG,
   vecKey,
@@ -1104,8 +1105,8 @@ export class Reindex {
       else if (this.held) return 0;
     }
     if (this.o.folder && !this.synced && !this.finishing && this.filled === seen) {
-      this.synced = true;
       await this.o.folder.sync(false);
+      this.synced = true;
       this.omitDeferred(this.known);
       return 0;
     }
@@ -1230,7 +1231,14 @@ export class Reindex {
     // A comparison reads the whole table: it is made again only after ten times as long.
     if (!look || (!this.running && Date.now() - look.at > 10 * look.tookMs))
       look = await this.look(building);
-    const ids = [...look.missing.values()].flatMap((paths) => [...paths]);
+    // Keep the full set for wanted(). A fresh process has no deferred listing yet.
+    const ids: string[] = [];
+    for (const [tree, paths] of look.missing) {
+      if (building && !job.back && this.folderBuild(tree)) {
+        for await (const { batch, held } of sourceBatches(this.store, tree, [...paths], (id) => id))
+          for (const id of batch) if (held.get(id)?.origin !== "folder") ids.push(id);
+      } else for (const id of paths) ids.push(id);
+    }
     const blocked = job?.open ? this.blocked : undefined;
     return {
       state: !job?.open

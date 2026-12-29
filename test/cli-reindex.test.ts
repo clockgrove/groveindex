@@ -8,7 +8,10 @@ import { test, type TestContext } from "node:test";
 import { Ledger } from "../src/ledger.ts";
 import type { ReindexDetails } from "../src/reindex.ts";
 import { reindexFolder } from "../src/folder-reindex.ts";
-import { ScriptedEmbedder } from "../src/scripted.ts";
+import { LocalIndex } from "../src/local.ts";
+import { localTextEmbedder } from "../src/local-endpoint.ts";
+import { indexFolder, SURFACE_FIELDS } from "../src/surface.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
 import { gidx } from "./helpers/gidx.ts";
@@ -150,16 +153,17 @@ test("folder reindex switch keeps searches live, syncs the folder, goes back and
   assert.equal(finished.documents, 4);
 });
 
+const png = {
+  id: "pushed",
+  mediaType: "image/png",
+  bytes:
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+};
+
 test("folder reindex missing pushed PNG waits for a resend or explicit switch", async (t) => {
   const { run, put, next, folder } = await fixture(t);
   await writeFile(join(folder, "note.md"), "lilies");
   await run("index");
-  const png = {
-    id: "pushed",
-    mediaType: "image/png",
-    bytes:
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-  };
   await put(png);
   assert.match(await run("reindex", ...next), /missing: 1 documents.*pushed/);
   const result = await run("reindex", "--start", ...next);
@@ -227,6 +231,84 @@ test("folder reindex masks changed text and honors converter selection", async (
   const result = await run("get", "note.md", "--text", "--json", ...next);
   assert.match(result, /\[secret\]/);
   assert.ok(!result.includes(sample));
+});
+
+test("folder reindex missing status across endpoint changes excludes folder edits", async (t) => {
+  const { folder, run, put, next } = await fixture(t);
+  const replacement = await fixture(t);
+  const edit = join(folder, "edit.png");
+  const unchanged = join(folder, "bridge.png");
+  await writeFile(edit, "before");
+  await writeFile(unchanged, "stone bridge");
+  await writeFile(join(folder, "stream.wav"), spokenWav("rushing stream"));
+  await run("index", ...next);
+  await put(png, ...next);
+  await writeFile(edit, "edited picture");
+  for (const flags of [["--start"], []]) {
+    const status = JSON.parse(await run("reindex", ...flags, "--json", ...replacement.next));
+    assert.deepEqual(status.missing, { documents: 1, ids: ["pushed"] });
+  }
+  const like = async (...flags: string[]) =>
+    JSON.parse(await run("find", "--like", unchanged, "--json", ...flags)).hits[0].id;
+  assert.equal(await like(...next), "bridge.png");
+  assert.match(
+    await run("reindex", "--switch", ...replacement.next),
+    /searches use the new table, syncing folder edits/,
+  );
+  assert.equal(await like(...replacement.next), "bridge.png");
+});
+
+test("folder reindex changes endpoints when a transcriber becomes available", async (t) => {
+  const { folder, run, next, calls } = await fixture(t);
+  const replacement = await fixture(t);
+  await writeFile(join(folder, "stream.wav"), spokenWav("rushing stream"));
+  const index = await LocalIndex.open({
+    dir: join(folder, ".gidx"),
+    collection: "default",
+    fields: SURFACE_FIELDS,
+    embedder: new ScriptedEmbedder(),
+    spaces: [
+      new ScriptedAudioEmbedder(),
+      await localTextEmbedder({ baseUrl: next[1]!, model: "test", dimension: 2 }),
+    ],
+  });
+  try {
+    await indexFolder(index, folder);
+  } finally {
+    await index.close();
+  }
+  calls.length = 0;
+  assert.match(
+    await run("reindex", "--start", ...replacement.next),
+    /searches use the new table, syncing folder edits/,
+  );
+  assert.deepEqual(calls, []);
+  assert.ok(replacement.calls.some((text) => text.includes("rushing stream")));
+  assert.equal(
+    JSON.parse(await run("find", "rushing", "--json", ...replacement.next)).hits[0].id,
+    "stream.wav",
+  );
+});
+
+test("folder reindex interrupt stops queued edits and joins remaining jobs on resume", async (t) => {
+  const { folder, run, next } = await fixture(t);
+  let interrupted = false;
+  const replacement = await fixture(t, (input) => {
+    if (!interrupted && input.some((text) => text.includes("added note"))) {
+      interrupted = true;
+      process.emit("SIGINT", "SIGINT");
+    }
+  });
+  await writeFile(join(folder, "first.md"), "first");
+  await run("index", ...next);
+  const notes = Array.from({ length: 12 }, (_, i) => "added note " + i);
+  for (const [i, text] of notes.entries()) await writeFile(join(folder, i + ".md"), text);
+  const start = () => run("reindex", "--start", ...replacement.next);
+  const sent = () => replacement.calls.filter((text) => text.includes("added note"));
+  assert.match(await start(), /sync pending/);
+  assert.equal(sent().length, 1);
+  assert.doesNotMatch(await start(), /sync pending/);
+  assert.deepEqual(sent().sort(), notes.map((text, i) => i + ".md\n" + text).sort());
 });
 
 test("folder reindex changes endpoints with edits and recovers a switched job", async (t) => {

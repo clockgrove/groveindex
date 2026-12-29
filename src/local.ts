@@ -58,6 +58,7 @@ import type { LocalIndexOptions, LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
 import { readFormat, warm, warmMedia, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
+import { checkListing, documents, originOf } from "./local/sent.ts";
 import { syncNow } from "./local/sync.ts";
 import { readHeldDocuments } from "./local/held-documents.ts";
 import { readHeldViews } from "./local/held-views.ts";
@@ -487,6 +488,20 @@ export class LocalIndex implements Index {
     if (this.lanceStore?.damage !== undefined) return true;
     if (!(await builtByOthers(store, spaces))) return false;
     return (await store.collections()).some(({ name }) => !own.includes(name));
+  }
+
+  /** @internal Compare before a reindex forces unchanged media to be sent again. */
+  async folderChanges(request: SyncRequest) {
+    const req = this.state.o.removeSecrets ? new SecretRemoval().sync(request) : request;
+    const { changes } = await checkListing(
+      this.state,
+      req,
+      documents(req),
+      originOf(req),
+      this.store,
+      true,
+    );
+    return changes;
   }
 
   async sync(req: SyncRequest): Promise<SyncWritten> {

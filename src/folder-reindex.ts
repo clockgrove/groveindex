@@ -9,8 +9,6 @@ import { tryLock } from "./ledger-lock.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST, TEXT_MANIFEST } from "./model-manifest.ts";
 import { loadTextModel } from "./text-model.ts";
-import { sourceChanges } from "./indexer.ts";
-import { sourceDocument } from "./portable.ts";
 import { LocalIndex } from "./local.ts";
 import { Reindex } from "./reindex.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "./scripted.ts";
@@ -47,7 +45,14 @@ async function queuedSync(
   signal?: AbortSignal,
   deferred?: Set<string>,
 ): Promise<Index> {
+  signal?.throwIfAborted();
   const jobs = await index.jobs();
+  // Stop taking work immediately, even while syncSource is polling an earlier job.
+  if (signal) {
+    const stop = () => void jobs.stop();
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+  }
   const queued: Index = Object.create(index);
   let held: Set<string> | undefined;
   queued.sync = async (request) => {
@@ -55,13 +60,7 @@ async function queuedSync(
     // and omit additions until writes can use the newly selected endpoint.
     if (deferred) {
       if (!held) {
-        const { stale, previous } = await sourceChanges(
-          index.lanceStore!,
-          index.collection,
-          request.documents.map(sourceDocument),
-          "folder",
-          SURFACE_FIELDS,
-        );
+        const { stale, previous } = await index.folderChanges(request);
         held = new Set(previous.keys());
         for (const doc of stale) deferred.add(doc.id);
       }
@@ -73,7 +72,12 @@ async function queuedSync(
       };
     }
     signal?.throwIfAborted();
-    return jobs.sync(request);
+    // Join saves left in the ledger by an interrupted sync before switching.
+    return jobs.sync(request, !!signal);
+  };
+  queued.job = (id) => {
+    signal?.throwIfAborted();
+    return index.job(id);
   };
   Object.defineProperty(queued, "readsViews", { value: false });
   return queued;
