@@ -19,6 +19,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { create } from "../src/bucket-copy.ts";
 import { copyBucket } from "../src/folder-copy.ts";
+import { noted } from "../src/lance-store/work.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openStore, type StoreSpec } from "../src/open-store.ts";
@@ -176,6 +177,23 @@ it("tells of an upkeep that only takes new vectors into the cache's indexes", as
     told.map(({ kind, table, behind }) => ({ kind, table, behind })),
     [{ kind: "indexes", table: "vectors", behind: 600 }],
   );
+});
+
+it("omits the backlog when a listed text index has no statistics", async (t) => {
+  const dir = await tempDir("work-log-stats");
+  cleanupLast(t, dir);
+  const embedder = new ScriptedEmbedder();
+  const index = await LocalIndex.open({ dir, embedder, fields: {} });
+  t.after(() => index.close());
+  await index.put([{ id: "a", markdown: "one" }]);
+  const store = index.lanceStore!;
+  const table = store.documentsTable;
+  const rows = (await store["table"](table, "read"))!;
+  const stats = t.mock.method(rows, "indexStats", async () => undefined);
+  const work: UpkeepWork[] = [];
+  await noted(work, { kind: "indexes", table, t: rows }, async () => true);
+  assert.equal(stats.mock.callCount(), 1);
+  assert.ok(!("behind" in work[0]!));
 });
 
 it("gives no waiting rows for a table that is gone, and none at all when they cannot be counted", async (t) => {

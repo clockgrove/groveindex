@@ -263,6 +263,8 @@ The cache of vectors is a table of its own. The vendor jobs and the ingest jobs 
 
 ### LanceDB indexes
 
+A submitted row can have words before it has vectors. In each space, vector searches skip rows with no vector and those rows do not count towards building that space’s vector index. During a backlog, each batch costs an extra words commit. Upkeep merges small files of words-only rows as usual. LanceDB accepts just the key and vector columns for the update. Sending whole rows would write each waiting document twice, including its text and full-text entry.
+
 The full-text index and a B-tree on each of these columns are built by the first write to a table.
 
 | Table | Columns |
@@ -297,7 +299,11 @@ A write that got no answer may be kept or not. Send it again: the same content i
 
 ### The ingest ledger
 
-The ledger is the file `ledger.db` in the index folder. It holds one row for each save, removal and document of an [ingest job](library.md#ingest-jobs), with its state and its number in the order of writes. Every write is recorded there, and forced to the disk, before the index changes. The documents that were sent wait in files under `queue/` until they are committed. One step takes up to 64 waiting documents in that order, converts and embeds them, and commits them to the index together. The commit looks again at what changed while they were prepared: a document that was removed or saved again meanwhile is dropped, and fields that a patch set meanwhile are laid over it. The vectors of a job's documents are kept before the commit: at once for every document that a hosted model embeds, and for other models in groups that took about 2 seconds to make. A step makes at most two such groups and then commits, so a long recording can take several steps. A program that is killed leaves the vectors to the one that finishes the job, which makes again no more than one group. Each document's rows carry the number of their write, so a step that runs twice changes nothing the second time, and an older write never replaces a newer one. A program that is killed leaves its rows waiting, and the next program that saves or runs jobs commits them. A job's rows are dropped 30 days after it was sent, once it has ended.
+The ledger is the file `ledger.db` in the index folder. It holds one row for each save, removal and document of an [ingest job](library.md#ingest-jobs), with its state and its number in the order of writes. Every write is recorded there, and forced to the disk, before the index changes. One program holds the prepare lock and runs two passes for `submit`. Each takes the step lock to select work and again to commit. A caller’s `put` goes first, then words, then vectors.
+
+The words pass converts up to 64 documents in submission order, fewer for large documents. If more wait, it publishes searchable rows immediately. Otherwise it gives the model until the first vector group is due and publishes completed documents with their vectors. The ledger counts the rest as `wordsOnly`. Converted text stays in the rows. Media waits in parts under `queue/` until completion or removal.
+
+The vectors pass reads the text, title and headings back from the rows, newest submissions first at each take. While submissions outpace embedding, the oldest keep words only. The cache keeps hosted answers as they arrive and other vectors in groups of about two seconds of work. The pass commits after at most two groups. A restart resumes from the ledger and reuses cached vectors. The writer checks keys and write numbers under the step lock and updates only matching rows, preserving patches across compaction and leaving removed or replaced documents alone. A job's rows are dropped 30 days after it was sent, once it has ended.
 
 ### Index format
 

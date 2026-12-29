@@ -77,6 +77,15 @@ export abstract class LanceReads extends LanceRoom {
     return t.countRows(this.parts(where));
   }
 
+  protected readFields(o: Record<string, unknown>): Record<string, unknown> {
+    const fields: Record<string, unknown> = {};
+    for (const [n, type] of Object.entries(this.layout.fields)) {
+      if (!present(o[n])) continue;
+      fields[n] = type === "strings" ? Array.from(o[n] as Iterable<string>) : o[n];
+    }
+    return fields;
+  }
+
   protected toRow(o: Record<string, unknown>): StoredRow {
     checkDeadline();
     const list = (v: unknown) => (v as { toArray(): ArrayLike<unknown> }).toArray();
@@ -93,12 +102,7 @@ export abstract class LanceReads extends LanceRoom {
         continue;
       r[n] = o[n];
     }
-    const fields: Record<string, unknown> = {};
-    for (const [n, type] of Object.entries(this.layout.fields)) {
-      if (!present(o[n])) continue;
-      fields[n] = type === "strings" ? Array.from(list(o[n])) : o[n];
-    }
-    r.fields = fields;
+    r.fields = this.readFields(o);
     if (present(o._searchText) && o._searchText !== o.text) r.searchText = o._searchText;
     if (present(o.viewKind)) r.viewKind = o.viewKind;
     if (present(o.viewAnchor)) r.anchor = JSON.parse(o.viewAnchor as string);
@@ -107,7 +111,8 @@ export abstract class LanceReads extends LanceRoom {
       const stored = JSON.parse(o.metadata as string);
       if (Array.isArray(stored)) {
         if (stored[0] !== null) r.metadata = stored[0];
-        r.sidecar = stored[1];
+        if (stored[1]) r.sidecar = stored[1];
+        if (stored[2]) r.passageLabel = stored[2];
       } else r.metadata = stored;
     }
     if (this.layout.spaces.some((s) => o[s.column] !== undefined)) {
@@ -134,7 +139,7 @@ export abstract class LanceReads extends LanceRoom {
     for (const row of rows) {
       if (byId.has(row.id)) continue;
       const stored = JSON.parse(row.metadata);
-      if (Array.isArray(stored)) byId.set(row.id, stored[1]);
+      if (Array.isArray(stored) && stored[1]) byId.set(row.id, stored[1]);
     }
     return byId;
   }
