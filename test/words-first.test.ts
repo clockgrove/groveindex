@@ -330,37 +330,34 @@ test("entry 9 patch and optimize preserve fields and rows across vector writes",
 });
 
 test("a put takes the step between two vector rows of a running job", async (t) => {
-  const { index, store, release } = await folder(t);
+  const { index, release } = await folder(t);
   release();
   const first = Promise.withResolvers<void>();
   const taking = Promise.withResolvers<void>();
-  const steps = FolderSaves.prototype as unknown as {
+  const steps = (await index.queue()) as unknown as {
     cache: FolderSaves["cache"];
     vectors: FolderSaves["vectors"];
+    take: FolderSaves["take"];
   };
   const vectors = t.mock.method(steps, "vectors");
-  const cache = steps.cache;
-  t.mock.method(
-    steps,
-    "cache",
-    async function (this: FolderSaves, ...args: Parameters<typeof cache>) {
-      await cache.apply(this, args);
-      first.resolve();
-      await taking.promise;
-    },
-  );
+  const cache = steps.cache.bind(steps);
+  t.mock.method(steps, "cache", async (...args: Parameters<typeof cache>) => {
+    await cache(...args);
+    first.resolve();
+    await taking.promise;
+  });
 
   // Resume the vector pass while the put holds the step for its read.
   // Give the pass a full turn to start row two if it skips the queue.
   let rowsDuringTake: number | undefined;
-  const held = store.heldDocuments.bind(store);
-  t.mock.method(store, "heldDocuments", async (tree: string, paths: string[]) => {
-    if (rowsDuringTake === undefined && paths.includes("direct")) {
+  const take = steps.take.bind(steps);
+  t.mock.method(steps, "take", async (...args: Parameters<typeof take>) => {
+    if (args[2]) {
       taking.resolve();
       await setImmediate();
       rowsDuringTake = vectors.mock.callCount();
     }
-    return held(tree, paths);
+    return take(...args);
   });
   const { job } = await index.submit({ documents: documents.slice(0, 2) });
   try {
