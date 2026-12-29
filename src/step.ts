@@ -1700,9 +1700,12 @@ export class FolderSaves {
       }) ?? [];
     // A wake during collection belongs to this batch. Only later work cuts its grace period short.
     this.wakeup = Promise.withResolvers<void>();
-    const fast = first && fresh.length && !waiting([...first.made.keys()]) ? first : undefined;
+    const fast =
+      first && fresh.length && !waiting([...first.made.keys()]) && !ledger.owed(1, asked).length
+        ? first
+        : undefined;
     if (first && !fast) await publish(first);
-    const through = ledger.last();
+    let through = ledger.last();
     const resets = ledger.resets();
     const rows = fast
       ? [...Map.groupBy(fresh, (row) => row.job).values()].reverse().flat()
@@ -1755,7 +1758,20 @@ export class FolderSaves {
           break;
         // A newer submission changes the next take. Already queued words can
         // continue concurrently without cutting this group into single writes.
-        if (i > 0 && (this.waited.size || ledger.last() > through)) break;
+        if (i > 0 && ledger.last() > through) {
+          const next = ledger.take(1, {
+            ...asked,
+            skip: [...this.waited, ...this.pauses.keys()],
+          })[0];
+          if (
+            (next && submitted(next) && next.seq > through) ||
+            (ledger.owed(1, asked)[0]?.seq ?? 0) > through
+          )
+            break;
+          through = ledger.last();
+        }
+        if (this.waited.size && [...this.took.values()].some(({ row }) => row.kind === "put"))
+          await this.callers(async () => {});
         if (ledger.paused(row.job)) continue;
         const state = ledger.states([row.seq]).get(row.seq);
         if (state !== "waiting" && state !== "wordsOnly") continue;
