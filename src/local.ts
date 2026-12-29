@@ -80,14 +80,27 @@ const within = new AsyncLocalStorage<object>();
 const wasClosed = (cause?: unknown) =>
   new GroveIndexError("unavailable", "The index was closed.", { cause });
 
+// Even reading a job can start the folder queue.
+const writerMethods = [
+  "controlJob",
+  "finishRemoval",
+  "job",
+  "jobs",
+  "patch",
+  "put",
+  "remove",
+  "submit",
+  "sync",
+] as const;
+
 /** Makes a call of each of the index's methods one that `close` ends and waits for. */
 function reportsDamage(index: LocalIndex): LocalIndex {
   const methods = [
+    ...writerMethods,
     "reindex",
     "controlReindex",
     "describe",
     "collections",
-    "sync",
     "heldViews",
     "heldDocuments",
     "pending",
@@ -96,18 +109,10 @@ function reportsDamage(index: LocalIndex): LocalIndex {
     "list",
     "hasMedia",
     "find",
-    "put",
-    "patch",
-    "remove",
     "outliers",
     "status",
     "warm",
     "localPaths",
-    "jobs",
-    "submit",
-    "job",
-    "controlJob",
-    "finishRemoval",
   ] as const;
   for (const name of methods) {
     const method = index[name] as (...args: unknown[]) => Promise<unknown>;
@@ -281,6 +286,8 @@ export class LocalIndex implements Index {
   private changingWith(other: LocalIndex, copy?: CopySettings): LocalIndex {
     let current: LocalIndex = this;
     let waiting: Promise<void> | undefined;
+    let writing = 0;
+    let drained: (() => void) | undefined;
     let closing: Promise<void> | undefined;
     const watch = () => {
       current.watchReindex(other, {
@@ -289,6 +296,13 @@ export class LocalIndex implements Index {
         calm: async () => {
           const { promise, resolve } = Promise.withResolvers<void>();
           waiting = promise;
+          // Let conversions and queued saves finish before the driver compares tables again.
+          if (writing && !closing) {
+            await new Promise<void>((done) => {
+              drained = done;
+            });
+            drained = undefined;
+          }
           return () => {
             waiting = undefined;
             resolve();
@@ -310,6 +324,8 @@ export class LocalIndex implements Index {
     };
     watch();
     const close = async () => {
+      // Closing the stores cancels unfinished calls, so the driver must not wait for them.
+      drained?.();
       await current.lanceStore!.reindex!.stopAfterBatch();
       await Promise.all([current.close(), other.close()]);
     };
@@ -318,10 +334,19 @@ export class LocalIndex implements Index {
         if (key === "close") return () => (closing ??= close());
         const value = Reflect.get(current, key);
         if (typeof value !== "function") return value;
+        const writer = writerMethods.some((name) => key === name);
         return async (...args: unknown[]) => {
-          if (waiting) await waiting;
+          while (waiting && (writer || !drained)) await waiting;
           if (closing) throw wasClosed();
-          return Reflect.apply(Reflect.get(current, key), current, args);
+          const index = current;
+          const call = () => Reflect.apply(Reflect.get(index, key), index, args);
+          if (!writer) return call();
+          writing++;
+          try {
+            return await call();
+          } finally {
+            if (--writing === 0) drained?.();
+          }
         };
       },
     });
