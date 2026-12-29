@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdir, stat } from "node:fs/promises";
+import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { openIndex } from "../src/open-index.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { configFile } from "./helpers/access.ts";
 import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
@@ -47,4 +49,44 @@ test("the folder a server with a copy makes is open to its own account alone", {
   // What is there already keeps its access, and so does a folder above.
   assert.equal(await mode("there"), "755");
   assert.notEqual(await mode("above"), "700");
+});
+
+test("a new index folder is open to the account that made it alone", {
+  timeout: 120_000,
+  skip: process.platform === "win32" && "a folder on Windows has no mode",
+}, async (t) => {
+  const root = await tempDir("private-index");
+  cleanupLast(t, root);
+  const before = process.umask(0o022);
+  t.after(() => void process.umask(before));
+  const mode = async (name: string) => ((await stat(join(root, name))).mode & 0o777).toString(8);
+  const document = { id: "note", markdown: "a red lantern" };
+  const open = (name: string) =>
+    openIndex({
+      backend: "local",
+      dir: join(root, name),
+      embedder: new ScriptedEmbedder(),
+      fields: {},
+    });
+
+  for (const [name, use] of [
+    ["put", (index) => index.put([document])],
+    ["submitted", (index) => index.submit({ documents: [document] })],
+  ] as [string, (index: Awaited<ReturnType<typeof open>>) => Promise<unknown>][]) {
+    const index = await open(name);
+    await use(index);
+    await index.close();
+    assert.equal(await mode(name), "700", name);
+  }
+
+  await mkdir(join(root, "files"));
+  await writeFile(join(root, "files", "note.md"), "a red lantern");
+  const child = spawn(
+    process.execPath,
+    ["src/gidx.ts", "index", join(root, "files"), "--embedder", "scripted"],
+    { stdio: "ignore" },
+  );
+  const [code] = await once(child, "close");
+  assert.equal(code, 0);
+  assert.equal(await mode(join("files", ".gidx")), "700");
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
-import { access, constants, mkdir, readFile } from "node:fs/promises";
+import { access, constants, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
@@ -488,7 +488,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   // A server is ready on an empty folder, so it makes its own. A follower's is made as it follows.
   if (!o.follow)
     try {
-      await (copy ? privateFolder(store.dir) : mkdir(store.dir, { recursive: true }));
+      await privateFolder(store.dir);
       await access(store.dir, constants.R_OK | constants.W_OK | constants.X_OK);
     } catch (cause) {
       throw new GroveIndexError(

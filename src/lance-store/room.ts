@@ -1,7 +1,6 @@
 /** The disk of the folder, and what a write needs of it. */
-import { folderBytes, freeBytes } from "../durable.ts";
+import { folderBytes, freeBytes, privateFolder } from "../durable.ts";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { GroveIndexError } from "../errors.ts";
 import { staged } from "../telemetry.ts";
@@ -72,7 +71,7 @@ export abstract class LanceRoom extends LanceTables {
    * change of embedders ask without `limited`.
    */
   async room(bytes: number, limited = true): Promise<void> {
-    await mkdir(this.dir, { recursive: true });
+    await privateFolder(this.dir);
     // Media that was sent and that no job came to name makes way first.
     const { withRoom } = await import("../parts.ts");
     await staged("room", () => withRoom(this.dir, () => this.roomNow(bytes, limited)));

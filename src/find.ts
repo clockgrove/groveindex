@@ -37,8 +37,8 @@ import {
   PUSH_ORIGIN,
 } from "./source.ts";
 import type { IndexStatus } from "./contract/status.ts";
+import { privateFolder } from "./durable.ts";
 import { gated, heardOtherwise, type Transcriber } from "./transcriber.ts";
-import { mkdir } from "node:fs/promises";
 import { lock as lockFolder, tryLock } from "./ledger-lock.ts";
 import { numbered, readForWrite, tended, writeBatch } from "./store.ts";
 import { embedding, staged } from "./telemetry.ts";
@@ -1083,7 +1083,7 @@ export class SearchIndex {
   async acquireWriter(): Promise<{ release(): Promise<void> }> {
     const { store } = this;
     if (store instanceof LanceStore) return store.hold();
-    await mkdir(this.dir, { recursive: true });
+    await privateFolder(this.dir);
     const held = await lockFolder(this.dir, "step", { timeoutMs: this.o.lockTimeoutMs });
     return { release: async () => held.release() };
   }
@@ -1092,7 +1092,7 @@ export class SearchIndex {
   private async tryWriter(): Promise<{ release(): Promise<void> } | undefined> {
     const { store } = this;
     if (store instanceof LanceStore) return store.tryHold();
-    await mkdir(this.dir, { recursive: true });
+    await privateFolder(this.dir);
     const held = tryLock(this.dir, "step");
     return held && { release: async () => held.release() };
   }

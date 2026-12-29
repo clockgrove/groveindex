@@ -6,6 +6,7 @@ import { extname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { convertWithOption, globalOptions } from "./cli.ts";
 import { type GroveIndexClient, type GroveIndexClientOptions, socketTransport } from "./client.ts";
+import { privateFolder } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { rerankerKeyEnv } from "./hosted/reranker.ts";
 import { checkVideoOptions } from "./media.ts";
@@ -154,7 +155,7 @@ async function address(o: SharedOptions, version: string) {
     if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()))
       throw Error("Invalid shared state directory");
     if (process.platform !== "win32" && (stat.mode & 0o777) !== 0o700) await chmod(dir, 0o700);
-    await mkdir(settings.index, { recursive: true });
+    await privateFolder(settings.index);
     settings.index = await realpath(settings.index);
     settings.folder = settings.index;
     const hash = createHash("sha256")
