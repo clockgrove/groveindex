@@ -33,6 +33,7 @@ import {
   embedPieces,
   type Piece,
   vectorsOf,
+  segmentsOf,
   checkOwner,
   embedderRecord,
   missingPaths,
@@ -263,6 +264,7 @@ type Made = {
 
 /** What a step reads of the index once for all its documents. */
 interface Known {
+  incomplete?: Set<string>;
   held: Map<string, SourceRow>;
   embedders: EmbedderRecord[];
 }
@@ -1473,7 +1475,20 @@ export class FolderSaves {
       return await operate(op, async () => {
         const ledger = await this.ledger();
         const first = ledger.take(1, asked)[0];
-        if (!first || submitted(first)) return this.passes(ledger, asked, jobs);
+        if (!first || submitted(first)) {
+          const began = performance.now();
+          try {
+            return await this.passes(ledger, asked, jobs);
+          } finally {
+            op.computeMs += performance.now() - began;
+            // A step may publish several batches. Report their combined commit time once.
+            const commits = op.stages.filter(({ stage }) => stage === "commit");
+            for (const part of commits.slice(1)) {
+              commits[0]!.seconds += part.seconds;
+              op.stages.splice(op.stages.indexOf(part), 1);
+            }
+          }
+        }
         held = await store.hold({ signal: this.stopping.signal });
         const taken = await staged("queue", () => this.take(ledger, asked));
         if (!taken) return false;
@@ -1589,7 +1604,7 @@ export class FolderSaves {
       count = waiting.length;
       await sleep(SUBMIT_IDLE_MS);
     }
-    const taken = await locked(store, () => this.take(ledger, current()));
+    const taken = await staged("queue", () => locked(store, () => this.take(ledger, current())));
     if (!taken) return;
     const { rows } = taken;
     await this.priced(ledger, rows);
@@ -1597,8 +1612,8 @@ export class FolderSaves {
     const made = new Map<number, Made | "unchanged">();
     let bytes = 0;
     for (const row of rows) {
-      if (bytes > this.documentLimit || this.stopping.signal.aborted || this.resting) break;
       jobs.add(row.job);
+      if (bytes > this.documentLimit || this.stopping.signal.aborted || this.resting) break;
       try {
         const result = await staged("make", () =>
           outside(() => this.make(row, files, taken.known, false, undefined, [])),
@@ -1651,7 +1666,7 @@ export class FolderSaves {
   /** Let callers that already have their saves ready ask for the step lock first.
    * The words pass publishes before this group’s vector commit. */
   private publishJob(write: () => Promise<void>) {
-    return this.turn(this.asking, () => locked(this.host.store, write));
+    return this.turn(this.asking, () => locked(this.host.store, () => staged("commit", write)));
   }
 
   /** Both passes belong to this hold of prepare. While the model works, wake on a local
@@ -1683,16 +1698,20 @@ export class FolderSaves {
         const result = first.made.get(seq);
         return result && result !== "unchanged" && result.deferred;
       }) ?? [];
+    // A wake during collection belongs to this batch. Only later work cuts its grace period short.
+    this.wakeup = Promise.withResolvers<void>();
     const fast = first && fresh.length && !waiting([...first.made.keys()]) ? first : undefined;
     if (first && !fast) await publish(first);
     const through = ledger.last();
     const resets = ledger.resets();
     const rows = fast
       ? [...Map.groupBy(fresh, (row) => row.job).values()].reverse().flat()
-      : await locked(store, async () => {
-          await this.host.assertSameEmbedder();
-          return ledger.owed(STEP_DOCUMENTS, asked);
-        });
+      : await staged("queue", () =>
+          locked(store, async () => {
+            await this.host.assertSameEmbedder();
+            return ledger.owed(STEP_DOCUMENTS, asked);
+          }),
+        );
     if (!rows.length) return true;
     for (const row of rows) jobs.add(row.job);
     const inputs = new Map<number, Piece[]>();
@@ -1717,10 +1736,7 @@ export class FolderSaves {
       const docs = remake.documents;
       for (const row of rows) inputs.set(row.seq, docs.get(row.id) ?? []);
     }
-    const completed = new Map<
-      number,
-      { updates: Pick<Row, "key" | "vectors">[]; counts: Counts; vectors: StagedWrites["vectors"] }
-    >();
+    const completed = new Map<number, Awaited<ReturnType<FolderSaves["vectors"]>>>();
     const errors = new Map<number, unknown>();
     const failedAt = new Map<number, number>();
     const group = Promise.withResolvers<void>();
@@ -1739,7 +1755,7 @@ export class FolderSaves {
           break;
         // A newer submission changes the next take. Already queued words can
         // continue concurrently without cutting this group into single writes.
-        if (this.waited.size || (i > 0 && ledger.last() > through)) break;
+        if (i > 0 && (this.waited.size || ledger.last() > through)) break;
         if (ledger.paused(row.job)) continue;
         const state = ledger.states([row.seq]).get(row.seq);
         if (state !== "waiting" && state !== "wordsOnly") continue;
@@ -1801,7 +1817,16 @@ export class FolderSaves {
         for (const [seq, { updates, counts, vectors }] of completed) {
           const result = fast.made.get(seq) as Made;
           const output = result.output!;
-          for (const [i, update] of updates.entries()) output.rows[i]!.vectors = update.vectors;
+          const segments: Row[] = [];
+          for (const [i, update] of updates.entries()) {
+            const source = output.rows[i]!;
+            source.vectors = update.vectors;
+            for (const segment of update.segments) {
+              const { anchor: _, ...own } = source;
+              segments.push({ ...own, ...segment });
+            }
+          }
+          output.rows.push(...segments);
           output.vectors = vectors;
           Object.assign(result.counts, counts);
           delete result.deferred;
@@ -1825,42 +1850,43 @@ export class FolderSaves {
     } finally {
       await vectors;
     }
-    await this.publishJob(async () => {
-      if (ledger.resets() !== resets) return;
-      const live = ledger.owed(rows.length, { ...asked, only: rows.map((r) => r.seq) });
-      const updates: Pick<Row, "key" | "vectors">[] = [];
-      const seqs = new Map<string, number>();
-      const done: Waiting[] = [];
-      for (const row of live) {
-        const error = errors.get(row.seq);
-        if (error) {
-          this.blocked = shown(typed(error));
-          await this.failed(ledger, row, error, failedAt.get(row.seq));
-          continue;
+    if (completed.size || errors.size)
+      await this.publishJob(async () => {
+        if (ledger.resets() !== resets) return;
+        const live = ledger.owed(rows.length, { ...asked, only: rows.map((r) => r.seq) });
+        const updates: Awaited<ReturnType<FolderSaves["vectors"]>>["updates"] = [];
+        const seqs = new Map<string, number>();
+        const done: Waiting[] = [];
+        for (const row of live) {
+          const error = errors.get(row.seq);
+          if (error) {
+            this.blocked = shown(typed(error));
+            await this.failed(ledger, row, error, failedAt.get(row.seq));
+            continue;
+          }
+          const result = completed.get(row.seq);
+          if (!result) continue;
+          done.push(row);
+          updates.push(...result.updates);
+          for (const { key } of result.updates)
+            seqs.set(key, Math.max(row.seq, (factsOf(row) as Patched).patchedBy ?? 0));
         }
-        const result = completed.get(row.seq);
-        if (!result) continue;
-        done.push(row);
-        updates.push(...result.updates);
-        for (const { key } of result.updates)
-          seqs.set(key, Math.max(row.seq, (factsOf(row) as Patched).patchedBy ?? 0));
-      }
-      if (!done.length) return;
-      await this.host.assertSameEmbedder();
-      await store.mergeVectors(updates, seqs);
-      const files = ledger.write(() => {
-        for (const { job, seq } of done) {
-          const details = (ledger.job(job)?.details ?? {}) as Details;
-          const counts = { ...details.counts };
-          for (const name of COUNTED)
-            counts[name] = (counts[name] ?? 0) + (completed.get(seq)!.counts[name] ?? 0);
-          ledger.describe(job, { ...details, counts });
-        }
-        return ledger.done(done.map((r) => r.seq)).files;
+        if (!done.length) return;
+        await this.host.assertSameEmbedder();
+        await store.mergeVectors(updates, seqs);
+        const files = ledger.write(() => {
+          for (const { job, seq } of done) {
+            const details = (ledger.job(job)?.details ?? {}) as Details;
+            const counts = { ...details.counts };
+            for (const name of COUNTED)
+              counts[name] = (counts[name] ?? 0) + (completed.get(seq)!.counts[name] ?? 0);
+            ledger.describe(job, { ...details, counts });
+          }
+          return ledger.done(done.map((r) => r.seq)).files;
+        });
+        await this.drop(files);
+        store.copy?.soon();
       });
-      await this.drop(files);
-      store.copy?.soon();
-    });
     if (!errors.size && !this.pauses.size) this.blocked = undefined;
     return true;
   }
@@ -1888,14 +1914,18 @@ export class FolderSaves {
         },
       ]);
     };
-    const { bySpace, fresh } = await embedPieces(
+    const { asked, bySpace, fresh } = await embedPieces(
       { store, tree: this.collection, embedders: spaces, kept },
       pieces,
       counts,
     );
     for (const [key, all] of fresh) await store.cacheVectors(key, all);
     counts.embeddedTexts += await storeCanaries(store, spaces, kept);
-    const updates = pieces.map((p) => ({ key: p.keyView, vectors: vectorsOf(p, spaces, bySpace) }));
+    const updates = pieces.map((p) => ({
+      key: p.keyView,
+      vectors: vectorsOf(p, spaces, bySpace),
+      segments: segmentsOf(p, asked),
+    }));
     const uncached = new Map(
       [...staged.vectors].map(([key, all]) => [
         key,
@@ -2097,9 +2127,18 @@ export class FolderSaves {
     const embedders = await this.host.assertSameEmbedder();
     const puts = rows.filter(({ kind }) => kind === "put").map(({ id }) => id);
     const held = [...(await store.heldDocuments(this.collection, puts))];
+    // A failed or cancelled vector pass leaves a matching source behind. Its write
+    // number still identifies the unfinished save even after it left the queue.
+    const states = ledger.states(held.map(([, { seq }]) => seq));
+    const incomplete = new Set(
+      held.flatMap(([id, { seq }]) => {
+        const state = states.get(seq);
+        return state === "failed" || state === "cancelled" ? [id] : [];
+      }),
+    );
     return {
       rows,
-      known: { held: new Map(held.map(([id, { source }]) => [id, source])), embedders },
+      known: { incomplete, held: new Map(held.map(([id, { source }]) => [id, source])), embedders },
       judged: new Map(held.map(([id, { seq }]) => [id, seq])),
       resets: ledger.resets(),
     };
@@ -2316,7 +2355,8 @@ export class FolderSaves {
     // A queued view can fail its second read after the initial listing was checked.
     const same =
       (held !== undefined && doc.keep === true) ||
-      (!("incomplete" in facts) &&
+      (!known.incomplete?.has(doc.path) &&
+        !("incomplete" in facts) &&
         held?.version === doc.version &&
         !host.store.reindex?.wanted(this.collection).has(doc.path) &&
         held.meta.split(":", 1)[0] === documentMeta(doc, host.fields) &&

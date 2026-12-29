@@ -383,6 +383,76 @@ for (const code of ["rate_limited", "invalid_input"] as const) {
   });
 }
 
+for (const outcome of ["failed", "cancelled"] as const) {
+  test(`a resend finishes vectors after a ${outcome} words-only save`, async (t) => {
+    const { index, model, release, rows, vector } = await folder(t);
+    if (outcome === "failed")
+      model.answer = async () => {
+        throw new GroveIndexError("invalid_input", "refused");
+      };
+    const request = { documents: documents[0]! };
+    const { job } = await index.submit(request);
+    if (outcome === "cancelled") {
+      await wordsOnly(index, job);
+      await index.controlJob(job, "cancel");
+      release();
+    }
+    assert.equal((await waitForJob(index, job)).outcome, outcome);
+    assert.equal((await rows())[0]![vector], null);
+    model.answer = async () => {};
+    const retry = await index.submit(request);
+    assert.equal((await waitForJob(index, retry.job)).outcome, "committed");
+    assert.ok((await rows())[0]![vector]);
+  });
+}
+
+for (const delayed of [false, true]) {
+  test(`submitted audio keeps timed job vectors with delayed answer ${delayed}`, async (t) => {
+    const hold = Promise.withResolvers<void>();
+    const audio = Object.assign(new ScriptedAudioEmbedder(2), {
+      jobs: {
+        inputs: ["audio"] as const,
+        pollIntervalMs: 0,
+        timeoutMs: 30000,
+        submit: async () => "clip",
+        poll: async () => {
+          if (delayed) await hold.promise;
+          return {
+            status: "ready" as const,
+            segments: [
+              { startS: 0, endS: 1, vector: new Float32Array([1, 0]) },
+              { startS: 1, endS: 2, vector: new Float32Array([0, 1]) },
+            ],
+          };
+        },
+      },
+    });
+    const { index, release, rows } = await folder(t, { spaces: [audio] });
+    release();
+    try {
+      const bytes = Buffer.from(spokenWav("crimson orchard")).toString("base64");
+      const { job } = await index.submit({
+        documents: { id: "clip", bytes, mediaType: "audio/wav" },
+      });
+      if (delayed) await wordsOnly(index, job);
+      hold.resolve();
+      assert.equal((await waitForJob(index, job)).outcome, "committed");
+      const views = (await rows())
+        .filter((r) => /#s\d+\.\d+$/.test(r.key))
+        .sort((a, b) => a.key.localeCompare(b.key));
+      assert.deepEqual(
+        views.map((r) => [JSON.parse(r.viewAnchor), Array.from(r[vectorColumn(audio.id)])]),
+        [
+          [{ startS: 0, endS: 1 }, [1, 0]],
+          [{ startS: 1, endS: 2 }, [0, 1]],
+        ],
+      );
+    } finally {
+      hold.resolve();
+    }
+  });
+}
+
 test("entry 12 transcript passages are searchable while sound waits", async (t) => {
   const audio = new ScriptedAudioEmbedder();
   const hold = Promise.withResolvers<void>();

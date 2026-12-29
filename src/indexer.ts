@@ -1041,6 +1041,22 @@ const pagesOf = (views: LoadedView[]) =>
 /** Embeds this content, and has what each request is answered kept at once. */
 type KeepAll = (some: Wanted[], embed: () => Promise<Float32Array[]>) => Promise<Float32Array[]>;
 
+/** A job can give a clip several independently searchable spans. */
+export function segmentsOf(p: Piece, asked: Embedded["asked"]) {
+  const base = startOf(p.anchor);
+  return asked.flatMap(({ space, segmented }, n) =>
+    (segmented.get(vecKey(p.sha256, VECTOR_TAG[p.modality])) ?? []).map((seg, i) => ({
+      key: `${p.keyView}#s${n}.${i}`,
+      view: `${p.view}#s${n}.${i}`,
+      ...(seg.startS !== undefined &&
+        seg.endS !== undefined && {
+          anchor: { startS: base + seg.startS, endS: base + seg.endS },
+        }),
+      vectors: { [space.id]: seg.vector },
+    })),
+  );
+}
+
 export function vectorsOf(p: Piece, embedders: Embedder[], bySpace: Embedded["bySpace"]) {
   const vectors: Row["vectors"] = {};
   for (const space of embedders) {
@@ -1307,24 +1323,11 @@ async function refreshBatch(
         ...(item.metadata && { metadata: item.metadata }),
         ...(item.sidecar && { sidecar: item.sidecar }),
       };
-      const timed: Row[] = [];
-      const base = startOf(p.anchor);
-      asked.forEach(({ space, segmented }, n) => {
-        const list = segmented.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
-        if (!list) return;
-        list.forEach((seg, i) => {
-          timed.push({
-            ...own,
-            key: rowKey(tree, item.path, `${p.keyView}#s${n}.${i}`),
-            view: `${p.view}#s${n}.${i}`,
-            ...(seg.startS !== undefined &&
-              seg.endS !== undefined && {
-                anchor: { startS: base + seg.startS, endS: base + seg.endS },
-              }),
-            vectors: { [space.id]: seg.vector },
-          });
-        });
-      });
+      const timed = segmentsOf(p, asked).map((segment) => ({
+        ...own,
+        ...segment,
+        key: rowKey(tree, item.path, segment.key),
+      }));
       return [
         {
           ...own,

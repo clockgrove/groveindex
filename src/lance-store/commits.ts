@@ -317,7 +317,9 @@ export abstract class LanceCommits extends LanceCached {
   }
 
   async mergeVectors(
-    rows: { key: string; vectors: Record<string, Float32Array> }[],
+    rows: (Pick<Row, "key" | "vectors"> & {
+      segments: Pick<Row, "key" | "view" | "anchor" | "vectors">[];
+    })[],
     seqs: Map<string, number>,
   ): Promise<void> {
     if (!rows.length) return;
@@ -331,6 +333,33 @@ export abstract class LanceCommits extends LanceCached {
       .where(`key IN (${sqlList([...seqs.keys()])})`)
       .select(["key", "_seq"])) {
       for (const row of batch) if (seqs.get(row.key) === Number(row._seq)) current.add(row.key);
+    }
+    // Timed views have no row until the vendor returns their boundaries. Copy the current
+    // parent under the lock so a concurrent patch also applies to each new view.
+    const parents = new Map(
+      rows.filter((r) => current.has(r.key) && r.segments.length).map((r) => [r.key, r.segments]),
+    );
+    if (parents.size) {
+      const views: Record<string, unknown>[] = [];
+      for (const parent of await t
+        .query()
+        .where(`key IN (${sqlList([...parents.keys()])})`)
+        .toArray()) {
+        for (const segment of parents.get(parent.key)!) {
+          const view = {
+            ...parent,
+            key: segment.key,
+            view: segment.view,
+            viewAnchor: segment.anchor ? JSON.stringify(segment.anchor) : null,
+          };
+          for (const { id, column } of this.layout.spaces)
+            view[column] = segment.vectors[id] ?? null;
+          views.push(view);
+        }
+      }
+      await this.room(sizeOfAll(views));
+      const data = await rowsFor(this.m.lancedb, t, views);
+      await this.surely(t, () => merge(t, "key").execute(data));
     }
     const records: Record<string, unknown>[] = [];
     for (const { key, vectors } of rows) {
