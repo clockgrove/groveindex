@@ -172,6 +172,7 @@ export async function reindexFolder(
     }
     if (action === "finish") return await driver.finish();
     if (
+      action !== "back" &&
       job &&
       !job.open &&
       job.table === store.layout.rowsName &&

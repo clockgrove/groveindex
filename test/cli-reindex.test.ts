@@ -79,7 +79,7 @@ async function fixture(t: TestContext) {
     }
     return building;
   }
-  return { run, put, during, calls, next, folder };
+  return { run, put, during, calls, next, folder, state };
 }
 
 test("folder reindex switch keeps searches live, syncs the folder, goes back and finishes", async (t) => {
@@ -196,7 +196,7 @@ test("folder reindex interrupt commits the current batch and resumes once per pa
 });
 
 test("folder reindex masks changed text and honors converter selection", async (t) => {
-  const { folder, run, calls, next } = await fixture(t);
+  const { folder, run, calls, next, state } = await fixture(t);
   const note = join(folder, "note.md");
   await writeFile(note, "initial");
   await run("index", "--remove-secrets");
@@ -208,6 +208,8 @@ test("folder reindex masks changed text and honors converter selection", async (
     "--embedder",
     "scripted",
     ...next,
+    "--state",
+    state,
     "--convert-with",
     "mistral-ocr",
   ]);
