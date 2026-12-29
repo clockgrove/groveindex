@@ -74,7 +74,7 @@ export function redactSecrets(
   text = text.replace(/((?:^|\s)-u\s+["']?[^\s:'"]+:)([^\s'"]+)/g, credential);
 
   const assigned =
-    /(\b(?:secret|token|password|passphrase|credential|signature|(?:api|private|access|secret)[ _-]?key|(?:access|auth|refresh|api|bearer)[ _-]?token|client[ _-]?secret)["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"',;&]+)/gi;
+    /(\b(?:secret|token|password|passphrase|credential|signature|(?:api|private|access|secret)[ _-]?key|(?:access|auth|refresh|api|bearer)[ _-]?token|client[ _-]?secret)["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"',;&]+))/gi;
   text = text.replace(assigned, (match, prefix, double, single, bare) => {
     const value = double ?? single ?? bare;
     if (!value || !looksSecret(value)) return match;
