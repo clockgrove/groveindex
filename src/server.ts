@@ -219,7 +219,7 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
-/** Warms the server until that succeeds, with a growing pause, and says why for a local socket or when it does not listen. */
+/** Warms the server until that succeeds, with a growing pause, and says why when it does not. */
 export async function keepWarming(
   server: Pick<RunningServer, "warm">,
   say: (reason: string) => void,
