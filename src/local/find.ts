@@ -140,7 +140,8 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   const chosen = index.o.reranker;
   // It reorders the leading documents, so a page past them stays as it is.
   // With overlapping lists a different order can change even the number retained in the window.
-  const replay = q.perValue && fields[q.perValue.field] === "strings";
+  // A sidecar can supply a list even for a scalar declaration.
+  const replay = q.perValue !== undefined;
   const reorders = replay || page.offset < (chosen?.documents ?? RERANK_LIMIT);
   // A keyword search sends nothing to any service.
   const allowed = chosen?.hosted ? mode !== "keyword" : !index.spaces.some(hostedOf);
@@ -332,7 +333,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
         );
         for (const [i, hit] of batch.entries()) {
           const row = rows[i];
-          if (row && keep(row.fields)) {
+          if (row && keep({ ...row.fields, ...row.sidecar })) {
             eligible.push({ ...hit, row });
             if (eligible.length > end) break;
           }

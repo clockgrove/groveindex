@@ -12,6 +12,7 @@ import { LocalIndex } from "../src/local.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { rerankerOf } from "../src/rerank.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -141,6 +142,56 @@ it("merged searches count a value once across collections", async (t) => {
     const result = await findAcross(indexes, { ...query, perValue: { ...perValue, limit: 1 } });
     assert.deepEqual(result.hits.map((h) => h.fields.folder).sort(), ["3", "4", "5", "same"]);
   }
+});
+
+it("sidecar values count equally in local and merged searches", async (t) => {
+  const one = await open(t, "one");
+  const two = await open(t, "two");
+  for (const index of [one, two]) {
+    await syncSource(index, {
+      async list() {
+        return ["a", "b", "c"].map((id) => ({
+          id,
+          uri: id,
+          path: id,
+          version: "1",
+          sidecar: { folder: 2 },
+        }));
+      },
+      async load(doc) {
+        return { bytes: Buffer.from(doc.id), views: [] };
+      },
+    });
+  }
+  const local = await one.find({ perValue });
+  assert.deepEqual(
+    local.hits.map((h) => h.fields.folder),
+    [2, 2],
+  );
+  assert.deepEqual((await findAcross([one, two], { perValue })).hits, local.hits);
+});
+
+it("filter-only merges grow reads and fetch details only for retained hits", async (t) => {
+  const one = await open(t, "one");
+  const two = await open(t, "two");
+  await populate(one, 120);
+  await populate(two, 120);
+  const reads = [one, two].map((index) => t.mock.method(index, "find"));
+  const query = { perValue: { ...perValue, limit: 1 }, limit: 4, passages: 1, context: 100 };
+  const result = await findAcross([one, two], query);
+  assert.deepEqual(ids(result.hits), ["000", "120", "121", "122"]);
+  assert.equal(result.nextCursor, undefined);
+  assert.ok(result.hits.every((hit) => hit.passages?.length && hit.context?.length));
+  for (const read of reads) assert.ok(read.mock.callCount() <= 5);
+  const detailed = reads.flatMap((read) =>
+    read.mock.calls.filter((c) => c.arguments[0].passages || c.arguments[0].context),
+  );
+  assert.equal(detailed.length, 1);
+  assert.deepEqual(detailed[0]!.arguments[0].filter?.at(-1), {
+    field: "id",
+    op: "in",
+    value: ids(result.hits),
+  });
 });
 
 it("surfaces return the same IDs and scores through HTTP, client, CLI and MCP", async (t) => {

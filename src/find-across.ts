@@ -203,8 +203,8 @@ async function searchIndexes(
         ...readOptions(),
         minScore: unranked ? query.minScore : undefined,
         cursor: undefined,
-        passages: unranked ? query.passages : undefined,
-        context: unranked ? query.context : undefined,
+        passages: unranked && !keep ? query.passages : undefined,
+        context: unranked && !keep ? query.context : undefined,
         like: resolved.length === 0 ? undefined : resolved,
         limit: local && !unranked ? pool : query.limit,
         merge: { limit: local ? limit : query.limit, examples: callerOf },
@@ -229,6 +229,7 @@ async function searchIndexes(
 
   if (unranked) {
     const hits: IndexHit[] = [];
+    const held: number[] = [];
     let skip = page.offset;
     for (const [at, result] of results.entries()) {
       const total = keep ? undefined : result.merge?.total;
@@ -252,14 +253,11 @@ async function searchIndexes(
             if (!keep(hit.fields)) continue;
             if (skip > 0) skip--;
             else if (hits.length === page.limit)
-              return {
-                hits,
-                ...left,
-                fresh,
-                indexes: freshness,
-                nextCursor: String(page.offset + hits.length),
-              };
-            else hits.push({ ...hit, rank: page.offset + hits.length + 1 });
+              return withDetails({ hits, nextCursor: String(page.offset + hits.length) }, held);
+            else {
+              held.push(at);
+              hits.push({ ...hit, rank: page.offset + hits.length + 1 });
+            }
           }
         } else {
           const start = Math.min(skip, chunk.hits.length);
@@ -285,11 +283,13 @@ async function searchIndexes(
         chunk = await result.index.find({
           ...result.request,
           ...readOptions(),
+          // Each local read lists all names. Double the batch when a cap forces a deeper scan.
+          ...(keep && result.local && { limit: Math.max(100, chunk.hits.length * 2) }),
           cursor: chunk.nextCursor,
         });
       }
     }
-    return { hits, ...left, fresh, indexes: freshness };
+    return keep ? withDetails({ hits }, held) : { hits, ...left, fresh, indexes: freshness };
   }
 
   // The first hits of each index stand in one order. What only a deeper read finds follows them,
@@ -311,36 +311,45 @@ async function searchIndexes(
     if (!more || merged.length > page.offset + page.limit) break;
   }
   const found = page.slice(merged);
+  return withDetails(
+    found,
+    found.hits.map((hit) => holder.get(docKey(hit))),
+  );
+
   // Passages and context are looked up only for the hits returned.
-  if (query.passages !== undefined || query.context) {
-    const held = found.hits.map((hit) => holder.get(docKey(hit)));
-    const lists = await settleReads(
-      results.map(async ({ index, request }, at) => {
-        const ids = found.hits.flatMap((hit, i) => (held[i] === at ? [hit.id] : []));
-        if (!ids.length) return new Map<string, IndexHit>();
-        const { hits } = await index.find({
-          ...request,
-          ...readOptions(),
-          include: undefined,
-          passages: query.passages,
-          context: query.context,
-          filter: [...(request.filter ?? []), { field: "id", op: "in", value: ids }],
-          limit: ids.length,
-        });
-        return new Map(hits.map((hit) => [hit.id, hit]));
-      }),
-    );
-    found.hits = found.hits.map((hit, i) => {
-      const { passages, context } = lists[held[i]!]?.get(hit.id) ?? {};
-      const own = passages?.filter((p) => p.view === hit.view) ?? [];
-      return {
-        ...hit,
-        ...(passages && { passages: [...own, ...passages.filter((p) => p.view !== hit.view)] }),
-        ...(context && { context }),
-      };
-    });
+  async function withDetails(
+    found: Pick<FindResult, "hits" | "nextCursor">,
+    held: (number | undefined)[],
+  ): Promise<FindResult> {
+    if (query.passages !== undefined || query.context) {
+      const lists = await settleReads(
+        results.map(async ({ index, request }, at) => {
+          const ids = found.hits.flatMap((hit, i) => (held[i] === at ? [hit.id] : []));
+          if (!ids.length) return new Map<string, IndexHit>();
+          const { hits } = await index.find({
+            ...request,
+            ...readOptions(),
+            include: undefined,
+            passages: query.passages,
+            context: query.context,
+            filter: [...(request.filter ?? []), { field: "id", op: "in", value: ids }],
+            limit: ids.length,
+          });
+          return new Map(hits.map((hit) => [hit.id, hit]));
+        }),
+      );
+      found.hits = found.hits.map((hit, i) => {
+        const { passages, context } = lists[held[i]!]?.get(hit.id) ?? {};
+        const own = passages?.filter((p) => p.view === hit.view) ?? [];
+        return {
+          ...hit,
+          ...(passages && { passages: [...own, ...passages.filter((p) => p.view !== hit.view)] }),
+          ...(context && { context }),
+        };
+      });
+    }
+    return { ...found, ...left, fresh, indexes: freshness };
   }
-  return { ...found, ...left, fresh, indexes: freshness };
 }
 
 /** An index's hits so far, best first, and where its next ones start. */
