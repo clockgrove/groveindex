@@ -51,6 +51,7 @@ export interface SharedOptions {
 
 export interface Start {
   base: string;
+  source?: { folder: string; index?: string };
   settings: SharedOptions & { index: string; collection: string };
 }
 export interface RecordFile {
@@ -70,7 +71,7 @@ function unavailable(cause: unknown) {
   });
 }
 
-function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv) {
+function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv, session: boolean) {
   const { program: root } = globalOptions({ stdout: () => {}, stderr: () => {} });
   const serve = root.command("shared").addOption(convertWithOption());
   for (const [name, value] of Object.entries(o)) {
@@ -102,7 +103,8 @@ function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv) {
     root.setOptionValueWithSource(name, dimension ? String(value) : value, "cli");
   }
   if (!o.folder) throw new GroveIndexError("invalid_input", "A shared index needs a folder.");
-  readSettings(serve, env);
+  // MCP already resolved the CLI defaults. Do not apply serve-only environment settings.
+  if (!session) readSettings(serve, env);
   const { serverKeyEnv: _, ...settings } = serve.optsWithGlobals<
     SharedOptions & { serverKeyEnv: string }
   >();
@@ -122,9 +124,9 @@ function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv) {
   return { ...settings, state, index, collection: settings.collection ?? "default" };
 }
 
-async function address(o: SharedOptions, version: string) {
+async function address(o: SharedOptions, version: string, session: boolean) {
   const env = { ...process.env };
-  const settings = resolveOptions(o, env);
+  const settings = resolveOptions(o, env, session);
   // Only the digest includes key values. The record has a separate, per-run write key.
   const keys: NodeJS.ProcessEnv = Object.create(null);
   for (const [name, value] of Object.entries(settings))
@@ -157,11 +159,15 @@ async function address(o: SharedOptions, version: string) {
     if (process.platform !== "win32" && (stat.mode & 0o777) !== 0o700) await chmod(dir, 0o700);
     await privateFolder(settings.index);
     settings.index = await realpath(settings.index);
+    const source = session
+      ? { folder: resolve(o.folder), ...(o.index !== undefined && { index: settings.index }) }
+      : undefined;
     settings.folder = settings.index;
     const hash = createHash("sha256")
       .update(
         JSON.stringify([
           version,
+          ...(source ? [source] : []),
           Object.entries(settings).sort(),
           Object.entries(keys).sort(),
           env.GROVEINDEX_EXACT_VECTORS,
@@ -169,7 +175,7 @@ async function address(o: SharedOptions, version: string) {
         ]),
       )
       .digest("hex");
-    return { start: { base: join(dir, hash), settings }, env };
+    return { start: { base: join(dir, hash), settings, ...(source && { source }) }, env };
   } catch (error) {
     throw unavailable(error);
   }
@@ -286,8 +292,9 @@ export async function sharedClient(
   o: SharedOptions,
   Client: new (options: GroveIndexClientOptions) => GroveIndexClient,
   version = packageVersion,
+  session = false,
 ): Promise<GroveIndexClient & { close(): Promise<void> }> {
-  const { start, env } = await address(o, version);
+  const { start, env } = await address(o, version, session);
   let current = await acquire(start, env);
   let opening: ReturnType<typeof acquire> | undefined;
   let closed = false;

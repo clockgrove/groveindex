@@ -141,79 +141,81 @@ async function exercise(client: Client, scratch: string) {
   );
 }
 
-describe("put and remove over the MCP stdio server", () => {
-  let dir: string;
-  before(async () => {
-    dir = await tempDir("push-mcp");
-  });
-  after(() => cleanup(dir));
+for (const mode of ["shared", "direct"] as const)
+  describe(`put and remove over the MCP stdio server (${mode})`, () => {
+    const flags = mode === "direct" ? ["--no-shared"] : [];
+    let dir: string;
+    before(async () => {
+      dir = await tempDir("push-mcp");
+    });
+    after(() => cleanup(dir));
 
-  test("local backend", async () => {
-    const folder = join(dir, "local");
-    await mkdir(folder);
-    const client = await connect(["--folder", folder]);
-    try {
-      await exercise(client, dir);
-    } finally {
-      await client.close();
-    }
-  });
+    test("local backend", async () => {
+      const folder = join(dir, "local");
+      await mkdir(folder);
+      const client = await connect([...flags, "--folder", folder]);
+      try {
+        await exercise(client, dir);
+      } finally {
+        await client.close();
+      }
+    });
 
-  test("format with a result object or a saved file outside any root", async () => {
-    const folder = join(dir, "fmt");
-    await mkdir(folder);
-    const client = await connect(["--folder", folder]);
-    try {
-      const scrape = JSON.parse(await readFile(join(FORMATS, "firecrawl-scrape.json"), "utf8"));
-      const a = await call(client, "put", { format: "firecrawl", result: scrape });
-      assert.equal(a.isError, false, JSON.stringify(a.data));
-      const found = await call(client, "find", { words: "lantern room cleaned every spring" });
-      assert.ok(found.data.hits.length > 0);
-      const b = await call(client, "put", {
-        format: "workiq",
-        file: join(FORMATS, "workiq-retrieve.json"),
-      });
-      assert.equal(b.isError, false, JSON.stringify(b.data));
-      const f2 = await call(client, "find", { words: "night shift roster rotates fortnight" });
-      assert.ok(f2.data.hits.length > 0);
-    } finally {
-      await client.close();
-    }
-  });
+    test("format with a result object or a saved file outside any root", async () => {
+      const folder = join(dir, "fmt");
+      await mkdir(folder);
+      const client = await connect([...flags, "--folder", folder]);
+      try {
+        const scrape = JSON.parse(await readFile(join(FORMATS, "firecrawl-scrape.json"), "utf8"));
+        const a = await call(client, "put", { format: "firecrawl", result: scrape });
+        assert.equal(a.isError, false, JSON.stringify(a.data));
+        const found = await call(client, "find", { words: "lantern room cleaned every spring" });
+        assert.ok(found.data.hits.length > 0);
+        const b = await call(client, "put", {
+          format: "workiq",
+          file: join(FORMATS, "workiq-retrieve.json"),
+        });
+        assert.equal(b.isError, false, JSON.stringify(b.data));
+        const f2 = await call(client, "find", { words: "night shift roster rotates fortnight" });
+        assert.ok(f2.data.hits.length > 0);
+      } finally {
+        await client.close();
+      }
+    });
 
-  test("a relative file resolves against the process's working directory", async () => {
-    const folder = join(dir, "cwd");
-    await mkdir(folder);
-    await writeFile(join(folder, "saved.png"), "relative path wombat burrow");
-    const client = await connect(["--folder", folder], folder);
-    try {
-      const r = await call(client, "put", {
-        documents: [{ id: "rel", file: "saved.png", mediaType: "image/png" }],
-      });
-      assert.deepEqual(r.data.writtenIds, ["rel"], JSON.stringify(r.data));
-    } finally {
-      await client.close();
-    }
-  });
+    test("a relative file resolves against the process's working directory", async () => {
+      const folder = join(dir, "cwd");
+      await mkdir(folder);
+      await writeFile(join(folder, "saved.png"), "relative path wombat burrow");
+      const client = await connect([...flags, "--folder", folder], folder);
+      try {
+        const r = await call(client, "put", {
+          documents: [{ id: "rel", file: "saved.png", mediaType: "image/png" }],
+        });
+        assert.deepEqual(r.data.writtenIds, ["rel"], JSON.stringify(r.data));
+      } finally {
+        await client.close();
+      }
+    });
 
-  test("a folder index leaves pushed documents alone", async () => {
-    const folder = join(dir, "sync");
-    await mkdir(folder);
-    await writeFile(join(folder, "a.png"), "red lantern on a porch");
-    const client = await connect(["--folder", folder]);
-    try {
-      assert.equal((await call(client, "index")).data.written, 1);
-      await call(client, "put", { documents: [{ id: "kept", markdown: "pelican beaks" }] });
-      const again = await call(client, "index");
-      assert.equal(again.isError, false);
-      const found = await call(client, "find", { words: "pelican beaks" });
-      assert.equal(found.data.hits[0].shared.id, "kept");
-      assert.equal((await call(client, "status")).data.documents, 2);
-    } finally {
-      await client.close();
-    }
+    test("a folder index leaves pushed documents alone", async () => {
+      const folder = join(dir, "sync");
+      await mkdir(folder);
+      await writeFile(join(folder, "a.png"), "red lantern on a porch");
+      const client = await connect([...flags, "--folder", folder]);
+      try {
+        assert.equal((await call(client, "index")).data.written, 1);
+        await call(client, "put", { documents: [{ id: "kept", markdown: "pelican beaks" }] });
+        const again = await call(client, "index");
+        assert.equal(again.isError, false);
+        const found = await call(client, "find", { words: "pelican beaks" });
+        assert.equal(found.data.hits[0].shared.id, "kept");
+        assert.equal((await call(client, "status")).data.documents, 2);
+      } finally {
+        await client.close();
+      }
+    });
   });
-});
 
 describe("put and remove through an MCP server over a remote index", () => {
   let dir: string;

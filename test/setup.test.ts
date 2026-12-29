@@ -22,6 +22,7 @@ import { loadSiglip2 } from "../src/siglip2.ts";
 import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
 import { speechModels } from "@clockgrove/groveconvert/media";
 import { chooseSpeech, chosenSpeech, speechManifests } from "../src/speech.ts";
+import { openIndex } from "../src/open-index.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BaselineReadiness } from "../src/contract/baseline.ts";
@@ -503,17 +504,31 @@ describe("setup", () => {
     };
     const ffmpeg = installedFfmpegPath(models, { platform: "linux", arch: "x64" });
     const options = await counted();
+    const folder = await mkdtemp(join(tmpdir(), "gi-setup-folder-"));
+    const index = await openIndex({
+      backend: "shared",
+      folder,
+      models,
+      state,
+      embedder: "scripted",
+    });
     const server = createMcpServer({
-      folder: "/unused",
-      index: async () => assert.fail("no index"),
+      folder,
+      models,
+      state,
+      index: async () => index,
       setup: mcpSetup({ models, state, ffmpeg }, options),
     });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "test", version: "0" });
     await Promise.all([server.connect(a), client.connect(b)]);
     try {
+      const before = await client.callTool({ name: "status", arguments: {} });
+      assert.equal((before.structuredContent?.baseline as BaselineReadiness).ready, false);
       const r = await client.callTool({ name: "setup", arguments: {} });
       assert.notEqual(r.isError, true);
+      const found = await client.callTool({ name: "find", arguments: { words: "lantern" } });
+      assert.deepEqual(found.structuredContent?.hits, []);
       const viaMcp = r.structuredContent as unknown as BaselineReadiness;
       assert.equal(viaMcp.ready, true);
       const status = await serverScope(() => baselineReadiness(models, { ...options, ffmpeg }));
@@ -533,6 +548,8 @@ describe("setup", () => {
       assert.deepEqual(await readBrowserChoice(state), { connect: "ws://127.0.0.1:1" });
     } finally {
       await client.close();
+      await index.close();
+      await rm(folder, { recursive: true, force: true });
     }
     await rm(models, { recursive: true, force: true });
     await rm(state, { recursive: true, force: true });

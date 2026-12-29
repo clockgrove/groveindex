@@ -4,6 +4,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
+import { baselineReadiness } from "./baseline.ts";
+import { defaultModelsDir } from "./paths.ts";
 import type { BaselineReadiness } from "./contract/baseline.ts";
 import type { PutDocument } from "./contract/documents.ts";
 import type { Example, FindQuery } from "./contract/find.ts";
@@ -46,7 +48,9 @@ const FOUND_MAX = 1000;
 export interface McpContext {
   /** The folder `index` indexes and example files are read from. */
   folder: string;
-  /** Opens the index; called at most once per server. */
+  /** The reason a local stdio session is running without a shared process. */
+  localReason?: () => string | undefined;
+  /** Opens the index. A failed open can be tried again after setup. */
   index: () => Promise<Index>;
   /** Installs and verifies the whole local baseline; the `setup` tool exists only with it. */
   setup?: () => Promise<BaselineReadiness>;
@@ -227,7 +231,10 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   const server = new McpServer({ name: "GroveIndex", version: packageVersion });
   let opened: Promise<Index> | undefined;
   const index = () => {
-    opened ??= ctx.index();
+    opened ??= ctx.index().catch((error) => {
+      opened = undefined;
+      throw error;
+    });
     return opened;
   };
   // Stdio messages can arrive outside the async context that started the server.
@@ -801,9 +808,26 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       annotations: { readOnlyHint: true },
     },
     () =>
-      run(async () => ({
-        ...(await folderStatus(await index(), ctx.folder, folderOptions(ctx))),
-      })),
+      run(async () => {
+        try {
+          const status = await folderStatus(await index(), ctx.folder, folderOptions(ctx));
+          const reason = ctx.localReason?.();
+          return { ...status, ...(reason && { shared: false, reason }) };
+        } catch (error) {
+          // A missing text model can prevent opening the index at all.
+          if (
+            !ctx.localReason ||
+            !(error instanceof GroveIndexError) ||
+            error.code !== "model_missing"
+          )
+            throw error;
+          return {
+            shared: false,
+            reason: error.message,
+            baseline: await baselineReadiness(ctx.models ?? defaultModelsDir(), folderOptions(ctx)),
+          };
+        }
+      }),
   );
 
   server.registerTool(
