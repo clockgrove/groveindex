@@ -6,7 +6,8 @@
  *
  * What was embedded from text is made again from the text the index holds. A picture, a sound or a
  * video is not in the index: its vector comes from the save that brought it, when that was made
- * during the build, or from the blob source. A document without one is `missing`.
+ * during the build, or is made from the blob source, waiting files or the collection source.
+ * A document without one is `missing`.
  */
 import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
@@ -382,7 +383,7 @@ export interface Unfilled {
     seconds?: number;
     pixels?: number;
   }[];
-  /** Some of its media is not in the vector cache, and there is no blob source to read it from. */
+  /** Some of its media has neither a cached vector nor readable bytes. */
   missing?: "media";
 }
 

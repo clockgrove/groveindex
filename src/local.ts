@@ -53,7 +53,7 @@ import { openStore } from "./open-store.ts";
 import type { Embedder } from "./embedder.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import { operate, Operation, operation } from "./telemetry.ts";
-import type { LocalOptions } from "./local/options.ts";
+import type { LocalIndexOptions, LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
 import { readFormat, warm, warmMedia, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
@@ -236,10 +236,7 @@ export class LocalIndex implements Index {
   }
 
   /** Opens a caller's folder. A server coordinates its own readers and writers. */
-  static async openFolder({
-    next,
-    ...o
-  }: import("./local/options.ts").LocalIndexOptions): Promise<LocalIndex> {
+  static async openFolder({ next, ...o }: LocalIndexOptions): Promise<LocalIndex> {
     const first = await LocalIndex.open(o);
     const store = first.lanceStore;
     let second: LocalIndex | undefined;

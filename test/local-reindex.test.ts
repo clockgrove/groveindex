@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pausedJob } from "./helpers/jobs.ts";
 import type { LocalIndex as Opened, LocalIndexOptions } from "../src/local.ts";
-import { type LocalIndex, openIndex } from "../src/open-index.ts";
+import { openIndex } from "../src/open-index.ts";
 import { waitForJob } from "../src/portable.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -45,7 +45,9 @@ async function folder(t: TestContext) {
   return { dir, first, second, next, open };
 }
 
-async function fill(index: LocalIndex) {
+type Folder = Awaited<ReturnType<Awaited<ReturnType<typeof folder>>["open"]>>;
+
+async function fill(index: Folder) {
   await index.put(notes.slice(0, 3));
   const job = await index.submit({ documents: notes[3]! });
   assert.equal((await waitForJob(index, job.job)).outcome, "committed");
@@ -63,15 +65,14 @@ async function fill(index: LocalIndex) {
   });
 }
 
-async function reaches(index: LocalIndex, state: string, step?: () => Promise<void>) {
-  for (let i = 0; i < 500; i++) {
-    await step?.();
+async function reaches(index: Folder, state: string) {
+  for (let ms = 20; ; ms = Math.min(1000, ms * 2)) {
     const status = await index.reindex();
     assert.equal(status.blocked, undefined, JSON.stringify(status.blocked));
     if (status.state === state) return status;
-    await sleep(10);
+    assert.equal(status.state, "building", JSON.stringify(status));
+    await sleep(ms);
   }
-  assert.fail(JSON.stringify(await index.reindex()));
 }
 
 test("local reindex 1 requires next for both operations", async (t) => {
@@ -105,8 +106,18 @@ test("local reindex 2 keeps put, submit and sync searchable and embeds each text
   const search = async () => {
     assert.equal((await index.find({ words: "herons", limit: 1 })).hits[0]?.id, "herons");
   };
+  const driver = (index as Opened).lanceStore!.reindex!;
+  const searches: Promise<void>[] = [];
+  driver["o"].onStep = () => {
+    const checked = search();
+    checked.catch(() => {});
+    searches.push(checked);
+  };
   await index.controlReindex("start");
-  await reaches(index, "switched", search);
+  await search();
+  await reaches(index, "switched");
+  assert.ok(searches.length > 0);
+  await Promise.all(searches);
   assert.equal((await index.status()).reindex?.state, "switched");
   assert.deepEqual(before, []);
   assert.deepEqual(after.sort(), notes.map((n) => n.markdown).sort());
