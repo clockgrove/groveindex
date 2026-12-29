@@ -174,6 +174,8 @@ export interface ServerOptions
   /** How far ahead of this clock a token's `iat` may be, in seconds; 60 when absent. */
   clockSkewS?: number;
   socket?: string;
+  /** @internal Arms automatic shutdown once the starter has connected or gone away. */
+  shared?: { armed: Promise<void>; stop(): void };
   host?: string;
   /** False opens no port; the caller passes requests to the server's `fetch`. */
   listen?: boolean;
@@ -949,6 +951,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
             : (await partsOf(raw, most))?.partLimit;
           return c.json({
             ...(await index.describe(options)),
+            ...(o.shared && { embedWords: o.embedWords !== false }),
             ...(partLimit !== undefined && { partLimit }),
           });
         }
@@ -958,6 +961,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
           return c.json({
             ...(scope === "write" && !collections ? status : statusWithoutBucketText(status)),
             ...(o.run && { server: o.run }),
+            ...(o.shared && { shared: { pid: process.pid } }),
           });
         }
         case "pending":
@@ -1256,6 +1260,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   }
   let server: Server;
   try {
+    if (o.shared) await warm();
     server = createAdaptorServer({ fetch: app.fetch }) as Server;
     if (o.socket !== undefined) await listenSocket(server, o.socket);
     else {
@@ -1272,6 +1277,36 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       if (--sending === 0 && inProgress === 0) idle?.();
     });
   });
+  if (o.shared) {
+    const shared = o.shared;
+    let connections = 0;
+    let generation = 0;
+    let armed = false;
+    const check = async () => {
+      if (!armed || connections || stopping) return;
+      // A newer connection can submit another job while this check awaits the old one.
+      const seen = generation;
+      if (inProgress || sending)
+        await new Promise<void>((resolve) => {
+          idle = resolve;
+        });
+      await tenant.untilIdle();
+      if (seen === generation && !connections && !inProgress && !sending && !stopping)
+        shared.stop();
+    };
+    server.on("connection", (socket) => {
+      generation++;
+      connections++;
+      socket.once("close", () => {
+        connections--;
+        void check();
+      });
+    });
+    void shared.armed.then(() => {
+      armed = true;
+      return check();
+    });
+  }
   const address = server.address();
   let url = "http://localhost";
   if (address && typeof address !== "string") {

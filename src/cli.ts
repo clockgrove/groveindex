@@ -3,7 +3,6 @@ import { readFileSync, realpathSync } from "node:fs";
 import { access, constants, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
@@ -102,6 +101,12 @@ interface Globals extends SurfaceOptions {
 }
 
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
+
+export const convertWithOption = () =>
+  new Option(
+    "--convert-with <id>",
+    "a converter to use for folder documents (repeatable)",
+  ).argParser(collect);
 
 const invalid = (message: string, hint?: string): GroveIndexError =>
   new GroveIndexError("invalid_input", message, hint === undefined ? {} : { hint });
@@ -668,7 +673,7 @@ class DeviceCommand extends Command {
   }
 }
 
-export function build(io: Io): Command {
+export function globalOptions(io: Io) {
   const program = new DeviceCommand("gidx")
     .description(
       "Index and search images, audio, video and documents in a folder, podcast feeds and web pages, by words or by example.",
@@ -905,6 +910,11 @@ export function build(io: Io): Command {
       ...(g.allowRetention === true && { retention: "provider-terms" as const }),
     };
   };
+  return { program, globals, hosted };
+}
+
+export function build(io: Io): Command {
+  const { program, globals, hosted } = globalOptions(io);
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
     // To show a local index's job starts no work, which the command would then wait for.
     const shown = () =>
@@ -1057,11 +1067,6 @@ export function build(io: Io): Command {
       );
     });
 
-  const convertWithOption = () =>
-    new Option(
-      "--convert-with <id>",
-      "a converter to use for folder documents (repeatable)",
-    ).argParser(collect);
   const folderGlobals = (cmd: Command) => ({
     ...globals(cmd),
     converters: [mistralOcrConverter({ retention: "provider-terms", keyEnv: "MISTRAL_API_KEY" })],
@@ -2221,5 +2226,4 @@ export async function run(): Promise<void> {
   if (stoppedServing) setTimeout(() => process.exit(), 500).unref();
 }
 
-const entry = process.argv[1];
-if (entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href) await run();
+if (import.meta.main) await run();

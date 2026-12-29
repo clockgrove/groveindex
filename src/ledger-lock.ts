@@ -28,7 +28,7 @@ export interface Held {
 
 const SQLITE_BUSY = 5;
 /** How often a waiting program asks again. */
-const ASK_MS = 15;
+export const ASK_MS = 15;
 
 export const lockPath = (dir: string, name: LockName) => join(dir, `${name}.lock`);
 /** Held by the program that is next, while it waits, so that a program locking again and again cannot keep it out. */

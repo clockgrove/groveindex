@@ -43,9 +43,33 @@ const index = await openIndex({
 });
 ```
 
-`openIndex(options)` returns an `Index`. `backend` is `"local"` or `"server"`; anything else is `invalid_input`.
+`openIndex(options)` returns an `Index`. Choose `"local"`, `"shared"` or `"server"` for `backend`. Other values give `invalid_input`.
 
 With `backend: "server"`, the result has type `Index`. Use `await index.reindex?.()` and `await index.controlReindex?.("start")` because these methods are optional on `Index`. A `GroveIndexClient` supports both directly.
+
+### Sharing a folder index
+
+Use `backend: "shared"` when several programs on this computer need the same models and index. The first open starts a local server. Each open holds one connection until you close it.
+
+```ts
+const index = await openIndex({
+  backend: "shared",
+  folder: "./photos",
+  collection: "photos",
+  embedder: "siglip2",
+  embedWords: false,
+});
+try {
+  console.log((await index.status()).shared?.pid);
+  console.log(await index.find({ words: "red lantern" }));
+} finally {
+  await index.close();
+}
+```
+
+The index lives in `<folder>/.gidx` unless you supply `index`. Opening it does not scan the folder. Give settings as JSON using the [global options](cli.md#global-options) in camel case, such as `models`, `state`, `textUrl`, `textModel`, `speech`, `language`, `reranker` and `embedderKeyEnv`. Use `convertWith` for an array of converter ids. Give the embedder by name. An embedder object needs `backend: "local"`. Server selection and command output flags do not apply.
+
+Explicit values take precedence over the opening program's environment, including `GROVEINDEX_EMBED_WORDS`. Check `(await index.describe()).embedWords` for the effective setting. Only matching [process settings](operations.md#shared-folder-processes) share a server. If the process dies, the client reconnects and uses its usual retry rules. A write interrupted with `unavailable` may have committed. Resend a put with the same document ids and content.
 
 ### Local options
 

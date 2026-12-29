@@ -242,8 +242,8 @@ type ClientFetch = (
   },
 ) => Promise<ClientResponse>;
 
-// Keep Node dependencies out of web bundles and load the dispatcher only on the first request.
-function socketTransport(socketPath: string) {
+/** @internal Keep Node dependencies out of web bundles and load the dispatcher only on the first request. */
+export function socketTransport(socketPath: string, disconnected?: () => void) {
   const moduleName = "undici";
   async function connect() {
     const { Agent, fetch }: typeof import("undici") = await import(moduleName);
@@ -253,6 +253,7 @@ function socketTransport(socketPath: string) {
       // Undici requires a positive timeout. Larger native timers overflow to 1 ms.
       keepAliveTimeout: 2 ** 31 - 1,
     });
+    if (disconnected) dispatcher.once("disconnect", disconnected);
     return { dispatcher, fetch };
   }
   let agent: ReturnType<typeof connect> | undefined;
@@ -438,6 +439,9 @@ export class GroveIndexClient<Options extends GroveIndexClientOptions = GroveInd
     await this.request("DELETE", `${SNAPSHOTS_PATH}/${encodeURIComponent(id)}`);
   }
 
+  /** @internal */
+  protected readonly transportFailure: "remote_failed" | "unavailable" = "remote_failed";
+
   private async request<T>(
     method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
@@ -465,7 +469,7 @@ export class GroveIndexClient<Options extends GroveIndexClientOptions = GroveInd
       text = await response.text();
     } catch (cause) {
       throw new Unreached(
-        "remote_failed",
+        this.transportFailure,
         `The GroveIndex server at ${url} could not be reached.`,
         { details: { url }, cause },
       );
