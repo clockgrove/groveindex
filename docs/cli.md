@@ -121,7 +121,7 @@ Each group below has a table of its options. [Hosted embedders](hosted.md) and [
 - **Models of a local index.** With the default `siglip2`, SigLIP 2 embeds images and [Bekko](models.md) embeds document and transcript passages. The CLAP audio space and the chosen speech model are added once all of their files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 - **Reranker.** With `--reranker bundled`, a MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten documents of a words search before the limit applies. It is refused beside a hosted embedder or space: use `none` or a hosted reranker there.
 
-The same embedder options go on every command that opens the index: indexing, searching and `gidx mcp`. An index answers only with the embedders it was built with, so after changing one, run `gidx index --rebuild`.
+The same embedder options go on every command that opens the index: indexing, searching and `gidx mcp`. To change them, give [`gidx reindex`](#gidx-reindex) the next options. Keep searching with the current options until the switch.
 
 - **`--text-url` and `--text-model`** go together, on a local index or `gidx serve`. They are refused with `--server`, with `--space` and with a hosted `--embedder`.
 - **A hosted `--space`** cuts [passages by characters](documents.md#views), for cost estimates and for indexing. SigLIP 2 still embeds text beside it, and Bekko is left out.
@@ -139,7 +139,7 @@ The same embedder options go on every command that opens the index: indexing, se
 | `gidx collections` | List an index's collections |
 | `gidx put [file]` | Index documents you hand over, by id |
 | `gidx job <id>` | Follow, pause, resume or cancel an ingest job |
-| `gidx reindex` | Change a server's embedder without a gap |
+| `gidx reindex` | Change a folder's or server's embedders without a gap |
 | `gidx patch [ids...]` | Set declared fields on documents of any origin |
 | `gidx remove [ids...]` | Remove documents you put, or the whole collection |
 | `gidx erase` | Delete every copy of removed documents now |
@@ -240,7 +240,7 @@ The last three choose the browser that [web indexing](#index-web-pages) captures
 
 After setup, video and audio other than WAV are indexed with the installed FFmpeg; nothing is fetched while indexing. Scanned PDFs and images (`png`, `jpg`, `jpeg`, `webp`, `gif`) are read by OCR in English on this machine with no setup: GroveConvert's install carries the OCR data.
 
-Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Speech is transcribed in the language `--language` names; without it, Whisper detects each recording's language from its first 30 seconds.
+Once installed, the audio models are used by every command that opens the local index. For an index built before they were installed, run `gidx reindex --start` with the new options. Speech is transcribed in the language `--language` names; without it, Whisper detects each recording's language from its first 30 seconds.
 
 ### gidx index
 
@@ -583,20 +583,28 @@ Works on a local index and with `--server`. With `--wait`, the command exits 1 i
 ### gidx reindex
 
 ```sh
+gidx reindex --folder <dir> --embedder <name>
+gidx reindex --folder <dir> --embedder <name> --start
 gidx reindex --server <url>            # what it takes, and how far it is
 gidx reindex --server <url> --start
 ```
 
-Builds a server's index for the embedder its `--next-embedder` names, beside the one in use, and switches to it. [Change the embedder](operations.md#change-the-embedder) describes the steps. Without an option it prints the documents, those that are missing, the price and the disk space, and changes nothing. While a build goes on, it prints how far that is. `gidx job <id>` pauses, resumes or cancels the build. `gidx status` shows it too.
+Builds a second table while searches use the first. With no action it shows the document count, missing ids, work per space, price and disk estimate, or the progress of a running build. See [Change the embedder](operations.md#change-the-embedder).
+
+For a folder, the index records the current embedders. Give the complete next set with the global embedder options. The build runs here, embeds stored text and syncs the folder once for media and removals. Ctrl+C stops after the batch in progress. Repeat the command to continue. Repeat the original `--remove-secrets` and `--convert-with` options for the sync. For `--back`, give the earlier set. It catches up indexed changes without reading disk edits. For `--finish`, the folder alone is enough.
+
+With `--server`, the server's `--next-embedder` names the replacement. The server runs the job. Use `gidx job <id>` to pause, resume or cancel it and `gidx status` to see progress.
 
 | Option | What it does |
 | --- | --- |
+| `--cancel` | Give up a stopped folder build. A cancelled rollback keeps its table. |
+| `--convert-with <id>` | Use this converter during the folder sync. Repeat for each converter. |
 | `--start` | Build the new table, and switch to it once it is whole. |
 | `--switch` | Switch with documents still missing. Searches do not find their media until it is sent. |
 | `--back` | Go back to the embedder from before the switch. |
 | `--finish` | Drop the table that searches no longer read. There is no way back after it. |
 
-It works with `--server` only. For a local index, run `gidx index --rebuild` with the new embedder.
+For a clean start, `gidx index --rebuild` remains available.
 
 ### gidx patch
 
@@ -926,8 +934,8 @@ Without `--json`, output is the short text shown above. With `--json`, each comm
 A failure exits 1 and prints the code and message to stderr, then the hint when there is one:
 
 ```text
-error invalid_input: reindex changes the embedders of a server.
-hint: Add --server <url>. For a local index, run gidx index --rebuild with the new embedder.
+error invalid_input: The folder has no recorded embedders.
+hint: Run gidx index first.
 ```
 
 | Exit code | Means |

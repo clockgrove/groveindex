@@ -1764,7 +1764,7 @@ export class FolderSaves {
         this.host.spaces,
         undefined,
         undefined,
-        true,
+        { submitted: true },
       );
       const docs = remake.documents;
       for (const row of rows) inputs.set(row.seq, docs.get(row.id) ?? []);

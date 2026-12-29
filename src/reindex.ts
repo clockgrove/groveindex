@@ -10,7 +10,7 @@
  * A document without one is `missing`.
  */
 import { randomUUID } from "node:crypto";
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { reindexMedia } from "./local/reindex-media.ts";
 import type { Source } from "./source.ts";
 import type { BlobSource } from "./blob-source.ts";
@@ -37,6 +37,7 @@ import {
   modalityOf,
   type Piece,
   rowKey,
+  sourceBatches,
   TEXT_VIEW,
   VECTOR_TAG,
   vecKey,
@@ -204,6 +205,7 @@ const aheadOf = (store: LanceStore) => stagedStore(store, (write) => locked(stor
 
 /** Documents of the index as the next embedders take them: text is cut again only where it is too long for them. */
 export class Remake {
+  readonly folderPaths = new Set<string>();
   private readonly parts: { record: Held; pieces: Piece[] }[] = [];
   /** The rows that go over as they are. */
   private readonly plain: Held[] = [];
@@ -228,7 +230,7 @@ export class Remake {
     next: Embedder[],
     blobs?: BlobSource,
     source?: Source,
-    submitted = false,
+    { submitted = false, deferMedia = false }: { submitted?: boolean; deferMedia?: boolean } = {},
   ): Promise<Remake> {
     const recorded = new Set((await store.embedders()).map((r) => `${r.id}@${r.revision}`));
     const same = submitted ? [] : next.filter((space) => recorded.has(embedderKey(space)));
@@ -248,12 +250,23 @@ export class Remake {
       const whole = own ? holdingAll(record, byPath.get(record.path)!) : undefined;
       // A passage model takes the passages alone, and any other the text they hold as well.
       if (whole && model && !submitted) continue;
+      if (record._origin === "folder") made.folderPaths.add(record.path as string);
       if (record._row !== "part") made.plain.push(record);
       else if (SEGMENT.test(record.key as string)) {
         // A part that a space's job cut of a clip is that space's alone.
-        if (ids.some((id) => present(record[store.columnOf(id)]))) made.plain.push(record);
+        if (!deferMedia && ids.some((id) => present(record[store.columnOf(id)])))
+          made.plain.push(record);
       } else {
         const piece = pieceOf(record);
+        if (deferMedia && piece.modality !== "text") {
+          // A folder sync supplies fresh media. Leave the view for missing-media detection.
+          made.plain.push(
+            Object.fromEntries(
+              Object.entries(record).filter(([key]) => !key.startsWith(VECTOR_COLUMN_PREFIX)),
+            ),
+          );
+          continue;
+        }
         if (piece.modality !== "text")
           piece.read = () =>
             reindexMedia(store, tree, record.path as string, piece.sha256, blobs, source);
@@ -406,11 +419,27 @@ export async function* unfilled(store: LanceStore, next: Embedder[]): AsyncItera
       const pieces = made.documents;
       for (const of of batch) {
         const document: Unfilled = { of, wanted: [] };
+        const parts = pieces.get(of.path) ?? [];
+        if (
+          store.reindex?.folderBuild(tree) &&
+          !made.folderPaths.has(of.path) &&
+          parts.some(
+            (p) =>
+              p.modality !== "text" &&
+              next.some((s) => indexedInputs(s, next).includes(p.modality)),
+          )
+        )
+          document.missing = "media";
         for (const { space, cached, segmented, submitted } of asked) {
-          const wanted = wantedBy(space, next, pieces.get(of.path) ?? [], made.skip);
+          const wanted = wantedBy(space, next, parts, made.skip);
           for (const [key, { modality, content, reads, seconds, pixels }] of wanted) {
             if (cached.has(key) || segmented.has(key) || submitted.has(key)) continue;
-            if (content === undefined && !(await reads?.[0]?.())) document.missing = "media";
+            if (
+              content === undefined &&
+              !(store.reindex?.folderBuild(tree) && made.folderPaths.has(of.path)) &&
+              !(await reads?.[0]?.())
+            )
+              document.missing = "media";
             else
               document.wanted.push({
                 key,
@@ -442,6 +471,8 @@ export interface ReindexDetails {
     open: boolean;
     /** It goes back to the table that was kept. */
     back?: true;
+    /** Disk edits that require the incoming models still need a sync. */
+    syncPending?: boolean;
     /** It switches with documents missing. */
     anyway?: true;
   };
@@ -469,6 +500,12 @@ export interface ReindexOptions {
   calm: (limitMs: number) => Promise<(() => void) | undefined>;
   /** Has the program serve the table that counts now. */
   switched: () => Promise<void>;
+  /** The foreground caller owns the reindex lock across rounds. */
+  folder?: {
+    deferred: Set<string>;
+    sync(switched: boolean): Promise<number>;
+    progress(done: number, documents: number): void;
+  };
   onStep?: (job: string, op: Operation) => void;
 }
 
@@ -478,6 +515,7 @@ interface Job {
   open: boolean;
   table: string;
   back?: true;
+  syncPending?: boolean;
   anyway?: true;
 }
 
@@ -553,6 +591,7 @@ export class Reindex {
       ...(control && { control }),
       ...(back && { back }),
       ...(anyway && { anyway }),
+      ...(details.reindex.syncPending && { syncPending: true }),
     };
   }
 
@@ -569,6 +608,34 @@ export class Reindex {
   /** The next embedders failed for a save, which stands without them. */
   failedSave() {
     this.savesAfter = Date.now() + RETRY_MS;
+  }
+
+  /** A new CLI process has no in-memory comparison after an explicit switch. */
+  async receiveMissing(paths?: string[]): Promise<boolean> {
+    const job = await this.job();
+    if (
+      !job ||
+      job.table !== this.store.layout.rowsName ||
+      (!job.syncPending && (job.open || !job.anyway))
+    )
+      return false;
+    return this.requestMissing(paths);
+  }
+
+  async requestMissing(paths?: string[]): Promise<boolean> {
+    const tree = this.o.collection;
+    const missing = new Set<string>();
+    for (const page of paths ? pagesOf(new Map([[tree, paths]])) : [undefined]) {
+      const rows = await this.store.withoutVector(
+        this.store.layout.rowsName,
+        this.takes(this.o.current),
+        page,
+      );
+      for (const row of rows.values()) if (row.tree === tree) missing.add(row.path);
+    }
+    if (!missing.size) return false;
+    this.looked = { lacking: 0, missing: new Map([[tree, missing]]), at: Date.now(), tookMs: 0 };
+    return true;
   }
 
   /** The documents of a collection that a sync has to send again for their media. */
@@ -605,7 +672,11 @@ export class Reindex {
       throw new GroveIndexError(
         "invalid_input",
         "The table that is kept was made with other embedders than the ones the settings name.",
-        { hint: "Set GROVEINDEX_NEXT_EMBEDDER to the embedder from before the change." },
+        {
+          hint: this.o.folder
+            ? "Give gidx reindex --back the embedder options from before the change."
+            : "Set GROVEINDEX_NEXT_EMBEDDER to the embedder from before the change.",
+        },
       );
     if (!back && aside.length)
       throw refused(
@@ -660,8 +731,19 @@ export class Reindex {
 
   /** Drops the table that no longer counts. */
   async finish(): Promise<ReindexStatus> {
-    if ((await this.job())?.open)
-      throw refused("The other table is still being built.", "Cancel its job, or let it end.");
+    const job = await this.job();
+    if (job?.syncPending && job.table === this.store.layout.rowsName)
+      throw refused(
+        "Folder sync pending.",
+        "Run gidx reindex --start with the same folder and target options to resume.",
+      );
+    if (job?.open)
+      throw refused(
+        "The other table is still being built.",
+        this.o.folder
+          ? "Use gidx reindex --cancel, or let the build end."
+          : "Cancel its job, or let it end.",
+      );
     await locked(this.store, () => this.store.dropBeside());
     this.looked = undefined;
     await this.store.copy?.confirmed();
@@ -725,8 +807,98 @@ export class Reindex {
     };
   }
 
+  async pendingFolderSync() {
+    const job = await this.job();
+    if (!job?.syncPending || (!this.store.retired && job.table !== this.store.layout.rowsName))
+      return;
+    const documents = await this.store.documents();
+    return {
+      state: "switched" as const,
+      from: (await this.store.embedders()).map(shown),
+      documents,
+      done: documents,
+      syncPending: true,
+    };
+  }
+
+  /** The process may have ended between switching the table and closing its job. */
+  async recoverSwitch() {
+    const job = await this.job();
+    const { store } = this;
+    if (job?.open && job.table === store.layout.rowsName && (await store.counts())) {
+      this.note(await store.ledger(true), { open: false });
+      job.open = false;
+    }
+    return job;
+  }
+
+  async syncSwitchedFolder() {
+    const documents = await this.o.folder!.sync(true);
+    this.note(await this.store.ledger(true), { syncPending: false });
+    return documents;
+  }
+
+  private synced = false;
+  private back = false;
+
+  folderBuild(tree: string) {
+    return tree === this.o.collection && !!this.o.folder && !this.back && !this.synced;
+  }
+
+  /** Run with the folder lock already held. A missing input ends this invocation. */
+  async foreground(
+    action: "start" | "back" | "switch",
+    signal: AbortSignal,
+  ): Promise<ReindexStatus> {
+    const job = await this.job();
+    if (job?.open && job.table !== this.layout?.rowsName)
+      throw refused(
+        "A build is under way for different embedders.",
+        "Repeat the options of the build in progress.",
+      );
+    this.back = job?.open ? !!job.back : action === "back";
+    // Like a server, back catches up indexed saves, not unindexed disk edits.
+    this.synced = this.back;
+    const initial = action === "switch" ? await this.anyway() : await this.start(this.back);
+    if (!initial.job || initial.state === "paused") return initial;
+    this.building = true;
+    this.afresh(initial.job);
+    this.o.folder!.progress(initial.done, initial.documents);
+    const stop = () => {
+      this.finishing = true;
+    };
+    signal.addEventListener("abort", stop);
+    try {
+      while (!signal.aborted) {
+        const wait = await this.round();
+        if (wait === undefined) {
+          const documents =
+            !this.back && this.o.folder?.deferred.size
+              ? await this.syncSwitchedFolder()
+              : await this.store.documents();
+          return {
+            state: "switched",
+            from: this.next.map(shown),
+            to: this.o.current.map(shown),
+            documents,
+            done: documents,
+          };
+        }
+        if (wait && this.known.size && this.filled !== undefined && !(await this.job())?.anyway)
+          break;
+        if (wait) await sleep(wait);
+        if (!(await this.goes())) break;
+      }
+      return this.status();
+    } finally {
+      signal.removeEventListener("abort", stop);
+      this.calmed();
+    }
+  }
+
   /** Goes on with an open job, and learns what a finished one left missing. */
   drive() {
+    if (this.o.folder) return;
     this.woken = true;
     this.wakeup.resolve();
     if (this.finishing || this.stopping.signal.aborted) return;
@@ -764,11 +936,7 @@ export class Reindex {
       let wait = LOOK_MS;
       let working: { release(): void } | undefined;
       try {
-        const job = await this.job();
-        // It switched, and the program ended before it said so. A program whose settings name only
-        // the next embedder opens on that table too, before any switch.
-        if (job?.open && job.table === store.layout.rowsName && (await store.counts()))
-          this.note(await store.ledger(true), { open: false });
+        const job = await this.recoverSwitch();
         this.building = job?.open === true && job.table === layout?.rowsName;
         if (!job || !this.building) {
           if ((await store.aside()).length) await this.look(false);
@@ -847,7 +1015,8 @@ export class Reindex {
       const began = performance.now();
       const ledger = await store.ledger(true);
       const { mark, written } = await locked(store, async () => ledger.since(this.mark), signal);
-      const { lacking, over } = await store.differences(layout.rowsName, written);
+      const { lacking, over, total } = await store.differences(layout.rowsName, written);
+      const documentsInIndex = this.o.folder && written ? await store.documents() : total;
       const looked: Look = {
         lacking: lacking.length,
         missing: this.unchecked ? this.known : (this.looked?.missing ?? this.known),
@@ -887,6 +1056,7 @@ export class Reindex {
             next,
             this.blobs,
             this.sourceFor(tree),
+            { deferMedia: this.folderBuild(tree) },
           );
           const records = await remake.records(tree, spare);
           const rows = Map.groupBy(records, ({ path }) => path as string);
@@ -912,6 +1082,7 @@ export class Reindex {
             this.spare.set(key, kept);
           }
           looked.lacking -= compared.length;
+          this.o.folder?.progress(documentsInIndex - looked.lacking, documentsInIndex);
           store.copy?.soon();
         }
       // From here on only what is written after the mark can differ.
@@ -937,6 +1108,13 @@ export class Reindex {
       if (!lacking.length && !over.length) this.filled = seen;
       else if (this.held) return 0;
     }
+    if (this.o.folder && !this.synced && !this.finishing && this.filled === seen) {
+      await this.o.folder.sync(false);
+      this.synced = true;
+      this.omitDeferred(this.known);
+      return 0;
+    }
+    if (this.o.folder && !this.synced) return 0;
     if (this.known.size && !(await this.job())?.anyway) {
       this.calmed();
       // To compare again reads the tables, which must not become all that the disk does.
@@ -950,6 +1128,8 @@ export class Reindex {
     }
     const switched = await locked(store, async () => {
       if (this.finishing || !(await this.goes()) || (await store.written()) !== seen) return false;
+      if (!this.back && this.o.folder?.deferred.size)
+        this.note(await store.ledger(true), { syncPending: true });
       await store.switchTo(layout, next.map(embedderRecord));
       // In the same hold, so that no step that waits for the lock writes to this table any more.
       store.retired = true;
@@ -984,6 +1164,13 @@ export class Reindex {
     );
   }
 
+  private omitDeferred(found: Look["missing"]) {
+    const paths = found.get(this.o.collection);
+    if (!paths || !this.o.folder) return;
+    for (const path of this.o.folder.deferred) paths.delete(path);
+    if (!paths.size) found.delete(this.o.collection);
+  }
+
   /** The documents whose media lacks a vector in the later table, and had one in the earlier. */
   private async missing(building: boolean, only?: Map<string, string[]>): Promise<Look["missing"]> {
     const { current, next } = this.o;
@@ -1007,6 +1194,7 @@ export class Reindex {
         found.set(tree, paths.add(path));
       }
     }
+    if (building) this.omitDeferred(found);
     return found;
   }
 
@@ -1047,7 +1235,14 @@ export class Reindex {
     // A comparison reads the whole table: it is made again only after ten times as long.
     if (!look || (!this.running && Date.now() - look.at > 10 * look.tookMs))
       look = await this.look(building);
-    const ids = [...look.missing.values()].flatMap((paths) => [...paths]);
+    // Keep the full set for wanted(). A fresh process has no deferred listing yet.
+    const ids: string[] = [];
+    for (const [tree, paths] of look.missing) {
+      if (building && !job.back && this.folderBuild(tree)) {
+        for await (const { batch, held } of sourceBatches(this.store, tree, [...paths], (id) => id))
+          for (const id of batch) if (held.get(id)?.origin !== "folder") ids.push(id);
+      } else for (const id of paths) ids.push(id);
+    }
     const blocked = job?.open ? this.blocked : undefined;
     return {
       state: !job?.open

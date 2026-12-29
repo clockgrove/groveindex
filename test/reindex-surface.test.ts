@@ -83,9 +83,11 @@ it("plans a change of embedders with its price, only for a key to the whole inde
   assert.match(shown.out, /price: \$/);
 });
 
-it("asks for one action, and for a server", async () => {
+it("asks for one action and an indexed folder without a server", async (t) => {
   const both = await gidx("reindex", "--server", "http://127.0.0.1:1", "--start", "--back");
   assert.match(both.out, /Give one of/);
-  assert.match((await gidx("reindex")).out, /gidx index --rebuild/);
+  const folder = await tempDir("unindexed");
+  t.after(() => cleanup(folder));
+  assert.match((await gidx("reindex", "--folder", folder)).out, /no recorded embedders/);
   assert.equal(REINDEX_ANSWER.safeParse({ state: "none" }).success, false);
 });

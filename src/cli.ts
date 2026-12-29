@@ -15,6 +15,7 @@ import type { Index } from "./contract/index-interface.ts";
 import type { Snapshot, SomeDocuments } from "./contract/backup.ts";
 import type { BackupSettings } from "./folder-copy.ts";
 import type { IngestJobStatus } from "./contract/jobs.ts";
+import { receiveMissing, reindexFolder } from "./folder-reindex.ts";
 import type { ReindexAction, ReindexPlan, ReindexStatus } from "./contract/reindex.ts";
 import { REINDEX_ACTIONS } from "./routes.ts";
 import type { IndexStatus, ServerRun } from "./contract/status.ts";
@@ -144,14 +145,18 @@ const REINDEXING: Record<ReindexStatus["state"], string> = {
   switched: "searches use the new table",
 };
 
-function reindexLines(r: ReindexStatus): string[] {
+function reindexLines(r: ReindexStatus, folder = false): string[] {
   const names = (spaces: { id: string; revision: string }[]) =>
     spaces.map(({ id, revision }) => `${id}@${revision}`).join(", ");
   const ids = r.missing?.ids.slice(0, UNREAD_SHOWN) ?? [];
   return [
     `reindex: ${REINDEXING[r.state] ?? r.state}, ${r.done} of ${r.documents} documents${r.job ? `, job ${r.job}` : ""}`,
     `embedders in use: ${names(r.from)}`,
-    r.to ? `other embedders: ${names(r.to)}` : "other embedders: none (set --next-embedder)",
+    r.to
+      ? `other embedders: ${names(r.to)}`
+      : folder
+        ? "other embedders: none (give the embedder options on gidx reindex)"
+        : "other embedders: none (set --next-embedder)",
     ...(r.missing
       ? [
           `missing: ${r.missing.documents} documents, which a sync has to send again: ${ids.join(", ")}${r.missing.documents > ids.length ? ", …" : ""}`,
@@ -1156,8 +1161,9 @@ export function build(io: Io): Command {
           process.env.LANCEDB_LOG ??=
             "warn,lance_index::vector::kmeans=error,lance::index::vector::builder=error";
         }
-        const index = await openSurfaceIndex(g);
+        const opened = await openSurfaceIndex(g);
         try {
+          const index = !o.rebuild && !o.dryRun ? await receiveMissing(opened) : opened;
           if (web) {
             const capture = surfaceCapture(g);
             const options = {
@@ -1246,7 +1252,7 @@ export function build(io: Io): Command {
           );
           refuseFailed("errors" in r ? r.errors : []);
         } finally {
-          await closeIndex(index);
+          await closeIndex(opened);
         }
       },
     );
@@ -1322,6 +1328,10 @@ export function build(io: Io): Command {
         }
         const index = await openSurfaceIndex(g);
         try {
+          await receiveMissing(
+            index,
+            documents.map((d) => d.id),
+          );
           const r = await index.put(documents, options);
           if ("job" in r) return await reportJob(g, index, r.job, o.wait);
           print(
@@ -1366,7 +1376,7 @@ export function build(io: Io): Command {
     );
 
   const reindex = sub("reindex").description(
-    "change a server's embedders without a gap: show what building the index for --next-embedder takes, or start, switch, go back or finish",
+    "change a folder's or server's embedders without a gap: show the plan, start, switch, go back or finish",
   );
   const reindexing: Record<ReindexAction, string> = {
     start:
@@ -1377,15 +1387,31 @@ export function build(io: Io): Command {
     finish: "drop the table that searches no longer read; there is no way back after it",
   };
   for (const [action, what] of Object.entries(reindexing)) reindex.option(`--${action}`, what);
-  reindex.action(async (o: Partial<Record<ReindexAction, true>>, cmd: Command) => {
+  reindex.addOption(convertWithOption()).option("--cancel", "give up a stopped folder build");
+  reindex.action(async (o: Partial<Record<ReindexAction | "cancel", true>>, cmd: Command) => {
     const actions = REINDEX_ACTIONS.filter((action) => o[action]);
-    if (actions.length > 1) throw invalid("Give one of --start, --switch, --back and --finish.");
-    const g = globals(cmd);
-    if (g.server === undefined)
-      throw invalid(
-        "reindex changes the embedders of a server.",
-        "Add --server <url>. For a local index, run gidx index --rebuild with the new embedder.",
-      );
+    if (actions.length + Number(!!o.cancel) > 1)
+      throw invalid("Give one of --start, --switch, --back, --cancel and --finish.");
+    const g = folderGlobals(cmd);
+    if (g.server === undefined) {
+      const result = await reindexFolder(g, o.cancel ? "cancel" : actions[0], (line) => {
+        if (!g.json) io.stdout(line + "\n");
+      }).catch(converterError);
+      const lines =
+        "spaces" in result && !result.job ? planLines(result) : reindexLines(result, true);
+      if (result.syncPending)
+        lines.push(
+          "Folder sync pending. Run gidx reindex --start with the same folder and target options to resume.",
+        );
+      if (result.missing)
+        lines.push(
+          "To switch without missing media, run gidx reindex --switch with the same options. After the switch, send it again with gidx put, gidx index --feed or gidx index --url-file.",
+        );
+      print(g, result, lines.join("\n"));
+      return;
+    }
+    if (o.cancel) throw invalid("For a server, use gidx job <id> --cancel.");
+    if (g.convertWith) throw invalid("--convert-with applies to a folder build.");
     const client = new GroveIndexClient({ url: g.server, key: serverKey(g.serverKeyEnv) });
     if (actions[0]) {
       const status = await client.controlReindex(actions[0]);

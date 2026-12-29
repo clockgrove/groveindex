@@ -115,6 +115,7 @@ export async function checkListing(
   docs: SourceDocument[],
   origin: string,
   store: Store = index.store,
+  retainPrevious = false,
 ) {
   const contents = new Map(req.documents.map((d) => [d.id, d.content]));
   const changes = await sourceChanges(
@@ -124,7 +125,7 @@ export async function checkListing(
     origin,
     index.o.fields,
     req.rebuild,
-    (d) => contents.get(d.id) !== undefined,
+    (d) => retainPrevious || contents.get(d.id) !== undefined,
     heardBy(index.listening()),
   );
   const needed = changes.stale.filter((d) => contents.get(d.id) === undefined).map((d) => d.id);

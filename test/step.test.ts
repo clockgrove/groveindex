@@ -1146,6 +1146,36 @@ async function removing(t: TestContext) {
   return { dir, index, store, own, rewrite: own.rewrite.bind(store) };
 }
 
+test("a save winning an index commit does not restart the removal rewrite", {
+  timeout,
+}, async (t) => {
+  const { dir, index, store, own } = await removing(t);
+  const rewrites = t.mock.method(own, "rewrite");
+  const inner = store as unknown as { rework(table: Table, step: object): Promise<void> };
+  const rework = inner.rework.bind(store);
+  let attempts = 0;
+  t.mock.method(inner, "rework", async (table: Table, step: object) => {
+    if ("index" in step && step.index === store.layout.rowsName) {
+      const free = tryLock(dir, "step");
+      assert.ok(free);
+      free.release();
+      if (++attempts === 1) {
+        await index.put(note("beside"));
+        throw new Error("Retryable commit conflict for version 9");
+      }
+    }
+    await rework(table, step);
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 180_000 });
+  store.upkeepSoon();
+  await store.idle();
+  await index.put(note("later"));
+  await store.idle();
+  assert.equal(rewrites.mock.callCount(), 1);
+  assert.equal(attempts, 2);
+  assert.deepEqual(await ids(index), ["a", "b", "beside", "later"]);
+});
+
 test("a removal writes no file while the upkeep deletes those without a version", {
   timeout,
 }, async (t) => {

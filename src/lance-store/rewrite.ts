@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Lance from "@lancedb/lancedb";
 import { type Fragment, manifestFiles, newest } from "../lance-files.ts";
-import { FRAGMENT_ROWS, type Turn, pastNoVectors, pruneTable } from "./compact.ts";
+import { FRAGMENT_ROWS, type Turn, isConflict, pastNoVectors, pruneTable } from "./compact.ts";
 import type { Removal } from "../removal.ts";
 import { updateIndexes, waitingLimit } from "./indexes.ts";
 import { buildIndex } from "./build-vector.ts";
@@ -147,9 +147,17 @@ export abstract class LanceRewrite extends LanceSearch {
         const t = (await this.table(table, "read"))!;
         if (!(await this.moves(turn, table, t, removals))) return false;
         // Even a file that disappeared on delete can have entries in every index.
-        await noted(turn.did, { kind: "erasure", table, t }, () =>
-          this.rework(t, { index: table }),
-        );
+        const replace = () =>
+          noted(turn.did, { kind: "erasure", table, t }, () => this.rework(t, { index: table }));
+        try {
+          await replace();
+        } catch (error) {
+          // A save can win the index commit. Retry once beside saves, without
+          // repeating file moves. The next sweep removes any uncommitted files.
+          if (!isConflict(error)) throw error;
+          this.untidy = true;
+          await replace();
+        }
         const held = await this.alone(turn);
         if (!held) return false;
         try {
