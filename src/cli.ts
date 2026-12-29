@@ -36,7 +36,7 @@ import { hostedEmbedder } from "./hosted/embedder.ts";
 import { type HostedRerankerName, hostedReranker } from "./hosted/reranker.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { FileClient } from "./open-index.ts";
-import type { SharedOptions } from "./shared.ts";
+import { sharedClient, type SharedOptions } from "./shared.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
@@ -2165,7 +2165,6 @@ export function build(io: Io): Command {
             json: _json,
             ...options
           } = program.opts<SharedOptions & { serverKeyEnv: string; json?: boolean }>();
-          const { sharedClient } = await import("./shared.ts");
           try {
             return await sharedClient(
               { ...options, backend: "shared" },

@@ -524,11 +524,14 @@ describe("setup", () => {
     await Promise.all([server.connect(a), client.connect(b)]);
     try {
       const before = await client.callTool({ name: "status", arguments: {} });
-      assert.equal((before.structuredContent?.baseline as BaselineReadiness)?.ready, false);
+      assert.equal(
+        (before.structuredContent as { baseline: BaselineReadiness }).baseline.ready,
+        false,
+      );
       const r = await client.callTool({ name: "setup", arguments: {} });
       assert.notEqual(r.isError, true);
       const found = await client.callTool({ name: "find", arguments: { words: "lantern" } });
-      assert.deepEqual(found.structuredContent?.hits, []);
+      assert.deepEqual((found.structuredContent as { hits: unknown[] }).hits, []);
       const viaMcp = r.structuredContent as unknown as BaselineReadiness;
       assert.equal(viaMcp.ready, true);
       const status = await serverScope(() => baselineReadiness(models, { ...options, ffmpeg }));
