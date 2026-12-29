@@ -35,8 +35,8 @@ async function fixture(t: TestContext) {
   const servers: RunningServer[] = [];
   const lines: string[] = [];
   const options = { socket, keys, indexes: [local], log: (line: string) => lines.push(line) };
-  async function start(showPaths?: boolean) {
-    const server = await startServer({ ...options, showPaths });
+  async function start() {
+    const server = await startServer(options);
     servers.push(server);
     return server;
   }
@@ -97,6 +97,20 @@ test("operations use authenticated HTTP through a private socket or Windows pipe
   } finally {
     await agent.close();
   }
+  await exercise(client);
+});
+
+test("TCP reference answers for the same requests", async (t) => {
+  const { local } = await fixture(t);
+  const server = await startServer({ indexes: [local], keys, log: () => {} });
+  try {
+    await exercise(new GroveIndexClient({ url: server.url, key }));
+  } finally {
+    await server.close();
+  }
+});
+
+async function exercise(client: GroveIndexClient) {
   const put = await client.put({ id: "a", markdown: "red lantern" });
   assert.ok("writtenIds" in put);
   assert.deepEqual(put.writtenIds, ["a"]);
@@ -109,7 +123,7 @@ test("operations use authenticated HTTP through a private socket or Windows pipe
   assert.equal((await client.remove("a")).removed, 1);
   assert.equal(await client.get({ id: "a" }), null);
   assert.equal((await client.status()).backend, "server");
-});
+}
 
 test("recovery after a killed CLI server", { timeout: 60000 }, async (t) => {
   const { dir, socket, start, client } = await fixture(t);
@@ -200,10 +214,11 @@ test("connection survives idle time and ends at client close", { timeout: 30000 
   await start();
   const requests = channel("http.server.request.start");
   const sockets: Socket[] = [];
+  const timeouts: number[] = [];
   const observe = (event: unknown) => {
     const { request, server } = event as { request: IncomingMessage; server: Server };
     sockets.push(request.socket);
-    assert.equal(server.keepAliveTimeout, 0);
+    timeouts.push(server.keepAliveTimeout);
   };
   requests.subscribe(observe);
   t.after(() => {
@@ -212,7 +227,7 @@ test("connection survives idle time and ends at client close", { timeout: 30000 
   await client.status();
   await sleep(6500);
   await client.status();
-  assert.equal(sockets.length, 2);
+  assert.deepEqual(timeouts, [0, 0]);
   assert.equal(sockets[0], sockets[1]);
   const closed = once(sockets[0]!, "close");
   await client.close();

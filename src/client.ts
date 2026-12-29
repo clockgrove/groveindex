@@ -250,8 +250,8 @@ function socketTransport(socketPath: string) {
     const dispatcher = new Agent({
       connections: 1,
       connect: { socketPath },
-      // Undici requires a finite positive idle timeout.
-      keepAliveTimeout: Number.MAX_SAFE_INTEGER,
+      // Undici requires a positive timeout. Larger native timers overflow to 1 ms.
+      keepAliveTimeout: 2 ** 31 - 1,
     });
     return { dispatcher, fetch };
   }
