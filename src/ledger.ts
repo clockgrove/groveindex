@@ -91,6 +91,9 @@ const OWED = owed();
 const STATE = `CASE WHEN ${OWED} THEN 'wordsOnly' ELSE state END`;
 const pending = (prefix = "") => `(${prefix}state = 'waiting' OR ${owed(prefix)})`;
 const PENDING = pending();
+// A terminal vector pass leaves the document searchable without leaving runnable work.
+const UNFINISHED = "(state IN ('failed', 'cancelled') AND (details ->> '$.wordsOnly') IS 1)";
+const WORDS_ONLY = `(${OWED} OR ${UNFINISHED})`;
 const INDEXES = [
   `erasures_next ON erasures(${WAITS}, ${LAST})`,
   `erasures_since ON erasures(${of("at")}) WHERE ${of("replaced")} IS NULL`,
@@ -100,6 +103,7 @@ const INDEXES = [
   `documents_pending ON documents(collection, id) WHERE ${PENDING}`,
   `documents_pending_order ON documents(seq) WHERE ${PENDING}`,
   `documents_pending_file ON documents(file) WHERE ${PENDING}`,
+  `documents_words_only ON documents(collection, id) WHERE ${WORDS_ONLY}`,
   "documents_job ON documents(job, state)",
   "documents_failed ON documents(seq) WHERE state = 'failed'",
   // Each answered save is a job, and every commit looks for those that are old enough to go.
@@ -614,6 +618,11 @@ export class Ledger {
       for (const { id, kind, fields, details, beside } of documents) {
         let incomplete = false;
         if (kind !== "patch") {
+          this.all(
+            `UPDATE documents SET details = details ->> '$.failure' WHERE ${WORDS_ONLY} AND ${UNFINISHED} AND collection = ? AND id = ?`,
+            collection,
+            id,
+          );
           const older = this.all(
             `SELECT seq, ${STATE} AS state FROM documents WHERE collection = ? AND id = ? AND ${PENDING}
              AND kind <> 'remove' AND (? = 0 OR ${OWED})`,
@@ -732,6 +741,24 @@ export class Ledger {
       this.all(`DELETE FROM claims WHERE seq IN ${IN}`, list);
       return this.unusedFiles(rows);
     });
+  }
+
+  pendingVectors(collection: string): number {
+    return Number(
+      this.get(
+        `SELECT count(*) AS n FROM documents WHERE ${WORDS_ONLY} AND collection = ?`,
+        collection,
+      )?.n,
+    );
+  }
+
+  pendingVectorIds(collection: string, ids: string[]): Set<string> {
+    const rows = this.all(
+      `SELECT id FROM documents WHERE ${WORDS_ONLY} AND collection = ? AND id IN ${IN}`,
+      collection,
+      JSON.stringify(ids),
+    );
+    return new Set(rows.map(({ id }) => String(id)));
   }
 
   owedFor(collection: string, ids: string[]): Map<string, number> {
@@ -958,6 +985,14 @@ export class Ledger {
    */
   overtake(collection: string, ids: string[] | undefined, seq: number): Change {
     return this.write(() => {
+      this.all(
+        `UPDATE documents SET details = details ->> '$.failure' WHERE ${WORDS_ONLY} AND ${UNFINISHED} AND collection = ? AND seq < ?
+         AND (? IS NULL OR id IN ${IN})`,
+        collection,
+        seq,
+        ids ? 1 : null,
+        JSON.stringify(ids ?? []),
+      );
       const rows = this.all(
         `SELECT seq FROM documents WHERE ${PENDING} AND collection = ? AND seq < ?
          AND (? IS NULL OR id IN ${IN})`,
@@ -999,8 +1034,12 @@ export class Ledger {
     if (state === "done")
       for (const row of rows)
         this.settledNow.push([Number(row.seq), Number(row.kind === "remove")]);
+    const details =
+      state === "failed" || state === "cancelled"
+        ? `CASE WHEN ${OWED} THEN json_object('wordsOnly', 1, 'failure', ?3) ELSE ?3 END`
+        : "?3";
     this.all(
-      `UPDATE documents SET state = ?, fields = NULL, file = NULL, error = ?, details = ? WHERE ${waiting}`,
+      `UPDATE documents SET state = ?, fields = NULL, file = NULL, error = ?, details = ${details} WHERE ${waiting}`,
       state,
       error?.code ?? null,
       json(error?.details),
@@ -1163,7 +1202,8 @@ export class Ledger {
       ).map(({ state, n }) => [state, Number(n)]),
     );
     const failed = this.all(
-      "SELECT * FROM documents WHERE job = ? AND state = 'failed' ORDER BY seq",
+      `SELECT id, error, CASE WHEN ${UNFINISHED} THEN details ->> '$.failure' ELSE details END AS details
+       FROM documents WHERE job = ? AND state = 'failed' ORDER BY seq`,
       job,
     );
     const count = (state: State) => counts[state] ?? 0;
@@ -1241,6 +1281,14 @@ export class Ledger {
         cutoff,
       );
       if (told?.seq != null) this.raise("untold", Number(told.seq));
+      // Expire the job and its errors. Keep only the write number and identity of a
+      // words-only document until resend or removal clears its marker.
+      this.all(
+        `UPDATE documents SET job = '', state = 'cancelled', tries = 0, error = NULL,
+         details = '{"wordsOnly":1}' WHERE ${theirs} AND ${UNFINISHED}`,
+        cutoff,
+      );
+      this.all("DELETE FROM documents WHERE job = '' AND details IS NULL");
       this.all(`DELETE FROM documents WHERE ${theirs}`, cutoff);
       this.all(`DELETE FROM jobs WHERE ${ended}`, cutoff);
     });

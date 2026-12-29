@@ -36,6 +36,7 @@ export interface MatchScale {
 }
 
 export interface MixPassage {
+  wordsOnly?: boolean;
   key: string;
   document: string;
   score: number;
@@ -74,6 +75,7 @@ export function matchProbability(cosine: number, match: MatchScale): number {
 }
 
 interface Parts {
+  wordsOnly?: boolean;
   k: number;
   keyword: number;
   /** The part in each vector ranking, by the ranking's position. */
@@ -113,6 +115,7 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
     if (!parts) {
       parts = {
         document: p.document,
+        wordsOnly: p.wordsOnly,
         tier: p.whole ? 0 : p.text ? 2 : 1,
         k: 0,
         keyword: 0,
@@ -167,6 +170,7 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
   const audio = meanFor("sound");
   const vector = (x: Parts) =>
     (1 - sound) * (picture * pictures(x) + (1 - picture) * text(x)) + sound * audio(x);
+  const combined = (x: Parts, v: number) => (x.wordsOnly ? x.k : weight * x.k + (1 - weight) * v);
   // A document's parts are each the best of its passages; it is shown at its best single passage.
   const whole = new Map<string, Parts>();
   const shown = new Map<string, { key: string; score: number; tier: number }>();
@@ -182,7 +186,7 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
         d.each[i] = Math.max(d.each[i] as number, v);
       });
     }
-    const score = weight * x.k + (1 - weight) * vector(x);
+    const score = combined(x, vector(x));
     const had = shown.get(x.document);
     // A place answers before the whole-text row; where full text found a text passage, text answers before a view without it.
     const tier = x.tier === 2 && !found.has(x.document) ? 1 : x.tier;
@@ -199,7 +203,7 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
     best.set(document, {
       document,
       key,
-      score: weight * x.k + (1 - weight) * v,
+      score: combined(x, v),
       keyword: x.keyword,
       vector: v,
       raw: x.raw,

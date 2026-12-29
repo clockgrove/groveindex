@@ -1609,6 +1609,8 @@ export function build(io: Io): Command {
           // Only an index a source writes to can be brought up to date by `gidx index`.
           if (r.indexes.some((i) => !i.fresh && (i.builtFrom !== null || i.fromSource === true)))
             lines.push("note: the index is stale; run `gidx index`.");
+          if (r.pendingVectors)
+            lines.push(`note: documents waiting for vectors: ${r.pendingVectors}`);
           if (r.nextCursor !== undefined) lines.push("note: there are more hits; raise --limit.");
           for (const s of r.spacesLeftOut ?? [])
             lines.push(
@@ -1780,6 +1782,7 @@ export function build(io: Io): Command {
               : []),
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
+            ...(s.pendingVectors ? [`pendingVectors: ${s.pendingVectors}`] : []),
             ...(s.reindex ? reindexLines(s.reindex) : []),
             ...(s.newerWork
               ? [

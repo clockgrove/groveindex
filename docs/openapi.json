@@ -2425,6 +2425,11 @@
           "nextCursor": {
             "type": "string"
           },
+          "pendingVectors": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
           "reranked": {
             "type": "object",
             "properties": {
@@ -3075,6 +3080,11 @@
                 "type": "null"
               }
             ]
+          },
+          "pendingVectors": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "documents": {
             "type": "integer",

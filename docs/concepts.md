@@ -157,6 +157,8 @@ In short:
 - **Several inputs**, such as words and an example, each make a list, and the lists fuse by rank with equal weight.
 - **Filters** narrow every ranking first.
 
+A document committed with words alone scores each passage by its keyword part alone until its vectors arrive. Missing vectors contribute no penalty. A passage that matches every telling word at its best scores 1. A reranker still reads the text. The result's `pendingVectors` counts these documents across the collection, including those whose embedding failed, and is absent when none wait.
+
 The rest of this section is the detail, for reading a hit's `score` and `signals`.
 
 A query's inputs are its words and each example in `like`. Each input produces one or more rankings, called signals:
@@ -303,7 +305,7 @@ The ledger is the file `ledger.db` in the index folder. It holds one row for eac
 
 The words pass converts up to 64 documents in submission order, fewer for large documents. If more wait, it publishes searchable rows immediately. Otherwise it gives the model until the first vector group is due and publishes completed documents with their vectors. The ledger counts the rest as `wordsOnly`. Converted text stays in the rows. Media waits in parts under `queue/` until completion or removal.
 
-The vectors pass reads the text, title and headings back from the rows, newest submissions first at each take. While submissions outpace embedding, the oldest keep words only. The cache keeps hosted answers as they arrive and other vectors in groups of about two seconds of work. The pass commits after at most two groups. A restart resumes from the ledger and reuses cached vectors. The writer checks keys and write numbers under the step lock and updates only matching rows, preserving patches across compaction and leaving removed or replaced documents alone. A job's rows are dropped 30 days after it was sent, once it has ended.
+The vectors pass reads the text, title and headings back from the rows, newest submissions first at each take. While submissions outpace embedding, the oldest keep words only. The cache keeps hosted answers as they arrive and other vectors in groups of about two seconds of work. The pass commits after at most two groups. A restart resumes from the ledger and reuses cached vectors. The writer checks keys and write numbers under the step lock and updates only matching rows, preserving patches across compaction and leaving removed or replaced documents alone. An ended job expires 30 days after it was sent. If a document still has words alone, the ledger keeps its identity and write number until it is sent again or removed.
 
 ### Index format
 

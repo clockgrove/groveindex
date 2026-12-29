@@ -212,6 +212,8 @@ With `where` or `filter`, it tells only of documents that match. A queued docume
 
 ### Read deadlines and cancellation
 
+Both `find()` and `status()` include `pendingVectors` when any committed documents in the collection are searchable by words alone. It counts those documents before filtering or paging. `findAcross` sums the counts. The field is absent at zero.
+
 Every read, local or through a client, accepts an optional `deadlineMs` (a nonnegative integer in milliseconds) and `signal` (an `AbortSignal`). Pass them on the request to `find`, `outliers`, `get`, `list`, `pending` and `heldViews`, in the options to `describe`, `collections`, `status` and `warm`, or in the third argument to `exampleVector`. The local probes are optional on `Index`. Use `await index.hasMedia?.({ sha256, deadlineMs: 5 })`, `await index.format?.({ deadlineMs: 5 })` and `await index.ready?.({ deadlineMs: 5 })`. The [HTTP `media` operation](server.md#read-media-by-hash) accepts `deadlineMs` in its POST body.
 
 ```ts

@@ -362,6 +362,7 @@ export function fuseGroups<T>(
 
 /** What the mix of a words query's rankings needs beyond the rankings. */
 export interface WordsMix {
+  wordsOnly?: Set<string>;
   /** Each telling word's and quoted phrase's best keyword score alone, 0 when no passage holds it. */
   tops: number[];
   /** The index's spaces: a picture space's own match scale is read from here. */
@@ -397,6 +398,7 @@ export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): 
           return {
             key: hit.row.key,
             document: documentOf(hit),
+            wordsOnly: words.wordsOnly?.has(hit.row.id),
             score: hit.score,
             whole: isDocumentTextRow(hit.row),
             text: modalityOf(hit.row.viewKind) === "text",

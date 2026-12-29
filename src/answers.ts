@@ -175,6 +175,7 @@ const find: z.ZodType<FindResult> = answer<FindResult>()(
   z.object({
     hits: z.array(hit),
     nextCursor: z.string().optional(),
+    pendingVectors: count.optional(),
     reranked: z.object({ by: z.string(), error: z.string().optional() }).optional(),
     spacesLeftOut: z
       .array(
@@ -385,6 +386,7 @@ export const ANSWERS = {
       removeSecrets: z.boolean().optional(),
       embedder,
       recordedEmbedder: revision.extend({ dimension: count }).nullable(),
+      pendingVectors: count.optional(),
       documents: count,
       removal: z
         .object({

@@ -120,6 +120,8 @@ export interface SpaceLeftOut {
 }
 
 export interface FindResult {
+  /** Committed documents searchable by words alone. Absent when none. */
+  pendingVectors?: number;
   /** @internal Paging information for findAcross. Only unranked results have a total. */
   merge?: { limit: number; total?: number };
   nextCursor?: string;
