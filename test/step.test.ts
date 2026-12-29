@@ -1166,9 +1166,11 @@ test("a save winning an index commit does not restart the removal rewrite", {
     }
     await rework(table, step);
   });
-  await store.erase({ removed: true });
-  assert.equal(attempts, 2);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 180_000 });
+  store.upkeepSoon();
+  await store.idle();
   assert.equal(rewrites.mock.callCount(), 1);
+  assert.equal(attempts, 2);
   assert.deepEqual(await ids(index), ["a", "b", "beside"]);
 });
 
