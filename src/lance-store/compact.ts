@@ -54,7 +54,7 @@ export async function compact(
   folder: string,
   replacedBefore: number,
   lazily = false,
-): Promise<Optimized | undefined> {
+): Promise<Optimized | false | undefined> {
   if (lazily) {
     const [index] = await t.listIndices();
     const stats = index && (await t.indexStats(index.name));
@@ -76,8 +76,8 @@ export async function compact(
  * fragments, and one over the limit would stop every merge behind it.
  * An explicit optimization always takes all the tasks.
  */
-export function mergeFiles(t: Lance.Table, replacedBefore: number, background = false) {
-  return pastNoVectors(t, replacedBefore, (before) =>
+export async function mergeFiles(t: Lance.Table, replacedBefore: number, background = false) {
+  const result = await pastNoVectors(t, replacedBefore, (before) =>
     t.optimize({
       cleanupOlderThan: new Date(before),
       compactionOptions: {
@@ -86,32 +86,58 @@ export function mergeFiles(t: Lance.Table, replacedBefore: number, background = 
       },
     }),
   );
+  return result === false ? { merged: false, deleted: false } : optimized(result);
 }
 
 /**
  * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
- * temporary file it did not write. Rebuild the indexes when supplied, otherwise touch a row
- * with a vector. Either replaces the last version, which LanceDB keeps only while it is last. Reads
- * may be at it, so the second run deletes what was made before it at most.
+ * temporary file it did not write. A save can add another such batch before the retry.
+ * Return false when the step must wait for a later look.
  */
-async function pastNoVectors(
+export async function pastNoVectors<T>(
   t: Lance.Table,
   cutoff: number,
-  upkeep: (before: number) => Promise<Lance.OptimizeStats>,
-  rebuild?: () => Promise<void>,
-): Promise<Optimized> {
-  try {
-    return optimized(await upkeep(cutoff));
-  } catch (error) {
-    if (!foundNoVectors(error)) throw error;
-    const last = (await t.listVersions()).reduce((a, b) => (a.version > b.version ? a : b));
-    if (rebuild) await rebuild();
-    else
-      for (const { columns } of await t.listIndices())
-        if (columns[0]!.startsWith(VECTOR_COLUMN_PREFIX)) await touchVector(t, columns[0]!);
-    return optimized(await upkeep(Math.min(cutoff, last.timestamp.getTime())));
+  upkeep: (before: number) => Promise<T>,
+  acquire?: Acquire,
+): Promise<T | false> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await upkeep(cutoff);
+    } catch (error) {
+      if (!foundNoVectors(error)) throw error;
+      if (tries === 3) return false;
+    }
+    // A touch replaces the latest version, which a search may still be reading.
+    if (cutoff) {
+      const last = (await t.listVersions()).reduce((a, b) => (a.version > b.version ? a : b));
+      cutoff = Math.min(cutoff, last.timestamp.getTime());
+    }
+    let touched = false;
+    for (const { columns } of await t.listIndices()) {
+      const column = columns[0]!;
+      if (!column.startsWith(VECTOR_COLUMN_PREFIX)) continue;
+      const [row] = await t
+        .query()
+        .where(`${column} IS NOT NULL`)
+        .withRowId()
+        .select(["key"])
+        .limit(1)
+        .toArray();
+      if (!row) continue;
+      const held = await acquire?.();
+      if (held === false) return false;
+      try {
+        await t.update({ where: `_rowid = ${row._rowid}`, valuesSql: { key: "key" } });
+        touched = true;
+      } finally {
+        await held?.release();
+      }
+    }
+    if (!touched) return false;
   }
 }
+
+type Acquire = () => Promise<{ release(): Promise<void> } | false>;
 
 const optimized = ({ compaction, prune }: Lance.OptimizeStats): Optimized => ({
   merged: compaction.fragmentsRemoved > 0,
@@ -120,18 +146,6 @@ const optimized = ({ compaction, prune }: Lance.OptimizeStats): Optimized => ({
 
 export const foundNoVectors = (error: unknown) =>
   error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
-
-/** Writes one row again that has a vector, so the rows the index has yet to cover include one. */
-async function touchVector(t: Lance.Table, column: string): Promise<void> {
-  const [row] = await t
-    .query()
-    .where(`${column} IS NOT NULL`)
-    .withRowId()
-    .select(["key"])
-    .limit(1)
-    .toArray();
-  if (row) await t.update({ where: `_rowid = ${row._rowid}`, valuesSql: { key: "key" } });
-}
 
 export const isConflict = (error: unknown) =>
   error instanceof Error &&
@@ -153,13 +167,8 @@ export interface Turn {
  * Deletes the versions made before `cutoff`, and merges no files. With `alone`, also the files that
  * no version names, which a write that was cut off leaves: the caller is then the only writer.
  */
-export async function pruneTable(
-  t: Lance.Table,
-  cutoff: number,
-  alone = false,
-  rebuild?: () => Promise<void>,
-) {
-  return pastNoVectors(
+export async function pruneTable(t: Lance.Table, cutoff: number, alone = false, acquire?: Acquire) {
+  const result = await pastNoVectors(
     t,
     cutoff,
     (before) =>
@@ -168,6 +177,7 @@ export async function pruneTable(
         deleteUnverified: alone,
         compactionOptions: NO_MERGE,
       }),
-    rebuild,
+    acquire,
   );
+  return result === false ? false : optimized(result);
 }

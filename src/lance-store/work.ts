@@ -41,7 +41,7 @@ export async function noted(
     column,
   }: { kind: WorkKind; table: string; t?: Lance.Table | "gone"; column?: string },
   work: () => Promise<Optimized | Timing | boolean | undefined | void>,
-): Promise<void> {
+): Promise<void | false> {
   // What the log says must not end an upkeep.
   const behind = t === "gone" ? 0 : t && (await rowsBehind(t, column).catch(() => undefined));
   const startedAt = Date.now();
@@ -67,7 +67,7 @@ export async function noted(
     throw error;
   }
   if (typeof done === "object" && "startedAt" in done) return void add(kind, undefined, done);
-  if (done === false) return;
+  if (done === false) return false;
   if (kind === "indexes" || kind === "erasure" || done === true) return void add(kind);
   if (!done) return;
   const { merged, deleted } = done;

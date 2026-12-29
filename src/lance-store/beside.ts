@@ -341,10 +341,10 @@ export abstract class LanceBeside extends LanceRewrite {
           t.createIndex(column, { config: this.vectorIndex(), replace: true }),
         );
       const { before } = await this.staying(name, t, Date.now() - KEEP_VERSIONS_MS);
-      await noted(did, { kind: "indexes", table: name, t }, () =>
-        this.pruned(name, t, before, false),
+      const done = await noted(did, { kind: "indexes", table: name, t }, () =>
+        this.pruned(t, before, turn),
       );
-      return true;
+      return done !== false;
     } catch (error) {
       this.untidy = true;
       if (!isConflict(error)) throw error;

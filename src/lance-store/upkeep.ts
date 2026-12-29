@@ -313,6 +313,7 @@ export abstract class LanceUpkeep extends LanceErasure {
       const held = tryLock(this.dir, "upkeep");
       if (!held) return this.leaveLook(outgrown, arrange);
       const turn: Turn = { held, did: took.did };
+      let indexed = false;
       await this.atWork(turn, took, async () => {
         // On a new table, pack the initial batches before the first index takes
         // them in. Moving a freshly indexed prefix while later batches arrive
@@ -325,14 +326,14 @@ export abstract class LanceUpkeep extends LanceErasure {
         }
         // Keep the initial index pass first in the report. Each preparatory
         // move retains its own start time, including when indexing fails.
-        const initial: UpkeepWork[] = [];
+        turn.did = [];
         try {
-          await this.indexFirst(initial);
+          indexed = await this.indexFirst(turn);
         } finally {
-          took.did.unshift(...initial);
+          took.did.unshift(...turn.did);
         }
       });
-      if (!turn.held || this.closed) return;
+      if (!indexed || !turn.held || this.closed) return;
     }
     // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. The step lock
     // is always the first of the two: a drop of tables holds it and waits for the upkeep's.
@@ -385,7 +386,10 @@ export abstract class LanceUpkeep extends LanceErasure {
             }
             alone = next;
           }
-          await this.pruneHeld(turn.did, name, cutoff, true);
+          if ((await this.pruneHeld(turn, name, cutoff, true)) === false) {
+            this.untidy = true;
+            return;
+          }
           await alone.release();
           alone = undefined;
         }
@@ -410,8 +414,9 @@ export abstract class LanceUpkeep extends LanceErasure {
       const low = (t || uncovered) && (await this.disk())?.low;
       if (t) {
         try {
-          if (low) await this.pruneHeld(turn.did, rowsName, cutoff);
-          else {
+          if (low) {
+            if ((await this.pruneHeld(turn, rowsName, cutoff)) === false) return;
+          } else {
             if (now) {
               if (!(await this.splitLarge(turn, rowsName, t))) return;
             } else if (!arranged && !(await this.moves(turn, rowsName, t))) return;
@@ -434,8 +439,13 @@ export abstract class LanceUpkeep extends LanceErasure {
                 await exclusive.release();
               }
             } else {
-              if (await this.behindIndex()) await this.refresh(turn, rowsName, t);
-              if (outgrown.includes(rowsName)) await this.pruneHeld(turn.did, rowsName, cutoff);
+              if ((await this.behindIndex()) && (await this.refresh(turn, rowsName, t)) === false)
+                return;
+              if (
+                outgrown.includes(rowsName) &&
+                (await this.pruneHeld(turn, rowsName, cutoff)) === false
+              )
+                return;
             }
           }
         } finally {
@@ -444,8 +454,9 @@ export abstract class LanceUpkeep extends LanceErasure {
         }
       }
       if (cache && (behind || uncovered || this.short)) {
-        if (low) await this.pruneHeld(turn.did, "vectors", cutoff);
-        else {
+        if (low) {
+          if ((await this.pruneHeld(turn, "vectors", cutoff)) === false) return;
+        } else {
           if (!(await this.splitLarge(turn, "vectors", cache))) return;
           const { before } = await this.staying("vectors", cache, cutoff);
           await noted(turn.did, { kind: "merge", table: "vectors", t: cache }, () =>
@@ -455,7 +466,8 @@ export abstract class LanceUpkeep extends LanceErasure {
       }
       // The work above deleted those of the documents table.
       for (const name of outgrown)
-        if (!t || name !== rowsName) await this.pruneHeld(turn.did, name, cutoff);
+        if ((!t || name !== rowsName) && (await this.pruneHeld(turn, name, cutoff)) === false)
+          return;
       // The copy takes the new files now, so that the files they replace can go.
       if ((t || uncovered || outgrown.length) && this.copy?.savedInCopy) this.copy.soon();
       this.lostUpkeep = false;
@@ -491,18 +503,19 @@ export abstract class LanceUpkeep extends LanceErasure {
    * makes room on a full disk, and does the same work again. If it fails too, its error is the
    * upkeep's.
    */
-  private async indexFirst(did: UpkeepWork[]): Promise<void> {
+  private async indexFirst(turn: Turn): Promise<boolean> {
     const cutoff = Date.now() - KEEP_VERSIONS_MS;
     for (const name of await this.tablesHeld())
       for (let tries = 1; ; tries++)
         try {
-          await this.pruneHeld(did, name, cutoff);
+          if ((await this.pruneHeld(turn, name, cutoff)) === false) return false;
           break;
         } catch (error) {
           // The log's entry for it says that it failed.
           if (!isConflict(error) || tries === BESIDE_TRIES) break;
-          if (!(await this.manyLeft(did, name))) break;
+          if (!(await this.manyLeft(turn.did, name))) break;
         }
+    return true;
   }
 
   /**
