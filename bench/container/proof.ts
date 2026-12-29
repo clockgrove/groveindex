@@ -617,8 +617,10 @@ export async function filtered(
   let moves = 0;
   let searches = 0;
   let during = 0;
+  // A busy machine can hold up a move past the time, so it goes on until there were enough.
+  const going = () => Date.now() < until || moves < 4;
   const mover = async () => {
-    for (let n = 0; Date.now() < until; n = (n + 7) % documents) {
+    for (let n = 0; going(); n = (n + 7) % documents) {
       const group = outAt.has(id(n)) ? "shown" : "hidden";
       (group === "shown" ? outAt : inAt).delete(id(n));
       // By turns as a change to the field alone and as a new version of the document.
@@ -629,7 +631,7 @@ export async function filtered(
     }
   };
   const searcher = async () => {
-    while (Date.now() < until) {
+    while (going()) {
       const start = Date.now();
       const left = new Map([...outAt].filter(([, at]) => at < start));
       const there = [...inAt].filter(([, at]) => at < start);
