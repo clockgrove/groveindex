@@ -72,7 +72,8 @@ test("a server's pictures are decoded in the sandbox, and it goes on meanwhile",
     clearInterval(beat);
   }
   // Decoded here, each takes 400 MB and holds up everything for a second.
-  assert.ok(process.memoryUsage().rss - before < 200e6);
+  const grown = Math.round((process.memoryUsage().rss - before) / 1e6);
+  assert.ok(grown < 200, `it grew by ${grown} MB, held up for at most ${Math.round(longest)} ms`);
   assert.ok(longest < 500, `it was held up for ${Math.round(longest)} ms`);
 
   const small = await drawn(50, 40, 4).png().toBuffer();
