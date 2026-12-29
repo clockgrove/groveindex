@@ -216,6 +216,7 @@ const result = await index.find({
 | `where` | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find). |
 | `filter` | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
 | `mode` | `"hybrid"` (default) [mixes full text and vectors by score](concepts.md#how-a-search-ranks). `"keyword"` uses only full text. `"vector"` uses only vectors. There are no per-signal weights. |
+| `perValue` | Keep the best hits per value of a declared field across all pages. `limit` must be a positive integer. |
 | `minScore` | Keep scores at or above this number. Scores depend on which rankings participate. |
 | `passages` | List up to this many matching passages of each hit, 1 to 20, in its `passages`. |
 | `context` | The most characters of text around its matches each hit returns, up to 200,000, in its `context`. Absent or 0, none. See [context](concepts.md#context). |
@@ -224,6 +225,10 @@ const result = await index.find({
 | `collections` | Taken only by `POST /v1/find` (the client's `findCollections`), which searches these collection names. A collection's own `find` refuses it. |
 | `limit` | The most hits per page. Default 20, or 10 with `context`, or the server maximum if smaller. |
 | `embedQuery` | `false` leaves the words out of every embedder; `true` also sends an example picture or recording to a hosted space. Left out, a space is named in `spacesLeftOut`. `embedWords: false` on `openIndex` turns the words off for the index. |
+
+For example, `await index.find({ words: "lantern", limit: 10, perValue: { field: "kind", limit: 2 } })` returns up to ten hits, with at most two of each kind. Declare the field on every index searched. After fusion and reranking, GroveIndex skips hits whose value has reached its limit and looks further down the rankings. It stops at the [ranking depth](concepts.md#how-a-search-ranks) of 10,000 passages per ranking, so a page can be short even if more matches exist beyond that depth.
+
+A missing value or empty list leaves the hit unlimited. For a `strings` field, each retained hit counts once for each distinct member. If any member has reached the limit, the whole hit is skipped.
 
 In a caller's `filter`, a document without the field matches `!=` for every field type. In a key's or token's base filter a missing value fails every comparison, `!=` included; see [base filters](access.md#base-filters).
 

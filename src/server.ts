@@ -150,6 +150,8 @@ function unrecognized(issues: Issue[]): { path: PropertyKey[]; key: string } | u
 /** Names an unknown key when the body has one, so a misspelled option is not silently dropped. */
 function invalidBodyMessage(issues: Issue[]): string {
   const found = unrecognized(issues);
+  if (!found && issues.some((issue) => issue.path[0] === "perValue"))
+    return "perValue requires a field and a positive integer limit.";
   if (!found) return "The request body is not valid.";
   const where = found.path.length > 0 ? ` at ${found.path.join(".")}` : "";
   return `Unknown key "${found.key}"${where ? where : " in the request body"}.`;

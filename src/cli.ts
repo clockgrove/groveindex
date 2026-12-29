@@ -1488,6 +1488,7 @@ export function build(io: Io): Command {
     .option("--like-id <id>", "an indexed document as an example (repeatable)", collect)
     .option("--where <expr>", "a field filter (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
+    .option("--per-value <field=n>", "keep the best n hits per value of a declared field")
     .option("--passages <n>", "print up to this many matching passages per hit, 1 to 20")
     .option("--context <n>", "print up to this many characters of text around each hit's matches")
     .option(
@@ -1503,6 +1504,7 @@ export function build(io: Io): Command {
           likeId?: string[];
           where?: string[];
           limit?: string;
+          perValue?: string;
           passages?: string;
           context?: string;
           embedQuery?: boolean;
@@ -1526,6 +1528,12 @@ export function build(io: Io): Command {
           ...(o.context !== undefined && { context: parseCount("--context", o.context) }),
           ...(o.embedQuery !== undefined && { embedQuery: o.embedQuery }),
         };
+        if (o.perValue !== undefined) {
+          const [field, count, extra] = o.perValue.split("=");
+          if (!field || !count || extra !== undefined)
+            throw invalid("Expected --per-value field=n.");
+          query.perValue = { field, limit: parseCount("--per-value", count) };
+        }
         // a query sent under "provider-terms" is recorded in the index, so the index opens writable
         const index = await openSurfaceIndex(g, {
           readOnly: !(o.embedQuery !== false && g.allowRetention === true),

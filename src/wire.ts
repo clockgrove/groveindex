@@ -141,6 +141,12 @@ const findQuery = z.strictObject({
   filter: z.array(filterTerm).optional(),
   limit: z.number().int().positive().optional(),
   mode: z.enum(["hybrid", "keyword", "vector"]).optional(),
+  perValue: z
+    .strictObject({ field: z.string(), limit: z.number().int().positive() })
+    .optional()
+    .describe(
+      "Keep at most limit hits per declared field value across all pages after reranking. Documents without a value are unlimited.",
+    ),
   minScore: z.number().optional(),
   include: z.array(z.literal("documentText")).optional(),
   passages: z.number().int().min(1).max(20).optional(),

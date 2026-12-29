@@ -14,6 +14,7 @@ import { GroveIndexError } from "./errors.ts";
 import { RRF_K, fuseGroups, poolFor } from "./find.ts";
 import { signalOrder } from "./signals.ts";
 import { sharingWords } from "./query-words.ts";
+import { perValue } from "./per-value.ts";
 import { searchPage } from "./search-page.ts";
 import { withEmbedWords } from "./word-preference.ts";
 import { checkOwn } from "./own.ts";
@@ -126,6 +127,7 @@ async function searchIndexes(
     const together = first.findTogether?.(indexes, { ...query, ...readOptions() });
     if (together) return together;
   }
+  const keep = perValue(query.perValue);
   const described = await settleReads(indexes.map(searchable));
   const access = query.filter?.filter((term) => term.access);
   const base = described[0]!;
@@ -229,7 +231,7 @@ async function searchIndexes(
     const hits: IndexHit[] = [];
     let skip = page.offset;
     for (const [at, result] of results.entries()) {
-      const total = result.merge?.total;
+      const total = keep ? undefined : result.merge?.total;
       if (total !== undefined && skip >= total) {
         skip -= total;
         continue;
@@ -245,23 +247,39 @@ async function searchIndexes(
         skip = 0;
       }
       for (;;) {
-        const start = Math.min(skip, chunk.hits.length);
-        skip -= start;
-        const end = start + page.limit - hits.length;
-        for (const hit of chunk.hits.slice(start, end))
-          hits.push({ ...hit, rank: page.offset + hits.length + 1 });
-        if (hits.length === page.limit) {
-          const more =
-            chunk.nextCursor !== undefined ||
-            end < chunk.hits.length ||
-            results.slice(at + 1).some((r) => r.hits.length);
-          return {
-            hits,
-            ...left,
-            fresh,
-            indexes: freshness,
-            ...(more && { nextCursor: String(page.offset + hits.length) }),
-          };
+        if (keep) {
+          for (const hit of chunk.hits) {
+            if (!keep(hit.fields)) continue;
+            if (skip > 0) skip--;
+            else if (hits.length === page.limit)
+              return {
+                hits,
+                ...left,
+                fresh,
+                indexes: freshness,
+                nextCursor: String(page.offset + hits.length),
+              };
+            else hits.push({ ...hit, rank: page.offset + hits.length + 1 });
+          }
+        } else {
+          const start = Math.min(skip, chunk.hits.length);
+          skip -= start;
+          const end = start + page.limit - hits.length;
+          for (const hit of chunk.hits.slice(start, end))
+            hits.push({ ...hit, rank: page.offset + hits.length + 1 });
+          if (hits.length === page.limit) {
+            const more =
+              chunk.nextCursor !== undefined ||
+              end < chunk.hits.length ||
+              results.slice(at + 1).some((r) => r.hits.length);
+            return {
+              hits,
+              ...left,
+              fresh,
+              indexes: freshness,
+              ...(more && { nextCursor: String(page.offset + hits.length) }),
+            };
+          }
         }
         if (!chunk.nextCursor || !chunk.hits.length) break;
         chunk = await result.index.find({
@@ -286,6 +304,7 @@ async function searchIndexes(
     for (const hit of fused(read, query, examples.length, base)) {
       if (seen.has(docKey(hit))) continue;
       seen.add(docKey(hit));
+      if (keep && (hit.score < (query.minScore ?? -Infinity) || !keep(hit.fields))) continue;
       merged.push({ ...hit, rank: merged.length + 1 });
     }
     const more = results.some((r) => r.nextCursor !== undefined || r.hits.length > depth);
