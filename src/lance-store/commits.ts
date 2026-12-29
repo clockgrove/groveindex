@@ -345,9 +345,11 @@ export abstract class LanceCommits extends LanceCached {
         .query()
         .where(`key IN (${sqlList([...parents.keys()])})`)
         .toArray()) {
+        const fields = this.readFields(parent);
         for (const segment of parents.get(parent.key)!) {
           const view = {
             ...parent,
+            ...fields,
             key: segment.key,
             view: segment.view,
             viewAnchor: segment.anchor ? JSON.stringify(segment.anchor) : null,

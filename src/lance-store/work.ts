@@ -53,7 +53,7 @@ async function rowsBehind(t: Lance.Table, column?: string): Promise<number | und
   const stats = index && (await t.indexStats(index.name));
   if (column !== undefined) return vectorsBehind(t, column, stats);
   if (index?.columns[0] !== "_searchText" || !stats?.numUnindexedRows)
-    return stats?.numUnindexedRows ?? 0;
+    return index ? stats?.numUnindexedRows : 0;
   // Fragment statistics include bookkeeping rows that have no searchable text.
   return Math.min(stats.numUnindexedRows, await t.countRows("_searchText IS NOT NULL"));
 }

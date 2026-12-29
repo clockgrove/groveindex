@@ -452,12 +452,15 @@ for (const delayed of [false, true]) {
         },
       },
     });
-    const { index, release, rows } = await folder(t, { spaces: [audio] });
+    const { index, release, rows } = await folder(t, {
+      spaces: [audio],
+      fields: { tags: "strings" },
+    });
     release();
     try {
       const bytes = Buffer.from(spokenWav("crimson orchard")).toString("base64");
       const { job } = await index.submit({
-        documents: { id: "clip", bytes, mediaType: "audio/wav" },
+        documents: { id: "clip", bytes, mediaType: "audio/wav", fields: { tags: ["a", "b"] } },
       });
       if (delayed) await wordsOnly(index, job);
       hold.resolve();
@@ -465,6 +468,7 @@ for (const delayed of [false, true]) {
       const views = (await rows())
         .filter((r) => /#s\d+\.\d+$/.test(r.key))
         .sort((a, b) => a.key.localeCompare(b.key));
+      for (const view of views) assert.deepEqual(Array.from(view.tags), ["a", "b"]);
       assert.deepEqual(
         views.map((r) => [JSON.parse(r.viewAnchor), Array.from(r[vectorColumn(audio.id)])]),
         [

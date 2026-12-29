@@ -77,6 +77,15 @@ export abstract class LanceReads extends LanceRoom {
     return t.countRows(this.parts(where));
   }
 
+  protected readFields(o: Record<string, unknown>): Record<string, unknown> {
+    const fields: Record<string, unknown> = {};
+    for (const [n, type] of Object.entries(this.layout.fields)) {
+      if (!present(o[n])) continue;
+      fields[n] = type === "strings" ? Array.from(o[n] as Iterable<string>) : o[n];
+    }
+    return fields;
+  }
+
   protected toRow(o: Record<string, unknown>): StoredRow {
     checkDeadline();
     const list = (v: unknown) => (v as { toArray(): ArrayLike<unknown> }).toArray();
@@ -93,12 +102,7 @@ export abstract class LanceReads extends LanceRoom {
         continue;
       r[n] = o[n];
     }
-    const fields: Record<string, unknown> = {};
-    for (const [n, type] of Object.entries(this.layout.fields)) {
-      if (!present(o[n])) continue;
-      fields[n] = type === "strings" ? Array.from(list(o[n])) : o[n];
-    }
-    r.fields = fields;
+    r.fields = this.readFields(o);
     if (present(o._searchText) && o._searchText !== o.text) r.searchText = o._searchText;
     if (present(o.viewKind)) r.viewKind = o.viewKind;
     if (present(o.viewAnchor)) r.anchor = JSON.parse(o.viewAnchor as string);
