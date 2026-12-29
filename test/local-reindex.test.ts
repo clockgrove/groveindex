@@ -183,6 +183,27 @@ test("local reindex 5 catches up the kept table on back and drops it on finish",
   await assert.rejects(index.controlReindex("back"), { code: "conflict" });
 });
 
+test("local reindex 5 keeps concurrent saves during back", async (t) => {
+  const { open, first } = await folder(t);
+  const index = await open();
+  await index.put(notes[0]!);
+  await index.controlReindex("start");
+  await reaches(index, "switched");
+
+  const ids = Array.from({ length: 60 }, (_, i) => `save-${i}`);
+  await index.controlReindex("back");
+  const saves = await Promise.allSettled(
+    ids.map((id) => index.put({ id, markdown: `Lantern ${id}` })),
+  );
+  await reaches(index, "switched");
+  assert.equal((await index.status()).recordedEmbedder?.id, first.id);
+  for (const [i, save] of saves.entries()) {
+    if (save.status === "rejected") throw save.reason;
+    assert.deepEqual(save.value.writtenIds, [ids[i]]);
+  }
+  assert.deepEqual((await index.heldDocuments({ ids })).ids.sort(), ids.sort());
+});
+
 test("local reindex 6 closes after one batch and resumes without repeating it", async (t) => {
   const { open, second } = await folder(t);
   const index = await open();
