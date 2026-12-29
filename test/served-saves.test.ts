@@ -9,9 +9,9 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
-import { note } from "./helpers/saved-in-copy.ts";
 
 const timeout = 300_000;
+const note = (id: string) => ({ id, markdown: `${id} is a note about a lantern` });
 
 /** An embedder whose call for a text with `held` in it waits until the test lets it go. */
 class Held extends ScriptedEmbedder {
