@@ -108,7 +108,7 @@ export async function pastNoVectors<T>(
       if (tries === 3) return false;
     }
     // A touch replaces the latest version, which a search may still be reading.
-    if (cutoff) {
+    if (cutoff > 0) {
       const last = (await t.listVersions()).reduce((a, b) => (a.version > b.version ? a : b));
       cutoff = Math.min(cutoff, last.timestamp.getTime());
     }
@@ -144,7 +144,7 @@ const optimized = ({ compaction, prune }: Lance.OptimizeStats): Optimized => ({
   deleted: prune.oldVersionsRemoved > 0 || prune.bytesRemoved > 0,
 });
 
-export const foundNoVectors = (error: unknown) =>
+const foundNoVectors = (error: unknown) =>
   error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
 
 export const isConflict = (error: unknown) =>

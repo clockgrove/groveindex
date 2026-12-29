@@ -501,7 +501,8 @@ export abstract class LanceUpkeep extends LanceErasure {
    * saves. A table where it fails, or loses each time, keeps no other from its turn, and does not
    * end the upkeep: the deletion under the step lock comes next. It clears what the failure left,
    * makes room on a full disk, and does the same work again. If it fails too, its error is the
-   * upkeep's.
+   * upkeep's. A vectorless batch that could not be advanced is left for a later
+   * look instead, before the locked sweep.
    */
   private async indexFirst(turn: Turn): Promise<boolean> {
     const cutoff = Date.now() - KEEP_VERSIONS_MS;
