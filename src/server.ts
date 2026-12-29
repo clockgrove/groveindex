@@ -1280,17 +1280,22 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   if (o.shared) {
     const shared = o.shared;
     let connections = 0;
+    let generation = 0;
     let armed = false;
     const check = async () => {
       if (!armed || connections || stopping) return;
+      // A newer connection can submit another job while this check awaits the old one.
+      const seen = generation;
       if (inProgress || sending)
         await new Promise<void>((resolve) => {
           idle = resolve;
         });
       await tenant.untilIdle();
-      if (!connections && !inProgress && !sending && !stopping) shared.stop();
+      if (seen === generation && !connections && !inProgress && !sending && !stopping)
+        shared.stop();
     };
     server.on("connection", (socket) => {
+      generation++;
       connections++;
       socket.once("close", () => {
         connections--;

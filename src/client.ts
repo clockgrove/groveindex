@@ -242,7 +242,7 @@ type ClientFetch = (
   },
 ) => Promise<ClientResponse>;
 
-// Keep Node dependencies out of web bundles and load the dispatcher only on the first request.
+/** @internal Keep Node dependencies out of web bundles and load the dispatcher only on the first request. */
 export function socketTransport(socketPath: string, disconnected?: () => void) {
   const moduleName = "undici";
   async function connect() {
@@ -439,6 +439,7 @@ export class GroveIndexClient<Options extends GroveIndexClientOptions = GroveInd
     await this.request("DELETE", `${SNAPSHOTS_PATH}/${encodeURIComponent(id)}`);
   }
 
+  /** @internal */
   protected readonly transportFailure: "remote_failed" | "unavailable" = "remote_failed";
 
   private async request<T>(

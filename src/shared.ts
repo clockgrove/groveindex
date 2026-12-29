@@ -128,6 +128,14 @@ async function address(o: SharedOptions, version: string) {
   const keys: NodeJS.ProcessEnv = Object.create(null);
   for (const [name, value] of Object.entries(settings))
     if (name.endsWith("KeyEnv") && typeof value === "string") keys[value] = env[value];
+  if (
+    [settings.embedder, settings.space, settings.reranker].some((name) =>
+      name?.startsWith("cloudflare/"),
+    )
+  ) {
+    keys.CLOUDFLARE_ACCOUNT_ID = env.CLOUDFLARE_ACCOUNT_ID;
+    keys.CLOUDFLARE_GATEWAY_ID = env.CLOUDFLARE_GATEWAY_ID;
+  }
   // Keep the starter's environment, replacing GroveIndex defaults used by lower layers
   // with their values at open, including on a later restart.
   for (const name of Object.keys(env)) if (name.startsWith("GROVEINDEX_")) delete env[name];
@@ -174,6 +182,13 @@ async function connect(base: string) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) return;
     throw error;
   }
+  if (
+    !record?.socket ||
+    typeof record.socket !== "string" ||
+    !record.key ||
+    typeof record.key !== "string"
+  )
+    return;
   let gone = false;
   const transport = socketTransport(record.socket, () => {
     gone = true;
@@ -270,7 +285,7 @@ export async function sharedClient(
   o: SharedOptions,
   Client: new (options: GroveIndexClientOptions) => GroveIndexClient,
   version = packageVersion,
-) {
+): Promise<GroveIndexClient & { close(): Promise<void> }> {
   const { start, env } = await address(o, version);
   let current = await acquire(start, env);
   let opening: ReturnType<typeof acquire> | undefined;
