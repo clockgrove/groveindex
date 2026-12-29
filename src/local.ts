@@ -236,7 +236,10 @@ export class LocalIndex implements Index {
   }
 
   /** Opens a caller's folder. A server coordinates its own readers and writers. */
-  static async openFolder({ next, ...o }: LocalOptions): Promise<LocalIndex> {
+  static async openFolder({
+    next,
+    ...o
+  }: import("./local/options.ts").LocalIndexOptions): Promise<LocalIndex> {
     const first = await LocalIndex.open(o);
     const store = first.lanceStore;
     let second: LocalIndex | undefined;
@@ -262,14 +265,15 @@ export class LocalIndex implements Index {
       if (store.layout.rowsName === other.layout.rowsName)
         throw invalid("next must name different embedders.");
       other.sharesUndeleted(store);
-      if (kept && !(await store.counts(other.layout.rowsName)))
-        throw invalid("Neither set of embedders matches the current folder.");
-      if (await store.counts(other.layout.rowsName)) {
+      const switched = await store.counts(other.layout.rowsName);
+      const copy = o.store && "dir" in o.store ? o.store.copy : undefined;
+      if (kept && !switched) throw invalid("Neither set of embedders matches the current folder.");
+      if (switched) {
         await first.becomeReader();
-        await second.becomeWriter();
-        return second.changingWith(first);
+        await second.becomeWriter(copy);
+        return second.changingWith(first, copy);
       }
-      return first.changingWith(second);
+      return first.changingWith(second, copy);
     } catch (error) {
       await Promise.all([first.close(), second?.close()]);
       throw error;
@@ -277,7 +281,7 @@ export class LocalIndex implements Index {
   }
 
   /** Keep calls on their original reader until they end, even across a switch. */
-  private changingWith(other: LocalIndex): LocalIndex {
+  private changingWith(other: LocalIndex, copy?: CopySettings): LocalIndex {
     let current: LocalIndex = this;
     let waiting: Promise<void> | undefined;
     let closing: Promise<void> | undefined;
@@ -295,13 +299,15 @@ export class LocalIndex implements Index {
         },
         switched: async () => {
           const before = current;
+          const resume = !!before.state.opened;
           await before.becomeReader();
           other.reopen();
-          await other.becomeWriter();
+          await other.becomeWriter(copy);
           before.lanceStore!.reindex = undefined;
           current = other;
           other = before;
           watch();
+          if (resume && !closing) await current.jobs();
         },
       });
     };

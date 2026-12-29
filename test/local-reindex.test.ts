@@ -3,7 +3,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { LocalIndexOptions } from "../src/local.ts";
+import { pausedJob } from "./helpers/jobs.ts";
+import type { LocalIndex as Opened, LocalIndexOptions } from "../src/local.ts";
 import { type LocalIndex, openIndex } from "../src/open-index.ts";
 import { waitForJob } from "../src/portable.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -144,6 +145,7 @@ test("local reindex 4 reads a PNG from the blob source and switches automaticall
   const index = await open({ next, blobSource: { uri } });
   await fill(index);
   await index.put(picture);
+  assert.deepEqual((await index.reindex()).missing, { documents: 1, ids: [picture.id] });
   await writeFile(join(uri, "sha256", sha256Hex(png)), png);
   assert.equal((await index.reindex()).missing, undefined);
   await index.controlReindex("start");
@@ -207,7 +209,7 @@ test("local reindex 7 adds, replaces and removes a secondary text space", async 
     await index.controlReindex("start");
     await reaches(index, "switched");
     assert.deepEqual(
-      (await index.status()).recordedEmbedders.map((e) => e.id),
+      (await index.describe()).spaces.map((e) => e.id),
       [first, ...target].map((e) => e.id),
     );
     const hit = (await index.find({ words: "herons" })).hits[0];
@@ -232,4 +234,29 @@ test("local reindex 8 opening the earlier table explains how to go back", async 
   });
   const both = await open();
   assert.equal((await both.status()).recordedEmbedder?.id, "second");
+});
+
+test("local reindex reads waiting files before the source and checks the source view hash", async (t) => {
+  const { open, next } = await folder(t);
+  const other = Buffer.from("another image");
+  const loads: string[] = [];
+  const index = await open({
+    next,
+    source: {
+      list: async () =>
+        [picture.id, "other"].map((id) => ({ id, path: id, uri: "doc://" + id, version: "1" })),
+      load: async ({ id }) => {
+        loads.push(id);
+        return { bytes: other, views: [{ view: "original", image: other }] };
+      },
+    },
+  });
+  await index.put([picture, { ...picture, id: "other", bytes: other.toString("base64") }]);
+  const jobs = await (index as Opened).queue();
+  await pausedJob(jobs, { ...picture, id: "waiting" });
+  assert.equal((await index.reindex()).missing, undefined);
+  assert.deepEqual(loads, ["other"]);
+  await index.controlReindex("start");
+  await reaches(index, "switched");
+  assert.deepEqual(loads, ["other", "other"]);
 });

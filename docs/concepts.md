@@ -108,7 +108,9 @@ A document with an undeclared field, or a value of the wrong type, is refused wi
 - **A field no longer declared** is ignored. Its values are there again when it is declared again, except on documents written or patched in between.
 - **A field declared with another type** is refused with [`invalid_input`](errors.md), which names it. Give the new field another name.
 
-Other embedders need the documents again: `sync({ …, rebuild: true })`. Documents added with `put` are not carried over, so put them again.
+A [change of embedders](operations.md#change-the-embedder) keeps text from every origin, including documents added with `put`, `submit` and `sync`. The index embeds that text again. Client-supplied vectors do not carry over. Passage boundaries can change because the index cuts a passage again only if it is too long for the next embedder.
+
+For pictures, sound and video, the index first uses vectors already made for the next embedder. It then looks for the bytes in the blob source, files of waiting jobs and the collection's source, in that order. Pushed documents whose media cannot be recovered appear under `missing`. Send their media again. Searches by meaning during the build need the current embedder to load.
 
 ## Spaces, embedders and transcribers
 
