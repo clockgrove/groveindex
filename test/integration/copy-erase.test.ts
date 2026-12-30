@@ -31,7 +31,7 @@ import { ledgerOf } from "../helpers/copied-folder.ts";
 import { filesOf, forms } from "../helpers/erased.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 import { picture, pictures } from "../helpers/pictures.ts";
-import { until } from "../helpers/until.ts";
+import { reached, until } from "../helpers/until.ts";
 
 const WORD = "zebrafishpassphrase";
 const timeout = 300_000;
@@ -766,7 +766,7 @@ test("the copy deletes no object that is not its own, and starts in no place tha
   assert.equal(store.copy!.status().lacking, 3);
   s3.onPut(undefined);
   held.resolve();
-  assert.ok(await store.copy!.reach());
+  await reached(t, store.copy!);
   assert.equal(store.copy!.status().lacking, 0);
   for (const name of ["own/their-report.pdf", "own/backups/monday.tar"])
     await bucket.client.send(new PutObjectCommand({ ...bucket.target(name), Body: "theirs" }));
@@ -843,7 +843,7 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
     { id: "gone", markdown: `${WORD} gone, about bridges` },
   ]);
   // A close gives the copy one try, and a slow bucket can fail it.
-  await until(() => first.store.copy!.reach());
+  await reached(t, first.store.copy!);
   await first.index.close();
   assert.equal((await current()).erasures, undefined);
   // What the writer before left: an object that `current` does not name, as after a kill between
@@ -860,13 +860,13 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
   const before = await tables();
   const quiet = await open(await adopted());
   // Its first publish has nothing to send, and deletes what the record does not name.
-  assert.ok(await quiet.store.copy!.reach());
+  await reached(t, quiet.store.copy!);
   assert.equal(
     (await objects()).some(({ name }) => name === "copy/queue/stray"),
     false,
   );
   assert.equal((await quiet.index.finishRemoval()).complete, true);
-  await quiet.published();
+  await reached(t, quiet.store.copy!, true);
   assert.deepEqual(await tables(), before);
 
   // A removal's rows go after a publish has cut the ledger and before it reads the tables, and
@@ -924,7 +924,7 @@ test("a value that a patch took out is erased by the folder that takes the copy 
   ]);
   await first.index.patch("kept", { owner: "someone" });
   // A close gives the copy one try, and a slow bucket can fail it.
-  await until(() => first.store.copy!.reach());
+  await reached(t, first.store.copy!);
   await first.index.close();
   // The copy's ledger records it, so the folder that takes over erases this and nothing else.
   assert.equal((await current()).erasures, undefined);

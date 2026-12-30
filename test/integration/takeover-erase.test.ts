@@ -11,7 +11,7 @@ import { ScriptedEmbedder } from "../../src/scripted.ts";
 import { noBucket, throughBucket } from "../helpers/bucket.ts";
 import { filesOf, forms } from "../helpers/erased.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
-import { until } from "../helpers/until.ts";
+import { reached, until } from "../helpers/until.ts";
 
 const WORD = "zebrafishpassphrase";
 
@@ -58,9 +58,10 @@ test("a server that took the copy over says a removal is complete only once no f
 
   const writer = await open(old, { copy });
   t.after(() => writer.close());
-  const published = () => (writer as unknown as { store: LanceStore }).store.copy!.reach(true);
+  const published = () =>
+    reached(t, (writer as unknown as { store: LanceStore }).store.copy!, true);
   await writer.put([...notes, { id: "secret", markdown: `${WORD} about bridges` }]);
-  assert.ok(await published());
+  await published();
 
   let next: LocalIndex | undefined;
   const follower = await Follower.start(
@@ -79,7 +80,7 @@ test("a server that took the copy over says a removal is complete only once no f
   await writer.remove(["secret"]);
   for (let looks = 0; !(await writer.finishRemoval({ now: true })).complete; looks++)
     assert.ok(looks < 5, "the removal completes");
-  assert.ok(await published());
+  await published();
   assert.deepEqual(await holding(old), []);
   const { tables } = (await (await fetch(`${s3.url}/copy/current`)).json()) as Current;
   await until(async () => isDeepStrictEqual(follower.applied.record.tables, tables));
