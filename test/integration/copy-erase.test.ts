@@ -842,6 +842,8 @@ test("a takeover writes nothing again when no removal is open, and erases a remo
     ...ordinary.slice(0, 3),
     { id: "gone", markdown: `${WORD} gone, about bridges` },
   ]);
+  // A close gives the copy one try, and a slow bucket can fail it.
+  await until(() => first.store.copy!.reach());
   await first.index.close();
   assert.equal((await current()).erasures, undefined);
   // What the writer before left: an object that `current` does not name, as after a kill between
@@ -921,6 +923,8 @@ test("a value that a patch took out is erased by the folder that takes the copy 
     { id: "kept", markdown: "about bridges", fields: { owner: WORD } },
   ]);
   await first.index.patch("kept", { owner: "someone" });
+  // A close gives the copy one try, and a slow bucket can fail it.
+  await until(() => first.store.copy!.reach());
   await first.index.close();
   // The copy's ledger records it, so the folder that takes over erases this and nothing else.
   assert.equal((await current()).erasures, undefined);
