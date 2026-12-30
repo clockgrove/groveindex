@@ -494,23 +494,7 @@ export class Tenant {
         serverScope(
           async () => {
             for (const [collection, index] of tenant.indexes) {
-              if (!(index instanceof LocalIndex) || !index.durable) continue;
-              const jobs = await index.queue({
-                ...(tenant.blobs && { blobs: tenant.blobs }),
-                ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
-              });
-              tenant.working.set(index, jobs);
-              const store = index.lanceStore!;
-              store.onBeside = o.onBeside;
-              store.onUpkeep = o.onUpkeep;
-              // The copy of an index that was opened before the server has no hook yet.
-              if (store.copy) store.copy.onPublished = o.onPublished;
-              store.onUndeleted = o.onUndeleted;
-              if (o.onDamage)
-                store.onDamage = (table) => {
-                  const { copy } = store;
-                  o.onDamage!(table, copy?.savedInCopy ? () => copy.askRepair(table) : undefined);
-                };
+              await tenant.prepareJobs(collection, index, o);
             }
             tenant.background = AsyncResource.bind(() => {
               for (const jobs of tenant.working.values()) jobs.start();
@@ -760,6 +744,43 @@ export class Tenant {
     } finally {
       over.abort();
     }
+  }
+
+  private async prepareJobs(collection: string, index: Index, o: TenantOptions) {
+    if (!(index instanceof LocalIndex) || !index.durable) return;
+    const jobs = await index.queue({
+      ...(this.blobs && { blobs: this.blobs }),
+      ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
+    });
+    this.working.set(index, jobs);
+    const store = index.lanceStore!;
+    store.onBeside = o.onBeside;
+    store.onUpkeep = o.onUpkeep;
+    // The copy of an index that was opened before the server has no hook yet.
+    if (store.copy) store.copy.onPublished = o.onPublished;
+    store.onUndeleted = o.onUndeleted;
+    if (o.onDamage)
+      store.onDamage = (table) => {
+        const { copy } = store;
+        o.onDamage!(table, copy?.savedInCopy ? () => copy.askRepair(table) : undefined);
+      };
+  }
+
+  /** Called under queued() so simultaneous opens cannot install two job runners. */
+  async attach(collection: string, index: Index, o: TenantOptions) {
+    const first = this.indexes.values().next().value;
+    if (
+      !(first instanceof LocalIndex) ||
+      !first.sharesStore(index) ||
+      !(index instanceof LocalIndex) ||
+      index.collection !== collection
+    )
+      throw new GroveIndexError("invalid_input", "Expected a collection of this folder.");
+    await index.warm();
+    await this.prepareJobs(collection, index, o);
+    if (index.lanceStore) this.stores.add(index.lanceStore);
+    this.indexes.set(collection, index);
+    this.working.get(index)?.start();
   }
 
   private changing(): LocalIndex {

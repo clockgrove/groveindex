@@ -26,6 +26,7 @@ import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
 import type { PutDocument } from "./contract/documents.ts";
 import { heldByKind, mediaKinds } from "./held-views.ts";
+import { checkFields, type Fields } from "./store.ts";
 import type { Index } from "./contract/index-interface.ts";
 import type { IngestJobAction, SourceReference } from "./contract/jobs.ts";
 import type { IndexStatus, ServerRun } from "./contract/status.ts";
@@ -175,7 +176,15 @@ export interface ServerOptions
   clockSkewS?: number;
   socket?: string;
   /** @internal Arms automatic shutdown once the starter has connected or gone away. */
-  shared?: { armed: Promise<void>; stop(): void };
+  shared?: {
+    armed: Promise<void>;
+    stop(): void;
+    open?(
+      collection: string,
+      fields: Fields,
+      attach: (index: Index) => Promise<void>,
+    ): Promise<void>;
+  };
   host?: string;
   /** False opens no port; the caller passes requests to the server's `fetch`. */
   listen?: boolean;
@@ -538,7 +547,7 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         : "The index was found damaged. The server starts again and restores it from its copy.",
       { hint: "Send the request again in a moment." },
     );
-  const tenant = await Tenant.open({
+  const tenantOptions: TenantOptions = {
     ...o,
     onDamage: async (table, repair) => {
       repairing = o.onDamaged !== undefined && ((await repair?.()) ?? false);
@@ -594,7 +603,8 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
         usage: op.usage,
       });
     },
-  });
+  };
+  const tenant = await Tenant.open(tenantOptions);
   const forbidden = () => fail("forbidden", "The key does not permit this request.", 403);
   const fail = (code: GroveIndexError["code"], message: string, status: number, details = {}) =>
     Response.json(errorBody(new GroveIndexError(code, message, { details })), { status });
@@ -818,6 +828,27 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     const { scope, baseFilter } = c.var.key;
     return (scope === "write" && !baseFilter ? forWrites : forReads)(c, next);
   });
+  const openShared = o.shared?.open;
+  if (openShared) {
+    app.post("/shared/open", async (c) => {
+      const key = c.var.key;
+      if (key.scope !== "write" || key.baseFilter || key.collections || key.token)
+        return forbidden();
+      const { collection, fields } = await c.req.json();
+      if (
+        typeof collection !== "string" ||
+        !fields ||
+        typeof fields !== "object" ||
+        Array.isArray(fields)
+      )
+        return fail("invalid_input", "Expected a collection and its fields.", 400);
+      checkFields(fields);
+      await tenant.queued(() =>
+        openShared(collection, fields, (index) => tenant.attach(collection, index, tenantOptions)),
+      );
+      return c.json({});
+    });
+  }
   // A server that stands by answers searches. What only the writer knows or does goes to it.
   app.use("*", async (c, next) => {
     const { operation: op } = asked(c.req.path, c.req.method);
