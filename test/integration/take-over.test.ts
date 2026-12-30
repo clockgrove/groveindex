@@ -52,7 +52,7 @@ async function host(t: TestContext, real: ReturnType<typeof realBucket>) {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const peers: string[] = [];
-  const start = async (flags?: string[], env: Record<string, string> = {}) => {
+  const start = async (flags?: string[], env: Record<string, string> = {}, clock = false) => {
     const backup = ["--backup", `${s3.root}/backup`];
     flags ??= [
       ...backup,
@@ -62,11 +62,17 @@ async function host(t: TestContext, real: ReturnType<typeof realBucket>) {
       ...peers.flatMap((peer) => ["--peer", peer]),
     ];
     const copy = ["--copy", `${s3.root}/copy`, "--copy-endpoint", s3.endpoint];
-    return serveProcess(t, ["--index", dir, ...copy, "--port", String(port), ...flags], {
-      AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
-      AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
-      ...env,
-    });
+    return serveProcess(
+      t,
+      ["--index", dir, ...copy, "--port", String(port), ...flags],
+      {
+        AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
+        AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
+        ...env,
+      },
+      ".",
+      clock,
+    );
   };
   const ok = (path: string) =>
     fetch(`${url}${path}`).then(
@@ -319,11 +325,11 @@ test("a server that finds its files damaged leaves the index to the other one, a
   }
   await missed(b, second);
   assert.equal(second.child.exitCode, 75);
-  const last = await b.start();
+  const last = await b.start(undefined, {}, true);
   const reason = async () => (await fetch(`${last.url}/readyz`)).text();
   await until(async () => (await b.writes()) && (await reason()).includes("store_corrupt"), TAKEN);
-  // It stays the writer, which a rebuild needs, and does not end again.
-  await sleep(SILENT);
+  // With no peer left, advance this writer through a silence window of checks.
+  await last.copyClock("silence");
   await search(b);
   assert.equal(await b.writes(), true);
   assert.equal(last.child.exitCode, null);

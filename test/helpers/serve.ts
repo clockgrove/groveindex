@@ -76,7 +76,9 @@ async function start(
   );
   try {
     const { url } = JSON.parse((await address.promise).split("\n", 1)[0]!) as { url: string };
-    const copyClock = async (command: "step" | "expire" | "expireAfterStep" | "idle" | "looks") => {
+    const copyClock = async (
+      command: "step" | "expire" | "expireAfterStep" | "idle" | "looks" | "silence",
+    ) => {
       const answer = once(child, "message");
       child.send(command);
       const [error] = await answer;

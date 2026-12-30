@@ -1,6 +1,8 @@
 // Loaded in the server process by serveProcess. Only the confirmation timer is
 // movable. Bucket requests, lock acquisition and the caller keep their own limits.
 import assert from "node:assert/strict";
+import { PULSE_MS } from "../../src/bucket-copy.ts";
+import { SILENT_MS } from "../../src/take-over.ts";
 import { FolderCopy } from "../../src/folder-copy.ts";
 import { until } from "./until.ts";
 
@@ -42,6 +44,11 @@ FolderCopy.prototype["inTime"] = async function (...args) {
 async function run(command: string) {
   if (command === "step") {
     offset += 20_000;
+  } else if (command === "silence") {
+    for (let elapsed = 0; elapsed <= SILENT_MS; elapsed += PULSE_MS) {
+      offset += PULSE_MS;
+      await folder["sign"]();
+    }
   } else if (command === "expire" || command === "expireAfterStep") {
     await until(async () => pending.size > 0);
     for (const [timer, ms] of pending) {

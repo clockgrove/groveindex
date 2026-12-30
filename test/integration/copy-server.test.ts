@@ -364,7 +364,7 @@ test("a damaged index whose copy trails behind is not replaced by itself, and sp
   assert.match(error.hint!, /gidx adopt/);
   await until(async () => output.includes('"damaged"'));
   assert.match(output, /"event":"damaged","table":"documents_[^"]+","repair":false/);
-  assert.equal((await fetch(`${server.url}/readyz`)).status, 503);
+  assert.equal((await refused(server.client.put(note("c")))).code, "store_corrupt");
   assert.equal(server.child.exitCode, null);
   assert.deepEqual((await current())!.tables, before);
   await server.stop();
