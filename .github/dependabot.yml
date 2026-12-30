@@ -3,6 +3,7 @@
 # github-actions and .github/ merge without review (dependabot-automerge.yml).
 # Rendered by the clockgrove repository standard (~/work/ops/repo-standard.sh files) from the manifests here;
 # render it again when a manifest or lockfile appears in a new directory.
+# The ignore lists and the biome and pinned-elsewhere groups are this repository's own: keep them when rendering again.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -49,11 +50,11 @@ updates:
       biome:
         applies-to: version-updates
         patterns: ["@biomejs/biome"]
-      # pnpm-workspace.yaml patches this exact version, so a person finishes the update. Kept out of the group below,
-      # which merges by itself.
+      # pnpm-workspace.yaml patches this exact Transformers, so a person finishes the update. The tokenizers move with
+      # it: one counts what the other embeds. Kept out of the group below, which merges by itself.
       pinned-elsewhere:
         applies-to: version-updates
-        patterns: ["@huggingface/transformers"]
+        patterns: ["@huggingface/transformers", "@huggingface/tokenizers"]
       minor-and-patch:
         applies-to: version-updates
         patterns: ["*"]
