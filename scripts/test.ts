@@ -9,7 +9,9 @@
  * environment.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { globSync, readFileSync } from "node:fs";
+import { globSync, mkdtempDisposableSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { cloudflare } from "../bench/container/r2.ts";
 
 const BUCKET = "groveindex-tests";
@@ -113,9 +115,12 @@ const reporters = ["spec", new URL("./failures.ts", import.meta.url).href].flatM
   `--test-reporter=${reporter}`,
   "--test-reporter-destination=stdout",
 ]);
+// Share compiled modules across test files and their Node children for this run.
+using cache = mkdtempDisposableSync(join(tmpdir(), "gidx-test-"));
+env.NODE_COMPILE_CACHE = cache.path;
 const run = spawnSync(
   process.execPath,
   ["--test", "--test-concurrency=2", ...reporters, ...files],
   { stdio: "inherit", env },
 );
-process.exit(run.status ?? 1);
+process.exitCode = run.status ?? 1;

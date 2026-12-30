@@ -593,6 +593,7 @@ test("a server that saves in its copy has a clean folder when a removal is compl
 
 test("a server that saves in its copy deletes a replaced file after two minutes, once no search reads it", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { dir, copy, open } = await place(t);
   const { index, store } = await open(dir, { ...copy, savedInCopy: true });
@@ -632,6 +633,7 @@ test("a server that saves in its copy deletes a replaced file after two minutes,
 
 test("a removal resumed after a conflict lets a search by example take the lock", {
   timeout,
+  skip: noBucket,
 }, async (t) => {
   const { dir, copy, open } = await place(t);
   const { index, store } = await open(dir, { ...copy, savedInCopy: true });
