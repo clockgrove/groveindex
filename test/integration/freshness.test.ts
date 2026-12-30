@@ -350,7 +350,7 @@ describe("the write lock", () => {
     });
     const store = await tempDir("store");
     try {
-      const writer = join(import.meta.dirname, "fixtures/writer.ts");
+      const writer = join(import.meta.dirname, "../fixtures/writer.ts");
       const results = await Promise.all(
         [one, two, one].map((tree) => run(process.execPath, [writer, store, tree])),
       );
