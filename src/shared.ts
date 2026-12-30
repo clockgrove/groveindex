@@ -13,6 +13,8 @@ import { checkVideoOptions } from "./media.ts";
 import { ASK_MS, hold } from "./ledger-lock.ts";
 import { defaultModelsDir, defaultStateDir } from "./paths.ts";
 import { readSettings } from "./serve-settings.ts";
+import { checkCacheLimit } from "./lance-store/session.ts";
+import { checkFields, type Fields } from "./store.ts";
 import { packageVersion } from "./version.ts";
 
 export interface SharedOptions {
@@ -20,6 +22,9 @@ export interface SharedOptions {
   folder: string;
   index?: string;
   collection?: string;
+  fields?: Fields;
+  /** Bytes for LanceDB caches across all collections in the process. */
+  cacheLimit?: number;
   models?: string;
   state?: string;
   embedder?: string;
@@ -75,7 +80,15 @@ function unavailable(cause: unknown) {
 function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv, session: boolean) {
   const { program: root } = globalOptions({ stdout: () => {}, stderr: () => {} });
   const serve = root.command("shared").addOption(convertWithOption());
+  checkCacheLimit(o.cacheLimit);
+  if (
+    o.fields !== undefined &&
+    (!o.fields || typeof o.fields !== "object" || Array.isArray(o.fields))
+  )
+    throw new GroveIndexError("invalid_input", "Expected shared fields to be an object.");
+  const fields = checkFields({ ...o.fields });
   for (const [name, value] of Object.entries(o)) {
+    if (name === "fields" || name === "cacheLimit") continue;
     if (name === "backend" || value === undefined) continue;
     const option = root.options.find((option) => option.attributeName() === name);
     const invalid = () =>
@@ -122,7 +135,14 @@ function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv, session: boole
   settings.models = resolve(settings.models ?? defaultModelsDir(env));
   settings.embedWords ??= true;
   const index = resolve(settings.index ?? join(o.folder, ".gidx"));
-  return { ...settings, state, index, collection: settings.collection ?? "default" };
+  return {
+    ...settings,
+    state,
+    index,
+    fields,
+    cacheLimit: o.cacheLimit,
+    collection: settings.collection ?? "default",
+  };
 }
 
 async function address(o: SharedOptions, version: string, session: boolean) {
@@ -164,12 +184,13 @@ async function address(o: SharedOptions, version: string, session: boolean) {
       ? { folder: resolve(o.folder), ...(o.index !== undefined && { index: settings.index }) }
       : undefined;
     settings.folder = settings.index;
+    const { collection: _collection, fields: _fields, ...processSettings } = settings;
     const hash = createHash("sha256")
       .update(
         JSON.stringify([
           version,
           ...(source ? [source] : []),
-          Object.entries(settings).sort(),
+          Object.entries(processSettings).sort(),
           Object.entries(keys).sort(),
           env.GROVEINDEX_EXACT_VECTORS,
           env.GROVEINDEX_VARIANT,
@@ -316,7 +337,31 @@ export async function sharedClient(
   session = false,
 ): Promise<GroveIndexClient & { close(): Promise<void> }> {
   const { start, env } = await address(o, version, session);
-  let current = await acquire(start, env);
+  const open = async () => {
+    const connection = await acquire(start, env);
+    const { collection, fields } = start.settings;
+    try {
+      const response = await connection.transport.fetch("http://localhost/shared/open", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + connection.record.key,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ collection, fields }),
+      });
+      const text = await response.text();
+      if (!response.ok) {
+        const { error } = JSON.parse(text);
+        throw new GroveIndexError(error.code, error.message, error);
+      }
+      return connection;
+    } catch (error) {
+      await connection.transport.close();
+      if (error instanceof GroveIndexError) throw error;
+      throw unavailable(error);
+    }
+  };
+  let current = await open();
   let opening: ReturnType<typeof acquire> | undefined;
   let closed = false;
   class SharedClient extends Client {
@@ -331,7 +376,7 @@ export async function sharedClient(
       if (current.gone) {
         opening ??= current.transport
           .close()
-          .then(() => acquire(start, env))
+          .then(open)
           .then((next) => (current = next))
           .finally(() => {
             opening = undefined;

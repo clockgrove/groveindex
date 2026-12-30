@@ -165,12 +165,13 @@ test("shared 2 reconnects on read and tolerates a lost put response", async (t) 
   ]);
 });
 
-test("shared 3 separates language and collection", async (t) => {
+test("shared 3 separates languages and shares collections", async (t) => {
   const { open } = await fixture(t);
   const a = await open({ language: "en" }),
     b = await open({ language: "de" }),
     c = await open({ language: "de", collection: "other" });
-  assert.equal(new Set([a.pid, b.pid, c.pid]).size, 3);
+  assert.notEqual(a.pid, b.pid);
+  assert.equal(b.pid, c.pid);
   for (const [index, language, collection] of [
     [a, "en", "default"],
     [b, "de", "default"],

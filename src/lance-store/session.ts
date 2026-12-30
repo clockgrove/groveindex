@@ -8,6 +8,11 @@ let shared: { limit: number; lancedb: typeof Lance; session: Lance.Session } | u
 
 /** Sets the bytes LanceDB's caches may hold in this process, shared by every store opened after; undefined restores the default (defaultCacheLimit()). */
 export function setCacheLimit(bytes: number | undefined): void {
+  checkCacheLimit(bytes);
+  limitSetting = bytes;
+}
+
+export function checkCacheLimit(bytes: number | undefined): void {
   if (bytes !== undefined && !(Number.isSafeInteger(bytes) && bytes > 0))
     throw new GroveIndexError(
       "invalid_input",
@@ -16,7 +21,6 @@ export function setCacheLimit(bytes: number | undefined): void {
         details: { bytes },
       },
     );
-  limitSetting = bytes;
 }
 
 /** The limit in force now. */

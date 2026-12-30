@@ -303,6 +303,12 @@ export const folderIndexOptions = (o: SurfaceOptions) => ({
   ...(o.embedWords === false && { embedWords: false }),
 });
 
+/** Reused by the collections of one shared process, all with the same model settings. */
+export interface SharedModels {
+  models?: Awaited<ReturnType<typeof surfaceModels>>;
+  reranker?: Awaited<ReturnType<typeof loadReranker>>;
+}
+
 export async function openSurfaceIndex(
   o: SurfaceOptions,
   {
@@ -311,6 +317,7 @@ export async function openSurfaceIndex(
     fields: own = {},
     bodyLimit,
     load = loadEmbedder,
+    sharedModels,
     idle,
   }: {
     readOnly?: boolean;
@@ -319,6 +326,7 @@ export async function openSurfaceIndex(
     store?: StoreSpec;
     fields?: Fields;
     bodyLimit?: number;
+    sharedModels?: SharedModels;
     load?: typeof loadEmbedder;
   } = {},
 ): Promise<Index> {
@@ -348,7 +356,15 @@ export async function openSurfaceIndex(
       ...(o.embedWords === false && { embedWords: false }),
     });
   }
-  const models = await surfaceModels(o, load, store !== undefined);
+  const models = sharedModels?.models ?? (await surfaceModels(o, load, store !== undefined));
+  const reranker =
+    o.rerankWith ??
+    sharedModels?.reranker ??
+    (o.reranker === "bundled" ? await loadReranker(o.models ?? defaultModelsDir()) : undefined);
+  if (sharedModels) {
+    sharedModels.models = models;
+    sharedModels.reranker = reranker;
+  }
   const { embedder, spaces } = models;
   // A server's index can take minutes to come from its copy. What embeds a search's words loads
   // meanwhile, one model after the other. What fails here fails again when the server warms, which
@@ -362,11 +378,7 @@ export async function openSurfaceIndex(
     store,
     collection,
     ...models,
-    ...(o.rerankWith
-      ? { reranker: o.rerankWith }
-      : o.reranker === "bundled" && {
-          reranker: await loadReranker(o.models ?? defaultModelsDir()),
-        }),
+    ...(reranker && { reranker }),
     ...folderIndexOptions(o),
     fields,
     ...(bodyLimit !== undefined && { bodyLimit }),

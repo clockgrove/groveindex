@@ -229,6 +229,8 @@ export class Tenant {
   private readonly stores = new Set<LanceStore>();
   private readonly working = new Map<Index, FolderSaves>();
   private owned?: Index;
+  // Reindexing covers the folder. The shared process keeps its first index open until shutdown.
+  private sharedWriter?: Index;
   private scratch?: string;
   private follower?: Follower;
 
@@ -347,7 +349,7 @@ export class Tenant {
     this.blobs = blobs;
   }
 
-  static async open(o: TenantOptions): Promise<Tenant> {
+  static async open(o: TenantOptions & { sharedFolder?: boolean }): Promise<Tenant> {
     if ((o.indexes === undefined) === (o.store === undefined)) {
       throw new GroveIndexError("invalid_input", "Supply either indexes or a store.");
     }
@@ -364,6 +366,7 @@ export class Tenant {
       queryCaps(o.queryCaps),
       o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
     );
+    if (o.sharedFolder) tenant.sharedWriter = o.indexes?.[0];
     tenant.mcpSync = o.mcpSync === true;
     if (o.takeOver) tenant.peers = (o.takeOver.peers ?? []).map((url) => serverUrl(url, "--peer"));
     /** The copy a server follows and may take over. */
@@ -494,23 +497,7 @@ export class Tenant {
         serverScope(
           async () => {
             for (const [collection, index] of tenant.indexes) {
-              if (!(index instanceof LocalIndex) || !index.durable) continue;
-              const jobs = await index.queue({
-                ...(tenant.blobs && { blobs: tenant.blobs }),
-                ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
-              });
-              tenant.working.set(index, jobs);
-              const store = index.lanceStore!;
-              store.onBeside = o.onBeside;
-              store.onUpkeep = o.onUpkeep;
-              // The copy of an index that was opened before the server has no hook yet.
-              if (store.copy) store.copy.onPublished = o.onPublished;
-              store.onUndeleted = o.onUndeleted;
-              if (o.onDamage)
-                store.onDamage = (table) => {
-                  const { copy } = store;
-                  o.onDamage!(table, copy?.savedInCopy ? () => copy.askRepair(table) : undefined);
-                };
+              await tenant.prepareJobs(collection, index, o);
             }
             tenant.background = AsyncResource.bind(() => {
               for (const jobs of tenant.working.values()) jobs.start();
@@ -637,7 +624,7 @@ export class Tenant {
 
   /** The change of embedders, in the server that writes the index. */
   private watch() {
-    const { owned, other, blobs, onStep } = this;
+    const { owned = this.sharedWriter, other, blobs, onStep } = this;
     if (!(owned instanceof LocalIndex) || !owned.durable) return;
     const { collection } = owned;
     owned.watchReindex(other, {
@@ -762,13 +749,51 @@ export class Tenant {
     }
   }
 
+  private async prepareJobs(collection: string, index: Index, o: TenantOptions) {
+    if (!(index instanceof LocalIndex) || !index.durable) return;
+    const jobs = await index.queue({
+      ...(this.blobs && { blobs: this.blobs }),
+      ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
+    });
+    this.working.set(index, jobs);
+    const store = index.lanceStore!;
+    store.onBeside = o.onBeside;
+    store.onUpkeep = o.onUpkeep;
+    // The copy of an index that was opened before the server has no hook yet.
+    if (store.copy) store.copy.onPublished = o.onPublished;
+    store.onUndeleted = o.onUndeleted;
+    if (o.onDamage)
+      store.onDamage = (table) => {
+        const { copy } = store;
+        o.onDamage!(table, copy?.savedInCopy ? () => copy.askRepair(table) : undefined);
+      };
+  }
+
+  /** Called under queued() so simultaneous opens cannot install two job runners. */
+  async attach(collection: string, index: Index, o: TenantOptions) {
+    const first = this.indexes.values().next().value;
+    if (
+      !(first instanceof LocalIndex) ||
+      !first.sharesStore(index) ||
+      !(index instanceof LocalIndex) ||
+      index.collection !== collection
+    )
+      throw new GroveIndexError("invalid_input", "Expected a collection of this folder.");
+    await index.warm();
+    await this.prepareJobs(collection, index, o);
+    if (index.lanceStore) this.stores.add(index.lanceStore);
+    this.indexes.set(collection, index);
+    this.working.get(index)?.start();
+  }
+
   private changing(): LocalIndex {
-    if (!(this.owned instanceof LocalIndex) || !this.owned.lanceStore?.reindex)
+    const writer = this.owned ?? this.sharedWriter;
+    if (!(writer instanceof LocalIndex) || !writer.lanceStore?.reindex)
       throw new GroveIndexError(
         "invalid_input",
         "Only a server that writes an index in a folder can change its embedders.",
       );
-    return this.owned;
+    return writer;
   }
 
   async reindex(options?: ReadOptions): Promise<ReindexPlan> {

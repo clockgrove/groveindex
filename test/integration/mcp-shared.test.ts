@@ -123,6 +123,19 @@ test("two sessions share writes and exit after stdin closes", async (t) => {
   await gone(pid);
 });
 
+test("MCP sessions share the process across collections", async (t) => {
+  const { session } = await fixture(t);
+  const first = await session();
+  const second = await session("--collection", "other");
+  const { shared } = await first.call("status");
+  assert.ok(shared.pid > 0);
+  assert.deepEqual((await second.call("status")).shared, shared);
+  await first.close();
+  assert.deepEqual((await second.call("status")).shared, shared);
+  await second.close();
+  await gone(shared.pid);
+});
+
 test("next call reconnects after a killed process", async (t) => {
   const { session } = await fixture(t);
   const a = await session();
