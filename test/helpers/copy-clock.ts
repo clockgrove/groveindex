@@ -1,81 +1,87 @@
-// Loaded in the server process by serveProcess. Only the confirmation timer is
-// movable. Bucket requests, lock acquisition and the caller keep their own limits.
-import assert from "node:assert/strict";
-import { PULSE_MS } from "../../src/bucket-copy.ts";
-import { SILENT_MS } from "../../src/take-over.ts";
-import { FolderCopy } from "../../src/folder-copy.ts";
-import { until } from "./until.ts";
+import { isMainThread } from "node:worker_threads";
 
-let folder: FolderCopy;
-const open = FolderCopy.open;
-FolderCopy.open = async (...args) => {
-  folder = await open(...args);
-  return folder;
-};
+// Conversion workers inherit --import. Only serveProcess gives the server an IPC channel.
+if (isMainThread && process.channel) {
+  const { default: assert } = await import("node:assert/strict");
+  const { PULSE_MS } = await import("../../src/bucket-copy.ts");
+  const { SILENT_MS } = await import("../../src/take-over.ts");
+  const { FolderCopy } = await import("../../src/folder-copy.ts");
+  const { until } = await import("./until.ts");
 
-let offset = 0;
-const now = performance.now.bind(performance);
-performance.now = () => now() + offset;
+  let folder: InstanceType<typeof FolderCopy>;
+  const open = FolderCopy.open;
+  FolderCopy.open = async (...args) => {
+    folder = await open(...args);
+    return folder;
+  };
 
-const pending = new Map<AbortController, number>();
-const inTime = FolderCopy.prototype["inTime"];
-FolderCopy.prototype["inTime"] = async function (...args) {
-  // inTime arms the signal synchronously, before its first await. Restore
-  // the native timer before yielding to any other request.
-  const timeout = AbortSignal.timeout;
-  const timer = new AbortController();
-  let work: Promise<void>;
-  try {
-    AbortSignal.timeout = (ms) => {
-      pending.set(timer, ms);
-      return AbortSignal.any([timer.signal, timeout(ms)]);
-    };
-    work = inTime.apply(this, args);
-  } finally {
-    AbortSignal.timeout = timeout;
-  }
-  try {
-    await work;
-  } finally {
-    pending.delete(timer);
-  }
-};
+  let offset = 0;
+  const now = performance.now.bind(performance);
+  performance.now = () => now() + offset;
 
-async function run(command: string) {
-  if (command === "step") {
-    offset += 20_000;
-  } else if (command === "silence") {
-    for (let elapsed = 0; elapsed <= SILENT_MS; elapsed += PULSE_MS) {
-      offset += PULSE_MS;
-      await folder["sign"]();
+  const pending = new Map<AbortController, number>();
+  const inTime = FolderCopy.prototype["inTime"];
+  FolderCopy.prototype["inTime"] = async function (...args) {
+    // inTime arms the signal synchronously, before its first await. Restore
+    // the native timer before yielding to any other request.
+    const timeout = AbortSignal.timeout;
+    const timer = new AbortController();
+    let work: Promise<void>;
+    try {
+      AbortSignal.timeout = (ms) => {
+        pending.set(timer, ms);
+        return AbortSignal.any([timer.signal, timeout(ms)]);
+      };
+      work = inTime.apply(this, args);
+    } finally {
+      AbortSignal.timeout = timeout;
     }
-  } else if (command === "expire" || command === "expireAfterStep") {
-    await until(async () => pending.size > 0);
-    for (const [timer, ms] of pending) {
-      assert.ok(ms <= 45_000, `confirmation would wait ${ms} ms`);
-      if (command === "expireAfterStep")
-        assert.ok(ms <= 25_000, `the 20 seconds in line count against confirmation, got ${ms} ms`);
-      timer.abort();
+    try {
+      await work;
+    } finally {
+      pending.delete(timer);
     }
-  } else {
-    const idle = () =>
-      until(
-        async () => !folder["reaching"] && !folder["tidying"] && !folder["copy"]?.["work"].size,
-      );
-    await idle();
-    if (command === "looks") {
-      for (let i = 0; i < 3; i++) {
-        folder["look"]();
-        await idle();
+  };
+
+  async function run(command: string) {
+    if (command === "step") {
+      offset += 20_000;
+    } else if (command === "silence") {
+      for (let elapsed = 0; elapsed <= SILENT_MS; elapsed += PULSE_MS) {
+        offset += PULSE_MS;
+        await folder["sign"]();
+      }
+    } else if (command === "expire" || command === "expireAfterStep") {
+      await until(async () => pending.size > 0);
+      for (const [timer, ms] of pending) {
+        assert.ok(ms <= 45_000, `confirmation would wait ${ms} ms`);
+        if (command === "expireAfterStep")
+          assert.ok(
+            ms <= 25_000,
+            `the 20 seconds in line count against confirmation, got ${ms} ms`,
+          );
+        timer.abort();
+      }
+    } else {
+      const idle = () =>
+        until(
+          async () => !folder["reaching"] && !folder["tidying"] && !folder["copy"]?.["work"].size,
+        );
+      await idle();
+      if (command === "looks") {
+        for (let i = 0; i < 3; i++) {
+          folder["look"]();
+          await idle();
+        }
       }
     }
   }
-}
 
-process.on("message", (command: string) => {
-  run(command).then(
-    () => process.send!(null),
-    (error) => process.send!(String(error)),
-  );
-});
-process.channel!.unref();
+  process.on("message", (command: string) => {
+    run(command).then(
+      () => process.send!(null),
+      (error) => process.send!(String(error)),
+    );
+  });
+  process.channel.unref();
+}
