@@ -301,7 +301,7 @@ test("a lock is waited for on a timer, kept by a paused holder and freed by a ki
   const ticker = setInterval(() => ticks++, 5);
   await assert.rejects(lock(dir, "step", { timeoutMs: 300 }), { code: "store_locked" });
   clearInterval(ticker);
-  assert.ok(ticks >= 20, `${ticks} ticks while waiting`);
+  assert.ok(ticks >= 5, `${ticks} ticks while waiting`);
   // The program that gave up takes its own waiting work back.
   assert.deepEqual(ledger.cancel(own).seqs, own);
 

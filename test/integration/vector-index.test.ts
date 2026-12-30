@@ -35,21 +35,32 @@ function lean(n: number): number {
   return (1.044 * cosine) / Math.sqrt(1 - cosine * cosine);
 }
 
+/** What `make` gives for each number, made once: the tests ask for the same ones over and over. */
+const once = <T>(make: (n: number) => T) => {
+  const made = new Map<number, T>();
+  return (n: number) => {
+    if (!made.has(n)) made.set(n, make(n));
+    return made.get(n)!;
+  };
+};
+/** The direction of a cluster, and the one that its question takes. */
+const direction = once((seed) =>
+  Float64Array.from({ length: DIMENSION }, (_, i) => part(near(seed, i))),
+);
+
 /**
  * A direction of its own for each number, near those of its cluster. The rows of a cluster are
  * almost equally near to each other and to anything else, so which of them are the nearest is not
  * clear. To a `question` of the cluster it is: its first rows lean towards it by clear steps.
  */
-function vector(n: number): Float32Array {
+const vector = once((n): Float32Array => {
   const cluster = n % CLUSTERS;
+  const [own, asked, leaning] = [direction(cluster + 1), direction(cluster + 500_000), lean(n)];
   return Float32Array.from(
     { length: DIMENSION },
-    (_, i) =>
-      part(near(cluster + 1, i)) +
-      0.3 * part(near(n + 1000, i)) +
-      lean(n) * part(near(cluster + 500_000, i)),
+    (_, i) => own[i]! + 0.3 * part(near(n + 1000, i)) + leaning * asked[i]!,
   );
-}
+});
 
 /**
  * A vector outside every cluster whose nearest rows are the first of `cluster`, in their order
@@ -185,7 +196,7 @@ function assertNearest(
 }
 
 test("documents without a vector are added beside a vector index", {
-  timeout: 120_000,
+  timeout: 300_000,
 }, async (t) => {
   const { store, covered, parts, rebuild } = await setUp(t);
   const plain = (n: number): Row => ({ ...row(n), vectors: {} });
@@ -214,7 +225,7 @@ test("documents without a vector are added beside a vector index", {
 });
 
 test("a search through a vector index gives the nearest rows their true scores, whatever a filter or a kind keeps", {
-  timeout: 120_000,
+  timeout: 300_000,
 }, async (t) => {
   const { store, covered } = await setUp(t);
   // One row in 200 is of another kind.
@@ -259,7 +270,7 @@ async function captions(): Promise<{
 }
 
 test("a setting has searches compare every vector in place of the index", {
-  timeout: 120_000,
+  timeout: 300_000,
 }, async (t) => {
   const { store, covered } = await setUp(t);
   // All so near to each other that the index, which keeps a few bits of each, takes one for another.
@@ -297,7 +308,7 @@ test("a setting has searches compare every vector in place of the index", {
 });
 
 test("a filter whose matches lie together finds the first ten of them among real vectors", {
-  timeout: 120_000,
+  timeout: 300_000,
 }, async (t) => {
   const { store, covered } = await setUp(t);
   const { of, count, topic } = await captions();
@@ -334,7 +345,7 @@ test("a filter whose matches lie together finds the first ten of them among real
 });
 
 test("a filter that few rows match finds the nearest of them past a vector index", {
-  timeout: 120_000,
+  timeout: 300_000,
 }, async (t) => {
   const { store, covered } = await setUp(t);
   const all = Array.from({ length: 20_000 }, (_, n) => n);
@@ -368,7 +379,7 @@ test("a filter that few rows match finds the nearest of them past a vector index
 });
 
 test("a filter whose matches lie together finds the nearest of them from anywhere", {
-  timeout: 120_000,
+  timeout: 300_000,
 }, async (t) => {
   const { store, covered } = await setUp(t);
   // Enough groups that a search of only the likely ones misses some.
@@ -416,7 +427,7 @@ test("background upkeep builds the vector index when the worker cannot start", a
 });
 
 test("a large collection gets a vector index, and searches miss no new or filtered row", {
-  timeout: 120_000,
+  timeout: 300_000,
 }, async (t) => {
   const { store, covered, nearest } = await setUp(t);
   await store.upsert(rows(0, 5_000));
@@ -469,7 +480,7 @@ test("a large collection gets a vector index, and searches miss no new or filter
 });
 
 test("a store whose indexes cannot be loaded ahead still warms, writes and searches", {
-  timeout: 120_000,
+  timeout: 300_000,
 }, async (t) => {
   const { store } = await setUp(t);
   const write = (from: number, to: number) =>

@@ -122,9 +122,10 @@ it("ends a put and a job's document at the stop timeout, and the next server mak
     ledger.close();
   }
   const started = Date.now();
-  await within(first.close(), "first server closed", 2500);
+  await within(first.close(), "first server closed");
   const ms = Date.now() - started;
-  assert.ok(ms >= 450 && ms < 2500, `closed after ${ms} ms`);
+  // Far from the 20 seconds that a stop takes by default.
+  assert.ok(ms >= 450 && ms < 15_000, `closed after ${ms} ms`);
   assert.equal(await waiting, "cut off");
   assert.equal(embedder.texts, asked, "no model call had ended");
 

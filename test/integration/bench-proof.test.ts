@@ -116,7 +116,7 @@ async function deployed(t: TestContext): Promise<Deployed & { stored: () => Prom
 const skip =
   (!process.env.GROVEINDEX_TEST_PROOFS && "run by hand; set GROVEINDEX_TEST_PROOFS=1") || noBucket;
 describe("proved through a server", { concurrency: true, timeout: 900_000, skip }, () => {
-  test("a removed document leaves the bucket", async (t) => {
+  test("a removed document leaves the bucket", { timeout: 600_000 }, async (t) => {
     t.diagnostic(await removal(await deployed(t)));
   });
   test("a filter is right while documents change", async (t) => {

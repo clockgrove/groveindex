@@ -291,7 +291,8 @@ it("counts where the time of a job goes, by stage, and its upkeep", async (t) =>
     assert.ok(stage(samples, name) > 0, name);
   // A stage that holds another took at least as long.
   const took = (name: string) => stage(samples, name, "sum");
-  assert.ok(took("make") >= took("convert") + took("embed"));
+  // Requests to a model run side by side, so the times of `embed` can add up to more than `make`.
+  assert.ok(took("make") >= took("convert"));
   assert.ok(took("commit") >= took("documents"));
 });
 

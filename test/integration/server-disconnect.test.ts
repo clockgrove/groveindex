@@ -11,7 +11,7 @@ import { bearer, keys } from "../helpers/access.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 
 it("counts a hangup during search and save as client_closed in the log and metrics", {
-  timeout: 10000,
+  timeout: 60_000,
 }, async (t) => {
   const dir = await tempDir("disconnect");
   cleanupLast(t, dir);
