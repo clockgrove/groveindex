@@ -834,7 +834,8 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       const key = c.var.key;
       if (key.scope !== "write" || key.baseFilter || key.collections || key.token)
         return forbidden();
-      const { collection, fields } = await c.req.json();
+      const { collection, fields } =
+        (await c.req.json<{ collection?: string; fields?: Fields } | null>()) ?? {};
       if (
         typeof collection !== "string" ||
         !fields ||
