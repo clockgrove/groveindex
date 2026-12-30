@@ -1,6 +1,6 @@
 /**
  * Run units by default, --integration for integration tests or --all for both.
- * --changed-from=<commit> adds integration files changed since the event base to the units.
+ * --changed-from=<commit> adds integration files changed since the supplied base to the units.
  * Explicit files or globs take precedence. Pass other arguments through to node --test.
  *
  * `--bucket` runs only the files that use a bucket, and `--no-bucket` only the others. With
@@ -118,9 +118,21 @@ const reporters = ["spec", new URL("./failures.ts", import.meta.url).href].flatM
 // Share compiled modules across test files and their Node children for this run.
 using cache = mkdtempDisposableSync(join(tmpdir(), "gidx-test-"));
 env.NODE_COMPILE_CACHE = cache.path;
-const run = spawnSync(
-  process.execPath,
-  ["--test", "--test-concurrency=2", ...reporters, ...files],
-  { stdio: "inherit", env },
-);
-process.exitCode = run.status ?? 1;
+function run(selection: string[]) {
+  const result = spawnSync(
+    process.execPath,
+    ["--test", "--test-concurrency=2", ...reporters, ...selection],
+    { stdio: "inherit", env },
+  );
+  if (result.status !== 0) process.exitCode = result.status ?? 1;
+}
+
+// In CI this file can hit its deadline while competing with three other files.
+// Both changed-file and bucket selections already list individual integration paths.
+const vector = "test/integration/vector-index.test.ts";
+if (!explicit && files.includes(vector)) {
+  files = files.filter((file) => file !== vector);
+  // Keep Node's shard option on both lists so the singleton runs on shard one.
+  run([...args, vector]);
+}
+if (files.some(isFile)) run(files);
