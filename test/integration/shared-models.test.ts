@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { GroveIndexClient } from "../../src/client.ts";
 import { createKey } from "../../src/keys.ts";
 import { cacheLimit } from "../../src/lance-store/session.ts";
 import { LocalIndex } from "../../src/local.ts";
@@ -31,6 +32,14 @@ test("concurrent shared opens reuse the search models and cache budget", async (
     });
     try {
       await server.warm();
+      const client = (collection: string) =>
+        new GroveIndexClient({
+          url: server.url,
+          key: secret,
+          collection,
+          fetch: (url, init) => server.fetch(new Request(url, init)),
+        });
+      assert.equal((await client("one").reindex()).state, "none");
       const open = (fields: Record<string, string>) =>
         server.fetch(
           new Request(server.url + "/shared/open", {
@@ -44,9 +53,11 @@ test("concurrent shared opens reuse the search models and cache budget", async (
         replies.map((r) => r.status),
         [200, 200],
       );
-      const mismatch = await open({ weight: "string" });
-      assert.equal(mismatch.status, 400);
-      assert.match(await mismatch.text(), /weight/);
+      assert.equal((await client("two").controlReindex("finish")).state, "none");
+      for (const mismatch of [await open({ weight: "string" }), await open({})]) {
+        assert.equal(mismatch.status, 400);
+        assert.match(JSON.parse(await mismatch.text()).error.message, /Field "weight"/);
+      }
       assert.equal(collections.indexes.length, 2);
       const [a, b] = collections.indexes;
       assert.ok(a instanceof LocalIndex && b instanceof LocalIndex);

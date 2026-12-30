@@ -229,6 +229,8 @@ export class Tenant {
   private readonly stores = new Set<LanceStore>();
   private readonly working = new Map<Index, FolderSaves>();
   private owned?: Index;
+  // Reindexing covers the folder. The shared process keeps its first index open until shutdown.
+  private sharedWriter?: Index;
   private scratch?: string;
   private follower?: Follower;
 
@@ -347,7 +349,7 @@ export class Tenant {
     this.blobs = blobs;
   }
 
-  static async open(o: TenantOptions): Promise<Tenant> {
+  static async open(o: TenantOptions & { sharedFolder?: boolean }): Promise<Tenant> {
     if ((o.indexes === undefined) === (o.store === undefined)) {
       throw new GroveIndexError("invalid_input", "Supply either indexes or a store.");
     }
@@ -364,6 +366,7 @@ export class Tenant {
       queryCaps(o.queryCaps),
       o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
     );
+    if (o.sharedFolder) tenant.sharedWriter = o.indexes?.[0];
     tenant.mcpSync = o.mcpSync === true;
     if (o.takeOver) tenant.peers = (o.takeOver.peers ?? []).map((url) => serverUrl(url, "--peer"));
     /** The copy a server follows and may take over. */
@@ -621,7 +624,7 @@ export class Tenant {
 
   /** The change of embedders, in the server that writes the index. */
   private watch() {
-    const { owned, other, blobs, onStep } = this;
+    const { owned = this.sharedWriter, other, blobs, onStep } = this;
     if (!(owned instanceof LocalIndex) || !owned.durable) return;
     const { collection } = owned;
     owned.watchReindex(other, {
@@ -784,12 +787,13 @@ export class Tenant {
   }
 
   private changing(): LocalIndex {
-    if (!(this.owned instanceof LocalIndex) || !this.owned.lanceStore?.reindex)
+    const writer = this.owned ?? this.sharedWriter;
+    if (!(writer instanceof LocalIndex) || !writer.lanceStore?.reindex)
       throw new GroveIndexError(
         "invalid_input",
         "Only a server that writes an index in a folder can change its embedders.",
       );
-    return this.owned;
+    return writer;
   }
 
   async reindex(options?: ReadOptions): Promise<ReindexPlan> {

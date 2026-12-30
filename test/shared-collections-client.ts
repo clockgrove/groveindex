@@ -22,11 +22,11 @@ try {
   );
   await assert.rejects(openIndex({ ...options, fields: { topic: "number", at: "number" } }), {
     code: "invalid_input",
-    message: /topic/,
+    message: /Field "topic"/,
   });
   await assert.rejects(openIndex({ ...options, fields: { topic: "string" } }), {
     code: "invalid_input",
-    message: /at/,
+    message: /Field "at"/,
   });
 } finally {
   await reader.close();

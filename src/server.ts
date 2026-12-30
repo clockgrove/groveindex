@@ -604,7 +604,10 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       });
     },
   };
-  const tenant = await Tenant.open(tenantOptions);
+  const tenant = await Tenant.open({
+    ...tenantOptions,
+    sharedFolder: !!o.shared?.open && !o.mcpSync,
+  });
   const forbidden = () => fail("forbidden", "The key does not permit this request.", 403);
   const fail = (code: GroveIndexError["code"], message: string, status: number, details = {}) =>
     Response.json(errorBody(new GroveIndexError(code, message, { details })), { status });
