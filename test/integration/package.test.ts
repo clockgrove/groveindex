@@ -41,7 +41,11 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
       npmCli,
       "install",
       tarball,
-      ...Object.entries(shared).map(([name, range]) => `${name}@${range}`),
+      // By address, as the cutoff would refuse a version of ours that is minutes old.
+      ...Object.entries(shared).map(
+        ([name, range]) =>
+          `${name}@https://registry.npmjs.org/${name}/-/${name.split("/")[1]}-${range.slice(1)}.tgz`,
+      ),
       `--before=${before.toISOString()}`,
       "--omit=dev",
       "--ignore-scripts",
