@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -160,7 +161,7 @@ test("the next call waits through a slow election after a killed process", async
   assert.ok(name);
   const starter = hold(join(dir, name));
   assert.ok(starter);
-  assert.ok(a.stderr);
+  assert.ok(a.stderr instanceof Readable);
   const lines = createInterface({ input: a.stderr });
   let elapsed = false;
   lines.on("line", (line) => {

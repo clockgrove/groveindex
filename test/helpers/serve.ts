@@ -1,5 +1,5 @@
 import { configFile } from "./access.ts";
-import { spawn } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -44,7 +44,7 @@ async function start(
       env: { ...process.env, ...env },
       stdio: clock ? ["pipe", "pipe", "pipe", "ipc"] : ["pipe", "pipe", "pipe"],
     },
-  );
+  ) as ChildProcessWithoutNullStreams;
   const closed = once(child, "close");
   let errors = "";
   let output = "";
