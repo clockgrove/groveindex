@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { syncBuiltinESMExports } from "node:module";
 import { it } from "node:test";
 import { LocalIndex } from "../../src/local.ts";
 import { MemoryStore } from "../../src/memory-store.ts";
@@ -105,16 +106,22 @@ it("tries again when its models do not load, then goes on with a waiting job", a
   });
   const said: string[] = [];
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  await keepWarming(
-    server,
-    (reason) => {
-      said.push(reason);
-      // keepWarming schedules the pause after reporting the failure.
-      setImmediate(() => t.mock.timers.tick(1000));
-    },
-    new AbortController().signal,
-  );
-  t.mock.timers.reset();
+  // Refresh the server's named import from node:timers/promises.
+  syncBuiltinESMExports();
+  try {
+    await keepWarming(
+      server,
+      (reason) => {
+        said.push(reason);
+        // keepWarming schedules the pause after reporting the failure.
+        setImmediate(() => t.mock.timers.tick(1000));
+      },
+      new AbortController().signal,
+    );
+  } finally {
+    t.mock.timers.reset();
+    syncBuiltinESMExports();
+  }
   assert.deepEqual(said, ["no model yet"]);
   // No request has reached the server.
   await until(async () => (await reopened.status()).documents === 2);
