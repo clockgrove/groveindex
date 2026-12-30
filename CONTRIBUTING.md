@@ -17,8 +17,17 @@ corepack pnpm install --frozen-lockfile
 node src/cli.ts --help                      # the command line from source
 node src/cli.ts index --embedder scripted   # offline, with no model
 corepack pnpm check                         # lint, format and types
-corepack pnpm test                          # the tests
+corepack pnpm test                          # unit tests
+corepack pnpm test --integration            # integration tests
+corepack pnpm test --all                    # both suites
 ```
+
+Put a file in `test/integration/` if any case starts a server, runs `gidx` in a child process,
+kills or restarts a process, installs the packed package or indexes thousands of documents.
+Put other tests in `test/unit/`. Run one file with `corepack pnpm test test/unit/cli-docs.test.ts`.
+
+Pull requests and merge groups run units and changed integration files. Tests that need a
+real bucket use the full scheduled, manual and release runs.
 
 ## Issues
 

@@ -1,16 +1,17 @@
 /**
- * Runs the test suite: `pnpm test` runs every test/**\/*.test.ts file, and `pnpm test <file>...`
- * runs only the files it is given. Any other argument is passed to node --test as an option, with
- * its value, so `pnpm test --test-name-pattern heron` still runs the whole suite. A file is an
- * argument naming a .ts or .js file or glob.
+ * Run units by default, --integration for integration tests or --all for both.
+ * --changed-from=<commit> adds integration files changed since the supplied base to the units.
+ * Explicit files or globs take precedence. Pass other arguments through to node --test.
  *
  * `--bucket` runs only the files that use a bucket, and `--no-bucket` only the others. With
  * BENCH_CLOUDFLARE_API_TOKEN and BENCH_CLOUDFLARE_ACCOUNT_ID set, as CI has them, the bucket is one
  * of that account, made if it is missing. Else it is the one test/helpers/bucket.ts reads from the
  * environment.
  */
-import { spawnSync } from "node:child_process";
-import { globSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { globSync, mkdtempDisposableSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { cloudflare } from "../bench/container/r2.ts";
 
 const BUCKET = "groveindex-tests";
@@ -41,18 +42,58 @@ async function withBucket(token: string, account: string) {
 
 const given = process.argv.slice(2);
 const only = given.includes("--bucket");
-const args = given.filter((a) => a !== "--bucket" && a !== "--no-bucket");
+const base = given.find((a) => a.startsWith("--changed-from="))?.slice("--changed-from=".length);
+const filterBucket = only || given.includes("--no-bucket");
+const args = given.filter(
+  (a) =>
+    !["--bucket", "--no-bucket", "--integration", "--all"].includes(a) &&
+    !a.startsWith("--changed-from="),
+);
 const isFile = (a: string) => !a.startsWith("-") && /\.[cm]?[jt]s$/.test(a);
-let files = args.some(isFile) ? args : [...args, "test/**/*.test.ts"];
-if (args.length < given.length) {
-  const uses = (file: string) => readFileSync(file, "utf8").includes('"./helpers/bucket.ts"');
-  files = files.flatMap((a) =>
-    isFile(a)
-      ? globSync(a)
-          .filter((file) => uses(file) === only)
-          .sort()
-      : [a],
-  );
+
+function suites() {
+  const units = "test/unit/**/*.test.ts";
+  const integrations = "test/integration/**/*.test.ts";
+  if (base !== undefined) {
+    if (!/^[a-f0-9]{40}$/.test(base)) throw new Error("Expected a full base commit");
+    // Without rename detection a move includes its destination, even from outside the suite.
+    const changed = execFileSync(
+      "git",
+      [
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--diff-filter=AMT",
+        base,
+        "HEAD",
+        "--",
+        "test/integration",
+      ],
+      { encoding: "utf8" },
+    );
+    return [units, ...changed.split("\0").filter((path) => path.endsWith(".test.ts"))];
+  }
+  if (given.includes("--integration")) return [integrations];
+  if (given.includes("--all") || filterBucket) return [units, integrations];
+  return [units];
+}
+
+const explicit = args.some(isFile);
+let files = explicit ? args : [...args, ...suites()];
+if (filterBucket) {
+  const uses = (file: string) => readFileSync(file, "utf8").includes('"../helpers/bucket.ts"');
+  files = files.flatMap((a) => {
+    if (!isFile(a)) return [a];
+    const matches = globSync(a);
+    if (explicit && !matches.length) throw new Error(`Could not find '${a}'`);
+    return matches.filter((file) => uses(file) === only).sort();
+  });
+  // With no files Node would discover and run the entire tree.
+  if (!files.some(isFile)) {
+    if (explicit) throw new Error("No explicit test files match the bucket selection");
+    process.exit(0);
+  }
 }
 const { BENCH_CLOUDFLARE_API_TOKEN: token, BENCH_CLOUDFLARE_ACCOUNT_ID: account } = process.env;
 if (only && process.env.GITHUB_ACTIONS && !(token && account)) {
@@ -63,6 +104,7 @@ if (only && process.env.GITHUB_ACTIONS && !(token && account)) {
 }
 const env: NodeJS.ProcessEnv = {
   ...process.env,
+  ...(base && !filterBucket && { GROVEINDEX_TEST_CHANGE: "1" }),
   ...(token && account && (await withBucket(token, account))),
 };
 // The tests get the bucket's keys, not the account's token.
@@ -73,9 +115,29 @@ const reporters = ["spec", new URL("./failures.ts", import.meta.url).href].flatM
   `--test-reporter=${reporter}`,
   "--test-reporter-destination=stdout",
 ]);
-const run = spawnSync(
-  process.execPath,
-  ["--test", "--test-concurrency=2", ...reporters, ...files],
-  { stdio: "inherit", env },
-);
-process.exit(run.status ?? 1);
+// Share compiled modules across test files and their Node children for this run.
+using cache = mkdtempDisposableSync(join(tmpdir(), "gidx-test-"));
+env.NODE_COMPILE_CACHE = cache.path;
+function run(selection: string[]) {
+  const result = spawnSync(
+    process.execPath,
+    ["--test", "--test-concurrency=2", ...reporters, ...selection],
+    { stdio: "inherit", env },
+  );
+  if (result.status !== 0) process.exitCode = result.status ?? 1;
+}
+
+// In CI this file can hit its deadline while competing with three other files.
+// Both changed-file and bucket selections already list individual integration paths.
+const vector = "test/integration/vector-index.test.ts";
+if (!explicit && files.includes(vector)) {
+  files = files.filter((file) => file !== vector);
+  // The last CI shard has less work after removing this file. Node would
+  // always put a singleton on the first shard, so assign it explicitly.
+  const shard = args.find((arg) => arg.startsWith("--test-shard="));
+  const [part, total] = shard?.slice("--test-shard=".length).split("/") ?? [];
+  if (!shard || Number(part) === Number(total)) {
+    run([...args.filter((arg) => arg !== shard), vector]);
+  }
+}
+if (files.some(isFile)) run(files);

@@ -3,7 +3,8 @@ name: CI
 # The one required check (`ci`): every Git LFS object is present and intact, every file carries
 # licence metadata under REUSE 3.3, and the package passes its lint, type check and tests. The
 # tests run in parts side by side, and `ci` passes only when every other job has. The tests that need
-# a bucket run only by hand here, and in the release suite and the release.
+# a bucket run nightly and by hand here, and in the release suite and the release.
+# Changes exercise units and edited integrations without exposing bucket secrets.
 # Runs on every pull request and merge-queue entry, once a day on main, and by hand. Not on a push
 # to main: main only moves through the merge queue, whose run tests the commit that lands.
 on:
@@ -21,6 +22,7 @@ permissions:
   contents: read
 
 env:
+  CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" # Corepack fetches package.json's pnpm without asking
 
 jobs:
@@ -57,7 +59,7 @@ jobs:
       - name: Check the reference page where the version is set
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: |
-          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1) # what this merges into
+          base="$CHANGE_BASE"
           git fetch --quiet --depth=1 origin "$base"
           before=$(git show "$base:package.json" | jq -r .version)
           now=$(jq -r .version package.json)
@@ -69,7 +71,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends strace
-          node --test test/durable.test.ts
+          node --test test/unit/durable.test.ts
         env:
           GROVEINDEX_TEST_STRACE: "1"
 
@@ -81,7 +83,12 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Test the parser sandbox
-        run: node --test test/open-sandbox.test.ts test/picture-sandbox.test.ts test/sandbox-cut.test.ts
+        run: |
+          files=(test/unit/picture-sandbox.test.ts test/unit/sandbox-cut.test.ts)
+          if [[ -z "$CHANGE_BASE" ]] || ! git diff --quiet "$CHANGE_BASE" HEAD -- test/integration/open-sandbox.test.ts; then
+            files+=(test/integration/open-sandbox.test.ts)
+          fi
+          node --test "${files[@]}"
         env:
           GROVEINDEX_TEST_SANDBOX: "1"
 
@@ -90,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
+        part: [1/2, 2/2]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -109,13 +116,48 @@ jobs:
       - name: Install the locked dependencies
         run: corepack pnpm install --frozen-lockfile
 
+      - name: Fetch the base of the change
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: git fetch --quiet --depth=1 origin "$CHANGE_BASE"
+
       - name: Test
-        run: corepack pnpm test --no-bucket --test-shard=${{ matrix.part }}
+        run: |
+          selection=(--all --no-bucket)
+          if [[ -n "$CHANGE_BASE" ]]; then selection=("--changed-from=$CHANGE_BASE"); fi
+          corepack pnpm test "${selection[@]}" --test-concurrency=4 --test-shard=${{ matrix.part }}
+
+      # These unit files exercise bench scripts that may run only on GitHub.
+      - name: Profile the longest bench unit files
+        if: github.event_name == 'workflow_dispatch' && matrix.part == '1/2'
+        run: |
+          for test in test/unit/bench-{relevance,cloudflare,media}.test.ts; do
+            echo "Profiling $test"
+            profiles=$(mktemp -d)
+            NODE_OPTIONS="--cpu-prof --cpu-prof-dir=$profiles" node --test "$test"
+          node --input-type=module - "$profiles" <<'JS'
+          import { readdirSync, readFileSync } from "node:fs";
+          const dir = process.argv[2];
+          const hits = new Map();
+          const files = readdirSync(dir).filter(file => file.endsWith(".cpuprofile"));
+          if (files.length < 2) throw new Error("Missing child CPU profiles");
+          console.log("CPU profiles", files.length);
+          for (const file of files) {
+            const { nodes } = JSON.parse(readFileSync(dir + "/" + file, "utf8"));
+            for (const { callFrame: frame, hitCount } of nodes) {
+              const key = frame.url + " " + frame.functionName;
+              hits.set(key, (hits.get(key) ?? 0) + hitCount);
+            }
+          }
+          const ranked = [...hits].sort((a, b) => b[1] - a[1]);
+          console.log("Top frames", ranked.slice(0, 15));
+          console.log("Test helpers", ranked.filter(([key]) => key.includes("/test/helpers/")).slice(0, 10));
+          JS
+          done
 
   # The tests that need a bucket use a real one, in Cloudflare R2.
   bucket:
     name: bucket ${{ matrix.part }}
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -143,7 +185,7 @@ jobs:
           BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
           BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
           GROVEINDEX_TEST_PROOFS: "1"
-        run: corepack pnpm test --bucket --test-concurrency=4 --test-shard=${{ matrix.part }}
+        run: corepack pnpm test --all --bucket --test-concurrency=4 --test-shard=${{ matrix.part }}
 
   ci:
     needs: [check, test, bucket]
@@ -153,5 +195,5 @@ jobs:
     steps:
       - name: Require every job to have passed
         env:
-          PASSED: ${{ needs.check.result == 'success' && needs.test.result == 'success' && (needs.bucket.result == 'success' || (needs.bucket.result == 'skipped' && github.event_name != 'workflow_dispatch')) }}
+          PASSED: ${{ needs.check.result == 'success' && needs.test.result == 'success' && (needs.bucket.result == 'success' || (needs.bucket.result == 'skipped' && (github.event_name == 'pull_request' || github.event_name == 'merge_group'))) }}
         run: test "$PASSED" = true

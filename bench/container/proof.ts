@@ -25,7 +25,7 @@ export interface Deployed {
   metrics: () => Promise<string>;
   /**
    * The vectors the index's copy in the bucket holds for a document, one for each space that embeds it.
-   * Left out with an embedder whose vectors are too plain to look for; test/copy-erase.test.ts looks for
+   * Left out with an embedder whose vectors are too plain to look for; test/integration/copy-erase.test.ts looks for
    * others.
    */
   vectors?: (id: string) => Promise<Float32Array[]>;
