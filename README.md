@@ -2,12 +2,13 @@
 
 # GroveIndex
 
-**Search any media library by words or by example: images, audio, video, documents and web pages, for people and agents.**
-
 [![npm](https://img.shields.io/npm/v/@clockgrove/groveindex)](https://www.npmjs.com/package/@clockgrove/groveindex)
+[![Downloads](https://img.shields.io/npm/dm/@clockgrove/groveindex)](https://www.npmjs.com/package/@clockgrove/groveindex)
 [![CI](https://github.com/clockgrove/groveindex/actions/workflows/ci.yml/badge.svg)](https://github.com/clockgrove/groveindex/actions/workflows/ci.yml)
 [![Node](https://img.shields.io/node/v/@clockgrove/groveindex)](https://www.npmjs.com/package/@clockgrove/groveindex)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+**Search any media library by words or by example: images, audio, video, documents and web pages, for people and agents.**
 
 Type "dog barking" and get the moment it barks. Hand it a photo and get the photos that look like it. Ask "the quarterly budget" and get page 4 of the PDF.
 
