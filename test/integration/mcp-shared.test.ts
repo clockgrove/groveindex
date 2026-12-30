@@ -184,7 +184,7 @@ test("the next call waits through a slow election after a killed process", async
 });
 
 test("an unreachable owner with a held lock falls back and exits", async (t) => {
-  const { session, state } = await fixture(t);
+  const { session, state } = await fixture(t, true);
   const seed = await session();
   const { shared } = await seed.call("status");
   await seed.close();

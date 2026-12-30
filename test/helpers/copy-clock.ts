@@ -20,29 +20,8 @@ if (isMainThread && process.channel) {
   const now = performance.now.bind(performance);
   performance.now = () => now() + offset;
 
-  const pending = new Map<AbortController, number>();
-  const inTime = FolderCopy.prototype["inTime"];
-  FolderCopy.prototype["inTime"] = async function (...args) {
-    // inTime arms the signal synchronously, before its first await. Restore
-    // the native timer before yielding to any other request.
-    const timeout = AbortSignal.timeout;
-    const timer = new AbortController();
-    let work: Promise<void>;
-    try {
-      AbortSignal.timeout = (ms) => {
-        pending.set(timer, ms);
-        return AbortSignal.any([timer.signal, timeout(ms)]);
-      };
-      work = inTime.apply(this, args);
-    } finally {
-      AbortSignal.timeout = timeout;
-    }
-    try {
-      await work;
-    } finally {
-      pending.delete(timer);
-    }
-  };
+  const { confirmationClock } = await import("./confirmation-clock.ts");
+  const pending = confirmationClock(FolderCopy.prototype);
 
   async function run(command: string) {
     if (command === "step") {

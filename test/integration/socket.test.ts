@@ -10,6 +10,7 @@ import type { Socket } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { Agent, fetch } from "undici";
 import { GroveIndexClient, waitForJob } from "../../src/client.ts";
@@ -225,6 +226,9 @@ test("connection survives idle time and ends at client close", { timeout: 30000 
   });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   await client.status();
+  // Undici schedules its idle timer on the turn after the response.
+  await setImmediate();
+  await setImmediate();
   t.mock.timers.tick(6500);
   await client.status();
   assert.deepEqual(timeouts, [0, 0]);

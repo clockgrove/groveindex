@@ -5,6 +5,8 @@ import { FolderCopy } from "../../src/folder-copy.ts";
 import { lock } from "../../src/ledger-lock.ts";
 import { LocalIndex } from "../../src/local.ts";
 import { ScriptedEmbedder } from "../../src/scripted.ts";
+import { confirmationClock } from "../helpers/confirmation-clock.ts";
+import { until } from "../helpers/until.ts";
 import { copiedFolder } from "../helpers/copied-folder.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 
@@ -34,6 +36,7 @@ async function waitAfter(t: TestContext, turnMs: number): Promise<number> {
   Object.assign(copy, { opened: Promise.resolve(silent), first: false });
   store.copy = copy;
 
+  const pending = confirmationClock(copy);
   const turn = await lock(dir, "step");
   t.after(() => turn.release());
   const now = performance.now.bind(performance);
@@ -42,9 +45,11 @@ async function waitAfter(t: TestContext, turnMs: number): Promise<number> {
   });
   t.mock.method(performance, "now", () => now() + turnMs);
   turn.release();
-  const began = now();
+  await until(async () => pending.size > 0);
+  const [timer, delay] = [...pending][0]!;
+  timer.abort();
   await saved;
-  return now() - began;
+  return delay;
 }
 
 test("what a save waited for its turn counts toward its wait for a bucket that does not answer", async (t) => {

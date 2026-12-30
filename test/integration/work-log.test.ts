@@ -6,7 +6,6 @@ import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { it, type TestContext } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -17,7 +16,7 @@ import {
   S3Client,
   S3ServiceException,
 } from "@aws-sdk/client-s3";
-import { create } from "../../src/bucket-copy.ts";
+import { BucketCopy, create } from "../../src/bucket-copy.ts";
 import { copyBucket } from "../../src/folder-copy.ts";
 import { noted } from "../../src/lance-store/work.ts";
 import { LanceStore } from "../../src/lance-store.ts";
@@ -241,6 +240,9 @@ it("gives no waiting rows for a table that is gone, and none at all when they ca
 function bucket(t: TestContext) {
   const objects = new Map<string, Buffer>();
   const put: { key: string; bytes: number }[] = [];
+  const now = performance.now.bind(performance);
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => now() + elapsed);
   const state = { slow: (_key: string) => 0, down: (_key: string) => false };
   const $metadata = {};
   const tag = (body: Buffer) => `"${createHash("md5").update(body).digest("hex")}"`;
@@ -258,7 +260,7 @@ function bucket(t: TestContext) {
     if (command instanceof PutObjectCommand) {
       const { Key: key, Body, IfMatch, IfNoneMatch } = command.input;
       const body = typeof Body === "string" ? Buffer.from(Body) : await buffer(Body as Readable);
-      await sleep(state.slow(key!));
+      elapsed += state.slow(key!);
       if (state.down(key!)) throw refused("InternalError", 500);
       const held = objects.get(key!);
       if ((IfMatch && (!held || IfMatch !== tag(held))) || (IfNoneMatch && held))
@@ -337,13 +339,23 @@ it("logs a line for a publish that took more than 2 seconds, with no content", a
 
 it("logs one line for a publish that was tried again, over all of its tries", async (t) => {
   const s3 = bucket(t);
+  const open = BucketCopy.open;
+  t.mock.method(BucketCopy, "open", (options: Parameters<typeof open>[0]) =>
+    open({ ...options, retryMs: 10 }),
+  );
   const dir = await tempDir("work-log-again");
   cleanupLast(t, dir);
   const { put, logged } = await served(t, { dir, copy: s3.copy });
   await put({ documents: documents(1) });
   s3.put.length = 0;
-  const end = Date.now() + 5_000;
-  s3.state.down = (key) => key.includes("/data/") && Date.now() < end;
+  // Spend the slow interval in the failed try so resetting latency on retry loses it.
+  let failed = false;
+  s3.state.slow = (key) => (!failed && key.includes("/data/") ? 5_000 : 0);
+  s3.state.down = (key) => {
+    if (failed || !key.includes("/data/")) return false;
+    failed = true;
+    return true;
+  };
   await put({ documents: documents(1, 1) });
   const [line, ...more] = logged("publish");
   assert.deepEqual(more, []);

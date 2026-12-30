@@ -8,6 +8,7 @@ import type { LocalIndex } from "../../src/local.ts";
 import { openIndex } from "../../src/open-index.ts";
 import { ScriptedEmbedder } from "../../src/scripted.ts";
 import { noBucket, throughBucket } from "../helpers/bucket.ts";
+import { confirmationClock } from "../helpers/confirmation-clock.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 import { ids, note, place, refused } from "../helpers/saved-in-copy.ts";
 import { until } from "../helpers/until.ts";
@@ -259,7 +260,14 @@ test("a reset is in the copy with the save after it, also on a follower that too
 
   // The bucket is away for longer than a save waits: the save is refused, and sent again.
   s3.down(true);
-  const late = await refused(last.index.put(note("g")));
+  const pending = confirmationClock(last.store.copy!);
+  const before = s3.requests.length;
+  const savingAgain = refused(last.index.put(note("g")));
+  await until(async () => pending.size > 0 && s3.requests.length > before);
+  const [timer, delay] = [...pending][0]!;
+  assert.ok(delay > 0 && delay <= 45_000);
+  timer.abort();
+  const late = await savingAgain;
   assert.equal(late.code, "unavailable");
   assert.match(late.message, /may still be kept/);
   assert.deepEqual(await found(last.index), ["f"]);
