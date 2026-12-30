@@ -200,20 +200,19 @@ test("a forwarded find embeds a media example once", async (t) => {
 });
 
 test("a find's example check counts against its deadline", async (t) => {
+  const answered = Promise.withResolvers<void>();
+  t.after(() => answered.resolve());
   const slow: typeof fetch = async (input, init) => {
-    if (String(input).endsWith("/example-vector"))
-      await new Promise((resolve) => setTimeout(resolve, 60));
+    if (String(input).endsWith("/example-vector")) await answered.promise;
     return fetch(input, init);
   };
   const { remote } = await forwarded(t, "access-forward-deadline", slow);
   const filter = [{ field: "kind", op: "!=" as const, value: "hidden", access: true }];
   await remote.describe();
   for (const deadlineMs of [0, 5]) {
-    const started = performance.now();
+    // The example's lookup does not end by itself: only the deadline cuts it short.
     await assert.rejects(remote.find({ like: { id: "visible" }, filter, deadlineMs }), {
       code: "deadline_exceeded",
     });
-    // The slow example lookup takes 60 ms: the deadline cuts it short.
-    assert.ok(performance.now() - started < 55, `deadlineMs ${deadlineMs}`);
   }
 });

@@ -336,7 +336,8 @@ for (const name of [
       await index.put(["a", "b"].map((id) => ({ id, markdown: "garden plant" })));
       const start = performance.now();
       const { hits, reranked } = await index.find({ words: "garden" });
-      assert.ok(performance.now() - start < 5000);
+      // It would have waited for 30 seconds, or for each of its tries for 60.
+      assert.ok(performance.now() - start < 20_000);
       assert.equal(hits.length, 2);
       assert.deepEqual(reranked, { by: name, error: "rerank_failed" });
       assert.equal(sent, requests);
