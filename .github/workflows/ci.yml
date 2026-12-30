@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+  CHANGE_BASE: ${{ github.event.merge_group.base_sha }}
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" # Corepack fetches package.json's pnpm without asking
 
 jobs:
@@ -54,14 +54,24 @@ jobs:
       - name: Lint and type-check
         run: corepack pnpm check
 
+      - &change-base
+        name: Fetch the base of the tested change
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # A shallow checkout retains the merge's parents in the raw commit header.
+            CHANGE_BASE=$(git cat-file -p HEAD | sed -n '2s/^parent //p')
+            test -n "$CHANGE_BASE"
+            echo "CHANGE_BASE=$CHANGE_BASE" >> "$GITHUB_ENV"
+          fi
+          git fetch --quiet --depth=1 origin "$CHANGE_BASE"
+
       # The generated page of every export is written in that pull request alone, so that two others
       # never meet in it.
       - name: Check the reference page where the version is set
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: |
-          base="$CHANGE_BASE"
-          git fetch --quiet --depth=1 origin "$base"
-          before=$(git show "$base:package.json" | jq -r .version)
+          before=$(git show "$CHANGE_BASE:package.json" | jq -r .version)
           now=$(jq -r .version package.json)
           echo "version $before before, $now now"
           if [ "$before" != "$now" ]; then node scripts/reference.ts --check; fi
@@ -116,9 +126,7 @@ jobs:
       - name: Install the locked dependencies
         run: corepack pnpm install --frozen-lockfile
 
-      - name: Fetch the base of the change
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        run: git fetch --quiet --depth=1 origin "$CHANGE_BASE"
+      - *change-base
 
       - name: Test
         run: |
