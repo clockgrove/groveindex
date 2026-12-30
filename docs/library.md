@@ -55,6 +55,8 @@ Use `backend: "shared"` when several programs on this computer need the same mod
 const index = await openIndex({
   backend: "shared",
   folder: "./photos",
+  fields: { topic: "string", at: "number" },
+  cacheLimit: 256 * 1024 * 1024,
   collection: "photos",
   embedder: "siglip2",
   embedWords: false,
@@ -68,6 +70,10 @@ try {
 ```
 
 The index lives in `<folder>/.gidx` unless you supply `index`. Opening it does not scan the folder. Give settings as JSON using the [global options](cli.md#global-options) in camel case, such as `models`, `state`, `textUrl`, `textModel`, `speech`, `language`, `reranker` and `embedderKeyEnv`. Use `convertWith` for an array of converter ids. Give the embedder by name. An embedder object needs `backend: "local"`. Server selection and command output flags do not apply.
+
+Each `collection` (default `"default"`) has its own documents and [fields](concepts.md#fields). The example adds two fields to the built-in ones. Put values in a document's `fields`, then use them in `filter` or `where` on `find` and `list`, or group search results with `perValue: { field: "topic", limit: 1 }`. Other programs opening this collection in the same process must supply the same field names and types, in any order. A difference fails the open with `invalid_input` naming the field. Across collections, use the same type for a stored field name because they share the folder's columns.
+
+Collections with matching process settings share one server and one set of search models. Closing one index leaves the others usable. Close the last one across all collections to let the server exit. As in `startServer`, `cacheLimit` sets the total LanceDB cache budget in bytes for the process. It defaults to a quarter of available memory. Supply a positive safe integer or the open fails with `invalid_input`. Different limits start separate processes.
 
 Explicit values take precedence over the opening program's environment, including `GROVEINDEX_EMBED_WORDS`. Check `(await index.describe()).embedWords` for the effective setting. Only matching [process settings](operations.md#shared-folder-processes) share a server. If the process dies, the client reconnects and uses its usual retry rules. A write interrupted with `unavailable` may have committed. Resend a put with the same document ids and content.
 
