@@ -9,6 +9,9 @@
   "devDependencies": {
     "wrangler": "4.176.2"
   },
+  "overrides": {
+    "ws": "8.23.4"
+  },
   "cloudflare": {
     "bindings": {
       "GROVEINDEX_CONFIG_JSON": {
