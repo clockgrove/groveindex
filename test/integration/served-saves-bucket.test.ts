@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { waitForJob } from "../../src/client.ts";
 import { lock } from "../../src/ledger-lock.ts";
 import { bearer } from "../helpers/access.ts";
+import { queuedAt } from "../helpers/lock-waiter.ts";
 import { noBucket } from "../helpers/bucket.ts";
 import { note, place } from "../helpers/saved-in-copy.ts";
 import { until } from "../helpers/until.ts";
@@ -72,18 +73,23 @@ test("a save over /mcp is told that the bucket did not confirm it before the cli
   timeout,
   skip: noBucket,
 }, async (t) => {
-  const { s3, serve } = await place(t);
-  const { url, dir, client } = await serve();
+  const { s3, serve } = await place(t, true);
+  const { url, dir, client, copyClock } = await serve();
   const { ask, call } = await agent(t, url);
   await call("put", { documents: [note("a")] });
+  await copyClock("idle");
+  const before = s3.requests.length;
   s3.silent(true);
   // The save first waits for its turn behind another program, which counts too.
   const turn = await lock(dir, "step");
   t.after(() => turn.release());
   // The client ends a request after 60 seconds by itself, and would fail with its own error.
   const asked = ask("put", { documents: [note("b")] });
-  await sleep(20_000);
+  await queuedAt(dir, "step");
+  await copyClock("step");
   turn.release();
+  await until(async () => s3.requests.length > before);
+  await copyClock("expireAfterStep");
   const reply = await asked;
   assert.equal(reply.isError, true);
   const [said] = reply.content as { text: string }[];

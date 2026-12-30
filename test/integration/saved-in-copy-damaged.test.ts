@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+
 import { waitForJob } from "../../src/client.ts";
 import { noBucket } from "../helpers/bucket.ts";
 import { dataFiles, ids, note, place, refused } from "../helpers/saved-in-copy.ts";
@@ -131,7 +131,7 @@ test("a server whose copy is damaged too stays up, not ready, and says so", {
     const error = await refused(next.client.find({ words: "lantern" }));
     assert.equal(error.code, "store_corrupt");
     assert.match(error.hint!, /copy in the bucket is damaged too/);
-    await sleep(1_000);
+    assert.match(await (await fetch(`${next.url}/readyz`)).text(), /store_corrupt/);
     assert.equal(next.child.exitCode, null);
     // A start after that does not download it all again: the files are the ones that were there.
     const inodes = async () =>

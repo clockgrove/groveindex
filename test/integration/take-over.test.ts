@@ -19,7 +19,8 @@ import { until, within } from "../helpers/until.ts";
 
 const timeout = 600_000;
 const noSignal = process.platform === "win32" && "Windows cannot pause a program";
-/** Longer than a writer may be silent, and than the takeover after that. */
+// The two servers must observe real, consecutive bucket reads and writer heartbeats
+// for a full silence window. A clock jump is treated as an outage and resets the count.
 const SILENT = 35_000;
 const TAKEN = 90_000;
 
@@ -51,7 +52,7 @@ async function host(t: TestContext, real: ReturnType<typeof realBucket>) {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const peers: string[] = [];
-  const start = async (flags?: string[], env: Record<string, string> = {}) => {
+  const start = async (flags?: string[], env: Record<string, string> = {}, clock = false) => {
     const backup = ["--backup", `${s3.root}/backup`];
     flags ??= [
       ...backup,
@@ -61,11 +62,17 @@ async function host(t: TestContext, real: ReturnType<typeof realBucket>) {
       ...peers.flatMap((peer) => ["--peer", peer]),
     ];
     const copy = ["--copy", `${s3.root}/copy`, "--copy-endpoint", s3.endpoint];
-    return serveProcess(t, ["--index", dir, ...copy, "--port", String(port), ...flags], {
-      AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
-      AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
-      ...env,
-    });
+    return serveProcess(
+      t,
+      ["--index", dir, ...copy, "--port", String(port), ...flags],
+      {
+        AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
+        AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
+        ...env,
+      },
+      ".",
+      clock,
+    );
   };
   const ok = (path: string) =>
     fetch(`${url}${path}`).then(
@@ -133,9 +140,18 @@ test("the second server answers for a writer that lives, takes over from one tha
     }
   })().catch(() => {});
   await until(async () => answered.length > 3);
-  // In the middle of a later save.
-  await sleep(1_000);
+  // Kill the writer while a later save is uploading, before its swap.
+  const uploading = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  a.s3.onPut(async (path) => {
+    if (!path.includes(".lance/data/")) return;
+    uploading.resolve();
+    await release.promise;
+  });
+  await uploading.promise;
   first.child.kill("SIGKILL");
+  release.resolve();
+  a.s3.onPut(undefined);
   await saves;
   assert.ok(answered.length > 3);
   assert.equal((await refused(b.client.put(note("early")))).code, "store_locked");
@@ -309,11 +325,11 @@ test("a server that finds its files damaged leaves the index to the other one, a
   }
   await missed(b, second);
   assert.equal(second.child.exitCode, 75);
-  const last = await b.start();
+  const last = await b.start(undefined, {}, true);
   const reason = async () => (await fetch(`${last.url}/readyz`)).text();
   await until(async () => (await b.writes()) && (await reason()).includes("store_corrupt"), TAKEN);
-  // It stays the writer, which a rebuild needs, and does not end again.
-  await sleep(SILENT);
+  // With no peer left, advance this writer through a silence window of checks.
+  await last.copyClock("silence");
   await search(b);
   assert.equal(await b.writes(), true);
   assert.equal(last.child.exitCode, null);

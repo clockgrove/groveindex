@@ -10,6 +10,7 @@ import { PartsAhead } from "../../src/parts-copy.ts";
 import { sha256Hex } from "../../src/source.ts";
 import { syncSource } from "../../src/sync-source.ts";
 import { bearer } from "../helpers/access.ts";
+import { queuedAt } from "../helpers/lock-waiter.ts";
 import { noBucket, throughBucket } from "../helpers/bucket.ts";
 import { cleanup, cleanupLast, tempDir } from "../helpers/fixture.ts";
 import { gidx } from "../helpers/gidx.ts";
@@ -21,7 +22,7 @@ const timeout = 600_000;
 const PART = /\/queue\/[0-9a-f]{64}\.[0-9a-f]{16}\.[0-9a-f-]{36}$/;
 
 /** A bucket and a server whose saves wait for its copy there. */
-async function place(t: TestContext) {
+async function place(t: TestContext, clock = false) {
   const s3 = await throughBucket(t);
   const dir = await tempDir("parts-in-copy");
   cleanupLast(t, dir);
@@ -35,6 +36,8 @@ async function place(t: TestContext) {
       AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
       AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
     },
+    ".",
+    clock,
   );
   const sent: string[] = [];
   const syncs: string[] = [];
@@ -74,7 +77,11 @@ async function place(t: TestContext) {
   /** Another publish is under way for longer than a save waits. */
   const busy = async () => {
     const held = await lock(dir, "publish", { timeoutMs: 60_000 });
-    setTimeout(() => held.release(), 65_000);
+    const expired = queuedAt(dir, "publish")
+      .then(() => server.copyClock("expire"))
+      .finally(() => held.release());
+    expired.catch(() => {});
+    t.after(() => expired);
   };
   const jobs = () => {
     const ledger = new DatabaseSync(join(dir, "ledger.db"), { readOnly: true });
@@ -84,7 +91,20 @@ async function place(t: TestContext) {
       ledger.close();
     }
   };
-  return { s3, url: server.url, dir, client, sent, syncs, uploaded, hold, kept, busy, jobs };
+  return {
+    s3,
+    url: server.url,
+    dir,
+    client,
+    sent,
+    syncs,
+    uploaded,
+    hold,
+    kept,
+    busy,
+    jobs,
+    copyClock: server.copyClock,
+  };
 }
 
 const recording = () =>
@@ -165,7 +185,7 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
 }, async (t) => {
   await Promise.all([
     t.test("from the client, with its parts already sent", async (t) => {
-      const { s3, client, sent, syncs, uploaded, busy, jobs } = await place(t);
+      const { s3, client, sent, syncs, uploaded, busy, jobs } = await place(t, true);
       const holding = Promise.withResolvers<void>();
       let first = true;
       s3.onPut(async (path) => {
@@ -182,7 +202,7 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
       assert.deepEqual([sent.length, uploaded().length, jobs()], [3, 3, 1]);
     }),
     t.test("from the client, before anything is sent", async (t) => {
-      const { client, sent, syncs, uploaded, busy, jobs } = await place(t);
+      const { client, sent, syncs, uploaded, busy, jobs } = await place(t, true);
       await client().find({ words: "lantern" });
       await busy();
       const done = await syncSource(client(undefined, 3), recording());
@@ -191,16 +211,19 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
       assert.deepEqual([sent.length, uploaded().length, jobs()], [3, 3, 1]);
     }),
     t.test("from the client, while its parts are on their way", async (t) => {
-      const { dir, client, syncs, uploaded, hold, jobs } = await place(t);
-      // A save waits 45 seconds, and a transfer may stand still for 60. So the parts first
-      // wait for a delete, and then are held on their way.
+      const { dir, client, syncs, uploaded, hold, jobs, copyClock } = await place(t, true);
+      // Keep the delete ahead of the parts. Expire confirmation during transfer,
+      // while the bucket request still has its own full stall allowance.
       const deleting = await lock(dir, "delete", { timeoutMs: 60_000 });
       const parts = hold();
       const syncing = syncSource(client(undefined, 3), recording());
       await until(async () => syncs.length === 2);
-      setTimeout(() => deleting.release(), 40_000);
+      await queuedAt(dir, "delete");
+      deleting.release();
       await parts.arrived;
-      setTimeout(parts.release, 35_000);
+      await copyClock("expire");
+      await until(async () => syncs.length === 3);
+      parts.release();
       const done = await syncing;
       assert.equal(done.written, 1);
       assert.equal(done.errors, undefined);
@@ -209,7 +232,7 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
       assert.deepEqual([new Set(uploaded()).size, jobs()], [3, 1]);
     }),
     t.test("with rebuild, which empties the index once", async (t) => {
-      const { client, syncs, busy, jobs } = await place(t);
+      const { client, syncs, busy, jobs } = await place(t, true);
       await busy();
       const queued = await client(undefined, 3).sync({ documents: [listed], rebuild: true });
       assert.ok("job" in queued);
@@ -219,7 +242,7 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
       assert.equal((await client().list()).documents.length, 1);
     }),
     t.test("but not for a later run, which finds what was removed since", async (t) => {
-      const { client, busy } = await place(t);
+      const { client, busy } = await place(t, true);
       await busy();
       await assert.rejects(client().sync({ documents: [listed] }), { code: "unavailable" });
       await until(async () => (await client().list()).documents.length === 1);
@@ -230,7 +253,7 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
       assert.equal((await client().list()).documents.length, 1);
     }),
     t.test("from gidx index --server", async (t) => {
-      const { url, client, busy, jobs } = await place(t);
+      const { url, client, busy, jobs } = await place(t, true);
       const docs = await tempDir("parts-in-copy-docs");
       t.after(() => cleanup(docs));
       for (const id of ["a", "b"])

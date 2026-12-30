@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawnSync } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
-import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -18,6 +18,7 @@ import { canonicalizePut } from "../../src/push.ts";
 import { OpenSandbox, runSandbox, serverScope, turn } from "../../src/sandbox.ts";
 import { pdf } from "../helpers/documents.ts";
 import { testSandboxPuts } from "../helpers/put-sandbox.ts";
+import { until, within } from "../helpers/until.ts";
 
 // CI's `check` job allows the sandbox and sets this, so there it must start.
 const required = process.env.GROVEINDEX_TEST_SANDBOX === "1";
@@ -42,9 +43,11 @@ function hold(t: TestContext) {
     async function (this: OpenSandbox, ...args: Parameters<typeof ask>) {
       const answer = await ask.apply(this, args);
       const { text } = args[0] as { text: string };
-      if (text.length >= LONG.length) await gate.promise;
-      // A start, which asks without a text. It takes longer than a short text, however busy the machine is.
-      if (!text) await pause(1_000);
+      if (text.length >= LONG.length) {
+        // Only a long text outlasts the measured time to start a process.
+        t.mock.timers.tick(30_000);
+        await gate.promise;
+      }
       return answer;
     },
   );
@@ -94,6 +97,7 @@ test("texts share a sandbox, and one that fails fails alone", { skip }, async (t
   last.child.kill("SIGKILL");
   assert.ok((await read("fourth")).cut);
 
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const before = used();
   const together = await Promise.all(["a", "b", "c"].map((text) => read(`text ${text}`)));
   for (const [i, { cut: made }] of together.entries())
@@ -258,27 +262,58 @@ test("work past what fits in memory waits, and its time limit does not run", {
   const outputDir = await mkdtemp(join(tmpdir(), "room-"));
   t.after(() => rm(outputDir, { recursive: true }));
   const room = Math.max(1, Math.floor(processMemory() / (4 * 1024 ** 3)));
-  // Node stands in for FFmpeg and for the browser, at work that takes three seconds.
-  const args = ["-e", "setTimeout(() => {}, 3000)"];
-  const timeoutMs = 5_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const sound = () =>
     sandboxRunner(process.execPath)({
       input: { bytes: new Uint8Array() },
-      args: () => args,
+      args: () => ["-e", ""],
       outputDir,
       maxOutputBytes: 1024,
-      timeoutMs,
+      timeoutMs: 5_000,
     });
-  const began = performance.now();
-  const work = [
-    ...Array.from({ length: room }, () => turn(sound)),
-    ...Array.from({ length: room }, () => runSandbox(process.execPath, args, { timeoutMs })),
-  ];
-  const file = readPdf(pdf(["one line"])).then(() => performance.now() - began);
-  await sound();
-  assert.ok(performance.now() - began < 6_000, "the sound of a search takes no turn");
-  for (const { code } of await Promise.all(work)) assert.equal(code, 0);
-  assert.ok((await file) > 6_000, "a file waits behind recordings and pages");
+  let finished = 0;
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  const recordings = Array.from({ length: room }, () =>
+    turn(async () => {
+      const result = await sound();
+      finished++;
+      await release.promise;
+      return result;
+    }),
+  );
+  const pages = Array.from({ length: room }, (_, i) =>
+    runSandbox(
+      process.execPath,
+      [
+        "-e",
+        `
+      fs.writeFileSync("/frames/page-${i}", "");
+      const timer = setInterval(() => {
+        if (fs.existsSync("/frames/release")) clearInterval(timer);
+      }, 10);
+    `,
+      ],
+      { outputDir, timeoutMs: 5_000 },
+    ),
+  );
+  const starts = parserStarts(t);
+  const file = readPdf(pdf(["one line"]));
+  assert.equal((await within(sound(), "the sound of a search takes no turn")).code, 0);
+  await until(async () => finished === room);
+  // A page spends more than its entire limit waiting for a turn.
+  t.mock.timers.tick(6_000);
+  release.resolve();
+  for (const result of await Promise.all(recordings)) assert.equal(result.code, 0);
+  try {
+    await until(async () => (await readdir(outputDir)).length === room);
+    assert.equal(starts().length, 0, "a file waits behind recordings and pages");
+  } finally {
+    await writeFile(join(outputDir, "release"), "");
+  }
+  for (const result of await Promise.all(pages)) assert.equal(result.code, 0);
+  await file;
+  assert.ok(starts().length > 0);
 });
 
 test("FFmpeg's output is checked to be regular files", { skip }, async (t) => {
@@ -308,6 +343,7 @@ test("FFmpeg's output is checked to be regular files", { skip }, async (t) => {
 });
 
 test("a run ends once every process in its sandbox has", { skip }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const child = `const at = Date.now(); for (;;) fs.writeFileSync("/frames/late", String(Date.now() - at));`;
   const start = `child_process.spawn("/parser", ["-e", ${JSON.stringify(child)}], { detached: true, stdio: "ignore" }).unref();
     while (!fs.existsSync("/frames/late"));`;
@@ -315,20 +351,24 @@ test("a run ends once every process in its sandbox has", { skip }, async (t) => 
     const outputDir = await mkdtemp(join(tmpdir(), "late-"));
     t.after(() => rm(outputDir, { recursive: true }));
     const abort = new AbortController();
-    if (how === "cancel") setTimeout(() => abort.abort(new Error("cancelled")), 1500);
     const done = sandboxRunner(process.execPath)({
       input: { bytes: new Uint8Array() },
       args: () => ["-e", how === "ends" ? start : `${start} for (;;);`],
       outputDir,
       maxOutputBytes: 1024,
-      timeoutMs: how === "time limit" ? 1500 : 20_000,
+      timeoutMs: 20_000,
       signal: abort.signal,
     });
-    if (how === "ends") await done;
-    else await assert.rejects(done, how === "cancel" ? /cancelled/ : /timed out/);
     const late = join(outputDir, "late");
+    if (how === "ends") await done;
+    else {
+      await until(async () => (await readdir(outputDir)).includes("late"));
+      if (how === "cancel") abort.abort(new Error("cancelled"));
+      else t.mock.timers.tick(20_000);
+      await assert.rejects(done, how === "cancel" ? /cancelled/ : /timed out/);
+    }
     const before = await stat(late, { bigint: true });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await pause(200);
     assert.equal((await stat(late, { bigint: true })).mtimeNs, before.mtimeNs, how);
   }
 });
@@ -338,6 +378,7 @@ test("a long text that starts the sandbox holds no other up", { skip }, async (t
   // Ends the process an earlier test left open.
   await assert.rejects(read("word ".repeat(500_000), "ended", 1), { code: "decode_failed" });
   asked.mock.resetCalls();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const long = ["first", "second"].map((id) => read(LONG, id));
   await read("short");
   gate.resolve();

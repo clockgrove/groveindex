@@ -568,11 +568,23 @@ test("a server that saves in its copy has a clean folder when a removal is compl
   await first.began;
   const before = shown();
   let over = false;
+  // Pruning takes a snapshot of running searches each round. Start the second search
+  // after the first snapshot and keep it reading through that round.
+  const reads = store["reads"];
+  const keys = reads.keys.bind(reads);
+  const snapshot = Promise.withResolvers<void>();
+  const another = Promise.withResolvers<void>();
+  let round = 0;
+  t.mock.method(reads, "keys", () => {
+    (round++ === 0 ? snapshot : another).resolve();
+    return keys();
+  });
   const erasing = index.finishRemoval({ now: true }).finally(() => {
     over = true;
   });
   await until(async () => (await store.removals()).every((r) => r.rewrittenAt > 0));
   await until(async () => shown() > before);
+  await Promise.race([snapshot.promise, erasing]);
   // Searches have moved on. Another one begins, on a version whose file of deleted rows the next
   // save replaces.
   await index.put({ ...ordinary[0]!, markdown: "about other bridges" });
@@ -583,7 +595,7 @@ test("a server that saves in its copy has a clean folder when a removal is compl
   first.letGo();
   // Two parts for each document.
   assert.equal(await first.found, 62);
-  await Promise.race([erasing, sleep(1500)]);
+  await Promise.race([erasing, another.promise]);
   second.letGo();
   assert.equal(await second.found, 62);
   assert.deepEqual(await erasing, { complete: true });
@@ -624,6 +636,7 @@ test("a server that saves in its copy deletes a replaced file after two minutes,
   await store.optimize();
   assert.ok((await files()).includes(replaced!), "it was replaced less than two minutes ago");
   t.mock.timers.setTime(before + 60 * 60_000);
+  // The later version must also land in a different second on LanceDB's native clock.
   await sleep(1100);
   await index.put({ id: "later", markdown: "one more note about bridges" });
   await store.optimize();
