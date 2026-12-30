@@ -1,14 +1,15 @@
+import assert from "node:assert/strict";
+import type { FolderCopy as Copy } from "../../src/folder-copy.ts";
 import { isMainThread } from "node:worker_threads";
 
 // Conversion workers inherit --import. Only serveProcess gives the server an IPC channel.
 if (isMainThread && process.channel) {
-  const { default: assert } = await import("node:assert/strict");
   const { PULSE_MS } = await import("../../src/bucket-copy.ts");
   const { SILENT_MS } = await import("../../src/take-over.ts");
   const { FolderCopy } = await import("../../src/folder-copy.ts");
   const { until } = await import("./until.ts");
 
-  let folder: InstanceType<typeof FolderCopy>;
+  let folder: Copy;
   const open = FolderCopy.open;
   FolderCopy.open = async (...args) => {
     folder = await open(...args);
