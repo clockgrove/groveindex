@@ -129,7 +129,7 @@ type ClientDocument = Omit<PutDocument, "file"> | SourceReference;
 ```ts
 /**
  * The GroveIndex client: the index contract over HTTP. It runs wherever `fetch` does, so nothing it
- * loads may import a `node:` module; `test/client-bundle.test.ts` checks that.
+ * loads may import a `node:` module; `test/integration/client.test.ts` checks that.
  */
 interface GroveIndexClientOptions {
   /** The server's base URL. */

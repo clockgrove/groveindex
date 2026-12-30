@@ -10,8 +10,8 @@ import { after, before, describe, it } from "node:test";
 const repo = join(import.meta.dirname, "../..");
 
 const shared = {
-  "@clockgrove/grovestore": "^1.3.14",
-  "@clockgrove/groveconvert": "^1.11.1",
+  "@clockgrove/grovestore": "^1.4.0",
+  "@clockgrove/groveconvert": "^1.11.3",
 };
 
 function pnpm(args: string[], cwd: string): void {
@@ -41,7 +41,11 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
       npmCli,
       "install",
       tarball,
-      ...Object.entries(shared).map(([name, range]) => `${name}@${range}`),
+      // By address, as the cutoff would refuse a version of ours that is minutes old.
+      ...Object.entries(shared).map(
+        ([name, range]) =>
+          `${name}@https://registry.npmjs.org/${name}/-/${name.split("/")[1]}-${range.slice(1)}.tgz`,
+      ),
       `--before=${before.toISOString()}`,
       "--omit=dev",
       "--ignore-scripts",

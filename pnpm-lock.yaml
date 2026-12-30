@@ -178,11 +178,11 @@ importers:
         specifier: 3.1196.0
         version: 3.1196.0
       '@clockgrove/groveconvert':
-        specifier: ^1.11.1
-        version: 1.11.1(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1196.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)
+        specifier: ^1.11.3
+        version: 1.11.3(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1196.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)
       '@clockgrove/grovestore':
-        specifier: ^1.3.14
-        version: 1.3.14(@aws-sdk/client-s3@3.1196.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1196.0)(@aws-sdk/s3-request-presigner@3.1196.0)(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(zod@4.6.7)
+        specifier: ^1.4.0
+        version: 1.4.0(@aws-sdk/client-s3@3.1196.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1196.0)(@aws-sdk/s3-request-presigner@3.1196.0)(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)
       '@hono/node-server':
         specifier: 2.1.13
         version: 2.1.13(hono@5.0.5)
@@ -528,8 +528,8 @@ packages:
   '@borewit/text-codec@0.2.3':
     resolution: {integrity: sha512-49CycTz1aAZmvFcwkeFyhud1HUmRIB5Tabf7ALV+VA4Iu85MTfz2cUwzPagMFAdVBvrWdkCxG67I30tUwwpKsw==}
 
-  '@clockgrove/groveconvert@1.11.1':
-    resolution: {integrity: sha512-eaXJQ5/hPuP7xKDluG4EwEOd22GADVis5xRB/xIx+1IjQgJ2hsTlV5dVs4Vq9ie31eQ4S8kPNwd2sf+7LiQ9TQ==}
+  '@clockgrove/groveconvert@1.11.3':
+    resolution: {integrity: sha512-t6NHqF1HNUiJKK8491Tj+S7AwNMErkviBTcC2dhcPa/aS5lBcLLKMBJI7V+8iTo83Ni+XTro6YrUeNEzLN5CcA==}
     engines: {node: '>=26'}
     hasBin: true
     peerDependencies:
@@ -568,12 +568,11 @@ packages:
       sherpa-onnx-node:
         optional: true
 
-  '@clockgrove/grovestore@1.3.14':
-    resolution: {integrity: sha512-PpYAlBFATET7s/VfrVJjqZPrfczwyqVrrh7fQNMO/+MEHrIXzGqB2smJthx4X4rzp3Yb0/bphsN3mpbf3IJ6mQ==}
+  '@clockgrove/grovestore@1.4.0':
+    resolution: {integrity: sha512-raNAdOeDmvx2r6nUgIbGzn+vWxMpsP7pAmRP4v2zh/LT49AE/rbwdQmGvASEWgxO9IQaAdPG1HlVu1NmtLCPdw==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
-      '@anthropic-ai/claude-agent-sdk': ^0.3.353
       '@aws-sdk/client-s3': ^3.1194.0
       '@aws-sdk/credential-provider-ini': ^3.974.2
       '@aws-sdk/credential-provider-node': ^3.973.2
@@ -583,17 +582,10 @@ packages:
       '@azure/storage-blob': ^12.34.0
       '@google-cloud/storage': ^9.1.0
       '@modelcontextprotocol/sdk': ^1.32.3
-      '@openai/agents': ^0.24.0
       '@vercel/blob': ^3.0.1
-      ai: ^7.1.16
       google-auth-library: ^11.4.1
-      react: ^19.3.1
-      svelte: ^5.63.0
-      vue: ^3.5.48
       zod: ^4.6.7
     peerDependenciesMeta:
-      '@anthropic-ai/claude-agent-sdk':
-        optional: true
       '@aws-sdk/client-s3':
         optional: true
       '@aws-sdk/credential-provider-ini':
@@ -612,19 +604,9 @@ packages:
         optional: true
       '@modelcontextprotocol/sdk':
         optional: true
-      '@openai/agents':
-        optional: true
       '@vercel/blob':
         optional: true
-      ai:
-        optional: true
       google-auth-library:
-        optional: true
-      react:
-        optional: true
-      svelte:
-        optional: true
-      vue:
         optional: true
       zod:
         optional: true
@@ -1616,8 +1598,8 @@ packages:
   character-entities@2.0.2:
     resolution: {integrity: sha512-shx7oQ0Awen/BRIdkjkvz54PnEEI/EjwXDSIZp86/KKdbafHh1Df/RYGBhn4hbe2+uKC9FnT5UCEdyPz3ai9hQ==}
 
-  chardet@2.2.0:
-    resolution: {integrity: sha512-rddelWYNPRrXq6PtNEN2S3f6t9ILzvqaN5pVgi4kqt9jHQaXIial9PznB5iSPVlQSLNaaH22ItWz3EJtQ10+OA==}
+  chardet@2.2.3:
+    resolution: {integrity: sha512-UB6D/2JZKb4nm80yAIxutimuzzAVbujZSxxjMHhNI3OlLItLAfbiBat/ueMage7BPXDeif9GEf36B5XJaULCrg==}
 
   collapse-white-space@2.1.0:
     resolution: {integrity: sha512-loKTxY1zCOuG4j9f6EPnuyyYkf58RnhhWTvRoZEokgB+WbdXehfjFviyOVYkqzEWz1Q5kRiZdBYS5SwxbQYwzw==}
@@ -2286,8 +2268,8 @@ packages:
     resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
     engines: {node: '>=14.19.0'}
 
-  postal-mime@4.2.1:
-    resolution: {integrity: sha512-uFQnu6TPJe5IGzj3ZIjzAYCk7qnVYM3KFvo0JpRFftJKtxJcUSMgTaWsIXDakTKfN71fUULhjNNVbNonim5f0Q==}
+  postal-mime@4.3.1:
+    resolution: {integrity: sha512-O254tjdWcKUUEtZ6M0/PlXnxIoPMjDMfOnxiKS6Ag8/BPqPQUFuZ7O6HJRG8/0fItz6pZH5pwL/2w28osfe2fQ==}
     engines: {node: '>=20'}
 
   process@0.11.10:
@@ -2321,8 +2303,8 @@ packages:
     resolution: {integrity: sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==}
     engines: {node: '>= 0.10'}
 
-  read-excel-file@9.3.30:
-    resolution: {integrity: sha512-F+4kZcf8AxMAPWRbs3KmoEXhch0ZcLZxhmqdxYdalZtGDW59Al5LA6CCHvds04HdNEf8mOsyeBBpPdIxN4UuDw==}
+  read-excel-file@9.3.33:
+    resolution: {integrity: sha512-O49u8LG5a/q0J4m1s5uzKG42m4cbWlBhMwtnO2E6KxdVsB3fZPNZ22KnAlV0bWOjk/mGo6SsgwbdRPYRBwTQog==}
     engines: {node: '>=18'}
 
   readable-stream@3.6.2:
@@ -2966,7 +2948,7 @@ snapshots:
 
   '@borewit/text-codec@0.2.3': {}
 
-  '@clockgrove/groveconvert@1.11.1(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1196.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)':
+  '@clockgrove/groveconvert@1.11.3(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1196.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)':
     dependencies:
       '@firecrawl/anydoc-wasm': 0.2.5
       '@firecrawl/pdf-inspector-wasm': 1.27.2
@@ -2974,7 +2956,7 @@ snapshots:
       '@llamaindex/liteparse': 2.26.0
       '@mozilla/readability': 0.6.0
       '@tesseract.js-data/eng': 1.0.0
-      chardet: 2.2.0
+      chardet: 2.2.3
       decode-named-character-reference: 1.3.0
       exifr: 7.1.3
       fflate: 0.8.4
@@ -2994,8 +2976,8 @@ snapshots:
       micromark-util-decode-numeric-character-reference: 2.0.2
       micromark-util-types: 2.0.3
       papaparse: 5.7.2
-      postal-mime: 4.2.1
-      read-excel-file: 9.3.30
+      postal-mime: 4.3.1
+      read-excel-file: 9.3.33
       rtf-stream-parser: 4.0.0
       saxen: 12.1.0
       semver: 7.8.6
@@ -3008,7 +2990,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@clockgrove/grovestore@1.3.14(@aws-sdk/client-s3@3.1196.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1196.0)(@aws-sdk/s3-request-presigner@3.1196.0)(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(ai@7.1.1(zod@4.6.7))(zod@4.6.7)':
+  '@clockgrove/grovestore@1.4.0(@aws-sdk/client-s3@3.1196.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1196.0)(@aws-sdk/s3-request-presigner@3.1196.0)(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)':
     optionalDependencies:
       '@aws-sdk/client-s3': 3.1196.0
       '@aws-sdk/credential-provider-ini': 3.974.2
@@ -3016,7 +2998,6 @@ snapshots:
       '@aws-sdk/lib-storage': 3.1196.0
       '@aws-sdk/s3-request-presigner': 3.1196.0
       '@modelcontextprotocol/sdk': 1.32.3(supports-color@7.2.0)(zod@4.6.7)
-      ai: 7.1.1(zod@4.6.7)
       zod: 4.6.7
 
   '@cloudflare/workerd-darwin-64@1.20261217.1':
@@ -3733,7 +3714,7 @@ snapshots:
 
   character-entities@2.0.2: {}
 
-  chardet@2.2.0: {}
+  chardet@2.2.3: {}
 
   collapse-white-space@2.1.0: {}
 
@@ -4665,7 +4646,7 @@ snapshots:
 
   pngjs@7.0.0: {}
 
-  postal-mime@4.2.1: {}
+  postal-mime@4.3.1: {}
 
   process@0.11.10: {}
 
@@ -4708,7 +4689,7 @@ snapshots:
       iconv-lite: 0.7.3
       unpipe: 1.0.0
 
-  read-excel-file@9.3.30:
+  read-excel-file@9.3.33:
     dependencies:
       fflate: 0.8.4
       saxen: 12.1.0
