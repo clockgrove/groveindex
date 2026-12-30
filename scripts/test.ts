@@ -77,18 +77,21 @@ function suites() {
   return [units];
 }
 
-let files = args.some(isFile) ? args : [...args, ...suites()];
+const explicit = args.some(isFile);
+let files = explicit ? args : [...args, ...suites()];
 if (filterBucket) {
   const uses = (file: string) => readFileSync(file, "utf8").includes('"../helpers/bucket.ts"');
-  files = files.flatMap((a) =>
-    isFile(a)
-      ? globSync(a)
-          .filter((file) => uses(file) === only)
-          .sort()
-      : [a],
-  );
+  files = files.flatMap((a) => {
+    if (!isFile(a)) return [a];
+    const matches = globSync(a);
+    if (explicit && !matches.length) throw new Error(`Could not find '${a}'`);
+    return matches.filter((file) => uses(file) === only).sort();
+  });
   // With no files Node would discover and run the entire tree.
-  if (!files.some(isFile)) process.exit(0);
+  if (!files.some(isFile)) {
+    if (explicit) throw new Error("No explicit test files match the bucket selection");
+    process.exit(0);
+  }
 }
 const { BENCH_CLOUDFLARE_API_TOKEN: token, BENCH_CLOUDFLARE_ACCOUNT_ID: account } = process.env;
 if (only && process.env.GITHUB_ACTIONS && !(token && account)) {
