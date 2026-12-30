@@ -19,7 +19,8 @@ import { until, within } from "../helpers/until.ts";
 
 const timeout = 600_000;
 const noSignal = process.platform === "win32" && "Windows cannot pause a program";
-/** Longer than a writer may be silent, and than the takeover after that. */
+// The two servers must observe real, consecutive bucket reads and writer heartbeats
+// for a full silence window. A clock jump is treated as an outage and resets the count.
 const SILENT = 35_000;
 const TAKEN = 90_000;
 
@@ -133,9 +134,18 @@ test("the second server answers for a writer that lives, takes over from one tha
     }
   })().catch(() => {});
   await until(async () => answered.length > 3);
-  // In the middle of a later save.
-  await sleep(1_000);
+  // Kill the writer while a later save is uploading, before its swap.
+  const uploading = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  a.s3.onPut(async (path) => {
+    if (!path.includes(".lance/data/")) return;
+    uploading.resolve();
+    await release.promise;
+  });
+  await uploading.promise;
   first.child.kill("SIGKILL");
+  release.resolve();
+  a.s3.onPut(undefined);
   await saves;
   assert.ok(answered.length > 3);
   assert.equal((await refused(b.client.put(note("early")))).code, "store_locked");

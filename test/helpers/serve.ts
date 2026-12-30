@@ -14,6 +14,7 @@ export async function serveProcess(
   flags: string[],
   env: NodeJS.ProcessEnv,
   root = ".",
+  clock = false,
 ) {
   const config = await configFile();
   return start(
@@ -21,16 +22,29 @@ export async function serveProcess(
     ["--config", config, "--port", "0", "--embedder", "scripted", "--json", ...flags],
     env,
     root,
+    clock,
   );
 }
 
 /** Serves with no setting on the command line. */
 export const serveEnv = (t: TestContext, env: NodeJS.ProcessEnv) => start(t, ["--json"], env);
 
-async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv, root = ".") {
-  const child = spawn(process.execPath, [join(root, "src/gidx.ts"), "serve", ...flags], {
-    env: { ...process.env, ...env },
-  });
+async function start(
+  t: TestContext,
+  flags: string[],
+  env: NodeJS.ProcessEnv,
+  root = ".",
+  clock = false,
+) {
+  const preload = clock ? ["--import", new URL("./copy-clock.ts", import.meta.url).href] : [];
+  const child = spawn(
+    process.execPath,
+    [...preload, join(root, "src/gidx.ts"), "serve", ...flags],
+    {
+      env: { ...process.env, ...env },
+      stdio: clock ? ["pipe", "pipe", "pipe", "ipc"] : ["pipe", "pipe", "pipe"],
+    },
+  );
   const closed = once(child, "close");
   let errors = "";
   let output = "";
@@ -62,7 +76,13 @@ async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv, ro
   );
   try {
     const { url } = JSON.parse((await address.promise).split("\n", 1)[0]!) as { url: string };
-    return { url, child, closed };
+    const copyClock = async (command: "step" | "expire" | "expireAfterStep" | "idle" | "looks") => {
+      const answer = once(child, "message");
+      child.send(command);
+      const [error] = await answer;
+      if (error) throw new Error(error);
+    };
+    return { url, child, closed, copyClock };
   } finally {
     clearTimeout(timer);
   }

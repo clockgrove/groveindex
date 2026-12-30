@@ -89,12 +89,16 @@ test("a save is refused in time while the bucket takes requests and never answer
   timeout,
   skip: noBucket,
 }, async (t) => {
-  const { s3, serve } = await place(t);
+  const { s3, serve } = await place(t, true);
   const server = await serve();
   await server.client.put(note("answered"));
 
+  await server.copyClock("idle");
+  const before = s3.requests.length;
   s3.silent(true);
   const saving = refused(server.client.put(note("doubtful")));
+  await until(async () => s3.requests.length > before);
+  await server.copyClock("expire");
   // A proxy such as Cloudflare's gives a request up after 125 seconds.
   const late = await Promise.race([saving, sleep(90_000, undefined, { ref: false })]);
   assert.ok(late, "the save is still not answered after 90 s");

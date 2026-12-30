@@ -14,7 +14,7 @@ import { until } from "./until.ts";
 export const note = (id: string) => ({ id, markdown: `${id} is a note about a lantern` });
 
 /** A bucket, and what starts a server whose saves wait for its copy there, each on a folder of its own. */
-export async function place(t: TestContext) {
+export async function place(t: TestContext, clock = false) {
   const s3 = await throughBucket(t);
   const env = {
     AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
@@ -30,6 +30,8 @@ export async function place(t: TestContext) {
       t,
       ["--index", dir, ...copy, "--saved-in-copy", ...flags],
       env,
+      ".",
+      clock,
     );
     // One try: a save that is sent again would be answered by the next server.
     const client = new GroveIndexClient({ url: server.url, key: bearer, retries: 0 });

@@ -190,8 +190,15 @@ test("an erasure says nothing of a removal whose rows are still there", { timeou
   };
   const removed = index.remove("a");
   await reached.promise;
+  // The erasure asks for the step that still holds the table write.
+  const alone = store["alone"].bind(store);
+  const trying = Promise.withResolvers<void>();
+  store["alone"] = (...args) => {
+    trying.resolve();
+    return alone(...args);
+  };
   const erased = store.erase({ removed: true });
-  await Promise.race([erased, sleep(2000)]);
+  await Promise.race([erased, trying.promise]);
   gate.resolve();
   await Promise.all([removed, erased]);
 

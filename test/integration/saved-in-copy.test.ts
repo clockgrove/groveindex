@@ -23,7 +23,7 @@ test("a save changes `current` once, and is answered and shown by a search only 
   timeout,
   skip: noBucket,
 }, async (t) => {
-  const { s3, serve, swaps, hold } = await place(t);
+  const { s3, serve, swaps, hold } = await place(t, true);
   const server = await serve();
   await server.client.put(note("a"));
 
@@ -48,7 +48,7 @@ test("a save changes `current` once, and is answered and shown by a search only 
   assert.deepEqual(await ids(server.client), ["a", "b"]);
   assert.equal(swaps(), before + 1);
   // A search reads the folder, and asks the bucket nothing.
-  await s3.quiet();
+  await server.copyClock("idle");
   const asked = s3.requests.length;
   for (let i = 0; i < 50; i++)
     assert.equal((await server.client.find({ words: "lantern" })).hits.length, 2);
@@ -103,7 +103,8 @@ test("a save is published once, whole, while files are deleted from the copy", {
   const index = await openIndex({ backend: "local", dir, store, embedder, fields: {} });
   t.after(() => index.close());
   await index.put(note("a"));
-  await s3.quiet();
+  const folder = (index as unknown as { store: LanceStore }).store.copy!;
+  await until(async () => !folder["tidying"] && !folder["copy"]?.["work"].size);
   // The files that this save replaces are deleted after its answer, and that takes a while.
   const deleting = s3.stall("DELETE", "", false);
   await index.put(note("b"));
@@ -115,7 +116,9 @@ test("a save is published once, whole, while files are deleted from the copy", {
   const saving = index.put(note("c"));
   await began.promise;
   // The folder looks each second for what is left to publish.
-  await sleep(2_500);
+  folder["look"]();
+  folder["look"]();
+  assert.equal(folder["reaching"], 0);
   assert.equal(swaps(), before);
   go.resolve();
   await saving;
@@ -126,12 +129,12 @@ test("a job makes at most two requests to the bucket for each short document, an
   timeout,
   skip: noBucket,
 }, async (t) => {
-  const { s3, serve } = await place(t);
+  const { s3, serve } = await place(t, true);
   const server = await serve();
   await server.client.put(note("first"));
-  // Counts until the server has been silent for two seconds, so the upkeep after the job is in it.
+  // Include the deletes that follow the job's publish.
   const silent = async () => {
-    for (let last = -1; last !== s3.requests.length; await sleep(2_000)) last = s3.requests.length;
+    await server.copyClock("idle");
     return s3.requests.length;
   };
   const before = await silent();
@@ -349,9 +352,8 @@ test("a removal of a document that a restore left out is answered once the bucke
   });
   await deleting.promise;
   // The new base has landed, and the old one still names the document.
-  await sleep(1_000);
-  assert.equal(answered, false);
   assert.equal((await second.client.status()).removal?.complete, false);
+  assert.equal(answered, false);
   held.resolve();
   await removing;
   assert.deepEqual((await second.client.status()).removal?.complete, true);

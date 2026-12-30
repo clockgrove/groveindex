@@ -13,7 +13,7 @@
  */
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
+import { MessageChannel } from "node:worker_threads";
 import type { Connection } from "@lancedb/lancedb";
 import { LanceStore } from "../../src/lance-store.ts";
 import { LocalIndex } from "../../src/local.ts";
@@ -35,7 +35,10 @@ if (action === "put") {
         if (at === "before") process.kill(process.pid, "SIGKILL");
         if (at === "hang") {
           say("committing");
-          await new Promise(() => setInterval(() => undefined, 1000));
+          // Keep the process alive with the lock held until the parent kills it.
+          const { port1, port2 } = new MessageChannel();
+          port2.ref();
+          await new Promise((resolve) => port1.on("message", resolve));
         }
         await commit(seqs, work);
         process.kill(process.pid, "SIGKILL");
@@ -60,11 +63,13 @@ if (action === "job") {
     };
   }
   if (at === "prepare") {
+    let elapsed = 0;
+    (jobs as unknown as { now(): number }).now = () => elapsed;
     const embedTexts = embedder.embedTexts.bind(embedder);
     embedder.embedTexts = async (texts) => {
       if (texts.some((text) => text.includes("second"))) die();
       // Long enough that its vectors are written at once, not with the next documents'.
-      if (texts.some((text) => text.includes("first"))) await sleep(2100);
+      if (texts.some((text) => text.includes("first"))) elapsed += 2100;
       return embedTexts(texts);
     };
   }
