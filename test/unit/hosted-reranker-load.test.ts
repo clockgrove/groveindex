@@ -4,12 +4,13 @@ import { it } from "node:test";
 import { hostedReranker } from "../../src/hosted/reranker.ts";
 
 it("does not count the load of a route's package toward the time a reranker has", async (t) => {
+  const now = performance.now.bind(performance);
   let loads = 0;
   const hooks = registerHooks({
     load(url, context, next) {
       // A disk that is slow to give the package, which is read once.
       if (url.includes("/@openrouter/sdk/") && loads++ === 0)
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+        t.mock.method(performance, "now", () => now() + 2_000);
       return next(url, context);
     },
   });

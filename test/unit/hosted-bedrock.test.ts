@@ -340,7 +340,10 @@ describe("bedrock route", () => {
     assert.equal(h.seen.length, 0);
   });
 
-  it("retries a throttling response, then maps it to rate_limited with retryAfterMs", async () => {
+  it("retries a throttling response, then maps it to rate_limited with retryAfterMs", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const ticker = setInterval(() => t.mock.timers.tick(5000), 2);
+    t.after(() => clearInterval(ticker));
     const h = handler(() => ({
       statusCode: 429,
       headers: { "x-amzn-errortype": "ThrottlingException", "retry-after": "2" },

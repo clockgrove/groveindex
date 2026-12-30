@@ -104,7 +104,9 @@ test("close waits for disk-limit upkeep on the previous writer after an embedder
 test("disk-limit upkeep cannot recreate locks after the stop window expires", {
   timeout: 120_000,
 }, async (t) => {
-  const { tenant, dir, store, release } = await switched(t, true);
+  const { tenant, dir, store, release, previous } = await switched(t, true);
+  const close = previous.close.bind(previous);
+  t.mock.method(previous, "close", () => close({ lastMs: 10 }));
   const upkeep = store.idle();
   await tenant.close();
 

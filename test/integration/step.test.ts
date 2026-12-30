@@ -713,7 +713,8 @@ test("a file that is replaced after the next look was set goes two minutes after
   await store.idle();
   const data = join(dir, `${store["layout"].rowsName}.lance`, "data");
   const built = await readdir(data);
-  // The first look is two minutes after the save above. Only then come these changes.
+  // LanceDB dates the replacement on its own clock. It must come after the first look's
+  // cutoff, one second after the mocked clock began.
   await sleep(2000);
   t.mock.timers.tick(2000);
   await index.put(notes.map(({ id }) => note(id, `${id} is another note`)));
@@ -1077,7 +1078,8 @@ test("a version replaced less than two minutes ago stays for its readers, and a 
   await store.erase({ removed: true });
   const reader = await documents(dir);
   await reader.checkout(await reader.version());
-  // LanceDB dates its versions by its own clock.
+  // LanceDB dates versions by its own clock and keeps those in the same second together.
+  // Separate the reader's version from the one that replaces it.
   await sleep(1100);
   const replaced = Date.now();
   await sleep(10);

@@ -12,7 +12,7 @@ test("a warm default search makes at most two requests to the bucket, at 1,000 a
   timeout: 600_000,
   skip: noBucket,
 }, async (t) => {
-  const { s3, serve } = await place(t);
+  const { s3, serve } = await place(t, true);
   for (const count of [1_000, 10_000]) {
     // The folder is filled without the bucket, and its server then publishes all of it.
     const dir = await tempDir("warm-search");
@@ -36,7 +36,7 @@ test("a warm default search makes at most two requests to the bucket, at 1,000 a
     const search = async () =>
       assert.ok((await server.client.find({ words: "lantern" })).hits.length > 0);
     await search();
-    await s3.quiet();
+    await server.copyClock("idle");
     const made: number[] = [];
     for (let i = 0; i < SEARCHES; i++) {
       const before = s3.requests.length;

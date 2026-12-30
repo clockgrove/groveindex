@@ -34,8 +34,8 @@ async function place(t: TestContext) {
     cleanupLast(t, dir);
     return dir;
   };
-  const serve = async (dir: string, flags: string[] = []) => {
-    const server = await serveProcess(t, ["--index", dir, ...copy, ...flags], env);
+  const serve = async (dir: string, flags: string[] = [], clock = false) => {
+    const server = await serveProcess(t, ["--index", dir, ...copy, ...flags], env, ".", clock);
     const client = new GroveIndexClient({ url: server.url, key: bearer });
     const kill = async () => {
       server.child.kill("SIGKILL");
@@ -242,16 +242,16 @@ test("a server killed between a save and its publish publishes it at its next st
   s3.down(false);
 
   const landed = swaps().length;
-  const again = await serve(dir);
+  const again = await serve(dir, [], true);
   assert.deepEqual(await ids(again.client), ["a", "b"]);
   await again.published();
   assert.equal(swaps().length, landed + 1);
 
   // An idle server sends nothing: no swap, and no other request. It is idle once the deletes
   // that follow its publish have ended.
-  await s3.quiet();
+  await again.copyClock("idle");
   const quiet = s3.requests.length;
-  await sleep(3_500);
+  await again.copyClock("looks");
   assert.deepEqual(s3.requests.slice(quiet), []);
 
   await again.stop();
@@ -364,7 +364,7 @@ test("a damaged index whose copy trails behind is not replaced by itself, and sp
   assert.match(error.hint!, /gidx adopt/);
   await until(async () => output.includes('"damaged"'));
   assert.match(output, /"event":"damaged","table":"documents_[^"]+","repair":false/);
-  await sleep(2_500);
+  assert.equal((await refused(server.client.put(note("c")))).code, "store_corrupt");
   assert.equal(server.child.exitCode, null);
   assert.deepEqual((await current())!.tables, before);
   await server.stop();

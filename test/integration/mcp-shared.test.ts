@@ -4,6 +4,8 @@ import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,7 +13,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { hold } from "../../src/ledger-lock.ts";
 import { cleanup, tempDir } from "../helpers/fixture.ts";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, electionClock = false) {
   const root = await tempDir("mcp-shared");
   const folder = join(root, "folder");
   const state = join(root, "state");
@@ -29,6 +31,9 @@ async function fixture(t: TestContext) {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [
+        ...(electionClock
+          ? ["--import", new URL("../helpers/election-clock.ts", import.meta.url).href]
+          : []),
         join(import.meta.dirname, "../../src/cli.ts"),
         "mcp",
         "--folder",
@@ -42,7 +47,7 @@ async function fixture(t: TestContext) {
         ...flags,
       ],
       env: process.env as Record<string, string>,
-      stderr: "ignore",
+      stderr: electionClock ? "pipe" : "ignore",
     });
     // Observe the real exit code so the SDK's forced shutdown cannot satisfy the test.
     let child: ChildProcess | undefined;
@@ -60,6 +65,7 @@ async function fixture(t: TestContext) {
     assert.equal(child.pid, transport.pid);
     const exited = once(child, "exit");
     return {
+      stderr: transport.stderr,
       async call(name: string, args: Record<string, unknown> = {}) {
         const result = await client.callTool({ name, arguments: args });
         assert.notEqual(result.isError, true, JSON.stringify(result.content));
@@ -143,7 +149,7 @@ test("opt-out reports why the index is local", async (t) => {
 });
 
 test("the next call waits through a slow election after a killed process", async (t) => {
-  const { session, state } = await fixture(t);
+  const { session, state } = await fixture(t, true);
   const a = await session();
   const status = await a.call("status");
   const pid = status.shared.pid;
@@ -155,21 +161,30 @@ test("the next call waits through a slow election after a killed process", async
   assert.ok(name);
   const starter = hold(join(dir, name));
   assert.ok(starter);
-  const release = setTimeout(() => starter.release(), 12000);
+  assert.ok(a.stderr instanceof Readable);
+  const lines = createInterface({ input: a.stderr });
+  let elapsed = false;
+  lines.on("line", (line) => {
+    if (line === "election retried after 12000 ms") {
+      elapsed = true;
+      starter.release();
+    }
+  });
   try {
     await a.call("put", { documents: [{ id: "note", markdown: "red lantern" }] });
+    assert.ok(elapsed);
     const next = (await a.call("status")).shared.pid;
     assert.ok(next > 0 && next !== pid);
     await a.close();
     await gone(next);
   } finally {
-    clearTimeout(release);
+    lines.close();
     starter.release();
   }
 });
 
 test("an unreachable owner with a held lock falls back and exits", async (t) => {
-  const { session, state } = await fixture(t);
+  const { session, state } = await fixture(t, true);
   const seed = await session();
   const { shared } = await seed.call("status");
   await seed.close();
