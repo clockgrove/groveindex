@@ -132,7 +132,12 @@ function run(selection: string[]) {
 const vector = "test/integration/vector-index.test.ts";
 if (!explicit && files.includes(vector)) {
   files = files.filter((file) => file !== vector);
-  // Keep Node's shard option on both lists so the singleton runs on shard one.
-  run([...args, vector]);
+  // The last CI shard has less work after removing this file. Node would
+  // always put a singleton on the first shard, so assign it explicitly.
+  const shard = args.find((arg) => arg.startsWith("--test-shard="));
+  const [part, total] = shard?.slice("--test-shard=".length).split("/") ?? [];
+  if (!shard || Number(part) === Number(total)) {
+    run([...args.filter((arg) => arg !== shard), vector]);
+  }
 }
 if (files.some(isFile)) run(files);
