@@ -104,7 +104,17 @@ it("tries again when its models do not load, then goes on with a waiting job", a
     await reopened.close();
   });
   const said: string[] = [];
-  await keepWarming(server, (reason) => said.push(reason), new AbortController().signal);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await keepWarming(
+    server,
+    (reason) => {
+      said.push(reason);
+      // keepWarming schedules the pause after reporting the failure.
+      setImmediate(() => t.mock.timers.tick(1000));
+    },
+    new AbortController().signal,
+  );
+  t.mock.timers.reset();
   assert.deepEqual(said, ["no model yet"]);
   // No request has reached the server.
   await until(async () => (await reopened.status()).documents === 2);

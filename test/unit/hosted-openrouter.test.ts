@@ -471,7 +471,10 @@ describe("hosted embedders through the OpenRouter route", () => {
     assert.equal(e.usage.length, 0);
   });
 
-  it("turns a 429 into rate_limited with the server's wait", async () => {
+  it("turns a 429 into rate_limited with the server's wait", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const ticker = setInterval(() => t.mock.timers.tick(5000), 2);
+    t.after(() => clearInterval(ticker));
     const rec = replay(
       () =>
         new Response(JSON.stringify({ error: { code: 429, message: "slow down" } }), {
@@ -486,6 +489,7 @@ describe("hosted embedders through the OpenRouter route", () => {
       assert.equal(x.details.retryAfterMs, 2000);
       return true;
     });
+    assert.equal(rec.seen.length, 3);
     assert.equal(e.usage.length, 0);
   });
 
