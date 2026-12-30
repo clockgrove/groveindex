@@ -53,6 +53,8 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids('"guest wifi"'), ["a"]);
         assert.deepEqual(await ids('"Guest WiFi" slow'), ["a"]);
         assert.deepEqual(await ids('"wifi guest"'), []);
+        assert.deepEqual(await ids('"guest wifi" '.repeat(1000)), ["a"]);
+        assert.deepEqual(await ids(`${'"guest wifi" '.repeat(1000)}"wifi guest"`), []);
       } finally {
         await index.close();
       }

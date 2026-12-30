@@ -15,6 +15,9 @@ import { LanceCache } from "./cache.ts";
 const byKey = (a: { key: string }, b: { key: string }): number =>
   a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
 
+/** How many parts one level of a search holds. LanceDB goes one call deeper for each. */
+const TOGETHER = 16;
+
 /**
  * A search for these words. Each quoted run is a phrase every match must hold, and the other
  * words raise its score. Undefined when there is no word to look for.
@@ -25,12 +28,20 @@ function fullText(text: string, lancedb: typeof Lance): Lance.FullTextQuery | un
   const told = tellingWords(rest);
   const words = told ? new MatchQuery(told, "_searchText") : undefined;
   if (phrases.length === 0) return words;
+  const all = (parts: Lance.FullTextQuery[]) =>
+    parts.map((part): [Lance.Occur, Lance.FullTextQuery] => [Occur.Must, part]);
+  let parts: Lance.FullTextQuery[] = phrases.map(
+    (p) => new PhraseQuery(plainWords(p), "_searchText"),
+  );
+  // Groups of groups score the same as one long list.
+  while (parts.length > TOGETHER)
+    parts = Array.from(
+      { length: Math.ceil(parts.length / TOGETHER) },
+      (_, n) => new BooleanQuery(all(parts.slice(n * TOGETHER, (n + 1) * TOGETHER))),
+    );
   return new BooleanQuery([
-    ...phrases.map((p): [Lance.Occur, Lance.FullTextQuery] => [
-      Occur.Must,
-      new PhraseQuery(plainWords(p), "_searchText"),
-    ]),
-    ...(words ? ([[Occur.Should, words]] as [Lance.Occur, Lance.FullTextQuery][]) : []),
+    ...all(parts),
+    ...(words ? [[Occur.Should, words] as [Lance.Occur, Lance.FullTextQuery]] : []),
   ]);
 }
 /**
