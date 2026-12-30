@@ -1,7 +1,7 @@
 name: Release
 
 # Builds @clockgrove/groveindex to JavaScript with type declarations, packs one tarball, attests it, and verifies on
-# Linux, macOS and Windows that it installs and runs (`pnpm check` and `pnpm test`, whose test/package.test.ts installs
+# Linux, macOS and Windows that it installs and runs (`pnpm check` and `pnpm test --all`, whose test/integration/package.test.ts installs
 # that very tarball into a fresh project). A pushed `v*` tag matching package.json's version then publishes it to npm
 # with provenance through npm trusted publishing (OIDC, no npm token), only after the owner approves in the
 # `npm-release` environment, and pushes and attests the server images made from it. The version is x.y.z, published as
@@ -150,13 +150,49 @@ jobs:
       - name: Test, installing the downloaded tarball
         env:
           GROVEINDEX_TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
-        run: corepack pnpm test --no-bucket --test-shard=${{ matrix.part }}
+        run: corepack pnpm test --all --no-bucket --test-shard=${{ matrix.part }}
 
       - name: Test with a real bucket
         env:
+          GROVEINDEX_TEST_PROOFS: ${{ runner.os == 'Linux' && '1' || '' }}
           BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
           BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
-        run: corepack pnpm test --bucket --test-shard=${{ matrix.part }}
+        run: corepack pnpm test --all --bucket --test-shard=${{ matrix.part }}
+
+  sandbox:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true # the tests read LFS media fixtures, as in ci.yml
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Install strace and enable the parser sandbox
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends bubblewrap strace
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test that a save reaches the disk
+        env:
+          GROVEINDEX_TEST_STRACE: "1"
+        run: node --test test/unit/durable.test.ts
+
+      - name: Test the parser sandbox
+        env:
+          GROVEINDEX_TEST_SANDBOX: "1"
+        run: node --test test/unit/picture-sandbox.test.ts test/unit/sandbox-cut.test.ts test/integration/open-sandbox.test.ts
 
   # Before anything is published. Scan slim and text before releasing any image.
   scan:
@@ -216,7 +252,7 @@ jobs:
   publish:
     name: publish to npm
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [pack, verify, scan]
+    needs: [pack, verify, sandbox, scan]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment: npm-release
