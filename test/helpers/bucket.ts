@@ -29,8 +29,9 @@ const missing = NAMES.some((name) => !process.env[name]);
 
 /** The `skip` of a test that needs a bucket: false where one is set. */
 export const noBucket = missing && `needs a real bucket: set ${NAMES.join(", ")}`;
-// On GitHub these tests run in the jobs that have a bucket, and nowhere else.
-if (noBucket && process.env.GITHUB_ACTIONS) throw new Error(`This file ${noBucket}`);
+// Change checks run mixed files without secrets. Full CI runs must have a real bucket.
+if (noBucket && process.env.GITHUB_ACTIONS && process.env.GROVEINDEX_TEST_CHANGE !== "1")
+  throw new Error(`This file ${noBucket}`);
 
 const region = "auto";
 const clientOf = (endpoint: string, credentials: Credentials) =>

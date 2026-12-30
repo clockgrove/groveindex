@@ -1,0 +1,89 @@
+/**
+ * The set's ranking: every member's mean distance to the rest, most distant first, uncut. The
+ * distance is a free ranking, not a verdict: which of the most distant differ is the caller's call.
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { findOutliers, type Member } from "../../src/outliers.ts";
+import { ScriptedEmbedder } from "../../src/scripted.ts";
+
+const embedder = new ScriptedEmbedder();
+async function members(captions: Record<string, string>): Promise<Member[]> {
+  const entries = Object.entries(captions);
+  const vectors = await embedder.embedImages(entries.map(([, c]) => Buffer.from(c)));
+  return entries.map(([id], i) => ({ id, vector: vectors[i] as Float32Array }));
+}
+
+const SUBJECTS = [
+  "moss",
+  "ivy",
+  "fern",
+  "bark",
+  "reed",
+  "sedge",
+  "clover",
+  "thistle",
+  "acorn",
+  "pebble",
+  "mushroom",
+  "lily",
+  "daisy",
+  "nettle",
+  "heather",
+  "willow",
+  "birch",
+  "cedar",
+  "maple",
+  "holly",
+];
+
+describe("set ranking", () => {
+  it("ranks six painterly documents among twenty pixel-art ones above every pixel-art one", async () => {
+    // Each painterly document has five painterly neighbours, so a five-nearest-neighbour score hid
+    // all six; the mean distance to the whole set does not.
+    const set: Record<string, string> = {};
+    SUBJECTS.forEach((s, i) => (set[`pixel-${i}`] = `pixel art crisp photo ${s}`));
+    for (let i = 0; i < 6; i++)
+      set[`painterly-${i}`] = `painterly brushwork oil canvas ${SUBJECTS[i]}`;
+    const ranking = findOutliers(await members(set));
+    assert.equal(ranking.length, 26, "every member is returned, uncut");
+    assert.deepEqual(
+      ranking
+        .slice(0, 6)
+        .map((r) => r.id)
+        .sort(),
+      [0, 1, 2, 3, 4, 5].map((i) => `painterly-${i}`),
+    );
+    for (let i = 1; i < ranking.length; i++)
+      assert.ok(ranking[i - 1]!.distance >= ranking[i]!.distance, "most distant first");
+  });
+
+  it("returns one alternate pose among near-identical frames as a ranking, not a flag", async () => {
+    const set: Record<string, string> = {};
+    for (let i = 0; i < 12; i++) set[`walk-${i}`] = "pixel cat walk frame";
+    set["crouch"] = "pixel cat crouch frame";
+    const ranking = findOutliers(await members(set));
+    assert.equal(ranking.length, 13);
+    assert.equal(ranking[0]!.id, "crouch");
+    assert.equal(Object.hasOwn(ranking[0]!, "z"), false, "no z-score and no cut");
+  });
+
+  it("ranks an in-style tree among lanterns and barrels first: the distance tracks subject", async () => {
+    const set: Record<string, string> = {};
+    for (let i = 0; i < 5; i++) set[`lantern-${i}`] = "pixel lantern prop";
+    for (let i = 0; i < 5; i++) set[`barrel-${i}`] = "pixel barrel prop";
+    set["tree"] = "pixel tree prop";
+    const ranking = findOutliers(await members(set));
+    assert.equal(ranking.length, 11);
+    assert.equal(ranking[0]!.id, "tree");
+  });
+
+  it("ranks a uniform set at distance 0, and nothing in a set too small to measure", async () => {
+    const set: Record<string, string> = {};
+    for (let i = 0; i < 8; i++) set[`u-${i}`] = "flat green tile";
+    const ranking = findOutliers(await members(set));
+    assert.equal(ranking.length, 8);
+    assert.ok(ranking.every((r) => r.distance < 1e-6));
+    assert.deepEqual(findOutliers(await members({ a: "x", b: "y" })), []);
+  });
+});

@@ -30,7 +30,7 @@ export interface LanceStoreOptions {
 
 /**
  * Bumped whenever the tables' columns change, so tables of another layout are never opened. Bump
- * `FOLDER_FORMAT_VERSION` with it: see `test/index-layout.test.ts`.
+ * `FOLDER_FORMAT_VERSION` with it: see `test/unit/index-layout.test.ts`.
  */
 const FOLDER_LAYOUT = "6";
 

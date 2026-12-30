@@ -1,6 +1,6 @@
 /**
  * The GroveIndex client: the index contract over HTTP. It runs wherever `fetch` does, so nothing it
- * loads may import a `node:` module; `test/client-bundle.test.ts` checks that.
+ * loads may import a `node:` module; `test/integration/client.test.ts` checks that.
  */
 import type { ReadOptions } from "./deadline.ts";
 import type { FieldValue, FilterTerm } from "./store.ts";
