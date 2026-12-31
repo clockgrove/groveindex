@@ -22,7 +22,7 @@ import { ScriptedEmbedder } from "../../src/scripted.ts";
 const [dir, action, prefix, count, stop] = process.argv.slice(2);
 const say = (line: string) => process.stdout.write(`${line}\n`);
 const embedder = new ScriptedEmbedder();
-const fields = count === "patched" ? { size: "number" as const } : {};
+const fields: Record<string, "number"> = count === "patched" ? { size: "number" } : {};
 const store = await LanceStore.open(dir!, { embedders: [embedder], fields });
 const index = await LocalIndex.open({
   store,
