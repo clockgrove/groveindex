@@ -1387,29 +1387,31 @@ async function refreshBatch(
  */
 export async function cacheMedia(
   o: Pick<RefreshOptions, "store" | "tree" | "embedders" | "kept">,
-  views: LoadedView[],
+  media: { views: LoadedView[] } | Piece[],
 ): Promise<void> {
-  const pieces = views.flatMap((v): Piece[] => {
-    const kind = viewKind(v);
-    const modality = modalityOf(kind);
-    if (modality === "text") return [];
-    const content = modality === "image" ? v.image : modality === "audio" ? v.audio : v.video;
-    return [
-      {
-        view: v.view,
-        keyView: keyPart(v.view),
-        kind,
-        modality,
-        sha256: viewSha256(v),
-        text: "",
-        ...(v.anchor && { anchor: v.anchor }),
-        ...(content && { content }),
-        ...(v.read && { read: () => viewBytes(v) }),
-        ...(v.pixels !== undefined && { pixels: v.pixels }),
-        ...(v.seconds !== undefined && { seconds: v.seconds }),
-      },
-    ];
-  });
+  const pieces = Array.isArray(media)
+    ? media.filter((p) => p.modality !== "text")
+    : media.views.flatMap((v): Piece[] => {
+        const kind = viewKind(v);
+        const modality = modalityOf(kind);
+        if (modality === "text") return [];
+        const content = modality === "image" ? v.image : modality === "audio" ? v.audio : v.video;
+        return [
+          {
+            view: v.view,
+            keyView: keyPart(v.view),
+            kind,
+            modality,
+            sha256: viewSha256(v),
+            text: "",
+            ...(v.anchor && { anchor: v.anchor }),
+            ...(content && { content }),
+            ...(v.read && { read: () => viewBytes(v) }),
+            ...(v.pixels !== undefined && { pixels: v.pixels }),
+            ...(v.seconds !== undefined && { seconds: v.seconds }),
+          },
+        ];
+      });
   if (!pieces.length) return;
   const none = { embeddedImages: 0, embeddedTexts: 0, embeddedAudio: 0, embeddedVideo: 0 };
   const { fresh } = await embedPieces(o, pieces, none, new Map());
