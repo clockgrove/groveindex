@@ -50,7 +50,7 @@ test("grouped vector commits during continuous submission", async (t) => {
       arrivals.push(
         (await index.submit({ documents: { id: "a" + calls, markdown: "arrival " + calls } })).job,
       );
-      await within(ready.promise, "arrival", 5000);
+      await within(ready.promise, "arrival");
       ledger.wordsOnly = words;
     }
     return embed(texts);
@@ -61,7 +61,6 @@ test("grouped vector commits during continuous submission", async (t) => {
   t.diagnostic(JSON.stringify(groups));
   assert.equal(calls, 72);
   assert.deepEqual(groups, [64, 8]);
-  assert.ok(groups.includes(64));
 });
 
 test("transcription allows vector commits and another group", async (t) => {

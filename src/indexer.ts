@@ -1140,14 +1140,14 @@ export async function embedPieces(
       // Cap a submitted local model call so a kill loses at most one batch.
       // Hosted models already report their own request boundaries.
       const texts = async () => {
+        const batch = 16;
+        const send = (some: Wanted[]) =>
+          keepAll(some, () => space.embedTexts(some.map((w) => w.content as string)));
+        if (!checkpointLocal || isHosted(space) || todo.length <= batch) return send(todo);
         const vectors: Float32Array[] = [];
-        const batch = checkpointLocal && !isHosted(space) ? 16 : todo.length;
         for (let i = 0; i < todo.length; i += batch) {
           checkDeadline();
-          const some = todo.slice(i, i + batch);
-          vectors.push(
-            ...(await keepAll(some, () => space.embedTexts(some.map((w) => w.content as string)))),
-          );
+          vectors.push(...(await send(todo.slice(i, i + batch))));
         }
         return vectors;
       };

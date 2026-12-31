@@ -117,7 +117,7 @@ type Counts = Partial<Record<(typeof COUNTED)[number] | "removed" | "secretsRemo
 
 /** What a waiting document's work needs beside the documents of its request. */
 type Facts =
-  | ({ kind: "put"; origin: string; resolvedBlob?: true } & Patched)
+  | ({ kind: "put"; origin: string; resolvedBlob?: true; short?: true } & Patched)
   | ({ kind: "fetch"; origin: string } & Patched)
   | ({ kind: "sync"; origin: string; version: string; meta: string } & Patched)
   | ({ origin: string; whoever?: true } & Pick<Chosen, "over" | "part">);
@@ -284,6 +284,13 @@ interface Taken {
   judged: Map<string, number>;
   /** The ledger's count of resets. */
   resets: number;
+}
+
+interface WordsBatch {
+  taken: Taken;
+  made: Map<number, Made | "unchanged">;
+  separate: Set<number>;
+  bytes: number;
 }
 
 /** How a save that waited for its documents ended. */
@@ -820,7 +827,12 @@ export class FolderSaves {
         id: doc.id,
         kind: "put",
         fields: read.doc.fields ?? {},
-        details: putFacts(doc),
+        details: {
+          ...putFacts(doc),
+          ...(this.host.hosted &&
+            isText(read.doc) &&
+            lettersOf(read.doc, SHORT) <= SHORT && { short: true }),
+        },
       });
     }
     if (!works.length) throw invalid("A job needs at least one document.");
@@ -1612,7 +1624,7 @@ export class FolderSaves {
     asked: { collection: string; skip: number[]; holder: string },
     jobs: Set<string>,
     vectorsFinished?: () => boolean,
-  ) {
+  ): Promise<WordsBatch | undefined> {
     const { store } = this.host;
     let count = 0;
     let changed = performance.now();
@@ -1642,12 +1654,20 @@ export class FolderSaves {
     const made = new Map<number, Made | "unchanged">();
     const separate = new Set<number>();
     let bytes = 0;
-    for (const row of rows) {
+    // Keep a hosted request together even when a large document between
+    // short texts would exhaust the words budget. Always take the head.
+    const short = (row: Waiting) => {
+      const facts = factsOf(row);
+      return "short" in facts && facts.short;
+    };
+    const order =
+      this.host.hosted && short(rows[0]!)
+        ? rows.toSorted((a, b) => Number(!!short(b)) - Number(!!short(a)))
+        : rows;
+    for (const row of order) {
       jobs.add(row.job);
       if (this.stopping.signal.aborted || this.resting) break;
-      if (bytes > this.documentLimit) {
-        break;
-      }
+      if (bytes > this.documentLimit) break;
       try {
         const result = await staged("make", () =>
           this.compute(() => this.make(row, files, taken.known, false, undefined, [])),
@@ -1659,9 +1679,12 @@ export class FolderSaves {
         if (sent && !isText(sent)) separate.add(row.seq);
         made.set(row.seq, result);
         if (result !== "unchanged") {
-          let size = madeBytes(result);
+          let size = 0;
+          for (const { text = "", searchText = "" } of result.output?.rows ?? [])
+            size += Buffer.byteLength(text) + Buffer.byteLength(searchText);
           for (const piece of result.deferred ?? []) {
             if (piece.content instanceof Uint8Array) size += piece.content.byteLength;
+            else if (piece.modality !== "text" && piece.read) size += this.documentLimit;
             for (const space of this.host.spaces)
               if (indexedInputs(space, this.host.spaces).includes(piece.modality))
                 size += space.dimension * 4;
@@ -1729,8 +1752,7 @@ export class FolderSaves {
         }),
       );
     const first = ledger.owed(1, asked).length ? undefined : await this.words(ledger, asked, jobs);
-    type Batch = NonNullable<typeof first>;
-    const publish = async ({ taken, made }: Batch) => {
+    const publish = async ({ taken, made }: WordsBatch) => {
       for (const row of taken.rows) {
         const result = made.get(row.seq);
         if (result && result !== "unchanged") await this.retain(row, result);
@@ -1776,9 +1798,7 @@ export class FolderSaves {
           current,
           jobs,
           publishJob,
-          initial,
-          initial ? fresh : [],
-          publish,
+          initial ? { batch: initial, fresh, publish } : undefined,
           start.resolve,
           () => {
             finished = true;
@@ -1823,21 +1843,26 @@ export class FolderSaves {
     asked: { collection: string; skip: number[]; holder: string },
     jobs: Set<string>,
     publishJob: (write: () => Promise<void>) => Promise<void>,
-    fast: Awaited<ReturnType<FolderSaves["words"]>>,
-    fresh: Waiting[],
-    publish: (batch: NonNullable<typeof fast>) => Promise<void>,
+    combined:
+      | {
+          batch: WordsBatch;
+          fresh: Waiting[];
+          publish: (batch: WordsBatch) => Promise<void>;
+        }
+      | undefined,
     startWords: () => void,
     finished: () => void,
   ) {
     const { store } = this.host;
+    const fast = combined?.batch;
     // Charge inputs before reading any rows. Old ledgers have no estimate.
     let room = this.documentLimit;
     const sizeOf = (row: Waiting) =>
       (row.details as { vectorBytes?: number } | undefined)?.vectorBytes ?? this.documentLimit;
     let through = 0;
     const resets = ledger.resets();
-    const rows = fast
-      ? [...Map.groupBy(fresh, (row) => row.job).values()].reverse().flat()
+    const rows = combined
+      ? [...Map.groupBy(combined.fresh, (row) => row.job).values()].reverse().flat()
       : await staged("queue", () =>
           locked(store, async () => {
             await this.host.assertSameEmbedder();
@@ -1920,7 +1945,7 @@ export class FolderSaves {
         if (state !== "waiting" && state !== "wordsOnly") continue;
         try {
           const pieces = inputs.get(row.seq)!;
-          if (!fast && row.file) {
+          if (row.file && !fast?.made.has(row.seq)) {
             const doc = await queuedDocument(
               store.dir,
               (await this.load(row, files)).documents[row.id] as SyncDocument,
@@ -1970,7 +1995,7 @@ export class FolderSaves {
       .finally(group.resolve);
     vectors.catch(() => {});
     try {
-      if (fast) {
+      if (combined && fast) {
         const timer = setTimeout(group.resolve, CACHE_WORK_MS);
         await Promise.race([group.promise, this.wakeup.promise]);
         clearTimeout(timer);
@@ -1994,7 +2019,7 @@ export class FolderSaves {
           delete result.deferred;
           completed.delete(seq);
         }
-        await publish(fast);
+        await combined.publish(fast);
       }
       startWords();
     } finally {
