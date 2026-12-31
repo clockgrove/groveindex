@@ -70,6 +70,7 @@ const rows: [string, string, string][] = [
   ["password = '", "it\\'s1secret", "'"],
   ['"{\\"password\\":\\"', "s3cr3t-value", '\\"}"'],
   ["postgres://app:", "P@ssw0rd1", "@db.example.com/x"],
+  ["open('http://app:", "hunter2", "@0.0.0.0').then(() => mail('me@example.com'))"],
   ["curl -u 'me:", "correct horse 9", "' url"],
   ["", "ghp\\_" + "aB3".repeat(12), " in Markdown"],
   ["", "github\\_pat\\_" + "ab1\\_".repeat(15), ""],

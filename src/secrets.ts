@@ -101,7 +101,9 @@ function credentialsIn(text: string, record: (start: number, value: string) => v
   }
 
   const credentials = [
-    /(:\/\/(?:\[secret(?::[a-f0-9]{10})?\]|[^\s/:@?#[]*):)([^\s/?#]+)(?=@)/g,
+    /(:\/\/(?:\[secret(?::[a-f0-9]{10})?\]|[^\s/:@?#[]*):)([^\s/@?#]+)(?=@)/g,
+    // The last `@` before the path ends the password. Outside quotes, as more can follow a link.
+    /(:\/\/(?:\[secret(?::[a-f0-9]{10})?\]|[^\s/:@?#[]*):)([^\s/?#"'`<>]+)(?=@)/g,
     /((?:^|\s)-u\s+"(?:\[secret(?::[a-f0-9]{10})?\]|[^\s:'"[]+):)(?!\/\/)([^"\r\n]+)(?=")/g,
     /((?:^|\s)-u\s+'(?:\[secret(?::[a-f0-9]{10})?\]|[^\s:'"[]+):)(?!\/\/)([^'\r\n]+)(?=')/g,
     /((?:^|\s)-u\s+(?:\[secret(?::[a-f0-9]{10})?\]|[^\s:'"[]+):)(?!\/\/)([^\s'"]+)/g,
