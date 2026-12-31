@@ -360,37 +360,45 @@ test("canonical warnings retain anchor references and clean messages", async (t)
   assert.equal((await index.get({ id: "warn" }))?.id, "warn");
 });
 
-test("web sync cleans the capture before saving passages", async (t) => {
-  const stateDir = await tempDir("secret-web");
-  const dir = await tempDir("secret-web-index");
-  const web = await serveWeb({
-    "/page": {
-      html: `<title>Deploy</title><article><p>Use ${sample} here. ${"Some body text. ".repeat(20)}</p></article>`,
+for (const fallback of [false, true])
+  test(
+    fallback
+      ? "web sync counts a heading used as the fallback title once"
+      : "web sync cleans the capture before saving passages",
+    async (t) => {
+      const stateDir = await tempDir("secret-web");
+      const dir = await tempDir("secret-web-index");
+      const web = await serveWeb({
+        "/page": {
+          html: fallback
+            ? `<h1>Deploy ${sample}</h1><p>Start here.</p>`
+            : `<title>Deploy</title><article><p>Use ${sample} here. ${"Some body text. ".repeat(20)}</p></article>`,
+        },
+      });
+      t.after(() => web.close());
+      const index = await openIndex({
+        backend: "local",
+        dir,
+        embedder: new ScriptedEmbedder(),
+        fields: WEB_FIELDS,
+        removeSecrets: true,
+      });
+      t.after(async () => {
+        await index.close();
+        await cleanup(dir, stateDir);
+      });
+      const url = web.url("/page");
+      const source = webSource({
+        stateDir,
+        urls: [url],
+        viewport: { width: 32, height: 24 },
+        capture: () => new ScriptedCapture(),
+      });
+      const result = await syncSource(index, source);
+      assert.equal(result.secretsRemoved, 1);
+      const cached = await fileContents(join(stateDir, "web", "pages"));
+      assert.ok(cached.includes("[secret]"));
+      assert.ok(!cached.includes(sample));
+      assert.ok((await index.get({ id: url, text: true }))?.text?.content.includes("[secret]"));
     },
-  });
-  t.after(() => web.close());
-  const index = await openIndex({
-    backend: "local",
-    dir,
-    embedder: new ScriptedEmbedder(),
-    fields: WEB_FIELDS,
-    removeSecrets: true,
-  });
-  t.after(async () => {
-    await index.close();
-    await cleanup(dir, stateDir);
-  });
-  const url = web.url("/page");
-  const source = webSource({
-    stateDir,
-    urls: [url],
-    viewport: { width: 32, height: 24 },
-    capture: () => new ScriptedCapture(),
-  });
-  const result = await syncSource(index, source);
-  assert.equal(result.secretsRemoved, 1);
-  const cached = await fileContents(join(stateDir, "web", "pages"));
-  assert.ok(cached.includes("[secret]"));
-  assert.ok(!cached.includes(sample));
-  assert.ok((await index.get({ id: url, text: true }))?.text?.content.includes("[secret]"));
-});
+  );

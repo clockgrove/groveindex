@@ -57,7 +57,6 @@ export class SecretRemoval {
       if (one.removed) this.conversions.set(sourceId, one.removed);
       return clean;
     }
-    const inMarkdown = new Set<string>();
     // Segment boundaries are UTF-16 offsets in the original markdown.
     const offsets = new Map<number, number>();
     const positions = [...new Set(doc.segments.flatMap((s) => [s.start, s.end]))].sort(
@@ -66,7 +65,6 @@ export class SecretRemoval {
     let next = 0;
     let delta = 0;
     const { text, removed } = replaceSecrets(doc.markdown, undefined, (start, end, after) => {
-      inMarkdown.add(doc.markdown.slice(start, end));
       while (next < positions.length && positions[next]! < end) {
         const p = positions[next++]!;
         offsets.set(p, Math.min(p, start) + delta);
@@ -75,20 +73,24 @@ export class SecretRemoval {
     });
     this.removed += removed;
     // A heading can supply both the title and the section path of many passages.
-    const derived = (value: string) =>
-      replaceSecrets(value, undefined, (start, end) => {
-        if (!inMarkdown.has(value.slice(start, end))) this.removed++;
-      }).text;
+    // Section names already have inline formatting stripped by the converter.
     const { title, ...metadata } = doc.metadata;
+    const cleanTitle = title === undefined ? undefined : redactSecrets(title);
+    if (
+      title &&
+      cleanTitle?.removed &&
+      !(removed && (doc.anchors.some((a) => a.section === title) || doc.markdown.includes(title)))
+    )
+      this.removed += cleanTitle.removed;
     const move = (p: number) => offsets.get(p) ?? p + delta;
     return {
       ...doc,
       markdown: text,
       segments: doc.segments.map((s) => ({ ...s, start: move(s.start), end: move(s.end) })),
-      metadata: { ...this.values(metadata), ...(title !== undefined && { title: derived(title) }) },
+      metadata: { ...this.values(metadata), ...(cleanTitle && { title: cleanTitle.text }) },
       anchors: doc.anchors.map(({ id, ...location }) =>
         location.section !== undefined
-          ? { id, section: derived(location.section) }
+          ? { id, section: redactSecrets(location.section).text }
           : { id, ...this.values(location) },
       ),
       assets: doc.assets.map((a) => ({ ...a, name: this.text(a.name) })),

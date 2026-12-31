@@ -37,7 +37,7 @@ export async function readDescribe(index: IndexState): Promise<IndexDescription>
   media.push("text");
   return {
     backend: "local",
-    ...(index.o.removeSecrets && { removeSecrets: true }),
+    ...(index.o.removeSecrets && { removeSecrets: true, acceptsSecretCounts: true }),
     collection: index.collection,
     embedder: identity(index),
     spaces,

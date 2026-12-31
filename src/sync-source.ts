@@ -188,6 +188,17 @@ export async function syncSource(
     transcribedS: 0,
   };
   const jobs: string[] = [];
+  // Servers predating content.secretsRemoved reject the field. Credit their
+  // accepted conversions here once the corresponding writes finish.
+  const legacy = new Map<string, string[]>();
+  const credit = (ids: string[], result: SyncWritten | IngestJobStatus) => {
+    if (!("committed" in result ? result.committed - result.removed : result.written)) return;
+    for (const id of ids) {
+      const count = conversions.get(id);
+      if (count && !result.errors?.some((e) => e.id === id))
+        total.secretsRemoved = (total.secretsRemoved ?? 0) + count;
+    }
+  };
   const joining = new Map<string, IngestJobStatus>();
   const refused = new Set<string>();
   /** How often in a row the index lacked media it had been sent, by document. */
@@ -269,7 +280,7 @@ export async function syncSource(
       if (loaded === undefined) byId.delete(id);
       else {
         const removed = conversions.get(id);
-        if (removed) loaded.content.secretsRemoved = removed;
+        if (removed && described.acceptsSecretCounts) loaded.content.secretsRemoved = removed;
         content.set(id, loaded.content);
         keep(id, unread.get(id));
         size += loaded.size;
@@ -288,6 +299,14 @@ export async function syncSource(
     result = await index.sync(request);
     add(result);
     const again = ids.filter((id) => wanted().includes(id));
+    if (!described.acceptsSecretCounts && conversions.size) {
+      const accepted = ids.filter(
+        (id) => conversions.has(id) && content.has(id) && !again.includes(id) && !refused.has(id),
+      );
+      if ("job" in result) {
+        if (o.wait !== false && accepted.length) legacy.set(result.job, accepted);
+      } else credit(accepted, result);
+    }
     // Media that was sent and then gone from the index is sent again, a few times. A document the
     // index still lacks then has more media than the index has room to hold while it is sent.
     if (result.missing?.length && again.length) {
@@ -317,7 +336,12 @@ export async function syncSource(
   }
   await source.forget?.({ rebuild: o.rebuild === true });
   if (o.wait !== false) {
-    for (const id of jobs) add(await waitForJob(index, id));
+    for (const id of jobs) {
+      const done = await waitForJob(index, id);
+      add(done);
+      const accepted = legacy.get(id);
+      if (accepted) credit(accepted, done);
+    }
     // A joined job may have published part of an earlier batch before this call.
     for (const [id, before] of joining) {
       const after = await waitForJob(index, id);

@@ -19,6 +19,8 @@ const sample = "ghp_" + "aB2".repeat(12);
 
 const heading = "# Deploy " + sample + "\n\n## One\n\nStart here.\n\n## Two\n\nFinish here.";
 
+const formatted = "# Password: **hunter2x9**\n\nStart here.";
+
 async function setup(t: TestContext, bodyLimit?: number) {
   const folder = await tempDir("secret-input");
   const dir = await tempDir("secret-index");
@@ -147,15 +149,52 @@ test("submit counts only documents written by the job", async (t) => {
   assert.equal((await waitForJob(index, mixed.job)).secretsRemoved, 1);
 });
 
-for (const queued of [false, true]) {
-  test(`file put counts a heading once from the ${queued ? "queue file" : "prepared document"}`, async (t) => {
-    const { folder, index } = await setup(t, 10_000);
-    const file = join(folder, "note.md");
-    const body = "notes ".repeat(1000);
-    await writeFile(file, heading + "\n\n" + body);
-    const doc = { id: "note", file };
-    const result = await index.put(queued ? [{ id: "first", markdown: body }, doc] : doc);
-    assert.ok("writtenIds" in result);
-    assert.equal(result.secretsRemoved, 1);
-  });
-}
+for (const [name, markdown] of [
+  ["heading", heading],
+  ["formatted heading", formatted],
+] as const)
+  for (const queued of [false, true]) {
+    test(`file put counts a ${name} once from the ${queued ? "queue file" : "prepared document"}`, async (t) => {
+      const { folder, index } = await setup(t, 10_000);
+      const file = join(folder, "note.md");
+      const body = "notes ".repeat(1000);
+      await writeFile(file, markdown + "\n\n" + body);
+      const doc = { id: "note", file };
+      const result = await index.put(queued ? [{ id: "first", markdown: body }, doc] : doc);
+      assert.ok("writtenIds" in result);
+      assert.equal(result.secretsRemoved, 1);
+    });
+  }
+
+test("first sync counts a formatted heading once", async (t) => {
+  const { folder, index } = await setup(t);
+  await writeFile(join(folder, "note.md"), formatted);
+  assert.equal((await syncSource(index, folderSource(folder))).secretsRemoved, 1);
+  const saved = await index.get({ id: "note.md", text: true });
+  assert.ok(saved?.text?.content.includes("[secret]"));
+  assert.ok(!JSON.stringify(saved).includes("hunter2x9"));
+});
+
+test("first sync keeps conversion counts on the client for older servers", async (t) => {
+  const { folder, index } = await setup(t);
+  await writeFile(join(folder, "note.md"), heading);
+  const server = await startServer({ indexes: [index], keys, host: "127.0.0.1" });
+  try {
+    const client = new GroveIndexClient({ url: server.url, key: bearer });
+    const describe = client.describe.bind(client);
+    client.describe = async () => {
+      const description = await describe();
+      Reflect.deleteProperty(description, "acceptsSecretCounts");
+      return description;
+    };
+    const sync = client.sync.bind(client);
+    client.sync = async (request) => {
+      for (const doc of request.documents)
+        assert.ok(!Object.hasOwn(doc.content ?? {}, "secretsRemoved"));
+      return sync(request);
+    };
+    assert.equal((await syncSource(client, folderSource(folder))).secretsRemoved, 1);
+  } finally {
+    await server.close();
+  }
+});

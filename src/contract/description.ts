@@ -29,6 +29,8 @@ export interface IndexDescription {
   embedWords?: boolean;
   /** Remove known secret formats from incoming text and query words. */
   removeSecrets?: boolean;
+  /** Accept source removal counts in sync content. Older servers reject this field. */
+  acceptsSecretCounts?: boolean;
   backend: string;
   collection: string;
   embedder: EmbedderIdentity;

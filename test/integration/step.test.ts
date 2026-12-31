@@ -154,6 +154,18 @@ for (const at of ["before", "between", "after"])
       assert.equal(await table.countRows(`path = '${id}'`), await table.countRows("path = 'kept'"));
   });
 
+test("a job recovers its secret count after the disk commit", { timeout }, async (t) => {
+  const dir = await folder(t);
+  assert.deepEqual(await saver(t, dir, "job", "after", "secret").ended, KILLED);
+  const { index, ledger } = await program(t, dir);
+  const job = ledger.waiting()[0]!.job;
+  const jobs = await index.jobs();
+  jobs.start();
+  const done = await jobs.wait(job);
+  assert.equal(done.committed, 2);
+  assert.equal(done.secretsRemoved, 1);
+});
+
 test("a program killed while it prepares a job loses none of it, and its finished document is not embedded again", {
   timeout,
 }, async (t) => {

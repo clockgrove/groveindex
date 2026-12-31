@@ -3007,7 +3007,13 @@ export class FolderSaves {
           kind !== "put" && !applied.has(seq) && !failures.has(seq) ? [seq] : [],
         ),
       );
-      for (const [job, own] of Map.groupBy(live, (row) => row.job)) {
+      // The disk write may have survived a crash before ledger.done. Only an
+      // exact stamp belongs to this waiting save, never a later replacement.
+      const recovered = rows.filter(
+        (row) =>
+          row.kind === "put" && states.get(row.seq) === "waiting" && stored.get(row.id) === row.seq,
+      );
+      for (const [job, own] of Map.groupBy([...live, ...recovered], (row) => row.job)) {
         const details = (ledger.job(job)?.details ?? {}) as Details;
         const counts: Counts = { ...details.counts };
         const unread = [...(details.unread ?? [])];
@@ -3016,10 +3022,11 @@ export class FolderSaves {
           if (row.kind === "remove" && gone.includes(row.id))
             counts.removed = (counts.removed ?? 0) + 1;
           const result = made.get(row.seq);
-          if (!result || result === "unchanged") continue;
+          const recoveredWrite = stored.get(row.id) === row.seq;
           const removed = factsOf(row).secretsRemoved;
-          if (result.output && removed)
+          if (removed && (recoveredWrite || (result && result !== "unchanged" && result.output)))
             counts.secretsRemoved = (counts.secretsRemoved ?? 0) + removed;
+          if (recoveredWrite || !result || result === "unchanged") continue;
           for (const [name, n] of Object.entries(result.counts))
             counts[name as keyof Counts] = (counts[name as keyof Counts] ?? 0) + n;
           unread.push(
