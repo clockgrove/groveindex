@@ -71,6 +71,7 @@ const syncDocument = z.strictObject({
   content: z
     .strictObject({
       sha256: z.string(),
+      secretsRemoved: z.number().int().nonnegative().optional(),
       views: z.array(
         z.strictObject({
           view: z.string(),

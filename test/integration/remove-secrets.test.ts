@@ -149,11 +149,12 @@ async function queued(t: TestContext, on = true) {
   const lock = tryLock(dir, "prepare");
   assert.ok(lock);
   let job: string;
+  let fieldsJob: string;
   try {
     const submitted = await index.submit({ documents: { id: "job", markdown } });
     job = submitted.job;
     assert.equal(submitted.outcome, "running");
-    count(submitted);
+    assert.ok(!("secretsRemoved" in submitted));
     const extra = await index.submit({
       documents: {
         id: "fields",
@@ -162,7 +163,8 @@ async function queued(t: TestContext, on = true) {
         metadata: { nested: [sample] },
       },
     });
-    count(extra, 4);
+    fieldsJob = extra.job;
+    assert.ok(!("secretsRemoved" in extra));
     await index.controlJob(extra.job, "pause");
     check(await queueFiles(dir));
     const db = new DatabaseSync(join(dir, "ledger.db"), { readOnly: true });
@@ -182,6 +184,8 @@ async function queued(t: TestContext, on = true) {
   const done = await waitForJob(index, job);
   assert.equal(done.outcome, "committed");
   count(done);
+  await index.controlJob(fieldsJob, "resume");
+  count(await waitForJob(index, fieldsJob), 4);
   await stored("job");
   const text = `Deploy again ${sample}`;
   const sha256 = sha256Hex(text);

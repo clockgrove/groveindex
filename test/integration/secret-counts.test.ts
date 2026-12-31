@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
@@ -16,6 +16,8 @@ import { bearer, keys } from "../helpers/access.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 
 const sample = "ghp_" + "aB2".repeat(12);
+
+const heading = "# Deploy " + sample + "\n\n## One\n\nStart here.\n\n## Two\n\nFinish here.";
 
 async function setup(t: TestContext, bodyLimit?: number) {
   const folder = await tempDir("secret-input");
@@ -62,27 +64,30 @@ for (const location of ["text", "field", "sidecar"]) {
   });
 }
 
-test("first sync through the server counts a listed field in only its own job", async (t) => {
-  const { folder, index } = await setup(t);
-  await writeFile(join(folder, "a.md"), "First document");
-  await writeFile(join(folder, "b.md"), "Second document");
-  await writeFile(join(folder, ".b.md.public.json"), JSON.stringify({ creator: sample }));
-  const server = await startServer({ indexes: [index], keys, host: "127.0.0.1" });
-  try {
-    const client = new GroveIndexClient({ url: server.url, key: bearer });
-    const result = await syncSource(client, folderSource(folder), { batch: 1, wait: false });
-    assert.ok("jobs" in result);
-    assert.equal(result.jobs.length, 2);
-    const jobs = await Promise.all(result.jobs.map((id) => waitForJob(client, id)));
-    assert.deepEqual(
-      jobs.map((job) => job.committed),
-      [1, 1],
-    );
-    assert.deepEqual(jobs.map((job) => job.secretsRemoved ?? 0).sort(), [0, 1]);
-  } finally {
-    await server.close();
-  }
-});
+for (const input of ["a listed field", "a heading"]) {
+  test(`first sync through the server counts ${input} in only its own job`, async (t) => {
+    const { folder, index } = await setup(t);
+    await writeFile(join(folder, "a.md"), "First document");
+    await writeFile(join(folder, "b.md"), input === "a heading" ? heading : "Second document");
+    if (input === "a listed field")
+      await writeFile(join(folder, ".b.md.public.json"), JSON.stringify({ creator: sample }));
+    const server = await startServer({ indexes: [index], keys, host: "127.0.0.1" });
+    try {
+      const client = new GroveIndexClient({ url: server.url, key: bearer });
+      const result = await syncSource(client, folderSource(folder), { batch: 1, wait: false });
+      assert.ok("jobs" in result);
+      assert.equal(result.jobs.length, 2);
+      const jobs = await Promise.all(result.jobs.map((id) => waitForJob(client, id)));
+      assert.deepEqual(
+        jobs.map((job) => job.committed),
+        [1, 1],
+      );
+      assert.deepEqual(jobs.map((job) => job.secretsRemoved ?? 0).sort(), [0, 1]);
+    } finally {
+      await server.close();
+    }
+  });
+}
 
 for (const queued of [false, true]) {
   test(`file put counts one secret from the ${queued ? "queue file" : "prepared document"}`, async (t) => {
@@ -104,6 +109,53 @@ for (const queued of [false, true]) {
       result.writtenIds,
       docs.map((d) => d.id),
     );
+    assert.equal(result.secretsRemoved, 1);
+  });
+}
+
+test("first sync counts a heading once across its subsections", async (t) => {
+  const { folder, index } = await setup(t);
+  await writeFile(join(folder, "note.md"), heading);
+  const result = await syncSource(index, folderSource(folder));
+  assert.equal(result.secretsRemoved, 1);
+  const saved = await index.get({ id: "note.md", text: true });
+  assert.ok(saved?.text?.content.includes("[secret]"));
+  assert.ok(!JSON.stringify(saved).includes(sample));
+});
+
+test("unchanged sync ignores a conversion after only mtime changes", async (t) => {
+  const { folder, index } = await setup(t);
+  const path = join(folder, "note.md");
+  await writeFile(path, "Deploy " + sample);
+  const sync = () => syncSource(index, folderSource(folder));
+  assert.equal((await sync()).secretsRemoved, 1);
+  await utimes(path, 1, 1);
+  const result = await sync();
+  assert.equal(result.written, 0);
+  assert.ok(!("secretsRemoved" in result));
+});
+
+test("submit counts only documents written by the job", async (t) => {
+  const { index } = await setup(t);
+  const doc = { id: "m", markdown: "Deploy " + sample };
+  await index.put(doc);
+  const same = await index.submit({ documents: doc });
+  const done = await waitForJob(index, same.job);
+  assert.equal(done.embeddedTexts, 0);
+  assert.ok(!("secretsRemoved" in done));
+  const mixed = await index.submit({ documents: [doc, { ...doc, id: "new" }] });
+  assert.equal((await waitForJob(index, mixed.job)).secretsRemoved, 1);
+});
+
+for (const queued of [false, true]) {
+  test(`file put counts a heading once from the ${queued ? "queue file" : "prepared document"}`, async (t) => {
+    const { folder, index } = await setup(t, 10_000);
+    const file = join(folder, "note.md");
+    const body = "notes ".repeat(1000);
+    await writeFile(file, heading + "\n\n" + body);
+    const doc = { id: "note", file };
+    const result = await index.put(queued ? [{ id: "first", markdown: body }, doc] : doc);
+    assert.ok("writtenIds" in result);
     assert.equal(result.secretsRemoved, 1);
   });
 }

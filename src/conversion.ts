@@ -350,7 +350,7 @@ export function folderConversions(
           name: relPath,
           converter: await choose(mediaType),
         });
-        document = secrets?.canonical(done.document) ?? done.document;
+        document = secrets?.canonical(done.document, relPath) ?? done.document;
         assetBytes = done.assets;
         await cache.set(key, { document, assets: assetBytes });
         options.onConvert?.(relPath, converter.id);

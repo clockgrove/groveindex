@@ -49,6 +49,8 @@ export interface SyncView {
  * text as the index composes it, from a caller that embeds.
  */
 export interface SyncContent {
+  /** Replacements made by the source before it cut the document into views. */
+  secretsRemoved?: number;
   sha256: string;
   views: SyncView[];
   textVectors?: Record<string, number[]>;

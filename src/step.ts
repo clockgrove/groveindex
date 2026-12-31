@@ -116,11 +116,12 @@ const COUNTED = [
 type Counts = Partial<Record<(typeof COUNTED)[number] | "removed" | "secretsRemoved", number>>;
 
 /** What a waiting document's work needs beside the documents of its request. */
-type Facts =
+type Facts = { secretsRemoved?: number } & (
   | ({ kind: "put"; origin: string; resolvedBlob?: true } & Patched)
   | ({ kind: "fetch"; origin: string } & Patched)
   | ({ kind: "sync"; origin: string; version: string; meta: string } & Patched)
-  | ({ origin: string; whoever?: true } & Pick<Chosen, "over" | "part">);
+  | ({ origin: string; whoever?: true } & Pick<Chosen, "over" | "part">)
+);
 
 // A waiting put can be converted again from JSON, which drops symbol keys.
 function putFacts(doc: PutDocument): Facts {
@@ -783,8 +784,8 @@ export class FolderSaves {
       sourcePaths: {},
     };
     const works: Work[] = [];
-    const secrets = this.host.removeSecrets ? new SecretRemoval() : undefined;
     for (const original of [request.documents].flat()) {
+      const secrets = this.host.removeSecrets ? new SecretRemoval() : undefined;
       const doc = secrets?.put(original) ?? original;
       if (seen.has(doc?.id))
         throw invalid(`Document id "${doc.id}" is given twice.`, { id: doc.id });
@@ -806,7 +807,7 @@ export class FolderSaves {
           id: doc.id,
           kind: "put",
           fields: doc.fields ?? {},
-          details: { kind: "fetch", origin: PUSH_ORIGIN } satisfies Facts,
+          details: { kind: "fetch", origin: PUSH_ORIGIN, ...secrets?.result } satisfies Facts,
         });
         continue;
       }
@@ -819,11 +820,11 @@ export class FolderSaves {
         id: doc.id,
         kind: "put",
         fields: read.doc.fields ?? {},
-        details: putFacts(doc),
+        details: { ...putFacts(doc), ...secrets?.result },
       });
     }
     if (!works.length) throw invalid("A job needs at least one document.");
-    const job = await this.enqueue(works, file, { counts: secrets?.result }, runId);
+    const job = await this.enqueue(works, file, {}, runId);
     await this.confirmed();
     return this.status(job);
   }
@@ -938,7 +939,7 @@ export class FolderSaves {
       const kept = await this.parts.keep(readable);
       if (kept.problem) unread.push({ id: doc.id, ...kept.problem });
       this.checkSize(doc.id, kept.doc);
-      secrets?.written(doc.id);
+      const removed = secrets?.pendingFor(doc.id);
       file.documents[doc.id] = kept.doc;
       parts.push(...kept.files);
       works.push({
@@ -947,6 +948,7 @@ export class FolderSaves {
         fields: doc.fields ?? {},
         details: {
           kind: "sync",
+          ...(removed && { secretsRemoved: removed }),
           origin,
           version: kept.doc.version,
           meta: documentMeta(doc, host.fields),
@@ -963,7 +965,7 @@ export class FolderSaves {
       const job = await this.enqueue(
         works,
         file,
-        { ...(finish && { finish }), counts: secrets?.result },
+        { ...(finish && { finish }) },
         undefined,
         [...new Set(parts)],
         wait,
@@ -3015,6 +3017,9 @@ export class FolderSaves {
             counts.removed = (counts.removed ?? 0) + 1;
           const result = made.get(row.seq);
           if (!result || result === "unchanged") continue;
+          const removed = factsOf(row).secretsRemoved;
+          if (result.output && removed)
+            counts.secretsRemoved = (counts.secretsRemoved ?? 0) + removed;
           for (const [name, n] of Object.entries(result.counts))
             counts[name as keyof Counts] = (counts[name as keyof Counts] ?? 0) + n;
           unread.push(

@@ -152,8 +152,9 @@ export async function syncSource(
     );
   }
   const described = await index.describe();
-  const secrets = described.removeSecrets ? new SecretRemoval() : undefined;
-  if (secrets && source.withSecretRemoval) source = source.withSecretRemoval(secrets);
+  const conversions = new Map<string, number>();
+  if (described.removeSecrets && source.withSecretRemoval)
+    source = source.withSecretRemoval(new SecretRemoval(conversions));
   const leftOut: ListingOmission[] = [];
   const unread = new Map<string, UnreadDocument>();
   const collect = (item: ListingOmission) => leftOut.push(item);
@@ -267,6 +268,8 @@ export async function syncSource(
       );
       if (loaded === undefined) byId.delete(id);
       else {
+        const removed = conversions.get(id);
+        if (removed) loaded.content.secretsRemoved = removed;
         content.set(id, loaded.content);
         keep(id, unread.get(id));
         size += loaded.size;
@@ -344,7 +347,6 @@ export async function syncSource(
       ...(total.unread && { unread: total.unread }),
     };
   }
-  if (secrets?.removed) total.secretsRemoved = (total.secretsRemoved ?? 0) + secrets.removed;
   return { ...total, needed: result.needed ?? [] };
 }
 
