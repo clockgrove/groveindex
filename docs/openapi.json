@@ -3978,6 +3978,11 @@
                     "sha256": {
                       "type": "string"
                     },
+                    "secretsRemoved": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "views": {
                       "type": "array",
                       "items": {
@@ -4691,6 +4696,11 @@
                   "properties": {
                     "sha256": {
                       "type": "string"
+                    },
+                    "secretsRemoved": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "views": {
                       "type": "array",
