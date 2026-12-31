@@ -99,6 +99,7 @@ for (const queued of [false, true]) {
         ]
       : [{ id: "note", file }];
     const result = await index.put(docs);
+    assert.ok("writtenIds" in result);
     assert.deepEqual(
       result.writtenIds,
       docs.map((d) => d.id),
