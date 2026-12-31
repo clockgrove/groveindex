@@ -9,6 +9,17 @@ import { redactSecrets, replaceSecrets } from "./secrets.ts";
 /** One counter per request. Only copy content, leaving identifiers, addresses and media intact. */
 export class SecretRemoval {
   removed = 0;
+  private readonly pending = new Map<string, number>();
+
+  /** A listing can include unchanged documents and be sent again with every batch. */
+  defer(id: string, count: number) {
+    if (count) this.pending.set(id, (this.pending.get(id) ?? 0) + count);
+  }
+
+  written(id: string) {
+    this.removed += this.pending.get(id) ?? 0;
+    this.pending.delete(id);
+  }
 
   get result() {
     return this.removed ? { secretsRemoved: this.removed } : {};
@@ -101,12 +112,17 @@ export class SecretRemoval {
   sync<T extends SyncRequest>(req: T): T {
     return {
       ...req,
-      documents: req.documents.map((d) => ({
-        ...this.listed(d),
-        ...(d.content && {
-          content: { ...d.content, views: d.content.views.map((v) => this.view(v)) },
-        }),
-      })),
+      documents: req.documents.map((d) => {
+        const one = new SecretRemoval();
+        const clean = {
+          ...one.listed(d),
+          ...(d.content && {
+            content: { ...d.content, views: d.content.views.map((v) => one.view(v)) },
+          }),
+        };
+        this.defer(d.id, one.removed);
+        return clean;
+      }),
     };
   }
 }

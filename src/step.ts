@@ -938,6 +938,7 @@ export class FolderSaves {
       const kept = await this.parts.keep(readable);
       if (kept.problem) unread.push({ id: doc.id, ...kept.problem });
       this.checkSize(doc.id, kept.doc);
+      secrets?.written(doc.id);
       file.documents[doc.id] = kept.doc;
       parts.push(...kept.files);
       works.push({
