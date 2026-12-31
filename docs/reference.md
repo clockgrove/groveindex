@@ -783,6 +783,8 @@ interface IndexDescription {
   embedWords?: boolean;
   /** Remove known secret formats from incoming text and query words. */
   removeSecrets?: boolean;
+  /** Accept source removal counts in sync content. Older servers reject this field. */
+  acceptsSecretCounts?: boolean;
   backend: string;
   collection: string;
   embedder: EmbedderIdentity;
@@ -1511,6 +1513,8 @@ interface StoredText {
  * text as the index composes it, from a caller that embeds.
  */
 interface SyncContent {
+  /** Replacements made by the source before it cut the document into views. */
+  secretsRemoved?: number;
   sha256: string;
   views: SyncView[];
   textVectors?: Record<string, number[]>;
