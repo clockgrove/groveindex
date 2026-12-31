@@ -1378,6 +1378,7 @@ async function refreshBatch(
     });
     checkDeadline();
   });
+  if (o.secrets) for (const { item } of toWrite) o.secrets.written(item.id);
   stats.written += toWrite.length;
 }
 

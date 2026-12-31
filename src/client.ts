@@ -927,7 +927,7 @@ export class GroveIndexClient<Options extends GroveIndexClientOptions = GroveInd
         if (vec !== undefined) textVectors[space.id] = vec;
       }
       const content: SyncContent = {
-        sha256: d.content.sha256,
+        ...d.content,
         views: d.content.views.map((v): SyncView => {
           const { image: _image, audio: _audio, video: _video, vectors: _sent, ...rest } = v;
           const modality = modalityOf(v.kind);

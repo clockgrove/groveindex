@@ -4,9 +4,9 @@
  * <count> [<at>:<n>]` saves that many documents one by one, and at the commit of document n it
  * kills itself `before` or `after` the commit, or `hang`s in it with the step lock held.
  * `saver <dir> reset` saves a document, then is killed while a reset drops a table.
- * `saver <dir> job <at>` queues a job of the documents `first` and `second` and is killed in its
+ * `saver <dir> job <at> [secret|patched|bytes]` queues a job of the documents `first` and `second` and is killed in its
  * step: after the `take`, in the `prepare` of the second document (the first took over two seconds
- * to embed), or `before` or `after` the commit.
+ * to embed), or `before` or `after` the commit. With a final argument the first input needs redaction.
  * `saver <dir> group <at>` saves the document `kept`, then the documents `g0`, `g1` and `g2` at
  * once, so that one commit carries the three, and is killed `before` that commit's write of the
  * table, `between` that write and the ledger's record, or `after` both and before any answer.
@@ -22,8 +22,15 @@ import { ScriptedEmbedder } from "../../src/scripted.ts";
 const [dir, action, prefix, count, stop] = process.argv.slice(2);
 const say = (line: string) => process.stdout.write(`${line}\n`);
 const embedder = new ScriptedEmbedder();
-const store = await LanceStore.open(dir!, { embedders: [embedder], fields: {} });
-const index = await LocalIndex.open({ store, embedder, fields: {}, dir: dir! });
+const fields: Record<string, "number"> = count === "patched" ? { size: "number" } : {};
+const store = await LanceStore.open(dir!, { embedders: [embedder], fields });
+const index = await LocalIndex.open({
+  store,
+  embedder,
+  fields,
+  dir: dir!,
+  removeSecrets: action === "job" && !!count,
+});
 await index.status();
 if (action === "put") {
   const [at, n] = stop?.split(":") ?? [];
@@ -73,6 +80,16 @@ if (action === "job") {
       return embedTexts(texts);
     };
   }
+  const secret = "Deploy ghp_" + "aB2".repeat(12);
+  const { job } = await jobs.submit({
+    documents: [
+      count === "bytes"
+        ? { id: "first", bytes: Buffer.from(secret).toString("base64"), mediaType: "text/markdown" }
+        : { id: "first", markdown: count ? secret : "the first note about a lantern" },
+      { id: "second", markdown: "the second note about a lantern" },
+    ],
+  });
+  if (count === "patched") await index.patch("first", { size: 1 });
   const commit = store.stamped.bind(store);
   if (at === "before" || at === "after")
     store.stamped = async (seqs, work) => {
@@ -81,12 +98,6 @@ if (action === "job") {
       die();
       return undefined as never;
     };
-  const { job } = await jobs.submit({
-    documents: ["first", "second"].map((id) => ({
-      id,
-      markdown: `the ${id} note about a lantern`,
-    })),
-  });
   await jobs.wait(job);
 }
 if (action === "group") {

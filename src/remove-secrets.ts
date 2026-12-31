@@ -6,17 +6,48 @@ import { hash } from "node:crypto";
 import type { LoadedView, SourceDocument } from "./source.ts";
 import { redactSecrets, replaceSecrets } from "./secrets.ts";
 
+function containsTitle(value: unknown, title: string): boolean {
+  if (value === title) return true;
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Object.values(value).some((v) => containsTitle(v, title))
+  );
+}
+
 /** One counter per request. Only copy content, leaving identifiers, addresses and media intact. */
 export class SecretRemoval {
+  private readonly conversions?: Map<string, number>;
+  constructor(conversions?: Map<string, number>) {
+    this.conversions = conversions;
+  }
+
   removed = 0;
+  private readonly pending = new Map<string, number>();
+
+  /** A listing can include unchanged documents and be sent again with every batch. */
+  defer(id: string, count: number) {
+    if (count) this.pending.set(id, (this.pending.get(id) ?? 0) + count);
+  }
+
+  pendingFor(id: string) {
+    return this.pending.get(id) ?? 0;
+  }
+
+  written(id: string) {
+    this.removed += this.pendingFor(id);
+    this.pending.delete(id);
+  }
 
   get result() {
     return this.removed ? { secretsRemoved: this.removed } : {};
   }
 
-  text(value: string) {
+  text(value: string, sourceId?: string) {
     const { text, removed } = redactSecrets(value);
-    this.removed += removed;
+    if (sourceId !== undefined && this.conversions) {
+      if (removed) this.conversions.set(sourceId, (this.conversions.get(sourceId) ?? 0) + removed);
+    } else this.removed += removed;
     return text;
   }
 
@@ -28,7 +59,13 @@ export class SecretRemoval {
     return value;
   }
 
-  canonical(doc: CanonicalDocument): CanonicalDocument {
+  canonical(doc: CanonicalDocument, sourceId?: string): CanonicalDocument {
+    if (sourceId !== undefined && this.conversions) {
+      const one = new SecretRemoval();
+      const clean = one.canonical(doc);
+      if (one.removed) this.conversions.set(sourceId, one.removed);
+      return clean;
+    }
     // Segment boundaries are UTF-16 offsets in the original markdown.
     const offsets = new Map<number, number>();
     const positions = [...new Set(doc.segments.flatMap((s) => [s.start, s.end]))].sort(
@@ -44,13 +81,29 @@ export class SecretRemoval {
       delta = after - end;
     });
     this.removed += removed;
+    // The title can repeat another metadata value (such as a mail subject)
+    // or a heading that also supplies the section path of many passages.
+    // Section names already have inline formatting stripped by the converter.
+    const { title, ...metadata } = doc.metadata;
+    const cleanTitle = title === undefined ? undefined : redactSecrets(title);
+    if (
+      title &&
+      cleanTitle?.removed &&
+      !containsTitle(metadata, title) &&
+      !(removed && (doc.anchors.some((a) => a.section === title) || doc.markdown.includes(title)))
+    )
+      this.removed += cleanTitle.removed;
     const move = (p: number) => offsets.get(p) ?? p + delta;
     return {
       ...doc,
       markdown: text,
       segments: doc.segments.map((s) => ({ ...s, start: move(s.start), end: move(s.end) })),
-      metadata: this.values(doc.metadata),
-      anchors: doc.anchors.map(({ id, ...location }) => ({ id, ...this.values(location) })),
+      metadata: { ...this.values(metadata), ...(cleanTitle && { title: cleanTitle.text }) },
+      anchors: doc.anchors.map(({ id, ...location }) =>
+        location.section !== undefined
+          ? { id, section: redactSecrets(location.section).text }
+          : { id, ...this.values(location) },
+      ),
       assets: doc.assets.map((a) => ({ ...a, name: this.text(a.name) })),
       warnings: doc.warnings.map((w) => ({ ...w, message: this.text(w.message) })),
       ...(doc.children && { children: doc.children.map((d) => this.canonical(d)) }),
@@ -101,12 +154,18 @@ export class SecretRemoval {
   sync<T extends SyncRequest>(req: T): T {
     return {
       ...req,
-      documents: req.documents.map((d) => ({
-        ...this.listed(d),
-        ...(d.content && {
-          content: { ...d.content, views: d.content.views.map((v) => this.view(v)) },
-        }),
-      })),
+      documents: req.documents.map((d) => {
+        const one = new SecretRemoval();
+        const { secretsRemoved = 0, ...content } = d.content ?? {};
+        const clean = {
+          ...one.listed(d),
+          ...(d.content && {
+            content: { ...content, views: d.content.views.map((v) => one.view(v)) },
+          }),
+        };
+        this.defer(d.id, one.removed + secretsRemoved);
+        return clean;
+      }),
     };
   }
 }

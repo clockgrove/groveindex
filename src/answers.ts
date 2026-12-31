@@ -344,6 +344,7 @@ export const ANSWERS = {
       embedWords: z.boolean().optional(),
       backend: z.string(),
       removeSecrets: z.boolean().optional(),
+      acceptsSecretCounts: z.boolean().optional(),
       collection: z.string(),
       embedder,
       spaces: z.array(

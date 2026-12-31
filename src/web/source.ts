@@ -14,6 +14,7 @@ import type { PageCapture } from "@clockgrove/groveconvert/capture";
 import type { CaptureForecast } from "../contract/conversion.ts";
 import type { Retention } from "../hosted/route.ts";
 import { articleConverter, ConvertError, markdownToText } from "@clockgrove/groveconvert";
+import { redactSecrets } from "../secrets.ts";
 import { wrapMarkdown } from "../canonical.ts";
 import { convertFile } from "../parser.ts";
 import { GroveIndexError } from "../errors.ts";
@@ -390,10 +391,14 @@ function createWebSource(
             // The browser gives the page as text, whatever charset its markup declares.
             hints: { url: page.finalUrl, encoding: "utf-8" },
           });
-          const markdown = (secrets?.text(document.markdown) ?? document.markdown).trim();
+          const markdown = (secrets?.text(document.markdown, url) ?? document.markdown).trim();
           checkDeadline();
           const rawTitle = page.title || document.metadata.title || url;
-          const title = secrets?.text(rawTitle) ?? rawTitle;
+          // A converted title copies the page heading already counted in Markdown.
+          const title =
+            secrets && !page.title && document.metadata.title
+              ? redactSecrets(rawTitle).text
+              : (secrets?.text(rawTitle, url) ?? rawTitle);
           const tiles = processed
             ? processed.tiles
             : page.fullPage
