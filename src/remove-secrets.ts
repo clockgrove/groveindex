@@ -6,6 +6,15 @@ import { hash } from "node:crypto";
 import type { LoadedView, SourceDocument } from "./source.ts";
 import { redactSecrets, replaceSecrets } from "./secrets.ts";
 
+function containsTitle(value: unknown, title: string): boolean {
+  if (value === title) return true;
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Object.values(value).some((v) => containsTitle(v, title))
+  );
+}
+
 /** One counter per request. Only copy content, leaving identifiers, addresses and media intact. */
 export class SecretRemoval {
   private readonly conversions?: Map<string, number>;
@@ -72,13 +81,15 @@ export class SecretRemoval {
       delta = after - end;
     });
     this.removed += removed;
-    // A heading can supply both the title and the section path of many passages.
+    // The title can repeat another metadata value (such as a mail subject)
+    // or a heading that also supplies the section path of many passages.
     // Section names already have inline formatting stripped by the converter.
     const { title, ...metadata } = doc.metadata;
     const cleanTitle = title === undefined ? undefined : redactSecrets(title);
     if (
       title &&
       cleanTitle?.removed &&
+      !containsTitle(metadata, title) &&
       !(removed && (doc.anchors.some((a) => a.section === title) || doc.markdown.includes(title)))
     )
       this.removed += cleanTitle.removed;
