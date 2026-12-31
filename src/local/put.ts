@@ -27,13 +27,14 @@ async function converted(
   secrets?: SecretRemoval,
 ) {
   const limit = index.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
-  const canonical = new Map<string, LoadedDocument>();
+  const canonical = new Map<string, { loaded: LoadedDocument; secrets?: SecretRemoval }>();
   const docs: SourceDocument[] = [];
   const unread: UnreadDocument[] = [];
   const sent: Awaited<ReturnType<typeof readPut>>[] = [];
   for (const d of given) {
     const read = await staged("convert", () => outside(() => readPut(d, limit, within)));
     try {
+      const conversion = secrets && new SecretRemoval();
       const { source, loaded, warnings } = await staged("convert", () =>
         outside(() =>
           canonicalizePut(
@@ -44,13 +45,13 @@ async function converted(
             read.sourcePath,
             index.passageModel,
             false,
-            secrets,
+            conversion,
           ),
         ),
       );
       sent.push(read);
       docs.push(source);
-      canonical.set(source.id, loaded);
+      canonical.set(source.id, { loaded, secrets: conversion });
       for (const { code, message } of warnings) unread.push({ id: source.id, code, message });
     } catch (error) {
       if (given.length === 1 || !refusedMedia(error)) throw error;
@@ -67,7 +68,13 @@ export async function put(
 ): Promise<PutWritten> {
   if (index.o.readOnly) throw invalid("This index is read-only and never writes.");
   const secrets = index.o.removeSecrets ? new SecretRemoval() : undefined;
-  const given = [documents].flat().map((d) => secrets?.put(d) ?? d);
+  const given = [documents].flat().map((d) => {
+    if (!secrets) return d;
+    const input = new SecretRemoval();
+    const clean = input.put(d);
+    secrets.defer(d.id, input.removed);
+    return clean;
+  });
   const seen = new Set<string>();
   for (const d of given) {
     if (seen.has(d?.id)) throw invalid(`Document id "${d.id}" is given twice.`, { id: d.id });
@@ -120,7 +127,7 @@ export async function put(
       const audible = docs.some(
         (d) =>
           stale.has(d.id) &&
-          transcriptionAudio((canonical.get(d.id) as LoadedDocument).views, "run").length > 0,
+          transcriptionAudio(canonical.get(d.id)!.loaded.views, "run").length > 0,
       );
       if (audible) throw transcriberNotNamed(t, "put");
     }
@@ -129,7 +136,8 @@ export async function put(
       const refused = unread.filter(({ id }) => !canonical.has(id));
       const prepared = docs.map((doc) => ({
         doc,
-        loaded: canonical.get(doc.id) as LoadedDocument,
+        // A conversion discarded for lack of room takes its count with it.
+        ...canonical.get(doc.id)!,
         warnings: unread.filter(({ id }) => id === doc.id),
       }));
       // The folder keeps what it has room for while they wait, and nothing is kept here.
@@ -137,7 +145,10 @@ export async function put(
       docs.length = 0;
       const saved = await folder.put(sent, prepared, options);
       saved.unread.push(...refused);
-      if (secrets) secrets.removed += saved.counts.secretsRemoved ?? 0;
+      if (secrets) {
+        for (const id of saved.written) secrets.written(id);
+        secrets.removed += saved.counts.secretsRemoved ?? 0;
+      }
       return {
         ...secrets?.result,
         writtenIds: saved.written,
@@ -161,7 +172,11 @@ export async function put(
       source: {
         origin: PUSH_ORIGIN,
         list: async () => docs,
-        load: async (doc) => canonical.get(doc.id) as LoadedDocument,
+        load: async (doc) => {
+          const prepared = canonical.get(doc.id)!;
+          secrets?.defer(doc.id, prepared.secrets?.removed ?? 0);
+          return prepared.loaded;
+        },
       },
       fields: index.o.fields,
       tree: index.collection,
