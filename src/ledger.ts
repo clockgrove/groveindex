@@ -719,7 +719,11 @@ export class Ledger {
   }
 
   /** The rows are searchable and only their vectors remain to be written. */
-  wordsOnly(seqs: number[], media: Map<number, { file: string; parts: string[] }>): string[] {
+  wordsOnly(
+    seqs: number[],
+    media: Map<number, { file: string; parts: string[] }>,
+    sizes?: Map<number, number>,
+  ): string[] {
     return this.write(() => {
       const list = JSON.stringify(seqs);
       const rows = this.all(
@@ -729,8 +733,9 @@ export class Ledger {
       for (const { seq } of rows) {
         const kept = media.get(Number(seq));
         this.all(
-          `UPDATE documents SET state = 'done', details = json_set(ifnull(details, '{}'), '$.wordsOnly', 1),
+          `UPDATE documents SET state = 'done', details = json_set(ifnull(details, '{}'), '$.wordsOnly', 1, '$.vectorBytes', ?),
           tries = 0, error = NULL, fields = NULL, file = ? WHERE seq = ?`,
+          sizes?.get(Number(seq)) ?? null,
           kept?.file ?? null,
           Number(seq),
         );
