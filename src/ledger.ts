@@ -122,7 +122,7 @@ export const WAITING_FILES = `SELECT file FROM documents WHERE ${PENDING} AND fi
 /** The details of a save that made a document which the index did not hold. */
 const MADE = '{"made":true}';
 /** A write that tells that the index did not hold its document, before it or after it. */
-const ABSENT = `state = 'done' AND (details = '${MADE}' OR (kind = 'remove' AND details IS NULL))`;
+const ABSENT = `state = 'done' AND ((details ->> '$.made') IS 1 OR (kind = 'remove' AND details IS NULL))`;
 
 /** How long a transaction waits for another program's. Each is a few statements, with no `await`. */
 const BUSY_MS = 10_000;
@@ -951,7 +951,8 @@ export class Ledger {
   made(seqs: number[]) {
     if (!seqs.length) return;
     this.all(
-      `UPDATE documents SET details = '${MADE}' WHERE state = 'done' AND NOT ${OWED} AND seq IN ${IN}`,
+      `UPDATE documents SET details = CASE WHEN ${OWED} THEN json_set(details, '$.made', json('true'))
+       ELSE '${MADE}' END WHERE state = 'done' AND seq IN ${IN}`,
       JSON.stringify(seqs),
     );
   }
@@ -1037,7 +1038,9 @@ export class Ledger {
     const details =
       state === "failed" || state === "cancelled"
         ? `CASE WHEN ${OWED} THEN json_object('wordsOnly', 1, 'failure', ?3) ELSE ?3 END`
-        : "?3";
+        : state === "done"
+          ? `CASE WHEN ${OWED} AND (details ->> '$.made') IS 1 THEN '${MADE}' ELSE ?3 END`
+          : "?3";
     this.all(
       `UPDATE documents SET state = ?, fields = NULL, file = NULL, error = ?, details = ${details} WHERE ${waiting}`,
       state,

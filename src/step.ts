@@ -1625,6 +1625,7 @@ export class FolderSaves {
     await this.priced(ledger, rows);
     const files = new ReadFiles(this.documentLimit);
     const made = new Map<number, Made | "unchanged">();
+    const separate = new Set<number>();
     let bytes = 0;
     let split = false;
     for (const row of rows) {
@@ -1639,6 +1640,10 @@ export class FolderSaves {
           this.compute(() => this.make(row, files, taken.known, false, undefined, [])),
         );
         if (!result) break;
+        // Publishing words drops the queue files while hosted requests can still be running.
+        // Remember which inputs must be embedded separately while the file is open.
+        const sent = row.file && files.get(row.file)?.documents[row.id];
+        if (sent && !isText(sent)) separate.add(row.seq);
         made.set(row.seq, result);
         bytes += madeBytes(result);
         if (result !== "unchanged")
@@ -1654,7 +1659,7 @@ export class FolderSaves {
         await this.failed(ledger, row, error);
       }
     }
-    return { taken, made, split };
+    return { taken, made, split, separate };
   }
 
   /** A text input can be read back from its row. Only the media needs a queue file. */
@@ -1832,7 +1837,7 @@ export class FolderSaves {
                   { held: new Map(), embedders: [] },
                   ahead,
                   this.documentLimit,
-                  inputs,
+                  (r) => (fast?.separate.has(r.seq) ? undefined : inputs.get(r.seq)),
                 );
               const ready = ahead.get(row.seq);
               if (ready?.failed) {
@@ -1866,7 +1871,7 @@ export class FolderSaves {
         await Promise.race([group.promise, this.wakeup.promise]);
         clearTimeout(timer);
 
-        for (const [seq, { updates, counts, vectors }] of completed) {
+        for (const [seq, { updates, counts, vectors, whole }] of completed) {
           const result = fast.made.get(seq) as Made;
           const output = result.output!;
           const segments: Row[] = [];
@@ -1879,6 +1884,7 @@ export class FolderSaves {
             }
           }
           output.rows.push(...segments);
+          result.whole = whole;
           output.vectors = vectors;
           Object.assign(result.counts, counts);
           delete result.deferred;
@@ -1912,7 +1918,6 @@ export class FolderSaves {
         for (const row of live) {
           const error = errors.get(row.seq);
           if (error) {
-            this.blocked = shown(typed(error));
             await this.failed(ledger, row, error, failedAt.get(row.seq));
             continue;
           }
@@ -1926,6 +1931,10 @@ export class FolderSaves {
         if (!done.length) return;
         await this.host.assertSameEmbedder();
         await store.mergeVectors(updates, seqs);
+        store.reindex?.sent(
+          this.collection,
+          done.filter((r) => completed.get(r.seq)!.whole).map((r) => r.id),
+        );
         const files = ledger.write(() => {
           for (const { job, seq } of done) {
             const details = (ledger.job(job)?.details ?? {}) as Details;
@@ -1973,6 +1982,7 @@ export class FolderSaves {
     );
     for (const [key, all] of fresh) await store.cacheVectors(key, all);
     counts.embeddedTexts += await storeCanaries(store, spaces, kept);
+    const whole = await this.forNext(store, pieces, kept);
     const updates = pieces.map((p) => ({
       key: p.keyView,
       vectors: vectorsOf(p, spaces, bySpace),
@@ -1984,7 +1994,7 @@ export class FolderSaves {
         new Map([...all].filter(([, v]) => !cached.has(v.vec))),
       ]),
     );
-    return { updates, counts: counts as Counts, vectors: staged.vectors, fresh: uncached };
+    return { updates, whole, counts: counts as Counts, vectors: staged.vectors, fresh: uncached };
   }
 
   /**
@@ -2463,7 +2473,7 @@ export class FolderSaves {
     known: Known,
     ahead: Map<number, Ahead>,
     room: number,
-    inputs?: Map<number, Piece[]>,
+    inputs?: (row: Waiting) => Piece[] | undefined,
   ): Promise<void> {
     const { store, spaces } = this.host;
     const asked = spaces.flatMap((space) => {
@@ -2482,12 +2492,10 @@ export class FolderSaves {
       if (stopped()) return;
       if (row.kind !== "put" || ahead.has(row.seq)) continue;
       // One that cannot be read fails with that in its own turn.
-      const piecesIn = inputs?.get(row.seq);
+      const piecesIn = inputs?.(row);
       const size = piecesIn?.reduce((n, p) => n + p.text.length, 0) ?? 0;
-      const text = piecesIn
-        ? (!row.file || isText((await this.load(row, files)).documents[row.id]!)) &&
-          piecesIn.every((p) => p.modality === "text") &&
-          !(others && size > SHORT)
+      const text = inputs
+        ? piecesIn && piecesIn.every((p) => p.modality === "text") && !(others && size > SHORT)
           ? { pieces: piecesIn, opened: undefined, long: size > SHORT }
           : undefined
         : await this.textOf(row, files, known, others).catch(() => undefined);
@@ -2643,7 +2651,7 @@ export class FolderSaves {
         ...(job && { kept }),
         ...(whole && {
           partly: (document, warning) => {
-            if (job && warning === "speech_may_be_missing") {
+            if ((job || deferred) && warning === "speech_may_be_missing") {
               unread.push({
                 ...document,
                 reason: document.message === speechMessages.whisper_vnni ? "whisper_vnni" : warning,
@@ -2717,7 +2725,7 @@ export class FolderSaves {
    */
   private async forNext(
     store: Store,
-    { views }: LoadedDocument,
+    media: LoadedDocument | Piece[],
     kept: RefreshOptions["kept"],
   ): Promise<boolean> {
     const { reindex } = this.host.store;
@@ -2726,7 +2734,7 @@ export class FolderSaves {
     const late = new AbortController();
     try {
       await Promise.race([
-        cacheMedia({ store, tree: this.collection, embedders, ...(kept && { kept }) }, views),
+        cacheMedia({ store, tree: this.collection, embedders, ...(kept && { kept }) }, media),
         sleep(NEXT_MS, undefined, { signal: late.signal }).then(() => {
           throw new Error("The next embedders did not answer.");
         }),
