@@ -1082,7 +1082,13 @@ interface Embedded {
  * them. With `damaged`, media that cannot be read goes there by its hash in place of failing.
  */
 export async function embedPieces(
-  { store, tree, embedders, kept }: Pick<RefreshOptions, "store" | "tree" | "embedders" | "kept">,
+  {
+    store,
+    tree,
+    embedders,
+    kept,
+    checkpointLocal,
+  }: Pick<RefreshOptions, "store" | "tree" | "embedders" | "kept"> & { checkpointLocal?: boolean },
   pieces: Piece[],
   stats: Pick<RefreshStats, "embeddedImages" | "embeddedTexts" | "embeddedAudio" | "embeddedVideo">,
   damaged?: Map<string, GroveIndexError>,
@@ -1107,8 +1113,17 @@ export async function embedPieces(
       const todo = missing.filter((w) => w.modality === modality);
       if (todo.length === 0) return [];
       /** Has `kept` told of each answer that `embed` gets for these. */
-      const keepAll: KeepAll = (some, embed) => {
-        if (!kept || !isHosted(space)) return embed();
+      const keepAll: KeepAll = async (some, embed) => {
+        if (!kept) return embed();
+        if (!isHosted(space)) {
+          const vectors = await embed();
+          if (checkpointLocal && todo.length > some.length)
+            await kept(
+              cacheKey(tree, space),
+              some.map(({ sha256, view }, i) => ({ sha256, view, vec: vectors[i]! })),
+            );
+          return vectors;
+        }
         const by = new Map(some.map((w) => [w.content, w]));
         return keepingAnswers(
           (items, vectors) =>
@@ -1122,12 +1137,26 @@ export async function embedPieces(
           embed,
         );
       };
+      // Cap a submitted local model call so a kill loses at most one batch.
+      // Hosted models already report their own request boundaries.
+      const texts = async () => {
+        const vectors: Float32Array[] = [];
+        const batch = checkpointLocal && !isHosted(space) ? 16 : todo.length;
+        for (let i = 0; i < todo.length; i += batch) {
+          checkDeadline();
+          const some = todo.slice(i, i + batch);
+          vectors.push(
+            ...(await keepAll(some, () => space.embedTexts(some.map((w) => w.content as string)))),
+          );
+        }
+        return vectors;
+      };
       const call: () => Promise<(Float32Array | JobSegment[])[]> = space.jobs?.inputs.includes(
         modality,
       )
         ? () => runJobs(store, tree, serial, space, modality, todo, damaged)
         : modality === "text"
-          ? () => keepAll(todo, () => space.embedTexts(todo.map((w) => w.content as string)))
+          ? texts
           : () => mediaVectors(space, modality, todo, damaged, keepAll);
       return [{ space, modality, todo, result: embedding(modality, todo, call) }];
     });
