@@ -116,11 +116,12 @@ const COUNTED = [
 type Counts = Partial<Record<(typeof COUNTED)[number] | "removed" | "secretsRemoved", number>>;
 
 /** What a waiting document's work needs beside the documents of its request. */
-type Facts =
+type Facts = { secretsRemoved?: number } & (
   | ({ kind: "put"; origin: string; resolvedBlob?: true; short?: true } & Patched)
   | ({ kind: "fetch"; origin: string } & Patched)
   | ({ kind: "sync"; origin: string; version: string; meta: string } & Patched)
-  | ({ origin: string; whoever?: true } & Pick<Chosen, "over" | "part">);
+  | ({ origin: string; whoever?: true } & Pick<Chosen, "over" | "part">)
+);
 
 // A waiting put can be converted again from JSON, which drops symbol keys.
 function putFacts(doc: PutDocument): Facts {
@@ -257,6 +258,8 @@ type Made = {
   output?: { source: SourceRow; rows: Row[]; vectors: StagedWrites["vectors"] };
   counts: Counts;
   unread: JobWarning[];
+  /** Removals found converting an unchanged file, credited only if recovering its disk write. */
+  recoveredSecrets?: number;
   /** The number of the last patch the document was made with. */
   patchedBy?: number;
   /** Whether the embedders that a reindex changes to have its media too, or none do. */
@@ -428,6 +431,8 @@ const submitted = (row: Waiting) => {
 };
 
 const factsOf = (row: Waiting) => (row.details ?? { origin: PUSH_ORIGIN }) as Facts;
+
+const saveStamp = (row: Waiting) => Math.max(row.seq, (factsOf(row) as Patched).patchedBy ?? 0);
 
 /** What the waiting writes make of their documents, in the order they were queued. */
 export function pendingOf(rows: Waiting[]): Map<string, Pending> {
@@ -791,8 +796,8 @@ export class FolderSaves {
       sourcePaths: {},
     };
     const works: Work[] = [];
-    const secrets = this.host.removeSecrets ? new SecretRemoval() : undefined;
     for (const original of [request.documents].flat()) {
+      const secrets = this.host.removeSecrets ? new SecretRemoval() : undefined;
       const doc = secrets?.put(original) ?? original;
       if (seen.has(doc?.id))
         throw invalid(`Document id "${doc.id}" is given twice.`, { id: doc.id });
@@ -814,7 +819,7 @@ export class FolderSaves {
           id: doc.id,
           kind: "put",
           fields: doc.fields ?? {},
-          details: { kind: "fetch", origin: PUSH_ORIGIN } satisfies Facts,
+          details: { kind: "fetch", origin: PUSH_ORIGIN, ...secrets?.result } satisfies Facts,
         });
         continue;
       }
@@ -829,6 +834,7 @@ export class FolderSaves {
         fields: read.doc.fields ?? {},
         details: {
           ...putFacts(doc),
+          ...secrets?.result,
           ...(this.host.hosted &&
             isText(read.doc) &&
             lettersOf(read.doc, SHORT) <= SHORT && { short: true }),
@@ -836,7 +842,7 @@ export class FolderSaves {
       });
     }
     if (!works.length) throw invalid("A job needs at least one document.");
-    const job = await this.enqueue(works, file, { counts: secrets?.result }, runId);
+    const job = await this.enqueue(works, file, {}, runId);
     await this.confirmed();
     return this.status(job);
   }
@@ -951,6 +957,7 @@ export class FolderSaves {
       const kept = await this.parts.keep(readable);
       if (kept.problem) unread.push({ id: doc.id, ...kept.problem });
       this.checkSize(doc.id, kept.doc);
+      const removed = secrets?.pendingFor(doc.id);
       file.documents[doc.id] = kept.doc;
       parts.push(...kept.files);
       works.push({
@@ -959,6 +966,7 @@ export class FolderSaves {
         fields: doc.fields ?? {},
         details: {
           kind: "sync",
+          ...(removed && { secretsRemoved: removed }),
           origin,
           version: kept.doc.version,
           meta: documentMeta(doc, host.fields),
@@ -975,7 +983,7 @@ export class FolderSaves {
       const job = await this.enqueue(
         works,
         file,
-        { ...(finish && { finish }), counts: secrets?.result },
+        { ...(finish && { finish }) },
         undefined,
         [...new Set(parts)],
         wait,
@@ -2042,8 +2050,7 @@ export class FolderSaves {
           if (!result) continue;
           done.push(row);
           updates.push(...result.updates);
-          for (const { key } of result.updates)
-            seqs.set(key, Math.max(row.seq, (factsOf(row) as Patched).patchedBy ?? 0));
+          for (const { key } of result.updates) seqs.set(key, saveStamp(row));
         }
         if (!done.length) return;
         await this.host.assertSameEmbedder();
@@ -2724,7 +2731,12 @@ export class FolderSaves {
       ahead?.opened ?? (await this.open(row, files, known, begun?.prepared));
     const { loaded, seed } = prepared;
     const { patchedBy } = facts as Patched;
-    if (same) return unread.length ? { ...none, unread } : "unchanged";
+    if (same) {
+      const recoveredSecrets = prepared.secrets?.removed;
+      return unread.length || recoveredSecrets
+        ? { ...none, unread, recoveredSecrets }
+        : "unchanged";
+    }
 
     const { store, staged } = stagedStore(base, (write) => locked(host.store, write));
     /** The vectors that went to the vector cache already. */
@@ -3041,7 +3053,7 @@ export class FolderSaves {
             row.id,
             passing.has(row.seq) || (row.kind === "patch" && owed.has(row.id))
               ? (stored.get(row.id) ?? 0)
-              : Math.max(row.seq, (factsOf(row) as Patched).patchedBy ?? 0),
+              : saveStamp(row),
           ]),
         ),
         () =>
@@ -3128,7 +3140,15 @@ export class FolderSaves {
           kind !== "put" && !applied.has(seq) && !failures.has(seq) ? [seq] : [],
         ),
       );
-      for (const [job, own] of Map.groupBy(live, (row) => row.job)) {
+      // The disk write may have survived a crash before ledger.done. Only an
+      // exact stamp belongs to this waiting save, never a later replacement.
+      const recovered = rows.filter(
+        (row) =>
+          row.kind === "put" &&
+          states.get(row.seq) === "waiting" &&
+          stored.get(row.id) === saveStamp(row),
+      );
+      for (const [job, own] of Map.groupBy([...live, ...recovered], (row) => row.job)) {
         const details = (ledger.job(job)?.details ?? {}) as Details;
         const counts: Counts = { ...details.counts };
         const unread = [...(details.unread ?? [])];
@@ -3137,11 +3157,19 @@ export class FolderSaves {
           if (row.kind === "remove" && gone.includes(row.id))
             counts.removed = (counts.removed ?? 0) + 1;
           const result = made.get(row.seq);
-          if (!result || result === "unchanged") continue;
-          for (const [name, n] of Object.entries(result.counts))
+          const recoveredWrite = stored.get(row.id) === saveStamp(row);
+          const madeRow = result === "unchanged" ? undefined : result;
+          if (recoveredWrite || madeRow?.output) {
+            let removed = factsOf(row).secretsRemoved ?? 0;
+            if (recoveredWrite)
+              removed += madeRow?.recoveredSecrets ?? madeRow?.counts.secretsRemoved ?? 0;
+            if (removed) counts.secretsRemoved = (counts.secretsRemoved ?? 0) + removed;
+          }
+          if (recoveredWrite || !madeRow) continue;
+          for (const [name, n] of Object.entries(madeRow.counts))
             counts[name as keyof Counts] = (counts[name as keyof Counts] ?? 0) + n;
           unread.push(
-            ...result.unread.map(({ id, code, reason }) => ({
+            ...madeRow.unread.map(({ id, code, reason }) => ({
               id,
               code,
               ...(reason && { reason }),
@@ -3202,7 +3230,7 @@ export class FolderSaves {
       if (row.kind !== "put" && states.get(row.seq) === "done") continue;
       const error = failures.get(row.seq);
       // A save whose rows a commit wrote before it failed is written, by this very row.
-      const written = row.kind === "put" && stored.get(row.id) === row.seq;
+      const written = row.kind === "put" && stored.get(row.id) === saveStamp(row);
       const result = applied.has(row.seq) || written ? made.get(row.seq) : undefined;
       this.results.set(row.seq, error ? { error } : (result ?? "unchanged"));
     }

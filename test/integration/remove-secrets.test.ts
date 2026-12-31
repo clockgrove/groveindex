@@ -149,11 +149,12 @@ async function queued(t: TestContext, on = true) {
   const lock = tryLock(dir, "prepare");
   assert.ok(lock);
   let job: string;
+  let fieldsJob: string;
   try {
     const submitted = await index.submit({ documents: { id: "job", markdown } });
     job = submitted.job;
     assert.equal(submitted.outcome, "running");
-    count(submitted);
+    assert.ok(!("secretsRemoved" in submitted));
     const extra = await index.submit({
       documents: {
         id: "fields",
@@ -162,7 +163,8 @@ async function queued(t: TestContext, on = true) {
         metadata: { nested: [sample] },
       },
     });
-    count(extra, 4);
+    fieldsJob = extra.job;
+    assert.ok(!("secretsRemoved" in extra));
     await index.controlJob(extra.job, "pause");
     check(await queueFiles(dir));
     const db = new DatabaseSync(join(dir, "ledger.db"), { readOnly: true });
@@ -182,6 +184,8 @@ async function queued(t: TestContext, on = true) {
   const done = await waitForJob(index, job);
   assert.equal(done.outcome, "committed");
   count(done);
+  await index.controlJob(fieldsJob, "resume");
+  count(await waitForJob(index, fieldsJob), 4);
   await stored("job");
   const text = `Deploy again ${sample}`;
   const sha256 = sha256Hex(text);
@@ -356,37 +360,45 @@ test("canonical warnings retain anchor references and clean messages", async (t)
   assert.equal((await index.get({ id: "warn" }))?.id, "warn");
 });
 
-test("web sync cleans the capture before saving passages", async (t) => {
-  const stateDir = await tempDir("secret-web");
-  const dir = await tempDir("secret-web-index");
-  const web = await serveWeb({
-    "/page": {
-      html: `<title>Deploy</title><article><p>Use ${sample} here. ${"Some body text. ".repeat(20)}</p></article>`,
+for (const fallback of [false, true])
+  test(
+    fallback
+      ? "web sync counts a heading used as the fallback title once"
+      : "web sync cleans the capture before saving passages",
+    async (t) => {
+      const stateDir = await tempDir("secret-web");
+      const dir = await tempDir("secret-web-index");
+      const web = await serveWeb({
+        "/page": {
+          html: fallback
+            ? `<h1>Deploy ${sample}</h1><p>Start here.</p>`
+            : `<title>Deploy</title><article><p>Use ${sample} here. ${"Some body text. ".repeat(20)}</p></article>`,
+        },
+      });
+      t.after(() => web.close());
+      const index = await openIndex({
+        backend: "local",
+        dir,
+        embedder: new ScriptedEmbedder(),
+        fields: WEB_FIELDS,
+        removeSecrets: true,
+      });
+      t.after(async () => {
+        await index.close();
+        await cleanup(dir, stateDir);
+      });
+      const url = web.url("/page");
+      const source = webSource({
+        stateDir,
+        urls: [url],
+        viewport: { width: 32, height: 24 },
+        capture: () => new ScriptedCapture(),
+      });
+      const result = await syncSource(index, source);
+      assert.equal(result.secretsRemoved, 1);
+      const cached = await fileContents(join(stateDir, "web", "pages"));
+      assert.ok(cached.includes("[secret]"));
+      assert.ok(!cached.includes(sample));
+      assert.ok((await index.get({ id: url, text: true }))?.text?.content.includes("[secret]"));
     },
-  });
-  t.after(() => web.close());
-  const index = await openIndex({
-    backend: "local",
-    dir,
-    embedder: new ScriptedEmbedder(),
-    fields: WEB_FIELDS,
-    removeSecrets: true,
-  });
-  t.after(async () => {
-    await index.close();
-    await cleanup(dir, stateDir);
-  });
-  const url = web.url("/page");
-  const source = webSource({
-    stateDir,
-    urls: [url],
-    viewport: { width: 32, height: 24 },
-    capture: () => new ScriptedCapture(),
-  });
-  const result = await syncSource(index, source);
-  assert.equal(result.secretsRemoved, 1);
-  const cached = await fileContents(join(stateDir, "web", "pages"));
-  assert.ok(cached.includes("[secret]"));
-  assert.ok(!cached.includes(sample));
-  assert.ok((await index.get({ id: url, text: true }))?.text?.content.includes("[secret]"));
-});
+  );
