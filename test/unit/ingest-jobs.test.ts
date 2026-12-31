@@ -11,7 +11,7 @@ import { pausedJob } from "../helpers/jobs.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 import { hostedSpace, scriptedRoute } from "../helpers/hosted.ts";
 import { CountingEmbedder } from "../helpers/source.ts";
-import { until } from "../helpers/until.ts";
+import { until, within } from "../helpers/until.ts";
 
 const fields = { shelf: "string" } as const;
 const note = (id: string, markdown: string) => ({ id, markdown, fields: { shelf: "a" } });
@@ -112,13 +112,15 @@ it("counts a document as committed only once the copy that a save waits for has 
   assert.deepEqual([after.outcome, after.committed], ["committed", documents.length]);
 });
 
-it("takes the jobs of several collections in turns, a step of each", async (t) => {
+it("finishes a short collection while another collection's first step is held", async (t) => {
   const { embedder, open } = await setup(t);
-  // No step ends before both jobs wait.
-  const queued = Promise.withResolvers<void>();
+  const began = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   const embed = embedder.embedTexts.bind(embedder);
   embedder.embedTexts = async (texts) => {
-    await queued.promise;
+    embedder.embedTexts = embed;
+    began.resolve();
+    await release.promise;
     return embed(texts);
   };
   const steps: string[] = [];
@@ -128,11 +130,15 @@ it("takes the jobs of several collections in turns, a step of each", async (t) =
   const short = await jobsOf("short");
   const many = Array.from({ length: 160 }, (_, i) => note(`n${i}`, `Note ${i}`));
   const first = await long.submit({ documents: many });
-  const second = await short.submit({ documents: note("one", "red lantern") });
-  queued.resolve();
+  try {
+    await within(began.promise, "long collection");
+    const second = await short.submit({ documents: note("one", "red lantern") });
+    assert.equal((await within(short.wait(second.job), "short collection")).committed, 1);
+  } finally {
+    release.resolve();
+  }
   assert.equal((await long.wait(first.job)).committed, many.length);
-  assert.equal((await short.wait(second.job)).committed, 1);
-  assert.deepEqual(steps, ["long", "short", "long", "long"]);
+  assert.deepEqual(steps, ["short", "long", "long", "long"]);
 });
 
 it("ends with the last write of a document, whether a job or a direct call made it", async (t) => {

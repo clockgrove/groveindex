@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import type { Ledger } from "../../src/ledger.ts";
 import { LocalIndex, type LocalIndexOptions } from "../../src/local.ts";
 import { ScriptedEmbedder, ScriptedTranscriber } from "../../src/scripted.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
@@ -63,6 +64,17 @@ test("grouped vector commits during continuous submission", async (t) => {
   assert.deepEqual(groups, [64, 8]);
 });
 
+function wordsPublished(ledger: Ledger, count: number) {
+  const ready = Promise.withResolvers<void>();
+  const words = ledger.wordsOnly.bind(ledger);
+  ledger.wordsOnly = (...args) => {
+    const files = words(...args);
+    if (ledger.pendingVectors("default") === count) ready.resolve();
+    return files;
+  };
+  return ready.promise;
+}
+
 test("transcription allows vector commits and another group", async (t) => {
   const transcriber = new ScriptedTranscriber();
   const { index, queue, model, groups, embed, ledger } = await folder(t, { transcriber });
@@ -85,13 +97,7 @@ test("transcription allows vector commits and another group", async (t) => {
     if (calls === 65) next.resolve();
     return embed(texts);
   };
-  const ready = Promise.withResolvers<void>();
-  const words = ledger.wordsOnly.bind(ledger);
-  ledger.wordsOnly = (...args) => {
-    const files = words(...args);
-    if (ledger.pendingVectors("default") === 128) ready.resolve();
-    return files;
-  };
+  const ready = wordsPublished(ledger, 128);
   const { job } = await index.submit({ documents: notes(128) });
   try {
     await within(began.promise, "embedding");
@@ -102,7 +108,7 @@ test("transcription allows vector commits and another group", async (t) => {
         mediaType: "audio/wav",
       })),
     });
-    await within(ready.promise, "backlog");
+    await within(ready, "backlog");
     await within(next.promise, "next vector group");
     assert.deepEqual(groups, [64]);
     resume.resolve();
@@ -115,15 +121,17 @@ test("transcription allows vector commits and another group", async (t) => {
 });
 
 test("bounded reconstruction and an oversized document alone", async (t) => {
-  const { index, queue, store, model, embed } = await folder(t, { bodyLimit: 13000 });
+  const { index, queue, store, model, embed, ledger } = await folder(t, { bodyLimit: 13000 });
   const reads: string[][] = [];
   const read = store.rowsOf.bind(store);
   store.rowsOf = async (...args) => {
     reads.push([...args[1]]);
     return read(...args);
   };
+  const ready = wordsPublished(ledger, 7);
   const calls: string[] = [];
   model.embedTexts = async (texts) => {
+    if (!calls.length) await within(ready, "all seven documents awaiting vectors");
     calls.push(...texts);
     return embed(texts);
   };

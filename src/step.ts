@@ -1408,7 +1408,7 @@ export class FolderSaves {
     const { dir } = this.host.store;
     if (this.collection === "default") return tryLock(dir, "prepare");
     const locks = join(dir, "prepare");
-    await mkdir(locks, { recursive: true });
+    if (await mkdir(locks, { recursive: true })) await syncFolders(dir, dir);
     return hold(join(locks, sha256Hex(this.collection) + ".lock"));
   }
 
