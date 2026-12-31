@@ -2879,6 +2879,9 @@
           "removeSecrets": {
             "type": "boolean"
           },
+          "acceptsSecretCounts": {
+            "type": "boolean"
+          },
           "collection": {
             "type": "string"
           },
