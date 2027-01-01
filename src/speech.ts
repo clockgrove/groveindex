@@ -7,7 +7,8 @@ import {
   type SpeechModelId,
   speechModels,
 } from "@clockgrove/groveconvert/media";
-import { currentDevice, recordProvider } from "./device.ts";
+import { cudaWhisper } from "./whisper.ts";
+import { currentDevice, prepareCuda, recordProvider } from "./device.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mediaError } from "./media.ts";
 import type { ModelManifest } from "./model-manifest.ts";
@@ -75,12 +76,15 @@ export function speechManifests(id: string): ModelManifest[] {
 export async function loadSpeech(id: string, modelsDir: string): Promise<Transcriber> {
   assertSpeechModel(id);
   try {
-    return await loadTranscriber({
+    const cuda = id === "whisper-large-v3-turbo" ? await prepareCuda(modelsDir) : undefined;
+    const local = cuda?.available && cuda.source === "models";
+    const model = await loadTranscriber({
       model: id,
       modelsDir,
-      device: currentDevice(),
+      device: local || cuda?.available === false ? "cpu" : currentDevice(),
       onDevice: ({ component, provider }) => void recordProvider(modelsDir, component, provider),
     });
+    return local ? await cudaWhisper(modelsDir, model) : model;
   } catch (error) {
     throw mediaError(error);
   }

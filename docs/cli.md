@@ -163,12 +163,15 @@ The same embedder options go on every command that opens the index: indexing, se
 ```sh
 gidx setup                                  # the whole local baseline
 gidx setup --json                           # the same, as JSON
+gidx setup --cuda                           # optional NVIDIA support on Linux x64
 gidx setup --speech whisper-large-v3-turbo  # for speech in a language other than the European ones
 gidx setup --no-local-models                # FFmpeg and the browser alone, for a hosted embedder
 gidx setup --channel chrome                 # capture web pages with an installed Chrome
 gidx setup --connect ws://host:3000/        # a Playwright browser server
 gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 ```
+
+On Linux x64 with a working NVIDIA driver, run `gidx setup --cuda` to install only the optional CUDA files in the models folder. The download is about 717 MB from `api.nuget.org` (ONNX Runtime) and `files.pythonhosted.org` (NVIDIA wheels, `LicenseRef-NVIDIA-Proprietary`). NVIDIA’s files come directly from its packages, never from GroveIndex releases. Plain setup leaves them alone. [Hardware acceleration](models.md#hardware-acceleration) explains how to check the provider with `gidx status`.
 
 `gidx setup` takes no target. It installs and verifies every piece of the local baseline in the models folder, and a second run downloads nothing when every piece is present and verified. Each piece is pinned by version and sha256, and checked on install.
 

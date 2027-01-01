@@ -103,6 +103,7 @@
     "sharp": "0.35.6",
     "sherpa-onnx-node": "2.0.4",
     "undici": "8.14.1",
+    "unzipper-esm": "0.13.3",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
