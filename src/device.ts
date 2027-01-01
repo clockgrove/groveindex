@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
+import { GroveIndexError } from "./errors.ts";
 
 export type Device = "auto" | "cpu";
 export type Provider = "cuda" | "coreml" | "dml" | "cpu";
@@ -148,11 +149,14 @@ export function modelSession<T>(
 
   let recorded: Promise<void> | undefined;
 
+  const missingModel = (error: unknown) =>
+    error instanceof GroveIndexError && error.code === "model_missing";
+
   async function open(device: Provider, eager: boolean) {
     const model = await Promise.resolve()
       .then(() => load(device))
       .catch((error) => {
-        if (device === "cpu") pending = undefined;
+        if (device === "cpu" || missingModel(error)) pending = undefined;
         throw error;
       });
     if (eager) await record(modelsDir, key, device, true);
@@ -167,7 +171,7 @@ export function modelSession<T>(
       if (!eager) await (recorded ??= record(modelsDir, key, attempted, false));
       return await use(model);
     } catch (error) {
-      if (attempted === "cpu") throw error;
+      if (attempted === "cpu" || missingModel(error)) throw error;
       // Concurrent failures of the same session share one CPU replacement.
       if (pending === session) {
         selected = "cpu";
@@ -179,17 +183,39 @@ export function modelSession<T>(
     }
   }
 
+  const active = new Set<Promise<unknown>>();
+  let disposing: Promise<void> | undefined;
+
+  async function run<R>(use: (model: T) => R | Promise<R>, eager = false) {
+    while (disposing) await disposing;
+    const work = execute(use, eager);
+    active.add(work);
+    try {
+      return await work;
+    } finally {
+      active.delete(work);
+    }
+  }
+
+  async function dispose(release: (model: T) => Promise<unknown>) {
+    // Include retries in the drain and keep new calls out until release finishes.
+    await Promise.allSettled(active);
+    const session = pending;
+    pending = undefined;
+    recorded = undefined;
+    if (session) await release(await session);
+  }
+
   return {
     get provider() {
       return selected;
     },
-    async dispose(release: (model: T) => Promise<unknown>) {
-      const session = pending;
-      pending = undefined;
-      recorded = undefined;
-      if (session) await release(await session);
+    dispose(release: (model: T) => Promise<unknown>) {
+      return (disposing ??= dispose(release).finally(() => {
+        disposing = undefined;
+      }));
     },
-    ready: () => execute(() => {}, true),
-    run: <R>(use: (model: T) => R | Promise<R>) => execute(use, false),
+    ready: () => run(() => {}, true),
+    run: <R>(use: (model: T) => R | Promise<R>) => run(use),
   };
 }

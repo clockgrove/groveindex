@@ -1083,6 +1083,8 @@ export function build(io: Io): Command {
       const progress = g.json ? undefined : (m: string) => io.stderr(`${m}\n`);
       if (g.reranker === GTE_RERANKER_MANIFEST.id) {
         if (!o.localModels) throw invalid("Drop --no-local-models to install a local reranker.");
+        if (g.speech !== undefined || Object.keys(choice).length > 0)
+          throw invalid("Run gidx setup separately for --speech, --channel, --connect or --cdp.");
         const result = await setupModel({
           modelsDir: g.models ?? defaultModelsDir(),
           manifest: GTE_RERANKER_MANIFEST,

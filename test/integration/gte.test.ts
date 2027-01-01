@@ -52,12 +52,11 @@ test("GTE setup, tokenizer pairs, PyTorch CPU scores and local find", {
   const rank = await withDevice("cpu", () => loadReranker(models, manifest));
   assert.equal(rank.provider, "cpu");
   assert.deepEqual(await rank(query, []), []);
-  const scores = await rank(query, [...texts, ...texts, ...texts]);
+  const [scores] = await Promise.all([rank(query, [...texts, ...texts, ...texts]), rank.dispose()]);
   assert.equal(scores.length, 18);
   scores.forEach((score, i) =>
     assert.ok(Math.abs(score - reference[i % 6]!) <= 0.05, `pair ${i}: ${score}`),
   );
-  await rank.dispose();
   const [again] = await rank(query, [texts[0]!]);
   assert.ok(Math.abs(again! - reference[0]!) <= 0.05);
   await rank.dispose();

@@ -168,7 +168,7 @@ export function inBatches(score: (query: string, texts: string[]) => Promise<num
 
 export interface LoadedReranker extends Reranker {
   readonly provider: Provider;
-  /** Release the inference session. The next score loads it again. */
+  /** Wait for active scores and release the inference session. The next score loads it again. */
   dispose(): Promise<void>;
 }
 
@@ -209,13 +209,14 @@ export async function loadReranker(
             return Array.from(logits.to("float32").data as Float32Array);
           }),
         )
-    : inBatches((query, texts) =>
-        session.run(async ({ model, tokenizer }) => {
-          const inputs = await rerankerInputs(tokenizer, query, texts);
-          const { logits } = await model(inputs);
-          return Array.from(logits.data as Float32Array);
-        }),
-      );
+    : (query: string, texts: string[]) =>
+        session.run(({ model, tokenizer }) =>
+          inBatches(async (query, batch) => {
+            const inputs = await rerankerInputs(tokenizer, query, batch);
+            const { logits } = await model(inputs);
+            return Array.from(logits.data as Float32Array);
+          })(query, texts),
+        );
   const reranker = rerankerOf(score, { documents: 10, passages: 3, headings: true, blend: true });
   return Object.defineProperties(reranker, {
     provider: { get: () => session.provider },

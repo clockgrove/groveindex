@@ -171,6 +171,8 @@ gidx setup --connect ws://host:3000/        # a Playwright browser server
 gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 ```
 
+The ModernBERT setup command installs only the reranker. Run `gidx setup` separately for `--speech`, `--channel`, `--connect` or `--cdp`.
+
 `gidx setup` takes no target. It installs and verifies every piece of the local baseline in the models folder, and a second run downloads nothing when every piece is present and verified. Each piece is pinned by version and sha256, and checked on install.
 
 | Piece | What | Version | Size | Downloads from |

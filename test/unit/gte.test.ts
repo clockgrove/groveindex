@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modelSession, withDevice } from "../../src/device.ts";
-import { GTE_RERANKER_MANIFEST, providerManifest, isPinned } from "../../src/model-manifest.ts";
+import {
+  GTE_RERANKER_MANIFEST,
+  RERANKER_MANIFEST,
+  providerManifest,
+  isPinned,
+} from "../../src/model-manifest.ts";
+import { assertModelFiles } from "../../src/siglip2.ts";
 import { loadReranker } from "../../src/text-model.ts";
 import { cleanup, tempDir } from "../helpers/fixture.ts";
 
@@ -39,4 +45,56 @@ test("GTE rejects invalid passage lengths before loading", async () => {
     await assert.rejects(loadReranker(".", GTE_RERANKER_MANIFEST, { maxTextTokens }), {
       code: "invalid_input",
     });
+});
+
+test("missing reranker files keep the selected card without a CPU retry", async (t) => {
+  const dir = await tempDir("gte");
+  t.after(() => cleanup(dir));
+  for (const manifest of [GTE_RERANKER_MANIFEST, RERANKER_MANIFEST]) {
+    const loads: string[] = [];
+    const session = withDevice("auto", () =>
+      modelSession(
+        dir,
+        "reranker",
+        async (provider) => {
+          loads.push(provider);
+          return assertModelFiles(dir, providerManifest(manifest, provider), "reranker");
+        },
+        { platform: "linux", arch: "x64" },
+      ),
+    );
+    await assert.rejects(session.ready(), { code: "model_missing" });
+    assert.equal(session.provider, "cuda");
+    await assert.rejects(session.ready(), { code: "model_missing" });
+    assert.deepEqual(loads, ["cuda", "cuda"]);
+  }
+});
+
+test("disposal drains active calls and a concurrent new call waits for release", async (t) => {
+  const dir = await tempDir("gte");
+  t.after(() => cleanup(dir));
+  const events: string[] = [];
+  const session = withDevice("cpu", () =>
+    modelSession(dir, "reranker", async () => {
+      events.push("load");
+      return {};
+    }),
+  );
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const scoring = session.run(async () => {
+    started.resolve();
+    await finish.promise;
+    events.push("scored");
+  });
+  await started.promise;
+  const disposal = session.dispose(async () => {
+    events.push("release");
+  });
+  const next = session.run(() => {
+    events.push("next");
+  });
+  finish.resolve();
+  await Promise.all([scoring, disposal, next]);
+  assert.deepEqual(events, ["load", "scored", "release", "load", "next"]);
 });
