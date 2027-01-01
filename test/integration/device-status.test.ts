@@ -100,5 +100,5 @@ test("CLI and MCP status show recorded providers and honor scoped device choices
   assert.partialDeepStrictEqual(status.structuredContent, {
     baseline: { pieces: { speech: { title: "Cohere Transcribe 2.0 Nano" } } },
   });
-  assert.deepEqual(status.structuredContent?.providers, providers);
+  assert.deepEqual((status.structuredContent as { providers: unknown }).providers, providers);
 });
