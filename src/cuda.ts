@@ -200,8 +200,7 @@ export async function probeCuda(modelsDir: string): Promise<CudaStatus> {
         // The standalone provider lacks Provider_GetHost until ONNX Runtime loads it.
         // Only a missing shared object rules out the system installation here.
         const missing =
-          error instanceof Error &&
-          /^(?:dlopen failed: )?[^:]+: cannot open shared object file/.test(error.message);
+          error instanceof Error && error.message.includes(": cannot open shared object file");
         if (!missing) return { available: true, source: "system" };
         if (!existsSync(dir)) throw error;
       }
