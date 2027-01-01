@@ -164,8 +164,7 @@ The same embedder options go on every command that opens the index: indexing, se
 gidx setup                                  # the whole local baseline
 gidx setup --json                           # the same, as JSON
 gidx setup --reranker gte-reranker-modernbert-base  # install only the optional reranker
-gidx setup --cuda                           # optional NVIDIA support on Linux x64
-gidx setup --cuda media                     # include cuDNN for pictures and sounds
+gidx setup --no-cuda                        # skip NVIDIA downloads
 gidx setup --speech parakeet-tdt-0.6b-v3  # other European languages
 gidx setup --speech whisper-large-v3-turbo  # the rest
 gidx setup --no-local-models                # FFmpeg and the browser alone, for a hosted embedder
@@ -176,7 +175,7 @@ gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 
 The ModernBERT setup command installs only the reranker. Run `gidx setup` separately for `--speech`, `--channel`, `--connect` or `--cdp`.
 
-On Linux x64 with a working NVIDIA driver, run `gidx setup --cuda` to install only the optional CUDA files in the models folder. The download is about 713 MB from `api.nuget.org` (ONNX Runtime) and `files.pythonhosted.org` (NVIDIA wheels, `LicenseRef-NVIDIA-Proprietary`). For SigLIP 2 pictures and CLAP sounds, `gidx setup --cuda media` includes the same files and adds cuDNN from `files.pythonhosted.org` under the same licence (about 408 MB more by byte ranges, 766 MB more on disk). Setup reuses verified files. NVIDIA’s files come directly from its packages, never from GroveIndex releases. Plain setup leaves them alone. [Hardware acceleration](models.md#hardware-acceleration) explains how to check the provider with `gidx status`.
+On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 713 MB for text and 408 MB more for pictures and sounds. ONNX Runtime comes from `api.nuget.org` and NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. Setup reuses the system provider, system cuDNN and verified files. With `--no-cuda` or `--no-local-models`, it skips NVIDIA downloads. If they fail, affected models run on the CPU. Retry with `gidx setup`. See [Hardware acceleration](models.md#hardware-acceleration).
 
 `gidx setup` takes no target. It installs and verifies every piece of the local baseline in the models folder, and a second run downloads nothing when every piece is present and verified. Each piece is pinned by version and sha256, and checked on install.
 
@@ -192,7 +191,7 @@ On Linux x64 with a working NVIDIA driver, run `gidx setup --cuda` to install on
 
 Nano transcribes 14 languages on the CPU. Setup keeps your recorded choice. After switching, run `gidx index` to transcribe existing recordings again. Setup lists each speech model with its size and languages, and [The language of recordings](models.md#the-language-of-recordings) says more.
 
-Everything comes to about 2.2 GB on disk with Nano, 2.3 GB with Parakeet or 4.6 GB with Whisper.
+Before NVIDIA files, these pieces take about 2.2 GB on disk with Nano, 2.3 GB with Parakeet or 4.6 GB with Whisper.
 
 - **Downloads.** Setup tries Hugging Face first. GroveConvert mirrors Nano and Parakeet with Silero VAD on GitHub releases. Whisper has no mirror. GroveIndex mirrors the remaining models. Setup skips files with the right hash.
 - **FFmpeg.** The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). When you name another executable, setup checks it and reports it as the `ffmpeg` piece. If it is missing or unusable, correct the path or remove the override and run setup again. Windows x64 FFmpeg is also used on Windows on Arm. On Linux, setup tries BtbN (LGPL) first and Martin Riedl (built with `--enable-gpl` and `--enable-nonfree`) if the download fails. On Windows it tries GyanD (GPL) then BtbN (LGPL). On macOS arm64 only Martin Riedl (GPL) is available. If that download fails, install your own, for example with `brew install ffmpeg`, then run `gidx setup --ffmpeg "$(command -v ffmpeg)"`.
@@ -239,6 +238,7 @@ Everything comes to about 2.2 GB on disk with Nano, 2.3 GB with Parakeet or 4.6 
 
 | Option | What it does |
 | --- | --- |
+| `--no-cuda` | Skip optional NVIDIA downloads. |
 | `--no-local-models` | Install FFmpeg and the browser alone, for an index whose embedder is hosted. |
 | `--channel <name>` | Capture web pages with an installed browser, such as `chrome`. |
 | `--connect <ws-endpoint>` | Capture with a remote Playwright browser server. |
@@ -501,7 +501,7 @@ local text: Bekko text model 44f0b8af0f487acd0ccf1a7cb7ae7a29a6dfc09c
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
 
-`gidx status` shows whether CUDA can run pictures and sounds (`cudaMedia` in JSON). The `cuda` flag reports the base files in the models folder. With the CPU selected, `cudaMedia` is false. Without a local SigLIP 2 or CLAP space, status skips the CUDA probe and reports true only for cuDNN already loaded by GroveIndex for this models folder.
+On Linux x64 with an NVIDIA card, `baseline cuda` covers text, pictures and sounds, including system libraries. It is optional and does not affect `ready`. In JSON, `cuda` is true when the models folder contains the private runtime and provider files and each base CUDA dependency is either in that folder or loadable from the system by the status process. Run status in the same environment as the models so both processes can load the same libraries. `cudaMedia` reports whether CUDA can run pictures and sounds. It is false with the CPU selected. Without a local SigLIP 2 or CLAP space it is true only for cuDNN already loaded by GroveIndex for this models folder.
 
 `gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider. Nano records `cpu` under `cohere`. Parakeet and Silero mark accelerator requests as `(requested, unverified)` because Sherpa can silently switch to CPU.
 

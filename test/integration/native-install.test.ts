@@ -106,5 +106,6 @@ test("only Parakeet setup needs the Sherpa binding", async (t) => {
   await assert.rejects(setup("--speech", "parakeet-tdt-0.6b-v3"), { code: "native_missing" });
   await chooseSpeech(models, "parakeet-tdt-0.6b-v3");
   await assert.rejects(setup(), { code: "native_missing" });
+  await assert.rejects(setup("--no-cuda"), { code: "native_missing" });
   await assert.rejects(setup("--speech", "whisper-large-v3-turbo"), installing);
 });

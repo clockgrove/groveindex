@@ -17,15 +17,18 @@ import { basename, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { speechModels } from "@clockgrove/groveconvert/media";
 import { zipSync } from "fflate";
-import { baselineReadiness } from "../../src/baseline.ts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createMcpServer } from "../../src/mcp.ts";
+import { type SetupBaselineOptions, setupBaseline } from "../../src/baseline.ts";
 import { build, main } from "../../src/cli.ts";
-import { cudaHost, cudaHint, cudaInstalled } from "../../src/cuda.ts";
+import { cudaHost, cudaInstalled } from "../../src/cuda.ts";
 import { cudaPackages, cudnnPackage } from "../../src/cuda-files.ts";
 import { modelSession, readProviders } from "../../src/device.ts";
 import { folderStatus, installCuda, openIndex, probeCuda, withDevice } from "../../src/index.ts";
 import { GTE_RERANKER_MANIFEST } from "../../src/model-manifest.ts";
 import { modelIsInstalled } from "../../src/setup.ts";
-import { loadEmbedder } from "../../src/surface.ts";
+import { loadEmbedder, setup, mcpSetup } from "../../src/surface.ts";
 import { loadSpeech } from "../../src/speech.ts";
 import { hold } from "../../src/ledger-lock.ts";
 
@@ -66,6 +69,7 @@ async function fixture(t: TestContext) {
     driver: () => true,
     card: () => true,
     cudnn: () => false,
+    dependency: () => false,
     package: () => ({ dir: root, version: "1.31.1", imported: false }),
     checkProvider(path: string) {
       if (!existsSync(path))
@@ -156,41 +160,214 @@ test("a model with convolutions tries CUDA only with cuDNN", async (t) => {
   assert.deepEqual(tried, ["cpu", "cuda"]);
 });
 
-test("setup --cuda refuses unsupported machines and a missing driver without writes", async (t) => {
-  const { modelsDir, requests, cli } = await fixture(t);
-  cudaHost.arch = "arm64";
-  const unsupported = await cli("setup", "--cuda");
-  assert.equal(unsupported.code, 1);
-  assert.match(unsupported.output, /Linux x64/);
-  cudaHost.arch = "x64";
-  cudaHost.driver = () => false;
-  await assert.rejects(installCuda({ modelsDir }), /NVIDIA driver/);
-  assert.equal(await cudaHint(modelsDir), undefined);
-  assert.equal((await probeCuda(modelsDir)).available, false);
-  assert.equal(existsSync(modelsDir), false);
-  assert.deepEqual(requests, []);
-});
+function baseline(modelsDir: string): SetupBaselineOptions {
+  const data = Buffer.from("fixture");
+  const file = { bytes: data.length, sha256: hash(data) };
+  const model = (id: string) => ({
+    id,
+    repo: id,
+    revision: "b".repeat(40),
+    files: [{ path: "weights", ...file }],
+  });
+  async function write(path: string) {
+    const dest = join(modelsDir, path);
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, data);
+    return dest;
+  }
+  return {
+    modelsDir,
+    platform: { platform: "linux", arch: "x64" },
+    ffmpeg: process.execPath,
+    pins: {
+      models: {
+        siglip2: model("image"),
+        text: model("text"),
+        clap: model("audio"),
+        reranker: model("rank"),
+        speech: [model("speech")],
+      },
+      browser: { version: "1", builds: { "linux-x64": { executable: "shell", ...file } } },
+    },
+    download: ({ path }) => write(path),
+    installBrowser: async () => {
+      await write("browsers/shell");
+    },
+  };
+}
 
-test("plain setup hint probes system libraries without fetching anything", async (t) => {
-  const { modelsDir, requests, loaded, checked, root } = await fixture(t);
+async function runSetup(modelsDir: string, ...flags: string[]) {
   let output = "";
   const append = (line: string) => {
     output += line;
   };
-  const command = build({ stdout: append, stderr: append }, async () =>
-    baselineReadiness(modelsDir),
+  const { pins, platform, installBrowser, download, ffmpeg } = baseline(modelsDir);
+  const command = build({ stdout: append, stderr: append }, (options, progress, choice, seams) =>
+    setup({ ...options, ffmpeg }, progress, choice, {
+      pins,
+      platform,
+      installBrowser,
+      download,
+      ...seams,
+    }),
   );
-  await command.parseAsync(["--models", modelsDir, "setup"], { from: "user" });
-  assert.equal(
-    output.trim().split("\n").at(-1),
-    "Install CUDA with gidx setup --cuda (about 713 MB download)",
-  );
-  await writeFile(join(root, provider), "system");
-  assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system", media: false });
-  assert.equal(await cudaHint(modelsDir), undefined);
-  assert.deepEqual(checked, [provider, provider]);
-  assert.deepEqual(loaded, []);
+  await command.parseAsync(["--models", modelsDir, "setup", ...flags], { from: "user" });
+  return output;
+}
+
+test("plain setup detects NVIDIA before downloading both sets and reuses them", async (t) => {
+  const { modelsDir, requests, root, cli } = await fixture(t);
+  const output = await runSetup(modelsDir);
+  assert.match(output, /NVIDIA card detected.*1121 MB[\s\S]*Downloading libonnxruntime/);
+  assert.match(output, /cuda: installed/);
+  assert.deepEqual(new Set(requests), new Set([...cudaPackages, cudnnPackage].map((p) => p.url)));
+  requests.length = 0;
+  assert.doesNotMatch(await runSetup(modelsDir), /Downloading/);
   assert.deepEqual(requests, []);
+  const status = await cli("--state", root, "--folder", root, "--embedder", "scripted", "status");
+  assert.match(status.output, /baseline cuda: installed/);
+  await rm(join(modelsDir, "cuda", "1.31.1", "libcudnn.so.9"));
+  const missing = await cli("--state", root, "--folder", root, "--embedder", "scripted", "status");
+  assert.match(missing.output, /baseline cuda: missing/);
+  await runSetup(modelsDir);
+  assert.deepEqual(new Set(requests), new Set([cudnnPackage.url]));
+});
+
+test("setup reuses only matching files from an earlier runtime folder", async (t) => {
+  const { modelsDir, requests } = await fixture(t);
+  const old = join(modelsDir, "cuda", "1.30.0");
+  await mkdir(old, { recursive: true });
+  for (const name of names)
+    await writeFile(
+      join(old, name),
+      name === provider || name === shared ? Buffer.alloc(name.length * 20) : name.repeat(20),
+    );
+  const output = await runSetup(modelsDir);
+  assert.match(output, /637 MB/);
+  assert.deepEqual(new Set(requests), new Set([cudaPackages[0]!.url, cudnnPackage.url]));
+  assert.equal(await cudaInstalled(modelsDir), true);
+  requests.length = 0;
+  await runSetup(modelsDir);
+  assert.deepEqual(requests, []);
+});
+
+// Each private runtime stays bound to its directory for the life of its module.
+async function freshProbe(modelsDir: string) {
+  const fresh = await import(`../../src/cuda.ts?dir=${encodeURIComponent(modelsDir)}`);
+  Object.assign(fresh.cudaHost, cudaHost);
+  return fresh.probeCuda(modelsDir);
+}
+
+test("a private provider uses system CUDA dependencies at setup and inference", async (t) => {
+  const { modelsDir, requests, loaded } = await fixture(t);
+  cudaHost.dependency = () => true;
+  cudaHost.cudnn = () => true;
+  assert.match(await runSetup(modelsDir), /229 MB/);
+  assert.deepEqual(new Set(requests), new Set([cudaPackages[0]!.url]));
+  assert.equal(await cudaInstalled(modelsDir), true);
+  assert.deepEqual(await freshProbe(modelsDir), { available: true, source: "models", media: true });
+  assert.deepEqual(loaded, [runtime]);
+  requests.length = 0;
+  cudaHost.dependency = (name) => name !== "libcurand.so.10";
+  await runSetup(modelsDir);
+  assert.deepEqual(new Set(requests), new Set([cudaPackages.at(-1)!.url]));
+});
+
+test("a failed cuDNN download keeps text usable and retries only cuDNN", async (t) => {
+  const { modelsDir, requests } = await fixture(t);
+  const file = cudnnPackage.files[0]!;
+  const digest = file.sha256;
+  file.sha256 = "0".repeat(64);
+  const output = await runSetup(modelsDir);
+  assert.match(output, /ready: true\nMissing cuDNN files.*Wrong SHA-256/);
+  assert.deepEqual(await freshProbe(modelsDir), {
+    available: true,
+    source: "models",
+    media: false,
+  });
+  requests.length = 0;
+  file.sha256 = digest;
+  assert.match(await runSetup(modelsDir), /408 MB/);
+  assert.deepEqual(new Set(requests), new Set([cudnnPackage.url]));
+});
+
+test("setup skips NVIDIA without local models, by choice, on another architecture or without a card", async (t) => {
+  const { modelsDir, requests } = await fixture(t);
+  for (const flag of ["--no-cuda", "--no-local-models"])
+    assert.doesNotMatch(await runSetup(modelsDir, flag), /cuda|nvidia/i);
+  cudaHost.arch = "arm64";
+  await assert.rejects(installCuda({ modelsDir }), /Linux x64/);
+  assert.doesNotMatch(await runSetup(modelsDir), /cuda|nvidia/i);
+  cudaHost.arch = "x64";
+  cudaHost.card = () => false;
+  assert.doesNotMatch(await runSetup(modelsDir), /cuda|nvidia/i);
+  cudaHost.driver = () => false;
+  await assert.rejects(installCuda({ modelsDir }), /NVIDIA driver/);
+  assert.equal((await probeCuda(modelsDir)).available, false);
+  assert.equal(existsSync(join(modelsDir, "cuda")), false);
+  assert.deepEqual(requests, []);
+});
+
+test("setup reuses the system provider and cuDNN independently", async (t) => {
+  const { modelsDir, requests, root, loaded, checked } = await fixture(t);
+  await writeFile(join(root, provider), "system");
+  cudaHost.cudnn = () => true;
+  const result = await setupBaseline(baseline(modelsDir));
+  assert.equal(result.pieces.cuda?.installed, true);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(checked, [provider]);
+  assert.deepEqual(loaded, []);
+  cudaHost.cudnn = () => false;
+  assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system", media: false });
+  assert.match(await runSetup(modelsDir), /408 MB/);
+  assert.deepEqual(new Set(requests), new Set([cudnnPackage.url]));
+  requests.length = 0;
+  await rm(join(root, provider));
+  cudaHost.cudnn = () => true;
+  await rm(join(modelsDir, "cuda"), { recursive: true });
+  assert.match(await runSetup(modelsDir), /713 MB/);
+  assert.deepEqual(new Set(requests), new Set(cudaPackages.map((p) => p.url)));
+});
+
+test("failed NVIDIA download leaves setup ready and text on the CPU", async (t) => {
+  const { modelsDir, state } = await fixture(t);
+  state.interrupt = true;
+  const output = await runSetup(modelsDir);
+  assert.match(
+    output.trim(),
+    /cuda: missing\nready: true\nMissing CUDA.*Incomplete CUDA package range.*CPU.*retry\.$/,
+  );
+  t.mock.method(console, "warn", () => {});
+  const session = withDevice("auto", () => modelSession(modelsDir, "text", async (p) => p));
+  assert.equal(await session.run((p) => p), "cpu");
+});
+
+test("MCP setup and library setup share the CUDA opt-out and default", async (t) => {
+  const { modelsDir, root, requests } = await fixture(t);
+  const options = baseline(modelsDir);
+  assert.equal((await setupBaseline({ ...options, cuda: false })).pieces.cuda, undefined);
+  const server = createMcpServer({
+    folder: root,
+    index: async () => assert.fail(),
+    setup: mcpSetup({ models: modelsDir, ffmpeg: process.execPath }, options),
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "0" });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  try {
+    const call = async (args: { cuda?: boolean }) => {
+      const result = await client.callTool({ name: "setup", arguments: args });
+      assert.notEqual(result.isError, true);
+      return result.structuredContent as unknown as Awaited<ReturnType<typeof setupBaseline>>;
+    };
+    assert.equal((await call({ cuda: false })).pieces.cuda, undefined);
+    assert.deepEqual(requests, []);
+    assert.equal((await call({})).pieces.cuda?.installed, true);
+    assert.deepEqual(new Set(requests), new Set([...cudaPackages, cudnnPackage].map((p) => p.url)));
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });
 
 test("system CUDA distinguishes a missing library from the unbound provider host", async (t) => {
@@ -211,7 +388,6 @@ test("system CUDA distinguishes a missing library from the unbound provider host
     );
   };
   assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system", media: false });
-  assert.equal(await cudaHint(modelsDir), undefined);
 });
 
 test("GTE setup checks the graph the CUDA probe selects for inference", async (t) => {
@@ -254,39 +430,35 @@ test("a changed digest or interrupted package publishes no files and a retry suc
   state.whole = true;
   const progress: string[] = [];
   await installCuda({ modelsDir, onProgress: (m) => progress.push(m) });
-  assert.equal(progress.length, 7);
+  assert.equal(progress.length, 15);
   assert.equal(await cudaInstalled(modelsDir), true);
 });
 
 test("a retry cleans up a killed install but leaves a live install alone", async (t) => {
   const { modelsDir, requests } = await fixture(t);
-  const { dir } = await installCuda({ modelsDir });
+  const { dir } = await installCuda({ modelsDir, media: false });
   requests.length = 0;
   const stage = await mkdtemp(join(dir, ".install-"));
   await writeFile(join(stage, provider), "partial");
   const lock = hold(join(dirname(dir), "1.31.1.lock"));
   assert.ok(lock);
   try {
-    await assert.rejects(installCuda({ modelsDir }), /already in progress/);
+    await assert.rejects(installCuda({ modelsDir, media: false }), /already in progress/);
     assert.equal(await readFile(join(stage, provider), "utf8"), "partial");
   } finally {
     lock.release();
   }
-  await installCuda({ modelsDir });
+  await installCuda({ modelsDir, media: false });
   assert.deepEqual((await readdir(dir)).sort(), [...names].sort());
   assert.deepEqual(requests, []);
 });
 
 test("CUDA media installs only missing members and gates pictures and sounds on all seven", async (t) => {
   const { modelsDir, root, cli, requests, loaded } = await fixture(t);
-  const plain = await cli("setup", "--cuda");
-  assert.equal(plain.code, 0, plain.output);
-  assert.match(plain.output.trim().split("\n").at(-1)!, /gidx setup --cuda media .*408 MB/);
+  await installCuda({ modelsDir, media: false });
   assert.equal(requests.includes(cudnnPackage.url), false);
   requests.length = 0;
-  const result = await cli("setup", "--cuda", "media", "--json");
-  assert.equal(result.code, 0, result.output);
-  const { dir } = JSON.parse(result.output);
+  const { dir } = await installCuda({ modelsDir });
   const media = [
     "libcudnn.so.9",
     "libcudnn_graph.so.9",
@@ -307,7 +479,7 @@ test("CUDA media installs only missing members and gates pictures and sounds on 
   for (const device of ["auto", "cpu"]) {
     const status = await cli(...args, "--device", device, "--json");
     assert.equal(status.code, 0, status.output);
-    assert.equal(card.mock.callCount(), 0);
+    assert.equal(JSON.parse(status.output).baseline.pieces.cuda.installed, true);
     assert.deepEqual(loaded, []);
   }
 
@@ -321,7 +493,7 @@ test("CUDA media installs only missing members and gates pictures and sounds on 
   t.after(() => index.close());
   const status = () => folderStatus(index, root, { models: modelsDir, state: root });
   assert.equal((await withDevice("cpu", status)).cudaMedia, false);
-  assert.equal(card.mock.callCount(), 0);
+  assert.equal(card.mock.callCount(), 3);
 
   // Simulate a system CUDA provider without system cuDNN.
   await writeFile(join(root, provider), "provider");
@@ -389,7 +561,8 @@ test("CUDA media installs only missing members and gates pictures and sounds on 
     JSON.parse((await cli(...args, "--device", "cpu", "--json")).output).cudaMedia,
     false,
   );
-  assert.equal(card.mock.callCount(), 0);
+  assert.equal(card.mock.callCount(), 3);
+  card.mock.resetCalls();
   assert.equal((await withDevice("auto", status)).cudaMedia, true);
   assert.ok(card.mock.callCount() > 0);
   assert.deepEqual(loaded, media);
@@ -424,16 +597,14 @@ test("cuDNN is loaded before the first model of any kind opens on the card", asy
   assert.equal(await open("siglip2"), "cuda");
 });
 
-test("setup --cuda selects six members, reuses them and preloads the private runtime in order", async (t) => {
+test("text-only installCuda selects six members, reuses them and preloads the private runtime in order", async (t) => {
   const { modelsDir, root, requests, loaded, cli } = await fixture(t);
-  const result = await cli("setup", "--cuda", "--json");
-  assert.equal(result.code, 0, result.output);
-  const { dir } = JSON.parse(result.output);
+  const { dir } = await installCuda({ modelsDir, media: false });
   assert.deepEqual((await readdir(dir)).sort(), [...names].sort());
   assert.deepEqual((await readdir(root)).sort(), [runtime, "models"]);
   assert.deepEqual(new Set(requests), new Set(cudaPackages.map((p) => p.url)));
   requests.length = 0;
-  await installCuda({ modelsDir });
+  await installCuda({ modelsDir, media: false });
   assert.deepEqual(requests, []);
   await writeFile(join(root, runtime), "updated");
   assert.deepEqual(await probeCuda(modelsDir), {
@@ -441,7 +612,7 @@ test("setup --cuda selects six members, reuses them and preloads the private run
     media: false,
     reason: `${runtime} missing or differs from onnxruntime-node`,
   });
-  await installCuda({ modelsDir });
+  await installCuda({ modelsDir, media: false });
   assert.equal(await readFile(join(dir, runtime), "utf8"), "updated");
   assert.deepEqual(requests, []);
   const file = join(dir, names[0]!);
@@ -452,7 +623,7 @@ test("setup --cuda selects six members, reuses them and preloads the private run
     media: false,
     reason: "libcudart.so.13 missing or wrong SHA-256",
   });
-  await installCuda({ modelsDir });
+  await installCuda({ modelsDir, media: false });
   assert.equal(new Set(requests).size, 1);
   const load = cudaHost.load;
   cudaHost.load = (path) => {
@@ -474,7 +645,6 @@ test("setup --cuda selects six members, reuses them and preloads the private run
   );
   assert.equal(await session.run((p) => p), "cuda");
   assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "models", media: false });
-  assert.equal(await cudaHint(modelsDir), undefined);
   assert.deepEqual(loaded, preload);
   const args = ["--state", root, "--folder", root, "--embedder", "scripted"];
   const status = await cli(...args, "status", "--json");
