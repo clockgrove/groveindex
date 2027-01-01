@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import type { BaselinePiece } from "./contract/baseline.ts";
@@ -78,6 +78,17 @@ export const cudaHost = {
   load(path: string) {
     if (!libraries.has(path)) open(path);
   },
+  dependency(name: string) {
+    // A private preload also satisfies dlopen by soname. Keep verifying its file.
+    if ([...libraries.keys()].some((path) => path !== name && basename(path) === name))
+      return false;
+    try {
+      cudaHost.load(name);
+      return true;
+    } catch {
+      return false;
+    }
+  },
   cudnn() {
     return ["libcudnn.so.9", "libcudnn.so"].some((name) => {
       try {
@@ -115,8 +126,20 @@ async function present(dir: string, files: { name: string; bytes?: number }[]) {
   return sizes.every(Boolean);
 }
 
-export function cudaInstalled(modelsDir: string) {
-  return present(folder(modelsDir), [...cudaPackages.flatMap((p) => p.files), { name: runtime }]);
+function privatePackages() {
+  const system = new Set(order.filter((name) => name !== runtime && cudaHost.dependency(name)));
+  return cudaPackages
+    .map((pkg) => ({
+      ...pkg,
+      files: pkg.files.filter((file) => !system.has(file.name)),
+    }))
+    .filter((pkg) => pkg.files.length);
+}
+
+export async function cudaInstalled(modelsDir: string) {
+  const dir = folder(modelsDir);
+  if (!existsSync(join(dir, runtime))) return false;
+  return present(dir, [...privatePackages().flatMap((p) => p.files), { name: runtime }]);
 }
 
 function systemProvider(path: string) {
@@ -148,7 +171,7 @@ function cudaPlan(modelsDir: string, media: boolean) {
     }
   }
   const dnn = media && (!!privateCudnn() || !cudaHost.cudnn());
-  const packages = [...(base ? cudaPackages : []), ...(dnn ? [cudnnPackage] : [])];
+  const packages = [...(base ? privatePackages() : []), ...(dnn ? [cudnnPackage] : [])];
   return { pkg, dir, base, packages };
 }
 
@@ -208,6 +231,31 @@ export async function installCuda({
   return installPlan(cudaPlan(modelsDir, media), onProgress);
 }
 
+async function reuseEarlier(dir: string, stage: string, files: typeof cudnnPackage.files) {
+  const versions = (await readdir(dirname(dir), { withFileTypes: true })).filter(
+    (entry) => entry.isDirectory() && entry.name !== version && /^\d+\.\d+\.\d+$/.test(entry.name),
+  );
+  const downloads = await Promise.all(
+    files.map(async (file) => {
+      for (const entry of versions) {
+        const old = join(dirname(dir), entry.name, file.name);
+        const info = await lstat(old).catch(() => undefined);
+        if (!info?.isFile() || info.size !== file.bytes) continue;
+        const target = join(stage, file.name);
+        try {
+          await link(old, target).catch(() => copyFile(old, target));
+          if ((await sha256File(target)) === file.sha256) return;
+        } catch {
+          // An unreadable old install must not prevent a fresh download.
+        }
+        await rm(target, { force: true });
+      }
+      return file.name;
+    }),
+  );
+  return downloads.filter((name) => name !== undefined);
+}
+
 async function installPlan(
   { pkg, dir, base, packages }: ReturnType<typeof cudaPlan>,
   onProgress: (message: string) => void,
@@ -243,25 +291,44 @@ async function installPlan(
       )
     ).filter((name) => name !== undefined);
     if (missing.length) {
-      const textMB = estimate(
-        cudaPackages.flatMap((p) => p.files),
-        missing,
-        713,
-      );
-      const mediaMB = estimate(cudnnPackage.files, missing, 408);
-      const group = mediaMB ? (textMB ? "CUDA and cuDNN" : "cuDNN") : "CUDA";
-      onMissing?.(group);
-      if (textMB + mediaMB)
-        onProgress(`NVIDIA card detected. Downloading about ${textMB + mediaMB} MB for ${group}.`);
       const stage = await mkdtemp(join(dir, ".install-"));
       try {
-        const targets = new Map(missing.map((name) => [name, join(stage, name)]));
-        for (const archive of packages) {
-          if (archive.files.some((f) => targets.has(f.name)))
-            await extractCuda(archive, targets, onProgress);
+        const pending = packages
+          .flatMap((pkg) => pkg.files)
+          .filter((f) => missing.includes(f.name));
+        const downloads = await reuseEarlier(dir, stage, pending);
+        // The provider's compressed members account for about 229 of the 713 MB.
+        const textMB =
+          estimate(cudaPackages[0]!.files, downloads, 229) +
+          estimate(
+            cudaPackages.slice(1).flatMap((p) => p.files),
+            downloads,
+            484,
+          );
+        const mediaMB = estimate(cudnnPackage.files, downloads, 408);
+        const group = mediaMB ? (textMB ? "CUDA and cuDNN" : "cuDNN") : "CUDA";
+        onMissing?.(group);
+        if (textMB + mediaMB)
+          onProgress(
+            `NVIDIA card detected. Downloading about ${textMB + mediaMB} MB for ${group}.`,
+          );
+        const targets = new Map(downloads.map((name) => [name, join(stage, name)]));
+        // Publish a complete text set before risking a failure in the optional media set.
+        if (missing.includes(runtime)) await copyFile(source, join(stage, runtime));
+        for (const media of [false, true]) {
+          const archives = packages.filter((pkg) => (pkg === cudnnPackage) === media);
+          if (media) onMissing?.("cuDNN");
+          for (const archive of archives) {
+            if (archive.files.some((f) => targets.has(f.name)))
+              await extractCuda(archive, targets, onProgress);
+          }
+          for (const file of archives.flatMap((pkg) => pkg.files)) {
+            if (missing.includes(file.name))
+              await rename(join(stage, file.name), join(dir, file.name));
+          }
+          if (!media && missing.includes(runtime))
+            await rename(join(stage, runtime), join(dir, runtime));
         }
-        if (targets.has(runtime)) await copyFile(source, join(stage, runtime));
-        for (const [name, path] of targets) await rename(path, join(dir, name));
       } finally {
         await rm(stage, { recursive: true, force: true });
       }
@@ -329,7 +396,7 @@ export async function probeCudaBase(modelsDir: string): Promise<CudaBaseStatus> 
         reason: `${runtime} already loaded, restart to use this CUDA install`,
       };
     // A models directory can be replaced between installation and use. Verify before executing native code.
-    const files = cudaPackages.flatMap((p) => p.files);
+    const files = privatePackages().flatMap((p) => p.files);
     const state = await snapshot([
       ...files.map((f) => join(dir, f.name)),
       join(dir, runtime),
@@ -347,6 +414,7 @@ export async function probeCudaBase(modelsDir: string): Promise<CudaBaseStatus> 
     if (!copy || copy !== source)
       return { available: false, reason: `${runtime} missing or differs from onnxruntime-node` };
     for (const name of order) {
+      if (name !== runtime && !files.some((f) => f.name === name)) continue;
       path = join(dir, name);
       cudaHost.load(path);
       if (name === runtime) active = dir;

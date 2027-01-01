@@ -69,6 +69,7 @@ async function fixture(t: TestContext) {
     driver: () => true,
     card: () => true,
     cudnn: () => false,
+    dependency: () => false,
     package: () => ({ dir: root, version: "1.31.1", imported: false }),
     checkProvider(path: string) {
       if (!existsSync(path))
@@ -229,6 +230,64 @@ test("plain setup detects NVIDIA before downloading both sets and reuses them", 
   const missing = await cli("--state", root, "--folder", root, "--embedder", "scripted", "status");
   assert.match(missing.output, /baseline cuda: missing/);
   await runSetup(modelsDir);
+  assert.deepEqual(new Set(requests), new Set([cudnnPackage.url]));
+});
+
+test("setup reuses only matching files from an earlier runtime folder", async (t) => {
+  const { modelsDir, requests } = await fixture(t);
+  const old = join(modelsDir, "cuda", "1.30.0");
+  await mkdir(old, { recursive: true });
+  for (const name of names)
+    await writeFile(
+      join(old, name),
+      name === provider || name === shared ? Buffer.alloc(name.length * 20) : name.repeat(20),
+    );
+  const output = await runSetup(modelsDir);
+  assert.match(output, /637 MB/);
+  assert.deepEqual(new Set(requests), new Set([cudaPackages[0]!.url, cudnnPackage.url]));
+  assert.equal(await cudaInstalled(modelsDir), true);
+  requests.length = 0;
+  await runSetup(modelsDir);
+  assert.deepEqual(requests, []);
+});
+
+// Each private runtime stays bound to its directory for the life of its module.
+async function freshProbe(modelsDir: string) {
+  const fresh = await import(`../../src/cuda.ts?dir=${encodeURIComponent(modelsDir)}`);
+  Object.assign(fresh.cudaHost, cudaHost);
+  return fresh.probeCuda(modelsDir);
+}
+
+test("a private provider uses system CUDA dependencies at setup and inference", async (t) => {
+  const { modelsDir, requests, loaded } = await fixture(t);
+  cudaHost.dependency = () => true;
+  cudaHost.cudnn = () => true;
+  assert.match(await runSetup(modelsDir), /229 MB/);
+  assert.deepEqual(new Set(requests), new Set([cudaPackages[0]!.url]));
+  assert.equal(await cudaInstalled(modelsDir), true);
+  assert.deepEqual(await freshProbe(modelsDir), { available: true, source: "models", media: true });
+  assert.deepEqual(loaded, [runtime]);
+  requests.length = 0;
+  cudaHost.dependency = (name) => name !== "libcurand.so.10";
+  await runSetup(modelsDir);
+  assert.deepEqual(new Set(requests), new Set([cudaPackages.at(-1)!.url]));
+});
+
+test("a failed cuDNN download keeps text usable and retries only cuDNN", async (t) => {
+  const { modelsDir, requests } = await fixture(t);
+  const file = cudnnPackage.files[0]!;
+  const digest = file.sha256;
+  file.sha256 = "0".repeat(64);
+  const output = await runSetup(modelsDir);
+  assert.match(output, /ready: true\nMissing cuDNN files.*Wrong SHA-256/);
+  assert.deepEqual(await freshProbe(modelsDir), {
+    available: true,
+    source: "models",
+    media: false,
+  });
+  requests.length = 0;
+  file.sha256 = digest;
+  assert.match(await runSetup(modelsDir), /408 MB/);
   assert.deepEqual(new Set(requests), new Set([cudnnPackage.url]));
 });
 
