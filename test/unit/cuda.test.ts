@@ -251,6 +251,24 @@ test("setup reuses only matching files from an earlier runtime folder", async (t
   assert.deepEqual(requests, []);
 });
 
+test("setup takes the provider npm brought, and downloads it where the bytes differ", async (t) => {
+  const { modelsDir, root, requests } = await fixture(t);
+  cudaHost.checkProvider = () => {
+    throw Error("libcublas.so.13: cannot open shared object file");
+  };
+  for (const name of [provider, shared]) await writeFile(join(root, name), name.repeat(20));
+  const output = await runSetup(modelsDir);
+  assert.match(output, /892 MB/);
+  assert.equal(requests.includes(cudaPackages[0]!.url), false);
+  assert.equal(await cudaInstalled(modelsDir), true);
+
+  const other = join(root, "other");
+  await writeFile(join(root, provider), Buffer.alloc(provider.length * 20));
+  await runSetup(other);
+  assert.ok(requests.includes(cudaPackages[0]!.url));
+  assert.equal(await cudaInstalled(other), true);
+});
+
 // Each private runtime stays bound to its directory for the life of its module.
 async function freshProbe(modelsDir: string) {
   const fresh = await import(`../../src/cuda.ts?dir=${encodeURIComponent(modelsDir)}`);

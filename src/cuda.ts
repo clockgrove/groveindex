@@ -231,14 +231,21 @@ export async function installCuda({
   return installPlan(cudaPlan(modelsDir, media), onProgress);
 }
 
-async function reuseEarlier(dir: string, stage: string, files: typeof cudnnPackage.files) {
-  const versions = (await readdir(dirname(dir), { withFileTypes: true })).filter(
-    (entry) => entry.isDirectory() && entry.name !== version && /^\d+\.\d+\.\d+$/.test(entry.name),
-  );
+/**
+ * Take files from onnxruntime-node, whose install script brings the provider, or from an earlier
+ * version's folder. Returns the names left to download.
+ */
+async function reuse(pkgDir: string, dir: string, stage: string, files: typeof cudnnPackage.files) {
+  const earlier = (await readdir(dirname(dir), { withFileTypes: true }))
+    .filter(
+      (entry) =>
+        entry.isDirectory() && entry.name !== version && /^\d+\.\d+\.\d+$/.test(entry.name),
+    )
+    .map((entry) => join(dirname(dir), entry.name));
   const downloads = await Promise.all(
     files.map(async (file) => {
-      for (const entry of versions) {
-        const old = join(dirname(dir), entry.name, file.name);
+      for (const folder of [pkgDir, ...earlier]) {
+        const old = join(folder, file.name);
         const info = await lstat(old).catch(() => undefined);
         if (!info?.isFile() || info.size !== file.bytes) continue;
         const target = join(stage, file.name);
@@ -246,7 +253,7 @@ async function reuseEarlier(dir: string, stage: string, files: typeof cudnnPacka
           await link(old, target).catch(() => copyFile(old, target));
           if ((await sha256File(target)) === file.sha256) return;
         } catch {
-          // An unreadable old install must not prevent a fresh download.
+          // An unreadable copy must not prevent a fresh download.
         }
         await rm(target, { force: true });
       }
@@ -296,8 +303,8 @@ async function installPlan(
         const pending = packages
           .flatMap((pkg) => pkg.files)
           .filter((f) => missing.includes(f.name));
-        const downloads = await reuseEarlier(dir, stage, pending);
-        // The provider's compressed members account for about 229 of the 713 MB.
+        const downloads = await reuse(pkg.dir, dir, stage, pending);
+        // Compressed, the provider is about 229 MB and the other text libraries 484 MB.
         const textMB =
           estimate(cudaPackages[0]!.files, downloads, 229) +
           estimate(

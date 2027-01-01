@@ -22,7 +22,7 @@ gidx find red lantern
 ```
 
 - `gidx setup` runs once. It installs the models, FFmpeg and a browser, about 2.3 GB, and later runs download nothing.
-- On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 713 MB for text and 408 MB more for pictures and sounds. ONNX Runtime comes from `api.nuget.org` and NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. Use `gidx setup --no-cuda` or pass `cuda: false` to MCP setup to skip these downloads. If they fail, continue on the CPU and retry setup later.
+- On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 484 MB for text and 408 MB more for pictures and sounds. `npm install` brings ONNX Runtime's CUDA provider. Where install scripts are off, it comes from `api.nuget.org` (229 MB). The NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. Use `gidx setup --no-cuda` or pass `cuda: false` to MCP setup to skip these downloads. If they fail, continue on the CPU and retry setup later.
 - With a graphics card, `gidx setup --reranker gte-reranker-modernbert-base` and the same `--reranker` on a search put the right passage first more often. Without a card it takes seconds a search.
 - `gidx index` reads the current folder and keeps the index in `.gidx` inside it. Run it again after files change; it embeds only what is new or changed.
 - Every command takes `--json`, and `gidx <command> --help` lists its options.
