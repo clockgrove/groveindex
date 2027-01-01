@@ -282,6 +282,7 @@ describe("offline loading", () => {
   });
 });
 
+const [NANO_MANIFEST] = speechManifests("cohere-transcribe-2.0-nano") as [ModelManifest];
 const [WHISPER_MANIFEST] = speechManifests("whisper-large-v3-turbo") as [ModelManifest];
 const [PARAKEET_MANIFEST, SILERO_VAD_MANIFEST] = speechManifests("parakeet-tdt-0.6b-v3") as [
   ModelManifest,
@@ -327,6 +328,7 @@ describe("audio setup", () => {
         await writeFile(join(modelFolder(dir, m), f.path), "");
       }
     };
+    await chooseSpeech(dir, "parakeet-tdt-0.6b-v3");
     await place(PARAKEET_MANIFEST);
     assert.deepEqual(await installedAudioModels(dir, loaders), {}, "its helper is missing");
     await place(SILERO_VAD_MANIFEST);
@@ -600,34 +602,54 @@ describe("setup", () => {
     await rm(state, { recursive: true, force: true });
   });
 
-  it("the MCP setup tool given the CLI's --speech installs the recorded choice without recording it", async () => {
-    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
-    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
-    const speechIds = [WHISPER_MANIFEST, PARAKEET_MANIFEST, SILERO_VAD_MANIFEST].map(
-      (m) => `${m.id}/`,
-    );
+  async function trackSpeechDownloads(models: string) {
+    const speechIds = Object.keys(speechModels)
+      .flatMap(speechManifests)
+      .map((m) => `${m.id}/`);
     const requested: string[] = [];
     const base = await seams([]);
-    const fake = pinnedDownload(models);
+    const local = pinnedDownload(models);
     const download = async (f: PinnedDownload) => {
-      if (!speechIds.some((id) => f.path.startsWith(id))) return fake(f);
+      if (!speechIds.some((id) => f.path.startsWith(id))) return local(f);
       requested.push(f.path);
       return join(models, f.path);
     };
     const { speech: _own, ...models2 } = base.pins.models;
     const seam = { ...base, download, pins: { ...base.pins, models: models2 } };
+    return { requested, seam };
+  }
+
+  it("the MCP setup tool given the CLI's --speech installs the recorded choice without recording it", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    const { requested, seam } = await trackSpeechDownloads(models);
     const globals = { models, state, speech: "whisper-large-v3-turbo" };
     await mcpSetup(globals, seam)();
     await assert.rejects(readFile(join(models, "speech.json")), { code: "ENOENT" });
     assert.deepEqual(
       requested,
-      [PARAKEET_MANIFEST, SILERO_VAD_MANIFEST].flatMap((m) =>
-        m.files.map((f) => `${m.id}/${f.path}`),
-      ),
+      NANO_MANIFEST.files.map((f) => `${NANO_MANIFEST.id}/${f.path}`),
     );
     await rm(models, { recursive: true, force: true });
     await rm(state, { recursive: true, force: true });
   });
+
+  for (const choice of [undefined, "parakeet-tdt-0.6b-v3", "whisper-large-v3-turbo"] as const) {
+    it(`gidx setup installs ${choice ?? "Nano by default"} without changing the choice`, async (t) => {
+      const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+      t.after(() => rm(state, { recursive: true, force: true }));
+      const models = join(state, "models");
+      if (choice) await chooseSpeech(models, choice);
+      const expected = choice ?? "cohere-transcribe-2.0-nano";
+      const { requested, seam } = await trackSpeechDownloads(models);
+      await setup({ models, state }, undefined, {}, seam);
+      assert.equal(await chosenSpeech(models), expected);
+      assert.deepEqual(
+        requested,
+        speechModels[expected].files.map((f) => `${f.folder}/${f.path}`),
+      );
+    });
+  }
 
   it("installs the default speech model when none is recorded", async () => {
     const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
@@ -656,7 +678,7 @@ describe("setup", () => {
       }),
       stop,
     );
-    assert.ok(requested[0]?.startsWith(`${PARAKEET_MANIFEST.id}/`), requested[0]);
+    assert.ok(requested[0]?.startsWith(`${NANO_MANIFEST.id}/`), requested[0]);
     await rm(models, { recursive: true, force: true });
   });
 
