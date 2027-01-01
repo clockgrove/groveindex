@@ -165,6 +165,7 @@ gidx setup                                  # the whole local baseline
 gidx setup --json                           # the same, as JSON
 gidx setup --reranker gte-reranker-modernbert-base  # install only the optional reranker
 gidx setup --cuda                           # optional NVIDIA support on Linux x64
+gidx setup --cuda media                     # include cuDNN for pictures and sounds
 gidx setup --speech whisper-large-v3-turbo  # for speech in a language other than the European ones
 gidx setup --no-local-models                # FFmpeg and the browser alone, for a hosted embedder
 gidx setup --channel chrome                 # capture web pages with an installed Chrome
@@ -174,7 +175,7 @@ gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 
 The ModernBERT setup command installs only the reranker. Run `gidx setup` separately for `--speech`, `--channel`, `--connect` or `--cdp`.
 
-On Linux x64 with a working NVIDIA driver, run `gidx setup --cuda` to install only the optional CUDA files in the models folder. The download is about 717 MB from `api.nuget.org` (ONNX Runtime) and `files.pythonhosted.org` (NVIDIA wheels, `LicenseRef-NVIDIA-Proprietary`). NVIDIA’s files come directly from its packages, never from GroveIndex releases. Plain setup leaves them alone. [Hardware acceleration](models.md#hardware-acceleration) explains how to check the provider with `gidx status`.
+On Linux x64 with a working NVIDIA driver, run `gidx setup --cuda` to install only the optional CUDA files in the models folder. The download is about 717 MB from `api.nuget.org` (ONNX Runtime) and `files.pythonhosted.org` (NVIDIA wheels, `LicenseRef-NVIDIA-Proprietary`). For SigLIP 2 pictures and CLAP sounds, `gidx setup --cuda media` includes the same files and adds cuDNN from `files.pythonhosted.org` under the same licence (about 408 MB more by byte ranges, 766 MB more on disk). Setup reuses verified files. NVIDIA’s files come directly from its packages, never from GroveIndex releases. Plain setup leaves them alone. [Hardware acceleration](models.md#hardware-acceleration) explains how to check the provider with `gidx status`.
 
 `gidx setup` takes no target. It installs and verifies every piece of the local baseline in the models folder, and a second run downloads nothing when every piece is present and verified. Each piece is pinned by version and sha256, and checked on install.
 
@@ -498,6 +499,8 @@ baseline browser: missing (run gidx setup)
 local text: Bekko text model 44f0b8af0f487acd0ccf1a7cb7ae7a29a6dfc09c
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
+
+`gidx status` shows whether CUDA can run pictures and sounds (`cudaMedia` in JSON). The `cuda` flag reports the base files in the models folder.
 
 `gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider. Parakeet and Silero mark accelerator requests as `(requested, unverified)` because Sherpa can silently switch to CPU.
 

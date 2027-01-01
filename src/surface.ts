@@ -41,7 +41,7 @@ import {
   MODEL_MANIFEST,
   type ModelManifest,
 } from "./model-manifest.ts";
-import { cudaInstalled } from "./cuda.ts";
+import { cudaInstalled, probeCuda } from "./cuda.ts";
 import { readProviders } from "./device.ts";
 import { loadClap } from "./clap.ts";
 import {
@@ -749,6 +749,7 @@ export async function folderStatus(
       ...(retention.length > 0 && { retention }),
       ...(captureServices.length > 0 && { captureServices }),
       cuda: await cudaInstalled(o.models ?? defaultModelsDir()),
+      cudaMedia: (await probeCuda(o.models ?? defaultModelsDir())).media,
       providers: await readProviders(o.models ?? defaultModelsDir()),
       baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
         ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
-import { cudaPackages, extractCuda } from "./cuda-files.ts";
+import { cudaPackages, cudnnPackage, extractCuda } from "./cuda-files.ts";
 import { GroveIndexError } from "./errors.ts";
 import { hold } from "./ledger-lock.ts";
 import { runtimeEntry } from "./onnx.ts";
@@ -120,9 +120,12 @@ export async function cudaInstalled(modelsDir: string) {
 /** Install the pinned Linux x64 CUDA provider and NVIDIA dependencies under a models folder. */
 export async function installCuda({
   modelsDir,
+  media = false,
   onProgress = () => {},
 }: {
   modelsDir: string;
+  /** Also install cuDNN for pictures and sounds. */
+  media?: boolean;
   onProgress?: (message: string) => void;
 }): Promise<{ dir: string }> {
   const needs = requirement();
@@ -146,7 +149,8 @@ export async function installCuda({
       if (entry.isDirectory() && /^\.install-[a-zA-Z0-9]{6}$/.test(entry.name))
         await rm(join(dir, entry.name), { recursive: true, force: true });
     }
-    const files = [...cudaPackages.flatMap((p) => p.files), { name: runtime, sha256: digest }];
+    const packages = media ? [...cudaPackages, cudnnPackage] : cudaPackages;
+    const files = [...packages.flatMap((p) => p.files), { name: runtime, sha256: digest }];
     const missing = (
       await Promise.all(
         files.map(async (f) =>
@@ -158,7 +162,7 @@ export async function installCuda({
       const stage = await mkdtemp(join(dir, ".install-"));
       try {
         const targets = new Map(missing.map((name) => [name, join(stage, name)]));
-        for (const archive of cudaPackages) {
+        for (const archive of packages) {
           if (archive.files.some((f) => targets.has(f.name)))
             await extractCuda(archive, targets, onProgress);
         }
@@ -175,7 +179,7 @@ export async function installCuda({
   return { dir };
 }
 
-export type CudaStatus =
+export type CudaBaseStatus =
   { available: true; source: "system" | "models" } | { available: false; reason: string };
 export function missingLibrary(error: unknown) {
   const match = error instanceof Error ? /[\w.+-]+\.so(?:\.\d+)*/.exec(error.message) : null;
@@ -183,8 +187,7 @@ export function missingLibrary(error: unknown) {
 }
 
 let active: string | undefined;
-/** Checks the driver and CUDA dependencies without importing Transformers or loading a model. */
-export async function probeCuda(modelsDir: string): Promise<CudaStatus> {
+export async function probeCudaBase(modelsDir: string): Promise<CudaBaseStatus> {
   const needs = requirement();
   if (needs) return { available: false, reason: needs };
   let path = runtime;
@@ -242,9 +245,53 @@ export async function probeCuda(modelsDir: string): Promise<CudaStatus> {
   }
 }
 
+// dlopen by name can find a previously preloaded private library. Do not
+// mistake that handle for an independent system installation on a later probe.
+export async function mediaFailure(modelsDir: string): Promise<string | undefined> {
+  const dir = folder(modelsDir);
+  const files = cudnnPackage.files;
+  const loaded = [...libraries.keys()].find(
+    (path) => basename(path) === "libcudnn.so.9" && path !== "libcudnn.so.9",
+  );
+  if (loaded && dirname(loaded) !== dir)
+    return "cuDNN already loaded from another folder, restart to switch";
+  if (!loaded && cudaHost.cudnn()) return;
+  const sizes = await Promise.all(
+    files.map(async (file) => {
+      const info = await stat(join(dir, file.name)).catch(() => undefined);
+      return info?.isFile() ? info.size : undefined;
+    }),
+  );
+  if (sizes.every((size) => size === undefined)) return "no libcudnn.so for its convolutions";
+  const missing = files.find((file, i) => sizes[i] !== file.bytes);
+  if (missing) return missing.name + " missing or wrong size";
+  const hashes = await Promise.all(files.map((file) => sha256File(join(dir, file.name))));
+  const bad = files.find((file, i) => hashes[i] !== file.sha256);
+  if (bad) return bad.name + " wrong SHA-256";
+
+  // The front end opens its companions by name on demand. Make the graph
+  // available before the engines and keep every handle alive.
+  const names = new Set(["libcudnn.so.9", "libcudnn_graph.so.9", ...files.map((f) => f.name)]);
+  for (const name of names) {
+    try {
+      cudaHost.load(join(dir, name));
+    } catch {
+      return name + " could not load";
+    }
+  }
+}
+
+export type CudaStatus = CudaBaseStatus & { media: boolean };
+
+/** Checks CUDA and cuDNN without importing Transformers or opening a model. */
+export async function probeCuda(modelsDir: string): Promise<CudaStatus> {
+  const base = await probeCudaBase(modelsDir);
+  return { ...base, media: base.available && (await mediaFailure(modelsDir)) === undefined };
+}
+
 export async function cudaHint(modelsDir: string) {
   if (cudaHost.platform !== "linux" || cudaHost.arch !== "x64" || !cudaHost.driver()) return;
-  const status = await probeCuda(modelsDir);
+  const status = await probeCudaBase(modelsDir);
   if (!status.available && !status.reason.startsWith("CUDA requires"))
     return "Install CUDA with gidx setup --cuda (about 717 MB download)";
 }
