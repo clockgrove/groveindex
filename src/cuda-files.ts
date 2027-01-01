@@ -14,15 +14,15 @@ export interface CudaPackage {
 
 export const cudaPackages: CudaPackage[] = [
   {
-    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.30.0/microsoft.ml.onnxruntime.gpu.linux.1.30.0.nupkg",
-    bytes: 236037232,
-    sha256: "77ca23682fc164789e67cd0fa4ce022b1b1c94e1978046c6446eee5fb0a3a3d6",
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.31.1/microsoft.ml.onnxruntime.gpu.linux.1.31.1.nupkg",
+    bytes: 244926281,
+    sha256: "cfb5315b87f812d8d91194075eb4aab3cbfd97a932f2b56c9bfa41e36087c4a2",
     prefix: "runtimes/linux-x64/native/",
     files: [
       {
         name: "libonnxruntime_providers_cuda.so",
-        bytes: 272054000,
-        sha256: "32fb1e28e5eafe8a39d52ca2e1e9c7333f3285968d288b43485cbaa32af6686e",
+        bytes: 284011000,
+        sha256: "4aef328b5256ed7479ef268d5a2a157bbd64f691bdf78759a2b365f4348dd5d2",
       },
       {
         name: "libonnxruntime_providers_shared.so",
