@@ -500,7 +500,7 @@ local text: Bekko text model 44f0b8af0f487acd0ccf1a7cb7ae7a29a6dfc09c
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
 
-On Linux x64 with an NVIDIA card, `baseline cuda` covers text, pictures and sounds, including system libraries. It is optional and does not affect `ready`. In JSON, `cuda` counts only the base files in the models folder. `cudaMedia` reports whether CUDA can run pictures and sounds. It is false with the CPU selected. Without a local SigLIP 2 or CLAP space it is true only for cuDNN already loaded by GroveIndex for this models folder.
+On Linux x64 with an NVIDIA card, `baseline cuda` covers text, pictures and sounds, including system libraries. It is optional and does not affect `ready`. In JSON, `cuda` is true when the models folder contains the private runtime and provider files and each base CUDA dependency is either in that folder or loadable from the system by the status process. Run status in the same environment as the models so both processes can load the same libraries. `cudaMedia` reports whether CUDA can run pictures and sounds. It is false with the CPU selected. Without a local SigLIP 2 or CLAP space it is true only for cuDNN already loaded by GroveIndex for this models folder.
 
 `gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider. Parakeet and Silero mark accelerator requests as `(requested, unverified)` because Sherpa can silently switch to CPU.
 
