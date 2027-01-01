@@ -115,6 +115,40 @@ async function fixture(t: TestContext) {
   return { modelsDir, root, loaded, checked, requests, state, cli };
 }
 
+test("a model with convolutions tries CUDA only with cuDNN", async (t) => {
+  const { root, modelsDir } = await fixture(t);
+  await mkdir(modelsDir);
+  await writeFile(join(root, provider), "provider of the system");
+  const warn = t.mock.method(console, "warn", () => {});
+  const tried: string[] = [];
+  const pictures = () =>
+    withDevice("auto", () =>
+      modelSession(
+        modelsDir,
+        "siglip2",
+        async (device) => {
+          tried.push(device);
+          return device;
+        },
+        undefined,
+        true,
+      ),
+    );
+  cudaHost.cudnn = () => false;
+  const session = pictures();
+  assert.deepEqual(await Promise.all([session.run((p) => p), session.run((p) => p)]), [
+    "cpu",
+    "cpu",
+  ]);
+  assert.deepEqual(
+    warn.mock.calls.map((c) => c.arguments),
+    [["siglip2: no libcudnn.so for its convolutions, using the CPU"]],
+  );
+  cudaHost.cudnn = () => true;
+  assert.equal(await pictures().run((p) => p), "cuda");
+  assert.deepEqual(tried, ["cpu", "cuda"]);
+});
+
 test("setup --cuda refuses unsupported machines and a missing driver without writes", async (t) => {
   const { modelsDir, requests, cli } = await fixture(t);
   cudaHost.arch = "arm64";

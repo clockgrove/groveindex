@@ -138,6 +138,8 @@ export function modelSession<T>(
     arch: string;
     cudaLacks?: () => string | undefined;
   } = cudaHost,
+  /** Whether the model has convolutions, which CUDA runs only with NVIDIA's cuDNN. */
+  convolutions = false,
 ) {
   let selected = selectedProvider(host);
   const cuda = selected === "cuda" && host === cudaHost ? prepareCuda(modelsDir) : undefined;
@@ -159,6 +161,10 @@ export function modelSession<T>(
 
   async function execute<R>(use: (model: T) => R | Promise<R>, eager: boolean): Promise<R> {
     if (cuda && !(await cuda)?.available) selected = "cpu";
+    if (cuda && selected === "cuda" && convolutions && !cudaHost.cudnn()) {
+      selected = "cpu";
+      console.warn(`${key}: no libcudnn.so for its convolutions, using the CPU`);
+    }
     const attempted = selected;
     const session = (pending ??= open(attempted, eager));
     try {

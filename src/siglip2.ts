@@ -110,13 +110,18 @@ export async function loadSiglip2(
     }),
   );
   // Most of the model, and a search by words does without it: loaded for the first picture.
-  const pictures = modelSession<Tjs[string]>(modelsDir, "siglip2", (device) =>
-    tjs.SiglipVisionModel.from_pretrained(name, {
-      ...opts,
-      device,
-      session_options: SESSION_OPTIONS,
-      dtype: "fp32",
-    }),
+  const pictures = modelSession<Tjs[string]>(
+    modelsDir,
+    "siglip2",
+    (device) =>
+      tjs.SiglipVisionModel.from_pretrained(name, {
+        ...opts,
+        device,
+        session_options: SESSION_OPTIONS,
+        dtype: "fp32",
+      }),
+    undefined,
+    true,
   );
   await words.ready();
 
