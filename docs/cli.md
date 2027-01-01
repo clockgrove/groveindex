@@ -174,7 +174,7 @@ gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 
 The ModernBERT setup command installs only the reranker. Run `gidx setup` separately for `--speech`, `--channel`, `--connect` or `--cdp`.
 
-On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 713 MB for text and 408 MB more for pictures and sounds. ONNX Runtime comes from `api.nuget.org` and NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. Setup reuses the system provider, system cuDNN and verified files. With `--no-cuda` or `--no-local-models`, it skips NVIDIA downloads. If they fail, affected models run on the CPU. Retry with `gidx setup`. See [Hardware acceleration](models.md#hardware-acceleration).
+On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 484 MB for text and 408 MB more for pictures and sounds. These NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. `npm install` brings ONNX Runtime's CUDA provider. Where install scripts are off, setup downloads it from `api.nuget.org` (229 MB). Setup reuses the system provider, system cuDNN and verified files. With `--no-cuda` or `--no-local-models`, it skips NVIDIA downloads. If they fail, affected models run on the CPU. Retry with `gidx setup`. See [Hardware acceleration](models.md#hardware-acceleration).
 
 `gidx setup` takes no target. It installs and verifies every piece of the local baseline in the models folder, and a second run downloads nothing when every piece is present and verified. Each piece is pinned by version and sha256, and checked on install.
 
