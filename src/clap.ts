@@ -36,13 +36,18 @@ export async function loadClap(
     }),
   );
   // Most of the model, and a search by words does without it: loaded for the first sound.
-  const sounds = modelSession<Tjs[string]>(modelsDir, "clap", (device) =>
-    tjs.ClapAudioModelWithProjection.from_pretrained(name, {
-      ...opts,
-      device,
-      session_options: SESSION_OPTIONS,
-      dtype: options.audioDtype ?? "fp32",
-    }),
+  const sounds = modelSession<Tjs[string]>(
+    modelsDir,
+    "clap",
+    (device) =>
+      tjs.ClapAudioModelWithProjection.from_pretrained(name, {
+        ...opts,
+        device,
+        session_options: SESSION_OPTIONS,
+        dtype: options.audioDtype ?? "fp32",
+      }),
+    undefined,
+    true,
   );
   await words.ready();
 

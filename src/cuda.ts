@@ -77,6 +77,16 @@ export const cudaHost = {
   load(path: string) {
     if (!libraries.has(path)) open(path);
   },
+  cudnn() {
+    return ["libcudnn.so.9", "libcudnn.so"].some((name) => {
+      try {
+        open(name);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  },
 };
 
 function folder(modelsDir: string) {
