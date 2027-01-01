@@ -1,3 +1,4 @@
+export { setupBaseline, type SetupBaselineOptions } from "./baseline.ts";
 export {
   type BlobLimits,
   type BlobRead,

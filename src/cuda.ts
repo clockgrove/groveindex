@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
+import type { BaselinePiece } from "./contract/baseline.ts";
 import { cudaPackages, cudnnPackage, extractCuda } from "./cuda-files.ts";
 import { GroveIndexError } from "./errors.ts";
 import { hold } from "./ledger-lock.ts";
@@ -104,42 +105,123 @@ function requirement() {
   return "CUDA requires a working NVIDIA driver (libcuda.so.1) and card";
 }
 
-export async function cudaInstalled(modelsDir: string) {
-  const dir = folder(modelsDir);
+async function present(dir: string, files: { name: string; bytes?: number }[]) {
   const sizes = await Promise.all(
-    [...cudaPackages.flatMap((pkg) => pkg.files), { name: runtime, bytes: undefined }].map(
-      async (f) => {
-        const info = await stat(join(dir, f.name)).catch(() => undefined);
-        return info?.isFile() && (f.bytes === undefined ? info.size > 0 : info.size === f.bytes);
-      },
-    ),
+    files.map(async (f) => {
+      const info = await stat(join(dir, f.name)).catch(() => undefined);
+      return info?.isFile() && (f.bytes === undefined ? info.size > 0 : info.size === f.bytes);
+    }),
   );
   return sizes.every(Boolean);
+}
+
+export function cudaInstalled(modelsDir: string) {
+  return present(folder(modelsDir), [...cudaPackages.flatMap((p) => p.files), { name: runtime }]);
+}
+
+function systemProvider(path: string) {
+  try {
+    cudaHost.checkProvider(path);
+  } catch (error) {
+    // ONNX Runtime binds this symbol only when it loads the provider itself.
+    if (!(error instanceof Error && error.message.includes("undefined symbol: Provider_GetHost")))
+      throw error;
+  }
+}
+
+function privateCudnn() {
+  return [...libraries.keys()].find(
+    (path) => basename(path) === "libcudnn.so.9" && path !== "libcudnn.so.9",
+  );
+}
+
+function cudaPlan(modelsDir: string, media: boolean) {
+  const pkg = cudaHost.package();
+  const dir = folder(modelsDir);
+  let base = true;
+  if (!active) {
+    try {
+      systemProvider(join(pkg.dir, provider));
+      base = false;
+    } catch {
+      // Use the pinned provider and its dependencies.
+    }
+  }
+  const dnn = media && (!!privateCudnn() || !cudaHost.cudnn());
+  const packages = [...(base ? cudaPackages : []), ...(dnn ? [cudnnPackage] : [])];
+  return { pkg, dir, base, packages };
+}
+
+// Approximate the pinned range downloads in proportion to missing unpacked bytes.
+function estimate(files: typeof cudnnPackage.files, missing: string[], mb: number) {
+  const total = files.reduce((n, f) => n + f.bytes, 0);
+  const needed = files.reduce((n, f) => n + (missing.includes(f.name) ? f.bytes : 0), 0);
+  return Math.ceil((mb * needed) / total);
+}
+
+export async function cudaPiece(
+  modelsDir: string,
+  install?: (message: string) => void,
+): Promise<BaselinePiece | undefined> {
+  if (requirement()) return;
+  const piece: BaselinePiece = {
+    installed: false,
+    version,
+    bytes: 0,
+    title: "NVIDIA CUDA and cuDNN",
+    hosts: [],
+    path: folder(modelsDir),
+  };
+  let missing = "CUDA or cuDNN";
+  try {
+    const plan = cudaPlan(modelsDir, true);
+    const files = plan.packages.flatMap((p) => p.files);
+    piece.hosts = [...new Set(plan.packages.map((p) => new URL(p.url).hostname))];
+    piece.bytes = files.reduce((n, f) => n + f.bytes, 0);
+    if (install) {
+      await installPlan(plan, install, (group) => {
+        missing = group;
+      });
+      piece.installed = true;
+    } else {
+      piece.installed = await present(plan.dir, plan.base ? [...files, { name: runtime }] : files);
+    }
+  } catch (error) {
+    piece.warning = `Missing ${missing} files (${error instanceof Error ? error.message : error}). Affected models will use the CPU. Run gidx setup to retry.`;
+  }
+  return piece;
 }
 
 /** Install the pinned Linux x64 CUDA provider and NVIDIA dependencies under a models folder. */
 export async function installCuda({
   modelsDir,
-  media = false,
+  media = true,
   onProgress = () => {},
 }: {
   modelsDir: string;
-  /** Also install cuDNN for pictures and sounds. */
+  /** Set false for text models alone. */
   media?: boolean;
   onProgress?: (message: string) => void;
 }): Promise<{ dir: string }> {
   const needs = requirement();
   if (needs) throw new GroveIndexError("platform_unsupported", needs);
-  const pkg = cudaHost.package();
-  if (pkg.version !== version)
+  return installPlan(cudaPlan(modelsDir, media), onProgress);
+}
+
+async function installPlan(
+  { pkg, dir, base, packages }: ReturnType<typeof cudaPlan>,
+  onProgress: (message: string) => void,
+  onMissing?: (group: string) => void,
+) {
+  if (!packages.length) return { dir };
+  if (base && pkg.version !== version)
     throw new GroveIndexError(
       "version_unsupported",
       `CUDA requires onnxruntime-node ${version}, found ${pkg.version}`,
     );
   const source = join(pkg.dir, runtime);
-  const digest = await sha256File(source);
-  if (!digest) throw new GroveIndexError("not_found", `Cannot read ${source}`);
-  const dir = folder(modelsDir);
+  const digest = base ? await sha256File(source) : undefined;
+  if (base && !digest) throw new GroveIndexError("not_found", `Cannot read ${source}`);
   await mkdir(dir, { recursive: true });
   const lock = hold(join(dirname(dir), version + ".lock"));
   if (!lock) throw new GroveIndexError("store_locked", "CUDA installation already in progress");
@@ -149,8 +231,10 @@ export async function installCuda({
       if (entry.isDirectory() && /^\.install-[a-zA-Z0-9]{6}$/.test(entry.name))
         await rm(join(dir, entry.name), { recursive: true, force: true });
     }
-    const packages = media ? [...cudaPackages, cudnnPackage] : cudaPackages;
-    const files = [...packages.flatMap((p) => p.files), { name: runtime, sha256: digest }];
+    const files = [
+      ...packages.flatMap((p) => p.files),
+      ...(digest ? [{ name: runtime, sha256: digest }] : []),
+    ];
     const missing = (
       await Promise.all(
         files.map(async (f) =>
@@ -159,6 +243,16 @@ export async function installCuda({
       )
     ).filter((name) => name !== undefined);
     if (missing.length) {
+      const textMB = estimate(
+        cudaPackages.flatMap((p) => p.files),
+        missing,
+        717,
+      );
+      const mediaMB = estimate(cudnnPackage.files, missing, 408);
+      const group = mediaMB ? (textMB ? "CUDA and cuDNN" : "cuDNN") : "CUDA";
+      onMissing?.(group);
+      if (textMB + mediaMB)
+        onProgress(`NVIDIA card detected. Downloading about ${textMB + mediaMB} MB for ${group}.`);
       const stage = await mkdtemp(join(dir, ".install-"));
       try {
         const targets = new Map(missing.map((name) => [name, join(stage, name)]));
@@ -218,14 +312,9 @@ export async function probeCudaBase(modelsDir: string): Promise<CudaBaseStatus> 
     path = join(pkg.dir, provider);
     if (!active) {
       try {
-        cudaHost.checkProvider(path);
+        systemProvider(path);
         return { available: true, source: "system" };
       } catch (error) {
-        // The standalone provider lacks Provider_GetHost until ONNX Runtime loads it.
-        // Only a missing shared object rules out the system installation here.
-        const missing =
-          error instanceof Error && error.message.includes(": cannot open shared object file");
-        if (!missing) return { available: true, source: "system" };
         if (!existsSync(dir)) throw error;
       }
     }
@@ -277,9 +366,7 @@ export async function probeCudaBase(modelsDir: string): Promise<CudaBaseStatus> 
 export async function mediaFailure(modelsDir: string): Promise<string | undefined> {
   const dir = folder(modelsDir);
   const files = cudnnPackage.files;
-  const loaded = [...libraries.keys()].find(
-    (path) => basename(path) === "libcudnn.so.9" && path !== "libcudnn.so.9",
-  );
+  const loaded = privateCudnn();
   if (loaded && dirname(loaded) !== dir)
     return "cuDNN already loaded from another folder, restart to switch";
   if (!loaded && cudaHost.cudnn()) {
@@ -328,11 +415,4 @@ export async function knownCudaMedia(modelsDir: string) {
 export async function probeCuda(modelsDir: string): Promise<CudaStatus> {
   const base = await probeCudaBase(modelsDir);
   return { ...base, media: base.available && (await mediaFailure(modelsDir)) === undefined };
-}
-
-export async function cudaHint(modelsDir: string) {
-  if (cudaHost.platform !== "linux" || cudaHost.arch !== "x64" || !cudaHost.driver()) return;
-  const status = await probeCudaBase(modelsDir);
-  if (!status.available && !status.reason.startsWith("CUDA requires"))
-    return "Install CUDA with gidx setup --cuda (about 717 MB download)";
 }

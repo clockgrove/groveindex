@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { namedFfmpeg, resolveFfmpegWithFallback } from "./media.ts";
-import type { BaselinePiece, BaselinePieceName, BaselineReadiness } from "./contract/baseline.ts";
+import { cudaPiece } from "./cuda.ts";
+import type { BaselineReadiness } from "./contract/baseline.ts";
 import { type Download, pinnedDownload } from "./download.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -160,6 +161,8 @@ export const BASELINE_PINS: BaselinePins = {
 type Platform = { platform: string; arch: string };
 
 export interface BaselineReadinessOptions {
+  /** Set false to omit optional NVIDIA support. */
+  cuda?: boolean;
   ffmpeg?: string;
   platform?: Platform;
   /** The speech model to report instead of the recorded choice. */
@@ -237,7 +240,7 @@ export async function baselineReadiness(
 ): Promise<BaselineReadiness> {
   const pins = resolvePins(options.pins);
   const key = platformKey(options.platform);
-  const pieces = {} as Record<BaselinePieceName, BaselinePiece>;
+  const pieces = {} as BaselineReadiness["pieces"];
   const hf = ["huggingface.co", "github.com"];
   for (const name of ["siglip2", "text", "reranker", "clap"] as const) {
     const m = pins.models[name];
@@ -297,6 +300,10 @@ export async function baselineReadiness(
     ],
     path: brPath,
   };
+  if (options.cuda !== false && key === "linux-x64") {
+    const cuda = await cudaPiece(modelsDir);
+    if (cuda) pieces.cuda = cuda;
+  }
   const installed = BASELINE_PIECES.every((n) => pieces[n].installed);
   const ready = installed && resolveFfmpegWithFallback(options, pinnedPath) !== null;
   return { ready, pieces };
@@ -471,5 +478,14 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
     options.platform,
     options.installBrowser ?? playwrightInstaller((m) => say(`browser: ${m}`)),
   );
-  return baselineReadiness(modelsDir, options);
+  const baseline = await baselineReadiness(modelsDir, { ...options, cuda: false });
+  if (
+    options.localModels !== false &&
+    options.cuda !== false &&
+    platformKey(options.platform) === "linux-x64"
+  ) {
+    const cuda = await cudaPiece(modelsDir, say);
+    if (cuda) baseline.pieces.cuda = cuda;
+  }
+  return baseline;
 }

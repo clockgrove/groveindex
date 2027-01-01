@@ -4,6 +4,7 @@ export type BaselinePieceName =
 export interface BaselinePiece {
   /** Present with its pinned size; not hashed. */
   installed: boolean;
+  warning?: string;
   /** The pinned version, or `not pinned` for an FFmpeg the caller names. */
   version: string;
   /** Pinned size on disk once installed. */
@@ -17,5 +18,5 @@ export interface BaselinePiece {
 
 export interface BaselineReadiness {
   ready: boolean;
-  pieces: Record<BaselinePieceName, BaselinePiece>;
+  pieces: Record<BaselinePieceName, BaselinePiece> & { cuda?: BaselinePiece };
 }

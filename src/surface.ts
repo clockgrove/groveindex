@@ -457,7 +457,8 @@ export async function installedAudioModels(
 
 /** Records the browser pages are captured with when one is chosen (no choice keeps the recorded one), then installs and verifies the whole local baseline; returns each piece's readiness. */
 export async function setup(
-  o: Pick<SurfaceOptions, "models" | "state" | "speech" | "ffmpeg">,
+  o: Pick<SurfaceOptions, "models" | "state" | "speech" | "ffmpeg"> &
+    Pick<SetupBaselineOptions, "cuda">,
   onProgress?: (message: string) => void,
   browser: BrowserChoice = {},
   seams: Pick<
@@ -478,6 +479,7 @@ export async function setup(
   }
   return setupBaseline({
     modelsDir,
+    ...(o.cuda !== undefined && { cuda: o.cuda }),
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     ...(onProgress !== undefined && { onProgress }),
     ...seams,
@@ -488,11 +490,12 @@ export async function setup(
 export function mcpSetup(
   o: Pick<SurfaceOptions, "models" | "state" | "ffmpeg">,
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
-): () => Promise<BaselineReadiness> {
+): (options?: Pick<SetupBaselineOptions, "cuda">) => Promise<BaselineReadiness> {
   const { models, state, ffmpeg } = o;
-  return () =>
+  return ({ cuda = true } = {}) =>
     setup(
       {
+        cuda,
         ...(models !== undefined && { models }),
         ...(state !== undefined && { state }),
         ...(ffmpeg !== undefined && { ffmpeg }),
