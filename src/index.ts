@@ -22,7 +22,7 @@ export type * from "./contract/status.ts";
 export type * from "./contract/sync.ts";
 export type { ConversionOptions } from "./conversion.ts";
 export type { ReadOptions } from "./deadline.ts";
-export { installCuda, probeCuda, type CudaStatus } from "./cuda.ts";
+export { installCuda, probeCuda, type CudaBaseStatus, type CudaStatus } from "./cuda.ts";
 export { type Device, type Provider, type Providers, withDevice } from "./device.ts";
 export { type Download, type PinnedDownload, pinnedDownload } from "./download.ts";
 export {
