@@ -40,6 +40,9 @@ const preload = [
   runtime,
 ];
 const names = [...preload, shared, provider];
+// A process looks for cuDNN once for each models folder. Another spelling of its path starts afresh.
+let starts = 0;
+const restarted = (modelsDir: string) => modelsDir + "/.".repeat(++starts);
 const hash = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 async function fixture(t: TestContext) {
@@ -128,7 +131,7 @@ test("a model with convolutions tries CUDA only with cuDNN", async (t) => {
   const pictures = () =>
     withDevice("auto", () =>
       modelSession(
-        modelsDir,
+        restarted(modelsDir),
         "siglip2",
         async (device) => {
           tried.push(device);
@@ -325,9 +328,13 @@ test("CUDA media installs only missing members and gates pictures and sounds on 
   const warn = t.mock.method(console, "warn", () => {});
   const run = (key: "siglip2" | "clap" | "text") =>
     withDevice("auto", () =>
-      modelSession(modelsDir, key, async (device) => device, undefined, key !== "text").run(
-        (p) => p,
-      ),
+      modelSession(
+        restarted(modelsDir),
+        key,
+        async (device) => device,
+        undefined,
+        key !== "text",
+      ).run((p) => p),
     );
   for (const name of media) {
     await rm(join(dir, name));
@@ -395,6 +402,28 @@ test("CUDA media installs only missing members and gates pictures and sounds on 
   assert.equal((await probeCuda(modelsDir)).media, true);
 });
 
+test("cuDNN is loaded before the first model of any kind opens on the card", async (t) => {
+  const { root, modelsDir, loaded } = await fixture(t);
+  await installCuda({ modelsDir, media: true });
+  await writeFile(join(root, provider), "provider of the system");
+  loaded.length = 0;
+  const open = (key: "text" | "siglip2") =>
+    withDevice("auto", () =>
+      modelSession(
+        modelsDir,
+        key,
+        async (device) => {
+          assert.deepEqual([device, loaded[0]], ["cuda", "libcudnn.so.9"]);
+          return device;
+        },
+        undefined,
+        key === "siglip2",
+      ).run((p) => p),
+    );
+  assert.equal(await open("text"), "cuda");
+  assert.equal(await open("siglip2"), "cuda");
+});
+
 test("setup --cuda selects six members, reuses them and preloads the private runtime in order", async (t) => {
   const { modelsDir, root, requests, loaded, cli } = await fixture(t);
   const result = await cli("setup", "--cuda", "--json");
@@ -457,7 +486,7 @@ test("setup --cuda selects six members, reuses them and preloads the private run
   assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "models", media: true });
   for (const key of ["siglip2", "clap"] as const) {
     const session = withDevice("auto", () =>
-      modelSession(modelsDir, key, async (p) => p, undefined, true),
+      modelSession(restarted(modelsDir), key, async (p) => p, undefined, true),
     );
     assert.equal(await session.run((p) => p), "cuda");
   }

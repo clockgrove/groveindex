@@ -58,19 +58,25 @@ export function askedForAccelerator(): void {
   asked = true;
 }
 
-let prepared: { dir: string; status: Promise<CudaBaseStatus> } | undefined;
+/** What keeps models with convolutions off CUDA in this process, if anything does. */
+type PreparedCuda = CudaBaseStatus & { media?: string };
+let prepared: { dir: string; status: Promise<PreparedCuda> } | undefined;
 
-// The binding chooses its runtime when Transformers is imported, before any session is made.
-export async function prepareCuda(dir: string): Promise<CudaBaseStatus | undefined> {
+// The binding chooses its runtime when Transformers is imported, before any session is made. ONNX
+// Runtime looks for cuDNN once, when the first session of any model opens, and remembers a miss. So
+// cuDNN is loaded here for all models, and a later install counts from the next process on.
+export async function prepareCuda(dir: string): Promise<PreparedCuda | undefined> {
   if (provider(currentDevice(), cudaHost.platform, cudaHost.arch) !== "cuda") return;
   if (prepared?.dir !== dir) {
-    const status = probeCudaBase(dir).then((result) => {
+    const status = probeCudaBase(dir).then(async (result): Promise<PreparedCuda> => {
       if (
         !result.available &&
         (asked || process.env.GROVEINDEX_DEVICE === "auto" || cudaHost.driver())
       )
         console.warn(`no CUDA libraries (${result.reason}), using the CPU`);
-      return result;
+      if (!result.available) return result;
+      const media = await mediaFailure(dir);
+      return { ...result, ...(media ? { media } : {}) };
     });
     prepared = { dir, status };
   }
@@ -149,7 +155,6 @@ export function modelSession<T>(
 ) {
   let selected = selectedProvider(host);
   const cuda = selected === "cuda" && host === cudaHost ? prepareCuda(modelsDir) : undefined;
-  let mediaCheck: Promise<string | undefined> | undefined;
   let pending: Promise<T> | undefined;
 
   let recorded: Promise<void> | undefined;
@@ -169,7 +174,7 @@ export function modelSession<T>(
   async function execute<R>(use: (model: T) => R | Promise<R>, eager: boolean): Promise<R> {
     if (cuda && !(await cuda)?.available) selected = "cpu";
     if (cuda && selected === "cuda" && convolutions) {
-      const reason = await (mediaCheck ??= mediaFailure(modelsDir));
+      const reason = (await cuda)?.media;
       if (reason && selected === "cuda") {
         selected = "cpu";
         console.warn(`${key}: ${reason}, using the CPU`);
