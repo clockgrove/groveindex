@@ -51,7 +51,7 @@ import { imageInventory } from "./image-inventory.ts";
 import { readSettings } from "./serve-settings.ts";
 import { keepWarming, type ServerOptions, startServer } from "./server.ts";
 import { copyOf, serverStore } from "./tenant.ts";
-import { defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
+import { chosenSpeech, defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
 import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
 import { parseWhere } from "./where.ts";
@@ -1084,14 +1084,17 @@ export function build(io: Io, installBaseline = setup): Command {
     .option("--no-local-models", "install FFmpeg and the browser alone")
     .action(async (o: SetupFlags, cmd: Command) => {
       const g = globals(cmd);
-      checkNativeInstall();
+      const modelsDir = g.models ?? defaultModelsDir();
+      const installsSpeech = o.localModels && !o.cuda && g.reranker !== GTE_RERANKER_MANIFEST.id;
+      checkNativeInstall(
+        installsSpeech ? (g.speech ?? (await chosenSpeech(modelsDir))) : undefined,
+      );
       const choice = {
         ...(o.channel !== undefined && { channel: o.channel }),
         ...(o.connect !== undefined && { connect: o.connect }),
         ...(o.cdp !== undefined && { connectOverCDP: o.cdp }),
       };
       const progress = g.json ? undefined : (m: string) => io.stderr(`${m}\n`);
-      const modelsDir = g.models ?? defaultModelsDir();
       if (g.reranker === GTE_RERANKER_MANIFEST.id) {
         if (!o.localModels) throw invalid("Drop --no-local-models to install a local reranker.");
         if (o.cuda || g.speech !== undefined || Object.keys(choice).length > 0)

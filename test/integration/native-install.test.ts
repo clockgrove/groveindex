@@ -7,6 +7,7 @@ import { build, main } from "../../src/cli.ts";
 import { GroveIndexError } from "../../src/errors.ts";
 import { LanceStore } from "../../src/lance-store.ts";
 import { createMcpServer } from "../../src/mcp.ts";
+import { chooseSpeech } from "../../src/speech.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 
 test("missing LanceDB stops setup, explains index and library failures and appears in both status tools", async (t) => {
@@ -83,4 +84,27 @@ test("missing LanceDB stops setup, explains index and library failures and appea
   t.after(() => client.close());
   const result = await client.callTool({ name: "status", arguments: {} });
   assert.deepEqual(result.structuredContent, status);
+});
+
+test("only Parakeet setup needs the Sherpa binding", async (t) => {
+  const models = await tempDir("missing-sherpa");
+  cleanupLast(t, models);
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier.startsWith("sherpa-onnx-") && specifier.endsWith("/sherpa-onnx.node"))
+        throw Object.assign(new Error("Sherpa binding missing"), { code: "MODULE_NOT_FOUND" });
+      return next(specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const installing = new Error("reached installer");
+  const setup = (...args: string[]) =>
+    build({ stdout: () => {}, stderr: () => {} }, async () => {
+      throw installing;
+    }).parseAsync(["setup", "--models", models, ...args], { from: "user" });
+  await assert.rejects(setup(), installing);
+  await assert.rejects(setup("--speech", "parakeet-tdt-0.6b-v3"), { code: "native_missing" });
+  await chooseSpeech(models, "parakeet-tdt-0.6b-v3");
+  await assert.rejects(setup(), { code: "native_missing" });
+  await assert.rejects(setup("--speech", "whisper-large-v3-turbo"), installing);
 });
