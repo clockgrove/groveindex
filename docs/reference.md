@@ -947,6 +947,8 @@ interface IndexStatus {
   baseline?: BaselineReadiness;
   /** Last provider recorded for each local model in this folder surface's models directory. */
   providers?: Providers;
+  /** Whether the optional CUDA files are installed in this models folder. */
+  cuda?: boolean;
   /** Files and folders of this folder left out because their names start with a dot, when there are any. */
   hidden?: {
     files: number;
@@ -2222,7 +2224,7 @@ interface SurfaceOptions {
   /** The collection's speech language; detected per document when absent. */
   language?: string;
   /** "bundled" reranks with the local model, and is refused with a server, or a hosted embedder or space; "none" when absent. */
-  reranker?: "bundled" | "none";
+  reranker?: "bundled" | "none" | "gte-reranker-modernbert-base";
   /** What reranks in place of the bundled model. */
   rerankWith?: Reranker;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
@@ -2578,6 +2580,21 @@ function chooseSpeech(modelsDir: string, id: string): Promise<void>;
 function chosenSpeech(modelsDir: string): Promise<SpeechModelId>;
 ```
 
+### installCuda
+
+```ts
+/** Install the pinned Linux x64 CUDA provider and NVIDIA dependencies under a models folder. */
+function installCuda({
+  modelsDir,
+  onProgress,
+}: {
+  modelsDir: string;
+  onProgress?: (message: string) => void;
+}): Promise<{
+  dir: string;
+}>;
+```
+
 ### installSpeechModel
 
 ```ts
@@ -2611,7 +2628,15 @@ function loadClap(
 ### loadReranker
 
 ```ts
-function loadReranker(modelsDir: string, manifest?: ModelManifest): Promise<Reranker>;
+function loadReranker(
+  modelsDir: string,
+  manifest?: ModelManifest,
+  {
+    maxTextTokens,
+  }?: {
+    maxTextTokens?: number;
+  },
+): Promise<LoadedReranker>;
 ```
 
 ### loadSiglip2
@@ -2656,6 +2681,13 @@ function loadTextModel(
 >;
 ```
 
+### probeCuda
+
+```ts
+/** Checks the driver and CUDA dependencies without importing Transformers or loading a model. */
+function probeCuda(modelsDir: string): Promise<CudaStatus>;
+```
+
 ### speechModelIds
 
 ```ts
@@ -2668,10 +2700,34 @@ const speechModelIds: SpeechModelId[];
 function withDevice<T>(device: Device, fn: () => T): T;
 ```
 
+### CudaStatus
+
+```ts
+type CudaStatus =
+  | {
+      available: true;
+      source: "system" | "models";
+    }
+  | {
+      available: false;
+      reason: string;
+    };
+```
+
 ### Device
 
 ```ts
 type Device = "auto" | "cpu";
+```
+
+### LoadedReranker
+
+```ts
+interface LoadedReranker extends Reranker {
+  readonly provider: Provider;
+  /** Wait for active scores and release the inference session. The next score loads it again. */
+  dispose(): Promise<void>;
+}
 ```
 
 ### Provider
@@ -2696,6 +2752,12 @@ type Providers = Record<
 
 ```ts
 const CLAP_MANIFEST: ModelManifest;
+```
+
+### GTE_RERANKER_MANIFEST
+
+```ts
+const GTE_RERANKER_MANIFEST: ModelManifest;
 ```
 
 ### MODEL_MANIFEST
