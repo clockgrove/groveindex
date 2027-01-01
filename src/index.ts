@@ -80,6 +80,7 @@ export type { RecordedDocument } from "./local/options.ts";
 export { type FfmpegLookup, resolveFfmpeg } from "./media.ts";
 export {
   CLAP_MANIFEST,
+  GTE_RERANKER_MANIFEST,
   MODEL_MANIFEST,
   type ModelFile,
   type ModelManifest,
@@ -194,7 +195,7 @@ export {
   syncSource,
 } from "./sync-source.ts";
 export type { Mcp, TenantOptions } from "./tenant.ts";
-export { loadReranker, loadTextModel } from "./text-model.ts";
+export { type LoadedReranker, loadReranker, loadTextModel } from "./text-model.ts";
 export { type TokenOptions, mintToken } from "./token.ts";
 export type {
   AudioInput,
