@@ -26,6 +26,7 @@ export type GroveIndexErrorCode =
   | "unavailable"
   | "credential_missing"
   | "dependency_missing"
+  | "native_missing"
   | "rate_limited"
   | "quota_exceeded"
   | "unsupported_media"

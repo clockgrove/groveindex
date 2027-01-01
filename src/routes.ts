@@ -109,6 +109,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   unavailable: 503,
   credential_missing: 500,
   dependency_missing: 500,
+  native_missing: 500,
   rate_limited: 429,
   quota_exceeded: 429,
   unsupported_media: 415,

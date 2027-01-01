@@ -15,6 +15,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
+import { nativeStatus } from "./native-install.ts";
 import { forCaller, GroveIndexError } from "./errors.ts";
 import { checkAllAlone } from "./remove-selector.ts";
 import { operation } from "./telemetry.ts";
@@ -810,19 +811,21 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     },
     () =>
       run(async () => {
+        const { missingLance, report } = nativeStatus();
+        if (missingLance && report) return report;
         try {
           const status = await folderStatus(await index(), ctx.folder, folderOptions(ctx));
           const reason = ctx.localReason?.();
-          return { ...status, ...(reason && { shared: false, reason }) };
+          return { ...status, ...report, ...(reason && { shared: false, reason }) };
         } catch (error) {
           // A missing text model can prevent opening the index at all.
-          if (
-            !ctx.localReason ||
-            !(error instanceof GroveIndexError) ||
-            error.code !== "model_missing"
-          )
+          if (!(error instanceof GroveIndexError) || error.code !== "model_missing") throw error;
+          if (!ctx.localReason) {
+            if (report) return report;
             throw error;
+          }
           return {
+            ...report,
             shared: false,
             reason: error.message,
             baseline: await baselineReadiness(ctx.models ?? defaultModelsDir(), folderOptions(ctx)),
