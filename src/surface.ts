@@ -37,6 +37,7 @@ import { embedQueriesHere } from "./hosted/embedder.ts";
 import {
   BGE_MANIFEST,
   CLAP_MANIFEST,
+  GTE_RERANKER_MANIFEST,
   MODEL_MANIFEST,
   type ModelManifest,
 } from "./model-manifest.ts";
@@ -106,7 +107,7 @@ export interface SurfaceOptions {
   /** The collection's speech language; detected per document when absent. */
   language?: string;
   /** "bundled" reranks with the local model, and is refused with a server, or a hosted embedder or space; "none" when absent. */
-  reranker?: "bundled" | "none";
+  reranker?: "bundled" | "none" | "gte-reranker-modernbert-base";
   /** What reranks in place of the bundled model. */
   rerankWith?: Reranker;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
@@ -306,7 +307,7 @@ export const folderIndexOptions = (o: SurfaceOptions) => ({
 /** Reused by the collections of one shared process, all with the same model settings. */
 export interface SharedModels {
   models?: Awaited<ReturnType<typeof surfaceModels>>;
-  reranker?: Awaited<ReturnType<typeof loadReranker>>;
+  reranker?: Reranker;
 }
 
 export async function openSurfaceIndex(
@@ -333,14 +334,15 @@ export async function openSurfaceIndex(
   const collection = o.collection ?? "default";
   const fields = declaredFields(own);
   const localModels = o.embedder === undefined || o.embedder === "siglip2";
-  if (o.reranker === "bundled" && o.rerankWith === undefined) {
+  const gte = o.reranker === GTE_RERANKER_MANIFEST.id;
+  if ((gte || o.reranker === "bundled") && o.rerankWith === undefined) {
     if (o.server !== undefined)
       throw new GroveIndexError(
         "invalid_input",
-        "The bundled reranker applies to a local index; a server reranks as it was started.",
+        `The ${o.reranker} reranker applies to a local index; a server reranks as it was started.`,
         { hint: "Drop the reranker here, and start the server with it." },
       );
-    if (!localModels || o.spaces?.some(hostedOf))
+    if (!gte && (!localModels || o.spaces?.some(hostedOf)))
       throw new GroveIndexError(
         "invalid_input",
         "The bundled reranker runs only with the local models: beside hosted vectors it puts the right document first less often than no reranker.",
@@ -360,7 +362,9 @@ export async function openSurfaceIndex(
   const reranker =
     o.rerankWith ??
     sharedModels?.reranker ??
-    (o.reranker === "bundled" ? await loadReranker(o.models ?? defaultModelsDir()) : undefined);
+    (gte || o.reranker === "bundled"
+      ? await loadReranker(o.models ?? defaultModelsDir(), gte ? GTE_RERANKER_MANIFEST : undefined)
+      : undefined);
   if (sharedModels) {
     sharedModels.models = models;
     sharedModels.reranker = reranker;

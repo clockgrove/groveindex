@@ -6,6 +6,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
+import { GTE_RERANKER_MANIFEST } from "./model-manifest.ts";
+import { setupModel } from "./setup.ts";
+import { defaultModelsDir } from "./paths.ts";
 import { askedForAccelerator, currentDevice, type Device, withDevice } from "./device.ts";
 import type { BaselinePiece } from "./contract/baseline.ts";
 import type { CaptureForecast } from "./contract/conversion.ts";
@@ -728,7 +731,7 @@ export function globalOptions(io: Io) {
     .option("--space-region <region>", "the hosted space's region")
     .option(
       "--reranker <name>",
-      "what reorders the best hits of a words search: none, bundled, or a hosted one as <route>/<vendor>/<model>, which gets the query and passages",
+      "what reorders the best hits of a words search: none, bundled, gte-reranker-modernbert-base, or a hosted one as <route>/<vendor>/<model>, which gets the query and passages",
       "none",
     )
     .option(
@@ -875,7 +878,12 @@ export function globalOptions(io: Io) {
       };
     }
     const reranker = g.reranker as string | undefined;
-    if (reranker !== undefined && reranker !== "none" && reranker !== "bundled") {
+    if (
+      reranker !== undefined &&
+      reranker !== "none" &&
+      reranker !== "bundled" &&
+      reranker !== GTE_RERANKER_MANIFEST.id
+    ) {
       if (g.server !== undefined) throw invalid(`--reranker ${reranker} applies to a local index.`);
       try {
         g.rerankWith = hostedReranker(reranker as HostedRerankerName, {
@@ -1073,6 +1081,16 @@ export function build(io: Io): Command {
         ...(o.cdp !== undefined && { connectOverCDP: o.cdp }),
       };
       const progress = g.json ? undefined : (m: string) => io.stderr(`${m}\n`);
+      if (g.reranker === GTE_RERANKER_MANIFEST.id) {
+        if (!o.localModels) throw invalid("Drop --no-local-models to install a local reranker.");
+        const result = await setupModel({
+          modelsDir: g.models ?? defaultModelsDir(),
+          manifest: GTE_RERANKER_MANIFEST,
+          ...(progress && { onProgress: progress }),
+        });
+        print(g, result, `${g.reranker}: installed in ${result.dir}`);
+        return;
+      }
       const done = await setup(g, progress, choice, { localModels: o.localModels });
       print(
         g,

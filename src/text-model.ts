@@ -1,10 +1,17 @@
-import { modelSession, SESSION_OPTIONS } from "./device.ts";
+import { scoreGte } from "./gte.ts";
+import { type Provider, modelSession, SESSION_OPTIONS } from "./device.ts";
 import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import type { Tensor } from "@huggingface/transformers";
 import { type Embedder, normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import { type ModelManifest, RERANKER_MANIFEST, TEXT_MANIFEST } from "./model-manifest.ts";
+import {
+  GTE_RERANKER_MANIFEST,
+  providerManifest,
+  type ModelManifest,
+  RERANKER_MANIFEST,
+  TEXT_MANIFEST,
+} from "./model-manifest.ts";
 import type { PassageModel } from "./passages.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { assertModelFiles, requireDimension } from "./siglip2.ts";
@@ -159,19 +166,59 @@ export function inBatches(score: (query: string, texts: string[]) => Promise<num
   };
 }
 
+export interface LoadedReranker extends Reranker {
+  readonly provider: Provider;
+  /** Release the inference session. The next score loads it again. */
+  dispose(): Promise<void>;
+}
+
 export async function loadReranker(
   modelsDir: string,
   manifest: ModelManifest = RERANKER_MANIFEST,
-): Promise<Reranker> {
-  const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "reranker");
-  const session = modelSession(modelsDir, "reranker", (device) =>
-    tjs.AutoModelForSequenceClassification.from_pretrained(dir, { ...options, device }),
-  );
-  await session.ready();
-  const score = inBatches(async (query, texts) => {
-    const inputs = await rerankerInputs(tokenizer, query, texts);
-    const { logits } = await session.run((model) => model(inputs));
-    return Array.from(logits.data as Float32Array);
+  { maxTextTokens = 256 }: { maxTextTokens?: number } = {},
+): Promise<LoadedReranker> {
+  const gte = manifest.id === GTE_RERANKER_MANIFEST.id;
+  if (gte && (!Number.isInteger(maxTextTokens) || maxTextTokens < 1 || maxTextTokens > 512))
+    throw new GroveIndexError("invalid_input", "maxTextTokens must be an integer from 1 to 512.");
+  const session = modelSession(modelsDir, "reranker", async (device) => {
+    const files = providerManifest(manifest, device);
+    const { dir, tokenizer, tjs } = await localModel(modelsDir, files, "reranker").catch(
+      (error) => {
+        if (!gte || !(error instanceof GroveIndexError) || error.code !== "model_missing")
+          throw error;
+        const setup = `gidx setup --reranker ${manifest.id}${device === "cpu" ? " --device cpu" : ""}`;
+        throw new GroveIndexError("model_missing", `Missing ${manifest.id} files. Run ${setup}.`, {
+          hint: setup,
+          details: error.details,
+        });
+      },
+    );
+    const model = await tjs.AutoModelForSequenceClassification.from_pretrained(dir, {
+      ...options,
+      device,
+      dtype: gte ? (device === "cuda" ? "fp16" : "fp32") : "q8",
+    });
+    return { model, tokenizer };
   });
-  return rerankerOf(score, { documents: 10, passages: 3, headings: true, blend: true });
+  await session.ready();
+  const score = gte
+    ? (query: string, texts: string[]) =>
+        session.run(({ model, tokenizer }) =>
+          scoreGte(tokenizer, query, texts, maxTextTokens, async (inputs) => {
+            const { logits } = await model(inputs);
+            return Array.from(logits.to("float32").data as Float32Array);
+          }),
+        )
+    : inBatches((query, texts) =>
+        session.run(async ({ model, tokenizer }) => {
+          const inputs = await rerankerInputs(tokenizer, query, texts);
+          const { logits } = await model(inputs);
+          return Array.from(logits.data as Float32Array);
+        }),
+      );
+  const reranker = rerankerOf(score, { documents: 10, passages: 3, headings: true, blend: true });
+  return Object.defineProperties(reranker, {
+    provider: { get: () => session.provider },
+    dispose: { value: () => session.dispose(({ model }) => model.dispose()) },
+  }) as LoadedReranker;
 }

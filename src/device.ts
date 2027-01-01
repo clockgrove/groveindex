@@ -129,6 +129,13 @@ export async function readProviders(modelsDir: string): Promise<Providers> {
   return result;
 }
 
+export function selectedProvider(
+  host: { platform: NodeJS.Platform; arch: string; cudaLacks?: () => string | undefined } = here,
+): Provider {
+  const selected = provider(currentDevice(), host.platform, host.arch);
+  return selected === "cuda" && host.cudaLacks?.() !== undefined ? "cpu" : selected;
+}
+
 /** Capture the device at construction even for models first used outside the device scope. */
 export function modelSession<T>(
   modelsDir: string,
@@ -136,8 +143,7 @@ export function modelSession<T>(
   load: (provider: Provider) => Promise<T>,
   host: { platform: NodeJS.Platform; arch: string; cudaLacks?: () => string | undefined } = here,
 ) {
-  let selected = provider(currentDevice(), host.platform, host.arch);
-  if (selected === "cuda" && host.cudaLacks?.() !== undefined) selected = "cpu";
+  let selected = selectedProvider(host);
   let pending: Promise<T> | undefined;
 
   let recorded: Promise<void> | undefined;
@@ -174,6 +180,15 @@ export function modelSession<T>(
   }
 
   return {
+    get provider() {
+      return selected;
+    },
+    async dispose(release: (model: T) => Promise<unknown>) {
+      const session = pending;
+      pending = undefined;
+      recorded = undefined;
+      if (session) await release(await session);
+    },
     ready: () => execute(() => {}, true),
     run: <R>(use: (model: T) => R | Promise<R>) => execute(use, false),
   };

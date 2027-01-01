@@ -84,7 +84,7 @@ Each group below has a table of its options. [Hosted embedders](hosted.md) and [
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `--reranker <name>` | `none` | What reorders the best hits of a words search: `none`, `bundled` for the local model, or a [hosted reranker](models.md#hosted-rerankers), as `<route>/<vendor>/<model>`. For a local index or `gidx serve`, not with `--server`: a server reranks as it was started. |
+| `--reranker <name>` | `none` | What reorders the best hits of a words search: `none`, `bundled` for MiniLM, [`gte-reranker-modernbert-base`](models.md#modernbert), or a [hosted reranker](models.md#hosted-rerankers), as `<route>/<vendor>/<model>`. For a local index or `gidx serve`, not with `--server`: a server reranks as it was started. |
 | `--reranker-key-env <name>` | By route | The environment variable that holds the hosted reranker's key: by default `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` or `CLOUDFLARE_API_TOKEN`. The `cloudflare` route also reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`. |
 
 ### Media and local models
@@ -163,6 +163,7 @@ The same embedder options go on every command that opens the index: indexing, se
 ```sh
 gidx setup                                  # the whole local baseline
 gidx setup --json                           # the same, as JSON
+gidx setup --reranker gte-reranker-modernbert-base  # install only the optional reranker
 gidx setup --speech whisper-large-v3-turbo  # for speech in a language other than the European ones
 gidx setup --no-local-models                # FFmpeg and the browser alone, for a hosted embedder
 gidx setup --channel chrome                 # capture web pages with an installed Chrome
