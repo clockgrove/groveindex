@@ -246,6 +246,9 @@ importers:
       undici:
         specifier: 8.14.1
         version: 8.14.1
+      unzipper-esm:
+        specifier: 0.13.3
+        version: 0.13.3
       yaml:
         specifier: 2.9.1
         version: 2.9.1

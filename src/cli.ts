@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
+import { cudaHint, installCuda } from "./cuda.ts";
 import { GTE_RERANKER_MANIFEST } from "./model-manifest.ts";
 import { setupModel } from "./setup.ts";
 import { defaultModelsDir } from "./paths.ts";
@@ -381,6 +382,7 @@ export function copyOptions(o: CopyFlags): ObjectStoreSettings | undefined {
 }
 
 interface SetupFlags {
+  cuda?: boolean;
   channel?: string;
   connect?: string;
   cdp?: string;
@@ -938,7 +940,7 @@ export function globalOptions(io: Io) {
   return { program, globals, hosted };
 }
 
-export function build(io: Io): Command {
+export function build(io: Io, installBaseline = setup): Command {
   const { program, globals, hosted } = globalOptions(io);
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
     // To show a local index's job starts no work, which the command would then wait for.
@@ -1072,6 +1074,7 @@ export function build(io: Io): Command {
     .option("--channel <name>", "capture web pages with an installed browser channel, e.g. chrome")
     .option("--connect <ws-endpoint>", "capture web pages with a remote Playwright browser server")
     .option("--cdp <url>", "capture web pages with a browser at this DevTools endpoint")
+    .option("--cuda", "install the optional NVIDIA CUDA libraries on Linux x64")
     .option("--no-local-models", "install FFmpeg and the browser alone")
     .action(async (o: SetupFlags, cmd: Command) => {
       const g = globals(cmd);
@@ -1081,25 +1084,35 @@ export function build(io: Io): Command {
         ...(o.cdp !== undefined && { connectOverCDP: o.cdp }),
       };
       const progress = g.json ? undefined : (m: string) => io.stderr(`${m}\n`);
+      const modelsDir = g.models ?? defaultModelsDir();
       if (g.reranker === GTE_RERANKER_MANIFEST.id) {
         if (!o.localModels) throw invalid("Drop --no-local-models to install a local reranker.");
-        if (g.speech !== undefined || Object.keys(choice).length > 0)
-          throw invalid("Run gidx setup separately for --speech, --channel, --connect or --cdp.");
+        if (o.cuda || g.speech !== undefined || Object.keys(choice).length > 0)
+          throw invalid(
+            "Run gidx setup separately for --cuda, --speech, --channel, --connect or --cdp.",
+          );
         const result = await setupModel({
-          modelsDir: g.models ?? defaultModelsDir(),
+          modelsDir,
           manifest: GTE_RERANKER_MANIFEST,
           ...(progress && { onProgress: progress }),
         });
         print(g, result, `${g.reranker}: installed in ${result.dir}`);
         return;
       }
-      const done = await setup(g, progress, choice, { localModels: o.localModels });
+      if (o.cuda) {
+        const result = await installCuda({ modelsDir, onProgress: progress });
+        print(g, result, `CUDA installed in ${result.dir}`);
+        return;
+      }
+      const done = await installBaseline(g, progress, choice, { localModels: o.localModels });
+      const hint = o.localModels && !g.json ? await cudaHint(modelsDir) : undefined;
       print(
         g,
         done,
         [
           ...Object.entries(done.pieces).map(([name, p]) => `${name}: ${pieceLine(p)}`),
           `ready: ${done.ready}`,
+          ...(hint ? [hint] : []),
         ].join("\n"),
       );
     });
@@ -1847,6 +1860,7 @@ export function build(io: Io): Command {
                 ? `drift ${d.space}: no canary stored yet`
                 : `drift ${d.space}: cosine ${d.cosine.toFixed(6)}`,
             ),
+            ...(s.cuda !== undefined ? [`CUDA: ${s.cuda ? "installed" : "not installed"}`] : []),
             ...Object.entries(s.providers ?? {}).map(
               ([name, provider]) => `provider ${name}: ${provider ?? "unknown"}`,
             ),

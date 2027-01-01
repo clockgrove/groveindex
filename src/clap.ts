@@ -1,4 +1,4 @@
-import { modelSession, SESSION_OPTIONS } from "./device.ts";
+import { localTransformers, modelSession, SESSION_OPTIONS } from "./device.ts";
 import { resolve } from "node:path";
 import { viewSamples, WINDOW_S } from "./media.ts";
 import type { Embedder } from "./embedder.ts";
@@ -20,7 +20,7 @@ export async function loadClap(
   assertSupportedPlatform(options.platform);
   const dimension = requireDimension(manifest);
   const name = resolve(await assertModelFiles(modelsDir, manifest, "clap"));
-  const tjs: Tjs = await import("@huggingface/transformers");
+  const tjs: Tjs = await localTransformers(modelsDir);
   tjs.env.allowRemoteModels = false;
   tjs.env.allowLocalModels = true;
   tjs.env.useBrowserCache = false;

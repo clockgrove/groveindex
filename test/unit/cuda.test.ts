@@ -1,0 +1,355 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  truncate,
+  watch,
+  writeFile,
+} from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { speechModels } from "@clockgrove/groveconvert/media";
+import { zipSync } from "fflate";
+import { baselineReadiness } from "../../src/baseline.ts";
+import { build, main } from "../../src/cli.ts";
+import { cudaHost, cudaHint, cudaInstalled } from "../../src/cuda.ts";
+import { cudaPackages } from "../../src/cuda-files.ts";
+import { modelSession, readProviders } from "../../src/device.ts";
+import { installCuda, probeCuda, withDevice } from "../../src/index.ts";
+import { GTE_RERANKER_MANIFEST } from "../../src/model-manifest.ts";
+import { modelIsInstalled } from "../../src/setup.ts";
+import { loadSpeech } from "../../src/speech.ts";
+import { hold } from "../../src/ledger-lock.ts";
+
+const runtime = "libonnxruntime.so.1";
+const provider = "libonnxruntime_providers_cuda.so";
+const shared = "libonnxruntime_providers_shared.so";
+const preload = [
+  "libcudart.so.13",
+  "libcublasLt.so.13",
+  "libcublas.so.13",
+  "libcurand.so.10",
+  runtime,
+];
+const names = [...preload, shared, provider];
+const hash = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "cuda-"));
+  const modelsDir = join(root, "models");
+  const original = structuredClone(cudaPackages);
+  const host = { ...cudaHost };
+  t.after(async () => {
+    Object.assign(cudaHost, host);
+    cudaPackages.splice(0, cudaPackages.length, ...original);
+    await rm(root, { force: true, recursive: true });
+  });
+  await writeFile(join(root, runtime), "runtime");
+  const loaded: string[] = [];
+  const checked: string[] = [];
+  Object.assign(cudaHost, {
+    platform: "linux",
+    arch: "x64",
+    driver: () => true,
+    card: () => true,
+    package: () => ({ dir: root, version: "1.30.0", imported: false }),
+    checkProvider(path: string) {
+      if (!existsSync(path))
+        throw Error(
+          `dlopen failed: ${path}: cannot open shared object file: No such file or directory`,
+        );
+      checked.push(basename(path));
+    },
+    load(path: string) {
+      if (!existsSync(path)) throw Error(path);
+      loaded.push(basename(path));
+    },
+  });
+  const archives = new Map<string, Buffer>();
+  for (const pkg of cudaPackages) {
+    const files: Record<string, Uint8Array> = { ignore: new Uint8Array(3000) };
+    for (const f of pkg.files) {
+      const data = Buffer.from(f.name.repeat(20));
+      files[pkg.prefix + f.name] = data;
+      f.bytes = data.length;
+      f.sha256 = hash(data);
+    }
+    const data = Buffer.from(zipSync(files));
+    pkg.bytes = data.length;
+    pkg.sha256 = hash(data);
+    archives.set(pkg.url, data);
+  }
+  const requests: string[] = [];
+  const state = { interrupt: false, whole: false };
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.push(url);
+    const data = archives.get(url);
+    assert.ok(data);
+    if (state.whole) return new Response(new Uint8Array(data));
+    const range = new Headers(init.headers).get("range") ?? "";
+    const [, a, b] = /^bytes=(\d+)-(\d+)$/.exec(range) ?? [];
+    assert.ok(a && b);
+    const chunk = data.subarray(Number(a), Number(b) + 1);
+    return new Response(
+      new Uint8Array(
+        state.interrupt && chunk.readUInt32LE(0) === 0x04034b50 ? chunk.subarray(0, 32) : chunk,
+      ),
+      { status: 206, headers: { "Content-Range": `bytes ${a}-${b}/${data.length}` } },
+    );
+  });
+  const cli = async (...args: string[]) => {
+    let output = "";
+    const add = (s: string) => {
+      output += s;
+    };
+    const code = await main(["--models", modelsDir, ...args], { stdout: add, stderr: add });
+    return { code, output };
+  };
+  return { modelsDir, root, loaded, checked, requests, state, cli };
+}
+
+test("setup --cuda refuses unsupported machines and a missing driver without writes", async (t) => {
+  const { modelsDir, requests, cli } = await fixture(t);
+  cudaHost.arch = "arm64";
+  const unsupported = await cli("setup", "--cuda");
+  assert.equal(unsupported.code, 1);
+  assert.match(unsupported.output, /Linux x64/);
+  cudaHost.arch = "x64";
+  cudaHost.driver = () => false;
+  await assert.rejects(installCuda({ modelsDir }), /NVIDIA driver/);
+  assert.equal(await cudaHint(modelsDir), undefined);
+  assert.equal((await probeCuda(modelsDir)).available, false);
+  assert.equal(existsSync(modelsDir), false);
+  assert.deepEqual(requests, []);
+});
+
+test("plain setup hint probes system libraries without fetching anything", async (t) => {
+  const { modelsDir, requests, loaded, checked, root } = await fixture(t);
+  let output = "";
+  const append = (line: string) => {
+    output += line;
+  };
+  const command = build({ stdout: append, stderr: append }, async () =>
+    baselineReadiness(modelsDir),
+  );
+  await command.parseAsync(["--models", modelsDir, "setup"], { from: "user" });
+  assert.equal(
+    output.trim().split("\n").at(-1),
+    "Install CUDA with gidx setup --cuda (about 717 MB download)",
+  );
+  await writeFile(join(root, provider), "system");
+  assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system" });
+  assert.equal(await cudaHint(modelsDir), undefined);
+  assert.deepEqual(checked, [provider, provider]);
+  assert.deepEqual(loaded, []);
+  assert.deepEqual(requests, []);
+});
+
+test("system CUDA distinguishes a missing library from the unbound provider host", async (t) => {
+  const { modelsDir } = await fixture(t);
+  cudaHost.checkProvider = () => {
+    throw Error(
+      "dlopen failed: libcublasLt.so.13: cannot open shared object file: No such file or directory",
+    );
+  };
+  assert.deepEqual(await probeCuda(modelsDir), {
+    available: false,
+    reason: "libcublasLt.so.13 could not load",
+  });
+  cudaHost.checkProvider = () => {
+    throw Error(
+      "dlopen failed: /…/libonnxruntime_providers_cuda.so: undefined symbol: Provider_GetHost",
+    );
+  };
+  assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system" });
+  assert.equal(await cudaHint(modelsDir), undefined);
+});
+
+test("GTE setup checks the graph the CUDA probe selects for inference", async (t) => {
+  const { modelsDir } = await fixture(t);
+  const data = Buffer.from("graph");
+  const manifest = {
+    ...GTE_RERANKER_MANIFEST,
+    files: GTE_RERANKER_MANIFEST.files
+      .filter((file) => file.path.endsWith(".onnx"))
+      .map((file) => ({ ...file, sha256: hash(data) })),
+  };
+  cudaHost.checkProvider = () => {};
+  for (const available of [false, true]) {
+    cudaHost.driver = () => available;
+    const dir = join(modelsDir, String(available));
+    const folder = join(dir, manifest.id, "onnx");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, available ? "model_fp16.onnx" : "model.onnx"), data);
+    await withDevice("auto", async () => {
+      assert.equal(await modelIsInstalled(dir, manifest), true);
+      const session = modelSession(dir, "reranker", async (device) => device);
+      assert.equal(await session.run((device) => device), available ? "cuda" : "cpu");
+    });
+  }
+});
+
+test("a changed digest or interrupted package publishes no files and a retry succeeds", async (t) => {
+  const { modelsDir, state } = await fixture(t);
+  const file = cudaPackages.at(-1)!.files[0]!;
+  const digest = file.sha256;
+  file.sha256 = "0".repeat(64);
+  await assert.rejects(installCuda({ modelsDir }), /Wrong SHA-256 for libcurand/);
+  const dir = join(modelsDir, "cuda", "1.30.0");
+  assert.deepEqual(await readdir(dir), []);
+  file.sha256 = digest;
+  state.interrupt = true;
+  await assert.rejects(installCuda({ modelsDir }), /Incomplete CUDA package range/);
+  assert.deepEqual(await readdir(dir), []);
+  state.interrupt = false;
+  state.whole = true;
+  const progress: string[] = [];
+  await installCuda({ modelsDir, onProgress: (m) => progress.push(m) });
+  assert.equal(progress.length, 7);
+  assert.equal(await cudaInstalled(modelsDir), true);
+});
+
+test("a retry cleans up a killed install but leaves a live install alone", async (t) => {
+  const { modelsDir, requests } = await fixture(t);
+  const { dir } = await installCuda({ modelsDir });
+  requests.length = 0;
+  const stage = await mkdtemp(join(dir, ".install-"));
+  await writeFile(join(stage, provider), "partial");
+  const lock = hold(join(dirname(dir), "1.30.0.lock"));
+  assert.ok(lock);
+  try {
+    await assert.rejects(installCuda({ modelsDir }), /already in progress/);
+    assert.equal(await readFile(join(stage, provider), "utf8"), "partial");
+  } finally {
+    lock.release();
+  }
+  await installCuda({ modelsDir });
+  assert.deepEqual((await readdir(dir)).sort(), [...names].sort());
+  assert.deepEqual(requests, []);
+});
+
+test("setup --cuda selects six members, reuses them and preloads the private runtime in order", async (t) => {
+  const { modelsDir, root, requests, loaded, cli } = await fixture(t);
+  const result = await cli("setup", "--cuda", "--json");
+  assert.equal(result.code, 0, result.output);
+  const { dir } = JSON.parse(result.output);
+  assert.deepEqual((await readdir(dir)).sort(), [...names].sort());
+  assert.deepEqual((await readdir(root)).sort(), [runtime, "models"]);
+  assert.deepEqual(new Set(requests), new Set(cudaPackages.map((p) => p.url)));
+  requests.length = 0;
+  await installCuda({ modelsDir });
+  assert.deepEqual(requests, []);
+  await writeFile(join(root, runtime), "updated");
+  assert.deepEqual(await probeCuda(modelsDir), {
+    available: false,
+    reason: `${runtime} missing or differs from onnxruntime-node`,
+  });
+  await installCuda({ modelsDir });
+  assert.equal(await readFile(join(dir, runtime), "utf8"), "updated");
+  assert.deepEqual(requests, []);
+  const file = join(dir, names[0]!);
+  await rm(file);
+  assert.equal(await cudaInstalled(modelsDir), false);
+  assert.deepEqual(await probeCuda(modelsDir), {
+    available: false,
+    reason: "libcudart.so.13 missing or wrong SHA-256",
+  });
+  await installCuda({ modelsDir });
+  assert.equal(new Set(requests).size, 1);
+  const load = cudaHost.load;
+  cudaHost.load = (path) => {
+    if (basename(path) === "libcublasLt.so.13") throw Error("cannot load");
+    load(path);
+  };
+  assert.deepEqual(await probeCuda(modelsDir), {
+    available: false,
+    reason: "libcublasLt.so.13 could not load",
+  });
+  cudaHost.load = load;
+  loaded.length = 0;
+  const session = withDevice("auto", () =>
+    modelSession(modelsDir, "text", async (device) => {
+      assert.deepEqual(loaded, preload);
+      return device;
+    }),
+  );
+  assert.equal(await session.run((p) => p), "cuda");
+  assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "models" });
+  assert.equal(await cudaHint(modelsDir), undefined);
+  const args = ["--state", root, "--folder", root, "--embedder", "scripted"];
+  const status = await cli(...args, "status", "--json");
+  assert.equal(status.code, 0, status.output);
+  assert.equal(JSON.parse(status.output).cuda, true);
+  assert.equal(JSON.parse(status.output).providers.text, "cuda");
+});
+
+test("a missing CUDA dependency at inference identifies the file and records CPU", async (t) => {
+  const { modelsDir } = await fixture(t);
+  await mkdir(modelsDir);
+  const warn = t.mock.method(console, "warn", () => {});
+  const session = withDevice("auto", () =>
+    modelSession(modelsDir, "siglip2", async (p) => p, { platform: "linux", arch: "x64" }),
+  );
+  assert.equal(
+    await session.run((p) => {
+      if (p === "cuda") throw Error("libcudnn.so.9: cannot open shared object file");
+      return p;
+    }),
+    "cpu",
+  );
+  assert.deepEqual(
+    warn.mock.calls.map((c) => c.arguments),
+    [["siglip2: cuda failed (libcudnn.so.9), falling back to CPU"]],
+  );
+  assert.equal((await readProviders(modelsDir)).siglip2, "cpu");
+});
+
+test("Whisper keeps GroveConvert windowing on CPU fallback with made-up samples", async (t) => {
+  const { modelsDir } = await fixture(t);
+  const id = "whisper-large-v3-turbo";
+  for (const file of speechModels[id].files) {
+    const path = join(modelsDir, file.folder, file.path);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "");
+    await truncate(path, file.bytes);
+  }
+  // Let GroveConvert load the transcriber and run its windows with a synthetic pipeline.
+  const hooks = registerHooks({
+    load(url, context, next) {
+      if (!url.includes("/@huggingface/transformers/")) return next(url, context);
+      return {
+        shortCircuit: true,
+        format: "module",
+        source: `
+        export const env = {};
+        export function pipeline(task, path, options) {
+          if (options.device !== "cpu") throw Error("expected CPU");
+          return Object.assign(async () => ({ chunks: [{ timestamp: [0, 1], text: "one" }] }),
+            { model: { generation_config: {} } });
+        }
+      `,
+      };
+    },
+  });
+  t.after(() => hooks.deregister());
+  cudaHost.driver = () => false;
+  const whisper = await withDevice("auto", () => loadSpeech(id, modelsDir));
+  const events = watch(modelsDir, { signal: AbortSignal.timeout(5000) });
+  const recorded = (async () => {
+    for await (const event of events) if (event.filename === ".provider-whisper") return;
+  })();
+  const heard = await whisper.transcribe(
+    { samples: new Float32Array(16000).fill(0.3), sampleRate: 16000 },
+    { language: "en" },
+  );
+  assert.deepEqual(heard.segments, [{ startS: 0, endS: 1, text: "one" }]);
+  await recorded;
+  assert.equal((await readProviders(modelsDir)).whisper, "cpu");
+});
