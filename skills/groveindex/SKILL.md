@@ -22,6 +22,8 @@ gidx find red lantern
 ```
 
 - `gidx setup` runs once. It installs the models, FFmpeg and a browser, about 2.3 GB, and later runs download nothing.
+- On Linux with an NVIDIA card, run `gidx setup --cuda` as well (about 717 MB): the text models then run on the card. Windows and Apple silicon need no extra step.
+- With a graphics card, `gidx setup --reranker gte-reranker-modernbert-base` and the same `--reranker` on a search put the right passage first more often. Without a card it takes seconds a search.
 - `gidx index` reads the current folder and keeps the index in `.gidx` inside it. Run it again after files change; it embeds only what is new or changed.
 - Every command takes `--json`, and `gidx <command> --help` lists its options.
 
