@@ -137,6 +137,34 @@ it("keeps an idle worker alive while another thread holds the runtime lock", asy
   assert.deepEqual(messages, ["waiting", "loaded", "opened"]);
 });
 
+it("opens a session when the worker holding the runtime lock is terminated", async (t) => {
+  const owner = new Worker(
+    `
+    const { parentPort, locks } = require("node:worker_threads");
+    locks.request("groveindex:onnxruntime.dll", () => {
+      parentPort.postMessage("holding");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+    });
+    `,
+    { eval: true },
+  );
+  t.after(async () => {
+    await owner.terminate();
+  });
+  assert.deepEqual(await once(owner, "message"), ["holding"]);
+  const events: string[] = [];
+  const start = onnxLoader(windows, (path) => {
+    events.push(path);
+  });
+  const opened = start(async () => events.push("opened"));
+  const { pending } = await locks.query();
+  assert.ok(pending.some((lock) => lock.name === "groveindex:onnxruntime.dll"));
+  assert.deepEqual(events, []);
+  await owner.terminate();
+  await opened;
+  assert.deepEqual(events, [dll, "opened"]);
+});
+
 it("prepares before Whisper language detection and preserves cancellation and decode errors", async (t) => {
   const id = "whisper-large-v3-turbo";
   // Supply only the file sizes GroveConvert checks before returning its lazy transcriber.

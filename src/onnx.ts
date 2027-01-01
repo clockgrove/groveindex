@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { locks, MessageChannel } from "node:worker_threads";
+import { locks } from "node:worker_threads";
 
 export function runtimeEntry() {
   return createRequire(import.meta.resolve("@huggingface/transformers")).resolve(
@@ -83,14 +83,19 @@ export function onnxLoader(
         "x64",
         "onnxruntime.dll",
       );
-      // A queued lock alone does not keep an otherwise idle worker or main thread alive.
-      const { port1, port2 } = new MessageChannel();
-      port1.ref();
+      const name = "groveindex:onnxruntime.dll";
+      // Terminating a lock owner can leave Node's queue asleep until another request.
+      // Keep the waiter alive and wake the queue without adding another waiter.
+      const wake = setInterval(() => {
+        void locks.request(name, { ifAvailable: true }, () => {});
+      }, 250);
       try {
-        await locks.request("groveindex:onnxruntime.dll", () => load(file));
+        await locks.request(name, () => {
+          clearInterval(wake);
+          return load(file);
+        });
       } finally {
-        port1.close();
-        port2.close();
+        clearInterval(wake);
       }
     } catch (error) {
       const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "onnxruntime.dll");
