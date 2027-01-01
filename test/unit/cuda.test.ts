@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { zipSync } from "fflate";
-import { main } from "../../src/cli.ts";
+import { baselineReadiness } from "../../src/baseline.ts";
+import { build, main } from "../../src/cli.ts";
 import { cudaHost, cudaHint, cudaInstalled } from "../../src/cuda.ts";
 import { cudaPackages } from "../../src/cuda-files.ts";
 import { modelSession, readProviders } from "../../src/device.ts";
@@ -76,7 +77,9 @@ async function fixture(t: TestContext) {
     assert.ok(a && b);
     const chunk = data.subarray(Number(a), Number(b) + 1);
     return new Response(
-      new Uint8Array(state.interrupt ? chunk.subarray(0, chunk.length / 2) : chunk),
+      new Uint8Array(
+        state.interrupt && chunk.readUInt32LE(0) === 0x04034b50 ? chunk.subarray(0, 32) : chunk,
+      ),
       { status: 206, headers: { "Content-Range": `bytes ${a}-${b}/${data.length}` } },
     );
   });
@@ -108,8 +111,16 @@ test("setup --cuda refuses unsupported machines and a missing driver without wri
 
 test("plain setup hint probes system libraries without fetching anything", async (t) => {
   const { modelsDir, requests, loaded, root } = await fixture(t);
+  let output = "";
+  const append = (line: string) => {
+    output += line;
+  };
+  const command = build({ stdout: append, stderr: append }, async () =>
+    baselineReadiness(modelsDir),
+  );
+  await command.parseAsync(["--models", modelsDir, "setup"], { from: "user" });
   assert.equal(
-    await cudaHint(modelsDir),
+    output.trim().split("\n").at(-1),
     "Install CUDA with gidx setup --cuda (about 717 MB download)",
   );
   await writeFile(join(root, provider), "system");

@@ -933,7 +933,7 @@ export function globalOptions(io: Io) {
   return { program, globals, hosted };
 }
 
-export function build(io: Io): Command {
+export function build(io: Io, installBaseline = setup): Command {
   const { program, globals, hosted } = globalOptions(io);
   const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
     // To show a local index's job starts no work, which the command would then wait for.
@@ -1083,7 +1083,7 @@ export function build(io: Io): Command {
         print(g, result, `CUDA installed in ${result.dir}`);
         return;
       }
-      const done = await setup(g, progress, choice, { localModels: o.localModels });
+      const done = await installBaseline(g, progress, choice, { localModels: o.localModels });
       const hint = o.localModels && !g.json ? await cudaHint(modelsDir) : undefined;
       print(
         g,
