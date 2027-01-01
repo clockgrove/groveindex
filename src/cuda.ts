@@ -1,23 +1,22 @@
 import { existsSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { cudaPackages, extractCuda } from "./cuda-files.ts";
 import { GroveIndexError } from "./errors.ts";
+import { hold } from "./ledger-lock.ts";
 import { sha256File } from "./setup.ts";
 
 const version = "1.30.0";
 const runtime = "libonnxruntime.so.1";
 const provider = "libonnxruntime_providers_cuda.so";
-const shared = "libonnxruntime_providers_shared.so";
+// ONNX Runtime must set the provider host before loading either provider library.
 const order = [
   "libcudart.so.13",
   "libcublasLt.so.13",
   "libcublas.so.13",
   "libcurand.so.10",
   runtime,
-  shared,
-  provider,
 ];
 const require = createRequire(import.meta.url);
 const libraries = new Map<string, object>();
@@ -52,6 +51,10 @@ export const cudaHost = {
       version: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version as string,
       imported: !!require.cache[entry],
     };
+  },
+  checkProvider(path: string) {
+    const { DynamicLibrary } = require("node:ffi");
+    new DynamicLibrary(path).close();
   },
   load(path: string) {
     if (!libraries.has(path)) open(path);
@@ -106,28 +109,39 @@ export async function installCuda({
   const digest = await sha256File(source);
   if (!digest) throw new GroveIndexError("not_found", `Cannot read ${source}`);
   const dir = folder(modelsDir);
-  const files = [...cudaPackages.flatMap((p) => p.files), { name: runtime, sha256: digest }];
-  const missing = (
-    await Promise.all(
-      files.map(async (f) =>
-        (await sha256File(join(dir, f.name))) === f.sha256 ? undefined : f.name,
-      ),
-    )
-  ).filter((name) => name !== undefined);
-  if (missing.length) {
-    await mkdir(dir, { recursive: true });
-    const stage = await mkdtemp(join(dir, ".install-"));
-    try {
-      const targets = new Map(missing.map((name) => [name, join(stage, name)]));
-      for (const archive of cudaPackages) {
-        if (archive.files.some((f) => targets.has(f.name)))
-          await extractCuda(archive, targets, onProgress);
-      }
-      if (targets.has(runtime)) await copyFile(source, join(stage, runtime));
-      for (const [name, path] of targets) await rename(path, join(dir, name));
-    } finally {
-      await rm(stage, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  const lock = hold(join(dirname(dir), version + ".lock"));
+  if (!lock) throw new GroveIndexError("store_locked", "CUDA installation already in progress");
+  try {
+    // A killed installer releases its lock but cannot run its cleanup.
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.isDirectory() && /^\.install-[a-zA-Z0-9]{6}$/.test(entry.name))
+        await rm(join(dir, entry.name), { recursive: true, force: true });
     }
+    const files = [...cudaPackages.flatMap((p) => p.files), { name: runtime, sha256: digest }];
+    const missing = (
+      await Promise.all(
+        files.map(async (f) =>
+          (await sha256File(join(dir, f.name))) === f.sha256 ? undefined : f.name,
+        ),
+      )
+    ).filter((name) => name !== undefined);
+    if (missing.length) {
+      const stage = await mkdtemp(join(dir, ".install-"));
+      try {
+        const targets = new Map(missing.map((name) => [name, join(stage, name)]));
+        for (const archive of cudaPackages) {
+          if (archive.files.some((f) => targets.has(f.name)))
+            await extractCuda(archive, targets, onProgress);
+        }
+        if (targets.has(runtime)) await copyFile(source, join(stage, runtime));
+        for (const [name, path] of targets) await rename(path, join(dir, name));
+      } finally {
+        await rm(stage, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    lock.release();
   }
   onProgress(`CUDA ${version} verified in ${dir}`);
   return { dir };
@@ -141,7 +155,7 @@ export function missingLibrary(error: unknown) {
 }
 
 let active: string | undefined;
-/** Checks the driver and opens the provider without importing Transformers or loading a model. */
+/** Checks the driver and CUDA dependencies without importing Transformers or loading a model. */
 export async function probeCuda(modelsDir: string): Promise<CudaStatus> {
   const needs = requirement();
   if (needs) return { available: false, reason: needs };
@@ -152,7 +166,7 @@ export async function probeCuda(modelsDir: string): Promise<CudaStatus> {
     path = join(pkg.dir, provider);
     if (!active) {
       try {
-        cudaHost.load(path);
+        cudaHost.checkProvider(path);
         return { available: true, source: "system" };
       } catch (error) {
         if (!existsSync(dir)) throw error;

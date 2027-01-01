@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  truncate,
+  watch,
+  writeFile,
+} from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { speechModels } from "@clockgrove/groveconvert/media";
 import { zipSync } from "fflate";
 import { baselineReadiness } from "../../src/baseline.ts";
 import { build, main } from "../../src/cli.ts";
@@ -12,20 +23,20 @@ import { cudaHost, cudaHint, cudaInstalled } from "../../src/cuda.ts";
 import { cudaPackages } from "../../src/cuda-files.ts";
 import { modelSession, readProviders } from "../../src/device.ts";
 import { installCuda, probeCuda, withDevice } from "../../src/index.ts";
-import { cudaWhisper } from "../../src/whisper.ts";
+import { loadSpeech } from "../../src/speech.ts";
+import { hold } from "../../src/ledger-lock.ts";
 
 const runtime = "libonnxruntime.so.1";
 const provider = "libonnxruntime_providers_cuda.so";
 const shared = "libonnxruntime_providers_shared.so";
-const names = [
+const preload = [
   "libcudart.so.13",
   "libcublasLt.so.13",
   "libcublas.so.13",
   "libcurand.so.10",
   runtime,
-  shared,
-  provider,
 ];
+const names = [...preload, shared, provider];
 const hash = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 async function fixture(t: TestContext) {
@@ -40,12 +51,17 @@ async function fixture(t: TestContext) {
   });
   await writeFile(join(root, runtime), "runtime");
   const loaded: string[] = [];
+  const checked: string[] = [];
   Object.assign(cudaHost, {
     platform: "linux",
     arch: "x64",
     driver: () => true,
     card: () => true,
     package: () => ({ dir: root, version: "1.30.0", imported: false }),
+    checkProvider(path: string) {
+      if (!existsSync(path)) throw Error(path);
+      checked.push(basename(path));
+    },
     load(path: string) {
       if (!existsSync(path)) throw Error(path);
       loaded.push(basename(path));
@@ -91,7 +107,7 @@ async function fixture(t: TestContext) {
     const code = await main(["--models", modelsDir, ...args], { stdout: add, stderr: add });
     return { code, output };
   };
-  return { modelsDir, root, loaded, requests, state, cli };
+  return { modelsDir, root, loaded, checked, requests, state, cli };
 }
 
 test("setup --cuda refuses unsupported machines and a missing driver without writes", async (t) => {
@@ -110,7 +126,7 @@ test("setup --cuda refuses unsupported machines and a missing driver without wri
 });
 
 test("plain setup hint probes system libraries without fetching anything", async (t) => {
-  const { modelsDir, requests, loaded, root } = await fixture(t);
+  const { modelsDir, requests, loaded, checked, root } = await fixture(t);
   let output = "";
   const append = (line: string) => {
     output += line;
@@ -126,7 +142,8 @@ test("plain setup hint probes system libraries without fetching anything", async
   await writeFile(join(root, provider), "system");
   assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system" });
   assert.equal(await cudaHint(modelsDir), undefined);
-  assert.deepEqual(loaded, [provider, provider]);
+  assert.deepEqual(checked, [provider, provider]);
+  assert.deepEqual(loaded, []);
   assert.deepEqual(requests, []);
 });
 
@@ -148,6 +165,25 @@ test("a changed digest or interrupted package publishes no files and a retry suc
   await installCuda({ modelsDir, onProgress: (m) => progress.push(m) });
   assert.equal(progress.length, 7);
   assert.equal(await cudaInstalled(modelsDir), true);
+});
+
+test("a retry cleans up a killed install but leaves a live install alone", async (t) => {
+  const { modelsDir, requests } = await fixture(t);
+  const { dir } = await installCuda({ modelsDir });
+  requests.length = 0;
+  const stage = await mkdtemp(join(dir, ".install-"));
+  await writeFile(join(stage, provider), "partial");
+  const lock = hold(join(dirname(dir), "1.30.0.lock"));
+  assert.ok(lock);
+  try {
+    await assert.rejects(installCuda({ modelsDir }), /already in progress/);
+    assert.equal(await readFile(join(stage, provider), "utf8"), "partial");
+  } finally {
+    lock.release();
+  }
+  await installCuda({ modelsDir });
+  assert.deepEqual((await readdir(dir)).sort(), [...names].sort());
+  assert.deepEqual(requests, []);
 });
 
 test("setup --cuda selects six members, reuses them and preloads the private runtime in order", async (t) => {
@@ -191,7 +227,7 @@ test("setup --cuda selects six members, reuses them and preloads the private run
   loaded.length = 0;
   const session = withDevice("auto", () =>
     modelSession(modelsDir, "text", async (device) => {
-      assert.deepEqual(loaded, names);
+      assert.deepEqual(loaded, preload);
       return device;
     }),
   );
@@ -228,22 +264,43 @@ test("a missing CUDA dependency at inference identifies the file and records CPU
 
 test("Whisper keeps GroveConvert windowing on CPU fallback with made-up samples", async (t) => {
   const { modelsDir } = await fixture(t);
-  await mkdir(modelsDir);
-  const whisper = await withDevice("cpu", () =>
-    cudaWhisper(modelsDir, {
-      id: "whisper",
-      revision: "1",
-      paid: false,
-      leavesMachine: false,
-      async transcribe() {
-        return { segments: [{ startS: 0, endS: 1, text: "one" }], audioS: 1, warnings: [] };
-      },
-    }),
-  );
+  const id = "whisper-large-v3-turbo";
+  for (const file of speechModels[id].files) {
+    const path = join(modelsDir, file.folder, file.path);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "");
+    await truncate(path, file.bytes);
+  }
+  // Let GroveConvert load the transcriber and run its windows with a synthetic pipeline.
+  const hooks = registerHooks({
+    load(url, context, next) {
+      if (!url.includes("/@huggingface/transformers/")) return next(url, context);
+      return {
+        shortCircuit: true,
+        format: "module",
+        source: `
+        export const env = {};
+        export function pipeline(task, path, options) {
+          if (options.device !== "cpu") throw Error("expected CPU");
+          return Object.assign(async () => ({ chunks: [{ timestamp: [0, 1], text: "one" }] }),
+            { model: { generation_config: {} } });
+        }
+      `,
+      };
+    },
+  });
+  t.after(() => hooks.deregister());
+  cudaHost.driver = () => false;
+  const whisper = await withDevice("auto", () => loadSpeech(id, modelsDir));
+  const events = watch(modelsDir, { signal: AbortSignal.timeout(5000) });
+  const recorded = (async () => {
+    for await (const event of events) if (event.filename === ".provider-whisper") return;
+  })();
   const heard = await whisper.transcribe(
     { samples: new Float32Array(16000).fill(0.3), sampleRate: 16000 },
     { language: "en" },
   );
   assert.deepEqual(heard.segments, [{ startS: 0, endS: 1, text: "one" }]);
+  await recorded;
   assert.equal((await readProviders(modelsDir)).whisper, "cpu");
 });

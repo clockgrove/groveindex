@@ -7,7 +7,6 @@ import {
   type SpeechModelId,
   speechModels,
 } from "@clockgrove/groveconvert/media";
-import { cudaWhisper } from "./whisper.ts";
 import { currentDevice, prepareCuda, recordProvider } from "./device.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mediaError } from "./media.ts";
@@ -77,14 +76,18 @@ export async function loadSpeech(id: string, modelsDir: string): Promise<Transcr
   assertSpeechModel(id);
   try {
     const cuda = id === "whisper-large-v3-turbo" ? await prepareCuda(modelsDir) : undefined;
-    const local = cuda?.available && cuda.source === "models";
-    const model = await loadTranscriber({
+    return await loadTranscriber({
       model: id,
       modelsDir,
-      device: local || cuda?.available === false ? "cpu" : currentDevice(),
-      onDevice: ({ component, provider }) => void recordProvider(modelsDir, component, provider),
+      device: cuda?.available === false ? "cpu" : currentDevice(),
+      onDevice: ({ component, provider, fallback }) => {
+        if (fallback && cuda?.available && cuda.source === "models")
+          console.warn(
+            "whisper: could not use libonnxruntime_providers_cuda.so from the ONNX Runtime package, falling back to CPU",
+          );
+        void recordProvider(modelsDir, component, provider);
+      },
     });
-    return local ? await cudaWhisper(modelsDir, model) : model;
   } catch (error) {
     throw mediaError(error);
   }
