@@ -201,6 +201,9 @@ importers:
       '@napi-rs/lzma':
         specifier: 1.5.3
         version: 1.5.3
+      '@opentelemetry/api':
+        specifier: ^1.9.0
+        version: 1.10.0
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -234,6 +237,9 @@ importers:
       pngjs:
         specifier: 7.0.0
         version: 7.0.0
+      reflect-metadata:
+        specifier: ^0.2.2
+        version: 0.2.2
       robots-parser:
         specifier: 3.1.2
         version: 3.1.2
@@ -316,6 +322,29 @@ importers:
       workerd:
         specifier: 1.20261217.1
         version: 1.20261217.1
+    optionalDependencies:
+      '@lancedb/lancedb-darwin-arm64':
+        specifier: 0.42.1
+        version: 0.42.1
+      '@lancedb/lancedb-linux-arm64-gnu':
+        specifier: 0.42.1
+        version: 0.42.1
+      '@lancedb/lancedb-linux-arm64-musl':
+        specifier: 0.42.1
+        version: 0.42.1
+      '@lancedb/lancedb-linux-x64-gnu':
+        specifier: 0.42.1
+        version: 0.42.1
+      '@lancedb/lancedb-linux-x64-musl':
+        specifier: 0.42.1
+        version: 0.42.1
+      '@lancedb/lancedb-win32-arm64-msvc':
+        specifier: 0.42.1
+        version: 0.42.1
+      '@lancedb/lancedb-win32-x64-msvc':
+        specifier: 0.42.1
+        version: 0.42.1
+    publishDirectory: node_modules/.groveindex-pack
 
 packages:
 
