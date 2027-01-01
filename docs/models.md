@@ -38,7 +38,9 @@ GroveIndex uses system cuDNN when available. Otherwise it verifies all seven fil
 
 **Sharing the folder.** Another package can reuse `<modelsDir>/cuda/1.30.0/`. Use the same `--models` or `GROVEINDEX_MODELS` location, by default `<state>/models` (normally `~/.cache/groveindex/models` on Linux). A complete base folder contains the six files in [cudaPackages](../src/cuda-files.ts) at their pinned sizes and SHA-256 digests, plus `libonnxruntime.so.1` identical to the runtime in `onnxruntime-node` 1.30.0. A complete media folder also contains all seven files in `cudnnPackage` in the same directory, each matching its pinned size and SHA-256. Ignore staging directories. Use the installer to repair incomplete sets.
 
-GroveConvert chooses the device for Whisper. It needs cuDNN too and runs on the CPU without it, with a one-line warning. Parakeet and Silero use Sherpa's separate runtime. In `gidx status --json`, `cuda` indicates whether the base CUDA files are present in the models folder. Check `providers` for actual model use.
+GroveConvert chooses the device for Whisper. Whisper also needs cuDNN to run on the card. GroveIndex loads the copy in the models folder only when checking or using CUDA for pictures and sounds. For reliable CUDA use with Whisper, install cuDNN on the system. If Whisper cannot find cuDNN with the models folder’s CUDA libraries, it prints a one-line warning and falls back to the CPU.
+
+Parakeet and Silero use Sherpa's separate runtime. In `gidx status --json`, `cuda` indicates whether the base CUDA files are present in the models folder. Check `providers` for actual model use.
 
 If the accelerated provider fails to load or run, GroveIndex warns, retries on CPU and keeps that model on CPU for the rest of its session. Set `GROVEINDEX_DEVICE=cpu` to force CPU or pass `--device cpu` for one command. Use `--device auto` to override the environment setting.
 
