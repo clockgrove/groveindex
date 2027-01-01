@@ -25,6 +25,6 @@ Bundled material
 - LanceDB JavaScript (Copyright The LanceDB Authors) is licensed under
   Apache-2.0. See node_modules/@lancedb/lancedb/LICENSE in the package.
   GroveIndex removes the optional Transformers.js and OpenAI dependencies
-  from LanceDB's package manifest.
-- The tokenizer files are licensed under Apache-2.0 (dist/tokenizers/LICENSE).
+  and moves the remaining runtime dependencies to its own manifest.
+- The tokenizer files use MIT and Apache-2.0 (dist/tokenizers/README.md).
 - The common word lists are licensed under BSD-3-Clause (src/common-words.ts).

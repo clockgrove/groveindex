@@ -20,6 +20,11 @@ const natives = Object.fromEntries(
 );
 assert.deepEqual(natives, lance.optionalDependencies, "Match LanceDB's native packages");
 
+// pnpm follows bundled dependencies recursively, including the build host's binary.
+// GroveIndex installs these directly on the destination platform.
+delete lance.dependencies;
+delete lance.optionalDependencies;
+
 // pnpm packs this directory after prepack. Never edit a manifest in the shared store.
 const stage = root.publishConfig.directory;
 delete root.publishConfig.directory;
