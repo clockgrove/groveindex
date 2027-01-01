@@ -14,11 +14,20 @@ import { GroveIndexError } from "./errors.ts";
 
 export type Device = "auto" | "cpu";
 export type Provider = "cuda" | "coreml" | "dml" | "cpu";
-const models = ["siglip2", "clap", "text", "reranker", "whisper", "parakeet", "silero"] as const;
+const models = [
+  "siglip2",
+  "clap",
+  "text",
+  "reranker",
+  "cohere",
+  "whisper",
+  "parakeet",
+  "silero",
+] as const;
 type ModelKey = (typeof models)[number];
 /** The provider each model last ran on; null when it has not run. */
 export type Providers = Record<
-  "siglip2" | "clap" | "text" | "reranker" | "whisper" | "parakeet" | "silero",
+  ModelKey,
   Provider | `${Exclude<Provider, "cpu">} (requested, unverified)` | null
 >;
 

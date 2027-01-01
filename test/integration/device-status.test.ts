@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { main } from "../../src/cli.ts";
-import { currentDevice, modelSession } from "../../src/device.ts";
+import { currentDevice, modelSession, recordProvider } from "../../src/device.ts";
 import { withDevice } from "../../src/index.ts";
 import { createMcpServer } from "../../src/mcp.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
@@ -55,7 +55,9 @@ test("CLI and MCP status show recorded providers and honor scoped device choices
       arch: "arm64",
     }).run((provider) => assert.equal(provider, "coreml"));
   }
+  await recordProvider(models, "cohere", "cpu");
   const providers = {
+    cohere: "cpu",
     siglip2: null,
     clap: null,
     text: "cpu",
@@ -70,6 +72,8 @@ test("CLI and MCP status show recorded providers and honor scoped device choices
   assert.deepEqual(JSON.parse(output).providers, providers);
   assert.equal(await invoke("status"), 0, output);
   assert.equal(device, "cpu");
+  assert.match(output, /^speech model: Cohere Transcribe 2\.0 Nano$/m);
+  assert.match(output, /^provider cohere: cpu$/m);
   assert.match(output, /provider text: cpu/);
   assert.match(output, /provider clap: unknown/);
   assert.match(output, /provider parakeet: coreml \(requested, unverified\)/);
@@ -93,5 +97,8 @@ test("CLI and MCP status show recorded providers and honor scoped device choices
   await Promise.all([server.connect(a), client.connect(b)]);
   t.after(() => client.close());
   const status = await client.callTool({ name: "status", arguments: {} });
-  assert.deepEqual((status.structuredContent as { providers: unknown }).providers, providers);
+  assert.partialDeepStrictEqual(status.structuredContent, {
+    baseline: { pieces: { speech: { title: "Cohere Transcribe 2.0 Nano" } } },
+  });
+  assert.deepEqual(status.structuredContent?.providers, providers);
 });
