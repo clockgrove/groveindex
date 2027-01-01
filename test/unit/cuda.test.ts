@@ -19,7 +19,7 @@ import { speechModels } from "@clockgrove/groveconvert/media";
 import { zipSync } from "fflate";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer } from "../../src/mcp.ts";
+import { createMcpServer, sandboxesStdio } from "../../src/mcp.ts";
 import { type SetupBaselineOptions, setupBaseline } from "../../src/baseline.ts";
 import { build, main } from "../../src/cli.ts";
 import { cudaHost, cudaInstalled } from "../../src/cuda.ts";
@@ -364,11 +364,14 @@ test("MCP setup and library setup share the CUDA opt-out and default", async (t)
   const { modelsDir, root, requests } = await fixture(t);
   const options = baseline(modelsDir);
   assert.equal((await setupBaseline({ ...options, cuda: false })).pieces.cuda, undefined);
-  const server = createMcpServer({
-    folder: root,
-    index: async () => assert.fail(),
-    setup: mcpSetup({ models: modelsDir, ffmpeg: process.execPath }, options),
-  });
+  const server = createMcpServer(
+    {
+      folder: root,
+      index: async () => assert.fail(),
+      setup: mcpSetup({ models: modelsDir, ffmpeg: process.execPath }, options),
+    },
+    { sandbox: sandboxesStdio() },
+  );
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);

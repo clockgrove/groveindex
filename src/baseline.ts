@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { namedFfmpeg, resolveFfmpegWithFallback } from "./media.ts";
-import { cudaPiece } from "./cuda.ts";
+import { cudaHost, cudaPiece } from "./cuda.ts";
 import type { BaselineReadiness } from "./contract/baseline.ts";
 import { type Download, pinnedDownload } from "./download.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -321,7 +321,7 @@ export async function baselineReadiness(
     ],
     path: brPath,
   };
-  if (options.cuda !== false && key === "linux-x64") {
+  if (options.cuda !== false && platformKey(options.platform ?? cudaHost) === "linux-x64") {
     const cuda = await cudaPiece(modelsDir);
     if (cuda) pieces.cuda = cuda;
   }
@@ -503,7 +503,7 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
   if (
     options.localModels !== false &&
     options.cuda !== false &&
-    platformKey(options.platform) === "linux-x64"
+    platformKey(options.platform ?? cudaHost) === "linux-x64"
   ) {
     const cuda = await cudaPiece(modelsDir, say);
     if (cuda) baseline.pieces.cuda = cuda;
