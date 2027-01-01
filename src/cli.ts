@@ -382,7 +382,7 @@ export function copyOptions(o: CopyFlags): ObjectStoreSettings | undefined {
 }
 
 interface SetupFlags {
-  cuda?: boolean;
+  cuda?: boolean | "media";
   channel?: string;
   connect?: string;
   cdp?: string;
@@ -1074,7 +1074,12 @@ export function build(io: Io, installBaseline = setup): Command {
     .option("--channel <name>", "capture web pages with an installed browser channel, e.g. chrome")
     .option("--connect <ws-endpoint>", "capture web pages with a remote Playwright browser server")
     .option("--cdp <url>", "capture web pages with a browser at this DevTools endpoint")
-    .option("--cuda", "install the optional NVIDIA CUDA libraries on Linux x64")
+    .addOption(
+      new Option(
+        "--cuda [media]",
+        "install NVIDIA CUDA on Linux x64, optionally with cuDNN for pictures and sounds",
+      ).choices(["media"]),
+    )
     .option("--no-local-models", "install FFmpeg and the browser alone")
     .action(async (o: SetupFlags, cmd: Command) => {
       const g = globals(cmd);
@@ -1100,8 +1105,12 @@ export function build(io: Io, installBaseline = setup): Command {
         return;
       }
       if (o.cuda) {
-        const result = await installCuda({ modelsDir, onProgress: progress });
-        print(g, result, `CUDA installed in ${result.dir}`);
+        const media = o.cuda === "media";
+        const result = await installCuda({ modelsDir, media, onProgress: progress });
+        const hint = media
+          ? ""
+          : "\nFor pictures and sounds run gidx setup --cuda media (about 408 MB more to download)";
+        print(g, result, `CUDA installed in ${result.dir}${hint}`);
         return;
       }
       const done = await installBaseline(g, progress, choice, { localModels: o.localModels });
@@ -1861,6 +1870,9 @@ export function build(io: Io, installBaseline = setup): Command {
                 : `drift ${d.space}: cosine ${d.cosine.toFixed(6)}`,
             ),
             ...(s.cuda !== undefined ? [`CUDA: ${s.cuda ? "installed" : "not installed"}`] : []),
+            ...(s.cudaMedia !== undefined
+              ? [`CUDA for pictures and sounds: ${s.cudaMedia ? "available" : "unavailable"}`]
+              : []),
             ...Object.entries(s.providers ?? {}).map(
               ([name, provider]) => `provider ${name}: ${provider ?? "unknown"}`,
             ),
