@@ -82,9 +82,7 @@ export async function loadSpeech(id: string, modelsDir: string): Promise<Transcr
       device: cuda?.available === false ? "cpu" : currentDevice(),
       onDevice: ({ component, provider, fallback }) => {
         if (fallback && cuda?.available && cuda.source === "models")
-          console.warn(
-            "whisper: could not use libonnxruntime_providers_cuda.so from the ONNX Runtime package, falling back to CPU",
-          );
+          console.warn("whisper: could not use CUDA, falling back to CPU");
         void recordProvider(modelsDir, component, provider);
       },
     });

@@ -21,10 +21,30 @@ const order = [
 const require = createRequire(import.meta.url);
 const libraries = new Map<string, object>();
 
+function dynamicLibrary(path: string) {
+  // Node emits this warning synchronously on first require, including for CLI probes.
+  const emit = process.emitWarning;
+  process.emitWarning = new Proxy(emit, {
+    apply(target, receiver, args) {
+      if (
+        args[1] === "ExperimentalWarning" &&
+        args[0] === "FFI is an experimental feature and might change at any time"
+      )
+        return;
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+  try {
+    const { DynamicLibrary } = require("node:ffi");
+    return new DynamicLibrary(path);
+  } finally {
+    process.emitWarning = emit;
+  }
+}
+
 function open(path: string) {
-  // node:ffi is newer than our Node declarations. Retain every handle for the lifetime of the binding.
-  const { DynamicLibrary } = require("node:ffi");
-  const library = new DynamicLibrary(path);
+  // Retain every dependency for the lifetime of the binding.
+  const library = dynamicLibrary(path);
   libraries.set(path, library);
   return library;
 }
@@ -53,8 +73,7 @@ export const cudaHost = {
     };
   },
   checkProvider(path: string) {
-    const { DynamicLibrary } = require("node:ffi");
-    new DynamicLibrary(path).close();
+    dynamicLibrary(path).close();
   },
   load(path: string) {
     if (!libraries.has(path)) open(path);
@@ -169,6 +188,12 @@ export async function probeCuda(modelsDir: string): Promise<CudaStatus> {
         cudaHost.checkProvider(path);
         return { available: true, source: "system" };
       } catch (error) {
+        // The standalone provider lacks Provider_GetHost until ONNX Runtime loads it.
+        // Only a missing shared object rules out the system installation here.
+        const missing =
+          error instanceof Error &&
+          /^(?:dlopen failed: )?[^:]+: cannot open shared object file/.test(error.message);
+        if (!missing) return { available: true, source: "system" };
         if (!existsSync(dir)) throw error;
       }
     }

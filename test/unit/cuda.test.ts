@@ -59,7 +59,10 @@ async function fixture(t: TestContext) {
     card: () => true,
     package: () => ({ dir: root, version: "1.30.0", imported: false }),
     checkProvider(path: string) {
-      if (!existsSync(path)) throw Error(path);
+      if (!existsSync(path))
+        throw Error(
+          `dlopen failed: ${path}: cannot open shared object file: No such file or directory`,
+        );
       checked.push(basename(path));
     },
     load(path: string) {
@@ -145,6 +148,26 @@ test("plain setup hint probes system libraries without fetching anything", async
   assert.deepEqual(checked, [provider, provider]);
   assert.deepEqual(loaded, []);
   assert.deepEqual(requests, []);
+});
+
+test("system CUDA distinguishes a missing library from the unbound provider host", async (t) => {
+  const { modelsDir } = await fixture(t);
+  cudaHost.checkProvider = () => {
+    throw Error(
+      "dlopen failed: libcublasLt.so.13: cannot open shared object file: No such file or directory",
+    );
+  };
+  assert.deepEqual(await probeCuda(modelsDir), {
+    available: false,
+    reason: "libcublasLt.so.13 could not load",
+  });
+  cudaHost.checkProvider = () => {
+    throw Error(
+      "dlopen failed: /…/libonnxruntime_providers_cuda.so: undefined symbol: Provider_GetHost",
+    );
+  };
+  assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system" });
+  assert.equal(await cudaHint(modelsDir), undefined);
 });
 
 test("a changed digest or interrupted package publishes no files and a retry succeeds", async (t) => {
