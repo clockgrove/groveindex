@@ -61,14 +61,16 @@ test("an image fails on a high or critical vulnerability that is fixed or not ac
   const release = await run(passing, "--rebuilt");
   assert.equal(release.status, 0);
   assert.match(release.stdout, /^\*\*A patch release is all it takes\.\*\*/);
-  const npm = (name: string) =>
-    match(name, "High", ["2"], "new", "npm", `/opt/groveindex/node_modules/${name}/package.json`);
+  const npm = (name: string, path = name) =>
+    match(name, "High", ["2"], "new", "npm", `/opt/groveindex/node_modules/${path}/package.json`);
   const { status, stdout } = await run(
     [
       match("ffmpeg", "High", ["2"]),
       match("node", "High", ["2"]),
       match("stdlib", "High", ["2"], "new", "go-module"),
       npm("hono"),
+      npm("@lancedb/lancedb", "@clockgrove/groveindex/node_modules/@lancedb/lancedb"),
+      npm("@lancedb/lancedb-linux-x64-gnu"),
       npm("brought-along"),
       match("unfixed", "High", []),
     ],
@@ -81,6 +83,8 @@ test("an image fails on a high or critical vulnerability that is fixed or not ac
     /`node` .*fixed in 2\. Raise `NODE_VERSION`/,
     /`stdlib` .*fixed in 2\. Ubuntu has no package/,
     /`hono` .*fixed in 2\. Raise `hono` in `package.json`/,
+    /`@lancedb\/lancedb` .*Raise `@lancedb\/lancedb` in `package.json`/,
+    /`@lancedb\/lancedb-linux-x64-gnu` .*Raise `@lancedb\/lancedb-linux-x64-gnu` in `package.json`/,
     /`brought-along` .*Raise the package in `package.json` that brings `brought-along`/,
     /`unfixed` .*no fixed version\. Wait for one/,
   ])

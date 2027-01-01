@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 
@@ -72,14 +72,55 @@ async function listFiles(dir: string, prefix = ""): Promise<string[]> {
   return found;
 }
 
+async function checkRuntime(cwd: string): Promise<void> {
+  // Count real directories, including pnpm's virtual store, without following links.
+  const entries = await readdir(join(cwd, "node_modules"), {
+    recursive: true,
+    withFileTypes: true,
+  });
+  for (const [name, expected] of Object.entries({
+    "@huggingface/transformers": 1,
+    "onnxruntime-node": 1,
+    openai: 0,
+  })) {
+    const suffix = sep + join("node_modules", name);
+    const copies = entries.filter(
+      (entry) => entry.isDirectory() && join(entry.parentPath, entry.name).endsWith(suffix),
+    );
+    assert.equal(copies.length, expected, name);
+  }
+  const result = node(
+    [
+      "--input-type=module",
+      "--eval",
+      `
+    import { ScriptedEmbedder, openIndex } from "@clockgrove/groveindex";
+    const index = await openIndex({
+      backend: "local", dir: ".index", embedder: new ScriptedEmbedder(), fields: {},
+    });
+    try {
+      await index.put({ id: "notes/1", markdown: "A red lantern." });
+      const { hits } = await index.find({ words: "red lantern" });
+      console.log(hits[0]?.id);
+    } finally {
+      await index.close();
+    }
+  `,
+    ],
+    cwd,
+  );
+  assert.equal(result.trim(), "notes/1");
+}
+
 describe("published tarball", { timeout: 600_000 }, () => {
   let scratch = "";
   let project = "";
+  let tarball: string;
   let installed = "";
 
   before(async () => {
     scratch = await mkdtemp(join(tmpdir(), "groveindex-package-"));
-    let tarball = process.env.GROVEINDEX_TARBALL;
+    tarball = process.env.GROVEINDEX_TARBALL ?? "";
     if (!tarball) {
       const packDir = join(scratch, "pack");
       await mkdir(packDir);
@@ -102,12 +143,49 @@ describe("published tarball", { timeout: 600_000 }, () => {
     if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
   });
 
-  it("ships only built JavaScript and the agent skill", async () => {
+  it("installs one model runtime and searches local documents with npm", async () => {
+    await checkRuntime(project);
+  });
+
+  it("installs one model runtime and searches local documents with pnpm", async () => {
+    const cwd = join(scratch, "pnpm");
+    await mkdir(cwd);
+    await writeFile(join(cwd, "package.json"), JSON.stringify({ private: true, type: "module" }));
+    pnpm(["add", "--ignore-scripts", resolve(tarball)], cwd);
+    await checkRuntime(cwd);
+  });
+
+  it("bundles only LanceDB's own code and licence and declares its runtime dependencies", async () => {
+    const name = "@lancedb/lancedb";
+    const manifest = async (dir: string) =>
+      JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+    const root = await manifest(installed);
+    const bundle = join(installed, "node_modules", name);
+    const lance = await manifest(bundle);
+    const upstream = await manifest(join(repo, "node_modules", name));
+    assert.deepEqual(root.bundleDependencies, [name]);
+    assert.equal(lance.version, upstream.version);
+    assert.equal(root.dependencies[name], upstream.version);
+    assert.equal(lance.dependencies, undefined);
+    assert.equal(lance.optionalDependencies, undefined);
+    assert.match(await readFile(join(bundle, "LICENSE"), "utf8"), /Apache License\s+Version 2.0/);
+    for (const [dep, range] of Object.entries(upstream.dependencies)) {
+      assert.equal(root.dependencies[dep], range);
+    }
+    for (const [dep, version] of Object.entries(upstream.optionalDependencies)) {
+      if (dep !== "openai" && dep !== "@huggingface/transformers") {
+        assert.equal(root.optionalDependencies[dep], version);
+      }
+    }
+  });
+
+  it("ships only built JavaScript, the LanceDB bundle and the agent skill", async () => {
     const files = await listFiles(installed);
     for (const file of files) {
       assert.ok(
         ["package.json", "LICENSE", "README.md", "skills/groveindex/SKILL.md"].includes(file) ||
-          file.startsWith("dist/"),
+          file.startsWith("dist/") ||
+          /^node_modules\/@lancedb\/lancedb\/(LICENSE$|package\.json$|dist\/)/.test(file),
         `unexpected file ${file}`,
       );
       if (file.startsWith("dist/") && file.endsWith(".ts")) {
@@ -115,6 +193,7 @@ describe("published tarball", { timeout: 600_000 }, () => {
       }
     }
     for (const required of [
+      "node_modules/@lancedb/lancedb/dist/index.js",
       "dist/index.js",
       "dist/index.d.ts",
       "dist/cli.js",

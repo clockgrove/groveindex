@@ -29,10 +29,10 @@ const accepted: { id: string; package: string; reason: string }[] = read(
 
 /** What to change so that a build takes a fixed version of the package. */
 function change({ name, type, locations }: Match["artifact"]): string {
-  const npm = /\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(locations?.[0]?.path ?? "")?.[1];
+  const npm = /^.*\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(locations?.[0]?.path ?? "")?.[1];
   if (npm) {
-    const { dependencies, devDependencies } = read("package.json");
-    return npm in { ...dependencies, ...devDependencies }
+    const { dependencies, devDependencies, optionalDependencies } = read("package.json");
+    return npm in { ...dependencies, ...devDependencies, ...optionalDependencies }
       ? `Raise \`${npm}\` in \`package.json\`.`
       : `Raise the package in \`package.json\` that brings \`${npm}\`.`;
   }

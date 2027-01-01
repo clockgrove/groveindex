@@ -19,3 +19,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Bundled material
+
+- LanceDB JavaScript (Copyright The LanceDB Authors) is licensed under
+  Apache-2.0. See node_modules/@lancedb/lancedb/LICENSE in the package.
+  GroveIndex removes the optional Transformers.js and OpenAI dependencies
+  and moves the remaining runtime dependencies to its own manifest.
+- The tokenizer files use MIT and Apache-2.0 (dist/tokenizers/README.md).
+- The common word lists are licensed under BSD-3-Clause (src/common-words.ts).

@@ -2,6 +2,8 @@
 
 How to use GroveIndex from TypeScript: open an index, search it, put documents in, and plug in your own models and sources. Everything here is exported from `@clockgrove/groveindex`.
 
+GroveIndex bundles LanceDB’s JavaScript and installs the native package for your platform.
+
 ```ts
 import { ScriptedEmbedder, openIndex } from "@clockgrove/groveindex";
 
