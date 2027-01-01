@@ -47,7 +47,8 @@ test("stdio MCP status uses the remote index when the client lacks LanceDB", asy
   );
   const result = await client.callTool({ name: "status", arguments: {} });
   assert.notEqual(result.isError, true, JSON.stringify(result.content));
-  assert.equal(result.structuredContent?.backend, "server");
-  assert.equal(result.structuredContent?.documents, 0);
-  assert.equal(result.structuredContent?.missingNative, undefined);
+  const status = result.structuredContent;
+  assert.ok(status && typeof status === "object");
+  assert.partialDeepStrictEqual(status, { backend: "server", documents: 0 });
+  assert.ok(!Object.hasOwn(status, "missingNative"));
 });
