@@ -82,11 +82,10 @@ export async function loadSpeech(id: string, modelsDir: string): Promise<Transcr
       device: currentDevice(),
       onDevice: ({ component, provider }) => void recordProvider(modelsDir, component, provider),
     });
-    // GroveConvert loads Whisper and sherpa lazily. Reserve the runtime name before either starts.
-    return {
-      ...transcriber,
-      transcribe: (audio, options) => withOnnx(() => transcriber.transcribe(audio, options)),
-    };
+    // Either transcribe or detectLanguage can open the first session. Keep audio and
+    // cancellation errors outside the runtime diagnostic handler.
+    await withOnnx.prepare();
+    return transcriber;
   } catch (error) {
     throw mediaError(error);
   }

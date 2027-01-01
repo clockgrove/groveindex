@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
+import { once } from "node:events";
+import fs from "node:fs/promises";
+import { locks, Worker } from "node:worker_threads";
+import { loadSpeech, speechModel } from "../../src/speech.ts";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { it } from "node:test";
-import { nodeFfi, onnxLoader } from "../../src/onnx.ts";
+import { nodeFfi, onnxLoader, withOnnx } from "../../src/onnx.ts";
 
 const windows = { platform: "win32", arch: "x64" } as const;
 const runtime = createRequire(import.meta.resolve("@huggingface/transformers")).resolve(
@@ -48,6 +52,18 @@ it("continues after a failed preload or missing FFI and explains both DLLs on fa
     const start = onnxLoader(windows, load);
     assert.equal(await start(async () => 42), 42);
     assert.equal(process.emitWarning, emit);
+    const signal = AbortSignal.abort();
+    await assert.rejects(
+      start(async () => signal.throwIfAborted()),
+      (e) => e === signal.reason,
+    );
+    const frozen = Object.freeze(new Error("binding failed"));
+    await assert.rejects(
+      start(async () => {
+        throw frozen;
+      }),
+      (error: Error) => error.cause === frozen && error.message.includes(dll),
+    );
     await assert.rejects(
       start(async () => {
         throw new Error("session failed");
@@ -91,4 +107,65 @@ it("only the FFI experimental warning is absent from Node output", () => {
   assert.match(result.stderr, /ExperimentalWarning: during lookup/);
   assert.match(result.stderr, /ExperimentalWarning: another feature/);
   assert.match(result.stderr, /Warning: ordinary warning/);
+});
+
+it("keeps an idle worker alive while another thread holds the runtime lock", async () => {
+  const messages: string[] = [];
+  const { exited } = await locks.request("groveindex:onnxruntime.dll", async () => {
+    const worker = new Worker(
+      `
+    const { parentPort, locks } = require("node:worker_threads");
+    import(${JSON.stringify(import.meta.resolve("../../src/onnx.ts"))}).then(({onnxLoader}) => {
+      const start = onnxLoader({ platform: "win32", arch: "x64" }, async () => {
+        parentPort.postMessage("loaded");
+      });
+      start(async () => parentPort.postMessage("opened"));
+      setImmediate(async () => {
+        const { pending } = await locks.query();
+        parentPort.postMessage(pending.some(lock => lock.name === "groveindex:onnxruntime.dll") ? "waiting" : "not queued");
+      });
+    });
+  `,
+      { eval: true },
+    );
+    const exited = once(worker, "exit");
+    worker.on("message", (message) => messages.push(message));
+    assert.deepEqual(await Promise.race([once(worker, "message"), exited]), ["waiting"]);
+    return { exited };
+  });
+  assert.deepEqual(await exited, [0]);
+  assert.deepEqual(messages, ["waiting", "loaded", "opened"]);
+});
+
+it("prepares before Whisper language detection and preserves cancellation and decode errors", async (t) => {
+  const id = "whisper-large-v3-turbo";
+  // Supply only the file sizes GroveConvert checks before returning its lazy transcriber.
+  const sizes = new Map(
+    speechModel(id).files.map((f) => [join("models", f.folder, f.path), f.bytes]),
+  );
+  const stat = t.mock.method(fs, "stat", async (path: string) => ({ size: sizes.get(path) }));
+  syncBuiltinESMExports();
+  t.after(() => {
+    stat.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const warning = t.mock.method(console, "warn", () => {});
+  const failed = onnxLoader(windows, async () => {
+    throw new Error("no FFI");
+  });
+  t.mock.method(withOnnx, "prepare", failed.prepare);
+  const whisper = await loadSpeech(id, "models");
+  assert.ok(whisper.detectLanguage);
+  const audio = { samples: new Float32Array(160), sampleRate: 16000 };
+  assert.equal(await whisper.detectLanguage(audio), undefined);
+  assert.equal(warning.mock.callCount(), 1);
+  const signal = AbortSignal.abort();
+  await assert.rejects(whisper.transcribe(audio, { signal }), (e) => e === signal.reason);
+  const broken = new Error("broken recording");
+  async function* recording() {
+    yield audio;
+    throw broken;
+  }
+  await assert.rejects(whisper.transcribe(recording()), (e) => e === broken);
+  assert.equal(broken.message, "broken recording");
 });
