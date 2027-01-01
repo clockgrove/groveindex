@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -9,10 +9,10 @@ import { after, before, describe, it } from "node:test";
 
 const repo = join(import.meta.dirname, "../..");
 
-const shared = {
-  "@clockgrove/grovestore": "^1.4.0",
-  "@clockgrove/groveconvert": "^1.11.3",
-};
+const { dependencies } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+const shared: Record<string, string> = Object.fromEntries(
+  ["@clockgrove/grovestore", "@clockgrove/groveconvert"].map((name) => [name, dependencies[name]]),
+);
 
 function pnpm(args: string[], cwd: string): void {
   const execPath = process.env.npm_execpath;
