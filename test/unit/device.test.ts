@@ -1,3 +1,4 @@
+import { withOnnx } from "../../src/onnx.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -80,7 +81,9 @@ it("unsupported hosts use CPU directly and concurrent overrides stay scoped", as
 
 it("forced CPU runs an ONNX Identity graph through Transformers.js's native runtime", async (t) => {
   const dir = await folder(t);
-  const ort = createRequire(import.meta.resolve("@huggingface/transformers"))("onnxruntime-node");
+  const ort = await withOnnx(async () =>
+    createRequire(import.meta.resolve("@huggingface/transformers"))("onnxruntime-node"),
+  );
   // ONNX IR 8, opset 13, Identity(x: float[1]) -> y: float[1].
   const identity = Buffer.from(
     "08083a370a100a017812017922084964656e746974791201675a0f0a0178120a0a08080112040a020801620f0a0179120a0a08080112040a0208014202100d",

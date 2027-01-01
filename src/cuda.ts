@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { cudaPackages, extractCuda } from "./cuda-files.ts";
 import { GroveIndexError } from "./errors.ts";
 import { hold } from "./ledger-lock.ts";
+import { runtimeEntry } from "./onnx.ts";
 import { sha256File } from "./setup.ts";
 
 const version = "1.30.0";
@@ -62,9 +63,7 @@ export const cudaHost = {
     return driver.getFunction("cuInit", { arguments: ["u32"], return: "i32" })(0) === 0;
   },
   package() {
-    const entry = createRequire(require.resolve("@huggingface/transformers")).resolve(
-      "onnxruntime-node",
-    );
+    const entry = runtimeEntry();
     const root = dirname(dirname(entry));
     return {
       dir: join(root, "bin/napi-v6/linux/x64"),

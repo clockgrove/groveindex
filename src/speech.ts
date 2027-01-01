@@ -1,3 +1,4 @@
+import { withOnnx } from "./onnx.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -76,7 +77,7 @@ export async function loadSpeech(id: string, modelsDir: string): Promise<Transcr
   assertSpeechModel(id);
   try {
     const cuda = id === "whisper-large-v3-turbo" ? await prepareCuda(modelsDir) : undefined;
-    return await loadTranscriber({
+    const transcriber = await loadTranscriber({
       model: id,
       modelsDir,
       device: cuda?.available === false ? "cpu" : currentDevice(),
@@ -86,6 +87,10 @@ export async function loadSpeech(id: string, modelsDir: string): Promise<Transcr
         void recordProvider(modelsDir, component, provider);
       },
     });
+    // Either transcribe or detectLanguage can open the first session. Keep audio and
+    // cancellation errors outside the runtime diagnostic handler.
+    await withOnnx.prepare();
+    return transcriber;
   } catch (error) {
     throw mediaError(error);
   }

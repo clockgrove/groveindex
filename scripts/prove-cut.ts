@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { AutoTokenizer } from "@huggingface/transformers";
+import { transformers } from "../src/onnx.ts";
 import { GroveIndexClient } from "../src/client.ts";
 import { createKey } from "../src/keys.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
@@ -64,6 +64,7 @@ async function tokenizerFolder(tokenizerJson: string | Buffer) {
 }
 
 async function countWith(dir: string) {
+  const { AutoTokenizer } = await transformers();
   const tokenizer = await AutoTokenizer.from_pretrained(dir, { local_files_only: true });
   return (text: string) => tokenizer.encode(text).length;
 }

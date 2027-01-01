@@ -1,3 +1,4 @@
+import { transformers } from "./onnx.ts";
 import type { PreTrainedTokenizer } from "@huggingface/transformers";
 
 export function gtePairs(
@@ -28,7 +29,7 @@ export async function scoreGte(
   limit: number,
   run: (inputs: Record<string, import("@huggingface/transformers").Tensor>) => Promise<number[]>,
 ) {
-  const { Tensor } = await import("@huggingface/transformers");
+  const { Tensor } = await transformers();
   const pairs = gtePairs(tokenizer, query, texts, limit);
   const scores = new Array<number>(pairs.length);
   for (let start = 0; start < pairs.length; start += 16) {

@@ -1,3 +1,4 @@
+import { transformers, withOnnx } from "./onnx.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { cudaHost, missingLibrary, probeCuda, type CudaStatus } from "./cuda.ts";
@@ -72,7 +73,7 @@ export async function prepareCuda(dir: string): Promise<CudaStatus | undefined> 
 
 export async function localTransformers(dir: string) {
   await prepareCuda(dir);
-  return import("@huggingface/transformers");
+  return transformers();
 }
 
 function recordPath(dir: string, key: ModelKey) {
@@ -148,12 +149,10 @@ export function modelSession<T>(
     error instanceof GroveIndexError && error.code === "model_missing";
 
   async function open(device: Provider, eager: boolean) {
-    const model = await Promise.resolve()
-      .then(() => load(device))
-      .catch((error) => {
-        if (device === "cpu" || missingModel(error)) pending = undefined;
-        throw error;
-      });
+    const model = await withOnnx(() => load(device)).catch((error) => {
+      if (device === "cpu" || missingModel(error)) pending = undefined;
+      throw error;
+    });
     if (eager) await record(modelsDir, key, device, true);
     return model;
   }

@@ -1,3 +1,4 @@
+import { transformers } from "./onnx.ts";
 import { scoreGte } from "./gte.ts";
 import { type Provider, localTransformers, modelSession, SESSION_OPTIONS } from "./device.ts";
 import { availableParallelism } from "node:os";
@@ -40,7 +41,7 @@ export async function poolText(
   mask: Tensor,
   cls: boolean,
 ): Promise<Float32Array[]> {
-  const { mean_pooling } = await import("@huggingface/transformers");
+  const { mean_pooling } = await transformers();
   const pooled = cls ? hidden.slice(null, 0, null) : mean_pooling(hidden, mask);
   const [rows, width] = pooled.dims as [number, number];
   const data = pooled.data as Float32Array;
@@ -122,7 +123,7 @@ export async function rerankerInputs(
   query: string,
   texts: string[],
 ) {
-  const { Tensor } = await import("@huggingface/transformers");
+  const { Tensor } = await transformers();
   // MiniLM uses [CLS] query [SEP] passage [SEP]. Keep up to 256 passage
   // tokens before spending the remaining window on a long query.
   const queryIds = tokenizer.encode(query);

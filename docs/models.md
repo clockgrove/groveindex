@@ -24,6 +24,8 @@ Each model has a pinned revision and a SHA-256 digest per file, and [`gidx setup
 
 ## Hardware acceleration
 
+On Windows x64, GroveIndex preloads the `onnxruntime.dll` bundled with `onnxruntime-node` so Windows uses it in place of the copy in `System32`.
+
 With the default `auto` setting, local models try the ONNX Runtime provider for the machine. Linux x64 uses CUDA (`cuda`), Windows x64 uses DirectML (`dml`) and macOS arm64 uses CoreML (`coreml`). Other platforms use `cpu`. Linux acceleration requires the ONNX Runtime CUDA provider binaries and the NVIDIA libraries they load, such as `libcublasLt.so.13`. GroveIndex looks for those libraries before it loads a model: without them it uses the CPU, and says so in one line on a machine that has an NVIDIA driver, or where `auto` was set by hand with `--device` or `GROVEINDEX_DEVICE`. This repository's pnpm configuration disables the ONNX Runtime install script that downloads those optional binaries.
 
 On Linux x64 with a working NVIDIA driver, run `gidx setup --cuda` once. Plain `gidx setup` only suggests the command when needed. The optional install downloads about 717 MB, with about 940 MB of libraries on disk plus a copy of the installed runtime. The two ONNX Runtime 1.30.0 providers come from `api.nuget.org`. NVIDIA’s cuBLAS, CUDA runtime and cuRAND libraries come from NVIDIA’s own wheels on `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`, never from GroveIndex releases. Setup verifies each file by SHA-256 and reuses verified files.
