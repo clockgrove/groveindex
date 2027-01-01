@@ -22,9 +22,10 @@ import { build, main } from "../../src/cli.ts";
 import { cudaHost, cudaHint, cudaInstalled } from "../../src/cuda.ts";
 import { cudaPackages, cudnnPackage } from "../../src/cuda-files.ts";
 import { modelSession, readProviders } from "../../src/device.ts";
-import { installCuda, probeCuda, withDevice } from "../../src/index.ts";
+import { folderStatus, installCuda, openIndex, probeCuda, withDevice } from "../../src/index.ts";
 import { GTE_RERANKER_MANIFEST } from "../../src/model-manifest.ts";
 import { modelIsInstalled } from "../../src/setup.ts";
+import { loadEmbedder } from "../../src/surface.ts";
 import { loadSpeech } from "../../src/speech.ts";
 import { hold } from "../../src/ledger-lock.ts";
 
@@ -298,6 +299,27 @@ test("CUDA media installs only missing members and gates pictures and sounds on 
   await installCuda({ modelsDir, media: true });
   assert.deepEqual(requests, []);
 
+  const args = ["--state", root, "--folder", root, "--embedder", "scripted", "status"];
+  const card = t.mock.method(cudaHost, "card");
+  for (const device of ["auto", "cpu"]) {
+    const status = await cli(...args, "--device", device, "--json");
+    assert.equal(status.code, 0, status.output);
+    assert.equal(card.mock.callCount(), 0);
+    assert.deepEqual(loaded, []);
+  }
+
+  // Open the lazy local image space without requiring the default text model.
+  const index = await openIndex({
+    backend: "local",
+    dir: join(root, "local"),
+    fields: {},
+    embedder: await loadEmbedder({ models: modelsDir }),
+  });
+  t.after(() => index.close());
+  const status = () => folderStatus(index, root, { models: modelsDir, state: root });
+  assert.equal((await withDevice("cpu", status)).cudaMedia, false);
+  assert.equal(card.mock.callCount(), 0);
+
   // Simulate a system CUDA provider without system cuDNN.
   await writeFile(join(root, provider), "provider");
   const warn = t.mock.method(console, "warn", () => {});
@@ -352,10 +374,23 @@ test("CUDA media installs only missing members and gates pictures and sounds on 
   assert.deepEqual(loaded, media);
   assert.equal(await run("siglip2"), "cuda");
   assert.equal(await run("clap"), "cuda");
-  const args = ["--state", root, "--folder", root, "--embedder", "scripted", "status"];
+  assert.deepEqual(loaded, media);
+  card.mock.resetCalls();
   assert.equal(JSON.parse((await cli(...args, "--json")).output).cudaMedia, true);
   assert.match((await cli(...args)).output, /CUDA for pictures and sounds: available/);
+  assert.equal(
+    JSON.parse((await cli(...args, "--device", "cpu", "--json")).output).cudaMedia,
+    false,
+  );
+  assert.equal(card.mock.callCount(), 0);
+  assert.equal((await withDevice("auto", status)).cudaMedia, true);
+  assert.ok(card.mock.callCount() > 0);
+  assert.deepEqual(loaded, media);
+  await writeFile(graph, Buffer.alloc((await readFile(graph)).length));
+  assert.equal(await run("clap"), "cpu");
   await rm(graph);
+  assert.equal(JSON.parse((await cli(...args, "--json")).output).cudaMedia, false);
+  assert.equal((await probeCuda(modelsDir)).media, false);
   cudaHost.cudnn = () => true;
   assert.equal((await probeCuda(modelsDir)).media, true);
 });
@@ -411,6 +446,7 @@ test("setup --cuda selects six members, reuses them and preloads the private run
   assert.equal(await session.run((p) => p), "cuda");
   assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "models", media: false });
   assert.equal(await cudaHint(modelsDir), undefined);
+  assert.deepEqual(loaded, preload);
   const args = ["--state", root, "--folder", root, "--embedder", "scripted"];
   const status = await cli(...args, "status", "--json");
   assert.equal(status.code, 0, status.output);

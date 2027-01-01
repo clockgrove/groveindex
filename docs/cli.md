@@ -500,7 +500,7 @@ local text: Bekko text model 44f0b8af0f487acd0ccf1a7cb7ae7a29a6dfc09c
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
 
-`gidx status` shows whether CUDA can run pictures and sounds (`cudaMedia` in JSON). The `cuda` flag reports the base files in the models folder.
+`gidx status` shows whether CUDA can run pictures and sounds (`cudaMedia` in JSON). The `cuda` flag reports the base files in the models folder. With the CPU selected, `cudaMedia` is false. Without a local SigLIP 2 or CLAP space, status skips the CUDA probe and reports true only for cuDNN already loaded by GroveIndex for this models folder.
 
 `gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider. Parakeet and Silero mark accelerator requests as `(requested, unverified)` because Sherpa can silently switch to CPU.
 

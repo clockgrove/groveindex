@@ -186,6 +186,27 @@ export function missingLibrary(error: unknown) {
   return match?.[0];
 }
 
+// Retain only the last successful load of each set. Check inode and change
+// time as well as size so a replacement still has to pass verification.
+async function snapshot(paths: string[]) {
+  return Promise.all(
+    paths.map(async (path) => {
+      const info = await stat(path, { bigint: true }).catch(() => undefined);
+      if (!info?.isFile()) return;
+      return {
+        size: Number(info.size),
+        key: `${path}:${info.dev}:${info.ino}:${info.ctimeNs}:${info.size}`,
+      };
+    }),
+  );
+}
+
+function unchanged(files: Awaited<ReturnType<typeof snapshot>>, keys: string[] | undefined) {
+  return keys?.length === files.length && files.every((file, i) => file && file.key === keys[i]);
+}
+
+let baseKeys: string[] | undefined;
+let verifiedMedia: { dir: string; keys?: string[] } | undefined;
 let active: string | undefined;
 export async function probeCudaBase(modelsDir: string): Promise<CudaBaseStatus> {
   const needs = requirement();
@@ -221,6 +242,12 @@ export async function probeCudaBase(modelsDir: string): Promise<CudaBaseStatus> 
       };
     // A models directory can be replaced between installation and use. Verify before executing native code.
     const files = cudaPackages.flatMap((p) => p.files);
+    const state = await snapshot([
+      ...files.map((f) => join(dir, f.name)),
+      join(dir, runtime),
+      join(pkg.dir, runtime),
+    ]);
+    if (active === dir && unchanged(state, baseKeys)) return { available: true, source: "models" };
     const invalid = await Promise.all(
       files.map(async (f) => (await sha256File(join(dir, f.name))) !== f.sha256),
     );
@@ -236,6 +263,7 @@ export async function probeCudaBase(modelsDir: string): Promise<CudaBaseStatus> 
       cudaHost.load(path);
       if (name === runtime) active = dir;
     }
+    baseKeys = state.map((file) => file?.key ?? "");
     return { available: true, source: "models" };
   } catch (error) {
     return {
@@ -255,15 +283,15 @@ export async function mediaFailure(modelsDir: string): Promise<string | undefine
   );
   if (loaded && dirname(loaded) !== dir)
     return "cuDNN already loaded from another folder, restart to switch";
-  if (!loaded && cudaHost.cudnn()) return;
-  const sizes = await Promise.all(
-    files.map(async (file) => {
-      const info = await stat(join(dir, file.name)).catch(() => undefined);
-      return info?.isFile() ? info.size : undefined;
-    }),
-  );
-  if (sizes.every((size) => size === undefined)) return "no libcudnn.so for its convolutions";
-  const missing = files.find((file, i) => sizes[i] !== file.bytes);
+  if (!loaded && cudaHost.cudnn()) {
+    verifiedMedia = { dir };
+    return;
+  }
+  const state = await snapshot(files.map((file) => join(dir, file.name)));
+  if (unchanged(state, verifiedMedia?.keys)) return;
+  verifiedMedia = undefined;
+  if (state.every((file) => !file)) return "no libcudnn.so for its convolutions";
+  const missing = files.find((file, i) => state[i]?.size !== file.bytes);
   if (missing) return missing.name + " missing or wrong size";
   const hashes = await Promise.all(files.map((file) => sha256File(join(dir, file.name))));
   const bad = files.find((file, i) => hashes[i] !== file.sha256);
@@ -279,9 +307,23 @@ export async function mediaFailure(modelsDir: string): Promise<string | undefine
       return name + " could not load";
     }
   }
+  verifiedMedia = { dir, keys: state.map((file) => file?.key ?? "") };
 }
 
 export type CudaStatus = CudaBaseStatus & { media: boolean };
+
+// Without local media models, status can report a previous load but must
+// not initialize the driver or load any libraries itself.
+export async function knownCudaMedia(modelsDir: string) {
+  const dir = folder(modelsDir);
+  const verified = verifiedMedia;
+  if (verified?.dir !== dir) return false;
+  if (!verified.keys) return true;
+  return unchanged(
+    await snapshot(cudnnPackage.files.map((file) => join(dir, file.name))),
+    verified.keys,
+  );
+}
 
 /** Checks CUDA and cuDNN without importing Transformers or opening a model. */
 export async function probeCuda(modelsDir: string): Promise<CudaStatus> {

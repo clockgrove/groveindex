@@ -41,8 +41,8 @@ import {
   MODEL_MANIFEST,
   type ModelManifest,
 } from "./model-manifest.ts";
-import { cudaInstalled, probeCuda } from "./cuda.ts";
-import { readProviders } from "./device.ts";
+import { cudaInstalled, knownCudaMedia, probeCuda } from "./cuda.ts";
+import { currentDevice, readProviders } from "./device.ts";
 import { loadClap } from "./clap.ts";
 import {
   chooseSpeech,
@@ -144,8 +144,8 @@ export const folderOptions = (g: FolderOptions): FolderOptions => ({
 
 const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
   checkOwn("index", index);
-  const { fields, convertWith, removeSecrets } = await index.describe(readOptions());
-  return folderSource(folder, {
+  const { fields, convertWith, removeSecrets, spaces } = await index.describe(readOptions());
+  const source = folderSource(folder, {
     sidecarFields: fields,
     ...(removeSecrets && { removeSecrets }),
     stateDir: o.state ?? defaultStateDir(),
@@ -157,6 +157,7 @@ const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) =
     ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
     ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
   });
+  return { source, spaces };
 };
 
 /** The fields the surface's index declares: those of a folder's documents, a feed's episodes and a web page's. */
@@ -524,7 +525,7 @@ export async function indexFolder(
   folder: string,
   { rebuild, wait, ...o }: SyncChoices & FolderOptions = {},
 ): Promise<SourceSyncResult> {
-  const source = await folderSourceFor(index, folder, o);
+  const { source } = await folderSourceFor(index, folder, o);
   return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
 
@@ -538,7 +539,7 @@ export async function pendingFolder(
   { rebuild, ...o }: { rebuild?: boolean } & FolderOptions & ReadOptions = {},
 ): Promise<PendingResult> {
   return withDeadline(o, async () => {
-    const source = await folderSourceFor(index, folder, o);
+    const { source } = await folderSourceFor(index, folder, o);
     return pendingSource(index, source, {
       ...readOptions(),
       ...(rebuild !== undefined && { rebuild }),
@@ -723,7 +724,14 @@ export async function folderStatus(
       retention: theirRetention,
       ...status
     } = await index.status({ ...readOptions(), ...(checkDrift === true && { checkDrift }) });
-    const source = await folderSourceFor(index, folder, o);
+    const { source, spaces } = await folderSourceFor(index, folder, o);
+    const localMedia =
+      status.backend !== "server" &&
+      spaces.some(
+        (space) =>
+          !space.hosted && (space.id === MODEL_MANIFEST.id || space.id === CLAP_MANIFEST.id),
+      );
+    const modelsDir = o.models ?? defaultModelsDir();
     checkDeadline();
     const decoders = source.decoders?.();
     checkDeadline();
@@ -748,10 +756,12 @@ export async function folderStatus(
       ...(conversion !== undefined && { conversion }),
       ...(retention.length > 0 && { retention }),
       ...(captureServices.length > 0 && { captureServices }),
-      cuda: await cudaInstalled(o.models ?? defaultModelsDir()),
-      cudaMedia: (await probeCuda(o.models ?? defaultModelsDir())).media,
-      providers: await readProviders(o.models ?? defaultModelsDir()),
-      baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
+      cuda: await cudaInstalled(modelsDir),
+      cudaMedia:
+        currentDevice() !== "cpu" &&
+        (localMedia ? (await probeCuda(modelsDir)).media : await knownCudaMedia(modelsDir)),
+      providers: await readProviders(modelsDir),
+      baseline: await baselineReadiness(modelsDir, {
         ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
         ...(o.speech !== undefined && { speech: o.speech }),
       }),
