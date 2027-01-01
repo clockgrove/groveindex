@@ -133,12 +133,13 @@ GroveIndex pins these local models and checks each download by hash.
 | BGE base (`bge-base-en-v1.5`, 768 dimensions, English) | none | [the words of a search](hosted.md#words-embedded-on-the-server) beside `cloudflare/baai/bge-base-en-v1.5` | the server images |
 | MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`) | `loadReranker` | `reranker` for the first ten documents | `gidx setup` |
 | CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions) | `loadClap` | an entry in `spaces`: audio and text, so words find a sound | `gidx setup` |
-| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech` | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup` |
+| Cohere Transcribe 2.0 Nano (`cohere-transcribe-2.0-nano`) | `loadSpeech` | `transcriber` for speech to `transcript` views | `gidx setup` |
+| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech` | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup --speech parakeet-tdt-0.6b-v3` |
 | Whisper large-v3-turbo (`whisper-large-v3-turbo`) | `loadSpeech` | `transcriber`: speech to `transcript` views | `gidx setup --speech whisper-large-v3-turbo` |
 
 - **`gidx` chooses the models for you.** Its default index requires Bekko, and it adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as [Library](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields.
 - **An index belongs to its embedders.** An index made with another text model, or before an audio model was added, must be rebuilt.
-- **Speech.** [Recordings are taken to be in English](models.md#the-language-of-recordings), or another European language, unless you choose Whisper, which transcribes in the collection's `language` or detects each recording's. Parakeet cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript.
+- **Speech.** [Nano covers 14 languages](models.md#the-language-of-recordings) on the CPU. Choose Parakeet for other European languages or Whisper for the rest. Parakeet cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript.
 - **Video.** A video's frames are image views, and its audio track goes through the same audio and speech paths.
 - **Your own models.** You can pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 

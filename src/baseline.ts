@@ -19,7 +19,13 @@ import {
 import { assertSupportedPlatform } from "./platform.ts";
 import { modelFolder, setupModel, sha256File } from "./setup.ts";
 import { unpackFile } from "./unpack.ts";
-import { chosenSpeech, speechManifests, speechModel } from "./speech.ts";
+import {
+  chosenSpeech,
+  defaultSpeechModel,
+  recordedSpeech,
+  speechManifests,
+  speechModel,
+} from "./speech.ts";
 import { playwrightInstaller } from "./web/setup.ts";
 import { BASELINE_PIECES, BASELINE_TITLES, FFMPEG_RELEASE, ffmpegPathFor } from "./pieces.ts";
 
@@ -221,17 +227,36 @@ async function speechPin(
   modelsDir: string,
   pins: BaselinePins,
   override: string | undefined,
+  select: (dir: string) => Promise<string>,
 ): Promise<{ manifests: ModelManifest[]; title: string }> {
   if (pins.models.speech !== undefined) {
     return { manifests: pins.models.speech, title: BASELINE_TITLES.speech };
   }
-  const id = override ?? (await chosenSpeech(modelsDir));
+  const id = override ?? (await select(modelsDir));
   return { manifests: speechManifests(id), title: speechModel(id).title };
 }
 
 async function manifestPresent(dir: string, m: ModelManifest): Promise<boolean> {
   for (const f of m.files) if ((await sizeOf(join(dir, f.path))) !== f.bytes) return false;
   return true;
+}
+
+async function speechPresent(modelsDir: string, manifests: ModelManifest[]): Promise<boolean> {
+  for (const m of manifests) {
+    if (!(await manifestPresent(modelFolder(modelsDir, m), m))) return false;
+  }
+  return true;
+}
+
+/** Earlier setups installed Parakeet without recording it. Keep using it until setup installs Nano. */
+export async function runtimeSpeech(modelsDir: string): Promise<string> {
+  const recorded = await recordedSpeech(modelsDir);
+  if (recorded) return recorded;
+  const previous = "parakeet-tdt-0.6b-v3";
+  return (await speechPresent(modelsDir, speechManifests(previous))) &&
+    !(await speechPresent(modelsDir, speechManifests(defaultSpeechModel)))
+    ? previous
+    : defaultSpeechModel;
 }
 
 export async function baselineReadiness(
@@ -254,14 +279,10 @@ export async function baselineReadiness(
       path: dir,
     };
   }
-  const speech = await speechPin(modelsDir, pins, options.speech);
+  const speech = await speechPin(modelsDir, pins, options.speech, runtimeSpeech);
   const first = speech.manifests[0] as ModelManifest;
-  let speechInstalled = true;
-  for (const m of speech.manifests) {
-    if (!(await manifestPresent(modelFolder(modelsDir, m), m))) speechInstalled = false;
-  }
   pieces.speech = {
-    installed: speechInstalled,
+    installed: await speechPresent(modelsDir, speech.manifests),
     version: first.revision,
     bytes: speech.manifests.reduce((n, m) => n + manifestBytes(m), 0),
     title: speech.title,
@@ -449,7 +470,7 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
   }
   const say = options.onProgress ?? (() => {});
   const download = options.download ?? pinnedDownload(modelsDir);
-  const speech = await speechPin(modelsDir, pins, options.speech);
+  const speech = await speechPin(modelsDir, pins, options.speech, chosenSpeech);
   const models: [string, string, ModelManifest[]][] = [
     ["siglip2", BASELINE_TITLES.siglip2, [pins.models.siglip2]],
     ["text", BASELINE_TITLES.text, [pins.models.text]],

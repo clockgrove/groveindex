@@ -51,7 +51,7 @@ The index lives in `notes/.gidx/`.
 ## Search your own media
 
 ```sh
-gidx setup                       # once: the local models, FFmpeg and a browser, about 2.3 GB
+gidx setup                       # once: the local models, FFmpeg and a browser, about 2.2 GB
 gidx index ~/photos              # any folder; run it again after changes
 gidx find red lantern at night --folder ~/photos
 ```
@@ -109,7 +109,7 @@ gidx index --sitemap https://example.com/sitemap.xml
 gidx find-public red lantern --licence cc0       # openly licensed images, sounds and videos
 ```
 
-- **Speech is taken to be in English or another European language.** For any other language, such as Japanese or Arabic, run `gidx setup --speech whisper-large-v3-turbo`, a 3 GB download. See [the language of recordings](docs/models.md#the-language-of-recordings).
+- **Speech runs on the CPU.** The default, Cohere Transcribe 2.0 Nano (`cohere-transcribe-2.0-nano`, 547 MB, Apache-2.0), covers Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese and Chinese. For other European languages run `gidx setup --speech parakeet-tdt-0.6b-v3` (673 MB, CC BY 4.0 with MIT-licensed Silero VAD). For the rest run `gidx setup --speech whisper-large-v3-turbo` (3.0 GB, MIT). Then run `gidx index`. See [the language of recordings](docs/models.md#the-language-of-recordings).
 - **Scanned PDFs and images are read by OCR**, in English, with no extra setup. Documents are converted through [GroveConvert](https://github.com/clockgrove/groveconvert).
 - **Public hits stay apart from your index** until you save one, with its licence and attribution beside it. See [`gidx find-public`](docs/cli.md#gidx-find-public).
 - **Feeds and web pages** have their options in [podcast feeds](docs/cli.md#podcast-feeds) and [index web pages](docs/cli.md#index-web-pages).
@@ -338,11 +338,11 @@ A key is read only from the environment variable you name. [Hosted embedders](do
 
 ## Requirements
 
-- **About 2.3 GB of disk for the local models**, FFmpeg and a headless browser, or 4.6 GB with Whisper. `gidx setup` installs them once, pinned by version and checked by sha256. [Local models](docs/models.md) names each with its size and licence.
+- **About 2.2 GB of disk for the local models**, FFmpeg and a headless browser, or about 2.3 GB with Parakeet or 4.6 GB with Whisper. `gidx setup` installs them once, pinned by version and checked by sha256. [Local models](docs/models.md) names each with its size and licence.
 - **Node 26 or later.** On an older one `gidx` says so and exits.
 - **Stable within a major version.** [Versions](docs/concepts.md#versions) says what that covers.
 - **Linux, macOS on Apple silicon, or Windows.** On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
-- **A GPU is optional.** On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 484 MB for text and 408 MB more for pictures and sounds. These NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. `npm install` brings ONNX Runtime's CUDA provider. Where install scripts are off, setup downloads it from `api.nuget.org` (229 MB). Use `gidx setup --no-cuda` to skip these files. The models try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere or if acceleration fails. `GROVEINDEX_DEVICE=cpu` forces the CPU. With a card, `--reranker gte-reranker-modernbert-base` puts the right passage first more often (see [Reranking](docs/models.md#reranking)).
+- **A GPU is optional.** On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 484 MB for text and 408 MB more for pictures and sounds. These NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. `npm install` brings ONNX Runtime's CUDA provider. Where install scripts are off, setup downloads it from `api.nuget.org` (229 MB). Use `gidx setup --no-cuda` to skip these files. Nano always runs on the CPU. Models with acceleration support try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere or if acceleration fails. `GROVEINDEX_DEVICE=cpu` forces the CPU. With a card, `--reranker gte-reranker-modernbert-base` puts the right passage first more often (see [Reranking](docs/models.md#reranking)).
 
 ## Documentation
 
@@ -367,7 +367,7 @@ GroveIndex turns media into something you can search, and these projects do much
 
 - **Search and storage:** [LanceDB](https://github.com/lancedb/lancedb) holds the index and searches its words and vectors. [GroveStore](https://github.com/clockgrove/grovestore) lets a server read files you keep in a folder or a bucket.
 - **Reading files:** [GroveConvert](https://github.com/clockgrove/groveconvert) turns documents, email and speech into text with page numbers and times. Its README [names the parsers it uses](https://github.com/clockgrove/groveconvert#built-on). [FFmpeg](https://ffmpeg.org) decodes audio and video.
-- **Models:** [SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224) by Google (images), [CLAP](https://huggingface.co/laion/clap-htsat-unfused) by LAION (sound), [Bekko](https://huggingface.co/hotchpotch/bekko-embedding-v1-a25m) by Yuichi Tateno (text), and [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA with [Silero VAD](https://github.com/snakers4/silero-vad), or [Whisper](https://github.com/openai/whisper) by OpenAI (speech).
+- **Models:** [SigLIP 2](https://huggingface.co/google/siglip2-base-patch16-224) by Google (images), [CLAP](https://huggingface.co/laion/clap-htsat-unfused) by LAION (sound), [Bekko](https://huggingface.co/hotchpotch/bekko-embedding-v1-a25m) by Yuichi Tateno (text), Cohere Transcribe 2.0 Nano by Cohere, [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA with [Silero VAD](https://github.com/snakers4/silero-vad), or [Whisper](https://github.com/openai/whisper) by OpenAI (speech).
 - **Running the models:** [Transformers.js](https://github.com/huggingface/transformers.js) by Hugging Face, [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [ONNX Runtime](https://github.com/microsoft/onnxruntime).
 - **Web pages and feeds:** [Playwright](https://playwright.dev) captures pages in a headless Chromium, [htmlparser2](https://github.com/fb55/htmlparser2) reads sitemaps, and [Feedsmith](https://github.com/macieklamberski/feedsmith) reads podcast feeds.
 - **Agents and servers:** the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [Hono](https://hono.dev).

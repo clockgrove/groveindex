@@ -3,7 +3,7 @@
 Which models run on your machine, what each is for, and when to choose another: a reranker, a speech model for other languages, or the CPU in place of an accelerator.
 
 ```sh
-gidx setup     # installs them all, once
+gidx setup     # installs the baseline with the chosen speech model
 gidx status    # says which are installed, and which processor each last ran on
 ```
 
@@ -12,7 +12,8 @@ gidx status    # says which are installed, and which processor each last ran on
 | SigLIP 2 (`siglip2-base`) | Matches images to words and to example images | 768 | 690 MB | Apache 2.0 |
 | Bekko (`bekko-embedding-v1-a25m`) | Finds [document and transcript passages](#documents-and-transcripts) by meaning, in more than 100 languages | 384 | 234 MB | MIT |
 | CLAP (`clap-htsat-unfused`) | Matches sound to words and to example recordings | 512 | 246 MB | Apache 2.0 |
-| Parakeet TDT 0.6B v3, the default [speech model](#the-language-of-recordings) | Transcribes English and 24 other European languages | none | 0.7 GB | CC BY 4.0 |
+| Cohere Transcribe 2.0 Nano, the default [speech model](#the-language-of-recordings) | Transcribes 14 languages on the CPU | none | 547 MB | Apache-2.0 |
+| Parakeet TDT 0.6B v3, when chosen | Transcribes 25 European languages | none | 673 MB | CC BY 4.0 |
 | Whisper large-v3-turbo, when chosen | Transcribes other languages | none | 3.0 GB | MIT |
 | MiniLM cross-encoder, [only when named](#reranking) | Reranks the first hits of a words search, in English | none | 24 MB | Apache 2.0 |
 
@@ -26,7 +27,7 @@ Each model has a pinned revision and a SHA-256 digest per file, and [`gidx setup
 
 On Windows x64, GroveIndex preloads the `onnxruntime.dll` bundled with `onnxruntime-node` so Windows uses it in place of the copy in `System32`.
 
-With the default `auto` setting, local models try the ONNX Runtime provider for the machine. Linux x64 uses CUDA (`cuda`), Windows x64 uses DirectML (`dml`) and macOS arm64 uses CoreML (`coreml`). Other platforms use `cpu`. Linux acceleration requires the ONNX Runtime CUDA provider binaries and the NVIDIA libraries they load, such as `libcublasLt.so.13`. GroveIndex looks for those libraries before it loads a model: without them it uses the CPU, and says so in one line on a machine that has an NVIDIA driver, or where `auto` was set by hand with `--device` or `GROVEINDEX_DEVICE`. This repository's pnpm configuration disables the ONNX Runtime install script that downloads those optional binaries.
+All three speech models work on the CPU. Nano always runs there, even with `--device auto`. With the default `auto` setting, models that support acceleration try the ONNX Runtime provider for the machine. Linux x64 uses CUDA (`cuda`), Windows x64 uses DirectML (`dml`) and macOS arm64 uses CoreML (`coreml`). Other platforms use `cpu`. Linux acceleration requires the ONNX Runtime CUDA provider binaries and the NVIDIA libraries they load, such as `libcublasLt.so.13`. GroveIndex looks for those libraries before it loads a model: without them it uses the CPU, and says so in one line on a machine that has an NVIDIA driver, or where `auto` was set by hand with `--device` or `GROVEINDEX_DEVICE`. This repository's pnpm configuration disables the ONNX Runtime install script that downloads those optional binaries.
 
 On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 484 MB for text and 408 MB more for pictures and sounds. These NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. `npm install` brings ONNX Runtime's CUDA provider. Where install scripts are off, setup downloads it from `api.nuget.org` (229 MB). The text libraries take about 950 MB on disk plus a copy of the installed runtime. The extra download is cuDNN 9.29.0.40 by byte ranges (498 MB for the whole wheel, 766 MB on disk). Use `gidx setup --no-cuda` to skip both downloads. Setup checks SHA-256 digests and fetches only missing or damaged files.
 
@@ -40,13 +41,13 @@ GroveIndex uses system cuDNN when available. Otherwise it verifies all seven fil
 
 **Sharing the folder.** Another package can reuse `<modelsDir>/cuda/1.31.1/`. Use the same `--models` or `GROVEINDEX_MODELS` location, by default `<state>/models` (normally `~/.cache/groveindex/models` on Linux). When the system provides no CUDA libraries, setup installs the six files in [cudaPackages](../src/cuda-files.ts) and the seven in `cudnnPackage` at their pinned sizes and SHA-256 digests, plus `libonnxruntime.so.1` identical to the runtime in `onnxruntime-node` 1.31.1. A shared folder may contain fewer files. Ignore staging directories. Run `gidx setup` in the receiving process’s environment to fill any gaps its system libraries leave.
 
-GroveConvert chooses the device for Whisper. Whisper also needs cuDNN to run on the card. GroveIndex loads the copy in the models folder only when checking or using CUDA for pictures and sounds. For reliable CUDA use with Whisper, install cuDNN on the system. If Whisper cannot find cuDNN with the models folder’s CUDA libraries, it prints a one-line warning and falls back to the CPU.
+GroveConvert chooses the device for Whisper. Optional CUDA acceleration for Whisper uses cuDNN. GroveIndex loads the copy in the models folder only when checking or using CUDA for pictures and sounds. For reliable CUDA use with Whisper, install cuDNN on the system. If Whisper cannot find cuDNN with the models folder’s CUDA libraries, it prints a one-line warning and falls back to the CPU.
 
-Parakeet and Silero use Sherpa's separate runtime. In `gidx status --json`, `cuda` is true when the models folder contains the private runtime and provider files and each base CUDA dependency is either in that folder or loadable from the system by the status process. Check `providers` for actual model use.
+Only Parakeet and its Silero VAD need `sherpa-onnx-node`. In `gidx status --json`, `cuda` is true when the models folder contains the private runtime and provider files and each base CUDA dependency is either in that folder or loadable from the system by the status process. Check `providers` for actual model use.
 
 If the accelerated provider fails to load or run, GroveIndex warns, retries on CPU and keeps that model on CPU for the rest of its session. Set `GROVEINDEX_DEVICE=cpu` to force CPU or pass `--device cpu` for one command. Use `--device auto` to override the environment setting.
 
-`gidx status --json` and MCP `status` report the last recorded session provider for each model in the models folder under `providers`. Loading a model can fill a missing record but only inference replaces it. A missing observation is `null`. If writing fails, GroveIndex warns that status may be stale and continues inference. Individual operations can still run on CPU. For Parakeet and Silero, an accelerator value such as `coreml (requested, unverified)` means Sherpa accepted the request but may have switched to CPU internally.
+`gidx status --json` and MCP `status` report the last recorded session provider for each model in the models folder under `providers`. After Nano runs, `providers.cohere` reads `cpu`. Loading a model can fill a missing record but only inference replaces it. A missing observation is `null`. If writing fails, GroveIndex warns that status may be stale and continues inference. Individual operations can still run on CPU. For Parakeet and Silero, an accelerator value such as `coreml (requested, unverified)` means Sherpa accepted the request but may have switched to CPU internally.
 
 ## Documents and transcripts
 
@@ -138,7 +139,7 @@ A result names the service in `reranked.by`. When it fails or takes more than fi
 
 ## Images, sound and speech
 
-SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for Bekko. A words query can search all these spaces in one request.
+SigLIP 2 matches images to words and example images. CLAP matches sound to words. The chosen speech model transcribes speech into time-anchored passages for Bekko. A words query can search all these spaces in one request.
 
 In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Hosted spaces remain optional.
 
@@ -150,15 +151,19 @@ Changing the text model means a rebuild. The [language bench](bench.md#language-
 
 ## The language of recordings
 
-Recordings are taken to be in English by default. The default speech model, Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, 0.7 GB), also covers [24 other European languages](https://github.com/clockgrove/groveconvert/blob/main/docs/media.md#speech-models). For any other language, such as Japanese or Arabic, choose Whisper (`whisper-large-v3-turbo`, 3.0 GB), which detects each recording's language:
+With no recorded choice, `gidx setup` installs Cohere Transcribe 2.0 Nano (`cohere-transcribe-2.0-nano`, 547 MB, Apache-2.0) in 12 files. Nano covers Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese and Chinese. Setup keeps a Parakeet or Whisper choice recorded in `speech.json`. If an earlier setup installed Parakeet without recording a choice, indexing and status use it until you install Nano.
+
+Outside Nano’s 14 languages, Parakeet covers Bulgarian, Croatian, Czech, Danish, Estonian, Finnish, Hungarian, Latvian, Lithuanian, Maltese, Romanian, Russian, Slovak, Slovenian, Swedish and Ukrainian. Choose Whisper for the rest. To switch, run one of these commands.
 
 ```sh
+gidx setup --speech cohere-transcribe-2.0-nano
+gidx setup --speech parakeet-tdt-0.6b-v3
 gidx setup --speech whisper-large-v3-turbo
 ```
 
-`gidx setup` lists each speech model with its size and languages, and `gidx status` names the one in use. On a server, set `GROVEINDEX_SPEECH=whisper-large-v3-turbo` and restart it. The full container image already holds both models.
+`gidx setup` lists each speech model with its size and languages, and `gidx status` names the one in use. On a server, set `GROVEINDEX_SPEECH=whisper-large-v3-turbo` and restart it. The full container image already holds all three models.
 
-Parakeet writes wrong words for a language it does not know. It usually notices, and then GroveIndex leaves the words out of the index and reports the recording: `gidx index` indexes it by its sound, name and fields and lists it as not fully read, while `gidx put` and a job refuse it with `unsupported_media`. A short recording, or one that mixes languages, can go unnoticed.
+When a model reports an unsupported language, GroveIndex leaves the words out of the index and reports the recording. `gidx index` indexes it by its sound, name and fields and lists it as not fully read, while `gidx put` and a job refuse it with `unsupported_media`. A short recording, or one that mixes languages, can go unnoticed.
 
 After you change the speech model or the collection's `--language`, the recordings already indexed are out of date, and `gidx status` counts them:
 

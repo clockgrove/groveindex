@@ -96,7 +96,7 @@ Each group below has a table of its options. [Hosted embedders](hosted.md) and [
 | `--scene-threshold <x>` | `0.4` | The scene-change threshold for video frames, above 0 and below 1. Higher keeps fewer frames. |
 | `--frame-every <seconds>` | `10` | The longest gap between kept video frames, so a still shot still yields frames. |
 | `--language <code>` | detected per document | The language of the collection's speech, such as `fr`. Without it, Whisper detects each recording's. A language the speech model does not know is reported, and its words are not indexed. |
-| `--speech <id>` | the recorded choice, else `parakeet-tdt-0.6b-v3` | The [speech model](models.md#the-language-of-recordings): `parakeet-tdt-0.6b-v3`, for English and other European languages, or `whisper-large-v3-turbo` for any other. At `gidx setup` it records the choice in `<models>/speech.json` and installs that model; on other commands it picks the model for that run. |
+| `--speech <id>` | the recorded choice, else `cohere-transcribe-2.0-nano` | The [speech model](models.md#the-language-of-recordings): Nano for 14 languages, `parakeet-tdt-0.6b-v3` for other European languages or `whisper-large-v3-turbo` for the rest. At `gidx setup` it records the choice in `<models>/speech.json` and installs that model; on other commands it picks the model for that run. |
 
 ### What may leave the machine
 
@@ -165,7 +165,8 @@ gidx setup                                  # the whole local baseline
 gidx setup --json                           # the same, as JSON
 gidx setup --reranker gte-reranker-modernbert-base  # install only the optional reranker
 gidx setup --no-cuda                        # skip NVIDIA downloads
-gidx setup --speech whisper-large-v3-turbo  # for speech in a language other than the European ones
+gidx setup --speech parakeet-tdt-0.6b-v3  # other European languages
+gidx setup --speech whisper-large-v3-turbo  # the rest
 gidx setup --no-local-models                # FFmpeg and the browser alone, for a hosted embedder
 gidx setup --channel chrome                 # capture web pages with an installed Chrome
 gidx setup --connect ws://host:3000/        # a Playwright browser server
@@ -184,15 +185,15 @@ On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads ab
 | `text` | Bekko text model | `hotchpotch/bekko-embedding-v1-a25m`, at a pinned commit | 233,712,076 bytes | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
 | `reranker` | MiniLM cross-encoder | `Xenova/ms-marco-MiniLM-L-6-v2`, at a pinned commit | 23,856,961 bytes | the same hosts |
 | `clap` | CLAP audio and text model | pinned commit | 246,243,365 bytes | the same hosts |
-| `speech` | the speech model `--speech` names: Parakeet TDT 0.6B v3 with Silero VAD (default), or Whisper large-v3-turbo | pinned commits | Parakeet 671,607,391 plus Silero VAD 1,807,522 = 673,414,913 bytes; Whisper 2,991,020,839 bytes | `huggingface.co` and its CDN |
+| `speech` | the speech model `--speech` names, Cohere Transcribe 2.0 Nano (default), Parakeet TDT 0.6B v3 with Silero VAD, or Whisper large-v3-turbo | pinned commits | Nano 547,274,039 bytes, Parakeet 671,607,391 plus Silero VAD 1,807,522 = 673,414,913 bytes; Whisper 2,991,020,839 bytes | `huggingface.co` and its CDN, GitHub releases for Nano and Parakeet |
 | `ffmpeg` | the FFmpeg build for this platform, unpacked | 9.1 | primary / fallback in bytes, linux-x64 145,953,296 / 91,892,352, linux-arm64 121,894,384 / 60,454,184, macOS arm64 66,848,272, Windows x64 110,590,976 / 138,398,208 (a 29 to 179 MB download) | `github.com` releases served by `release-assets.githubusercontent.com` for Linux and Windows, `ffmpeg.martin-riedl.de` for macOS and Linux |
 | `browser` | the Chromium headless shell, into `<models>/browsers` | Chrome for Testing 161.0.8219.4 (Playwright revision 1260) | on disk: linux-x64 304,187,483; linux-arm64 300,806,374; macOS arm64 220,507,190; Windows x64 339,175,159 bytes (a 108 to 146 MB download) | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com` |
 
-Recordings are taken to be in English by default. The default speech model also covers other European languages; for any other language run `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`, which hears the recordings already indexed again. Setup lists each speech model with its size and languages, and [The language of recordings](models.md#the-language-of-recordings) says more.
+Nano transcribes 14 languages on the CPU. Setup keeps your recorded choice. An earlier Parakeet install without a recorded choice stays in use until you install Nano. After switching, run `gidx index` to transcribe existing recordings again. Setup lists each speech model with its size and languages, and [The language of recordings](models.md#the-language-of-recordings) says more.
 
-Before NVIDIA files, these pieces take about 2.3 GB on disk, or 4.6 GB with Whisper.
+Before NVIDIA files, these pieces take about 2.2 GB on disk with Nano, 2.3 GB with Parakeet or 4.6 GB with Whisper.
 
-- **Downloads.** A model file comes from Hugging Face and, when that host fails, from the mirror on this repository's GitHub releases. The speech models have no mirror. A file already present with the right hash is skipped.
+- **Downloads.** Setup tries Hugging Face first. GroveConvert mirrors Nano and Parakeet with Silero VAD on GitHub releases. Whisper has no mirror. GroveIndex mirrors the remaining models. Setup skips files with the right hash.
 - **FFmpeg.** The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). When you name another executable, setup checks it and reports it as the `ffmpeg` piece. If it is missing or unusable, correct the path or remove the override and run setup again. Windows x64 FFmpeg is also used on Windows on Arm. On Linux, setup tries BtbN (LGPL) first and Martin Riedl (built with `--enable-gpl` and `--enable-nonfree`) if the download fails. On Windows it tries GyanD (GPL) then BtbN (LGPL). On macOS arm64 only Martin Riedl (GPL) is available. If that download fails, install your own, for example with `brew install ffmpeg`, then run `gidx setup --ffmpeg "$(command -v ffmpeg)"`.
   Each publisher supplies its own archive. Setup checks the archive and executable against that build's SHA-256 hashes. A mismatch stops setup immediately. Status recognizes either build and setup reuses a verified installation. The weekly Model mirror check probes every address without republishing FFmpeg.
 - **Browser.** Its executable is pinned by sha256 per platform and checked after install.
@@ -502,7 +503,7 @@ retention embedder openrouter/google/gemini-embedding-2: zero
 
 On Linux x64 with an NVIDIA card, `baseline cuda` covers text, pictures and sounds, including system libraries. It is optional and does not affect `ready`. In JSON, `cuda` is true when the models folder contains the private runtime and provider files and each base CUDA dependency is either in that folder or loadable from the system by the status process. Run status in the same environment as the models so both processes can load the same libraries. `cudaMedia` reports whether CUDA can run pictures and sounds. It is false with the CPU selected. Without a local SigLIP 2 or CLAP space it is true only for cuDNN already loaded by GroveIndex for this models folder.
 
-`gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider. Parakeet and Silero mark accelerator requests as `(requested, unverified)` because Sherpa can silently switch to CPU.
+`gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider. Nano records `cpu` under `cohere`. Parakeet and Silero mark accelerator requests as `(requested, unverified)` because Sherpa can silently switch to CPU.
 
 There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). Through `--server` these lines, and the baseline's `local text` and `speech model` lines, are left out, because the server uses its own models. `--json` carries the same object that `gidx setup --json` prints, as `baseline`, also through `--server`.
 

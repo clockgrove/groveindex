@@ -79,7 +79,7 @@ export async function loadLance(): Promise<typeof Lance> {
 }
 
 /** Resolve from the package that loads each binding, including nested npm and pnpm installs. */
-export function missingNative(root = installed, target = host()) {
+export function missingNative(root = installed, target = host(), checkSherpa = true) {
   assertSupportedPlatform(target);
   const { platform, arch, musl } = target;
   const lance = lancePackage(target);
@@ -105,6 +105,7 @@ export function missingNative(root = installed, target = host()) {
   )
     parts.push(`ONNX Runtime (onnxruntime-node/bin/napi-v6/${platform}/${arch})`);
   if (
+    checkSherpa &&
     !present(() =>
       file(createRequire(root.resolve("sherpa-onnx-node")).resolve(`${speech}/sherpa-onnx.node`)),
     )
@@ -132,10 +133,10 @@ export function missingNative(root = installed, target = host()) {
   return { missingLance, parts };
 }
 
-export function checkNativeInstall() {
+export function checkNativeInstall(speech: string | undefined) {
   const {
     parts: [part],
-  } = missingNative();
+  } = missingNative(installed, host(), speech === "parakeet-tdt-0.6b-v3");
   if (part) throw missing(part);
 }
 

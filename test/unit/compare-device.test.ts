@@ -21,6 +21,7 @@ test("device comparison runs the media and document fixtures on CPU twice", asyn
       clap: "cpu",
       text: "cpu",
       reranker: "cpu",
+      cohere: null,
       whisper: "cpu",
       parakeet: null,
       silero: null,

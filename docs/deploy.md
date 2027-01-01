@@ -4,7 +4,7 @@ Each release publishes the [GroveIndex server](server.md) as a container image. 
 
 | Image | Compressed size | Local models | Use |
 | --- | --- | --- | --- |
-| `ghcr.io/clockgrove/groveindex:<version>` | About 4.0 GB | Bekko, MiniLM, SigLIP 2, CLAP, Whisper, Parakeet, Silero VAD and BGE base | Text, pictures, sound, video and browser capture |
+| `ghcr.io/clockgrove/groveindex:<version>` | About 4.5 GB (estimate) | Bekko, MiniLM, SigLIP 2, CLAP, Cohere Transcribe 2.0 Nano, Whisper, Parakeet, Silero VAD and BGE base | Text, pictures, sound, video and browser capture |
 | `ghcr.io/clockgrove/groveindex:<version>-slim` | About 0.8 GB (estimate) | BGE base for [the words of a search](hosted.md#words-embedded-on-the-server) | Hosted document embeddings and browser capture. Requires an embedder |
 | `ghcr.io/clockgrove/groveindex:<version>-text` | At most 900 MB | Bekko and the MiniLM reranker | Local text search without a provider key or model download |
 
@@ -75,13 +75,13 @@ On Cloudflare, `GROVEINDEX_EMBEDDER=cloudflare/baai/bge-base-en-v1.5` gives the 
 That model is for English only. For other languages, set these before you load documents:
 
 - `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
-- `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
+- `GROVEINDEX_SPEECH` selects a speech model in the full image.
 
 The local text model of the full and text images reads other languages. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
 
 ## The language of recordings
 
-Recordings are taken to be in English by default. The default speech model also covers other European languages. For any other language, such as Japanese or Arabic, set `GROVEINDEX_SPEECH=whisper-large-v3-turbo` and restart the server; the full image already holds that model. Recordings already indexed keep their old words until you push them again; `status` lists them under `heardOtherwise`. [Local models](models.md#the-language-of-recordings) says more.
+Nano runs on the CPU by default and covers 14 languages. Set `GROVEINDEX_SPEECH=parakeet-tdt-0.6b-v3` for other European languages or `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for the rest, then restart the server. Recordings already indexed keep their old words until you push them again; `status` lists them under `heardOtherwise`. [Local models](models.md#the-language-of-recordings) says more.
 
 ## On a Docker host
 

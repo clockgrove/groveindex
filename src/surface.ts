@@ -65,6 +65,7 @@ import { type BrowserChoice, readBrowserChoice, recordBrowserChoice } from "./we
 import {
   type SetupBaselineOptions,
   baselineReadiness,
+  runtimeSpeech,
   browserExecutable,
   missingPiece,
   setupBaseline,
@@ -442,7 +443,7 @@ export async function installedAudioModels(
     ? ((await loaders.clap?.(modelsDir)) ??
       lazyEmbedder(CLAP_MANIFEST, "audio", () => loadClap(modelsDir)))
     : undefined;
-  const chosen = speechId ?? (await chosenSpeech(modelsDir));
+  const chosen = speechId ?? (await runtimeSpeech(modelsDir));
   let speechReady = true;
   for (const m of speechManifests(chosen)) if (!(await present(modelsDir, m))) speechReady = false;
   const speech = speechReady
