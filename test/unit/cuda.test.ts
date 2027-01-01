@@ -23,6 +23,8 @@ import { cudaHost, cudaHint, cudaInstalled } from "../../src/cuda.ts";
 import { cudaPackages } from "../../src/cuda-files.ts";
 import { modelSession, readProviders } from "../../src/device.ts";
 import { installCuda, probeCuda, withDevice } from "../../src/index.ts";
+import { GTE_RERANKER_MANIFEST } from "../../src/model-manifest.ts";
+import { modelIsInstalled } from "../../src/setup.ts";
 import { loadSpeech } from "../../src/speech.ts";
 import { hold } from "../../src/ledger-lock.ts";
 
@@ -168,6 +170,30 @@ test("system CUDA distinguishes a missing library from the unbound provider host
   };
   assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system" });
   assert.equal(await cudaHint(modelsDir), undefined);
+});
+
+test("GTE setup checks the graph the CUDA probe selects for inference", async (t) => {
+  const { modelsDir } = await fixture(t);
+  const data = Buffer.from("graph");
+  const manifest = {
+    ...GTE_RERANKER_MANIFEST,
+    files: GTE_RERANKER_MANIFEST.files
+      .filter((file) => file.path.endsWith(".onnx"))
+      .map((file) => ({ ...file, sha256: hash(data) })),
+  };
+  cudaHost.checkProvider = () => {};
+  for (const available of [false, true]) {
+    cudaHost.driver = () => available;
+    const dir = join(modelsDir, String(available));
+    const folder = join(dir, manifest.id, "onnx");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, available ? "model_fp16.onnx" : "model.onnx"), data);
+    await withDevice("auto", async () => {
+      assert.equal(await modelIsInstalled(dir, manifest), true);
+      const session = modelSession(dir, "reranker", async (device) => device);
+      assert.equal(await session.run((device) => device), available ? "cuda" : "cpu");
+    });
+  }
 });
 
 test("a changed digest or interrupted package publishes no files and a retry succeeds", async (t) => {

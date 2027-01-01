@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { cudaHost, missingLibrary, probeCuda, type CudaStatus } from "./cuda.ts";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { GroveIndexError } from "./errors.ts";
 
 export type Device = "auto" | "cpu";
 export type Provider = "cuda" | "coreml" | "dml" | "cpu";
@@ -74,8 +75,6 @@ export async function localTransformers(dir: string) {
   return import("@huggingface/transformers");
 }
 
-const here = cudaHost;
-
 function recordPath(dir: string, key: ModelKey) {
   return join(dir, `.provider-${key}`);
 }
@@ -117,25 +116,42 @@ export async function readProviders(modelsDir: string): Promise<Providers> {
   return result;
 }
 
+export function selectedProvider(
+  host: {
+    platform: NodeJS.Platform;
+    arch: string;
+    cudaLacks?: () => string | undefined;
+  } = cudaHost,
+): Provider {
+  const selected = provider(currentDevice(), host.platform, host.arch);
+  return selected === "cuda" && host.cudaLacks?.() !== undefined ? "cpu" : selected;
+}
+
 /** Capture the device at construction even for models first used outside the device scope. */
 export function modelSession<T>(
   modelsDir: string,
   key: ModelKey,
   load: (provider: Provider) => Promise<T>,
-  host: { platform: NodeJS.Platform; arch: string; cudaLacks?: () => string | undefined } = here,
+  host: {
+    platform: NodeJS.Platform;
+    arch: string;
+    cudaLacks?: () => string | undefined;
+  } = cudaHost,
 ) {
-  let selected = provider(currentDevice(), host.platform, host.arch);
-  const cuda = selected === "cuda" && host === here ? prepareCuda(modelsDir) : undefined;
-  if (selected === "cuda" && host.cudaLacks?.() !== undefined) selected = "cpu";
+  let selected = selectedProvider(host);
+  const cuda = selected === "cuda" && host === cudaHost ? prepareCuda(modelsDir) : undefined;
   let pending: Promise<T> | undefined;
 
   let recorded: Promise<void> | undefined;
+
+  const missingModel = (error: unknown) =>
+    error instanceof GroveIndexError && error.code === "model_missing";
 
   async function open(device: Provider, eager: boolean) {
     const model = await Promise.resolve()
       .then(() => load(device))
       .catch((error) => {
-        if (device === "cpu") pending = undefined;
+        if (device === "cpu" || missingModel(error)) pending = undefined;
         throw error;
       });
     if (eager) await record(modelsDir, key, device, true);
@@ -151,7 +167,7 @@ export function modelSession<T>(
       if (!eager) await (recorded ??= record(modelsDir, key, attempted, false));
       return await use(model);
     } catch (error) {
-      if (attempted === "cpu") throw error;
+      if (attempted === "cpu" || missingModel(error)) throw error;
       // Concurrent failures of the same session share one CPU replacement.
       if (pending === session) {
         selected = "cpu";
@@ -164,8 +180,39 @@ export function modelSession<T>(
     }
   }
 
+  const active = new Set<Promise<unknown>>();
+  let disposing: Promise<void> | undefined;
+
+  async function run<R>(use: (model: T) => R | Promise<R>, eager = false) {
+    while (disposing) await disposing;
+    const work = execute(use, eager);
+    active.add(work);
+    try {
+      return await work;
+    } finally {
+      active.delete(work);
+    }
+  }
+
+  async function dispose(release: (model: T) => Promise<unknown>) {
+    // Include retries in the drain and keep new calls out until release finishes.
+    await Promise.allSettled(active);
+    const session = pending;
+    pending = undefined;
+    recorded = undefined;
+    if (session) await release(await session);
+  }
+
   return {
-    ready: () => execute(() => {}, true),
-    run: <R>(use: (model: T) => R | Promise<R>) => execute(use, false),
+    get provider() {
+      return selected;
+    },
+    dispose(release: (model: T) => Promise<unknown>) {
+      return (disposing ??= dispose(release).finally(() => {
+        disposing = undefined;
+      }));
+    },
+    ready: () => run(() => {}, true),
+    run: <R>(use: (model: T) => R | Promise<R>) => run(use),
   };
 }

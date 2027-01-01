@@ -1,0 +1,33 @@
+{
+  "id": "gte-reranker-modernbert-base",
+  "repo": "Alibaba-NLP/gte-reranker-modernbert-base",
+  "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+  "primaryBase": "https://huggingface.co",
+  "files": [
+    {
+      "path": "config.json",
+      "sha256": "c9316ff715158502dad782f35454eee18de984160618dc30afe7508feb46b7ce",
+      "bytes": 1333
+    },
+    {
+      "path": "onnx/model.onnx",
+      "sha256": "c6d3226502addbcd4d2cf273802957ebf8a2a6bf94037dcb9b1d95bfc01e5d93",
+      "bytes": 598803940
+    },
+    {
+      "path": "onnx/model_fp16.onnx",
+      "sha256": "18acede2913b05211687cfd627d8b3d85bbb91ad36b44252263322760eb68d7b",
+      "bytes": 299592530
+    },
+    {
+      "path": "tokenizer.json",
+      "sha256": "2aea6ff4701d063e7e029b6be695a1659f2caaa2ae4fb0e8b18285818271becd",
+      "bytes": 3583499
+    },
+    {
+      "path": "tokenizer_config.json",
+      "sha256": "626c86908d7c711f93b0feffd8657b782cc2727b391f9be190240e8cafb626d5",
+      "bytes": 21031
+    }
+  ]
+}

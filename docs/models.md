@@ -44,9 +44,11 @@ Bekko converts words and passages to 384-dimensional unit vectors. Each [passage
 
 ## Reranking
 
-A reranker reads the query beside each candidate passage, after the document, media and full-text rankings have been combined. A search uses none unless you name one: `--reranker bundled`, or a hosted one below.
+A reranker reads the query beside each candidate passage, after the document, media and full-text rankings have been combined. A search uses none unless you name one. Choose bundled MiniLM, ModernBERT or a hosted reranker.
 
-The local one is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes), for English. It reads three passages of each of the first ten documents, picks each document's passage, and [counts as much as the search's own order](concepts.md#how-a-search-ranks). It stores no vectors.
+### Bundled MiniLM
+
+The bundled model is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes), for English. It reads three passages of each of the first ten documents, picks each document's passage, and [counts as much as the search's own order](concepts.md#how-a-search-ranks). It stores no vectors.
 
 Use it for long documents in English, where it finds the place that answers. On [1,095 Wikipedia articles](bench.md#local-rerankers-on-a-larger-library) with the vectors of `all-MiniLM-L6-v2`, it put the right passage first for 37.9% of 311 questions, against 30.9% without it, and the right document first for 93.6% against 94.9%.
 
@@ -60,6 +62,19 @@ Leave it off when:
 - every search must be quick: on one processor it adds 0.4 to 1.2 seconds to a search, depending on the processor.
 
 It is refused beside a hosted embedder or space, where it does harm. With the vectors of OpenAI's `text-embedding-3-large`, on 159 questions about 35 files, it would put the right document first for 84.9%, against 91.2% without it.
+
+### ModernBERT
+
+Choose [Alibaba-NLP/gte-reranker-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base) (Apache-2.0) for questions about long conversations when you have a graphics card. On 86 such questions it put a right passage first 63 times, up from 40 without reranking. On a processor a search takes seconds, about nine for 45 texts on four busy cores.
+
+```sh
+gidx setup --reranker gte-reranker-modernbert-base
+gidx find "when does the lease end" --reranker gte-reranker-modernbert-base
+```
+
+Plain `gidx setup` leaves this model out. The command above installs it separately from Hugging Face. CUDA uses 16-bit weights (300 MB, about 1.2 GB of card memory). All other providers use full precision (599 MB, about 2.2 GB on DirectML). If CUDA fails and the full-precision file is missing, run the setup command with `--device cpu` to install it for CPU fallback.
+
+In the library, pass `GTE_RERANKER_MANIFEST` to `setupModel` and `loadReranker`. The latter reads up to 256 tokens per text after the query. Its third argument accepts `{ maxTextTokens: 512 }` or any integer limit from 1 to 512. Read `reranker.provider` for the active provider. After `await reranker.dispose()`, the next call reloads the model.
 
 ### Hosted rerankers
 

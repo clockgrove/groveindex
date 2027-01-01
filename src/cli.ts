@@ -7,6 +7,8 @@ import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
 import { cudaHint, installCuda } from "./cuda.ts";
+import { GTE_RERANKER_MANIFEST } from "./model-manifest.ts";
+import { setupModel } from "./setup.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { askedForAccelerator, currentDevice, type Device, withDevice } from "./device.ts";
 import type { BaselinePiece } from "./contract/baseline.ts";
@@ -731,7 +733,7 @@ export function globalOptions(io: Io) {
     .option("--space-region <region>", "the hosted space's region")
     .option(
       "--reranker <name>",
-      "what reorders the best hits of a words search: none, bundled, or a hosted one as <route>/<vendor>/<model>, which gets the query and passages",
+      "what reorders the best hits of a words search: none, bundled, gte-reranker-modernbert-base, or a hosted one as <route>/<vendor>/<model>, which gets the query and passages",
       "none",
     )
     .option(
@@ -878,7 +880,12 @@ export function globalOptions(io: Io) {
       };
     }
     const reranker = g.reranker as string | undefined;
-    if (reranker !== undefined && reranker !== "none" && reranker !== "bundled") {
+    if (
+      reranker !== undefined &&
+      reranker !== "none" &&
+      reranker !== "bundled" &&
+      reranker !== GTE_RERANKER_MANIFEST.id
+    ) {
       if (g.server !== undefined) throw invalid(`--reranker ${reranker} applies to a local index.`);
       try {
         g.rerankWith = hostedReranker(reranker as HostedRerankerName, {
@@ -1078,6 +1085,20 @@ export function build(io: Io, installBaseline = setup): Command {
       };
       const progress = g.json ? undefined : (m: string) => io.stderr(`${m}\n`);
       const modelsDir = g.models ?? defaultModelsDir();
+      if (g.reranker === GTE_RERANKER_MANIFEST.id) {
+        if (!o.localModels) throw invalid("Drop --no-local-models to install a local reranker.");
+        if (o.cuda || g.speech !== undefined || Object.keys(choice).length > 0)
+          throw invalid(
+            "Run gidx setup separately for --cuda, --speech, --channel, --connect or --cdp.",
+          );
+        const result = await setupModel({
+          modelsDir,
+          manifest: GTE_RERANKER_MANIFEST,
+          ...(progress && { onProgress: progress }),
+        });
+        print(g, result, `${g.reranker}: installed in ${result.dir}`);
+        return;
+      }
       if (o.cuda) {
         const result = await installCuda({ modelsDir, onProgress: progress });
         print(g, result, `CUDA installed in ${result.dir}`);
