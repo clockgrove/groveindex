@@ -342,6 +342,11 @@ export async function openSurfaceIndex(
         `The ${o.reranker} reranker applies to a local index; a server reranks as it was started.`,
         { hint: "Drop the reranker here, and start the server with it." },
       );
+    if (
+      gte &&
+      ((typeof o.embedder === "object" && hostedOf(o.embedder)) || o.spaces?.some(hostedOf))
+    )
+      throw new GroveIndexError("invalid_input", "The GTE reranker runs only with local models.");
     if (!gte && (!localModels || o.spaces?.some(hostedOf)))
       throw new GroveIndexError(
         "invalid_input",

@@ -9,6 +9,7 @@ import {
   withDevice,
   modelFolder,
 } from "../../src/index.ts";
+import { readProviders, recordProvider } from "../../src/device.ts";
 import { gtePairs } from "../../src/gte.ts";
 import { cleanup, tempDir } from "../helpers/fixture.ts";
 import { gidx } from "../helpers/gidx.ts";
@@ -60,13 +61,31 @@ test("GTE setup, tokenizer pairs, PyTorch CPU scores and local find", {
   const [again] = await rank(query, [texts[0]!]);
   assert.ok(Math.abs(again! - reference[0]!) <= 0.05);
   await rank.dispose();
+  const limited = await withDevice("cpu", () =>
+    loadReranker(models, manifest, { maxTextTokens: 1 }),
+  );
+  const clipped = await limited(query, ["Paris is in France.", "Paris is in Texas."]);
+  assert.equal(clipped[0], clipped[1]);
+  await limited.dispose();
   const folder = join(root, "docs");
   await mkdir(folder);
   await writeFile(join(folder, "paris.txt"), texts[0]!);
-  const local = ["--folder", folder, "--index", join(root, "index"), "--embedder", "scripted"];
+  const local = [
+    "--state",
+    join(root, "state"),
+    "--folder",
+    folder,
+    "--index",
+    join(root, "index"),
+    "--embedder",
+    "scripted",
+  ];
   const indexed = await gidx(["index", ...local]);
   assert.equal(indexed.code, 0, indexed.stderr);
+  // An eager load preserves the old observation. Only inference replaces it.
+  await recordProvider(models, "reranker", "dml");
   const found = await gidx(["find", query, ...local, ...flags]);
   assert.equal(found.code, 0, found.stderr);
+  assert.equal((await readProviders(models)).reranker, "cpu");
   assert.match(found.stdout, /paris.txt/);
 });

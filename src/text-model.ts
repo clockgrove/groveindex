@@ -189,7 +189,7 @@ export async function loadReranker(
         const setup = `gidx setup --reranker ${manifest.id}${device === "cpu" ? " --device cpu" : ""}`;
         throw new GroveIndexError("model_missing", `Missing ${manifest.id} files. Run ${setup}.`, {
           hint: setup,
-          details: error.details,
+          details: { dir: error.details.dir, missing: error.details.missing, setup },
         });
       },
     );
