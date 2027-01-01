@@ -1,3 +1,4 @@
+import { withOnnx } from "./onnx.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -75,12 +76,17 @@ export function speechManifests(id: string): ModelManifest[] {
 export async function loadSpeech(id: string, modelsDir: string): Promise<Transcriber> {
   assertSpeechModel(id);
   try {
-    return await loadTranscriber({
+    const transcriber = await loadTranscriber({
       model: id,
       modelsDir,
       device: currentDevice(),
       onDevice: ({ component, provider }) => void recordProvider(modelsDir, component, provider),
     });
+    // GroveConvert loads Whisper and sherpa lazily. Reserve the runtime name before either starts.
+    return {
+      ...transcriber,
+      transcribe: (audio, options) => withOnnx(() => transcriber.transcribe(audio, options)),
+    };
   } catch (error) {
     throw mediaError(error);
   }

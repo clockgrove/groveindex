@@ -1,3 +1,4 @@
+import { withOnnx } from "../src/onnx.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -158,7 +159,7 @@ async function snapshot(device: "auto" | "cpu", models: string, scripted: boolea
   const rankings: Hit[][] = [];
   const vectors: Snapshot["vectors"] = new Map();
   const onRanking = (hits: Hit[]) => rankings.push(hits.map(({ id, anchor }) => ({ id, anchor })));
-  const offline = scripted ? offlineModels(root) : undefined;
+  const offline = scripted ? await withOnnx(async () => offlineModels(root)) : undefined;
   let standIn: string | undefined;
   try {
     const embedder = recording(offline?.image ?? (await loadSiglip2(models)), vectors);

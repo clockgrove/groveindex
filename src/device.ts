@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { runtimeEntry, withOnnx } from "./onnx.ts";
 import { basename, dirname, join } from "node:path";
 
 export type Device = "auto" | "cpu";
@@ -64,11 +64,7 @@ function cudaLacks(): string | undefined {
   if (cuda) return cuda.lacks;
   cuda = {};
   try {
-    // The runtime is a dependency of the library that runs the models, so it is found from there.
-    const from = createRequire(import.meta.url);
-    const runtime = createRequire(from.resolve("@huggingface/transformers")).resolve(
-      "onnxruntime-node",
-    );
+    const runtime = runtimeEntry();
     const library = join(
       dirname(dirname(runtime)),
       "bin/napi-v6/linux/x64/libonnxruntime_providers_cuda.so",
@@ -143,12 +139,10 @@ export function modelSession<T>(
   let recorded: Promise<void> | undefined;
 
   async function open(device: Provider, eager: boolean) {
-    const model = await Promise.resolve()
-      .then(() => load(device))
-      .catch((error) => {
-        if (device === "cpu") pending = undefined;
-        throw error;
-      });
+    const model = await withOnnx(() => load(device)).catch((error) => {
+      if (device === "cpu") pending = undefined;
+      throw error;
+    });
     if (eager) await record(modelsDir, key, device, true);
     return model;
   }
