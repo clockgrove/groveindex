@@ -59,7 +59,7 @@ async function fixture(t: TestContext) {
     arch: "x64",
     driver: () => true,
     card: () => true,
-    package: () => ({ dir: root, version: "1.30.0", imported: false }),
+    package: () => ({ dir: root, version: "1.31.1", imported: false }),
     checkProvider(path: string) {
       if (!existsSync(path))
         throw Error(
@@ -176,7 +176,7 @@ test("plain setup hint probes system libraries without fetching anything", async
   await command.parseAsync(["--models", modelsDir, "setup"], { from: "user" });
   assert.equal(
     output.trim().split("\n").at(-1),
-    "Install CUDA with gidx setup --cuda (about 717 MB download)",
+    "Install CUDA with gidx setup --cuda (about 713 MB download)",
   );
   await writeFile(join(root, provider), "system");
   assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system" });
@@ -236,7 +236,7 @@ test("a changed digest or interrupted package publishes no files and a retry suc
   const digest = file.sha256;
   file.sha256 = "0".repeat(64);
   await assert.rejects(installCuda({ modelsDir }), /Wrong SHA-256 for libcurand/);
-  const dir = join(modelsDir, "cuda", "1.30.0");
+  const dir = join(modelsDir, "cuda", "1.31.1");
   assert.deepEqual(await readdir(dir), []);
   file.sha256 = digest;
   state.interrupt = true;
@@ -256,7 +256,7 @@ test("a retry cleans up a killed install but leaves a live install alone", async
   requests.length = 0;
   const stage = await mkdtemp(join(dir, ".install-"));
   await writeFile(join(stage, provider), "partial");
-  const lock = hold(join(dirname(dir), "1.30.0.lock"));
+  const lock = hold(join(dirname(dir), "1.31.1.lock"));
   assert.ok(lock);
   try {
     await assert.rejects(installCuda({ modelsDir }), /already in progress/);

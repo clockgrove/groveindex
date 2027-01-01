@@ -8,7 +8,7 @@ import { hold } from "./ledger-lock.ts";
 import { runtimeEntry } from "./onnx.ts";
 import { sha256File } from "./setup.ts";
 
-const version = "1.30.0";
+const version = "1.31.1";
 const runtime = "libonnxruntime.so.1";
 const provider = "libonnxruntime_providers_cuda.so";
 // ONNX Runtime must set the provider host before loading either provider library.
@@ -245,5 +245,5 @@ export async function cudaHint(modelsDir: string) {
   if (cudaHost.platform !== "linux" || cudaHost.arch !== "x64" || !cudaHost.driver()) return;
   const status = await probeCuda(modelsDir);
   if (!status.available && !status.reason.startsWith("CUDA requires"))
-    return "Install CUDA with gidx setup --cuda (about 717 MB download)";
+    return "Install CUDA with gidx setup --cuda (about 713 MB download)";
 }
