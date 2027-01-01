@@ -8,7 +8,7 @@ export interface CudaPackage {
   url: string;
   bytes: number;
   sha256: string;
-  prefix: string;
+  prefix?: string;
   files: { name: string; bytes: number; sha256: string }[];
 }
 
@@ -77,6 +77,49 @@ export const cudaPackages: CudaPackage[] = [
   },
 ];
 
+export const cudnnPackage: CudaPackage = {
+  url: "https://files.pythonhosted.org/packages/b7/93/026d80a7faa58a6df3e2fbefb68f8951362d62d91ef9a7f2cea3d586612f/nvidia_cudnn_cu13-9.29.0.40-py3-none-manylinux_2_27_x86_64.whl",
+  bytes: 498414755,
+  sha256: "281e8733cf5fa4b43c062d39b4286a053567ac21f786de87a7c1794bd5e92c82",
+  files: [
+    {
+      name: "libcudnn.so.9",
+      bytes: 137432,
+      sha256: "9423309c400bd97408beaf3917547ad2cc6c45b3475bb933d570399e30b74221",
+    },
+    {
+      name: "libcudnn_engines_precompiled.so.9",
+      bytes: 262171489,
+      sha256: "509c578b346fe801ea8b2acca8c4f6007dd34da0f8aa587f60ac71db309c4850",
+    },
+    {
+      name: "libcudnn_engines_runtime_compiled.so.9",
+      bytes: 41981033,
+      sha256: "18d4fdfcafb9ec343282981579fd61788dbe9e4ae795ece52d2f6aebbe7991f4",
+    },
+    {
+      name: "libcudnn_engines_tensor_ir.so.9",
+      bytes: 178279129,
+      sha256: "318594f8904b6fbc3adf75978eca361156e7b3d0b35012dff998c6c1870b78f1",
+    },
+    {
+      name: "libcudnn_graph.so.9",
+      bytes: 149127897,
+      sha256: "113802864f73c4e6c3399fe10ed54f573e64084506759d612e3add29ee7d2d4b",
+    },
+    {
+      name: "libcudnn_heuristic.so.9",
+      bytes: 98573041,
+      sha256: "26014be39e9003a2ef506c979bd49b4a64f918b087b2c0b9277aacd1e6e4fa4c",
+    },
+    {
+      name: "libcudnn_ops.so.9",
+      bytes: 35663697,
+      sha256: "2eb1c374805c5d1b8c0675a92ef1e1e7a20efd2e12ed5361a976c8cbed326dba",
+    },
+  ],
+};
+
 // Open.custom reads the end record, central directory and just the requested members.
 export async function extractCuda(
   pkg: CudaPackage,
@@ -138,7 +181,11 @@ export async function extractCuda(
       const path = targets.get(file.name);
       if (!path) continue;
       progress(`Downloading ${file.name} (${file.bytes} bytes) from ${new URL(pkg.url).hostname}`);
-      const entry = directory.files.find((f) => f.path === pkg.prefix + file.name);
+      const entry = directory.files.find((f) =>
+        pkg.prefix === undefined
+          ? f.path.endsWith("/" + file.name)
+          : f.path === pkg.prefix + file.name,
+      );
       if (!entry || entry.uncompressedSize !== file.bytes)
         throw Error(`Missing or wrong size: ${file.name}`);
       const hash = createHash("sha256");

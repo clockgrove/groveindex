@@ -114,6 +114,8 @@ export interface IndexStatus {
   providers?: Providers;
   /** Whether the optional CUDA files are installed in this models folder. */
   cuda?: boolean;
+  /** Whether CUDA can run pictures and sounds on this machine. */
+  cudaMedia?: boolean;
   /** Files and folders of this folder left out because their names start with a dot, when there are any. */
   hidden?: { files: number; folders: number };
   /** The source's conversions, when it converts. */

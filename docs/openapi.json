@@ -3580,6 +3580,9 @@
           "cuda": {
             "type": "boolean"
           },
+          "cudaMedia": {
+            "type": "boolean"
+          },
           "providers": {
             "type": "object",
             "propertyNames": {

@@ -1,7 +1,13 @@
 import { transformers, withOnnx } from "./onnx.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { cudaHost, missingLibrary, probeCuda, type CudaStatus } from "./cuda.ts";
+import {
+  cudaHost,
+  mediaFailure,
+  missingLibrary,
+  probeCudaBase,
+  type CudaBaseStatus,
+} from "./cuda.ts";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GroveIndexError } from "./errors.ts";
@@ -52,13 +58,13 @@ export function askedForAccelerator(): void {
   asked = true;
 }
 
-let prepared: { dir: string; status: Promise<CudaStatus> } | undefined;
+let prepared: { dir: string; status: Promise<CudaBaseStatus> } | undefined;
 
 // The binding chooses its runtime when Transformers is imported, before any session is made.
-export async function prepareCuda(dir: string): Promise<CudaStatus | undefined> {
+export async function prepareCuda(dir: string): Promise<CudaBaseStatus | undefined> {
   if (provider(currentDevice(), cudaHost.platform, cudaHost.arch) !== "cuda") return;
   if (prepared?.dir !== dir) {
-    const status = probeCuda(dir).then((result) => {
+    const status = probeCudaBase(dir).then((result) => {
       if (
         !result.available &&
         (asked || process.env.GROVEINDEX_DEVICE === "auto" || cudaHost.driver())
@@ -143,6 +149,7 @@ export function modelSession<T>(
 ) {
   let selected = selectedProvider(host);
   const cuda = selected === "cuda" && host === cudaHost ? prepareCuda(modelsDir) : undefined;
+  let mediaCheck: Promise<string | undefined> | undefined;
   let pending: Promise<T> | undefined;
 
   let recorded: Promise<void> | undefined;
@@ -161,9 +168,12 @@ export function modelSession<T>(
 
   async function execute<R>(use: (model: T) => R | Promise<R>, eager: boolean): Promise<R> {
     if (cuda && !(await cuda)?.available) selected = "cpu";
-    if (cuda && selected === "cuda" && convolutions && !cudaHost.cudnn()) {
-      selected = "cpu";
-      console.warn(`${key}: no libcudnn.so for its convolutions, using the CPU`);
+    if (cuda && selected === "cuda" && convolutions) {
+      const reason = await (mediaCheck ??= mediaFailure(modelsDir));
+      if (reason && selected === "cuda") {
+        selected = "cpu";
+        console.warn(`${key}: ${reason}, using the CPU`);
+      }
     }
     const attempted = selected;
     const session = (pending ??= open(attempted, eager));
