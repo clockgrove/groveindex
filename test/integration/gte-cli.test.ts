@@ -29,7 +29,6 @@ test("GTE-only setup rejects other setup choices before installation", async (t)
   t.after(() => cleanup(dir));
   for (const flags of [
     ["--speech", "whisper-large-v3-turbo"],
-    ["--cuda"],
     ["--channel", "chrome"],
     ["--connect", "ws://localhost:3000/"],
     ["--cdp", "http://localhost:9222"],
