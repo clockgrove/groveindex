@@ -6,6 +6,7 @@
  *
  * Writers hold the folder's step lock. Reads never create, repair or write anything.
  */
+import { loadLance } from "./native-install.ts";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { GroveIndexError } from "./errors.ts";
@@ -29,7 +30,7 @@ export { QUEUE_FOLDER } from "./lance-store/queue-files.ts";
 export { cacheLimit, cacheLimits, setCacheLimit } from "./lance-store/session.ts";
 
 const importLanceDefault = async (): Promise<LanceModules> => ({
-  lancedb: await import("@lancedb/lancedb"),
+  lancedb: await loadLance(),
   arrow: await import("apache-arrow"),
 });
 

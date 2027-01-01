@@ -8,6 +8,7 @@ import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
 import { cudaHint, installCuda } from "./cuda.ts";
 import { GTE_RERANKER_MANIFEST } from "./model-manifest.ts";
+import { checkNativeInstall, nativeStatus } from "./native-install.ts";
 import { setupModel } from "./setup.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { askedForAccelerator, currentDevice, type Device, withDevice } from "./device.ts";
@@ -1083,6 +1084,7 @@ export function build(io: Io, installBaseline = setup): Command {
     .option("--no-local-models", "install FFmpeg and the browser alone")
     .action(async (o: SetupFlags, cmd: Command) => {
       const g = globals(cmd);
+      checkNativeInstall();
       const choice = {
         ...(o.channel !== undefined && { channel: o.channel }),
         ...(o.connect !== undefined && { connect: o.connect }),
@@ -1801,7 +1803,20 @@ export function build(io: Io, installBaseline = setup): Command {
     .addOption(convertWithOption())
     .action(async (o: { checkDrift?: boolean }, cmd: Command) => {
       const g = folderGlobals(cmd);
-      const index = await openSurfaceIndex(g, { readOnly: true });
+      const native = g.server === undefined ? nativeStatus() : undefined;
+      const report = native?.report;
+      const lines = report
+        ? [...report.missingNative.map((part) => `${part}: missing`), report.hint]
+        : [];
+      if (native?.missingLance) return print(g, report, lines.join("\n"));
+      let index: Index;
+      try {
+        index = await openSurfaceIndex(g, { readOnly: true });
+      } catch (error) {
+        if (report && error instanceof GroveIndexError && error.code === "model_missing")
+          return print(g, report, lines.join("\n"));
+        throw error;
+      }
       try {
         const s = await folderStatus(index, g.folder, {
           ...folderOptions(g),
@@ -1810,8 +1825,9 @@ export function build(io: Io, installBaseline = setup): Command {
         const baseline = s.backend === "server" ? undefined : s.baseline;
         print(
           g,
-          s,
+          { ...s, ...report },
           [
+            ...lines,
             `collection: ${s.collection}`,
             `backend: ${s.backend}`,
             ...(s.removeSecrets ? ["removeSecrets: true"] : []),
@@ -2259,6 +2275,7 @@ export function build(io: Io, installBaseline = setup): Command {
           folder: g.folder,
           readsFiles: true,
           index: session.index,
+          remote: g.server !== undefined,
           ...folderOptions(g),
           ...(g.server === undefined && { setup: mcpSetup(g), localReason: session.localReason }),
           web: {
