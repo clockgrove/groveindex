@@ -136,6 +136,7 @@ COPY --link --from=models --chown=10001:10001 /layers/bekko-embedding-v1-a25m/ /
 COPY --link --from=models --chown=10001:10001 /layers/bge-base-en-v1.5/ /
 COPY --link --from=models --chown=10001:10001 /layers/browsers/ /
 COPY --link --from=models --chown=10001:10001 /layers/clap-htsat-unfused/ /
+COPY --link --from=models --chown=10001:10001 /layers/cohere-transcribe-2.0-nano/ /
 COPY --link --from=models --chown=10001:10001 /layers/ms-marco-MiniLM-L-6-v2/ /
 COPY --link --from=models --chown=10001:10001 /layers/parakeet-tdt-0.6b-v3/ /
 COPY --link --from=models --chown=10001:10001 /layers/siglip2-base/ /
