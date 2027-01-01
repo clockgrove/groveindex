@@ -158,7 +158,7 @@ export const BASELINE_PINS: BaselinePins = {
   },
 };
 
-type Platform = { platform: string; arch: string };
+export type Platform = { platform: string; arch: string };
 
 export interface BaselineReadinessOptions {
   /** Set false to omit optional NVIDIA support. */

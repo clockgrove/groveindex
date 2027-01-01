@@ -257,7 +257,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       "setup",
       {
         description:
-          "Install and verify GroveIndex's whole local baseline (the image, text, audio and speech models, FFmpeg, the browser) and return each piece's readiness. Call it once, when `status` shows `baseline.ready` false or an error's hint names it; it installs about 2.3 GB plus about 1125 MB for NVIDIA cards on Linux x64 the first time and downloads nothing after. Recordings are taken to be in English or another European language; for any other, the person runs `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`.",
+          "Install and verify GroveIndex's whole local baseline (the image, text, audio and speech models, FFmpeg, the browser) and return each piece's readiness. Call it once, when `status` shows `baseline.ready` false or an error's hint names it; it installs about 2.3 GB plus about 1121 MB for NVIDIA cards on Linux x64 the first time and downloads nothing after. Recordings are taken to be in English or another European language; for any other, the person runs `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`.",
         inputSchema: z.strictObject({
           cuda: z.boolean().default(true).describe("Set false to skip NVIDIA downloads"),
         }),

@@ -9,7 +9,7 @@ import { hold } from "./ledger-lock.ts";
 import { runtimeEntry } from "./onnx.ts";
 import { sha256File } from "./setup.ts";
 
-const version = "1.30.0";
+const version = "1.31.1";
 const runtime = "libonnxruntime.so.1";
 const provider = "libonnxruntime_providers_cuda.so";
 // ONNX Runtime must set the provider host before loading either provider library.
@@ -246,7 +246,7 @@ async function installPlan(
       const textMB = estimate(
         cudaPackages.flatMap((p) => p.files),
         missing,
-        717,
+        713,
       );
       const mediaMB = estimate(cudnnPackage.files, missing, 408);
       const group = mediaMB ? (textMB ? "CUDA and cuDNN" : "cuDNN") : "CUDA";

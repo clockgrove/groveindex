@@ -66,7 +66,7 @@ async function fixture(t: TestContext) {
     driver: () => true,
     card: () => true,
     cudnn: () => false,
-    package: () => ({ dir: root, version: "1.30.0", imported: false }),
+    package: () => ({ dir: root, version: "1.31.1", imported: false }),
     checkProvider(path: string) {
       if (!existsSync(path))
         throw Error(
@@ -214,7 +214,7 @@ async function runSetup(modelsDir: string, ...flags: string[]) {
 test("plain setup detects NVIDIA before downloading both sets and reuses them", async (t) => {
   const { modelsDir, requests, root, cli } = await fixture(t);
   const output = await runSetup(modelsDir);
-  assert.match(output, /NVIDIA card detected.*1125 MB[\s\S]*Downloading libonnxruntime/);
+  assert.match(output, /NVIDIA card detected.*1121 MB[\s\S]*Downloading libonnxruntime/);
   assert.match(output, /cuda: installed/);
   assert.deepEqual(new Set(requests), new Set([...cudaPackages, cudnnPackage].map((p) => p.url)));
   requests.length = 0;
@@ -222,7 +222,7 @@ test("plain setup detects NVIDIA before downloading both sets and reuses them", 
   assert.deepEqual(requests, []);
   const status = await cli("--state", root, "--folder", root, "--embedder", "scripted", "status");
   assert.match(status.output, /baseline cuda: installed/);
-  await rm(join(modelsDir, "cuda", "1.30.0", "libcudnn.so.9"));
+  await rm(join(modelsDir, "cuda", "1.31.1", "libcudnn.so.9"));
   const missing = await cli("--state", root, "--folder", root, "--embedder", "scripted", "status");
   assert.match(missing.output, /baseline cuda: missing/);
   await runSetup(modelsDir);
@@ -263,7 +263,7 @@ test("setup reuses the system provider and cuDNN independently", async (t) => {
   await rm(join(root, provider));
   cudaHost.cudnn = () => true;
   await rm(join(modelsDir, "cuda"), { recursive: true });
-  assert.match(await runSetup(modelsDir), /717 MB/);
+  assert.match(await runSetup(modelsDir), /713 MB/);
   assert.deepEqual(new Set(requests), new Set(cudaPackages.map((p) => p.url)));
 });
 
@@ -358,7 +358,7 @@ test("a changed digest or interrupted package publishes no files and a retry suc
   const digest = file.sha256;
   file.sha256 = "0".repeat(64);
   await assert.rejects(installCuda({ modelsDir }), /Wrong SHA-256 for libcurand/);
-  const dir = join(modelsDir, "cuda", "1.30.0");
+  const dir = join(modelsDir, "cuda", "1.31.1");
   assert.deepEqual(await readdir(dir), []);
   file.sha256 = digest;
   state.interrupt = true;
@@ -378,7 +378,7 @@ test("a retry cleans up a killed install but leaves a live install alone", async
   requests.length = 0;
   const stage = await mkdtemp(join(dir, ".install-"));
   await writeFile(join(stage, provider), "partial");
-  const lock = hold(join(dirname(dir), "1.30.0.lock"));
+  const lock = hold(join(dirname(dir), "1.31.1.lock"));
   assert.ok(lock);
   try {
     await assert.rejects(installCuda({ modelsDir, media: false }), /already in progress/);

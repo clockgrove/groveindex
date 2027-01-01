@@ -342,7 +342,7 @@ A key is read only from the environment variable you name. [Hosted embedders](do
 - **Node 26 or later.** On an older one `gidx` says so and exits.
 - **Stable within a major version.** [Versions](docs/concepts.md#versions) says what that covers.
 - **Linux, macOS on Apple silicon, or Windows.** On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
-- **A GPU is optional.** On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 717 MB for text and 408 MB more for pictures and sounds. ONNX Runtime comes from `api.nuget.org` and NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. Use `gidx setup --no-cuda` to skip these files. The models try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere or if acceleration fails. `GROVEINDEX_DEVICE=cpu` forces the CPU. With a card, `--reranker gte-reranker-modernbert-base` puts the right passage first more often (see [Reranking](docs/models.md#reranking)).
+- **A GPU is optional.** On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 713 MB for text and 408 MB more for pictures and sounds. ONNX Runtime comes from `api.nuget.org` and NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. Use `gidx setup --no-cuda` to skip these files. The models try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere or if acceleration fails. `GROVEINDEX_DEVICE=cpu` forces the CPU. With a card, `--reranker gte-reranker-modernbert-base` puts the right passage first more often (see [Reranking](docs/models.md#reranking)).
 
 ## Documentation
 

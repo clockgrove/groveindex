@@ -1,4 +1,12 @@
-export { setupBaseline, type SetupBaselineOptions } from "./baseline.ts";
+export {
+  type BaselinePins,
+  type BaselineReadinessOptions,
+  type BrowserBuild,
+  type FfmpegBuild,
+  type Platform,
+  setupBaseline,
+  type SetupBaselineOptions,
+} from "./baseline.ts";
 export {
   type BlobLimits,
   type BlobRead,
