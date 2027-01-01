@@ -148,7 +148,11 @@ it("speech in a language the model does not know is left out and reported, not i
     const [first] = result.unread ?? [];
     assert.match(
       first?.message ?? "",
-      /gidx setup --speech whisper-large-v3-turbo`, then `gidx index`/,
+      /other European languages.*gidx setup --speech parakeet-tdt-0\.6b-v3/,
+    );
+    assert.match(
+      first?.message ?? "",
+      /For the rest.*gidx setup --speech whisper-large-v3-turbo`, then `gidx index`/,
     );
     assert.ok((first?.message.length ?? 0) < 200, "the command line shows it whole");
     const kinds = async (words: string, id: string) =>

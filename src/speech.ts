@@ -51,6 +51,13 @@ export function describeSpeechModels(chosen: string): string[] {
 
 /** Refuses speech in a language the transcriber does not know: its text would be wrong, and found by wrong words. */
 export function unknownLanguage(transcriber: string): GroveIndexError {
+  if (transcriber === "cohere-transcribe-2.0-nano") {
+    return new GroveIndexError(
+      "unsupported_media",
+      "Nano may not know this language. For other European languages run `gidx setup --speech parakeet-tdt-0.6b-v3`. For the rest run `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`.",
+      { details: { reason: "language_unsupported", transcriber } },
+    );
+  }
   const wider = Object.values(speechModels).find((m) => m.languages === "many")?.id;
   const fix =
     isSpeechModel(transcriber) && transcriber !== wider
