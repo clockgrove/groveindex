@@ -27,7 +27,7 @@ const models = [
 type ModelKey = (typeof models)[number];
 /** The provider each model last ran on; null when it has not run. */
 export type Providers = Record<
-  ModelKey,
+  "siglip2" | "clap" | "text" | "reranker" | "cohere" | "whisper" | "parakeet" | "silero",
   Provider | `${Exclude<Provider, "cpu">} (requested, unverified)` | null
 >;
 

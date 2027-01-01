@@ -10,6 +10,7 @@ import { SecretRemoval } from "./remove-secrets.ts";
  * One program at a time prepares jobs in a collection, under its prepare lock. A save
  * that a caller waits for is prepared by the caller's program, which claims it in the ledger.
  */
+import { isSpeechModel, unknownLanguage } from "./speech.ts";
 import { missingMedia, refusedMedia, syncViews } from "./text-image.ts";
 import { askTogether, type AskedText } from "./ask-together.ts";
 import { endedBy, endSignal, finishChanges, outside } from "./deadline.ts";
@@ -344,17 +345,24 @@ function failureFor(error: unknown): Failure {
     ([name, value]) =>
       typeof value === "number" ||
       typeof value === "boolean" ||
+      (name === "transcriber" && isSpeechModel(value)) ||
       (typeof value === "string" && ["origin", "mediaType", "reason", "status"].includes(name)),
   );
   return { code, ...(safe.length > 0 && { details: Object.fromEntries(safe) }) };
 }
 
-const fromLedger = ({ code, details }: Failure) =>
-  code === "model_missing" && details?.reason === "text_image"
-    ? missingMedia()
-    : new GroveIndexError(code, `The document could not be indexed (${code}).`, {
-        ...(details && { details }),
-      });
+function fromLedger({ code, details }: Failure) {
+  if (code === "model_missing" && details?.reason === "text_image") return missingMedia();
+  if (
+    code === "unsupported_media" &&
+    details?.reason === "language_unsupported" &&
+    isSpeechModel(details.transcriber)
+  )
+    return unknownLanguage(details.transcriber);
+  return new GroveIndexError(code, `The document could not be indexed (${code}).`, {
+    ...(details && { details }),
+  });
+}
 
 /** The wait before the next try when a service was busy or down, which says nothing of the document. */
 function busyFor(error: unknown): number | undefined {

@@ -15,6 +15,7 @@ import type { AudioInput } from "../../src/transcriber.ts";
 import { GroveIndexError } from "../../src/errors.ts";
 import { folderSource } from "../../src/folder.ts";
 import { syncSource } from "../../src/index.ts";
+import { waitForJob } from "../../src/portable.ts";
 import { LocalIndex } from "../../src/local.ts";
 import { createMcpServer, sandboxesStdio } from "../../src/mcp.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
@@ -167,6 +168,14 @@ it("speech in a language the model does not know is left out and reported, not i
       code: "unsupported_media",
       details: { reason: "language_unsupported", transcriber: defaultSpeechModel },
     });
+    const { job } = await index.submit({
+      documents: { id: "queued", bytes, mediaType: "audio/wav" },
+    });
+    const failed = await waitForJob(index, job);
+    assert.equal(failed.outcome, "failed");
+    assert.deepEqual(failed.errors, [
+      { id: "queued", error: { code: "unsupported_media", message: first?.message } },
+    ]);
   } finally {
     await index.close();
   }

@@ -151,7 +151,7 @@ Changing the text model means a rebuild. The [language bench](bench.md#language-
 
 ## The language of recordings
 
-With no recorded choice, `gidx setup` installs Cohere Transcribe 2.0 Nano (`cohere-transcribe-2.0-nano`, 547 MB, Apache-2.0) in 12 files. Nano covers Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese and Chinese. Setup keeps a Parakeet or Whisper choice recorded in `speech.json`.
+With no recorded choice, `gidx setup` installs Cohere Transcribe 2.0 Nano (`cohere-transcribe-2.0-nano`, 547 MB, Apache-2.0) in 12 files. Nano covers Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese and Chinese. Setup keeps a Parakeet or Whisper choice recorded in `speech.json`. If an earlier setup installed Parakeet without recording a choice, indexing and status use it until you install Nano.
 
 Outside Nano’s 14 languages, Parakeet covers Bulgarian, Croatian, Czech, Danish, Estonian, Finnish, Hungarian, Latvian, Lithuanian, Maltese, Romanian, Russian, Slovak, Slovenian, Swedish and Ukrainian. Choose Whisper for the rest. To switch, run one of these commands.
 

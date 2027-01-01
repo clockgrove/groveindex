@@ -189,7 +189,7 @@ On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads ab
 | `ffmpeg` | the FFmpeg build for this platform, unpacked | 9.1 | primary / fallback in bytes, linux-x64 145,953,296 / 91,892,352, linux-arm64 121,894,384 / 60,454,184, macOS arm64 66,848,272, Windows x64 110,590,976 / 138,398,208 (a 29 to 179 MB download) | `github.com` releases served by `release-assets.githubusercontent.com` for Linux and Windows, `ffmpeg.martin-riedl.de` for macOS and Linux |
 | `browser` | the Chromium headless shell, into `<models>/browsers` | Chrome for Testing 161.0.8219.4 (Playwright revision 1260) | on disk: linux-x64 304,187,483; linux-arm64 300,806,374; macOS arm64 220,507,190; Windows x64 339,175,159 bytes (a 108 to 146 MB download) | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com` |
 
-Nano transcribes 14 languages on the CPU. Setup keeps your recorded choice. After switching, run `gidx index` to transcribe existing recordings again. Setup lists each speech model with its size and languages, and [The language of recordings](models.md#the-language-of-recordings) says more.
+Nano transcribes 14 languages on the CPU. Setup keeps your recorded choice. An earlier Parakeet install without a recorded choice stays in use until you install Nano. After switching, run `gidx index` to transcribe existing recordings again. Setup lists each speech model with its size and languages, and [The language of recordings](models.md#the-language-of-recordings) says more.
 
 Before NVIDIA files, these pieces take about 2.2 GB on disk with Nano, 2.3 GB with Parakeet or 4.6 GB with Whisper.
 

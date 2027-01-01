@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { defaultSpeechModel, speechModels } from "@clockgrove/groveconvert/media";
+import { cudaHost } from "../../src/cuda.ts";
+import { withDevice } from "../../src/device.ts";
 import { GroveIndexError } from "../../src/errors.ts";
 import { isPinned } from "../../src/model-manifest.ts";
 import {
@@ -27,6 +29,29 @@ async function withDir(fn: (dir: string) => Promise<void>) {
 }
 
 describe("speech choices", () => {
+  it("checks the shared runtime before opening Nano even when the model is missing", async (t) => {
+    const host = { ...cudaHost };
+    t.after(() => {
+      Object.assign(cudaHost, host);
+    });
+    let checked = false;
+    Object.assign(cudaHost, {
+      platform: "linux",
+      arch: "x64",
+      driver: () => {
+        checked = true;
+        return false;
+      },
+    });
+    await withDir(async (dir) => {
+      await assert.rejects(
+        withDevice("auto", () => loadSpeech("cohere-transcribe-2.0-nano", dir)),
+        { code: "model_missing" },
+      );
+      assert.equal(checked, true);
+    });
+  });
+
   it("defaults when nothing is recorded", () =>
     withDir(async (dir) => {
       assert.equal(await chosenSpeech(dir), defaultSpeechModel);

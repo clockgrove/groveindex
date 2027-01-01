@@ -534,7 +534,7 @@ The slots are the `media-*` rows of the Bars table above, read by `bench/bars.ts
 
 All nine media bars were set from one run of the hand-run workflow `.github/workflows/media-bench.yml` (Actions → Media bench → Run workflow) with CLAP htsat-unfused at fp32, scene threshold 0.4 and the speech model `whisper-large-v3-turbo`. Each bar follows the rule above the Bars table: the measured value minus two standard errors, rounded down to 0.05. Recall@10 and mean reciprocal rank take the standard error of the per-query values (sample standard deviation over the square root of the query count). Moment accuracy takes the binomial standard error over the judged clips found, the square root of p(1 − p)/n. Where every query or clip succeeded, the standard error is zero, so the bar is instead the score with one miss (7 of 8, 8 of 9, 10 of 11), rounded down to 0.05.
 
-The bars hold for the speech model used by default at the time, `parakeet-tdt-0.6b-v3`, too. Both models, with the code of `5eb363d` and the same CLAP and scene threshold:
+The bars hold for `parakeet-tdt-0.6b-v3`, too. Both models, with the code of `5eb363d` and the same CLAP and scene threshold:
 
 | Id | Count | Parakeet | Whisper | Bar |
 | --- | --- | --- | --- | --- |

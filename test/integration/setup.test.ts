@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -290,6 +290,34 @@ const [PARAKEET_MANIFEST, SILERO_VAD_MANIFEST] = speechManifests("parakeet-tdt-0
 ];
 
 describe("audio setup", () => {
+  it("uses an unrecorded Parakeet install until Nano is installed", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "gi-upgrade-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const place = async (manifest: ModelManifest) => {
+      for (const f of manifest.files) {
+        const path = join(modelFolder(dir, manifest), f.path);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, "");
+        await truncate(path, f.bytes);
+      }
+    };
+    const parakeet = "parakeet-tdt-0.6b-v3";
+    const nano = "cohere-transcribe-2.0-nano";
+    await place(PARAKEET_MANIFEST);
+    assert.equal((await installedAudioModels(dir)).transcriber, undefined);
+    await place(SILERO_VAD_MANIFEST);
+    assert.equal((await installedAudioModels(dir)).transcriber?.id, parakeet);
+    const ready = await baselineReadiness(dir);
+    assert.equal(ready.pieces.speech.title, speechModels[parakeet].title);
+    assert.equal(ready.pieces.speech.installed, true);
+    assert.equal(await chosenSpeech(dir), nano);
+    assert.equal((await installedAudioModels(dir, {}, nano)).transcriber, undefined);
+    await place(NANO_MANIFEST);
+    assert.equal((await installedAudioModels(dir)).transcriber?.id, nano);
+    await chooseSpeech(dir, parakeet);
+    assert.equal((await installedAudioModels(dir)).transcriber?.id, parakeet);
+  });
+
   it("requests exactly the CLAP and Whisper manifests' files", async () => {
     const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
     const paths: string[] = [];
