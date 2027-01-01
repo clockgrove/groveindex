@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import type * as Lance from "@lancedb/lancedb";
 import { GroveIndexError } from "./errors.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 
@@ -10,12 +11,25 @@ const hint =
 
 type Target = { platform: string; arch: string; musl: boolean };
 
+let detectedHost: Target | undefined;
+
 function host(): Target {
+  if (detectedHost) return detectedHost;
   const { platform, arch } = process;
-  const musl =
-    platform === "linux" &&
-    !("glibcVersionRuntime" in (process.report.getReport() as { header: object }).header);
-  return { platform, arch, musl };
+  let musl = false;
+  if (platform === "linux") {
+    // Avoid synchronous reverse DNS for open sockets in a running server.
+    const report = process.report as typeof process.report & { excludeNetwork: boolean };
+    const previous = report.excludeNetwork;
+    try {
+      report.excludeNetwork = true;
+      musl = !("glibcVersionRuntime" in (report.getReport() as { header: object }).header);
+    } finally {
+      report.excludeNetwork = previous;
+    }
+  }
+  detectedHost = { platform, arch, musl };
+  return detectedHost;
 }
 
 function file(path: string) {
@@ -54,7 +68,7 @@ function missing(part: string) {
   );
 }
 
-export async function loadLance() {
+export async function loadLance(): Promise<typeof Lance> {
   try {
     return await import("@lancedb/lancedb");
   } catch (error) {
@@ -66,6 +80,7 @@ export async function loadLance() {
 
 /** Resolve from the package that loads each binding, including nested npm and pnpm installs. */
 export function missingNative(root = installed, target = host()) {
+  assertSupportedPlatform(target);
   const { platform, arch, musl } = target;
   const lance = lancePackage(target);
   const speech = `sherpa-onnx-${platform === "win32" ? "win" : platform}-${arch}`;
@@ -118,7 +133,6 @@ export function missingNative(root = installed, target = host()) {
 }
 
 export function checkNativeInstall() {
-  assertSupportedPlatform();
   const {
     parts: [part],
   } = missingNative();

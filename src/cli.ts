@@ -2263,6 +2263,7 @@ export function build(io: Io, installBaseline = setup): Command {
           folder: g.folder,
           readsFiles: true,
           index: session.index,
+          remote: g.server !== undefined,
           ...folderOptions(g),
           ...(g.server === undefined && { setup: mcpSetup(g), localReason: session.localReason }),
           web: {

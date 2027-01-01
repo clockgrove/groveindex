@@ -47,6 +47,8 @@ import { filterTerm, putDocument as wirePutDocument } from "./wire.ts";
 const FOUND_MAX = 1000;
 
 export interface McpContext {
+  /** A --server client does not use this machine's native index bindings. */
+  remote?: boolean;
   /** The folder `index` indexes and example files are read from. */
   folder: string;
   /** The reason a local stdio session is running without a shared process. */
@@ -811,8 +813,9 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     },
     () =>
       run(async () => {
-        const { missingLance, report } = nativeStatus();
-        if (missingLance && report) return report;
+        const native = ctx.remote ? undefined : nativeStatus();
+        const report = native?.report;
+        if (native?.missingLance && report) return report;
         try {
           const status = await folderStatus(await index(), ctx.folder, folderOptions(ctx));
           const reason = ctx.localReason?.();

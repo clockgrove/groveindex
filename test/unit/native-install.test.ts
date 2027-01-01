@@ -50,3 +50,25 @@ test("native files in a nested Windows install, complete and missing each part",
     await put(name);
   }
 });
+
+test("Intel Macs cannot repair an unsupported platform by reinstalling", () => {
+  assert.throws(() => missingNative(undefined, { platform: "darwin", arch: "x64", musl: false }), {
+    code: "platform_unsupported",
+  });
+});
+
+test("Linux host detection excludes network lookups and restores the report setting", {
+  skip: process.platform !== "linux",
+}, (t) => {
+  const report = process.report as typeof process.report & { excludeNetwork: boolean };
+  const previous = report.excludeNetwork;
+  const getReport = report.getReport.bind(report);
+  const probe = t.mock.method(report, "getReport", () => {
+    assert.equal(report.excludeNetwork, true);
+    return getReport();
+  });
+  missingNative();
+  missingNative();
+  assert.equal(probe.mock.callCount(), 1);
+  assert.equal(report.excludeNetwork, previous);
+});
