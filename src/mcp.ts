@@ -257,7 +257,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       "setup",
       {
         description:
-          "Install and verify GroveIndex's whole local baseline (the image, text, audio and speech models, FFmpeg, the browser) and return each piece's readiness. Call it once, when `status` shows `baseline.ready` false or an error's hint names it; it installs about 2.3 GB the first time and downloads nothing after. Recordings are taken to be in English or another European language; for any other, the person runs `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`.",
+          "Install and verify GroveIndex's whole local baseline (the image, text, audio and speech models, FFmpeg, the browser) and return each piece's readiness. Call it once, when `status` shows `baseline.ready` false or an error's hint names it; it installs about 2.2 GB the first time and downloads nothing after. Setup keeps the recorded speech choice. The default, Cohere Transcribe 2.0 Nano, runs on the CPU and covers 14 languages. For other European languages the person runs `gidx setup --speech parakeet-tdt-0.6b-v3`, for the rest `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`.",
         inputSchema: z.strictObject({}),
         outputSchema: loose,
       },

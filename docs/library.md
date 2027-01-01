@@ -570,7 +570,7 @@ All spaces in a local index share passage boundaries and formatting. `openIndex`
 | `loadReranker(modelsDir)` | Loads the MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`). Pass it as `reranker` to `openIndex`. |
 | `hostedReranker(name, options?)` | A [hosted reranker](models.md#hosted-rerankers), named `<route>/<vendor>/<model>`, to pass as `reranker`. Options: `keyEnv`, `retention` (`"zero"` by default), `timeoutMs`, `onUsage` and, for `cloudflare`, `accountIdEnv` and `gatewayIdEnv`. `HOSTED_RERANKERS` holds the ones with built-in settings. |
 | `loadClap(modelsDir)` | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up. |
-| `loadSpeech(id, modelsDir)` | The speech model `id` names, run by [GroveConvert](https://github.com/clockgrove/groveconvert): `parakeet-tdt-0.6b-v3` or `whisper-large-v3-turbo`. Pass it as `transcriber`. `model_missing` until set up. Parakeet covers [European languages](models.md#the-language-of-recordings); Whisper detects most others. `speechModelIds` lists both ids. `chooseSpeech(modelsDir, id)` records the choice `gidx` loads, and `chosenSpeech(modelsDir)` reads it: the default, Parakeet, when none is recorded, `invalid_input` when the record cannot be read or names no speech model. |
+| `loadSpeech(id, modelsDir)` | The speech model `id` names, run by [GroveConvert](https://github.com/clockgrove/groveconvert): `cohere-transcribe-2.0-nano`, `parakeet-tdt-0.6b-v3` or `whisper-large-v3-turbo`. Pass it as `transcriber`. `model_missing` until set up. Nano covers [14 languages](models.md#the-language-of-recordings) on the CPU. Choose Parakeet for other European languages or Whisper for the rest. `speechModelIds` lists all three ids. `chooseSpeech(modelsDir, id)` records the choice `gidx` loads, and `chosenSpeech(modelsDir)` reads it: the default, Nano, when none is recorded, `invalid_input` when the record cannot be read or names no speech model. |
 | `ScriptedEmbedder(dimension?, { paid? })` | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text. |
 | `ScriptedAudioEmbedder(dimension?, { paid? })` | Deterministic audio and text for tests. A WAV's samples are read as character codes. |
 | `ScriptedTranscriber({ segmentS? })` | Deterministic transcriber for tests. Each line of a recording's heard text is one segment. |
@@ -654,7 +654,7 @@ const index = await openIndex({
   collection: "media",
   embedder: await loadSiglip2(modelsDir),
   spaces: [await loadTextModel(modelsDir), await loadClap(modelsDir)],
-  transcriber: await loadSpeech("parakeet-tdt-0.6b-v3", modelsDir),
+  transcriber: await loadSpeech("cohere-transcribe-2.0-nano", modelsDir),
   fields: {},
 });
 ```

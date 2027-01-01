@@ -21,7 +21,8 @@ gidx index
 gidx find red lantern
 ```
 
-- `gidx setup` runs once. It installs the models, FFmpeg and a browser, about 2.3 GB, and later runs download nothing.
+- `gidx setup` runs once. It installs the models, FFmpeg and a browser, about 2.2 GB, and later runs download nothing.
+- **Speech.** Cohere Transcribe 2.0 Nano (`cohere-transcribe-2.0-nano`, 547 MB, Apache-2.0) is the default. It runs only on the CPU and covers Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese and Chinese. Setup keeps a recorded choice. For other European languages run `gidx setup --speech parakeet-tdt-0.6b-v3` (673 MB, CC BY 4.0 with MIT-licensed Silero VAD). For the rest run `gidx setup --speech whisper-large-v3-turbo` (3.0 GB, MIT). Then run `gidx index`.
 - On Linux with an NVIDIA card, run `gidx setup --cuda` as well (about 713 MB): the text models then run on the card. Windows and Apple silicon need no extra step.
 - With a graphics card, `gidx setup --reranker gte-reranker-modernbert-base` and the same `--reranker` on a search put the right passage first more often. Without a card it takes seconds a search.
 - `gidx index` reads the current folder and keeps the index in `.gidx` inside it. Run it again after files change; it embeds only what is new or changed.

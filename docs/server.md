@@ -127,7 +127,7 @@ Anyone the operating system lets connect can reach the public probes. Protected 
 
 ## Audio and hosted spaces
 
-`gidx serve` opens the index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--server`. Recordings are taken to be in English, or another European language, unless you start it with [`--speech whisper-large-v3-turbo`](models.md#the-language-of-recordings). The server embeds audio windows a client sends as 48 kHz mono WAV, as `gidx index --server` does, and embeds hosted spaces itself. A recording of any length reaches it [in parts](#media-in-parts).
+`gidx serve` opens the index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--server`. The [speech model](models.md#the-language-of-recordings) defaults to Nano unless setup recorded another choice. Override it with `--speech parakeet-tdt-0.6b-v3` for other European languages or `--speech whisper-large-v3-turbo` for the rest. The server embeds audio windows a client sends as 48 kHz mono WAV, as `gidx index --server` does, and embeds hosted spaces itself. A recording of any length reaches it [in parts](#media-in-parts).
 
 A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A client sends only the server's API key, no vendor key.
 

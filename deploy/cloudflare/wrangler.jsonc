@@ -60,7 +60,7 @@
     // "GROVEINDEX_SPACE_DIMENSION": "",
     // none (the default), bundled, or a hosted reranker as <route>/<vendor>/<model>.
     // "GROVEINDEX_RERANKER": "",
-    // whisper-large-v3-turbo for recordings in a language other than the European ones.
+    // Nano covers 14 languages. Use parakeet-tdt-0.6b-v3 for other European languages or whisper-large-v3-turbo for the rest.
     // "GROVEINDEX_SPEECH": "",
     // true lets hosted services keep data under their own retention terms.
     // "GROVEINDEX_ALLOW_RETENTION": "",
