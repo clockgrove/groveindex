@@ -138,7 +138,7 @@ Over HTTP there is no `setup`, no `find_public` or `save_public`, and `index` ta
 | Tool | Input | What it does |
 | --- | --- | --- |
 | `status` | none | The index's state: its document count, whether it is `fresh` for the folder, and the local `baseline`. Call it first. |
-| `setup` | none | Installs and verifies the whole local baseline, as `gidx setup` does, and returns its `{ ready, pieces }` object. Call it when `status` has `baseline.ready` false. Absent with `--server` and over HTTP. |
+| `setup` | `cuda?` | Installs and verifies the whole local baseline as `gidx setup` does and returns `{ ready, pieces }`. Set `cuda` to false to skip automatic [NVIDIA downloads](models.md#hardware-acceleration). Call it when `status` has `baseline.ready` false. Absent with `--server` and over HTTP. |
 | `index` | `rebuild?`, `feeds?`, `opml?`, `urls?`, `sitemap?`, `ignoreRobots?` | Brings the index up to date with the server's folder, or with podcast feeds, or with the web pages `urls` or `sitemap` name. Call it before the first `find` and whenever `fresh` is false. |
 | `find` | `words?`, `like?`, `where?`, `filter?`, `limit?`, `cursor?`, `mode?`, `minScore?`, `perValue?`, `passages?`, `context?`, `include?`, `embedQuery?`, `deadlineMs?` | Finds documents by words, examples, or both, best first, each with the text around its matches. |
 | `get` | `id`, `view?` or `offset?`, `limit?` | Reads a document's text: from its start, from an offset, or around a hit's passage. Use it when a hit's text is not enough. |
@@ -161,7 +161,7 @@ Check what is installed, index the folder, search, then read on:
 { "name": "status", "arguments": {} }
 ```
 
-The result's `baseline.ready` says whether every piece of the local baseline is installed, and `baseline.pieces` names each one (`siglip2`, `text`, `reranker`, `clap`, `speech`, `ffmpeg`, `browser`) with `installed`. When a piece is missing, call `setup` once; later runs download nothing. `ready` also needs an FFmpeg the server can find and run; the static Linux build that setup installs works in the [sandbox](server.md#ffmpeg-sandbox).
+The result's `baseline.ready` says whether every required piece of the local baseline is installed, and `baseline.pieces` names each one (`siglip2`, `text`, `reranker`, `clap`, `speech`, `ffmpeg`, `browser`) with `installed`. On Linux x64 with an NVIDIA card, the optional `cuda` piece does not affect readiness. When a piece is missing, call `setup` once; later runs download nothing. `ready` also needs an FFmpeg the server can find and run; the static Linux build that setup installs works in the [sandbox](server.md#ffmpeg-sandbox).
 
 ```json
 { "name": "index", "arguments": {} }
