@@ -8,6 +8,7 @@ import { loadSpeech, speechModel } from "../../src/speech.ts";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { it } from "node:test";
+import { GroveIndexError } from "../../src/errors.ts";
 import { nodeFfi, onnxLoader, withOnnx } from "../../src/onnx.ts";
 
 const windows = { platform: "win32", arch: "x64" } as const;
@@ -56,6 +57,21 @@ it("continues after a failed preload or missing FFI and explains both DLLs on fa
     await assert.rejects(
       start(async () => signal.throwIfAborted()),
       (e) => e === signal.reason,
+    );
+    const missing = new GroveIndexError("model_missing", "Missing files", {
+      hint: "gidx setup",
+      details: { missing: ["model.onnx"] },
+    });
+    await assert.rejects(
+      start(async () => {
+        throw missing;
+      }),
+      (error) =>
+        error instanceof GroveIndexError &&
+        error.code === missing.code &&
+        error.hint === missing.hint &&
+        error.details === missing.details &&
+        error.message.includes(dll),
     );
     const frozen = Object.freeze(new Error("binding failed"));
     await assert.rejects(

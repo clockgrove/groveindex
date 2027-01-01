@@ -1,5 +1,6 @@
 import bgeJson from "./bge-manifest.json" with { type: "json" };
 import clapJson from "./clap-manifest.json" with { type: "json" };
+import gteJson from "./gte-manifest.json" with { type: "json" };
 import type { MatchScale } from "./mix.ts";
 import manifestJson from "./model-manifest.json" with { type: "json" };
 import rerankerJson from "./reranker-manifest.json" with { type: "json" };
@@ -32,6 +33,18 @@ export interface ModelManifest {
   match?: MatchScale;
   /** Transformers.js dtype per ONNX part, such as `{ encoder_model: "fp32" }`; absent for the loader's default. */
   dtype?: Record<string, string>;
+}
+
+export const GTE_RERANKER_MANIFEST: ModelManifest = gteJson;
+
+/** Only CUDA runs the half-precision graph reliably on a graphics card. */
+export function providerManifest(manifest: ModelManifest, provider: string): ModelManifest {
+  if (manifest.id !== gteJson.id) return manifest;
+  const graph = provider === "cuda" ? "onnx/model_fp16.onnx" : "onnx/model.onnx";
+  return {
+    ...manifest,
+    files: manifest.files.filter((f) => !f.path.endsWith(".onnx") || f.path === graph),
+  };
 }
 
 export const MODEL_MANIFEST: ModelManifest = manifestJson;
