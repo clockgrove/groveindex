@@ -119,17 +119,15 @@ export function onnxLoader(
     try {
       return await open();
     } catch (error) {
-      if (!diagnostic || (error instanceof Error && error.name === "AbortError")) throw error;
+      if (
+        !diagnostic ||
+        error instanceof GroveIndexError ||
+        (error instanceof Error && error.name === "AbortError")
+      )
+        throw error;
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes(diagnostic)) throw error;
-      const failure = `${message} ${diagnostic}`;
-      if (error instanceof GroveIndexError)
-        throw new GroveIndexError(error.code, failure, {
-          hint: error.hint,
-          details: error.details,
-          cause: error,
-        });
-      throw new Error(failure, { cause: error });
+      throw new Error(`${message} ${diagnostic}`, { cause: error });
     }
   }
   return Object.assign(withOnnx, { prepare });

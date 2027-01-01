@@ -62,16 +62,12 @@ it("continues after a failed preload or missing FFI and explains both DLLs on fa
       hint: "gidx setup",
       details: { missing: ["model.onnx"] },
     });
+    Object.freeze(missing);
     await assert.rejects(
       start(async () => {
         throw missing;
       }),
-      (error) =>
-        error instanceof GroveIndexError &&
-        error.code === missing.code &&
-        error.hint === missing.hint &&
-        error.details === missing.details &&
-        error.message.includes(dll),
+      (error) => error === missing,
     );
     const frozen = Object.freeze(new Error("binding failed"));
     await assert.rejects(
