@@ -47,7 +47,8 @@ export async function cudaWhisper(modelsDir: string, cpu: Transcriber): Promise<
       dtype: { encoder_model: "fp32", decoder_model_merged: "q8" },
     });
     const config = pipe.model.generation_config;
-    const ids: Record<string, number> | undefined = config.lang_to_id;
+    if (!config) throw Error("Missing Whisper generation configuration");
+    const ids = (config as { lang_to_id?: Record<string, number> }).lang_to_id;
     return {
       supportsLanguage: async (code) => !ids || Object.hasOwn(ids, `<|${code}|>`),
       async detectLanguage(samples, forTranscription) {
