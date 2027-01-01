@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type Download, type PinnedDownload, pinnedDownload } from "./download.ts";
 import { GroveIndexError } from "./errors.ts";
 import { assertSupportedPlatform } from "./platform.ts";
-import { selectedProvider } from "./device.ts";
+import { prepareCuda } from "./device.ts";
 import {
   GTE_RERANKER_MANIFEST,
   providerManifest,
@@ -44,10 +44,10 @@ export async function sha256File(path: string): Promise<string | undefined> {
   }
 }
 
-function forSetup(manifest: ModelManifest) {
-  return manifest.id === GTE_RERANKER_MANIFEST.id
-    ? providerManifest(manifest, selectedProvider())
-    : manifest;
+async function forSetup(modelsDir: string, manifest: ModelManifest) {
+  if (manifest.id !== GTE_RERANKER_MANIFEST.id) return manifest;
+  const cuda = (await prepareCuda(modelsDir))?.available;
+  return providerManifest(manifest, cuda ? "cuda" : "cpu");
 }
 
 /** True when every manifest file is present with its pinned hash. */
@@ -56,7 +56,7 @@ export async function modelIsInstalled(
   manifest: ModelManifest = MODEL_MANIFEST,
 ): Promise<boolean> {
   const dir = modelFolder(modelsDir, manifest);
-  for (const f of forSetup(manifest).files) {
+  for (const f of (await forSetup(modelsDir, manifest)).files) {
     if ((await sha256File(join(dir, f.path))) !== f.sha256) return false;
   }
   return true;
@@ -68,7 +68,7 @@ export async function modelIsInstalled(
  */
 export async function setupModel(options: SetupOptions): Promise<{ dir: string }> {
   assertSupportedPlatform(options.platform);
-  const manifest = forSetup(options.manifest ?? MODEL_MANIFEST);
+  const manifest = await forSetup(options.modelsDir, options.manifest ?? MODEL_MANIFEST);
   const download = options.download ?? pinnedDownload(options.modelsDir);
   const say = options.onProgress ?? (() => {});
   if (!isPinned(manifest)) {

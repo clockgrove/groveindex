@@ -1,5 +1,4 @@
-import { transformers } from "./onnx.ts";
-import { modelSession, SESSION_OPTIONS } from "./device.ts";
+import { localTransformers, modelSession, SESSION_OPTIONS } from "./device.ts";
 import { join, resolve } from "node:path";
 import type { Embedder } from "./embedder.ts";
 import { normalize } from "./embedder.ts";
@@ -93,7 +92,7 @@ export async function loadSiglip2(
   assertSupportedPlatform(options.platform);
   const dimension = requireDimension(manifest);
   const name = resolve(await assertModelFiles(modelsDir, manifest, "siglip2"));
-  const tjs: Tjs = await transformers();
+  const tjs: Tjs = await localTransformers(modelsDir);
   tjs.env.allowRemoteModels = false;
   tjs.env.allowLocalModels = true;
   tjs.env.useBrowserCache = false;

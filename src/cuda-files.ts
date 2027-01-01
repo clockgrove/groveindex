@@ -1,0 +1,164 @@
+import { createHash } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { GroveIndexError } from "./errors.ts";
+
+export interface CudaPackage {
+  url: string;
+  bytes: number;
+  sha256: string;
+  prefix: string;
+  files: { name: string; bytes: number; sha256: string }[];
+}
+
+export const cudaPackages: CudaPackage[] = [
+  {
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.30.0/microsoft.ml.onnxruntime.gpu.linux.1.30.0.nupkg",
+    bytes: 236037232,
+    sha256: "77ca23682fc164789e67cd0fa4ce022b1b1c94e1978046c6446eee5fb0a3a3d6",
+    prefix: "runtimes/linux-x64/native/",
+    files: [
+      {
+        name: "libonnxruntime_providers_cuda.so",
+        bytes: 272054000,
+        sha256: "32fb1e28e5eafe8a39d52ca2e1e9c7333f3285968d288b43485cbaa32af6686e",
+      },
+      {
+        name: "libonnxruntime_providers_shared.so",
+        bytes: 14632,
+        sha256: "c6a12593396095f5670160e284c35d1700b7708cf3037b7042e2a5200ccae772",
+      },
+    ],
+  },
+  {
+    url: "https://files.pythonhosted.org/packages/42/4c/88be5ab23a60197dce6c4af7098be80fde0bbd146186d4908e50cc5823ab/nvidia_cublas-13.4.3.11-py3-none-manylinux_2_27_x86_64.whl",
+    bytes: 404880902,
+    sha256: "56682374ec2a1c386b20308a834ebb346c438db29db143e6e75b70b1b0009eea",
+    prefix: "nvidia/cu13/lib/",
+    files: [
+      {
+        name: "libcublas.so.13",
+        bytes: 54198912,
+        sha256: "c8d378bf44c738938dc8a6878f3eb382fbe14f1c0d9e7ed91049b29ccd93f9ce",
+      },
+      {
+        name: "libcublasLt.so.13",
+        bytes: 508274568,
+        sha256: "feefd59a62efab458bc2217900bd946b3e369f41c82494590f041ad689b22581",
+      },
+    ],
+  },
+  {
+    url: "https://files.pythonhosted.org/packages/70/c6/8f8c5e893d183082ea78f973aebc7ebc845ee219d68bddac73b0f62490fe/nvidia_cuda_runtime-13.2.86-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+    bytes: 2323576,
+    sha256: "3498247680dfddce31bad102af7e3e26fc795342a3cac64722bb0fa95e7f60f0",
+    prefix: "nvidia/cu13/lib/",
+    files: [
+      {
+        name: "libcudart.so.13",
+        bytes: 773920,
+        sha256: "862020da24ec4db58470c8dfad08e8753b417c459c115326edf15e9f574c92e3",
+      },
+    ],
+  },
+  {
+    url: "https://files.pythonhosted.org/packages/ba/87/2019ee052c035e2e7d41bfd2c9eee424972b547113d6f2583d5ffb52dd95/nvidia_curand-10.4.5.76-py3-none-manylinux_2_27_x86_64.whl",
+    bytes: 77289393,
+    sha256: "7a1dc0a6779b2a2f16822b420f36b2c6b1e67efb9f498af913cd21a8acfda16b",
+    prefix: "nvidia/cu13/lib/",
+    files: [
+      {
+        name: "libcurand.so.10",
+        bytes: 104917960,
+        sha256: "4958c0baf7b6384e92ae5e0df4edd35ce106d3ebe7b4498354ee0933439de1c3",
+      },
+    ],
+  },
+];
+
+// Open.custom reads the end record, central directory and just the requested members.
+export async function extractCuda(
+  pkg: CudaPackage,
+  targets: Map<string, string>,
+  progress: (message: string) => void,
+) {
+  const { Open } = await import("unzipper-esm");
+  const controller = new AbortController();
+  const { signal } = controller;
+  let whole: Buffer | undefined;
+  async function* range(start: number, length?: number) {
+    const end = length === undefined ? pkg.bytes : Math.min(start + length, pkg.bytes);
+    if (!whole) {
+      const response = await fetch(pkg.url, {
+        headers: { Range: `bytes=${start}-${end - 1}`, "Accept-Encoding": "identity" },
+        signal,
+      });
+      if (
+        response.status === 206 &&
+        response.headers.get("content-range") === `bytes ${start}-${end - 1}/${pkg.bytes}` &&
+        response.body
+      ) {
+        let left = end - start;
+        for await (const chunk of response.body) {
+          left -= chunk.length;
+          if (left < 0) throw Error("Oversized CUDA package range");
+          yield chunk;
+        }
+        if (left !== 0) throw Error("Incomplete CUDA package range");
+        return;
+      }
+      if (response.status !== 200)
+        throw Error(`Invalid CUDA package range from ${pkg.url} (HTTP ${response.status})`);
+      whole = Buffer.from(await response.arrayBuffer());
+      if (
+        whole.length !== pkg.bytes ||
+        createHash("sha256").update(whole).digest("hex") !== pkg.sha256
+      )
+        throw new GroveIndexError("hash_mismatch", `Wrong SHA-256 for ${pkg.url}`);
+    }
+    yield whole.subarray(start, end);
+  }
+
+  // The ZIP reader pipes source streams internally. Propagate failures even before an entry opens.
+  const failure = Promise.withResolvers<never>();
+  try {
+    const directory = await Promise.race([
+      failure.promise,
+      Open.custom({
+        size: async () => pkg.bytes,
+        stream: (start, length) =>
+          Readable.from(range(start, length), { objectMode: false }).on("error", (error) => {
+            failure.reject(error);
+            controller.abort(error);
+          }),
+      }),
+    ]);
+    for (const file of pkg.files) {
+      const path = targets.get(file.name);
+      if (!path) continue;
+      progress(`Downloading ${file.name} (${file.bytes} bytes) from ${new URL(pkg.url).hostname}`);
+      const entry = directory.files.find((f) => f.path === pkg.prefix + file.name);
+      if (!entry || entry.uncompressedSize !== file.bytes)
+        throw Error(`Missing or wrong size: ${file.name}`);
+      const hash = createHash("sha256");
+      let bytes = 0;
+      const verify = new Transform({
+        transform(chunk, _encoding, done) {
+          bytes += chunk.length;
+          if (bytes > file.bytes) return done(Error(`Oversized ${file.name}`));
+          hash.update(chunk);
+          done(null, chunk);
+        },
+      });
+      await Promise.race([
+        failure.promise,
+        pipeline(entry.stream(), verify, createWriteStream(path, { flags: "wx" }), { signal }),
+      ]);
+      if (bytes !== file.bytes || hash.digest("hex") !== file.sha256)
+        throw new GroveIndexError("hash_mismatch", `Wrong SHA-256 for ${file.name}`);
+    }
+  } finally {
+    controller.abort();
+  }
+}

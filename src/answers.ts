@@ -482,6 +482,7 @@ export const ANSWERS = {
         .optional(),
       decoders: z.array(metadata).optional(),
       baseline: metadata.optional(),
+      cuda: z.boolean().optional(),
       providers: metadata.optional(),
       hidden: z.object({ files: count, folders: count }).optional(),
       conversion: metadata.optional(),

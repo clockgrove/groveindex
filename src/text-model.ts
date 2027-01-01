@@ -1,6 +1,6 @@
 import { transformers } from "./onnx.ts";
 import { scoreGte } from "./gte.ts";
-import { type Provider, modelSession, SESSION_OPTIONS } from "./device.ts";
+import { type Provider, localTransformers, modelSession, SESSION_OPTIONS } from "./device.ts";
 import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import type { Tensor } from "@huggingface/transformers";
@@ -31,7 +31,7 @@ const options = {
 async function localModel(modelsDir: string, manifest: ModelManifest, piece: "text" | "reranker") {
   assertSupportedPlatform();
   const dir = resolve(await assertModelFiles(modelsDir, manifest, piece));
-  const tjs = await transformers();
+  const tjs = await localTransformers(modelsDir);
   const tokenizer = await tjs.AutoTokenizer.from_pretrained(dir, { local_files_only: true });
   return { dir, tokenizer, tjs };
 }

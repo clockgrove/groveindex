@@ -8,6 +8,7 @@ import { loadSpeech, speechModel } from "../../src/speech.ts";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { it } from "node:test";
+import { withDevice } from "../../src/device.ts";
 import { GroveIndexError } from "../../src/errors.ts";
 import { nodeFfi, onnxLoader, withOnnx } from "../../src/onnx.ts";
 
@@ -194,7 +195,7 @@ it("prepares before Whisper language detection and preserves cancellation and de
     throw new Error("no FFI");
   });
   t.mock.method(withOnnx, "prepare", failed.prepare);
-  const whisper = await loadSpeech(id, "models");
+  const whisper = await withDevice("cpu", () => loadSpeech(id, "models"));
   assert.ok(whisper.detectLanguage);
   const audio = { samples: new Float32Array(160), sampleRate: 16000 };
   assert.equal(await whisper.detectLanguage(audio), undefined);

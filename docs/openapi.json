@@ -3577,6 +3577,9 @@
             },
             "additionalProperties": {}
           },
+          "cuda": {
+            "type": "boolean"
+          },
           "providers": {
             "type": "object",
             "propertyNames": {

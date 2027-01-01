@@ -1,0 +1,240 @@
+import { existsSync, readFileSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { basename, dirname, join, resolve } from "node:path";
+import { cudaPackages, extractCuda } from "./cuda-files.ts";
+import { GroveIndexError } from "./errors.ts";
+import { hold } from "./ledger-lock.ts";
+import { runtimeEntry } from "./onnx.ts";
+import { sha256File } from "./setup.ts";
+
+const version = "1.30.0";
+const runtime = "libonnxruntime.so.1";
+const provider = "libonnxruntime_providers_cuda.so";
+// ONNX Runtime must set the provider host before loading either provider library.
+const order = [
+  "libcudart.so.13",
+  "libcublasLt.so.13",
+  "libcublas.so.13",
+  "libcurand.so.10",
+  runtime,
+];
+const require = createRequire(import.meta.url);
+const libraries = new Map<string, object>();
+
+function dynamicLibrary(path: string) {
+  // Node emits this warning synchronously on first require, including for CLI probes.
+  const emit = process.emitWarning;
+  process.emitWarning = new Proxy(emit, {
+    apply(target, receiver, args) {
+      if (
+        args[1] === "ExperimentalWarning" &&
+        args[0] === "FFI is an experimental feature and might change at any time"
+      )
+        return;
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+  try {
+    const { DynamicLibrary } = require("node:ffi");
+    return new DynamicLibrary(path);
+  } finally {
+    process.emitWarning = emit;
+  }
+}
+
+function open(path: string) {
+  // Retain every dependency for the lifetime of the binding.
+  const library = dynamicLibrary(path);
+  libraries.set(path, library);
+  return library;
+}
+
+export const cudaHost = {
+  platform: process.platform as NodeJS.Platform,
+  arch: process.arch as string,
+  driver() {
+    return ["/proc/driver/nvidia", "/dev/nvidiactl", "/usr/lib/wsl/lib/libnvidia-ml.so.1"].some(
+      (p) => existsSync(p),
+    );
+  },
+  card() {
+    const driver = libraries.get("libcuda.so.1") ?? open("libcuda.so.1");
+    return driver.getFunction("cuInit", { arguments: ["u32"], return: "i32" })(0) === 0;
+  },
+  package() {
+    const entry = runtimeEntry();
+    const root = dirname(dirname(entry));
+    return {
+      dir: join(root, "bin/napi-v6/linux/x64"),
+      version: JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version as string,
+      imported: !!require.cache[entry],
+    };
+  },
+  checkProvider(path: string) {
+    dynamicLibrary(path).close();
+  },
+  load(path: string) {
+    if (!libraries.has(path)) open(path);
+  },
+};
+
+function folder(modelsDir: string) {
+  return resolve(modelsDir, "cuda", version);
+}
+function requirement() {
+  if (cudaHost.platform !== "linux" || cudaHost.arch !== "x64") return "CUDA requires Linux x64";
+  if (cudaHost.driver()) {
+    try {
+      if (cudaHost.card()) return;
+    } catch {
+      return "CUDA requires a working NVIDIA driver (libcuda.so.1)";
+    }
+  }
+  return "CUDA requires a working NVIDIA driver (libcuda.so.1) and card";
+}
+
+export async function cudaInstalled(modelsDir: string) {
+  const dir = folder(modelsDir);
+  const sizes = await Promise.all(
+    [...cudaPackages.flatMap((pkg) => pkg.files), { name: runtime, bytes: undefined }].map(
+      async (f) => {
+        const info = await stat(join(dir, f.name)).catch(() => undefined);
+        return info?.isFile() && (f.bytes === undefined ? info.size > 0 : info.size === f.bytes);
+      },
+    ),
+  );
+  return sizes.every(Boolean);
+}
+
+/** Install the pinned Linux x64 CUDA provider and NVIDIA dependencies under a models folder. */
+export async function installCuda({
+  modelsDir,
+  onProgress = () => {},
+}: {
+  modelsDir: string;
+  onProgress?: (message: string) => void;
+}): Promise<{ dir: string }> {
+  const needs = requirement();
+  if (needs) throw new GroveIndexError("platform_unsupported", needs);
+  const pkg = cudaHost.package();
+  if (pkg.version !== version)
+    throw new GroveIndexError(
+      "version_unsupported",
+      `CUDA requires onnxruntime-node ${version}, found ${pkg.version}`,
+    );
+  const source = join(pkg.dir, runtime);
+  const digest = await sha256File(source);
+  if (!digest) throw new GroveIndexError("not_found", `Cannot read ${source}`);
+  const dir = folder(modelsDir);
+  await mkdir(dir, { recursive: true });
+  const lock = hold(join(dirname(dir), version + ".lock"));
+  if (!lock) throw new GroveIndexError("store_locked", "CUDA installation already in progress");
+  try {
+    // A killed installer releases its lock but cannot run its cleanup.
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.isDirectory() && /^\.install-[a-zA-Z0-9]{6}$/.test(entry.name))
+        await rm(join(dir, entry.name), { recursive: true, force: true });
+    }
+    const files = [...cudaPackages.flatMap((p) => p.files), { name: runtime, sha256: digest }];
+    const missing = (
+      await Promise.all(
+        files.map(async (f) =>
+          (await sha256File(join(dir, f.name))) === f.sha256 ? undefined : f.name,
+        ),
+      )
+    ).filter((name) => name !== undefined);
+    if (missing.length) {
+      const stage = await mkdtemp(join(dir, ".install-"));
+      try {
+        const targets = new Map(missing.map((name) => [name, join(stage, name)]));
+        for (const archive of cudaPackages) {
+          if (archive.files.some((f) => targets.has(f.name)))
+            await extractCuda(archive, targets, onProgress);
+        }
+        if (targets.has(runtime)) await copyFile(source, join(stage, runtime));
+        for (const [name, path] of targets) await rename(path, join(dir, name));
+      } finally {
+        await rm(stage, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    lock.release();
+  }
+  onProgress(`CUDA ${version} verified in ${dir}`);
+  return { dir };
+}
+
+export type CudaStatus =
+  { available: true; source: "system" | "models" } | { available: false; reason: string };
+export function missingLibrary(error: unknown) {
+  const match = error instanceof Error ? /[\w.+-]+\.so(?:\.\d+)*/.exec(error.message) : null;
+  return match?.[0];
+}
+
+let active: string | undefined;
+/** Checks the driver and CUDA dependencies without importing Transformers or loading a model. */
+export async function probeCuda(modelsDir: string): Promise<CudaStatus> {
+  const needs = requirement();
+  if (needs) return { available: false, reason: needs };
+  let path = runtime;
+  try {
+    const pkg = cudaHost.package();
+    const dir = folder(modelsDir);
+    path = join(pkg.dir, provider);
+    if (!active) {
+      try {
+        cudaHost.checkProvider(path);
+        return { available: true, source: "system" };
+      } catch (error) {
+        // The standalone provider lacks Provider_GetHost until ONNX Runtime loads it.
+        // Only a missing shared object rules out the system installation here.
+        const missing =
+          error instanceof Error &&
+          /^(?:dlopen failed: )?[^:]+: cannot open shared object file/.test(error.message);
+        if (!missing) return { available: true, source: "system" };
+        if (!existsSync(dir)) throw error;
+      }
+    }
+    if (pkg.version !== version)
+      return {
+        available: false,
+        reason: `${runtime} needs onnxruntime-node ${version}, found ${pkg.version}`,
+      };
+    if (active !== dir && (active || pkg.imported))
+      return {
+        available: false,
+        reason: `${runtime} already loaded, restart to use this CUDA install`,
+      };
+    // A models directory can be replaced between installation and use. Verify before executing native code.
+    const files = cudaPackages.flatMap((p) => p.files);
+    const invalid = await Promise.all(
+      files.map(async (f) => (await sha256File(join(dir, f.name))) !== f.sha256),
+    );
+    const bad = files.find((_, i) => invalid[i]);
+    if (bad) return { available: false, reason: `${bad.name} missing or wrong SHA-256` };
+    const [copy, source] = await Promise.all(
+      [dir, pkg.dir].map((root) => sha256File(join(root, runtime))),
+    );
+    if (!copy || copy !== source)
+      return { available: false, reason: `${runtime} missing or differs from onnxruntime-node` };
+    for (const name of order) {
+      path = join(dir, name);
+      cudaHost.load(path);
+      if (name === runtime) active = dir;
+    }
+    return { available: true, source: "models" };
+  } catch (error) {
+    return {
+      available: false,
+      reason: `${missingLibrary(error) ?? basename(path)} could not load`,
+    };
+  }
+}
+
+export async function cudaHint(modelsDir: string) {
+  if (cudaHost.platform !== "linux" || cudaHost.arch !== "x64" || !cudaHost.driver()) return;
+  const status = await probeCuda(modelsDir);
+  if (!status.available && !status.reason.startsWith("CUDA requires"))
+    return "Install CUDA with gidx setup --cuda (about 717 MB download)";
+}

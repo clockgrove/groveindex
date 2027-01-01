@@ -34,7 +34,7 @@ const SECTIONS: [title: string, places: string[]][] = [
   ],
   ["Folders and the state folder", ["surface", "paths"]],
   ["Embedders and transcribers", ["embedder", "transcriber", "local-endpoint", "scripted"]],
-  ["Local models", ["siglip2", "text-model", "clap", "speech", "device"]],
+  ["Local models", ["siglip2", "text-model", "clap", "speech", "device", "cuda"]],
   ["Model setup", ["setup", "download", "model-manifest", "baseline"]],
   ["Hosted embedders", ["hosted/"]],
   ["Audio and video", ["media"]],
