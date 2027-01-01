@@ -374,6 +374,7 @@ function waitForJob(
 interface BaselinePiece {
   /** Present with its pinned size; not hashed. */
   installed: boolean;
+  warning?: string;
   /** The pinned version, or `not pinned` for an FFmpeg the caller names. */
   version: string;
   /** Pinned size on disk once installed. */
@@ -397,7 +398,9 @@ type BaselinePieceName = "siglip2" | "text" | "reranker" | "clap" | "speech" | "
 ```ts
 interface BaselineReadiness {
   ready: boolean;
-  pieces: Record<BaselinePieceName, BaselinePiece>;
+  pieces: Record<BaselinePieceName, BaselinePiece> & {
+    cuda?: BaselinePiece;
+  };
 }
 ```
 
@@ -654,6 +657,7 @@ type GroveIndexErrorCode =
   | "unavailable"
   | "credential_missing"
   | "dependency_missing"
+  | "native_missing"
   | "rate_limited"
   | "quota_exceeded"
   | "unsupported_media"
@@ -949,6 +953,8 @@ interface IndexStatus {
   providers?: Providers;
   /** Whether the optional CUDA files are installed in this models folder. */
   cuda?: boolean;
+  /** Whether CUDA can run pictures and sounds on this machine. */
+  cudaMedia?: boolean;
   /** Files and folders of this folder left out because their names start with a dot, when there are any. */
   hidden?: {
     files: number;
@@ -2586,9 +2592,12 @@ function chosenSpeech(modelsDir: string): Promise<SpeechModelId>;
 /** Install the pinned Linux x64 CUDA provider and NVIDIA dependencies under a models folder. */
 function installCuda({
   modelsDir,
+  media,
   onProgress,
 }: {
   modelsDir: string;
+  /** Set false for text models alone. */
+  media?: boolean;
   onProgress?: (message: string) => void;
 }): Promise<{
   dir: string;
@@ -2684,7 +2693,7 @@ function loadTextModel(
 ### probeCuda
 
 ```ts
-/** Checks the driver and CUDA dependencies without importing Transformers or loading a model. */
+/** Checks CUDA and cuDNN without importing Transformers or opening a model. */
 function probeCuda(modelsDir: string): Promise<CudaStatus>;
 ```
 
@@ -2700,10 +2709,10 @@ const speechModelIds: SpeechModelId[];
 function withDevice<T>(device: Device, fn: () => T): T;
 ```
 
-### CudaStatus
+### CudaBaseStatus
 
 ```ts
-type CudaStatus =
+type CudaBaseStatus =
   | {
       available: true;
       source: "system" | "models";
@@ -2712,6 +2721,14 @@ type CudaStatus =
       available: false;
       reason: string;
     };
+```
+
+### CudaStatus
+
+```ts
+type CudaStatus = CudaBaseStatus & {
+  media: boolean;
+};
 ```
 
 ### Device
@@ -2741,7 +2758,7 @@ type Provider = "cuda" | "coreml" | "dml" | "cpu";
 ```ts
 /** The provider each model last ran on; null when it has not run. */
 type Providers = Record<
-  "siglip2" | "clap" | "text" | "reranker" | "whisper" | "parakeet" | "silero",
+  "siglip2" | "clap" | "text" | "reranker" | "cohere" | "whisper" | "parakeet" | "silero",
   Provider | `${Exclude<Provider, "cpu">} (requested, unverified)` | null
 >;
 ```
@@ -2803,6 +2820,12 @@ function pinnedDownload(
 ): Download;
 ```
 
+### setupBaseline
+
+```ts
+function setupBaseline(options: SetupBaselineOptions): Promise<BaselineReadiness>;
+```
+
 ### setupModel
 
 ```ts
@@ -2815,11 +2838,80 @@ function setupModel(options: SetupOptions): Promise<{
 }>;
 ```
 
+### BaselinePins
+
+```ts
+interface BaselinePins {
+  models: {
+    siglip2: ModelManifest;
+    text: ModelManifest;
+    reranker: ModelManifest;
+    clap: ModelManifest;
+    speech?: ModelManifest[];
+  };
+  ffmpeg: {
+    release: string;
+    builds: Record<
+      string,
+      FfmpegBuild & {
+        fallback?: FfmpegBuild;
+      }
+    >;
+  };
+  browser: {
+    version: string;
+    builds: Record<string, BrowserBuild>;
+  };
+}
+```
+
+### BaselineReadinessOptions
+
+```ts
+interface BaselineReadinessOptions {
+  /** Set false to omit optional NVIDIA support. */
+  cuda?: boolean;
+  ffmpeg?: string;
+  platform?: Platform;
+  /** The speech model to report instead of the recorded choice. */
+  speech?: string;
+  pins?: Partial<BaselinePins>;
+}
+```
+
+### BrowserBuild
+
+```ts
+interface BrowserBuild {
+  /** Relative to `<modelsDir>/browsers`. */
+  executable: string;
+  /** sha256 and size of the executable, from the downloaded build; empty while not pinned. */
+  sha256: string;
+  bytes: number;
+  /** Size of the whole unpacked build on disk, reported as the piece's size. */
+  diskBytes?: number;
+}
+```
+
 ### Download
 
 ```ts
 /** Fetches one pinned file and returns where it landed. */
 type Download = (file: PinnedDownload) => Promise<string>;
+```
+
+### FfmpegBuild
+
+```ts
+interface FfmpegBuild {
+  /** Where the `.zip` or `.tar.xz` archive is, its sha256, and the binary's path in it. */
+  url: string;
+  archiveSha256: string;
+  entry: string;
+  /** sha256 and size of the unpacked binary. */
+  sha256: string;
+  bytes: number;
+}
 ```
 
 ### ModelFile
@@ -2874,6 +2966,28 @@ interface PinnedDownload {
   sha512?: string;
   /** Where it lands, `/`-separated, relative to the models folder. */
   path: string;
+}
+```
+
+### Platform
+
+```ts
+type Platform = {
+  platform: string;
+  arch: string;
+};
+```
+
+### SetupBaselineOptions
+
+```ts
+interface SetupBaselineOptions extends BaselineReadinessOptions {
+  modelsDir: string;
+  /** False installs FFmpeg and the browser alone. */
+  localModels?: boolean;
+  onProgress?: (message: string) => void;
+  download?: Download;
+  installBrowser?: (args: string[], env: NodeJS.ProcessEnv) => Promise<void>;
 }
 ```
 
