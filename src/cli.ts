@@ -6,7 +6,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
-import { cudaHint, installCuda } from "./cuda.ts";
 import { GTE_RERANKER_MANIFEST } from "./model-manifest.ts";
 import { checkNativeInstall, nativeStatus } from "./native-install.ts";
 import { setupModel } from "./setup.ts";
@@ -383,7 +382,7 @@ export function copyOptions(o: CopyFlags): ObjectStoreSettings | undefined {
 }
 
 interface SetupFlags {
-  cuda?: boolean | "media";
+  cuda: boolean;
   channel?: string;
   connect?: string;
   cdp?: string;
@@ -1075,12 +1074,7 @@ export function build(io: Io, installBaseline = setup): Command {
     .option("--channel <name>", "capture web pages with an installed browser channel, e.g. chrome")
     .option("--connect <ws-endpoint>", "capture web pages with a remote Playwright browser server")
     .option("--cdp <url>", "capture web pages with a browser at this DevTools endpoint")
-    .addOption(
-      new Option(
-        "--cuda [media]",
-        "install NVIDIA CUDA on Linux x64, optionally with cuDNN for pictures and sounds",
-      ).choices(["media"]),
-    )
+    .option("--no-cuda", "skip NVIDIA downloads on Linux x64")
     .option("--no-local-models", "install FFmpeg and the browser alone")
     .action(async (o: SetupFlags, cmd: Command) => {
       const g = globals(cmd);
@@ -1094,10 +1088,8 @@ export function build(io: Io, installBaseline = setup): Command {
       const modelsDir = g.models ?? defaultModelsDir();
       if (g.reranker === GTE_RERANKER_MANIFEST.id) {
         if (!o.localModels) throw invalid("Drop --no-local-models to install a local reranker.");
-        if (o.cuda || g.speech !== undefined || Object.keys(choice).length > 0)
-          throw invalid(
-            "Run gidx setup separately for --cuda, --speech, --channel, --connect or --cdp.",
-          );
+        if (g.speech !== undefined || Object.keys(choice).length > 0)
+          throw invalid("Run gidx setup separately for --speech, --channel, --connect or --cdp.");
         const result = await setupModel({
           modelsDir,
           manifest: GTE_RERANKER_MANIFEST,
@@ -1106,24 +1098,16 @@ export function build(io: Io, installBaseline = setup): Command {
         print(g, result, `${g.reranker}: installed in ${result.dir}`);
         return;
       }
-      if (o.cuda) {
-        const media = o.cuda === "media";
-        const result = await installCuda({ modelsDir, media, onProgress: progress });
-        const hint = media
-          ? ""
-          : "\nFor pictures and sounds run gidx setup --cuda media (about 408 MB more to download)";
-        print(g, result, `CUDA installed in ${result.dir}${hint}`);
-        return;
-      }
-      const done = await installBaseline(g, progress, choice, { localModels: o.localModels });
-      const hint = o.localModels && !g.json ? await cudaHint(modelsDir) : undefined;
+      const done = await installBaseline({ ...g, cuda: o.cuda }, progress, choice, {
+        localModels: o.localModels,
+      });
       print(
         g,
         done,
         [
           ...Object.entries(done.pieces).map(([name, p]) => `${name}: ${pieceLine(p)}`),
           `ready: ${done.ready}`,
-          ...(hint ? [hint] : []),
+          ...(done.pieces.cuda?.warning ? [done.pieces.cuda.warning] : []),
         ].join("\n"),
       );
     });
@@ -1885,7 +1869,9 @@ export function build(io: Io, installBaseline = setup): Command {
                 ? `drift ${d.space}: no canary stored yet`
                 : `drift ${d.space}: cosine ${d.cosine.toFixed(6)}`,
             ),
-            ...(s.cuda !== undefined ? [`CUDA: ${s.cuda ? "installed" : "not installed"}`] : []),
+            ...(s.cuda !== undefined
+              ? [`CUDA in models folder: ${s.cuda ? "installed" : "not installed"}`]
+              : []),
             ...(s.cudaMedia !== undefined
               ? [`CUDA for pictures and sounds: ${s.cudaMedia ? "available" : "unavailable"}`]
               : []),
