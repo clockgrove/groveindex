@@ -197,3 +197,29 @@ it("prepares before Whisper language detection and preserves cancellation and de
   await assert.rejects(whisper.transcribe(recording()), (e) => e === broken);
   assert.equal(broken.message, "broken recording");
 });
+
+it("releases the lock for a worker after a synchronous preload failure", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const start = onnxLoader(windows, () => {
+    throw new Error("access denied");
+  });
+  assert.equal(await start(async () => "fallback"), "fallback");
+  assert.equal(warnings.mock.callCount(), 1);
+  const { held } = await locks.query();
+  assert.ok(!held.some((lock) => lock.name === "groveindex:onnxruntime.dll"));
+
+  const worker = new Worker(
+    `
+    const { parentPort } = require("node:worker_threads");
+    import(${JSON.stringify(import.meta.resolve("../../src/onnx.ts"))}).then(({onnxLoader}) => {
+      const start = onnxLoader({ platform: "win32", arch: "x64" }, path => parentPort.postMessage(path));
+      return start(async () => parentPort.postMessage("opened"));
+    });
+    `,
+    { eval: true },
+  );
+  const messages: string[] = [];
+  worker.on("message", (message) => messages.push(message));
+  assert.deepEqual(await once(worker, "exit"), [0]);
+  assert.deepEqual(messages, [dll, "opened"]);
+});

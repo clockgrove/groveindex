@@ -90,9 +90,10 @@ export function onnxLoader(
         void locks.request(name, { ifAvailable: true }, () => {});
       }, 250);
       try {
-        await locks.request(name, () => {
+        // Node can leave the lock held if the callback throws synchronously.
+        await locks.request(name, async () => {
           clearInterval(wake);
-          return load(file);
+          await load(file);
         });
       } finally {
         clearInterval(wake);
