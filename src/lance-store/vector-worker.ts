@@ -1,3 +1,4 @@
+import { loadLance } from "../native-install.ts";
 import { constants, getPriority, setPriority } from "node:os";
 import { connectFolder } from "../durable.ts";
 import { updateIndexes } from "./indexes.ts";
@@ -14,7 +15,7 @@ async function build(dir: string, name: string, column?: string) {
   } catch {
     // A host can forbid changing priority. The runtime is still separate.
   }
-  const lance = await import("@lancedb/lancedb");
+  const lance = await loadLance();
   const db = await connectFolder(lance, dir, new lance.Session(0n, 0n));
   try {
     const table = await db.openTable(name);

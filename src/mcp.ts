@@ -15,6 +15,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
+import { nativeStatus } from "./native-install.ts";
 import { forCaller, GroveIndexError } from "./errors.ts";
 import { checkAllAlone } from "./remove-selector.ts";
 import { operation } from "./telemetry.ts";
@@ -46,6 +47,8 @@ import { filterTerm, putDocument as wirePutDocument } from "./wire.ts";
 const FOUND_MAX = 1000;
 
 export interface McpContext {
+  /** A --server client does not use this machine's native index bindings. */
+  remote?: boolean;
   /** The folder `index` indexes and example files are read from. */
   folder: string;
   /** The reason a local stdio session is running without a shared process. */
@@ -810,19 +813,22 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     },
     () =>
       run(async () => {
+        const native = ctx.remote ? undefined : nativeStatus();
+        const report = native?.report;
+        if (native?.missingLance && report) return report;
         try {
           const status = await folderStatus(await index(), ctx.folder, folderOptions(ctx));
           const reason = ctx.localReason?.();
-          return { ...status, ...(reason && { shared: false, reason }) };
+          return { ...status, ...report, ...(reason && { shared: false, reason }) };
         } catch (error) {
           // A missing text model can prevent opening the index at all.
-          if (
-            !ctx.localReason ||
-            !(error instanceof GroveIndexError) ||
-            error.code !== "model_missing"
-          )
+          if (!(error instanceof GroveIndexError) || error.code !== "model_missing") throw error;
+          if (!ctx.localReason) {
+            if (report) return report;
             throw error;
+          }
           return {
+            ...report,
             shared: false,
             reason: error.message,
             baseline: await baselineReadiness(ctx.models ?? defaultModelsDir(), folderOptions(ctx)),
