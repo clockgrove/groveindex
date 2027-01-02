@@ -1,6 +1,7 @@
 /** Searches by words and by vectors, and ranks what they find. */
 import { checkDeadline } from "../deadline.ts";
 import type * as Lance from "@lancedb/lancedb";
+import { PictureSample } from "../picture-sample.ts";
 import { tellingWords } from "../common-words.ts";
 import { plainWords, queryText } from "../portable.ts";
 import { type ViewKind } from "../source.ts";
@@ -233,17 +234,65 @@ export abstract class LanceSearch extends LanceCache {
     return (best?._score as number | undefined) ?? 0;
   }
 
-  private kindsHeld?: { table: Lance.Table; version: number; kinds: Map<string, boolean> };
+  private held?: {
+    table: Lance.Table;
+    version: number;
+    kinds: Map<string, boolean>;
+    samples: Map<string, Promise<Float32Array[]>>;
+  };
+
+  private async forVersion(table: Lance.Table) {
+    const version = await table.version();
+    if (this.held?.table !== table || this.held.version !== version)
+      this.held = { table, version, kinds: new Map(), samples: new Map() };
+    return this.held;
+  }
+
+  async pictureSample(space: string, tree?: string) {
+    const t = await this.table(this.layout.rowsName, "read");
+    const column = this.layout.spaces.find((s) => s.id === space)?.column;
+    if (!t || !column) return [];
+    const { samples } = await this.forVersion(t);
+    const key = JSON.stringify([column, tree]);
+    // The scan belongs to the table version. Only the wait belongs to this caller.
+    checkDeadline();
+    let reading = samples.get(key);
+    if (!reading) {
+      reading = this.readPictures(t, column, tree).catch((error) => {
+        samples.delete(key);
+        throw error;
+      });
+      samples.set(key, reading);
+    }
+    const sample = await reading;
+    checkDeadline();
+    return sample;
+  }
+
+  private async readPictures(t: Lance.Table, column: string, tree?: string) {
+    const where =
+      `viewKind IN ('image', 'video') AND array_element(${column}, 1) IS NOT NULL` +
+      (tree === undefined ? "" : ` AND tree = ${sqlString(tree)}`);
+    const sample = new PictureSample();
+    for await (const batch of t.query().where(where).select(["key"])) {
+      for (const key of batch.getChild("key")!) sample.add(key);
+    }
+    const keys = sample.keys();
+    if (!keys.length) return [];
+    const rows = await t
+      .query()
+      .where(`key IN (${sqlList(keys)})`)
+      .select([column])
+      .toArray();
+    return rows.map((row) => Float32Array.from(row[column].toArray() as number[]));
+  }
 
   async mayHold(kinds: readonly ViewKind[], space?: string): Promise<boolean> {
     const t = await this.table(this.layout.rowsName, "read");
     if (!t) return false;
     const column = this.layout.spaces.find((s) => s.id === space)?.column;
     if (space !== undefined && !column) return false;
-    const version = await t.version();
-    if (this.kindsHeld?.table !== t || this.kindsHeld.version !== version)
-      this.kindsHeld = { table: t, version, kinds: new Map() };
-    const held = this.kindsHeld.kinds;
+    const { kinds: held } = await this.forVersion(t);
     for (const kind of kinds) {
       const key = `${column ?? ""}:${kind}`;
       if (!held.has(key)) {

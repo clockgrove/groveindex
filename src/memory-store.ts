@@ -1,3 +1,4 @@
+import { PictureSample } from "./picture-sample.ts";
 import { tellingWords } from "./common-words.ts";
 import { plainWords, queryText } from "./portable.ts";
 import { cachePrefix, cosine } from "./embedder.ts";
@@ -68,15 +69,38 @@ export class MemoryStore implements Store {
     this.records = records.map((r) => ({ ...r }));
   }
 
+  private samples = new Map<string, Float32Array[]>();
+
+  async pictureSample(space: string, tree?: string) {
+    const key = JSON.stringify([space, tree]);
+    const held = this.samples.get(key);
+    if (held) return held;
+    const sample = new PictureSample();
+    for (const row of this.rows.values()) {
+      if (
+        (tree === undefined || row.tree === tree) &&
+        (row.viewKind === "image" || row.viewKind === "video") &&
+        row.vectors[space]
+      )
+        sample.add(row.key);
+    }
+    const vectors = sample.keys().map((k) => this.rows.get(k)!.vectors[space]!);
+    this.samples.set(key, vectors);
+    return vectors;
+  }
+
   async upsert(rows: Row[]): Promise<void> {
+    this.samples.clear();
     for (const r of rows) this.rows.set(r.key, structuredClone(r));
   }
 
   async remove(keys: string[]): Promise<void> {
+    this.samples.clear();
     for (const k of keys) this.rows.delete(k);
   }
 
   async removePaths(tree: string, paths: string[]): Promise<void> {
+    this.samples.clear();
     const gone = new Set(paths);
     for (const [k, r] of this.rows) if (r.tree === tree && gone.has(r.path)) this.rows.delete(k);
   }
@@ -235,6 +259,7 @@ export class MemoryStore implements Store {
   }
 
   async reset(o: { keepVectors: boolean }): Promise<void> {
+    this.samples.clear();
     this.rows.clear();
     this.built.clear();
     this.sourceRows.clear();
@@ -262,6 +287,7 @@ export class MemoryStore implements Store {
   }
 
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
+    this.samples.clear();
     for (const [k, r] of this.rows) if (r.tree === tree) this.rows.delete(k);
     for (const [k, r] of this.sourceRows) if (r.tree === tree) this.sourceRows.delete(k);
     await this.clearBuild(tree, o);

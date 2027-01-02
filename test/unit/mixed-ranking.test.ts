@@ -13,7 +13,7 @@ const text = list("text", [
   ["other", 0],
 ]);
 
-test("weaker pictures cannot borrow the first picture's match against an answering note", () => {
+test("pictures share the best match and keep their relative vector parts", () => {
   const pictures = list("pictures", [
     ["target", 0.4],
     ...Array.from({ length: 5 }, (_, i): [string, number] => ["screen" + i, 0.05]),
@@ -21,10 +21,10 @@ test("weaker pictures cannot borrow the first picture's match against an answeri
   ]);
   const results = mixByScores([pictures, text], []);
   assert.deepEqual(
-    results.slice(0, 2).map((hit) => hit.document),
-    ["target", "answer"],
+    results.slice(0, 7).map((hit) => hit.document),
+    ["target", "screen0", "screen1", "screen2", "screen3", "screen4", "answer"],
   );
-  assert.equal(results[2]?.score, 1.05 / 1.4 / (1 + Math.exp(-0.05)));
+  assert.equal(results[2]?.score, (1 / (1 + Math.exp(-0.4))) * (1.05 / 1.4));
 });
 
 test("two partial matches in different views do not outvote a better text answer", () => {

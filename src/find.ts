@@ -5,7 +5,7 @@ import { SecretRemoval } from "./remove-secrets.ts";
  * current table with `fresh: false` and writes nothing.
  */
 import { checkDeadline } from "./deadline.ts";
-import { cacheKey, type Embedder, indexedInputs, paidWords } from "./embedder.ts";
+import { cosine, cacheKey, type Embedder, indexedInputs, paidWords } from "./embedder.ts";
 import { phraseWords, tellingWords } from "./common-words.ts";
 import { GroveIndexError } from "./errors.ts";
 import { notIndexed } from "./example-diagnostics.ts";
@@ -286,6 +286,7 @@ export interface Ranking {
 
 /** One store searched, with the filter its rows must match (its tree, the query's where terms). */
 export interface Searched {
+  tree?: string;
   store: Store;
   filter: FilterTerm[];
 }
@@ -362,6 +363,7 @@ export function fuseGroups<T>(
 
 /** What the mix of a words query's rankings needs beyond the rankings. */
 export interface WordsMix {
+  levels?: Map<string, number>;
   wordsOnly?: Set<string>;
   /** Each telling word's and quoted phrase's best keyword score alone, 0 when no passage holds it. */
   tops: number[];
@@ -376,13 +378,44 @@ export interface WordsMix {
 const MIX_KIND = new Map<SignalName, MixList["kind"]>([["words-fulltext", "keywords"]]);
 for (const input of rankedInputs) MIX_KIND.set(`words-${input}`, vectorShares[input]);
 
+const scaleOf = (spaces?: Embedder[], space?: string) =>
+  spaces?.find((e) => e.id === space)?.match ??
+  (space === MODEL_MANIFEST.id ? MODEL_MANIFEST.match : undefined);
+
+async function pictureLevels(asked: Searched[], rankings: Ranking[], spaces: Embedder[]) {
+  const levels = new Map<string, number>();
+  if (!rankings.some((r) => r.signal === "words-text" && r.query.vector?.value.length))
+    return levels;
+  const queries = new Map<string, Float32Array>();
+  for (const {
+    signal,
+    query: { vector },
+  } of rankings) {
+    if (
+      MIX_KIND.get(signal) === "pictures" &&
+      vector?.value.length &&
+      scaleOf(spaces, vector.space)?.level !== undefined
+    )
+      queries.set(vector.space, vector.value);
+  }
+  await Promise.all(
+    Array.from(queries, async ([space, words]) => {
+      const samples = await Promise.all(
+        asked.map(({ store, tree }) => store.pictureSample?.(space, tree) ?? []),
+      );
+      const pictures = samples.flat();
+      if (pictures.length)
+        levels.set(space, pictures.reduce((sum, v) => sum + cosine(words, v), 0) / pictures.length);
+    }),
+  );
+  return levels;
+}
+
 /** A words query's rankings mixed by their scores (`mixByScores`), each document at its best passage. */
 export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): Hit[] {
   const rows = new Map<string, StoredRow>();
   const matchOf = (space?: string) => {
-    const own =
-      words.spaces?.find((e) => e.id === space)?.match ??
-      (space === MODEL_MANIFEST.id ? MODEL_MANIFEST.match : undefined);
+    const own = scaleOf(words.spaces, space);
     return own && { ...own, odds: words.pictureOdds ?? own.odds };
   };
   const mixed = mixByScores(
@@ -392,6 +425,7 @@ export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): 
       return {
         kind,
         space,
+        level: space === undefined ? undefined : words.levels?.get(space),
         match: kind === "pictures" ? matchOf(space) : undefined,
         passages: list.map((hit) => {
           rows.set(hit.row.key, hit.row);
@@ -448,7 +482,8 @@ export async function firstRead(
   words: string,
   fields: Fields,
   pool: number,
-): Promise<{ from: { lists: Hit[][]; depths: number[]; fetched: number[] }; tops: number[] }> {
+  spaces: Embedder[] = [],
+) {
   const mixes = rankings.length > 1 && rankings.some((r) => r.signal === "words-fulltext");
   const scored = mixes ? scoredWords(words) : [];
   // A store that cannot tell a score alone ranks the words in the same pass over the rows.
@@ -458,9 +493,10 @@ export async function firstRead(
   const ranked = alone
     ? []
     : scored.map((text): Ranking => ({ query: { text, limit: 1 }, signal: "words-fulltext" }));
-  const [lists, scores] = await Promise.all([
+  const [lists, scores, levels] = await Promise.all([
     rankedLists(asked, [...rankings, ...ranked], fields),
     alone ? Promise.all(scored.map((text) => topScore(asked, text))) : undefined,
+    pictureLevels(asked, rankings, spaces),
   ]);
   return {
     from: {
@@ -468,6 +504,7 @@ export async function firstRead(
       depths: rankings.map(() => pool),
       fetched: rankings.map((r) => r.query.limit),
     },
+    levels,
     tops: scores ?? lists.slice(rankings.length).map((list) => list[0]?.score ?? 0),
   };
 }
@@ -809,8 +846,13 @@ export async function rankAcross(
   if (rankings.length === 0) return filtered(asked, fields, q.limit, q.documentIds);
   // The first pool's order stands; documents only a deeper read finds follow it.
   const pool = poolFor(q.limit);
-  const read = await firstRead(asked, rankings, q.words?.trim() ?? "", fields, pool);
-  const mix: WordsMix = { tops: read.tops, spaces, pictureOdds: q.pictureOdds };
+  const read = await firstRead(asked, rankings, q.words?.trim() ?? "", fields, pool, spaces);
+  const mix: WordsMix = {
+    levels: read.levels,
+    tops: read.tops,
+    spaces,
+    pictureOdds: q.pictureOdds,
+  };
   const first = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 }, read.from);
 
   // Documents that only a ranking without a share found follow all that the others find.
@@ -1377,6 +1419,7 @@ export class SearchIndex {
 
     const asked = indexes.map((ix) => ({
       store: ix.store,
+      tree: q.allTrees ? undefined : ix.tree,
       filter: q.allTrees ? terms : [...terms, { field: "tree", op: "=" as const, value: ix.tree }],
     }));
     const ranked = await rankAcross(

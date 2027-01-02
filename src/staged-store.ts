@@ -45,6 +45,7 @@ export function stagedStore(
     ...(base.topScore && { topScore: base.topScore.bind(base) }),
     sources: (tree) => base.sources(tree),
     ...(base.hasOthers && { hasOthers: base.hasOthers.bind(base) }),
+    ...(base.pictureSample && { pictureSample: base.pictureSample.bind(base) }),
     ...(base.mayHold && { mayHold: base.mayHold.bind(base) }),
     ...(base.sourcesByPaths && { sourcesByPaths: base.sourcesByPaths.bind(base) }),
     // The writer records the embedders and optimizes when it publishes.

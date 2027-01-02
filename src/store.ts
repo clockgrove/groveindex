@@ -302,6 +302,8 @@ export interface Store {
    * not grow with the tree. Without it, `sources` is read.
    */
   hasOthers?(tree: string, origin: string, heardBy?: string): Promise<boolean>;
+  /** A collection-wide sample of image and video vectors, reused until rows change. */
+  pictureSample?(space: string, tree?: string): Promise<readonly Float32Array[]>;
   /**
    * Whether the store may hold a row of one of these kinds with a vector in the given space.
    * A search asks before embedding its words. Without it, every kind may be there.
