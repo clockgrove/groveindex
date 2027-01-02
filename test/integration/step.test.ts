@@ -493,13 +493,14 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
   // another, and none of them fails or is lost.
   for (const id of ["a", "b", "c"]) await index.remove(id);
   await store.idle();
-  // One that loses its commits to a save starts again, alone.
+  // One that loses its commits to a save, or its turn to the other program, starts again.
   const rewritten: string[][] = [];
   const inner = store as unknown as { rewrite: (typeof store)["rewrite"] };
   const rewrite = inner.rewrite.bind(store);
   inner.rewrite = async (...args) => {
     const done = await rewrite(...args);
-    rewritten.push(args[1].flatMap(({ ids }) => Object.values(ids ?? {}).flat()).sort());
+    if (done !== false)
+      rewritten.push(args[1].flatMap(({ ids }) => Object.values(ids ?? {}).flat()).sort());
     return done;
   };
   const other = saver(t, dir, "put", "o", "8");
