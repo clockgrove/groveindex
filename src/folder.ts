@@ -50,6 +50,7 @@ import {
   matchesFieldType,
   problemOf,
   sha256Hex,
+  viewSha256,
   unreadable,
 } from "./source.ts";
 import { checkFields, type Fields, type FieldValue } from "./store.ts";
@@ -376,7 +377,7 @@ export function folderSource(
 export function createFolderSource(
   dir: string,
   options: NonNullable<Parameters<typeof folderSource>[1]> & {
-    missingImageModel?: GroveIndexError;
+    checkImages?: (hashes: string[]) => Promise<void>;
   },
   secrets?: Pick<import("./remove-secrets.ts").SecretRemoval, "canonical">,
 ): Source {
@@ -627,8 +628,10 @@ export function createFolderSource(
             : [],
         );
         // Embedded pictures become known here, before the rest of the sync batch converts.
-        if (options.missingImageModel && content.views.some((v) => v.kind === "image"))
-          throw options.missingImageModel;
+        if (options.checkImages) {
+          const hashes = content.views.filter((v) => v.kind === "image").map(viewSha256);
+          if (hashes.length) await options.checkImages(hashes);
+        }
         return {
           bytes,
           ...(loaded.plan.error && { problem: loaded.plan.error }),

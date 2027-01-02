@@ -51,7 +51,8 @@ import { LanceStore, retired } from "./lance-store.ts";
 import type { FolderSaves, StepOptions } from "./step.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openStore } from "./open-store.ts";
-import type { Embedder } from "./embedder.ts";
+import { cacheKey, type Embedder } from "./embedder.ts";
+import { VECTOR_TAG } from "./indexer.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import { operate, Operation, operation } from "./telemetry.ts";
 import type { LocalIndexOptions, LocalOptions } from "./local/options.ts";
@@ -155,6 +156,15 @@ export class LocalIndex implements Index {
   async folderVersions(): Promise<Map<string, string>> {
     const rows = await this.store.sources(this.collection);
     return new Map(rows.filter((r) => r.origin === "folder").map((r) => [r.path, r.version]));
+  }
+
+  /** @internal Only the missing model's space matters, even if other spaces need the bytes. */
+  async hasImageVectors(space: Embedder, hashes: string[]): Promise<boolean> {
+    const missing = new Set(hashes);
+    const keys = [...missing].map((sha256) => ({ sha256, view: VECTOR_TAG.image }));
+    const hits = await this.store.cachedVectors(cacheKey(this.collection, space), keys);
+    for (const hit of hits) missing.delete(hit.sha256);
+    return missing.size === 0;
   }
 
   /** The store when it is LanceDB's. */

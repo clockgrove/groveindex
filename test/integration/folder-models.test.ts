@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { needsFolderModel } from "../../src/folder.ts";
 import { LocalIndex } from "../../src/local.ts";
-import { closeIndex, indexFolder, openSurfaceIndex } from "../../src/surface.ts";
+import { closeIndex, indexFolder, loadEmbedder, openSurfaceIndex } from "../../src/surface.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { PNG } from "pngjs";
@@ -85,7 +85,7 @@ for (const via of ["CLI", "MCP", "library"]) {
   });
 }
 
-async function indexWithTextServer(t: TestContext, folder: string) {
+async function textServer(t: TestContext) {
   const server = createServer(async (req, res) => {
     const { input } = (await json(req)) as { input: string[] };
     res.setHeader("Content-Type", "application/json");
@@ -96,6 +96,11 @@ async function indexWithTextServer(t: TestContext, folder: string) {
   t.after(() => server[Symbol.asyncDispose]());
   const address = server.address();
   assert.ok(address && typeof address !== "string");
+  return { baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test", dimension: 2 };
+}
+
+async function indexWithTextServer(t: TestContext, folder: string) {
+  const endpoint = await textServer(t);
   return gidx([
     "index",
     folder,
@@ -104,19 +109,17 @@ async function indexWithTextServer(t: TestContext, folder: string) {
     "--state",
     join(folder, ".state"),
     "--text-url",
-    `http://127.0.0.1:${address.port}/v1`,
+    endpoint.baseUrl,
     "--text-model",
-    "test",
+    endpoint.model,
     "--text-dimension",
-    "2",
+    String(endpoint.dimension),
     "--json",
   ]);
 }
 
-test("CLI stops at the first converted Word picture", async (t) => {
-  const folder = await tempDir("word-pictures");
-  cleanupLast(t, folder);
-  const parts = unzipSync(docx([["Summary", "lantern"]]));
+function illustratedWord(text: string) {
+  const parts = unzipSync(docx([["Summary", text]]));
   function insert(path: string, end: string, xml: string) {
     const part = parts[path];
     assert.ok(part);
@@ -142,12 +145,59 @@ test("CLI stops at the first converted Word picture", async (t) => {
   parts["word/media/image.png"] = new Uint8Array(
     PNG.sync.write(new PNG({ width: 96, height: 96 })),
   );
-  const bytes = zipSync(parts);
+  return zipSync(parts);
+}
+
+test("Word edits and new documents reuse stored pictures without SigLIP", async (t) => {
+  const folder = await tempDir("word-reuse");
+  cleanupLast(t, folder);
+  const state = join(folder, ".state");
+  const options = {
+    folder,
+    state,
+    models: join(folder, ".models"),
+    textEndpoint: await textServer(t),
+  };
+  const file = join(folder, "letter.docx");
+  await writeFile(file, illustratedWord("first"));
+  // Seed the real store with a vector under the built-in model's identity.
+  const image = await loadEmbedder(options);
+  const seed = await openSurfaceIndex({
+    ...options,
+    embedder: {
+      ...image,
+      embedImages: async (images) => images.map(() => new Float32Array(image.dimension).fill(1)),
+    },
+  });
+  try {
+    assert.equal((await indexFolder(seed, folder, { state })).embeddedImages, 1);
+  } finally {
+    await closeIndex(seed);
+  }
+  const index = await openSurfaceIndex(options);
+  t.after(() => closeIndex(index));
+  await utimes(file, 1, 2);
+  assert.equal((await indexFolder(index, folder, { state })).embeddedImages, 0);
+  await writeFile(file, illustratedWord("edited"));
+  assert.partialDeepStrictEqual(await indexFolder(index, folder, { state }), {
+    written: 1,
+    embeddedImages: 0,
+  });
+  await writeFile(join(folder, "another.docx"), illustratedWord("another"));
+  assert.partialDeepStrictEqual(await indexFolder(index, folder, { state }), {
+    written: 1,
+    embeddedImages: 0,
+  });
+});
+
+test("CLI stops at the first converted Word picture", async (t) => {
+  const folder = await tempDir("word-pictures");
+  cleanupLast(t, folder);
+  const bytes = illustratedWord("lantern");
   const converted = await convertFile(bytes, { name: "report.docx" });
   assert.equal(converted.assets.size, 1);
   await writeFile(join(folder, "first.docx"), bytes);
-  insert("word/document.xml", "</w:body>", "<w:p><w:r><w:t>Second</w:t></w:r></w:p>");
-  await writeFile(join(folder, "second.docx"), zipSync(parts));
+  await writeFile(join(folder, "second.docx"), illustratedWord("Second"));
   const result = await indexWithTextServer(t, folder);
   assert.equal(result.code, 1, result.stdout);
   assert.partialDeepStrictEqual(JSON.parse(result.stderr).error, {

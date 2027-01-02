@@ -154,12 +154,12 @@ const folderSourceFor = async (
   index: Index,
   folder: string,
   o: FolderOptions,
-  missingImageModel?: GroveIndexError,
+  checkImages?: (hashes: string[]) => Promise<void>,
 ) => {
   checkOwn("index", index);
   const { fields, convertWith, removeSecrets, spaces } = await index.describe(readOptions());
   const source = createFolderSource(folder, {
-    ...(missingImageModel && { missingImageModel }),
+    ...(checkImages && { checkImages }),
     sidecarFields: fields,
     ...(removeSecrets && { removeSecrets }),
     stateDir: o.state ?? defaultStateDir(),
@@ -544,7 +544,7 @@ export async function indexFolder(
   folder: string,
   { rebuild, wait, ...o }: SyncChoices & FolderOptions = {},
 ): Promise<SourceSyncResult> {
-  let missingImageModel: GroveIndexError | undefined;
+  let checkImages: ((hashes: string[]) => Promise<void>) | undefined;
   if (index instanceof LocalIndex) {
     for (const space of index.spaces) {
       const dir = imageModels.get(space);
@@ -563,11 +563,13 @@ export async function indexFolder(
           )
         )
           throw error;
-        missingImageModel = error;
+        checkImages = async (hashes) => {
+          if (!(await index.hasImageVectors(space, hashes))) throw error;
+        };
       }
     }
   }
-  const { source } = await folderSourceFor(index, folder, o, missingImageModel);
+  const { source } = await folderSourceFor(index, folder, o, checkImages);
   return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
 
