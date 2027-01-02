@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { on, once } from "node:events";
-import { existsSync, statSync } from "node:fs";
+import fs, { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -53,7 +53,7 @@ test("idle time bounds a record, and every piece renews the large file timer", {
   const bytes = Buffer.alloc(2 ** 20, 1);
   const file = download(bucket, "file", path, { size: bytes.length });
   const reply = await next();
-  const timer = timers.mock.calls.find((c) => c.arguments[1] === 15_000)!.result!;
+  const timer = timers.mock.calls.find((c) => c.arguments[1] === 60_000)!.result!;
   const renewed = t.mock.method(timer, "refresh");
   reply.setHeader("content-length", bytes.length);
   for (let i = 0; i < 3; i++) {
@@ -65,9 +65,24 @@ test("idle time bounds a record, and every piece renews the large file timer", {
   assert.deepEqual(await readFile(path), bytes);
 });
 
-for (const idle of [5_000, 15_000]) {
+test("idle time excludes the final disk sync", { timeout }, async (t) => {
+  const { bucket, next, path } = await setup(t);
+  const sync = fs.fsync;
+  const flush = t.mock.method(fs, "fsync", (...args: Parameters<typeof sync>) => {
+    t.mock.timers.tick(60_001);
+    sync(...args);
+  });
+  const file = download(bucket, "file", path, { size: 4 });
+  (await next()).end("good");
+  await Promise.race([file, next().then(() => assert.fail("retried a complete response"))]);
+  assert.equal(flush.mock.callCount(), 1);
+  assert.equal(await readFile(path, "utf8"), "good");
+});
+
+for (const idle of [5_000, 60_000]) {
   test(`a silent bucket fails after three ${idle} ms idle intervals`, { timeout }, async (t) => {
     const { bucket, next, path } = await setup(t);
+    const timers = t.mock.method(globalThis, "setTimeout");
     const read = idle === 5_000 ? get(bucket, "record") : download(bucket, "file", path);
     const failure = assert.rejects(read, {
       code: "unavailable",
@@ -76,6 +91,7 @@ for (const idle of [5_000, 15_000]) {
     for (let i = 0; i < 3; i++) {
       const reply = await next();
       const ended = once(reply, "close");
+      assert.equal(timers.mock.calls.filter((c) => c.arguments[1] === idle).length, i + 1);
       t.mock.timers.tick(idle);
       await ended;
     }

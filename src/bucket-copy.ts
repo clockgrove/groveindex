@@ -245,8 +245,6 @@ const MOVED_MS = 500;
  * can still be on its way, or the bucket be putting its parts together, when nothing moves here.
  */
 const SMALL_STALL_MS = 15_000;
-/** Idle allowance while receiving a large file, or one whose size was not recorded. */
-const DOWNLOAD_STALL_MS = 15_000;
 const SMALL = 256 * 1024;
 /** The first pause before a failed publish or delete is tried again, and the longest. Each pause doubles. */
 const RETRY_MS = 1_000;
@@ -296,7 +294,7 @@ export async function each<T>(
  */
 async function transfer<T>(
   closed: AbortSignal | undefined,
-  work: (signal: AbortSignal, moved: () => void) => Promise<T>,
+  work: (signal: AbortSignal, moved: () => void, received: () => void) => Promise<T>,
   stallMs = STALL_MS,
   onStall = () => new GroveIndexError("unavailable", "A transfer with the bucket stalled."),
 ): Promise<T> {
@@ -305,7 +303,11 @@ async function transfer<T>(
   const signal = closed ? AbortSignal.any([closed, stalled.signal]) : stalled.signal;
   try {
     signal.throwIfAborted();
-    return await work(signal, () => timer.refresh());
+    return await work(
+      signal,
+      () => timer.refresh(),
+      () => clearTimeout(timer),
+    );
   } catch (error) {
     throw signal.aborted ? signal.reason : error;
   } finally {
@@ -317,7 +319,7 @@ async function transfer<T>(
 function readTransfer<T>(
   closed: AbortSignal | undefined,
   stallMs: number,
-  work: (signal: AbortSignal, moved: () => void) => Promise<T>,
+  work: (signal: AbortSignal, moved: () => void, received: () => void) => Promise<T>,
 ) {
   return retryDropped(() => transfer(closed, work, stallMs, () => new BucketTimeout()), closed);
 }
@@ -403,8 +405,8 @@ export async function download(
   { size, closed }: { size?: number; closed?: AbortSignal } = {},
 ) {
   await mkdir(dirname(path), { recursive: true });
-  const stallMs = size !== undefined && size <= SMALL ? REQUEST_MS : DOWNLOAD_STALL_MS;
-  await readTransfer(closed, stallMs, async (abortSignal, moved) => {
+  const stallMs = size !== undefined && size <= SMALL ? REQUEST_MS : STALL_MS;
+  await readTransfer(closed, stallMs, async (abortSignal, moved, received) => {
     try {
       const asked = new GetObjectCommand({ ...bucket.target(key), ChecksumMode: "ENABLED" });
       const sent = await bucket.client.send(asked, { abortSignal });
@@ -429,7 +431,10 @@ export async function download(
         },
       });
       const part = createWriteStream(`${path}.part`, { flush: true });
-      await pipeline(sent.Body as Readable, counted, part, { signal: abortSignal });
+      const body = sent.Body as Readable;
+      // Disk sync can outlast the network idle limit. Keep close cancellation active.
+      body.once("end", received);
+      await pipeline(body, counted, part, { signal: abortSignal });
       const got = (await stat(`${path}.part`)).size;
       if (got !== sent.ContentLength || (size !== undefined && got !== size)) throw cut(key);
       // Parts of another size give another count, and then only the length is checked.
