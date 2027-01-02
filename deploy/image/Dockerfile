@@ -74,6 +74,7 @@ RUN node --input-type=module -e 'import { readFileSync } from "node:fs"; import 
 # and timestamp symlinks themselves as well as every directory after the moves.
 COPY <<'EOF' /split-models
 set -eu
+rm -rf /models/.downloads
 for dir in /models/*; do
   root="/layers/${dir##*/}/models"
   mkdir -p "$root"
