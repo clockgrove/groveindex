@@ -42,14 +42,15 @@ it("renders shaped SVG labels and distinguishes regular and bold glyphs", async 
   const manifest: Manifest = JSON.parse(
     await readFile(new URL("../../bench/manifest.json", import.meta.url), "utf8"),
   );
-  for (const [label, weight, pixels] of [
-    ["മലയാളം", 400, "8681919436aa2635356eb78907ed10476358d1aa5f02c114764beb6e192366c5"],
-    ["తెలుగు", 400, "dee044363342931f8736c96ace4d8dfa3247bc8dedd85750db32c592832ebe35"],
-    ["العربية", 400, "c4aab81d25fc45dca802a90836001ca5d4f571d19d68c2ea55a40894e6b8b8d3"],
-    ["ഹൈഡ്രജന്‍", 400, "2af7fe6c2d199960bf3af3542888ef512611737a7d2fca67acc766717097b71a"],
-    ["పాలు కూర్పు", 400, "b32fbdaa8e1b288573df482016e02822849d6db919394e7a69ba95e5d95e9b1c"],
-    ["DOCX", 400, "31e0a4115123e4803d95a00ffcab1dbbe78b767b7c4b67328d80b9e12117f2f1"],
-    ["DOCX", 700, "09a01d499eaf3c7e459720e952bd4275353187875f0f5c7c4522f9db5ea324f0"],
+  // Width and ink tell a wrong font, however a system smooths the edges.
+  for (const [label, weight, width, ink] of [
+    ["മലയാളം", 400, 168, 1643],
+    ["తెలుగు", 400, 107, 1017],
+    ["العربية", 400, 96, 803],
+    ["ഹൈഡ്രജന്‍", 400, 239, 2163],
+    ["పాలు కూర్పు", 400, 192, 1706],
+    ["DOCX", 400, 104, 947],
+    ["DOCX", 700, 108, 1471],
   ] as const) {
     const svg = Buffer.from(
       `<svg xmlns="http://www.w3.org/2000/svg" width="500" height="80"><text x="10" y="56" font-size="40" font-family="sans-serif" font-weight="${weight}">${label}</text></svg>`,
@@ -64,9 +65,14 @@ it("renders shaped SVG labels and distinguishes regular and bold glyphs", async 
     const dir = await tempDir("labels");
     t.after(() => cleanup(dir));
     const source = await fetchImages({ images: [image] }, dir);
-    const raw = await sharp(await source.bytes(image))
+    const { data, info } = await sharp(await source.bytes(image))
+      .extractChannel("alpha")
       .raw()
-      .toBuffer();
-    assert.equal(createHash("sha256").update(raw).digest("hex"), pixels, label);
+      .toBuffer({ resolveWithObject: true });
+    const columns = [...data.keys()].filter((at) => data[at]! > 127).map((at) => at % info.width);
+    const drawn = Math.max(...columns) - Math.min(...columns);
+    const inked = data.reduce((sum, alpha) => sum + alpha, 0) / 255;
+    assert.ok(Math.abs(drawn - width) <= 2, `${label} is ${drawn} wide, not ${width}`);
+    assert.ok(Math.abs(inked / ink - 1) < 0.03, `${label} has ${inked} of ink, not ${ink}`);
   }
 });

@@ -136,13 +136,17 @@ export async function throughBucket(t: TestContext, real = realBucket(t)) {
       },
       { signingDate: new Date(performance.timeOrigin + performance.now()) },
     );
-    return request({
+    const upstream = request({
       hostname,
       path: req.url,
       method: req.method,
       agent,
       headers: { ...headers, ...own },
     });
+    // The bucket can answer before it has the whole body, and then close. Who waits for the
+    // response or reads it hears of an error there. One after that would end the test.
+    upstream.on("error", () => {});
+    return upstream;
   }
 
   async function forward(req: IncomingMessage, res: ServerResponse, key: string, dropped = false) {

@@ -20,7 +20,8 @@ export async function preview(original: Buffer, image: ManifestImage): Promise<U
       process.execPath,
       [renderer, image.id, String(width), String(height)],
       {
-        env: { ...process.env, FONTCONFIG_FILE: fonts },
+        // macOS and Windows would otherwise draw with the system's own fonts.
+        env: { ...process.env, FONTCONFIG_FILE: fonts, PANGOCAIRO_BACKEND: "fontconfig" },
         encoding: "buffer",
         maxBuffer: 4 * width * height + 65536,
       },
