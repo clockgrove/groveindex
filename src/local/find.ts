@@ -1,4 +1,5 @@
 /** A search. */
+import { TEXT_MANIFEST } from "../model-manifest.ts";
 import { layoutOnly, missingMedia, textImage } from "../text-image.ts";
 import { markdownToText } from "@clockgrove/groveconvert";
 import { perValue } from "../per-value.ts";
@@ -99,16 +100,18 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
       left.set(`${e.id}\0words`, { space: e.id, input: "words", reason: skipReason });
     await recordTerms(index, free.filter(paidWords));
     checkDeadline();
-    const embedded = await staged("embed", () =>
-      Promise.all(
-        free.map(async (e) =>
-          layoutOnly(e) ||
-          (await index.store.mayHold?.(kindsRanked(e, index.spaces), e.id)) === false
-            ? [NOTHING_HELD]
-            : embedWords(e, words),
-        ),
-      ),
-    );
+    const embedded = await staged("embed", async () => {
+      const encode = async (e: Embedder) =>
+        layoutOnly(e) || (await index.store.mayHold?.(kindsRanked(e, index.spaces), e.id)) === false
+          ? [NOTHING_HELD]
+          : embedWords(e, words);
+      // Building both large tokenizers together raises peak memory. Keep the CLI's
+      // text-first loading order without moving its ranking in the result.
+      const first = index.o.oneShot && free.find((e) => e.id === TEXT_MANIFEST.id);
+      if (!first) return Promise.all(free.map(encode));
+      const text = await encode(first);
+      return Promise.all(free.map((e) => (e === first ? text : encode(e))));
+    });
     if (free.length > 0) {
       vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
         string,

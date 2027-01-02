@@ -124,6 +124,7 @@ export async function exampleVectors(
     checkDeadline();
     // Keep the empty ranking (and its place in fusion) without loading a media tower.
     if (
+      index.o.oneShot &&
       (("image" in ex && space.id === MODEL_MANIFEST.id) ||
         ("audio" in ex && space.id === CLAP_MANIFEST.id)) &&
       !textImage() &&

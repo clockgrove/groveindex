@@ -67,4 +67,7 @@ export interface RecordedDocument {
 }
 
 /** What a local index opens with inside the package, where the store may be open already. */
-export type LocalOptions = Omit<LocalIndexOptions, "store"> & { store?: StoreSpec | Store };
+export type LocalOptions = Omit<LocalIndexOptions, "store"> & {
+  store?: StoreSpec | Store;
+  oneShot?: boolean;
+};

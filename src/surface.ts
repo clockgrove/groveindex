@@ -416,6 +416,7 @@ export async function openSurfaceIndex(
     store,
     collection,
     ...models,
+    ...(oneShot && { oneShot: true }),
     ...(reranker && { reranker }),
     ...folderIndexOptions(o),
     fields,

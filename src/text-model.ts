@@ -58,7 +58,10 @@ async function localModel(
   const dir = resolve(await assertModelFiles(modelsDir, manifest, piece));
   const tjs = await localTransformers(modelsDir);
   const tokenizer =
-    query !== undefined && query.length <= 256 && /^[\p{L}\p{N} ]+$/u.test(query)
+    manifest.id === "bekko-embedding-v1-a25m" &&
+    query !== undefined &&
+    query.length <= 256 &&
+    /^[\p{L}\p{N} ]+$/u.test(query)
       ? await queryTokenizer(dir, query, tjs)
       : await tjs.AutoTokenizer.from_pretrained(dir, { local_files_only: true });
   return { dir, tokenizer, tjs };
