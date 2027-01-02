@@ -345,6 +345,7 @@ export async function openSurfaceIndex(
     bodyLimit,
     load = loadEmbedder,
     sharedModels,
+    mcpReranker,
     oneShot,
     rerankerDevice,
     idle,
@@ -359,6 +360,7 @@ export async function openSurfaceIndex(
     fields?: Fields;
     bodyLimit?: number;
     sharedModels?: SharedModels;
+    mcpReranker?: import("./auto-reranker.ts").McpReranker;
     load?: typeof loadEmbedder;
   } = {},
 ): Promise<Index> {
@@ -424,6 +426,7 @@ export async function openSurfaceIndex(
     ...models,
     ...(oneShot && { oneShot: true }),
     ...(reranker && { reranker }),
+    mcpReranker,
     ...folderIndexOptions(o),
     fields,
     ...(bodyLimit !== undefined && { bodyLimit }),

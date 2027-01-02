@@ -9,6 +9,7 @@ import { checkFolder } from "./folder.ts";
 import type { UnreadDocument } from "./source.ts";
 import { GTE_RERANKER_MANIFEST } from "./model-manifest.ts";
 import { checkNativeInstall, nativeStatus } from "./native-install.ts";
+import { lastMcpReranker } from "./auto-reranker.ts";
 import { setupModel } from "./setup.ts";
 import { defaultModelsDir } from "./paths.ts";
 import {
@@ -1834,6 +1835,12 @@ export function build(io: Io, installBaseline = setup): Command {
           ...folderOptions(g),
           ...(o.checkDrift === true && { checkDrift: true }),
         });
+        if (!g.server)
+          s.reranker = await lastMcpReranker({
+            ...g,
+            reranker:
+              program.getOptionValueSource("reranker") === "default" ? undefined : g.reranker,
+          });
         const baseline = s.backend === "server" ? undefined : s.baseline;
         print(
           g,
@@ -1842,6 +1849,11 @@ export function build(io: Io, installBaseline = setup): Command {
             ...lines,
             `collection: ${s.collection}`,
             `backend: ${s.backend}`,
+            ...(s.reranker
+              ? [
+                  `MCP reranker: ${s.reranker.name}${s.reranker.reason ? " (" + s.reranker.reason + ")" : ""}`,
+                ]
+              : []),
             ...(s.removeSecrets ? ["removeSecrets: true"] : []),
             ...(s.format
               ? [
@@ -2278,6 +2290,10 @@ export function build(io: Io, installBaseline = setup): Command {
         json: _json,
         ...options
       } = program.opts<Omit<SharedOptions, "backend"> & { serverKeyEnv: string; json?: boolean }>();
+      if (program.getOptionValueSource("reranker") === "default") {
+        delete options.reranker;
+        delete g.reranker;
+      }
       const session = await mcpSession(
         g,
         o.shared && g.server === undefined ? { ...options, backend: "shared" } : undefined,

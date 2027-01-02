@@ -1,3 +1,4 @@
+import { McpReranker } from "./auto-reranker.ts";
 import type { Index } from "./contract/index-interface.ts";
 import { GroveIndexError } from "./errors.ts";
 import { setCacheLimit } from "./lance-store/session.ts";
@@ -13,6 +14,7 @@ export async function sharedCollections(
 ) {
   // Set the budget before even the first store opens its Lance session.
   setCacheLimit(settings.cacheLimit);
+  const mcpReranker = source ? new McpReranker() : undefined;
   const sharedModels: SharedModels = {};
   const declarations = new Map<string, Fields>();
   const indexes: Index[] = [];
@@ -40,6 +42,7 @@ export async function sharedCollections(
         fields,
         idle: indexes.length > 0,
         sharedModels,
+        mcpReranker,
         ...(!source && { store: { dir: settings.index }, bodyLimit: defaultDocumentLimit() }),
       },
     );
@@ -53,5 +56,13 @@ export async function sharedCollections(
     declarations.set(collection, fields);
   }
   await open(settings.collection, settings.fields ?? {});
-  return { indexes, open, close: () => Promise.all(indexes.map(closeIndex)) };
+  void mcpReranker?.start({
+    ...o,
+    reranker: settings.reranker === undefined ? undefined : o.reranker,
+  });
+  return {
+    indexes,
+    open,
+    close: () => Promise.all([...indexes.map(closeIndex), mcpReranker?.close()]),
+  };
 }

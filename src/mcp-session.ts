@@ -1,3 +1,4 @@
+import { McpReranker } from "./auto-reranker.ts";
 import { access, constants, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +47,7 @@ export async function mcpSession(g: SurfaceOptions, options?: SharedOptions) {
       scratch = await mkdtemp(join(tmpdir(), "gidx-mcp-"));
     }
   }
+  const reranker = new McpReranker();
   let opened: Promise<Index> | undefined;
   async function open() {
     if (options && !reason && g.server === undefined) {
@@ -56,7 +58,9 @@ export async function mcpSession(g: SurfaceOptions, options?: SharedOptions) {
         reason = String(error.details.reason ?? error.message);
       }
     }
-    return openSurfaceIndex(g);
+    const index = await openSurfaceIndex(g, { mcpReranker: reranker });
+    if (!g.server) void reranker.start(g);
+    return index;
   }
   return {
     state: scratch ?? g.state,
@@ -70,6 +74,7 @@ export async function mcpSession(g: SurfaceOptions, options?: SharedOptions) {
       try {
         if (opened) await closeIndex(await opened);
       } finally {
+        await reranker.close();
         if (scratch) await rm(scratch, { recursive: true, force: true });
       }
     },

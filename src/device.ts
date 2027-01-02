@@ -161,6 +161,7 @@ export function modelSession<T>(
   } = cudaHost,
   /** Whether the model has convolutions, which CUDA runs only with NVIDIA's cuDNN. */
   convolutions = false,
+  cudaOnly = false,
 ) {
   let selected = selectedProvider(host);
   const cuda = selected === "cuda" && host === cudaHost ? prepareCuda(modelsDir) : undefined;
@@ -189,6 +190,7 @@ export function modelSession<T>(
         console.warn(`${key}: ${reason}, using the CPU`);
       }
     }
+    if (cudaOnly && selected !== "cuda") throw Error("CUDA is unavailable");
     const attempted = selected;
     const session = (pending ??= open(attempted, eager));
     try {
@@ -196,7 +198,7 @@ export function modelSession<T>(
       if (!eager) await (recorded ??= record(modelsDir, key, attempted, false));
       return await use(model);
     } catch (error) {
-      if (attempted === "cpu" || missingModel(error)) throw error;
+      if (cudaOnly || attempted === "cpu" || missingModel(error)) throw error;
       // Concurrent failures of the same session share one CPU replacement.
       if (pending === session) {
         selected = "cpu";

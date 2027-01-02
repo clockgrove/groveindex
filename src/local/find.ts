@@ -143,7 +143,8 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
 
   checkDeadline();
   const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
-  const chosen = index.o.reranker;
+  const automatic = index.o.mcpReranker?.current;
+  const chosen = index.o.reranker ?? automatic;
   // It reorders the leading documents, so a page past them stays as it is.
   // With overlapping lists a different order can change even the number retained in the window.
   // A sidecar can supply a list even for a scalar declaration.
@@ -345,11 +346,12 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
         if (classify.hosted) reranked = { by: classify.hosted.id };
       } catch (err) {
         // A service that is down must not take search with it: the fused order stands.
-        if (!classify.hosted) throw err;
-        reranked = {
-          by: classify.hosted.id,
-          error: err instanceof GroveIndexError ? err.code : "rerank_failed",
-        };
+        if (!classify.hosted && classify !== automatic) throw err;
+        if (classify.hosted)
+          reranked = {
+            by: classify.hosted.id,
+            error: err instanceof GroveIndexError ? err.code : "rerank_failed",
+          };
       }
       checkDeadline();
     }
