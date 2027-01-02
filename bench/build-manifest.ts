@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { USER_AGENT } from "./fetch.ts";
+import { picturePacer, USER_AGENT } from "./fetch.ts";
 import {
   attribution,
   KINDS,
@@ -35,6 +35,8 @@ export { attribution };
 
 /** One pick: a Commons file, the kind of picture it is and what it shows. */
 export interface ImagePick {
+  /** Stable across changes to the download and its digest. New picks default to the digest prefix. */
+  id?: string;
   commons: string;
   kind: Kind;
   group: string;
@@ -73,16 +75,12 @@ export interface FetchOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-/**
- * The address to download: an SVG, or a file wider than the thumbnail, is fetched as the 500-px
- * thumbnail; any other file as itself. The thumbnail host is rewritten to the upload host, which
- * serves the same path.
- */
+/** Pin the original. Only the dimensions of the Commons preview are used. */
 export function downloadUrl(info: Json): { url: string; width: number; height: number } {
   const svg = info.mime === "image/svg+xml";
   const width = Number(info.width);
   const thumb = svg || width > THUMB_WIDTH;
-  const address = new URL(String(thumb ? info.thumburl : info.url));
+  const address = new URL(String(info.url));
   address.host = "upload.wikimedia.org";
   address.search = "";
   address.hash = "";
@@ -129,6 +127,7 @@ export async function resolveImages(sources: Sources, o: FetchOptions = {}): Pro
   }
   if (o.imagesDir) await mkdir(o.imagesDir, { recursive: true });
   const out: Resolved[] = [];
+  const pace = picturePacer(o.sleep);
   for (const pick of sources.images) {
     const title = commonsKey(pick.commons);
     const page = found.get(title);
@@ -146,18 +145,25 @@ export async function resolveImages(sources: Sources, o: FetchOptions = {}): Pro
     if (creator === "" && licence.license === "CC BY")
       throw new Error(`${pick.commons}: a CC BY image needs a creator to credit`);
     const where = downloadUrl(info);
+    await pace();
     const body = new Uint8Array(
       await (await getChecked(f, pick.commons, where.url, o.sleep, USER_AGENT)).arrayBuffer(),
     );
     const digest = sha256(body);
-    const id = `cm-${digest.slice(0, 10)}`;
+    const id = pick.id ?? `cm-${digest.slice(0, 10)}`;
+    if (!/^cm-[0-9a-f]{10}$/.test(id)) throw new Error(`${title}: invalid picture id ${id}`);
     if (o.imagesDir) await writeFile(join(o.imagesDir, `${id}.bin`), body);
     const name = title.replace(/^File:/, "").replaceAll(" ", "_");
     const ext = /\.([A-Za-z0-9]+)$/.exec(new URL(where.url).pathname)?.[1]?.toLowerCase() ?? "";
     out.push({
       commons: title,
       id,
-      file: name.toLowerCase().endsWith(`.${ext}`) ? name : `${name}.${ext}`,
+      file:
+        info.mime === "image/svg+xml"
+          ? `${name}.png`
+          : name.toLowerCase().endsWith(`.${ext}`)
+            ? name
+            : `${name}.${ext}`,
       url: where.url,
       sha256: digest,
       width: where.width,
@@ -189,7 +195,10 @@ export function buildManifest(
     if (seen.has(r.id)) throw new Error(`${pick.commons} repeats image ${r.id}`);
     seen.add(r.id);
     const { commons: _, ...image } = r;
-    const card = old.get(r.id)?.card;
+    const prior = old.get(r.id);
+    if (prior && prior.sha256 !== r.sha256)
+      throw new Error(`${r.id}: sha256 does not match the previous manifest for ${pick.commons}`);
+    const card = prior?.card;
     return { image: { ...image, ...(card ? { card } : {}) } as ManifestImage, pick };
   });
   entries.sort((a, b) => (a.image.id < b.image.id ? -1 : 1));
@@ -241,7 +250,10 @@ if (import.meta.main) {
   const manifestPath = flag("--manifest", join(dir, "manifest.json"));
   const previous = await readFile(manifestPath, "utf8").then(
     (s) => JSON.parse(s) as Manifest,
-    () => undefined,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    },
   );
   const resolved = await resolveImages(sources as Sources, {
     imagesDir: flag("--images", join(dir, ".cache")),

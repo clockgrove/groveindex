@@ -208,6 +208,14 @@ describe("building the manifest", () => {
     { kind: "icon" as const, text: "a house" },
   ];
 
+  it("rejects changed bytes under a retained id before copying annotations", () => {
+    const before = buildManifest(items, sources, queries);
+    const changed = { ...items[0]!, sha256: "a".repeat(64) };
+    assert.throws(() => buildManifest([changed, items[1]!], sources, queries, before), {
+      message: `${changed.id}: sha256 does not match the previous manifest for ${changed.commons}`,
+    });
+  });
+
   it("sorts by id, labels from the picks, and writes the attribution of every image", () => {
     const m = buildManifest(items, sources, queries);
     assert.deepEqual(
@@ -300,7 +308,7 @@ describe("building the manifest", () => {
 });
 
 describe("resolving the picks", () => {
-  it("downloads an SVG or a wide file as the 500-px thumbnail on the upload host, a small one as itself", () => {
+  it("downloads originals and keeps the preview dimensions for SVGs and wide files", () => {
     const thumb =
       "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/X.svg/500px-X.svg.png?x=1";
     assert.deepEqual(
@@ -314,7 +322,7 @@ describe("resolving the picks", () => {
         url: "https://upload.wikimedia.org/a/ab/X.svg",
       }),
       {
-        url: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/X.svg/500px-X.svg.png",
+        url: "https://upload.wikimedia.org/a/ab/X.svg",
         width: 500,
         height: 400,
       },
@@ -329,7 +337,7 @@ describe("resolving the picks", () => {
         thumbheight: 250,
         url: "https://upload.wikimedia.org/y/Y.jpg?z",
       }),
-      { url: "https://upload.wikimedia.org/t/500px-Y.jpg", width: 500, height: 250 },
+      { url: "https://upload.wikimedia.org/y/Y.jpg", width: 500, height: 250 },
     );
     assert.deepEqual(
       downloadUrl({
@@ -388,7 +396,9 @@ describe("resolving the picks", () => {
         group: "g",
       })),
     };
-    const out = await resolveImages(good, { fetch: f });
+    good.images[1]!.id = "cm-0123456789";
+    const out = await resolveImages(good, { fetch: f, sleep: async () => {} });
+    assert.equal(out[1]!.id, "cm-0123456789");
     assert.deepEqual(
       asked.map((a) => a.length),
       [50, 50, 20],
@@ -440,7 +450,13 @@ describe("real manifest", () => {
 
   it("is what build-manifest.ts makes from sources.json, queries.ts and its own resolved images", async () => {
     const m = await readManifest(realUrl);
-    assert.deepEqual(m, buildManifest(resolvedFrom(m), sources(), WRITTEN_QUERIES, m));
+    const picks = sources();
+    const byTitle = new Map(picks.images.map((p) => [p.commons.replaceAll("_", " "), p.id]));
+    for (const image of resolvedFrom(m)) {
+      assert.equal(image.id, byTitle.get(image.commons));
+      assert.ok(!image.url.includes("/thumb/"), image.id);
+    }
+    assert.deepEqual(m, buildManifest(resolvedFrom(m), picks, WRITTEN_QUERIES, m));
     assert.deepEqual(
       m.writtenQueries.map((q) => ({ kind: q.kind, text: q.text })),
       WRITTEN_QUERIES,

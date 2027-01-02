@@ -1,6 +1,6 @@
 # Attribution
 
-Images of the bench library and their licences. They are fetched by URL, checked by sha256 and never committed.
+Images of the bench library and their licences. Originals are fetched by URL, checked by sha256 and never committed. SVGs and wide images are rendered locally at 500 pixels wide.
 
 - "Diagramme venn hyponymes parallelogrammes" by Cdang, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Diagramme_venn_hyponymes_parallelogrammes.svg (diagram, Diagramme_venn_hyponymes_parallelogrammes.svg.png)
 - "Screenshot SHS hile on windows desktop" by XDOBORAx, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Screenshot_SHS_hile_on_windows_desktop.png (screenshot, Screenshot_SHS_hile_on_windows_desktop.png)
@@ -253,7 +253,7 @@ Images of the bench library and their licences. They are fetched by URL, checked
 - "Pixel circle up" by Anpang, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Pixel_circle_up.png (pixel-art, Pixel_circle_up.png)
 - "Plant by Rosa Fiveash" by Rosa Catherine Fiveash, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Plant_by_Rosa_Fiveash.jpg (illustration, Plant_by_Rosa_Fiveash.jpg)
 - "Menai Suspension Bridge Gwynedd 2019 Day" by Julian Herzog ( Website ), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0), https://commons.wikimedia.org/wiki/File:Menai_Suspension_Bridge_Gwynedd_2019_Day.jpg (photo, Menai_Suspension_Bridge_Gwynedd_2019_Day.jpg)
-- "Piece of chocolate cake on a white plate decorated with chocolate sauce" by Daria Yakovleva Minor edits made by Subsidiary account, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Piece_of_chocolate_cake_on_a_white_plate_decorated_with_chocolate_sauce.jpg (photo, Piece_of_chocolate_cake_on_a_white_plate_decorated_with_chocolate_sauce.jpg)
+- "Piece of tiramisu cake on a white plate decorated with chocolate sauce" by Daria Yakovleva Minor edits made by Subsidiary account, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Piece_of_tiramisu_cake_on_a_white_plate_decorated_with_chocolate_sauce.jpg (photo, Piece_of_tiramisu_cake_on_a_white_plate_decorated_with_chocolate_sauce.jpg)
 - "Template edit request flowchart (part 1)" by Chaotic Enby, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Template_edit_request_flowchart_(part_1).svg (diagram, Template_edit_request_flowchart_(part_1).svg.png)
 - "Cel icon moon" by Anpang, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0), https://commons.wikimedia.org/wiki/File:Cel_icon_moon.png (pixel-art, Cel_icon_moon.png)
 - "Code editor example" by VidanaliK, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Code_editor_example.png (screenshot, Code_editor_example.png)
