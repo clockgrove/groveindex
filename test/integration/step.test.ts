@@ -493,12 +493,14 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
   // another, and none of them fails or is lost.
   for (const id of ["a", "b", "c"]) await index.remove(id);
   await store.idle();
-  let rewrites = 0;
+  // One that loses its commits to a save starts again, alone.
+  const rewritten: string[][] = [];
   const inner = store as unknown as { rewrite: (typeof store)["rewrite"] };
   const rewrite = inner.rewrite.bind(store);
-  inner.rewrite = (...args) => {
-    rewrites++;
-    return rewrite(...args);
+  inner.rewrite = async (...args) => {
+    const done = await rewrite(...args);
+    rewritten.push(args[1].flatMap(({ ids }) => Object.values(ids ?? {}).flat()).sort());
+    return done;
   };
   const other = saver(t, dir, "put", "o", "8");
   await other.said("saved o0");
@@ -507,7 +509,7 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
   for (let i = 0; i < 8; i++) await index.put(note(`m${i}`));
   assert.deepEqual(await other.ended, [0, null]);
   await store.idle();
-  assert.equal(rewrites, 1);
+  assert.deepEqual(rewritten, [["a", "b", "c"]]);
   const kept = await ids(index);
   for (let i = 0; i < 8; i++) assert.ok(kept.includes(`m${i}`) && kept.includes(`o${i}`), `${i}`);
   assert.equal(kept.length, 3 + 16 + 1);

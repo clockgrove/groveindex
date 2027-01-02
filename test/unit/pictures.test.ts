@@ -42,7 +42,7 @@ it("renders shaped SVG labels and distinguishes regular and bold glyphs", async 
   const manifest: Manifest = JSON.parse(
     await readFile(new URL("../../bench/manifest.json", import.meta.url), "utf8"),
   );
-  // Each system smooths edges its own way, so the pixels differ. The size and the ink do not.
+  // Width and ink tell a wrong font, however a system smooths the edges.
   for (const [label, weight, width, ink] of [
     ["മലയാളം", 400, 168, 1643],
     ["తెలుగు", 400, 107, 1017],
