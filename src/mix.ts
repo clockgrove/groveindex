@@ -7,7 +7,7 @@
  * and the keyword ranking's first passage sets the keyword `weight`. A vector ranking's part `v`
  * runs from 1 at its first passage to 0 at its anchor, the `ANCHOR`th passage, and stays 0 below;
  * parts average across spaces except for calibrated pictures beside text.
- * Each picture takes its own match probability, keeping the strongest weighted visual part.
+ * Pictures share the best match probability, keeping the strongest weighted visual part.
  * Text takes the complement of the highest probability. The stronger part counts. Sound,
  * and a picture model without a match probability, has no share while a text ranking has
  * passages; without text it ranks as the vectors. A passage scores
@@ -33,6 +33,8 @@ export interface MatchScale {
   logitBias: number;
   /** The factor on the match odds: the model was trained with far fewer matches than a search has. */
   odds: number;
+  /** Ordinary mean similarity to unrelated pictures for this model. */
+  level?: number;
 }
 
 export interface MixPassage {
@@ -54,6 +56,8 @@ export interface MixList {
   passages: MixPassage[];
   /** For pictures: the model's match scale, when it has one. */
   match?: MatchScale;
+  /** Mean similarity of the words to this collection's pictures in this space. */
+  level?: number;
 }
 
 export interface Mixed {
@@ -69,8 +73,11 @@ export function idealScore(tops: number[]): number {
 }
 
 /** The probability that the words match a picture at this cosine similarity. */
-export function matchProbability(cosine: number, match: MatchScale): number {
-  const p = 1 / (1 + Math.exp(-(Math.exp(match.logitScale) * cosine + match.logitBias)));
+export function matchProbability(cosine: number, match: MatchScale, level?: number): number {
+  const excess =
+    level === undefined || match.level === undefined ? 0 : Math.max(0, level - match.level);
+  const p =
+    1 / (1 + Math.exp(-(Math.exp(match.logitScale) * (cosine - excess / 2) + match.logitBias)));
   return (match.odds * p) / (1 - p + match.odds * p);
 }
 
@@ -104,9 +111,9 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
   // share while a text ranking has passages: nothing says how its scores compare with text.
   let picture = has.pictures && !has.text ? 1 : 0;
   if (has.text) {
-    for (const { kind, match, passages } of cut) {
+    for (const { kind, match, level, passages } of cut) {
       if (kind === "pictures" && match && passages[0]) {
-        picture = Math.max(picture, matchProbability(passages[0].score, match));
+        picture = Math.max(picture, matchProbability(passages[0].score, match, level));
       }
     }
   }
@@ -149,11 +156,7 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
         const at = shares(list) ? "raw" : "aside";
         parts[at] = Math.max(parts[at], (p.score - floor) / (high - floor));
       }
-      // A close neighbour of the best picture need not match the words itself.
-      parts.each[i] =
-        has.text && list.kind === "pictures" && list.match
-          ? matchProbability(p.score, list.match) * v
-          : v;
+      parts.each[i] = has.text && list.kind === "pictures" && list.match ? picture * v : v;
     }
   }
   // Image and video rankings in one space compete for the same part.

@@ -163,7 +163,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   );
   const ledger = index.store instanceof LanceStore ? await index.store.ledger() : undefined;
   const pendingVectors = ledger?.pendingVectors(index.collection);
-  const asked = [{ store: index.store, filter: terms }];
+  const asked = [{ store: index.store, tree: index.collection, filter: terms }];
   let ranked: Hit[];
   let lists: Hit[][] = [];
   let total: number | undefined;
@@ -203,7 +203,14 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     const needed = Math.max(page.offset + wanted + 1, classify ? reads : 0);
     const canonical: Hit[] = [];
     const seen = new Set<string>();
-    const read = await firstRead(asked, rankings, mode === "vector" ? "" : words, fields, pool);
+    const read = await firstRead(
+      asked,
+      rankings,
+      mode === "vector" ? "" : words,
+      fields,
+      pool,
+      index.spaces,
+    );
     const keyword = fullTextAt(rankings);
     let wordsOnly: Set<string> | undefined;
     if (ledger && pendingVectors && keyword > 0) {
@@ -224,6 +231,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
     }
     const whole = {
       wordsOnly,
+      levels: read.levels,
       tops: read.tops,
       spaces: index.spaces,
       pictureOdds: index.o.pictureOdds,
