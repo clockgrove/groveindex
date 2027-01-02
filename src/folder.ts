@@ -24,6 +24,7 @@ import { type FileHandle, lstat, readdir, realpath, stat } from "node:fs/promise
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type ConversionOptions, folderConversions, isNativeImage } from "./conversion.ts";
+import { imageFormats } from "./image-formats.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   identity,
@@ -296,11 +297,6 @@ export async function checkFolder(dir: string): Promise<void> {
   }
 }
 
-// GroveConvert can return image assets from documents, mail and archives.
-// Whether a particular document has any pictures is only known after conversion.
-const mayContainImages =
-  /\.(?:docx?|docm|pptx?|pptm|xlsx?|xlsb|xlsm|odt|odp|ods|rtf|epub|pdf|html?|xhtml|eml|msg|mbox|zip|tar|gz|tgz)$/i;
-
 /** Check names and versions before the normal listing reads files for format detection. */
 export async function needsFolderModel(
   dir: string,
@@ -324,7 +320,11 @@ export async function needsFolderModel(
         }
         if (!e.isFile()) continue;
         let videoVersion: string | undefined;
-        if (!embedsText && !isNativeImage(path) && !mayContainImages.test(path)) {
+        if (
+          !embedsText &&
+          !isNativeImage(path) &&
+          !Object.hasOwn(imageFormats, extname(path).slice(1).toLowerCase())
+        ) {
           if (mediaKind(path) !== "video") continue;
           if (ffmpeg === undefined) ffmpeg = resolveFfmpeg(options);
           if (!ffmpeg) continue;

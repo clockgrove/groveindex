@@ -12,7 +12,10 @@ import { needsFolderModel } from "../../src/folder.ts";
 import { LocalIndex } from "../../src/local.ts";
 import { closeIndex, indexFolder, openSurfaceIndex } from "../../src/surface.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
-import { docx } from "../helpers/documents.ts";
+import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
+import { PNG } from "pngjs";
+import { convertFile } from "../../src/parser.ts";
+import { docx, xlsx } from "../helpers/documents.ts";
 import { gidx } from "../helpers/gidx.ts";
 
 for (const via of ["CLI", "MCP", "library"]) {
@@ -121,6 +124,61 @@ test("CLI checks SigLIP before reading a document format that can embed pictures
   assert.equal(JSON.parse(result.stderr).error.code, "model_missing");
   assert.equal((await stat(file)).atimeMs, 1000);
   assert.equal(existsSync(join(folder, ".state", "conversions")), false);
+});
+
+test("CLI stops before reading Word documents with embedded pictures", async (t) => {
+  const folder = await tempDir("word-pictures");
+  cleanupLast(t, folder);
+  const parts = unzipSync(docx([["Summary", "lantern"]]));
+  function insert(path: string, end: string, xml: string) {
+    parts[path] = strToU8(strFromU8(parts[path]).replace(end, xml + end));
+  }
+  const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const drawing = "http://schemas.openxmlformats.org/drawingml/2006";
+  insert("[Content_Types].xml", "</Types>", '<Default Extension="png" ContentType="image/png"/>');
+  insert(
+    "word/_rels/document.xml.rels",
+    "</Relationships>",
+    `<Relationship Id="rId2" Type="${rel}/image" Target="media/image.png"/>`,
+  );
+  insert(
+    "word/document.xml",
+    "</w:body>",
+    `<w:p><w:r><w:drawing>
+    <wp:inline xmlns:wp="${drawing}/wordprocessingDrawing"><wp:extent cx="914400" cy="914400"/>
+    <a:graphic xmlns:a="${drawing}/main"><a:graphicData uri="${drawing}/picture">
+    <pic:pic xmlns:pic="${drawing}/picture"><pic:blipFill><a:blip xmlns:r="${rel}" r:embed="rId2"/></pic:blipFill></pic:pic>
+    </a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
+  );
+  parts["word/media/image.png"] = PNG.sync.write(new PNG({ width: 96, height: 96 }));
+  const bytes = zipSync(parts);
+  const converted = await convertFile(bytes, { name: "report.docx" });
+  assert.equal(converted.assets.size, 1);
+  const files = ["first.docx", "second.docx"].map((name) => join(folder, name));
+  for (const path of files) {
+    await writeFile(path, bytes);
+    await utimes(path, 1, 2);
+  }
+  const result = await indexWithTextServer(t, folder);
+  assert.equal(result.code, 1, result.stdout);
+  assert.equal(JSON.parse(result.stderr).error.code, "model_missing");
+  for (const path of files) assert.equal((await stat(path)).atimeMs, 1000);
+  assert.equal(existsSync(join(folder, ".state", "conversions")), false);
+});
+
+test("CLI indexes workbooks and HTML with a text endpoint and no SigLIP", async (t) => {
+  const folder = await tempDir("text-formats");
+  cleanupLast(t, folder);
+  await writeFile(join(folder, "note.md"), "lantern");
+  await writeFile(join(folder, "budget.xlsx"), xlsx("Costs", [["rent", "150"]]));
+  const workbook = unzipSync(xlsx("Totals", [["total", "300"]]));
+  workbook["xl/vbaProject.bin"] = new Uint8Array();
+  await writeFile(join(folder, "report.XLSM"), zipSync(workbook));
+  for (const ext of ["htm", "html", "xhtml"])
+    await writeFile(join(folder, `page.${ext}`), `<html><body>lantern ${ext}</body></html>`);
+  const result = await indexWithTextServer(t, folder);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).written, 6);
 });
 
 test("CLI preserves invalid folder errors before model setup", async (t) => {
