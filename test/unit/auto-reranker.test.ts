@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { McpReranker, lastMcpReranker, mcpChoice } from "../../src/auto-reranker.ts";
+import { main } from "../../src/cli.ts";
 import { cudaHost } from "../../src/cuda.ts";
 import { modelSession, withDevice } from "../../src/device.ts";
 import { LocalIndex } from "../../src/local.ts";
@@ -81,6 +82,29 @@ test("CUDA failure never retries automatic inference on CPU and reports the fail
   assert.equal(auto.status.name, "none");
   assert.match(auto.status.reason!, /CUDA load or inference failed/);
   assert.deepEqual(await lastMcpReranker(o), auto.status);
+  let output = "";
+  const code = await main(
+    [
+      "status",
+      "--folder",
+      o.folder,
+      "--state",
+      o.folder,
+      "--models",
+      o.models,
+      "--embedder",
+      "scripted",
+      "--json",
+    ],
+    {
+      stdout: (line) => {
+        output += line;
+      },
+      stderr: () => {},
+    },
+  );
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(output).reranker, auto.status);
 });
 
 test("pending load leaves real searches in fusion order until ready and after a scoring failure", async (t) => {

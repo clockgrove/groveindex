@@ -1,7 +1,15 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { extname, join } from "node:path";
 import { GTE_RERANKER_MANIFEST, providerManifest } from "./model-manifest.ts";
 import { exists, installManifest, type SetupOptions } from "./setup.ts";
+import { fork } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import type { SurfaceOptions } from "./surface.ts";
+import { defaultModelsDir } from "./paths.ts";
+import { selectedProvider } from "./device.ts";
+import { rerankerOf, type Reranker } from "./rerank.ts";
+import type { IndexStatus } from "./contract/status.ts";
+import { LOCAL_RERANK_SETTINGS } from "./text-model.ts";
 
 const manifest = providerManifest(GTE_RERANKER_MANIFEST, "cuda");
 const disabled = (dir: string) => join(dir, ".no-rerank");
@@ -12,6 +20,7 @@ export async function setupAutoReranker(
   cuda: boolean,
 ) {
   const path = disabled(options.modelsDir);
+  if (choice !== "remembered") await rm(record(options.modelsDir), { force: true });
   if (choice === false) {
     await mkdir(options.modelsDir, { recursive: true });
     await writeFile(path, "");
@@ -24,21 +33,11 @@ export async function setupAutoReranker(
   return { id: manifest.id, bytes: manifest.files.reduce((sum, f) => sum + f.bytes, 0) };
 }
 
-import { fork } from "node:child_process";
-import { readFile, rename } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
-import { extname } from "node:path";
-import type { SurfaceOptions } from "./surface.ts";
-import { defaultModelsDir } from "./paths.ts";
-import { selectedProvider } from "./device.ts";
-import { rerankerOf, type Reranker } from "./rerank.ts";
-import type { IndexStatus } from "./contract/status.ts";
-import { LOCAL_RERANK_SETTINGS } from "./text-model.ts";
-
 type Status = NonNullable<IndexStatus["reranker"]>;
 const none = (reason: string): Status => ({ name: "none", reason });
 const record = (dir: string) => join(dir, ".mcp-reranker");
 
+/** An absent choice requests an automatic CUDA trial. */
 export async function mcpChoice(o: SurfaceOptions): Promise<Status | undefined> {
   if (o.reranker === "none") return none("--reranker none");
   if (o.rerankWith || o.reranker)
@@ -84,7 +83,7 @@ function startGte(dir: string, failed: () => void) {
     new URL("./gte-process" + extname(import.meta.filename), import.meta.url),
     [dir],
     {
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
       env: { ...process.env, GROVEINDEX_DEVICE: "auto" },
     },
   );
@@ -144,6 +143,7 @@ export class McpReranker {
         const path = record(dir);
         const temp = path + "." + randomUUID();
         try {
+          await mkdir(dir, { recursive: true });
           await writeFile(temp, JSON.stringify(status));
           await rename(temp, path);
         } catch {
@@ -151,7 +151,10 @@ export class McpReranker {
         }
       });
     };
+    let stopped = false;
     const failed = () => {
+      if (stopped) return;
+      stopped = true;
       this.current = undefined;
       report(none("CUDA load or inference failed (check free card memory)"));
     };
@@ -162,7 +165,7 @@ export class McpReranker {
       report(this.status);
       this.worker = launch(dir, failed);
       const model = await this.worker.ready;
-      if (!this.closed) {
+      if (!this.closed && !stopped) {
         this.current = model;
         report({ name: manifest.id });
       }

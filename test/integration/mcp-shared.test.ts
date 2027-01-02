@@ -245,6 +245,8 @@ test("missing local models still allow a readiness check", async (t) => {
   const a = await session("--embedder", "siglip2");
   const status = await a.call("status");
   assert.equal(status.baseline.ready, false);
+  assert.equal(status.reranker.name, "none");
+  assert.ok(status.reranker.reason);
   await a.close();
 });
 

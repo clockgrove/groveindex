@@ -1821,13 +1821,19 @@ export function build(io: Io, installBaseline = setup): Command {
       const lines = report
         ? [...report.missingNative.map((part) => `${part}: missing`), report.hint]
         : [];
-      if (native?.missingLance) return print(g, report, lines.join("\n"));
+      const unavailable = () =>
+        print(
+          g,
+          { ...report, reranker: { name: "none", reason: "local index unavailable" } },
+          [...lines, "MCP reranker: none (local index unavailable)"].join("\n"),
+        );
+      if (native?.missingLance) return unavailable();
       let index: Index;
       try {
         index = await openSurfaceIndex(g, { readOnly: true, oneShot: "status" });
       } catch (error) {
         if (report && error instanceof GroveIndexError && error.code === "model_missing")
-          return print(g, report, lines.join("\n"));
+          return unavailable();
         throw error;
       }
       try {
