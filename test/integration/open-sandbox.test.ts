@@ -88,14 +88,17 @@ test("texts share a sandbox, and one that fails fails alone", { skip }, async (t
   assert.ok((await read("third")).cut);
   assert.equal(used(), 2, "the one that was stopped is replaced");
 
-  // Its process is gone by the time the next text comes, or goes while it is asked.
+  // Its process is gone by the time the next text comes, goes while it is asked, or still answers it.
   const last = asked.mock.calls.at(-1)!.this as unknown as {
+    closed: boolean;
     child: { pid: number; kill(s: string): void };
   };
   const score = await readFile(`/proc/${last.child.pid}/oom_score_adj`, "utf8");
   assert.equal(score, "1000\n", "the kernel ends it before the server");
   last.child.kill("SIGKILL");
   assert.ok((await read("fourth")).cut);
+  await until(async () => last.closed);
+  assert.ok((await read("fifth")).cut);
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const before = used();
