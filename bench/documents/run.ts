@@ -17,6 +17,7 @@ import {
 } from "../../src/hosted/reranker.ts";
 import { realSleep, waitMs } from "../../src/hosted/routes/retry.ts";
 import { loadReranker } from "../../src/text-model.ts";
+import { documentFloor } from "../search/quality-floor.ts";
 import { answered, type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
 
 interface Document {
@@ -355,7 +356,16 @@ if (import.meta.main) {
       ),
     );
     if (!fixture && !measure && "quality" in report) {
-      const failures = regressions(report.quality, await json<Report>("bars.json"));
+      const bars = await json<Report>("bars.json");
+      // Media bench also runs this standalone gate before comparing the two revisions.
+      if (process.env.GITHUB_WORKFLOW === "Media bench" && process.env.SUITE === "documents") {
+        bars.overall.mrr = documentFloor(bars.overall.mrr, "mrr");
+        for (const group of [bars.byKind, bars.byFormat])
+          for (const scores of Object.values(group))
+            for (const key of ["recallAt10", "mrr", "anchorAccuracy"] as const)
+              scores[key] = documentFloor(scores[key], key, scores.count);
+      }
+      const failures = regressions(report.quality, bars);
       if (failures.length) throw new Error(failures.join("\n"));
     }
   } finally {
