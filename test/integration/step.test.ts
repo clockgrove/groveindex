@@ -65,6 +65,14 @@ function mockClock(t: TestContext) {
     real(timer);
     mocked(timer);
   });
+  // LanceDB dates files on the real clock, and a busy machine can take long to write them. This
+  // moves the mocked clock on by the real time that has passed.
+  let followed = performance.now();
+  return () => {
+    const passed = Math.ceil(performance.now() - followed);
+    followed += passed;
+    t.mock.timers.tick(passed);
+  };
 }
 
 /** Another program on the folder, as test/helpers/saver.ts describes. */
@@ -493,13 +501,14 @@ test("saves go on beside the upkeep, in one program and across two", { timeout }
   // another, and none of them fails or is lost.
   for (const id of ["a", "b", "c"]) await index.remove(id);
   await store.idle();
-  // One that loses its commits to a save starts again, alone.
+  // One that loses its commits to a save, or its turn to the other program, starts again.
   const rewritten: string[][] = [];
   const inner = store as unknown as { rewrite: (typeof store)["rewrite"] };
   const rewrite = inner.rewrite.bind(store);
   inner.rewrite = async (...args) => {
     const done = await rewrite(...args);
-    rewritten.push(args[1].flatMap(({ ids }) => Object.values(ids ?? {}).flat()).sort());
+    if (done !== false)
+      rewritten.push(args[1].flatMap(({ ids }) => Object.values(ids ?? {}).flat()).sort());
     return done;
   };
   const other = saver(t, dir, "put", "o", "8");
@@ -733,16 +742,15 @@ test("a file that is replaced after the next look was set goes two minutes after
 }, async (t) => {
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
-  mockClock(t);
+  const follow = mockClock(t);
   const notes = Array.from({ length: 300 }, (_, i) => note(`n${i}`));
   await index.put(notes);
   await store.idle();
   const data = join(dir, `${store["layout"].rowsName}.lance`, "data");
   const built = await readdir(data);
-  // LanceDB dates the replacement on its own clock. It must come after the first look's
-  // cutoff, one second after the mocked clock began.
+  // The replacement must come after the first look's cutoff, one second after the mocked clock began.
   await sleep(2000);
-  t.mock.timers.tick(2000);
+  follow();
   await index.put(notes.map(({ id }) => note(id, `${id} is another note`)));
   await store.idle();
   const kept = async () => (await readdir(data)).filter((file) => built.includes(file));
@@ -750,6 +758,7 @@ test("a file that is replaced after the next look was set goes two minutes after
   await store.idle();
   assert.ok((await kept()).length > 0, "it was replaced less than two minutes ago");
   // Two looks are half a minute apart at least.
+  follow();
   t.mock.timers.tick(35_000);
   await store.idle();
   assert.deepEqual(await kept(), []);
@@ -963,7 +972,7 @@ test("an upkeep that must run alone fails when the lock file cannot be used, and
 test("replaced files go also from a table with a very long history", { timeout }, async (t) => {
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
-  mockClock(t);
+  const follow = mockClock(t);
   await index.put(Array.from({ length: 30 }, (_, i) => note(`n${i}`)));
   await store.optimize();
   const { rowsName } = store["layout"];
@@ -983,6 +992,7 @@ test("replaced files go also from a table with a very long history", { timeout }
     ...old,
     ...(await listVersions()).map((v) => ({ ...v, version: v.version + past })),
   ]);
+  follow();
   t.mock.timers.tick(125_000);
   await store.idle();
   store["lookDue"] = true;
