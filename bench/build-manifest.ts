@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { picturePacer, USER_AGENT } from "../scripts/pictures.ts";
+import { picturePacer, USER_AGENT } from "./fetch.ts";
 import {
   attribution,
   KINDS,
@@ -195,7 +195,10 @@ export function buildManifest(
     if (seen.has(r.id)) throw new Error(`${pick.commons} repeats image ${r.id}`);
     seen.add(r.id);
     const { commons: _, ...image } = r;
-    const card = old.get(r.id)?.card;
+    const prior = old.get(r.id);
+    if (prior && prior.sha256 !== r.sha256)
+      throw new Error(`${r.id}: sha256 does not match the previous manifest for ${pick.commons}`);
+    const card = prior?.card;
     return { image: { ...image, ...(card ? { card } : {}) } as ManifestImage, pick };
   });
   entries.sort((a, b) => (a.image.id < b.image.id ? -1 : 1));
@@ -247,7 +250,10 @@ if (import.meta.main) {
   const manifestPath = flag("--manifest", join(dir, "manifest.json"));
   const previous = await readFile(manifestPath, "utf8").then(
     (s) => JSON.parse(s) as Manifest,
-    () => undefined,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    },
   );
   const resolved = await resolveImages(sources as Sources, {
     imagesDir: flag("--images", join(dir, ".cache")),

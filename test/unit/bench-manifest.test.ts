@@ -208,6 +208,14 @@ describe("building the manifest", () => {
     { kind: "icon" as const, text: "a house" },
   ];
 
+  it("rejects changed bytes under a retained id before copying annotations", () => {
+    const before = buildManifest(items, sources, queries);
+    const changed = { ...items[0]!, sha256: "a".repeat(64) };
+    assert.throws(() => buildManifest([changed, items[1]!], sources, queries, before), {
+      message: `${changed.id}: sha256 does not match the previous manifest for ${changed.commons}`,
+    });
+  });
+
   it("sorts by id, labels from the picks, and writes the attribution of every image", () => {
     const m = buildManifest(items, sources, queries);
     assert.deepEqual(
