@@ -353,18 +353,47 @@ test("CUDA keeps resumed bytes when the extraction destination fails", async (t)
   assert.deepEqual(await readFile(target), binary);
 });
 
+async function interruptedCudnn(t: TestContext, system: boolean) {
+  const setup = await fixture(t, "cuda", "resume");
+  const original = { ...cudnnPackage };
+  t.after(() => {
+    Object.assign(cudnnPackage, original);
+  });
+  Object.assign(cudnnPackage, cudaPackages[0]);
+  const dir = join(setup.modelsDir, "cuda", "1.31.1");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "text"), binary);
+  cudaPackages[0] = {
+    ...cudaPackages[0]!,
+    sha256: hash(binary),
+    files: [{ name: "text", sha256: hash(binary), bytes: binary.length }],
+  };
+  cudaHost.cudnn = () => false;
+  if (system) cudaHost.checkProvider = () => {};
+  await assert.rejects(installCuda({ modelsDir: setup.modelsDir }));
+  return setup;
+}
+
+test("full CUDA setup discards interrupted cuDNN when the system supplies it", async (t) => {
+  const { modelsDir, requests } = await interruptedCudnn(t, false);
+  cudaHost.cudnn = () => true;
+  await installCuda({ modelsDir });
+  assert.deepEqual(requests, []);
+  assert.ok(!(await readdir(join(modelsDir, "cuda"))).some((name) => name.endsWith(".parts")));
+});
+
+test("CUDA discards an interrupted text package when the system supplies the provider", async (t) => {
+  const { modelsDir, requests, run } = await fixture(t, "cuda", "resume");
+  await assert.rejects(run());
+  cudaHost.checkProvider = () => {};
+  await run();
+  assert.deepEqual(requests, []);
+  assert.ok(!(await readdir(join(modelsDir, "cuda"))).some((name) => name.endsWith(".parts")));
+});
+
 for (const system of [false, true]) {
   test(`text-only CUDA setup preserves interrupted cuDNN (system provider: ${system})`, async (t) => {
-    const { modelsDir, requests, target, run } = await fixture(t, "cuda", "resume");
-    const original = { ...cudnnPackage };
-    t.after(() => {
-      Object.assign(cudnnPackage, original);
-    });
-    Object.assign(cudnnPackage, cudaPackages[0]);
-    cudaPackages[0] = { ...cudaPackages[0]!, sha256: hash(binary), files: [] };
-    cudaHost.cudnn = () => false;
-    if (system) cudaHost.checkProvider = () => {};
-    await assert.rejects(installCuda({ modelsDir }));
+    const { modelsDir, requests, target, run } = await interruptedCudnn(t, system);
     await run();
     await installCuda({ modelsDir });
     assert.deepEqual(requests, [

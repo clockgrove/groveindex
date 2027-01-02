@@ -172,7 +172,7 @@ function cudaPlan(modelsDir: string, media: boolean) {
   }
   const dnn = media && (!!privateCudnn() || !cudaHost.cudnn());
   const packages = [...(base ? privatePackages() : []), ...(dnn ? [cudnnPackage] : [])];
-  return { pkg, dir, base, packages };
+  return { pkg, dir, base, packages, media };
 }
 
 // Approximate the pinned range downloads in proportion to missing unpacked bytes.
@@ -273,17 +273,16 @@ async function stages(dir: string) {
 }
 
 // Never wait on another installer while cleaning other runtimes.
-async function cleanCuda(root: string, packages: typeof cudaPackages) {
+async function cleanCuda({ dir, packages, media }: ReturnType<typeof cudaPlan>) {
+  const root = dirname(dir);
   const heldVersion = packages.length ? version : undefined;
-  const skipped = new Set([...cudaPackages, cudnnPackage].map((pkg) => pkg.sha256));
-  for (const pkg of packages) skipped.delete(pkg.sha256);
   const entries = await readdir(root, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const cache = /^\.(\d+\.\d+\.\d+)-([a-f0-9]{64})\.parts$/.exec(entry.name);
     if (!cache && !/^\d+\.\d+\.\d+$/.test(entry.name)) continue;
     const runtimeVersion = cache?.[1] ?? entry.name;
-    if (cache && runtimeVersion === version && skipped.has(cache[2]!)) continue;
+    if (!media && runtimeVersion === version && cache?.[2] === cudnnPackage.sha256) continue;
     if (!cache && runtimeVersion === heldVersion) continue;
     const path = join(root, entry.name);
     const leftovers = cache ? [path] : await stages(path);
@@ -300,12 +299,13 @@ async function cleanCuda(root: string, packages: typeof cudaPackages) {
 }
 
 async function installPlan(
-  { pkg, dir, base, packages }: ReturnType<typeof cudaPlan>,
+  plan: ReturnType<typeof cudaPlan>,
   onProgress: (message: string) => void,
   onMissing?: (group: string) => void,
 ) {
+  const { pkg, dir, base, packages } = plan;
   if (!packages.length) {
-    if (existsSync(dirname(dir))) await cleanCuda(dirname(dir), packages);
+    if (existsSync(dirname(dir))) await cleanCuda(plan);
     return { dir };
   }
   if (base && pkg.version !== version)
@@ -379,7 +379,7 @@ async function installPlan(
         await rm(stage, { recursive: true, force: true });
       }
     }
-    await cleanCuda(dirname(dir), packages);
+    await cleanCuda(plan);
   } finally {
     lock.release();
   }
