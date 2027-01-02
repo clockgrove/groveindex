@@ -1,15 +1,14 @@
+import { execFile } from "node:child_process";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { Resvg } from "@resvg/resvg-js";
+import { promisify } from "node:util";
 import sharp from "sharp";
 import type { ManifestImage } from "../manifest.ts";
 
-// Keep SVG text independent of fontconfig and the fonts installed on the runner.
-const fontFiles = [
-  "@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf",
-  "@expo-google-fonts/noto-sans-arabic/400Regular/NotoSansArabic_400Regular.ttf",
-  "@expo-google-fonts/noto-sans-malayalam/400Regular/NotoSansMalayalam_400Regular.ttf",
-  "@expo-google-fonts/noto-sans-telugu/400Regular/NotoSansTelugu_400Regular.ttf",
-].map((file) => fileURLToPath(import.meta.resolve(file)));
+// Fontconfig is process-global and may already be initialized by another sharp user.
+const renderSvg = promisify(execFile);
+const renderer = fileURLToPath(new URL("./render-svg.ts", import.meta.url));
+const fonts = fileURLToPath(new URL("./fonts.conf", import.meta.url));
 
 export async function preview(original: Buffer, image: ManifestImage): Promise<Uint8Array> {
   const { width, height } = image;
@@ -17,18 +16,17 @@ export async function preview(original: Buffer, image: ManifestImage): Promise<U
   const input = sharp(original);
   const meta = await input.metadata();
   if (meta.format === "svg") {
-    const rendered = new Resvg(original, {
-      font: {
-        loadSystemFonts: false,
-        fontFiles,
-        defaultFontFamily: "Noto Sans",
-        sansSerifFamily: "Noto Sans",
+    const result = renderSvg(
+      process.execPath,
+      [renderer, image.id, String(width), String(height)],
+      {
+        env: { ...process.env, FONTCONFIG_FILE: fonts },
+        encoding: "buffer",
+        maxBuffer: 4 * width * height + 65536,
       },
-      fitTo: { mode: "width", value: width },
-    }).render();
-    const png = rendered.asPng();
-    if (rendered.width === width && rendered.height === height) return new Uint8Array(png);
-    return new Uint8Array(await sharp(png).resize(width, height, { fit: "fill" }).toBuffer());
+    );
+    const [{ stdout }] = await Promise.all([result, pipeline([original], result.child.stdin!)]);
+    return new Uint8Array(stdout);
   }
   if (meta.width === width && meta.height === height) return new Uint8Array(original);
   return new Uint8Array(await input.autoOrient().resize(width, height, { fit: "fill" }).toBuffer());
