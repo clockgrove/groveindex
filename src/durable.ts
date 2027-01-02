@@ -1,5 +1,5 @@
-import { mkdir, open, readdir, rm, stat, statfs } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, open, readdir, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 import type * as Lance from "@lancedb/lancedb";
 
@@ -78,6 +78,13 @@ export async function privateFolder(dir: string): Promise<void> {
       // Fails when it is no folder.
       await mkdir(dir, { recursive: true });
     });
+  if (basename(resolve(dir)) === ".gidx") {
+    await writeFile(join(dir, ".gitignore"), "*\n", { flag: "wx" }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EEXIST") throw error;
+      },
+    );
+  }
 }
 
 /** Deletes a file or folder. One that another program holds open for a moment is tried a few times. */
