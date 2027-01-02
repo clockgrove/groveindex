@@ -46,12 +46,14 @@ import { manifestFiles, newest, versionOf } from "./lance-files.ts";
 import { BESIDE, COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
 import {
+  BucketTimeout,
   dropS3Object,
   dropS3Upload,
   listS3Objects,
   listS3Uploads,
   readS3Object,
   repeatable,
+  retryDropped,
   type S3Upload,
   TooLarge,
 } from "./s3-request.ts";
@@ -243,6 +245,8 @@ const MOVED_MS = 500;
  * can still be on its way, or the bucket be putting its parts together, when nothing moves here.
  */
 const SMALL_STALL_MS = 15_000;
+/** Idle allowance while receiving a large file, or one whose size was not recorded. */
+const DOWNLOAD_STALL_MS = 15_000;
 const SMALL = 256 * 1024;
 /** The first pause before a failed publish or delete is tried again, and the longest. Each pause doubles. */
 const RETRY_MS = 1_000;
@@ -294,12 +298,10 @@ async function transfer<T>(
   closed: AbortSignal | undefined,
   work: (signal: AbortSignal, moved: () => void) => Promise<T>,
   stallMs = STALL_MS,
+  onStall = () => new GroveIndexError("unavailable", "A transfer with the bucket stalled."),
 ): Promise<T> {
   const stalled = new AbortController();
-  const timer = setTimeout(
-    () => stalled.abort(new GroveIndexError("unavailable", "A transfer with the bucket stalled.")),
-    stallMs,
-  );
+  const timer = setTimeout(() => stalled.abort(onStall()), stallMs);
   const signal = closed ? AbortSignal.any([closed, stalled.signal]) : stalled.signal;
   try {
     signal.throwIfAborted();
@@ -309,6 +311,15 @@ async function transfer<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Start the body and all its checks afresh after a stall. Only the idle time is bounded. */
+function readTransfer<T>(
+  closed: AbortSignal | undefined,
+  stallMs: number,
+  work: (signal: AbortSignal, moved: () => void) => Promise<T>,
+) {
+  return retryDropped(() => transfer(closed, work, stallMs, () => new BucketTimeout()), closed);
 }
 
 const cut = (key: string) =>
@@ -321,7 +332,7 @@ export async function get(
   closed?: AbortSignal,
   most: number = RECORD_BYTES,
 ) {
-  return transfer(closed, async (abortSignal, moved) => {
+  return readTransfer(closed, REQUEST_MS, async (abortSignal, moved) => {
     try {
       const sent = await bucket.client.send(new GetObjectCommand(bucket.target(key)), {
         abortSignal,
@@ -392,7 +403,8 @@ export async function download(
   { size, closed }: { size?: number; closed?: AbortSignal } = {},
 ) {
   await mkdir(dirname(path), { recursive: true });
-  await transfer(closed, async (abortSignal, moved) => {
+  const stallMs = size !== undefined && size <= SMALL ? REQUEST_MS : DOWNLOAD_STALL_MS;
+  await readTransfer(closed, stallMs, async (abortSignal, moved) => {
     try {
       const asked = new GetObjectCommand({ ...bucket.target(key), ChecksumMode: "ENABLED" });
       const sent = await bucket.client.send(asked, { abortSignal });
@@ -784,17 +796,26 @@ export async function probe(bucket: Bucket) {
 }
 
 /** Every file a record names but its queue files, which only the ledger's rows name. */
-async function namesOf(bucket: Bucket, { tables, ledger }: Current, slot: Slot) {
+async function namesOf(
+  bucket: Bucket,
+  { tables, ledger }: Current,
+  slot: Slot,
+  closed: AbortSignal,
+) {
   /** The hash of each manifest. */
   const manifests = new Map<string, string>();
   const names = new Set([ledger.base]);
   for (let n = 1; n <= ledger.changes; n++) names.add(`${ledger.base}.${n}`);
-  await each(Object.values(tables), async (key, stop) => {
-    names.add(key);
-    const bytes = await slot(() => get(bucket, key, stop));
-    manifests.set(key, sha256(bytes));
-    for (const { path } of filesOf(key, bytes)) names.add(path);
-  });
+  await each(
+    Object.values(tables),
+    async (key, stop) => {
+      names.add(key);
+      const bytes = await slot(() => get(bucket, key, stop));
+      manifests.set(key, sha256(bytes));
+      for (const { path } of filesOf(key, bytes)) names.add(path);
+    },
+    closed,
+  );
   return { names, manifests };
 }
 
@@ -1144,7 +1165,12 @@ export class BucketCopy {
     else if (now.record.mark !== marks.landed) throw new Replaced();
     known(now.record);
     if (takesOver(now.record) && !this.options.takeOver) throw otherSetting(true);
-    const { names, manifests } = await namesOf(bucket, now.record, this.uploads);
+    const { names, manifests } = await namesOf(
+      bucket,
+      now.record,
+      this.uploads,
+      this.closed.signal,
+    );
     const queue: string[] = JSON.parse(marks.queue ?? "[]");
     // While a swap is in doubt, the list can name queue files that never went up.
     if (!marks.sending) for (const file of queue) names.add(file);
@@ -1839,7 +1865,8 @@ export class BucketCopy {
       // With no swap in doubt, the ledger's list of the copy's queue files is exact.
       const queue: string[] = JSON.parse(marks.queue ?? "[]");
       const named = new Set([CURRENT, ...queue]);
-      for (const name of (await namesOf(bucket, now.record, this.uploads)).names) named.add(name);
+      const { names } = await namesOf(bucket, now.record, this.uploads, signal);
+      for (const name of names) named.add(name);
       for (const name of this.ahead.names()) named.add(name);
       // Uploads and tidy share the publish lock, so none that was listed is still running but that
       // of a part sent ahead, which is named. One that starts later has an id of its own.

@@ -33,11 +33,17 @@ type Target = { Bucket: string; Key: string };
 
 /** The connection was lost or the request timed out, so what the bucket did is unknown. */
 class Dropped extends GroveIndexError {
-  constructor(cause: unknown) {
-    super("unavailable", "The connection to object storage was lost.", {
+  constructor(cause: unknown, message = "The connection to object storage was lost.") {
+    super("unavailable", message, {
       hint: "Try again. If it keeps failing, check the network and the endpoint.",
       cause,
     });
+  }
+}
+
+export class BucketTimeout extends Dropped {
+  constructor(cause?: unknown) {
+    super(cause, "The bucket did not answer in time.");
   }
 }
 
@@ -59,8 +65,8 @@ async function once<T>(run: (signal: AbortSignal) => Promise<T>, closed?: AbortS
   } catch (error) {
     if (closed?.aborted || status(error) !== undefined) throw error;
     const code = (error as { code?: unknown } | undefined)?.code;
-    if (timeout.aborted || (typeof code === "string" && DROPPED.has(code)))
-      throw new Dropped(error);
+    if (timeout.aborted) throw new BucketTimeout(error);
+    if (typeof code === "string" && DROPPED.has(code)) throw new Dropped(error);
     throw error;
   }
 }
@@ -70,11 +76,16 @@ export async function repeatable<T>(
   run: (signal: AbortSignal) => Promise<T>,
   closed?: AbortSignal,
 ): Promise<T> {
+  return retryDropped(() => once(run, closed), closed);
+}
+
+/** The caller sets a deadline for each attempt, fixed for requests and renewed for downloads. */
+export async function retryDropped<T>(run: () => Promise<T>, closed?: AbortSignal): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await once(run, closed);
+      return await run();
     } catch (error) {
-      if (!(error instanceof Dropped) || attempt === reads) throw error;
+      if (closed?.aborted || !(error instanceof Dropped) || attempt === reads) throw error;
       await sleep(pauseMs * attempt, undefined, { signal: closed });
     }
   }
