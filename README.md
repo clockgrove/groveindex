@@ -46,7 +46,7 @@ indexed: 2 written, 0 removed, 0 images, 0 audio windows and 8 texts embedded, 0
 2. lantern.md  0.0000  text Red lantern
 ```
 
-The index lives in `notes/.gidx/`.
+The index lives in `notes/.gidx/`. Git ignores its contents automatically.
 
 ## Search your own media
 
