@@ -22,8 +22,11 @@ async function fixture(t: TestContext, piece: string, mode: string) {
   const root = await mkdtemp(join(tmpdir(), "setup-resume-"));
   const modelsDir = join(root, "models");
   const data = piece === "model" ? binary : archive;
-  const requests: { range: string | undefined; validator: string | undefined; bytes: number }[] =
-    [];
+  const requests: {
+    range: string | undefined;
+    validator: string | string[] | undefined;
+    bytes: number;
+  }[] = [];
   let stopped = false;
   const server = createServer((req, res) => {
     const range = req.headers.range;
