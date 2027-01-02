@@ -955,6 +955,11 @@ interface IndexStatus {
   cuda?: boolean;
   /** Whether CUDA can run pictures and sounds on this machine. */
   cudaMedia?: boolean;
+  /** Live MCP choice, or the last MCP observation in CLI status. */
+  reranker?: {
+    name: string;
+    reason?: string;
+  };
   /** Files and folders of this folder left out because their names start with a dot, when there are any. */
   hidden?: {
     files: number;
@@ -2642,8 +2647,10 @@ function loadReranker(
   manifest?: ModelManifest,
   {
     maxTextTokens,
+    cudaOnly,
   }?: {
     maxTextTokens?: number;
+    cudaOnly?: boolean;
   },
 ): Promise<LoadedReranker>;
 ```
