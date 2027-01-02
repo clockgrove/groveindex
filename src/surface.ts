@@ -20,7 +20,7 @@ import { GroveIndexError } from "./errors.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import { type Embedder, hostedOf, indexedInputs, inputsOf, textFirst } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
-import { FOLDER_FIELDS, folderMatches, folderSource, needsFolderModel } from "./folder.ts";
+import { FOLDER_FIELDS, folderMatches, createFolderSource, needsFolderModel } from "./folder.ts";
 import { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 import type { StoreSpec } from "./open-store.ts";
 import { checkFields, type Fields } from "./store.ts";
@@ -150,10 +150,16 @@ const folderMediaOptions = (o: FolderOptions) => ({
   ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
 });
 
-const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
+const folderSourceFor = async (
+  index: Index,
+  folder: string,
+  o: FolderOptions,
+  missingImageModel?: GroveIndexError,
+) => {
   checkOwn("index", index);
   const { fields, convertWith, removeSecrets, spaces } = await index.describe(readOptions());
-  const source = folderSource(folder, {
+  const source = createFolderSource(folder, {
+    ...(missingImageModel && { missingImageModel }),
     sidecarFields: fields,
     ...(removeSecrets && { removeSecrets }),
     stateDir: o.state ?? defaultStateDir(),
@@ -538,6 +544,7 @@ export async function indexFolder(
   folder: string,
   { rebuild, wait, ...o }: SyncChoices & FolderOptions = {},
 ): Promise<SourceSyncResult> {
+  let missingImageModel: GroveIndexError | undefined;
   if (index instanceof LocalIndex) {
     for (const space of index.spaces) {
       const dir = imageModels.get(space);
@@ -556,10 +563,11 @@ export async function indexFolder(
           )
         )
           throw error;
+        missingImageModel = error;
       }
     }
   }
-  const { source } = await folderSourceFor(index, folder, o);
+  const { source } = await folderSourceFor(index, folder, o, missingImageModel);
   return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
 

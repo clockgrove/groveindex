@@ -24,7 +24,6 @@ import { type FileHandle, lstat, readdir, realpath, stat } from "node:fs/promise
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type ConversionOptions, folderConversions, isNativeImage } from "./conversion.ts";
-import { imageFormats } from "./image-formats.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   identity,
@@ -320,11 +319,7 @@ export async function needsFolderModel(
         }
         if (!e.isFile()) continue;
         let videoVersion: string | undefined;
-        if (
-          !embedsText &&
-          !isNativeImage(path) &&
-          !Object.hasOwn(imageFormats, extname(path).slice(1).toLowerCase())
-        ) {
+        if (!embedsText && !isNativeImage(path)) {
           if (mediaKind(path) !== "video") continue;
           if (ffmpeg === undefined) ffmpeg = resolveFfmpeg(options);
           if (!ffmpeg) continue;
@@ -378,9 +373,11 @@ export function folderSource(
   return createFolderSource(dir, options);
 }
 
-function createFolderSource(
+export function createFolderSource(
   dir: string,
-  options: NonNullable<Parameters<typeof folderSource>[1]>,
+  options: NonNullable<Parameters<typeof folderSource>[1]> & {
+    missingImageModel?: GroveIndexError;
+  },
   secrets?: Pick<import("./remove-secrets.ts").SecretRemoval, "canonical">,
 ): Source {
   const videoOptions = checkVideoOptions(options);
@@ -621,6 +618,17 @@ function createFolderSource(
       if (!isNativeImage(doc.path) && media === undefined) {
         const loaded = await conversions.load(doc.path, s, bytes);
         await conversions.persist();
+        // LiteParse's page screenshots come without bytes, so they cannot be embedded.
+        const content = availableViews(
+          loaded.document
+            ? viewsOf(loaded.document, loaded.assets, doc.id, model).filter(
+                (v) => v.kind !== "image" || v.image !== undefined,
+              )
+            : [],
+        );
+        // Embedded pictures become known here, before the rest of the sync batch converts.
+        if (options.missingImageModel && content.views.some((v) => v.kind === "image"))
+          throw options.missingImageModel;
         return {
           bytes,
           ...(loaded.plan.error && { problem: loaded.plan.error }),
@@ -629,14 +637,7 @@ function createFolderSource(
               ? `unconverted:${loaded.plan.error?.code}:${loaded.plan.sha256}`
               : `convert:${loaded.key}`,
           ),
-          // LiteParse's page screenshots come without bytes, so they cannot be embedded.
-          ...availableViews(
-            loaded.document
-              ? viewsOf(loaded.document, loaded.assets, doc.id, model).filter(
-                  (v) => v.kind !== "image" || v.image !== undefined,
-                )
-              : [],
-          ),
+          ...content,
         };
       }
       if (media !== undefined)

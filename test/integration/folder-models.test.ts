@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { json } from "node:stream/consumers";
 import { existsSync } from "node:fs";
-import { stat, utimes, writeFile } from "node:fs/promises";
+import { readdir, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -113,20 +113,7 @@ async function indexWithTextServer(t: TestContext, folder: string) {
   ]);
 }
 
-test("CLI checks SigLIP before reading a document format that can embed pictures", async (t) => {
-  const folder = await tempDir("document-model");
-  cleanupLast(t, folder);
-  const file = join(folder, "report.DOCX");
-  await writeFile(file, docx([["Summary", "lantern"]]));
-  await utimes(file, 1, 2);
-  const result = await indexWithTextServer(t, folder);
-  assert.equal(result.code, 1, result.stdout);
-  assert.equal(JSON.parse(result.stderr).error.code, "model_missing");
-  assert.equal((await stat(file)).atimeMs, 1000);
-  assert.equal(existsSync(join(folder, ".state", "conversions")), false);
-});
-
-test("CLI stops before reading Word documents with embedded pictures", async (t) => {
+test("CLI stops at the first converted Word picture", async (t) => {
   const folder = await tempDir("word-pictures");
   cleanupLast(t, folder);
   const parts = unzipSync(docx([["Summary", "lantern"]]));
@@ -158,22 +145,28 @@ test("CLI stops before reading Word documents with embedded pictures", async (t)
   const bytes = zipSync(parts);
   const converted = await convertFile(bytes, { name: "report.docx" });
   assert.equal(converted.assets.size, 1);
-  const files = ["first.docx", "second.docx"].map((name) => join(folder, name));
-  for (const path of files) {
-    await writeFile(path, bytes);
-    await utimes(path, 1, 2);
-  }
+  await writeFile(join(folder, "first.docx"), bytes);
+  insert("word/document.xml", "</w:body>", "<w:p><w:r><w:t>Second</w:t></w:r></w:p>");
+  await writeFile(join(folder, "second.docx"), zipSync(parts));
   const result = await indexWithTextServer(t, folder);
   assert.equal(result.code, 1, result.stdout);
-  assert.equal(JSON.parse(result.stderr).error.code, "model_missing");
-  for (const path of files) assert.equal((await stat(path)).atimeMs, 1000);
-  assert.equal(existsSync(join(folder, ".state", "conversions")), false);
+  assert.partialDeepStrictEqual(JSON.parse(result.stderr).error, {
+    code: "model_missing",
+    hint: "Run `gidx setup`, or call setupModel({ modelsDir }) from @clockgrove/groveindex.",
+    details: { piece: "siglip2" },
+  });
+  const cached = await readdir(join(folder, ".state", "conversions", "documents"), {
+    recursive: true,
+    withFileTypes: true,
+  });
+  assert.equal(cached.filter((entry) => entry.isFile()).length, 1);
 });
 
-test("CLI indexes workbooks and HTML with a text endpoint and no SigLIP", async (t) => {
+test("CLI indexes picture-free Word, workbooks and HTML with a text endpoint and no SigLIP", async (t) => {
   const folder = await tempDir("text-formats");
   cleanupLast(t, folder);
   await writeFile(join(folder, "note.md"), "lantern");
+  await writeFile(join(folder, "report.DOCX"), docx([["Summary", "lantern"]]));
   await writeFile(join(folder, "budget.xlsx"), xlsx("Costs", [["rent", "150"]]));
   const workbook = unzipSync(xlsx("Totals", [["total", "300"]]));
   workbook["xl/vbaProject.bin"] = new Uint8Array();
@@ -182,7 +175,7 @@ test("CLI indexes workbooks and HTML with a text endpoint and no SigLIP", async 
     await writeFile(join(folder, `page.${ext}`), `<html><body>lantern ${ext}</body></html>`);
   const result = await indexWithTextServer(t, folder);
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).written, 6);
+  assert.equal(JSON.parse(result.stdout).written, 7);
 });
 
 test("CLI preserves invalid folder errors before model setup", async (t) => {
