@@ -283,15 +283,34 @@ async function listFolder<T>(
   });
 }
 
-/** The normal listing reads files for format detection. When a model is missing,
- * first look only at names and stats for inputs known before conversion. */
+export async function checkFolder(dir: string): Promise<void> {
+  const ok = await stat(resolve(dir)).then(
+    (s) => s.isDirectory(),
+    () => false,
+  );
+  if (!ok) {
+    throw new GroveIndexError("invalid_input", `"${dir}" is not a folder.`, {
+      hint: "Give the path of an existing folder.",
+      details: { folder: dir },
+    });
+  }
+}
+
+// GroveConvert can return image assets from documents, mail and archives.
+// Whether a particular document has any pictures is only known after conversion.
+const mayContainImages =
+  /\.(?:docx?|docm|pptx?|pptm|xlsx?|xlsb|xlsm|odt|odp|ods|rtf|epub|pdf|html?|xhtml|eml|msg|mbox|zip|tar|gz|tgz)$/i;
+
+/** Check names and versions before the normal listing reads files for format detection. */
 export async function needsFolderModel(
   dir: string,
   versions: ReadonlyMap<string, string>,
   embedsText: boolean,
   options: VideoOptions & FfmpegLookup,
 ): Promise<boolean> {
+  await checkFolder(dir);
   const real = await realpath(dir);
+  const possiblePointers: string[] = [];
   let ffmpeg: string | null | undefined;
   async function walk(rel: string): Promise<boolean> {
     checkDeadline();
@@ -305,23 +324,40 @@ export async function needsFolderModel(
         }
         if (!e.isFile()) continue;
         let videoVersion: string | undefined;
-        if (!embedsText && !isNativeImage(path)) {
+        if (!embedsText && !isNativeImage(path) && !mayContainImages.test(path)) {
           if (mediaKind(path) !== "video") continue;
           if (ffmpeg === undefined) ffmpeg = resolveFfmpeg(options);
           if (!ffmpeg) continue;
           videoVersion = mediaVersion("video", checkVideoOptions(options), ffmpeg);
         }
         const previous = versions.get(path);
-        if (!previous) return true;
         const s = await lstat(at(e.name));
+        if (!s.isFile()) continue;
         const stamp = `${s.size}:${s.mtimeMs}`;
-        if (previous.endsWith(":unread") || fileStamp(previous) !== stamp) return true;
-        if (videoVersion && previous.split("+")[0] !== stamp + videoVersion) return true;
+        if (
+          previous &&
+          !previous.endsWith(":unread") &&
+          fileStamp(previous) === stamp &&
+          (!videoVersion || previous.split("+")[0] === stamp + videoVersion)
+        )
+          continue;
+        if (!pointerSize(s.size)) return true;
+        possiblePointers.push(join(dir, path));
       }
       return false;
     });
   }
-  return walk("");
+  if (await walk("")) return true;
+  // Only probe pointer-sized candidates if no other file already requires the model.
+  for (const path of possiblePointers) {
+    checkDeadline();
+    try {
+      if (!isLfsPointer(await contents(() => openListed(path, [real])))) return true;
+    } catch (error) {
+      if (!isGone(error) && !isUnopened(error)) throw error;
+    }
+  }
+  return false;
 }
 
 export function folderSource(
@@ -512,16 +548,7 @@ function createFolderSource(
     origin: "folder",
     withSecretRemoval: (removal) => createFolderSource(dir, options, removal),
     async list(onOmit, onSidecarOmit) {
-      const ok = await stat(root).then(
-        (s) => s.isDirectory(),
-        () => false,
-      );
-      if (!ok) {
-        throw new GroveIndexError("invalid_input", `"${dir}" is not a folder.`, {
-          hint: "Give the path of an existing folder.",
-          details: { folder: dir },
-        });
-      }
+      await checkFolder(dir);
       real = [await realpath(root)];
       unopened.clear();
       const out: SourceDocument[] = [];

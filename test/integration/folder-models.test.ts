@@ -5,13 +5,14 @@ import { json } from "node:stream/consumers";
 import { existsSync } from "node:fs";
 import { stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { needsFolderModel } from "../../src/folder.ts";
 import { LocalIndex } from "../../src/local.ts";
 import { closeIndex, indexFolder, openSurfaceIndex } from "../../src/surface.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
+import { docx } from "../helpers/documents.ts";
 import { gidx } from "../helpers/gidx.ts";
 
 for (const via of ["CLI", "MCP", "library"]) {
@@ -81,10 +82,7 @@ for (const via of ["CLI", "MCP", "library"]) {
   });
 }
 
-test("CLI indexes Markdown with a local text endpoint and no SigLIP", async (t) => {
-  const folder = await tempDir("text-only");
-  cleanupLast(t, folder);
-  await writeFile(join(folder, "note.md"), "lantern");
+async function indexWithTextServer(t: TestContext, folder: string) {
   const server = createServer(async (req, res) => {
     const { input } = (await json(req)) as { input: string[] };
     res.setHeader("Content-Type", "application/json");
@@ -95,7 +93,7 @@ test("CLI indexes Markdown with a local text endpoint and no SigLIP", async (t) 
   t.after(() => server[Symbol.asyncDispose]());
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const result = await gidx([
+  return gidx([
     "index",
     folder,
     "--models",
@@ -110,6 +108,73 @@ test("CLI indexes Markdown with a local text endpoint and no SigLIP", async (t) 
     "2",
     "--json",
   ]);
+}
+
+test("CLI checks SigLIP before reading a document format that can embed pictures", async (t) => {
+  const folder = await tempDir("document-model");
+  cleanupLast(t, folder);
+  const file = join(folder, "report.DOCX");
+  await writeFile(file, docx([["Summary", "lantern"]]));
+  await utimes(file, 1, 2);
+  const result = await indexWithTextServer(t, folder);
+  assert.equal(result.code, 1, result.stdout);
+  assert.equal(JSON.parse(result.stderr).error.code, "model_missing");
+  assert.equal((await stat(file)).atimeMs, 1000);
+  assert.equal(existsSync(join(folder, ".state", "conversions")), false);
+});
+
+test("CLI preserves invalid folder errors before model setup", async (t) => {
+  const root = await tempDir("invalid-folder");
+  cleanupLast(t, root);
+  const file = join(root, "file");
+  await writeFile(file, "text");
+  for (const path of [join(root, "missing"), file]) {
+    const result = await gidx([
+      "index",
+      path,
+      "--index",
+      join(root, ".index"),
+      "--models",
+      join(root, ".models"),
+      "--state",
+      join(root, ".state"),
+      "--json",
+    ]);
+    assert.equal(result.code, 1);
+    const expected = {
+      code: "invalid_input",
+      hint: "Give the path of an existing folder.",
+      details: { folder: path },
+    };
+    assert.partialDeepStrictEqual(JSON.parse(result.stderr).error, expected);
+    await assert.rejects(needsFolderModel(path, new Map(), false, {}), expected);
+  }
+});
+
+test("CLI indexes notes and reports Git LFS pointers without SigLIP", async (t) => {
+  const folder = await tempDir("pointer-model");
+  cleanupLast(t, folder);
+  await writeFile(join(folder, "note.md"), "lantern");
+  const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${"a".repeat(64)}\nsize 5000\n`;
+  await writeFile(join(folder, "photo.png"), pointer);
+  await writeFile(join(folder, "report.docx"), pointer);
+  const result = await indexWithTextServer(t, folder);
+  assert.equal(result.code, 0, result.stderr);
+  const out = JSON.parse(result.stdout);
+  assert.equal(out.written, 1);
+  assert.deepEqual(out.leftOut, [
+    { path: "photo.png", reason: "lfs_pointer" },
+    { path: "report.docx", reason: "lfs_pointer" },
+  ]);
+  await writeFile(join(folder, "photo.png"), Buffer.alloc(pointer.length));
+  assert.equal(await needsFolderModel(folder, new Map(), false, {}), true);
+});
+
+test("CLI indexes Markdown with a local text endpoint and no SigLIP", async (t) => {
+  const folder = await tempDir("text-only");
+  cleanupLast(t, folder);
+  await writeFile(join(folder, "note.md"), "lantern");
+  const result = await indexWithTextServer(t, folder);
   assert.equal(result.code, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).written, 1);
 });
