@@ -47,6 +47,7 @@ import { BESIDE, COPIED, Ledger, LEDGERS_READ, LOCAL, WAITING_FILES } from "./le
 import { type Held, lock, ownFolder, tryLock } from "./ledger-lock.ts";
 import {
   BucketTimeout,
+  connectionLoss,
   dropS3Object,
   dropS3Upload,
   listS3Objects,
@@ -315,13 +316,24 @@ async function transfer<T>(
   }
 }
 
-/** Start the body and all its checks afresh after a stall. Only the idle time is bounded. */
+/** Start the body and all its checks afresh after a stall or a lost connection. Only the idle time is bounded. */
 function readTransfer<T>(
   closed: AbortSignal | undefined,
   stallMs: number,
   work: (signal: AbortSignal, moved: () => void, received: () => void) => Promise<T>,
 ) {
-  return retryDropped(() => transfer(closed, work, stallMs, () => new BucketTimeout()), closed);
+  let lost: GroveIndexError | undefined;
+  return retryDropped(async () => {
+    try {
+      return await transfer(closed, work, stallMs, () => new BucketTimeout());
+    } catch (error) {
+      if (closed?.aborted) throw error;
+      // A later stall must not hide a broken connection when the tries run out.
+      if (error instanceof BucketTimeout) throw lost ?? error;
+      lost = connectionLoss(error);
+      throw lost ?? error;
+    }
+  }, closed);
 }
 
 const cut = (key: string) =>
