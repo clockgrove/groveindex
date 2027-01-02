@@ -1,13 +1,13 @@
 // Run by Media bench after gidx setup. Keep the same fixture on both revisions.
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { browserExecutable } from "../src/baseline.ts";
-import { folderSource } from "../src/folder.ts";
-import { defaultModelsDir } from "../src/paths.ts";
-import { closeIndex, openSurfaceIndex, type SharedModels } from "../src/surface.ts";
-import { syncSource } from "../src/sync-source.ts";
+import { browserExecutable } from "../../src/baseline.ts";
+import { folderSource } from "../../src/folder.ts";
+import { defaultModelsDir } from "../../src/paths.ts";
+import { closeIndex, openSurfaceIndex, type SharedModels } from "../../src/surface.ts";
+import { syncSource } from "../../src/sync-source.ts";
 
 // Note title, answer, question, screenshot name and visible controls.
 const cases: [string, string, string, string, string][] = [
@@ -216,6 +216,22 @@ try {
   for (const omit of ["none", "names", "ocr", "pictures"] as const)
     reports.push(await measure(omit));
   console.log(JSON.stringify(reports));
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+  if (summary && process.argv.includes("--diagnose")) {
+    const [full] = reports;
+    if (!full) throw new Error("Missing baseline");
+    const rows = [
+      "### Baseline note ranks (— means outside the first five)",
+      "",
+      "| Note | Markdown only | " + reports.map((r) => "Omit " + r.omit).join(" | ") + " |",
+      "| --- | ---: | " + reports.map(() => "---:").join(" | ") + " |",
+    ];
+    for (const [i, note] of full.notes.entries()) {
+      const ranks = [full.filtered[i], ...reports.map((r) => r.notes[i])];
+      rows.push(`| ${note.id} | ${ranks.map((q) => q?.rank ?? "—").join(" | ")} |`);
+    }
+    await appendFile(summary, rows.join("\n") + "\n");
+  }
 } finally {
   await rm(root, { recursive: true, force: true });
 }

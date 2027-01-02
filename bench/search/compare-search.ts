@@ -1,8 +1,8 @@
 // Compare reports from the same inputs. Keep the raw reports as job artifacts.
 import { readFileSync } from "node:fs";
-import type { BenchEntry, BenchReport } from "./bench.ts";
-import type { Report } from "./documents/metrics.ts";
-import type { MediaReport } from "./media/bench.ts";
+import type { BenchEntry, BenchReport } from "../bench.ts";
+import type { Report } from "../documents/metrics.ts";
+import type { MediaReport } from "../media/bench.ts";
 
 const [, , suite, before, after] = process.argv;
 if (!before || !after) throw new Error("Expected suite, baseline and candidate files");
