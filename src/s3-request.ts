@@ -53,6 +53,12 @@ export class TooLarge extends Error {}
 const status = (error: unknown) =>
   error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
 
+export function connectionLoss(error: unknown) {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  if (typeof code === "string" && DROPPED.has(code) && status(error) === undefined)
+    return new Dropped(error);
+}
+
 /** Sends one request. `closed` ends it for good; a lost connection or a timeout throws `Dropped`. */
 async function once<T>(run: (signal: AbortSignal) => Promise<T>, closed?: AbortSignal): Promise<T> {
   const timeout = AbortSignal.timeout(requestMs);
@@ -64,10 +70,8 @@ async function once<T>(run: (signal: AbortSignal) => Promise<T>, closed?: AbortS
     return value;
   } catch (error) {
     if (closed?.aborted || status(error) !== undefined) throw error;
-    const code = (error as { code?: unknown } | undefined)?.code;
     if (timeout.aborted) throw new BucketTimeout(error);
-    if (typeof code === "string" && DROPPED.has(code)) throw new Dropped(error);
-    throw error;
+    throw connectionLoss(error) ?? error;
   }
 }
 
