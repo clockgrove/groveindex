@@ -57,7 +57,7 @@ import type { Anchor } from "./source.ts";
 import { lazyEmbedder, lazyQueries, lazySpeech } from "./lazy-model.ts";
 import { loadReranker, loadTextModel } from "./text-model.ts";
 import type { Reranker } from "./rerank.ts";
-import { loadSiglip2 } from "./siglip2.ts";
+import { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
 import { ScriptedCapture } from "./web/scripted-capture.ts";
@@ -164,15 +164,20 @@ const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) =
 /** The fields the surface's index declares: those of a folder's documents, a feed's episodes and a web page's. */
 export const SURFACE_FIELDS = { ...FOLDER_FIELDS, ...FEED_FIELDS, ...WEB_FIELDS };
 
+// Only the built-in lazy image space still needs its files checked at folder sync.
+// An embedder supplied by a caller can have the same id and a different source.
+const imageModels = new WeakMap<Embedder, string>();
+
 export async function loadEmbedder(
   o: Pick<SurfaceOptions, "embedder" | "models">,
 ): Promise<Embedder> {
   if (typeof o.embedder === "object") return o.embedder;
-  return o.embedder === "scripted"
-    ? new ScriptedEmbedder()
-    : textImage()
-      ? mediaLayout("image")
-      : lazyEmbedder(MODEL_MANIFEST, "image", () => loadSiglip2(o.models ?? defaultModelsDir()));
+  if (o.embedder === "scripted") return new ScriptedEmbedder();
+  if (textImage()) return mediaLayout("image");
+  const dir = o.models ?? defaultModelsDir();
+  const image = lazyEmbedder(MODEL_MANIFEST, "image", () => loadSiglip2(dir));
+  imageModels.set(image, dir);
+  return image;
 }
 
 /** The audio–text space public audio is ranked in; without it an audio search cannot run. */
@@ -529,6 +534,12 @@ export async function indexFolder(
   folder: string,
   { rebuild, wait, ...o }: SyncChoices & FolderOptions = {},
 ): Promise<SourceSyncResult> {
+  if (index instanceof LocalIndex) {
+    for (const space of index.spaces) {
+      const dir = imageModels.get(space);
+      if (dir !== undefined && !space.ready?.()) await assertModelFiles(dir);
+    }
+  }
   const { source } = await folderSourceFor(index, folder, o);
   return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
