@@ -46,7 +46,7 @@ indexed: 2 written, 0 removed, 0 images, 0 audio windows and 8 texts embedded, 0
 2. lantern.md  0.0000  text Red lantern
 ```
 
-The index lives in `notes/.gidx/`.
+The index lives in `notes/.gidx/`. Git ignores its contents automatically.
 
 ## Search your own media
 
@@ -75,7 +75,7 @@ claude mcp add notes -- gidx mcp --folder ~/vault
 ```
 
 - **Search the whole folder** for answers in notes, screenshots and PDFs. Add `--where ext=md` when you want only Markdown notes.
-- **Your files stay as they are.** The index lives in `~/vault/.gidx/`. If the vault is in git, add `.gidx/` to its `.gitignore`.
+- **Your files stay as they are.** The index lives in `~/vault/.gidx/`. Git ignores its contents automatically.
 - Files and folders whose names start with a dot, such as `.obsidian` and `.trash`, are left out.
 
 ## What you can search
@@ -248,7 +248,7 @@ for (const hit of hits) console.log(hit.rank, hit.id, hit.score.toFixed(4));
 Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` as `embedder`; it then prints:
 
 ```text
-1 red-lantern 1.0000
+1 red-lantern 0.9758
 ```
 
 [Library](docs/library.md) describes every method, [Recipes](docs/recipes.md) has complete programs, and the [library reference](docs/reference.md) lists every export.

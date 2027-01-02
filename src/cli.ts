@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
+import { checkFolder } from "./folder.ts";
 import type { UnreadDocument } from "./source.ts";
 import { GTE_RERANKER_MANIFEST } from "./model-manifest.ts";
 import { checkNativeInstall, nativeStatus } from "./native-install.ts";
@@ -1188,6 +1189,7 @@ export function build(io: Io, installBaseline = setup): Command {
           );
         }
         if (!web && !feeds && !g.server) {
+          await checkFolder(g.folder);
           // LanceDB reads its filter on first load. Repeated vectors can leave clusters empty.
           process.env.LANCEDB_LOG ??=
             "warn,lance_index::vector::kmeans=error,lance::index::vector::builder=error";

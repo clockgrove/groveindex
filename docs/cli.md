@@ -39,7 +39,7 @@ Each group below has a table of its options. [Hosted embedders](hosted.md) and [
 | Option | Default | What it does |
 | --- | --- | --- |
 | `--folder <dir>` | the current folder | The folder to index. The local index goes in it. |
-| `--index <dir>` | `<folder>/.gidx` | The local index's folder, as a path. |
+| `--index <dir>` | `<folder>/.gidx` | The local index's folder, as a path. GroveIndex creates `.gidx/.gitignore` when it creates the folder or next writes to an existing index. Git continues to track files already committed. |
 | `--collection <name>` | `default` | The collection to use. |
 | `--models <dir>` | see below | Where the models are kept. |
 | `--state <dir>` | see below | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice. |

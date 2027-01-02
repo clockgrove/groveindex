@@ -18,9 +18,9 @@ import type { Transcriber } from "./transcriber.ts";
 import { mediaOf, soundOf } from "./media.ts";
 import { GroveIndexError } from "./errors.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
-import { type Embedder, hostedOf, inputsOf, textFirst } from "./embedder.ts";
+import { type Embedder, hostedOf, indexedInputs, inputsOf, textFirst } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
-import { FOLDER_FIELDS, folderMatches, folderSource } from "./folder.ts";
+import { FOLDER_FIELDS, folderMatches, createFolderSource, needsFolderModel } from "./folder.ts";
 import { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 import type { StoreSpec } from "./open-store.ts";
 import { checkFields, type Fields } from "./store.ts";
@@ -57,7 +57,7 @@ import type { Anchor } from "./source.ts";
 import { lazyEmbedder, lazyQueries, lazySpeech } from "./lazy-model.ts";
 import { loadReranker, loadTextModel } from "./text-model.ts";
 import type { Reranker } from "./rerank.ts";
-import { loadSiglip2 } from "./siglip2.ts";
+import { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
 import { ScriptedCapture } from "./web/scripted-capture.ts";
@@ -143,20 +143,30 @@ export const folderOptions = (g: FolderOptions): FolderOptions => ({
   ...(g.retention !== undefined && { retention: g.retention }),
 });
 
-const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
+const folderMediaOptions = (o: FolderOptions) => ({
+  ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+  modelsDir: o.models ?? defaultModelsDir(),
+  ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
+  ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
+});
+
+const folderSourceFor = async (
+  index: Index,
+  folder: string,
+  o: FolderOptions,
+  checkImages?: (hashes: string[]) => Promise<void>,
+) => {
   checkOwn("index", index);
   const { fields, convertWith, removeSecrets, spaces } = await index.describe(readOptions());
-  const source = folderSource(folder, {
+  const source = createFolderSource(folder, {
+    ...(checkImages && { checkImages }),
     sidecarFields: fields,
     ...(removeSecrets && { removeSecrets }),
     stateDir: o.state ?? defaultStateDir(),
     ...(o.converters !== undefined && { converters: o.converters }),
     convertWith: [...new Set([...(o.convertWith ?? []), ...(convertWith ?? [])])],
     ...(o.retention !== undefined && { retention: o.retention }),
-    ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
-    modelsDir: o.models ?? defaultModelsDir(),
-    ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
-    ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
+    ...folderMediaOptions(o),
   });
   return { source, spaces };
 };
@@ -164,15 +174,20 @@ const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) =
 /** The fields the surface's index declares: those of a folder's documents, a feed's episodes and a web page's. */
 export const SURFACE_FIELDS = { ...FOLDER_FIELDS, ...FEED_FIELDS, ...WEB_FIELDS };
 
+// Only the built-in lazy image space still needs its files checked at folder sync.
+// An embedder supplied by a caller can have the same id and a different source.
+const imageModels = new WeakMap<Embedder, string>();
+
 export async function loadEmbedder(
   o: Pick<SurfaceOptions, "embedder" | "models">,
 ): Promise<Embedder> {
   if (typeof o.embedder === "object") return o.embedder;
-  return o.embedder === "scripted"
-    ? new ScriptedEmbedder()
-    : textImage()
-      ? mediaLayout("image")
-      : lazyEmbedder(MODEL_MANIFEST, "image", () => loadSiglip2(o.models ?? defaultModelsDir()));
+  if (o.embedder === "scripted") return new ScriptedEmbedder();
+  if (textImage()) return mediaLayout("image");
+  const dir = o.models ?? defaultModelsDir();
+  const image = lazyEmbedder(MODEL_MANIFEST, "image", () => loadSiglip2(dir));
+  imageModels.set(image, dir);
+  return image;
 }
 
 /** The audio–text space public audio is ranked in; without it an audio search cannot run. */
@@ -529,7 +544,32 @@ export async function indexFolder(
   folder: string,
   { rebuild, wait, ...o }: SyncChoices & FolderOptions = {},
 ): Promise<SourceSyncResult> {
-  const { source } = await folderSourceFor(index, folder, o);
+  let checkImages: ((hashes: string[]) => Promise<void>) | undefined;
+  if (index instanceof LocalIndex) {
+    for (const space of index.spaces) {
+      const dir = imageModels.get(space);
+      if (dir === undefined || space.ready?.()) continue;
+      try {
+        await assertModelFiles(dir);
+      } catch (error) {
+        if (!(error instanceof GroveIndexError) || error.code !== "model_missing") throw error;
+        const versions = rebuild ? new Map<string, string>() : await index.folderVersions();
+        if (
+          await needsFolderModel(
+            folder,
+            versions,
+            indexedInputs(space, index.spaces).includes("text"),
+            folderMediaOptions(o),
+          )
+        )
+          throw error;
+        checkImages = async (hashes) => {
+          if (!(await index.hasImageVectors(space, hashes))) throw error;
+        };
+      }
+    }
+  }
+  const { source } = await folderSourceFor(index, folder, o, checkImages);
   return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
 
