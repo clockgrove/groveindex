@@ -58,6 +58,9 @@ import {
   checkVideoOptions,
   mediaDocument,
   mediaIn,
+  mediaKind,
+  type VideoOptions,
+  type FfmpegLookup,
   mediaVersion,
   resolveFfmpeg,
 } from "./media.ts";
@@ -197,6 +200,8 @@ function isLfsPointer(bytes: Uint8Array): boolean {
   );
 }
 
+const fileStamp = (version: string) => version.split(":", 2).join(":").split("+")[0];
+
 /**
  * Whether a folder still holds exactly the files a sync recorded, by path, size, modification time
  * and public sidecar; it reads no file but sidecars and possible Git LFS pointers. Undefined when it
@@ -224,7 +229,7 @@ export async function folderMatches(
       ? (await readSidecar(real, abs, relPath, {}, () => {}))?.stamp
       : undefined;
     if (
-      version.split(":", 2).join(":").split("+")[0] !== `${s.size}:${s.mtimeMs}` ||
+      fileStamp(version) !== `${s.size}:${s.mtimeMs}` ||
       /\+([0-9a-f]{64})$/.exec(version)?.[1] !== stamp
     ) {
       same = false;
@@ -276,6 +281,47 @@ async function listFolder<T>(
     entries: await readdir(dir, { withFileTypes: true }),
     at: (name) => join(dir, name),
   });
+}
+
+/** The normal listing reads files for format detection. When a model is missing,
+ * first look only at names and stats for inputs known before conversion. */
+export async function needsFolderModel(
+  dir: string,
+  versions: ReadonlyMap<string, string>,
+  embedsText: boolean,
+  options: VideoOptions & FfmpegLookup,
+): Promise<boolean> {
+  const real = await realpath(dir);
+  let ffmpeg: string | null | undefined;
+  async function walk(rel: string): Promise<boolean> {
+    checkDeadline();
+    return listFolder(dir, rel, real, async ({ entries, at }) => {
+      for (const e of entries) {
+        if (e.name.startsWith(".")) continue;
+        const path = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) {
+          if (await walk(path)) return true;
+          continue;
+        }
+        if (!e.isFile()) continue;
+        let videoVersion: string | undefined;
+        if (!embedsText && !isNativeImage(path)) {
+          if (mediaKind(path) !== "video") continue;
+          if (ffmpeg === undefined) ffmpeg = resolveFfmpeg(options);
+          if (!ffmpeg) continue;
+          videoVersion = mediaVersion("video", checkVideoOptions(options), ffmpeg);
+        }
+        const previous = versions.get(path);
+        if (!previous) return true;
+        const s = await lstat(at(e.name));
+        const stamp = `${s.size}:${s.mtimeMs}`;
+        if (previous.endsWith(":unread") || fileStamp(previous) !== stamp) return true;
+        if (videoVersion && previous.split("+")[0] !== stamp + videoVersion) return true;
+      }
+      return false;
+    });
+  }
+  return walk("");
 }
 
 export function folderSource(

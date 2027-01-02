@@ -151,6 +151,12 @@ export class LocalIndex implements Index {
     return this.state.spaces;
   }
 
+  /** @internal Folder versions for the metadata check before reading source files. */
+  async folderVersions(): Promise<Map<string, string>> {
+    const rows = await this.store.sources(this.collection);
+    return new Map(rows.filter((r) => r.origin === "folder").map((r) => [r.path, r.version]));
+  }
+
   /** The store when it is LanceDB's. */
   get lanceStore(): LanceStore | undefined {
     return this.store instanceof LanceStore ? this.store : undefined;

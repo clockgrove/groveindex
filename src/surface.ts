@@ -18,9 +18,9 @@ import type { Transcriber } from "./transcriber.ts";
 import { mediaOf, soundOf } from "./media.ts";
 import { GroveIndexError } from "./errors.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
-import { type Embedder, hostedOf, inputsOf, textFirst } from "./embedder.ts";
+import { type Embedder, hostedOf, indexedInputs, inputsOf, textFirst } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
-import { FOLDER_FIELDS, folderMatches, folderSource } from "./folder.ts";
+import { FOLDER_FIELDS, folderMatches, folderSource, needsFolderModel } from "./folder.ts";
 import { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 import type { StoreSpec } from "./open-store.ts";
 import { checkFields, type Fields } from "./store.ts";
@@ -143,6 +143,13 @@ export const folderOptions = (g: FolderOptions): FolderOptions => ({
   ...(g.retention !== undefined && { retention: g.retention }),
 });
 
+const folderMediaOptions = (o: FolderOptions) => ({
+  ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+  modelsDir: o.models ?? defaultModelsDir(),
+  ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
+  ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
+});
+
 const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
   checkOwn("index", index);
   const { fields, convertWith, removeSecrets, spaces } = await index.describe(readOptions());
@@ -153,10 +160,7 @@ const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) =
     ...(o.converters !== undefined && { converters: o.converters }),
     convertWith: [...new Set([...(o.convertWith ?? []), ...(convertWith ?? [])])],
     ...(o.retention !== undefined && { retention: o.retention }),
-    ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
-    modelsDir: o.models ?? defaultModelsDir(),
-    ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
-    ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
+    ...folderMediaOptions(o),
   });
   return { source, spaces };
 };
@@ -537,7 +541,22 @@ export async function indexFolder(
   if (index instanceof LocalIndex) {
     for (const space of index.spaces) {
       const dir = imageModels.get(space);
-      if (dir !== undefined && !space.ready?.()) await assertModelFiles(dir);
+      if (dir === undefined || space.ready?.()) continue;
+      try {
+        await assertModelFiles(dir);
+      } catch (error) {
+        if (!(error instanceof GroveIndexError) || error.code !== "model_missing") throw error;
+        const versions = rebuild ? new Map<string, string>() : await index.folderVersions();
+        if (
+          await needsFolderModel(
+            folder,
+            versions,
+            indexedInputs(space, index.spaces).includes("text"),
+            folderMediaOptions(o),
+          )
+        )
+          throw error;
+      }
     }
   }
   const { source } = await folderSourceFor(index, folder, o);

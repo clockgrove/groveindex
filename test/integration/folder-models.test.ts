@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { json } from "node:stream/consumers";
 import { existsSync } from "node:fs";
 import { stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { needsFolderModel } from "../../src/folder.ts";
+import { LocalIndex } from "../../src/local.ts";
 import { closeIndex, indexFolder, openSurfaceIndex } from "../../src/surface.ts";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 import { gidx } from "../helpers/gidx.ts";
@@ -17,6 +22,9 @@ for (const via of ["CLI", "MCP", "library"]) {
     const state = join(folder, ".state");
     const note = join(folder, "note.md");
     await writeFile(note, "lantern");
+    const picture = join(folder, "picture.png");
+    await writeFile(picture, "image");
+    await utimes(picture, 1, 2);
     await utimes(note, 1, 2);
     // A fixed dimension avoids probing the endpoint and leaves only the lazy image model.
     const textEndpoint = { baseUrl: "http://localhost:1", model: "test", dimension: 2 };
@@ -67,7 +75,59 @@ for (const via of ["CLI", "MCP", "library"]) {
       const [message] = result.content as { text: string }[];
       assert.partialDeepStrictEqual(JSON.parse(message!.text).error, expected);
     }
+    assert.equal((await stat(picture)).atimeMs, 1000);
     assert.equal((await stat(note)).atimeMs, 1000);
     assert.equal(existsSync(join(state, "conversions")), false);
   });
 }
+
+test("CLI indexes Markdown with a local text endpoint and no SigLIP", async (t) => {
+  const folder = await tempDir("text-only");
+  cleanupLast(t, folder);
+  await writeFile(join(folder, "note.md"), "lantern");
+  const server = createServer(async (req, res) => {
+    const { input } = (await json(req)) as { input: string[] };
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ data: input.map((_, index) => ({ index, embedding: [1, 0] })) }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server[Symbol.asyncDispose]());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const result = await gidx([
+    "index",
+    folder,
+    "--models",
+    join(folder, ".models"),
+    "--state",
+    join(folder, ".state"),
+    "--text-url",
+    `http://127.0.0.1:${address.port}/v1`,
+    "--text-model",
+    "test",
+    "--text-dimension",
+    "2",
+    "--json",
+  ]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).written, 1);
+});
+
+test("an indexed image needs no new image vector when only a note changes", async (t) => {
+  const folder = await tempDir("image-version");
+  cleanupLast(t, folder);
+  const state = join(folder, ".state");
+  const picture = join(folder, "picture.png");
+  await writeFile(picture, "lantern");
+  const index = await openSurfaceIndex({ folder, state, embedder: "scripted" });
+  t.after(() => closeIndex(index));
+  assert.ok(index instanceof LocalIndex);
+  assert.equal((await indexFolder(index, folder, { state })).embeddedImages, 1);
+  const versions = await index.folderVersions();
+  await writeFile(join(folder, "note.md"), "more text");
+  assert.equal(await needsFolderModel(folder, versions, false, {}), false);
+  assert.equal(await needsFolderModel(folder, versions, true, {}), true);
+  await writeFile(picture, "changed image");
+  assert.equal(await needsFolderModel(folder, versions, false, {}), true);
+});
