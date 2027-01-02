@@ -336,7 +336,7 @@ export function rankingsFor(
     rankings.push({
       query: {
         vector: { space: e.space, value: e.value },
-        kinds: ["image", "audio"],
+        kinds: e.value === NOTHING_HELD ? [] : ["image", "audio"],
         limit,
       },
       signal: "example",

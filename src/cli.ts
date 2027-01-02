@@ -11,7 +11,13 @@ import { GTE_RERANKER_MANIFEST } from "./model-manifest.ts";
 import { checkNativeInstall, nativeStatus } from "./native-install.ts";
 import { setupModel } from "./setup.ts";
 import { defaultModelsDir } from "./paths.ts";
-import { askedForAccelerator, currentDevice, type Device, withDevice } from "./device.ts";
+import {
+  askedForAccelerator,
+  currentDevice,
+  selectedProvider,
+  type Device,
+  withDevice,
+} from "./device.ts";
 import type { BaselinePiece } from "./contract/baseline.ts";
 import type { CaptureForecast } from "./contract/conversion.ts";
 import type { PutDocument } from "./contract/documents.ts";
@@ -682,7 +688,12 @@ class DeviceCommand extends Command {
     return super.action((...args) => {
       const { device } = this.optsWithGlobals<{ device?: Device }>();
       if (device === "auto") askedForAccelerator();
-      return withDevice(device ?? currentDevice(), () => fn.apply(this, args));
+      // A folder find never indexes files. Only --like needs a media encoder.
+      const shortQuery =
+        !device && this.name() === "find" && !this.opts().like && selectedProvider() === "cuda";
+      return withDevice(device ?? (shortQuery ? "cpu" : currentDevice()), () =>
+        fn.apply(this, args),
+      );
     });
   }
 }
@@ -1619,6 +1630,7 @@ export function build(io: Io, installBaseline = setup): Command {
         }
         // a query sent under "provider-terms" is recorded in the index, so the index opens writable
         const index = await openSurfaceIndex(g, {
+          oneShot: "find",
           readOnly: !(o.embedQuery !== false && g.allowRetention === true),
         });
         try {
@@ -1800,7 +1812,7 @@ export function build(io: Io, installBaseline = setup): Command {
       if (native?.missingLance) return print(g, report, lines.join("\n"));
       let index: Index;
       try {
-        index = await openSurfaceIndex(g, { readOnly: true });
+        index = await openSurfaceIndex(g, { readOnly: true, oneShot: "status" });
       } catch (error) {
         if (report && error instanceof GroveIndexError && error.code === "model_missing")
           return print(g, report, lines.join("\n"));

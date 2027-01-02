@@ -2,7 +2,8 @@ import { transformers } from "./onnx.ts";
 import { scoreGte } from "./gte.ts";
 import { type Provider, localTransformers, modelSession, SESSION_OPTIONS } from "./device.ts";
 import { availableParallelism } from "node:os";
-import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import type { Tensor } from "@huggingface/transformers";
 import { type Embedder, normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -28,11 +29,38 @@ const options = {
   },
 };
 
-async function localModel(modelsDir: string, manifest: ModelManifest, piece: "text" | "reranker") {
+// Bekko replaces spaces with ▁ and prepends ▁. Every BPE merge must occur
+// in that string. Filtering preserves the relative ranks and all vocabulary ids.
+async function queryTokenizer(
+  dir: string,
+  query: string,
+  tjs: Awaited<ReturnType<typeof transformers>>,
+) {
+  const [json, config] = await Promise.all(
+    ["tokenizer.json", "tokenizer_config.json"].map(async (name) =>
+      JSON.parse(await readFile(join(dir, name), "utf8")),
+    ),
+  );
+  const input = "▁" + query.replaceAll(" ", "▁");
+  json.model.merges = json.model.merges.filter(
+    ([a, b]: [string, string]) => input.includes(a) && input.includes(a + b),
+  );
+  return new tjs.PreTrainedTokenizer(json, config);
+}
+
+async function localModel(
+  modelsDir: string,
+  manifest: ModelManifest,
+  piece: "text" | "reranker",
+  query?: string,
+) {
   assertSupportedPlatform();
   const dir = resolve(await assertModelFiles(modelsDir, manifest, piece));
   const tjs = await localTransformers(modelsDir);
-  const tokenizer = await tjs.AutoTokenizer.from_pretrained(dir, { local_files_only: true });
+  const tokenizer =
+    query !== undefined && query.length <= 256 && /^[\p{L}\p{N} ]+$/u.test(query)
+      ? await queryTokenizer(dir, query, tjs)
+      : await tjs.AutoTokenizer.from_pretrained(dir, { local_files_only: true });
   return { dir, tokenizer, tjs };
 }
 
@@ -48,6 +76,33 @@ export async function poolText(
   return Array.from({ length: rows }, (_, i) => normalize(data.slice(i * width, (i + 1) * width)));
 }
 
+/** Only for one CLI read. The passage layout matters for ranking, but no passages are cut. */
+export function queryTextModel(modelsDir: string): Embedder {
+  const { id, revision } = TEXT_MANIFEST;
+  const embed = async (texts: string[]) => {
+    const model = await textEncoder(
+      modelsDir,
+      TEXT_MANIFEST,
+      false,
+      texts.length === 1 ? texts[0] : undefined,
+    );
+    return model.embedQueries(texts);
+  };
+  return {
+    id,
+    revision,
+    dimension: requireDimension(TEXT_MANIFEST),
+    passageModel: {
+      window: 256,
+      count() {
+        throw new Error("Cannot index with a query-only encoder");
+      },
+    },
+    embedQueries: embed,
+    embedTexts: embed,
+  };
+}
+
 export async function loadTextModel(
   modelsDir: string,
   manifest: ModelManifest = TEXT_MANIFEST,
@@ -59,9 +114,18 @@ export async function loadTextModel(
     embedQueries(texts: string[]): Promise<Float32Array[]>;
   }
 > {
+  return textEncoder(modelsDir, manifest, later);
+}
+
+async function textEncoder(
+  modelsDir: string,
+  manifest: ModelManifest,
+  later: boolean,
+  query?: string,
+) {
   const dimension = requireDimension(manifest);
   const { id, revision } = manifest;
-  const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "text");
+  const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "text", query);
   let loaded = false;
   const session = modelSession(modelsDir, "text", async (device) => {
     const model = await tjs.AutoModel.from_pretrained(dir, {
@@ -109,8 +173,8 @@ export async function loadTextModel(
     passageModel,
     ready: () => loaded,
     warm: () => session.ready(),
-    embedTexts: (texts) => embed(texts, false),
-    embedQueries: (texts) =>
+    embedTexts: (texts: string[]) => embed(texts, false),
+    embedQueries: (texts: string[]) =>
       embed(
         texts.map((text) => queryPrefix + text),
         true,
