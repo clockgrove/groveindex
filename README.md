@@ -10,7 +10,7 @@
 
 **Search any media library by words or by example: images, audio, video, documents and web pages, for people and agents.**
 
-Type "dog barking" and get the moment it barks. Hand it a photo and get the photos that look like it. Ask "the quarterly budget" and get page 4 of the PDF.
+Type "dog barking" and get the moment it barks. Hand it a photo and get the photos that look like it. Ask "the quarterly budget" and get page 4 of the PDF. Point it at [your notes](#search-your-notes-or-wiki) and your agent can search them.
 
 - **One list for every kind of media.** One query ranks images, sound, speech, video, documents and web pages together.
 - **A hit lands on the moment that matched:** a video frame, a spoken sentence, a page or a section.
@@ -63,6 +63,20 @@ gidx find red lantern at night --folder ~/photos
 ```
 
 `--folder` defaults to the current folder. Add `--json` to any command for the whole result. [Command line](docs/cli.md) covers every command and option.
+
+## Search your notes or wiki
+
+An [Obsidian](https://obsidian.md) or [Tolaria](https://github.com/refactoringhq/tolaria) vault, or any other folder of Markdown, works as it is:
+
+```sh
+gidx index ~/vault               # after gidx setup; run it again after changes
+gidx find what did we decide about the harbour plan --folder ~/vault --where ext=md
+claude mcp add notes -- gidx mcp --folder ~/vault
+```
+
+- **`ext=md` searches the notes alone.** Without it, screenshots and PDFs in the vault count too, and screenshots often come before the note you want. Tell your agent to use it as well.
+- **Your files stay as they are.** The index lives in `~/vault/.gidx/`. If the vault is in git, add `.gidx/` to its `.gitignore`.
+- Files and folders whose names start with a dot, such as `.obsidian` and `.trash`, are left out.
 
 ## What you can search
 
