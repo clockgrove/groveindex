@@ -734,15 +734,21 @@ test("a file that is replaced after the next look was set goes two minutes after
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
   mockClock(t);
+  // LanceDB dates files on the real clock. The mocked one follows it, however slow the machine is.
+  let followed = performance.now();
+  const follow = () => {
+    const passed = Math.ceil(performance.now() - followed);
+    followed += passed;
+    t.mock.timers.tick(passed);
+  };
   const notes = Array.from({ length: 300 }, (_, i) => note(`n${i}`));
   await index.put(notes);
   await store.idle();
   const data = join(dir, `${store["layout"].rowsName}.lance`, "data");
   const built = await readdir(data);
-  // LanceDB dates the replacement on its own clock. It must come after the first look's
-  // cutoff, one second after the mocked clock began.
+  // The replacement must come after the first look's cutoff, one second after the mocked clock began.
   await sleep(2000);
-  t.mock.timers.tick(2000);
+  follow();
   await index.put(notes.map(({ id }) => note(id, `${id} is another note`)));
   await store.idle();
   const kept = async () => (await readdir(data)).filter((file) => built.includes(file));
@@ -750,6 +756,7 @@ test("a file that is replaced after the next look was set goes two minutes after
   await store.idle();
   assert.ok((await kept()).length > 0, "it was replaced less than two minutes ago");
   // Two looks are half a minute apart at least.
+  follow();
   t.mock.timers.tick(35_000);
   await store.idle();
   assert.deepEqual(await kept(), []);

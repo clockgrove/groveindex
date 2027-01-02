@@ -73,10 +73,13 @@ test("missing LanceDB stops setup, explains index and library failures and appea
   output = "";
   assert.equal(await main([...args, "status"], io), 0, output);
   const status = { missingNative: [part], hint };
-  assert.deepEqual(JSON.parse(output), status);
+  assert.deepEqual(JSON.parse(output), {
+    ...status,
+    reranker: { name: "none", reason: "local index unavailable" },
+  });
   output = "";
   assert.equal(await main(["--folder", dir, "status"], io), 0, output);
-  assert.equal(output, `${part}: missing\n${hint}\n`);
+  assert.equal(output, `${part}: missing\n${hint}\nMCP reranker: none (local index unavailable)\n`);
   const server = createMcpServer({ folder: dir, index: async () => assert.fail("opened index") });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
