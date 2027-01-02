@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,8 +9,9 @@ import { test, type TestContext } from "node:test";
 import { zipSync } from "fflate";
 import { BASELINE_PINS, installedFfmpegPath, setupFfmpeg } from "../../src/baseline.ts";
 import { cudaHost, installCuda } from "../../src/cuda.ts";
-import { cudaPackages } from "../../src/cuda-files.ts";
+import { cudaPackages, extractCuda } from "../../src/cuda-files.ts";
 import { pinnedDownload } from "../../src/download.ts";
+import { hold } from "../../src/ledger-lock.ts";
 import { setupModel } from "../../src/setup.ts";
 
 const hash = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -39,7 +40,8 @@ async function fixture(t: TestContext, piece: string, mode: string) {
       res.writeHead(416).end();
       return;
     }
-    const changed = stopped && mode === "changed";
+    const mirror = req.url === "/mirror";
+    const changed = mirror || (stopped && mode === "changed");
     res.setHeader("ETag", changed ? '"new"' : '"old"');
     if (
       range &&
@@ -59,6 +61,12 @@ async function fixture(t: TestContext, piece: string, mode: string) {
       res.end(mode === "changed" || mode === "splice" ? Buffer.alloc(cut) : data.subarray(0, cut));
       return;
     }
+    if (mirror) {
+      requests.push({ range, validator, bytes: 4096 });
+      res.setHeader("Connection", "close");
+      res.end(data.subarray(start, start + 4096));
+      return;
+    }
     if (stopped) requests.push({ range, validator, bytes: end - start });
     res.end(data.subarray(start, end));
   });
@@ -73,7 +81,13 @@ async function fixture(t: TestContext, piece: string, mode: string) {
     const manifest = {
       id: "test",
       revision: "v1",
-      files: [{ ...file, path: "weights", urls: [url] }],
+      files: [
+        {
+          ...file,
+          path: "weights",
+          urls: mode === "mirror" ? [url, new URL("/mirror", url).href] : [url],
+        },
+      ],
     };
     return {
       modelsDir,
@@ -171,7 +185,7 @@ test("a bad splice fails the pin and restarts once", async (t) => {
 test("two setups share the interrupted prefix and leave live legacy writers alone", async (t) => {
   const { requests, target, run } = await fixture(t, "model", "resume");
   await assert.rejects(run());
-  const active = target + "." + process.pid + ".456.part";
+  const active = target + "." + process.pid + "." + Date.now() + ".part";
   await writeFile(active, "live");
   await Promise.all([run(), run()]);
   assert.deepEqual(
@@ -244,4 +258,91 @@ test("a model resumes an abandoned legacy prefix without a validator", async (t)
   ]);
   assert.deepEqual(await readFile(target), binary);
   await assert.rejects(readFile(legacy), { code: "ENOENT" });
+});
+
+test("mirror validators stay with their URL across two interrupted transfers", async (t) => {
+  const { run, requests, target } = await fixture(t, "model", "mirror");
+  await assert.rejects(run());
+  await run();
+  assert.deepEqual(requests, [
+    { range: `bytes=${cut}-`, validator: undefined, bytes: 4096 },
+    { range: `bytes=${cut + 4096}-`, validator: undefined, bytes: binary.length - cut - 4096 },
+  ]);
+  assert.deepEqual(await readFile(target), binary);
+});
+
+for (const piece of ["model", "ffmpeg"]) {
+  test(`${piece} reclaims a partial from a previous process with our PID`, async (t) => {
+    const { run, target } = await fixture(t, piece, "resume");
+    await assert.rejects(run());
+    await run();
+    const stale =
+      target + "." + process.pid + "." + (Math.floor(performance.timeOrigin) - 1) + ".part";
+    await writeFile(stale, "stale");
+    await run();
+    await assert.rejects(readFile(stale), { code: "ENOENT" });
+  });
+
+  test(`${piece} skips locks on clean hits`, async (t) => {
+    const { run, modelsDir } = await fixture(t, piece, "resume");
+    await assert.rejects(run());
+    await run();
+    // A file in place of the lock directory prevents writes even when running as root.
+    const locks = join(modelsDir, ".downloads");
+    await rm(locks, { recursive: true });
+    await writeFile(locks, "");
+    await run();
+    if (piece === "model")
+      await pinnedDownload(modelsDir)({
+        path: "test/weights",
+        sha256: hash(binary),
+        version: "v1",
+        urls: [],
+      });
+  });
+}
+
+test("CUDA removes old stages and caches only under their runtime lock", async (t) => {
+  const { run, modelsDir } = await fixture(t, "cuda", "resume");
+  await assert.rejects(run());
+  const root = join(modelsDir, "cuda");
+  const old = join(root, "1.30.0");
+  const stage = join(old, ".install-aBc123");
+  const cache = join(root, `.1.30.0-${hash(archive)}.parts`);
+  const obsolete = join(root, `.1.31.1-${hash(binary)}.parts`);
+  for (const dir of [stage, cache, obsolete]) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "partial"), "bytes");
+  }
+  await writeFile(join(old, "installed"), "keep");
+  const lock = hold(join(root, "1.30.0.lock"));
+  assert.ok(lock);
+  try {
+    await run();
+    for (const dir of [stage, cache]) assert.deepEqual(await readdir(dir), ["partial"]);
+  } finally {
+    lock.release();
+  }
+  await run();
+  for (const dir of [stage, cache, obsolete])
+    await assert.rejects(readdir(dir), { code: "ENOENT" });
+  assert.deepEqual(await readdir(old), ["installed"]);
+});
+
+test("CUDA keeps resumed bytes when the extraction destination fails", async (t) => {
+  const { run, requests, modelsDir, target } = await fixture(t, "cuda", "resume");
+  await assert.rejects(run());
+  const cache = join(modelsDir, "cuda", `.1.31.1-${hash(archive)}.parts`);
+  await writeFile(target, "existing");
+  await assert.rejects(
+    extractCuda(cudaPackages[0]!, new Map([["tool", target]]), () => {}, cache),
+    { code: "EEXIST" },
+  );
+  assert.equal(await readFile(target, "utf8"), "existing");
+  await run();
+  assert.deepEqual(
+    requests.map((r) => r.bytes),
+    [archive.length - cut],
+  );
+  assert.deepEqual(await readFile(target), binary);
 });

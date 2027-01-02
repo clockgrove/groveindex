@@ -8,7 +8,7 @@ import { namedFfmpeg, resolveFfmpegWithFallback } from "./media.ts";
 import { cudaHost, cudaPiece } from "./cuda.ts";
 import type { BaselineReadiness } from "./contract/baseline.ts";
 import { type Download, pinnedDownload } from "./download.ts";
-import { cleanup, withDownloadLock } from "./resume.ts";
+import { cleanup, cleanupInstalled, withDownloadLock } from "./resume.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   CLAP_MANIFEST,
@@ -361,17 +361,26 @@ export async function setupFfmpeg(
     );
   }
   const target = installedFfmpegPath(modelsDir, platform, pins);
-  await withDownloadLock(modelsDir, target, async () => {
-    await ensureFfmpeg();
-    await cleanup(target);
+  async function installed() {
+    const current = await sha256File(target);
+    return builds.some((build) => build.sha256 === current);
+  }
+  async function cleanupArchives() {
     for (const build of builds) {
       const archive = join(dirname(target), build.url.split("/").at(-1)!);
-      await withDownloadLock(modelsDir, archive, () => cleanup(archive));
+      await cleanupInstalled(modelsDir, archive);
     }
+  }
+  if (await installed()) {
+    await cleanupInstalled(modelsDir, target);
+    return cleanupArchives();
+  }
+  await withDownloadLock(modelsDir, target, async () => {
+    if (!(await installed())) await ensureFfmpeg();
+    await cleanup(target);
+    await cleanupArchives();
   });
   async function ensureFfmpeg() {
-    const current = await sha256File(target);
-    if (builds.some((build) => build.sha256 === current)) return;
     for (const build of builds) {
       try {
         await installFfmpeg(target, pins.ffmpeg.release, build, download);

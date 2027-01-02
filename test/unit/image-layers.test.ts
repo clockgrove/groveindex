@@ -16,6 +16,12 @@ function stage(parent: string, name: string) {
   return body.split("\nFROM ")[0]!.replace(/^#.*$/gm, "").trim();
 }
 
+test("the image removes setup locks before moving visible model folders", () => {
+  const split = stage("build", "queries").split("/split-models\n")[1];
+  assert.ok(split);
+  assert.match(split, /^rm -rf \/models\/\.downloads\nfor dir in \/models\/\*; do$/m);
+});
+
 test("both images copy one normalized, server-owned layer per installed folder", () => {
   const queries = stage("build", "queries");
   assert.match(queries, /bge-manifest\.json/);

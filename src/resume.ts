@@ -1,5 +1,6 @@
 import { createHash, type Hash } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { uptime } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ASK_MS, hold } from "./ledger-lock.ts";
@@ -26,18 +27,29 @@ export async function discard(path: string) {
   await rm(path + ".validator", { force: true });
 }
 
-// Older installers don't take our lock. Only reclaim a PID's file if it has exited.
-async function* abandoned(target: string) {
+// A PID can survive in a filename across reboots or be reassigned to setup itself.
+const boot = Date.now() - uptime() * 1000;
+
+async function* abandoned(target: string, includeCurrent = false) {
   const prefix = basename(target) + ".";
   for (const name of await readdir(dirname(target)).catch((error) => {
     if (error.code === "ENOENT") return [];
     throw error;
   })) {
     if (!name.startsWith(prefix)) continue;
-    const match = /^(\d+)\.\d+\.part$/.exec(name.slice(prefix.length));
+    const suffix = name.slice(prefix.length);
+    if (includeCurrent && (suffix === "part" || suffix === "part.validator")) {
+      yield join(dirname(target), name);
+      continue;
+    }
+    const match = /^(\d+)\.(\d+)\.part$/.exec(suffix);
     if (!match) continue;
     const pid = Number(match[1]);
     if (pid < 1 || pid > 2147483647) continue;
+    if (Number(match[2]) < Math.floor(pid === process.pid ? performance.timeOrigin : boot)) {
+      yield join(dirname(target), name);
+      continue;
+    }
     try {
       process.kill(pid, 0);
     } catch (error) {
@@ -47,8 +59,13 @@ async function* abandoned(target: string) {
 }
 
 export async function cleanup(target: string) {
-  await discard(target + ".part");
-  for await (const path of abandoned(target)) await rm(path, { force: true });
+  for await (const path of abandoned(target, true)) await rm(path, { force: true });
+}
+
+// Clean installations can be mounted read-only. Recheck under lock before deleting anything.
+export async function cleanupInstalled(root: string, target: string) {
+  if (!(await abandoned(target, true).next()).done)
+    await withDownloadLock(root, target, () => cleanup(target));
 }
 
 export async function downloadPrefix(target: string) {
@@ -103,7 +120,10 @@ export async function receive(
   const start = interval?.start ?? 0;
   if (interval && offset === interval.end - start) return { path, resumed: true };
   if (interval && offset > interval.end - start) offset = 0;
-  const saved = offset ? await readFile(path + ".validator", "utf8").catch(() => null) : null;
+  // Mirrors share a digest, but their entity tags are independent. Avoid persisting signed URLs.
+  const source = createHash("sha256").update(url).digest("hex") + " ";
+  const metadata = offset ? await readFile(path + ".validator", "utf8").catch(() => "") : "";
+  const saved = metadata.startsWith(source) ? metadata.slice(source.length) : "";
   const headers = new Headers({ "Accept-Encoding": "identity" });
   if (interval || offset)
     headers.set("Range", `bytes=${start + offset}-${interval ? interval.end - 1 : ""}`);
@@ -153,7 +173,7 @@ export async function receive(
     for await (const chunk of res.body) {
       if (!file) {
         file = await open(path, offset ? "a" : "w");
-        if (!offset) await writeFile(path + ".validator", current ?? "");
+        await writeFile(path + ".validator", source + (current ?? ""));
       }
       bytes += chunk.length;
       if (expected !== undefined && bytes > expected) throw Error("Oversized download range");

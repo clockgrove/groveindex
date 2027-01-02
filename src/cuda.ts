@@ -263,12 +263,47 @@ async function reuse(pkgDir: string, dir: string, stage: string, files: typeof c
   return downloads.filter((name) => name !== undefined);
 }
 
+async function stages(dir: string) {
+  const paths: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() && /^\.install-[a-zA-Z0-9]{6}$/.test(entry.name))
+      paths.push(join(dir, entry.name));
+  }
+  return paths;
+}
+
+// Never wait on another installer while cleaning other runtimes.
+async function cleanCuda(root: string, heldVersion?: string) {
+  const entries = await readdir(root, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const cache = /^\.(\d+\.\d+\.\d+)-[a-f0-9]{64}\.parts$/.exec(entry.name);
+    if (!cache && !/^\d+\.\d+\.\d+$/.test(entry.name)) continue;
+    const runtimeVersion = cache?.[1] ?? entry.name;
+    if (!cache && runtimeVersion === heldVersion) continue;
+    const path = join(root, entry.name);
+    const leftovers = cache ? [path] : await stages(path);
+    if (!leftovers.length) continue;
+    const lock =
+      runtimeVersion === heldVersion ? undefined : hold(join(root, runtimeVersion + ".lock"));
+    if (runtimeVersion !== heldVersion && !lock) continue;
+    try {
+      for (const leftover of leftovers) await rm(leftover, { recursive: true, force: true });
+    } finally {
+      lock?.release();
+    }
+  }
+}
+
 async function installPlan(
   { pkg, dir, base, packages }: ReturnType<typeof cudaPlan>,
   onProgress: (message: string) => void,
   onMissing?: (group: string) => void,
 ) {
-  if (!packages.length) return { dir };
+  if (!packages.length) {
+    if (existsSync(dirname(dir))) await cleanCuda(dirname(dir));
+    return { dir };
+  }
   if (base && pkg.version !== version)
     throw new GroveIndexError(
       "version_unsupported",
@@ -283,11 +318,7 @@ async function installPlan(
   try {
     const cache = (archive: typeof cudnnPackage) =>
       join(dirname(dir), `.${version}-${archive.sha256}.parts`);
-    // A killed installer releases its lock but cannot run its cleanup.
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory() && /^\.install-[a-zA-Z0-9]{6}$/.test(entry.name))
-        await rm(join(dir, entry.name), { recursive: true, force: true });
-    }
+    for (const stage of await stages(dir)) await rm(stage, { recursive: true, force: true });
     const files = [
       ...packages.flatMap((p) => p.files),
       ...(digest ? [{ name: runtime, sha256: digest }] : []),
@@ -343,9 +374,8 @@ async function installPlan(
       } finally {
         await rm(stage, { recursive: true, force: true });
       }
-    } else {
-      for (const archive of packages) await rm(cache(archive), { recursive: true, force: true });
     }
+    await cleanCuda(dirname(dir), version);
   } finally {
     lock.release();
   }

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { digestFile } from "./download.ts";
 import { receive, size } from "./resume.ts";
 import { GroveIndexError } from "./errors.ts";
 
@@ -135,31 +136,22 @@ export async function extractCuda(
   const whole = join(cache, "whole.part");
   let verified = false;
   let reused = false;
-  let interrupted = false;
   async function* range(start: number, length?: number) {
     const end = length === undefined ? pkg.bytes : Math.min(start + length, pkg.bytes);
     const part = join(cache, `${start}-${end}.part`);
     if (!verified) {
       const full = (await size(whole)) > 0;
-      let transfer;
-      try {
-        transfer = await receive(pkg.url, full ? whole : part, {
-          interval: {
-            start: full ? 0 : start,
-            end: full ? pkg.bytes : end,
-            total: pkg.bytes,
-            whole,
-          },
-        });
-      } catch (error) {
-        interrupted = true;
-        throw error;
-      }
+      const transfer = await receive(pkg.url, full ? whole : part, {
+        interval: {
+          start: full ? 0 : start,
+          end: full ? pkg.bytes : end,
+          total: pkg.bytes,
+          whole,
+        },
+      });
       reused ||= transfer.resumed;
       if (transfer.path === whole) {
-        const hash = createHash("sha256");
-        for await (const chunk of createReadStream(whole)) hash.update(chunk);
-        if (hash.digest("hex") !== pkg.sha256)
+        if ((await digestFile(whole)) !== pkg.sha256)
           throw new GroveIndexError("hash_mismatch", `Wrong SHA-256 for ${pkg.url}`);
         verified = true;
       }
@@ -170,9 +162,10 @@ export async function extractCuda(
   try {
     await extract(pkg, targets, progress, range);
   } catch (error) {
-    // A transport failure leaves a usable prefix. A bad ZIP or member can
-    // instead mean that a server spliced two revisions without a validator.
-    if (interrupted) throw error;
+    // Only a damaged ZIP or a failed pin warrants throwing away downloaded bytes.
+    const { ZipFileError } = await import("unzipper-esm");
+    const mismatch = error instanceof GroveIndexError && error.code === "hash_mismatch";
+    if (!mismatch && !(error instanceof ZipFileError)) throw error;
     await rm(cache, { recursive: true, force: true });
     if (!reused || !retry) throw error;
     for (const file of pkg.files) {
@@ -189,7 +182,7 @@ async function extract(
   progress: (message: string) => void,
   range: (start: number, length?: number) => AsyncIterable<Buffer>,
 ) {
-  const { Open } = await import("unzipper-esm");
+  const { Open, ZipFileError } = await import("unzipper-esm");
   const controller = new AbortController();
   const { signal } = controller;
   // The ZIP reader pipes source streams internally. Propagate failures even before an entry opens.
@@ -216,13 +209,14 @@ async function extract(
           : f.path === pkg.prefix + file.name,
       );
       if (!entry || entry.uncompressedSize !== file.bytes)
-        throw Error(`Missing or wrong size: ${file.name}`);
+        throw new ZipFileError("INVALID_MEMBER", `Missing or wrong size: ${file.name}`);
       const hash = createHash("sha256");
       let bytes = 0;
       const verify = new Transform({
         transform(chunk, _encoding, done) {
           bytes += chunk.length;
-          if (bytes > file.bytes) return done(Error(`Oversized ${file.name}`));
+          if (bytes > file.bytes)
+            return done(new ZipFileError("INVALID_MEMBER", `Oversized ${file.name}`));
           hash.update(chunk);
           done(null, chunk);
         },
