@@ -9,6 +9,7 @@ import { checkFolder } from "./folder.ts";
 import type { UnreadDocument } from "./source.ts";
 import { GTE_RERANKER_MANIFEST } from "./model-manifest.ts";
 import { checkNativeInstall, nativeStatus } from "./native-install.ts";
+import { lastMcpReranker } from "./auto-reranker.ts";
 import { setupModel } from "./setup.ts";
 import { defaultModelsDir } from "./paths.ts";
 import {
@@ -389,6 +390,7 @@ export function copyOptions(o: CopyFlags): ObjectStoreSettings | undefined {
 }
 
 interface SetupFlags {
+  rerank?: boolean;
   cuda: boolean;
   channel?: string;
   connect?: string;
@@ -1087,6 +1089,8 @@ export function build(io: Io, installBaseline = setup): Command {
     .option("--channel <name>", "capture web pages with an installed browser channel, e.g. chrome")
     .option("--connect <ws-endpoint>", "capture web pages with a remote Playwright browser server")
     .option("--cdp <url>", "capture web pages with a browser at this DevTools endpoint")
+    .option("--rerank", "resume installing ModernBERT with CUDA in this models folder")
+    .option("--no-rerank", "skip ModernBERT and remember this choice in the models folder")
     .option("--no-cuda", "skip NVIDIA downloads on Linux x64")
     .option("--no-local-models", "install FFmpeg and the browser alone")
     .action(async (o: SetupFlags, cmd: Command) => {
@@ -1114,14 +1118,22 @@ export function build(io: Io, installBaseline = setup): Command {
         print(g, result, `${g.reranker}: installed in ${result.dir}`);
         return;
       }
-      const done = await installBaseline({ ...g, cuda: o.cuda }, progress, choice, {
-        localModels: o.localModels,
-      });
+      const done = await installBaseline(
+        { ...g, cuda: o.cuda, rerank: o.rerank ?? "remembered" },
+        progress,
+        choice,
+        {
+          localModels: o.localModels,
+        },
+      );
       print(
         g,
         done,
         [
           ...Object.entries(done.pieces).map(([name, p]) => `${name}: ${pieceLine(p)}`),
+          ...(done.gte
+            ? [done.gte.warning ?? `${done.gte.id}: installed (16-bit weights, 300 MB)`]
+            : []),
           `ready: ${done.ready}`,
           ...(done.pieces.cuda?.warning ? [done.pieces.cuda.warning] : []),
         ].join("\n"),
@@ -1811,13 +1823,19 @@ export function build(io: Io, installBaseline = setup): Command {
       const lines = report
         ? [...report.missingNative.map((part) => `${part}: missing`), report.hint]
         : [];
-      if (native?.missingLance) return print(g, report, lines.join("\n"));
+      const unavailable = () =>
+        print(
+          g,
+          { ...report, reranker: { name: "none", reason: "local index unavailable" } },
+          [...lines, "MCP reranker: none (local index unavailable)"].join("\n"),
+        );
+      if (native?.missingLance) return unavailable();
       let index: Index;
       try {
         index = await openSurfaceIndex(g, { readOnly: true, oneShot: "status" });
       } catch (error) {
         if (report && error instanceof GroveIndexError && error.code === "model_missing")
-          return print(g, report, lines.join("\n"));
+          return unavailable();
         throw error;
       }
       try {
@@ -1825,6 +1843,12 @@ export function build(io: Io, installBaseline = setup): Command {
           ...folderOptions(g),
           ...(o.checkDrift === true && { checkDrift: true }),
         });
+        if (!g.server)
+          s.reranker = await lastMcpReranker({
+            ...g,
+            reranker:
+              program.getOptionValueSource("reranker") === "default" ? undefined : g.reranker,
+          });
         const baseline = s.backend === "server" ? undefined : s.baseline;
         print(
           g,
@@ -1833,6 +1857,11 @@ export function build(io: Io, installBaseline = setup): Command {
             ...lines,
             `collection: ${s.collection}`,
             `backend: ${s.backend}`,
+            ...(s.reranker
+              ? [
+                  `MCP reranker: ${s.reranker.name}${s.reranker.reason ? " (" + s.reranker.reason + ")" : ""}`,
+                ]
+              : []),
             ...(s.removeSecrets ? ["removeSecrets: true"] : []),
             ...(s.format
               ? [
@@ -2269,6 +2298,10 @@ export function build(io: Io, installBaseline = setup): Command {
         json: _json,
         ...options
       } = program.opts<Omit<SharedOptions, "backend"> & { serverKeyEnv: string; json?: boolean }>();
+      if (program.getOptionValueSource("reranker") === "default") {
+        delete options.reranker;
+        delete g.reranker;
+      }
       const session = await mcpSession(
         g,
         o.shared && g.server === undefined ? { ...options, backend: "shared" } : undefined,

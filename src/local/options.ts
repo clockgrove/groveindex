@@ -70,4 +70,5 @@ export interface RecordedDocument {
 export type LocalOptions = Omit<LocalIndexOptions, "store"> & {
   store?: StoreSpec | Store;
   oneShot?: boolean;
+  mcpReranker?: import("../auto-reranker.ts").McpReranker;
 };

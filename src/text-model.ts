@@ -240,34 +240,52 @@ export interface LoadedReranker extends Reranker {
   dispose(): Promise<void>;
 }
 
+export const LOCAL_RERANK_SETTINGS = {
+  documents: 10,
+  passages: 3,
+  headings: true,
+  blend: true,
+} as const;
+
 export async function loadReranker(
   modelsDir: string,
   manifest: ModelManifest = RERANKER_MANIFEST,
-  { maxTextTokens = 256 }: { maxTextTokens?: number } = {},
+  { maxTextTokens = 256, cudaOnly = false }: { maxTextTokens?: number; cudaOnly?: boolean } = {},
 ): Promise<LoadedReranker> {
   const gte = manifest.id === GTE_RERANKER_MANIFEST.id;
   if (gte && (!Number.isInteger(maxTextTokens) || maxTextTokens < 1 || maxTextTokens > 512))
     throw new GroveIndexError("invalid_input", "maxTextTokens must be an integer from 1 to 512.");
-  const session = modelSession(modelsDir, "reranker", async (device) => {
-    const files = providerManifest(manifest, device);
-    const { dir, tokenizer, tjs } = await localModel(modelsDir, files, "reranker").catch(
-      (error) => {
-        if (!gte || !(error instanceof GroveIndexError) || error.code !== "model_missing")
-          throw error;
-        const setup = `gidx setup --reranker ${manifest.id}${device === "cpu" ? " --device cpu" : ""}`;
-        throw new GroveIndexError("model_missing", `Missing ${manifest.id} files. Run ${setup}.`, {
-          hint: setup,
-          details: { dir: error.details.dir, missing: error.details.missing, setup },
-        });
-      },
-    );
-    const model = await tjs.AutoModelForSequenceClassification.from_pretrained(dir, {
-      ...options,
-      device,
-      dtype: gte ? (device === "cuda" ? "fp16" : "fp32") : "q8",
-    });
-    return { model, tokenizer };
-  });
+  const session = modelSession(
+    modelsDir,
+    "reranker",
+    async (device) => {
+      const files = providerManifest(manifest, device);
+      const { dir, tokenizer, tjs } = await localModel(modelsDir, files, "reranker").catch(
+        (error) => {
+          if (!gte || !(error instanceof GroveIndexError) || error.code !== "model_missing")
+            throw error;
+          const setup = `gidx setup --reranker ${manifest.id}${device === "cpu" ? " --device cpu" : ""}`;
+          throw new GroveIndexError(
+            "model_missing",
+            `Missing ${manifest.id} files. Run ${setup}.`,
+            {
+              hint: setup,
+              details: { dir: error.details.dir, missing: error.details.missing, setup },
+            },
+          );
+        },
+      );
+      const model = await tjs.AutoModelForSequenceClassification.from_pretrained(dir, {
+        ...options,
+        device,
+        dtype: gte ? (device === "cuda" ? "fp16" : "fp32") : "q8",
+      });
+      return { model, tokenizer };
+    },
+    undefined,
+    false,
+    cudaOnly,
+  );
   await session.ready();
   const score = gte
     ? (query: string, texts: string[]) =>
@@ -285,7 +303,7 @@ export async function loadReranker(
             return Array.from(logits.data as Float32Array);
           })(query, texts),
         );
-  const reranker = rerankerOf(score, { documents: 10, passages: 3, headings: true, blend: true });
+  const reranker = rerankerOf(score, LOCAL_RERANK_SETTINGS);
   return Object.defineProperties(reranker, {
     provider: { get: () => session.provider },
     dispose: { value: () => session.dispose(({ model }) => model.dispose()) },

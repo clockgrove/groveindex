@@ -1,3 +1,4 @@
+import { setupAutoReranker } from "./auto-reranker.ts";
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 import { mediaLayout, missingMedia, textImage } from "./text-image.ts";
 import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
@@ -344,6 +345,7 @@ export async function openSurfaceIndex(
     bodyLimit,
     load = loadEmbedder,
     sharedModels,
+    mcpReranker,
     oneShot,
     rerankerDevice,
     idle,
@@ -358,6 +360,7 @@ export async function openSurfaceIndex(
     fields?: Fields;
     bodyLimit?: number;
     sharedModels?: SharedModels;
+    mcpReranker?: import("./auto-reranker.ts").McpReranker;
     load?: typeof loadEmbedder;
   } = {},
 ): Promise<Index> {
@@ -416,13 +419,14 @@ export async function openSurfaceIndex(
     void (async () => {
       for (const space of textFirst([embedder, ...spaces])) await space.warm?.();
     })().catch(() => {});
-  return LocalIndex.open({
+  const index = await LocalIndex.open({
     dir: o.index ?? join(o.folder, ".gidx"),
     store,
     collection,
     ...models,
     ...(oneShot && { oneShot: true }),
     ...(reranker && { reranker }),
+    mcpReranker,
     ...folderIndexOptions(o),
     fields,
     ...(bodyLimit !== undefined && { bodyLimit }),
@@ -437,6 +441,8 @@ export async function openSurfaceIndex(
     }),
     ...(readOnly === true && { readOnly }),
   });
+  if (!idle && mcpReranker) void mcpReranker.start(o, index);
+  return index;
 }
 
 /** Whether all of a model's files are in the models folder. */
@@ -491,14 +497,18 @@ export async function installedAudioModels(
 /** Records the browser pages are captured with when one is chosen (no choice keeps the recorded one), then installs and verifies the whole local baseline; returns each piece's readiness. */
 export async function setup(
   o: Pick<SurfaceOptions, "models" | "state" | "speech" | "ffmpeg"> &
-    Pick<SetupBaselineOptions, "cuda">,
+    Pick<SetupBaselineOptions, "cuda"> & { rerank?: boolean | "remembered" },
   onProgress?: (message: string) => void,
   browser: BrowserChoice = {},
   seams: Pick<
     SetupBaselineOptions,
     "download" | "installBrowser" | "localModels" | "pins" | "platform"
   > = {},
-): Promise<BaselineReadiness> {
+): Promise<
+  BaselineReadiness & {
+    gte?: { id: string; bytes: number; warning?: never } | { id: string; warning: string };
+  }
+> {
   if (Object.keys(browser).length > 0) {
     await recordBrowserChoice(o.state ?? defaultStateDir(), browser);
   }
@@ -510,13 +520,20 @@ export async function setup(
     for (const line of describeSpeechModels(chosen)) onProgress(`  ${line}`);
     onProgress("The next `gidx index` hears again the recordings another model heard.");
   }
-  return setupBaseline({
+  const baseline = await setupBaseline({
     modelsDir,
     ...(o.cuda !== undefined && { cuda: o.cuda }),
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     ...(onProgress !== undefined && { onProgress }),
     ...seams,
   });
+  if (o.rerank === undefined) return baseline;
+  const gte = await setupAutoReranker(
+    { modelsDir, download: seams.download, onProgress },
+    o.rerank,
+    !!baseline.pieces.cuda?.installed,
+  );
+  return gte ? { ...baseline, gte } : baseline;
 }
 
 /** The MCP `setup` tool's install: `setup` itself, the baseline `gidx setup` installs, with no browser or speech choice, so the recorded ones are kept and installed. */

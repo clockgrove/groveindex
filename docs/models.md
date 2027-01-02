@@ -57,7 +57,7 @@ Bekko converts words and passages to 384-dimensional unit vectors. Each [passage
 
 ## Reranking
 
-A reranker reads the query beside each candidate passage, after the document, media and full-text rankings have been combined. A search uses none unless you name one. Choose bundled MiniLM, ModernBERT or a hosted reranker.
+A reranker reads the query beside each candidate passage, after the document, media and full-text rankings have been combined. Local `gidx mcp` can select ModernBERT automatically on Linux x64. With the standard installation, `gidx find`, `gidx serve` and the library leave reranking off unless you choose it. Choose bundled MiniLM, ModernBERT or a hosted reranker.
 
 ### Bundled MiniLM
 
@@ -85,7 +85,15 @@ gidx setup --reranker gte-reranker-modernbert-base
 gidx find "when does the lease end" --reranker gte-reranker-modernbert-base
 ```
 
-Plain `gidx setup` leaves this model out. The command above installs it separately from Hugging Face. CUDA uses 16-bit weights (300 MB, about 1.2 GB of card memory). All other providers use full precision (599 MB, about 2.2 GB on DirectML). If CUDA fails and the full-precision file is missing, run the setup command with `--device cpu` to install it for CPU fallback.
+On Linux x64, when `gidx setup` installs or reuses CUDA, it also downloads the 16-bit ModernBERT weights from Hugging Face (300 MB). `gidx setup --no-rerank` skips that download and disables automatic use in this models folder, even on later runs. It keeps any files already installed. Use `gidx setup --rerank` to resume. Either `--no-cuda` or `--no-local-models` skips the extra download for that run.
+
+With the default local models, `gidx mcp` loads ModernBERT in the background. It reads up to three passages with headings from each of the first ten documents and blends its ranking with the original order. Searches keep their original order until the model is ready. Setup leaves the memory check to MCP because other programs can change how much is free. The model needs about 1.2 GB of card memory. MCP loads the local word, picture and sound encoders first, then tries a CUDA warm-up with the remaining memory. A search keeps its initial ranking across pages even if ModernBERT becomes ready or stops between calls. If loading or scoring fails, including when memory runs out, it releases the model and continues without reranking until restart. Automatic selection never retries on the CPU.
+
+Use `gidx mcp --reranker none` for one session. An explicit choice takes precedence, including a hosted reranker. Hosted embedders get no automatic reranker. The setup command above installs ModernBERT alone for the selected device. Explicit ModernBERT use allows CPU fallback with full precision (599 MB, about 2.2 GB on DirectML). Run that setup command with `--device cpu` if the full-precision file is missing.
+
+**Measured on an RTX 2060 SUPER with GroveIndex 1.9.1.** Reranking added 115 ms per search on the 335-question document bench. Mean reciprocal rank rose from 0.9209 to 0.9347 (gain 0.014, 95% interval 0.003 to 0.026). MiniLM scored 0.9082. Results improved on 21 questions and worsened on six. Paraphrased questions gained most, from 0.772 to 0.811. The right document and place came first 81.2% of the time, up from 79.7%.
+
+On 623 Wikipedia questions the right article came first about as often (93.3% versus 93.6%, difference interval −1.6 to +1.0 percentage points). The right passage came first 42.9% of the time versus 35.6% (gain 7.2 points, interval 3.9 to 10.8). Reading four passages each from 20 documents gained less than another point. Dropping the blend put the right article first less often.
 
 In the library, pass `GTE_RERANKER_MANIFEST` to `setupModel` and `loadReranker`. The latter reads up to 256 tokens per text after the query. Its third argument accepts `{ maxTextTokens: 512 }` or any integer limit from 1 to 512. Read `reranker.provider` for the active provider. After `await reranker.dispose()`, the next call reloads the model.
 

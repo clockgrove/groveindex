@@ -1,3 +1,4 @@
+import { localRerankerManifest } from "../../src/model-manifest.ts";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -308,11 +309,12 @@ if (import.meta.main) {
   const { fixture, measure, context, textEndpoint, reranker, allowRetention } = benchOptions();
   const usage: HostedRerankerUsage[] = [];
   const service = patient();
+  const local = reranker && localRerankerManifest(reranker);
   const chosen: Reranker | undefined =
     reranker === undefined
       ? undefined
-      : reranker === "bundled"
-        ? await loadReranker(defaultModelsDir())
+      : local
+        ? await loadReranker(defaultModelsDir(), local)
         : hostedReranker(reranker as HostedRerankerName, {
             retention: allowRetention ? "provider-terms" : "zero",
             // Time for the waits too.

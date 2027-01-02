@@ -63,7 +63,8 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   const allowance = perValue(q.perValue, fields);
   // During a merge each index validates the field, but only the final order consumes places.
   const keep = q.merge ? undefined : allowance;
-  const page = searchPage(q);
+  const trial = index.o.reranker ? undefined : index.o.mcpReranker?.page(q.cursor);
+  const page = searchPage(trial ? { ...q, cursor: trial.cursor } : q);
   const { limit, mode } = page;
   await index.engine.assertSameEmbedder({ sameTablesOnly: true });
   checkDeadline();
@@ -143,7 +144,8 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
 
   checkDeadline();
   const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
-  const chosen = index.o.reranker;
+  const automatic = trial?.model;
+  const chosen = index.o.reranker ?? automatic;
   // It reorders the leading documents, so a page past them stays as it is.
   // With overlapping lists a different order can change even the number retained in the window.
   // A sidecar can supply a list even for a scalar declaration.
@@ -287,6 +289,7 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   const documents = bestViewPerDocument(ranked);
   // Rerank the same leading window before slicing any page.
   const resolved = new Map<Hit, Hit["row"]>();
+  let suffix = "";
   let reranked: FindResult["reranked"];
   if (classify) {
     const groups = await staged("rows", async () => {
@@ -339,17 +342,19 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
       try {
         const read = places.map((i) => groups[i]!);
         const reordered = await staged("rerank", () => rerank(words, read, classify));
+        suffix = trial?.suffix?.() ?? "";
         reordered.forEach(({ hit }, i) => {
           documents[places[i]!] = hit;
         });
         if (classify.hosted) reranked = { by: classify.hosted.id };
       } catch (err) {
         // A service that is down must not take search with it: the fused order stands.
-        if (!classify.hosted) throw err;
-        reranked = {
-          by: classify.hosted.id,
-          error: err instanceof GroveIndexError ? err.code : "rerank_failed",
-        };
+        if (!classify.hosted && classify !== automatic) throw err;
+        if (classify.hosted)
+          reranked = {
+            by: classify.hosted.id,
+            error: err instanceof GroveIndexError ? err.code : "rerank_failed",
+          };
       }
       checkDeadline();
     }
@@ -467,9 +472,10 @@ export async function readFind(index: IndexState, q: FindQuery): Promise<FindRes
   const fresh = await freshness;
   // A build that never finished still holds what a source wrote; `put` alone writes none.
   const fromSource = !fresh && builtFrom === null && (await fromElsewhere(index));
+  const nextCursor =
+    continuation.nextCursor ?? (deeper ? String(page.offset + top.length) : undefined);
   return {
-    ...(deeper && { nextCursor: String(page.offset + top.length) }),
-    ...continuation,
+    ...(nextCursor && { nextCursor: nextCursor + suffix }),
     ...(pendingVectors && { pendingVectors }),
     ...(q.merge && {
       merge: {

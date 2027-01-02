@@ -6,9 +6,10 @@ import {
   RERANKER_MANIFEST,
   providerManifest,
   isPinned,
+  localRerankerManifest,
 } from "../../src/model-manifest.ts";
 import { assertModelFiles } from "../../src/siglip2.ts";
-import { loadReranker } from "../../src/text-model.ts";
+import { LOCAL_RERANK_SETTINGS, loadReranker } from "../../src/text-model.ts";
 import { cleanup, tempDir } from "../helpers/fixture.ts";
 
 test("only CUDA selects fp16 and a failed CUDA session selects full precision on CPU", async (t) => {
@@ -97,4 +98,16 @@ test("disposal drains active calls and a concurrent new call waits for release",
   finish.resolve();
   await Promise.all([scoring, disposal, next]);
   assert.deepEqual(events, ["load", "scored", "release", "load", "next"]);
+});
+
+test("document reranker selection uses the product ModernBERT graph and settings", () => {
+  assert.equal(localRerankerManifest("gte-reranker-modernbert-base"), GTE_RERANKER_MANIFEST);
+  assert.equal(localRerankerManifest("bundled"), RERANKER_MANIFEST);
+  assert.equal(localRerankerManifest("gateway/vendor/model"), undefined);
+  assert.deepEqual(LOCAL_RERANK_SETTINGS, {
+    documents: 10,
+    passages: 3,
+    headings: true,
+    blend: true,
+  });
 });

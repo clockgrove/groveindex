@@ -69,6 +69,11 @@ export async function modelIsInstalled(
 export async function setupModel(options: SetupOptions): Promise<{ dir: string }> {
   assertSupportedPlatform(options.platform);
   const manifest = await forSetup(options.modelsDir, options.manifest ?? MODEL_MANIFEST);
+  return installManifest(options, manifest);
+}
+
+/** Install this exact file set, even when setup is running on a different device. */
+export async function installManifest(options: SetupOptions, manifest: ModelManifest) {
   const download = options.download ?? pinnedDownload(options.modelsDir);
   const say = options.onProgress ?? (() => {});
   if (!isPinned(manifest)) {

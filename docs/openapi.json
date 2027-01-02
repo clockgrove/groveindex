@@ -3583,6 +3583,18 @@
           "cudaMedia": {
             "type": "boolean"
           },
+          "reranker": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["name"]
+          },
           "providers": {
             "type": "object",
             "propertyNames": {

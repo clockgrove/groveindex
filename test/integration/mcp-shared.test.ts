@@ -245,5 +245,25 @@ test("missing local models still allow a readiness check", async (t) => {
   const a = await session("--embedder", "siglip2");
   const status = await a.call("status");
   assert.equal(status.baseline.ready, false);
+  assert.equal(status.reranker.name, "none");
+  assert.ok(status.reranker.reason);
   await a.close();
+});
+
+test("MCP distinguishes explicit none from the default in shared and private sessions", async (t) => {
+  const { session } = await fixture(t);
+  for (const flags of [[], ["--no-shared"]]) {
+    const plain = await session(...flags);
+    const explicit = await session(...flags, "--reranker", "none");
+    assert.deepEqual((await plain.call("status")).reranker, {
+      name: "none",
+      reason: "requires default local models",
+    });
+    assert.deepEqual((await explicit.call("status")).reranker, {
+      name: "none",
+      reason: "--reranker none",
+    });
+    await explicit.close();
+    await plain.close();
+  }
 });

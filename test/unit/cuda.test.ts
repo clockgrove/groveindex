@@ -776,3 +776,50 @@ test("Whisper keeps GroveConvert windowing on CPU fallback with made-up samples"
   await recorded;
   assert.equal((await readProviders(modelsDir)).whisper, "cpu");
 });
+
+test("setup remembers --no-rerank and installs only the CUDA graph when enabled", async (t) => {
+  const { modelsDir } = await fixture(t);
+  const folder = join(modelsDir, GTE_RERANKER_MANIFEST.id, "onnx");
+  for (const flag of ["--no-cuda", "--no-local-models", "--no-rerank", undefined]) {
+    await runSetup(modelsDir, ...(flag ? [flag] : []));
+    assert.equal(existsSync(folder), false);
+  }
+  assert.match(
+    await runSetup(modelsDir, "--rerank"),
+    /gte-reranker-modernbert-base: installed .*300 MB/,
+  );
+  assert.deepEqual(await readdir(folder), ["model_fp16.onnx"]);
+  await rm(folder, { recursive: true });
+  assert.match(await runSetup(modelsDir), /gte-reranker-modernbert-base: installed .*300 MB/);
+  assert.deepEqual(await readdir(folder), ["model_fp16.onnx"]);
+});
+
+test("optional ModernBERT download failure warns and keeps setup ready", async (t) => {
+  const { modelsDir } = await fixture(t);
+  const { pins, platform, installBrowser, download, ffmpeg } = baseline(modelsDir);
+  let output = "";
+  const command = build(
+    {
+      stdout: (line) => {
+        output += line;
+      },
+      stderr: () => {},
+    },
+    (options, progress, choice, seams) =>
+      setup({ ...options, ffmpeg }, progress, choice, {
+        pins,
+        platform,
+        installBrowser,
+        ...seams,
+        download: async (file) => {
+          if (file.path.startsWith(GTE_RERANKER_MANIFEST.id + "/")) throw Error("offline");
+          return download!(file);
+        },
+      }),
+  );
+  await command.parseAsync(["--models", modelsDir, "setup"], { from: "user" });
+  assert.match(output, /gte-reranker-modernbert-base: optional install failed .*offline/);
+  assert.match(output, /ready: true/);
+  assert.doesNotMatch(output, /gte-reranker-modernbert-base: installed/);
+  assert.match(await runSetup(modelsDir), /gte-reranker-modernbert-base: installed/);
+});

@@ -122,6 +122,7 @@ function resolveOptions(o: SharedOptions, env: NodeJS.ProcessEnv, session: boole
   const { serverKeyEnv: _, ...settings } = serve.optsWithGlobals<
     SharedOptions & { serverKeyEnv: string }
   >();
+  if (session && o.reranker === undefined) delete settings.reranker;
   const video = checkVideoOptions({
     sceneThreshold: settings.sceneThreshold,
     frameEveryS: settings.frameEvery,

@@ -84,7 +84,7 @@ Each group below has a table of its options. [Hosted embedders](hosted.md) and [
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `--reranker <name>` | `none` | What reorders the best hits of a words search: `none`, `bundled` for MiniLM, [`gte-reranker-modernbert-base`](models.md#modernbert), or a [hosted reranker](models.md#hosted-rerankers), as `<route>/<vendor>/<model>`. For a local index or `gidx serve`, not with `--server`: a server reranks as it was started. |
+| `--reranker <name>` | `none` except local MCP on CUDA | What reorders the best hits of a words search: `none`, `bundled` for MiniLM, [`gte-reranker-modernbert-base`](models.md#modernbert), or a [hosted reranker](models.md#hosted-rerankers), as `<route>/<vendor>/<model>`. For a local index or `gidx serve`, not with `--server`: a server reranks as it was started. |
 | `--reranker-key-env <name>` | By route | The environment variable that holds the hosted reranker's key: by default `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` or `CLOUDFLARE_API_TOKEN`. The `cloudflare` route also reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`. |
 
 ### Media and local models
@@ -164,6 +164,8 @@ The same embedder options go on every command that opens the index: indexing, se
 gidx setup                                  # the whole local baseline
 gidx setup --json                           # the same, as JSON
 gidx setup --reranker gte-reranker-modernbert-base  # install only the optional reranker
+gidx setup --no-rerank                      # remember this folder should skip ModernBERT
+gidx setup --rerank                         # resume automatic installation with CUDA
 gidx setup --no-cuda                        # skip NVIDIA downloads
 gidx setup --speech parakeet-tdt-0.6b-v3  # other European languages
 gidx setup --speech whisper-large-v3-turbo  # the rest
@@ -173,7 +175,7 @@ gidx setup --connect ws://host:3000/        # a Playwright browser server
 gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 ```
 
-The ModernBERT setup command installs only the reranker. Run `gidx setup` separately for `--speech`, `--channel`, `--connect` or `--cdp`.
+On Linux x64, successful CUDA setup adds [ModernBERT](models.md#modernbert) for local MCP (300 MB of 16-bit weights). JSON reports its `gte.id` and total file size in `gte.bytes`. If this optional download fails, setup keeps the baseline ready and reports `gte.warning`. Run setup again to retry. Both `--no-cuda` and `--no-local-models` skip it. The separate `--reranker gte-reranker-modernbert-base` setup command installs only the reranker. Run `gidx setup` separately for `--speech`, `--channel`, `--connect` or `--cdp`.
 
 On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 484 MB for text and 408 MB more for pictures and sounds. These NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. `npm install` brings ONNX Runtime's CUDA provider. Where install scripts are off, setup downloads it from `api.nuget.org` (229 MB). Setup reuses the system provider, system cuDNN and verified files. With `--no-cuda` or `--no-local-models`, it skips NVIDIA downloads. If they fail, affected models run on the CPU. Retry with `gidx setup`. See [Hardware acceleration](models.md#hardware-acceleration).
 
@@ -500,6 +502,8 @@ baseline browser: missing (run gidx setup)
 local text: Bekko text model 44f0b8af0f487acd0ccf1a7cb7ae7a29a6dfc09c
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
+
+The `MCP reranker` line and JSON `reranker` check the current options, device and installed files first, with a reason for `none`. When eligible, status shows the last automatic CUDA trial recorded in this models folder without loading the model. Check the MCP session itself for live status. The baseline `reranker` piece describes the installed MiniLM files.
 
 On Linux x64 with an NVIDIA card, `baseline cuda` covers text, pictures and sounds, including system libraries. It is optional and does not affect `ready`. In JSON, `cuda` is true when the models folder contains the private runtime and provider files and each base CUDA dependency is either in that folder or loadable from the system by the status process. Run status in the same environment as the models so both processes can load the same libraries. `cudaMedia` reports whether CUDA can run pictures and sounds. It is false with the CPU selected. Without a local SigLIP 2 or CLAP space it is true only for cuDNN already loaded by GroveIndex for this models folder.
 

@@ -833,6 +833,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
             ...report,
             shared: false,
             reason: error.message,
+            reranker: { name: "none", reason: "missing local models" },
             baseline: await baselineReadiness(ctx.models ?? defaultModelsDir(), folderOptions(ctx)),
           };
         }

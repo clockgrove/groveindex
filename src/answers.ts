@@ -484,6 +484,7 @@ export const ANSWERS = {
       baseline: metadata.optional(),
       cuda: z.boolean().optional(),
       cudaMedia: z.boolean().optional(),
+      reranker: z.object({ name: z.string(), reason: z.string().optional() }).optional(),
       providers: metadata.optional(),
       hidden: z.object({ files: count, folders: count }).optional(),
       conversion: metadata.optional(),
