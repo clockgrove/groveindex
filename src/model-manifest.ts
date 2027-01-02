@@ -79,3 +79,9 @@ export function fileUrls(m: ModelManifest, file: ModelFile): string[] {
     ...(m.mirrorBase === undefined ? [] : [mirrorUrl(m.mirrorBase, file)]),
   ];
 }
+
+/** Product rerankers take precedence over experimental candidates with the same id. */
+export function localRerankerManifest(name: string) {
+  if (name === GTE_RERANKER_MANIFEST.id) return GTE_RERANKER_MANIFEST;
+  if (name === "bundled" || name === RERANKER_MANIFEST.id) return RERANKER_MANIFEST;
+}

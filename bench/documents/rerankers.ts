@@ -11,6 +11,8 @@ import { HOSTED_RERANKERS, hostedReranker } from "../../src/hosted/reranker.ts";
 import {
   BGE_MANIFEST,
   CLAP_MANIFEST,
+  localRerankerManifest,
+  GTE_RERANKER_MANIFEST,
   MODEL_MANIFEST,
   type ModelManifest,
   RERANKER_MANIFEST,
@@ -141,6 +143,8 @@ const encoder = [TEXT_MANIFEST, BGE_MANIFEST, ...textModels.encoders].find(
 if (!encoder) throw new Error(`There is no text model ${values.text}.`);
 const settings = values.read.split(",").map((read) => read.split("x").map(Number));
 let score: Scorer = async (_, texts) => texts.map((_, i) => -i);
+let headings = values.headings;
+let blend = values.blend;
 let reads = RERANK_LIMIT;
 let passages = 1;
 const reranker = Object.defineProperties(
@@ -148,8 +152,8 @@ const reranker = Object.defineProperties(
   {
     documents: { get: () => reads },
     passages: { get: () => passages },
-    headings: { get: () => values.headings },
-    blend: { get: () => values.blend },
+    headings: { get: () => headings },
+    blend: { get: () => blend },
   },
 );
 try {
@@ -214,8 +218,8 @@ try {
       console.log(
         JSON.stringify({
           reranker: name,
-          headings: values.headings,
-          blend: values.blend,
+          headings,
+          blend,
           documents: reads,
           passages,
           processors: availableParallelism(),
@@ -251,8 +255,8 @@ try {
       }
       details.push({
         name,
-        headings: values.headings,
-        blend: values.blend,
+        headings,
+        blend,
         documents: reads,
         passages,
         rows,
@@ -272,8 +276,8 @@ try {
           library: values.wikipedia === undefined ? "documents" : "wikipedia",
           text: values.text,
           reranker: name,
-          headings: values.headings,
-          blend: values.blend,
+          headings,
+          blend,
           documents: reads,
           passages,
           all: of(rows),
@@ -285,6 +289,10 @@ try {
     if (!values["index-only"]) await measure("none");
     for (const id of values["index-only"] ? [] : values.reranker) {
       let loaded: Scorer;
+      let windows = settings;
+      headings = values.headings;
+      blend = values.blend;
+      const local = localRerankerManifest(id);
       if (Object.hasOwn(HOSTED_RERANKERS, id)) {
         const name = id as keyof typeof HOSTED_RERANKERS;
         // Billed. The scores are kept in `--scores`, so a second run pays nothing.
@@ -294,18 +302,24 @@ try {
           onUsage: (usage) => console.error(JSON.stringify(usage)),
         });
       } else {
-        const manifest =
-          id === RERANKER_MANIFEST.id ? RERANKER_MANIFEST : candidates.find((c) => c.id === id);
+        const manifest = local ?? candidates.find((c) => c.id === id);
         if (!manifest) throw new Error(`There is no candidate ${id}.`);
         await setupModel({ modelsDir: values.models, manifest });
-        loaded =
-          id === RERANKER_MANIFEST.id
-            ? await loadReranker(values.models)
-            : inBatches(await loadCandidate(values.models, manifest));
+        if (local) {
+          const model = await loadReranker(values.models, local);
+          loaded = model;
+          if (local === GTE_RERANKER_MANIFEST) {
+            headings = model.headings!;
+            blend = model.blend!;
+            windows = [[model.documents!, model.passages!]];
+          }
+        } else loaded = inBatches(await loadCandidate(values.models, manifest));
       }
-      const file = `${id}${values.headings ? "-headings" : ""}.jsonl`;
+      // Older scores for this id came from the quantized candidate.
+      const key = local === GTE_RERANKER_MANIFEST ? id + "-product" : id;
+      const file = `${key}${headings ? "-headings" : ""}.jsonl`;
       score = values.time ? loaded : await remembering(loaded, join(values.scores ?? root, file));
-      for (const [documents = RERANK_LIMIT, perDocument = 1] of settings) {
+      for (const [documents = RERANK_LIMIT, perDocument = 1] of windows) {
         reads = documents;
         passages = perDocument;
         await measure(id);
