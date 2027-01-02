@@ -59,7 +59,6 @@ export async function mcpSession(g: SurfaceOptions, options?: SharedOptions) {
       }
     }
     const index = await openSurfaceIndex(g, { mcpReranker: reranker });
-    if (!g.server) void reranker.start(g);
     return index;
   }
   return {

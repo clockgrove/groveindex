@@ -37,7 +37,12 @@ export async function sharedCollections(
       return;
     }
     const index = await openSurfaceIndex(
-      { ...o, collection, ...(source && { folder: source.folder, index: source.index }) },
+      {
+        ...o,
+        ...(source && settings.reranker === undefined && { reranker: undefined }),
+        collection,
+        ...(source && { folder: source.folder, index: source.index }),
+      },
       {
         fields,
         idle: indexes.length > 0,
@@ -56,10 +61,6 @@ export async function sharedCollections(
     declarations.set(collection, fields);
   }
   await open(settings.collection, settings.fields ?? {});
-  void mcpReranker?.start({
-    ...o,
-    reranker: settings.reranker === undefined ? undefined : o.reranker,
-  });
   return {
     indexes,
     open,

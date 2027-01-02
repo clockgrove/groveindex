@@ -175,7 +175,7 @@ gidx setup --connect ws://host:3000/        # a Playwright browser server
 gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 ```
 
-On Linux x64, successful CUDA setup adds [ModernBERT](models.md#modernbert) for local MCP (300 MB of 16-bit weights). JSON reports its `gte.id` and total file size in `gte.bytes`. Both `--no-cuda` and `--no-local-models` skip it. The separate `--reranker gte-reranker-modernbert-base` setup command installs only the reranker. Run `gidx setup` separately for `--speech`, `--channel`, `--connect` or `--cdp`.
+On Linux x64, successful CUDA setup adds [ModernBERT](models.md#modernbert) for local MCP (300 MB of 16-bit weights). JSON reports its `gte.id` and total file size in `gte.bytes`. If this optional download fails, setup keeps the baseline ready and reports `gte.warning`. Run setup again to retry. Both `--no-cuda` and `--no-local-models` skip it. The separate `--reranker gte-reranker-modernbert-base` setup command installs only the reranker. Run `gidx setup` separately for `--speech`, `--channel`, `--connect` or `--cdp`.
 
 On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 484 MB for text and 408 MB more for pictures and sounds. These NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. `npm install` brings ONNX Runtime's CUDA provider. Where install scripts are off, setup downloads it from `api.nuget.org` (229 MB). Setup reuses the system provider, system cuDNN and verified files. With `--no-cuda` or `--no-local-models`, it skips NVIDIA downloads. If they fail, affected models run on the CPU. Retry with `gidx setup`. See [Hardware acceleration](models.md#hardware-acceleration).
 
@@ -503,7 +503,7 @@ local text: Bekko text model 44f0b8af0f487acd0ccf1a7cb7ae7a29a6dfc09c
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
 
-The `MCP reranker` line and JSON `reranker` show the last MCP choice recorded in this models folder, with a reason for `none`. Before the first observation, status reports eligibility without loading the model. Check the MCP session itself for live status. The baseline `reranker` piece describes the installed MiniLM files.
+The `MCP reranker` line and JSON `reranker` check the current options, device and installed files first, with a reason for `none`. When eligible, status shows the last automatic CUDA trial recorded in this models folder without loading the model. Check the MCP session itself for live status. The baseline `reranker` piece describes the installed MiniLM files.
 
 On Linux x64 with an NVIDIA card, `baseline cuda` covers text, pictures and sounds, including system libraries. It is optional and does not affect `ready`. In JSON, `cuda` is true when the models folder contains the private runtime and provider files and each base CUDA dependency is either in that folder or loadable from the system by the status process. Run status in the same environment as the models so both processes can load the same libraries. `cudaMedia` reports whether CUDA can run pictures and sounds. It is false with the CPU selected. Without a local SigLIP 2 or CLAP space it is true only for cuDNN already loaded by GroveIndex for this models folder.
 

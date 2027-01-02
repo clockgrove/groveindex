@@ -419,7 +419,7 @@ export async function openSurfaceIndex(
     void (async () => {
       for (const space of textFirst([embedder, ...spaces])) await space.warm?.();
     })().catch(() => {});
-  return LocalIndex.open({
+  const index = await LocalIndex.open({
     dir: o.index ?? join(o.folder, ".gidx"),
     store,
     collection,
@@ -441,6 +441,8 @@ export async function openSurfaceIndex(
     }),
     ...(readOnly === true && { readOnly }),
   });
+  if (!idle && mcpReranker) void mcpReranker.start(o, index);
+  return index;
 }
 
 /** Whether all of a model's files are in the models folder. */
@@ -502,7 +504,11 @@ export async function setup(
     SetupBaselineOptions,
     "download" | "installBrowser" | "localModels" | "pins" | "platform"
   > = {},
-): Promise<BaselineReadiness & { gte?: { id: string; bytes: number } }> {
+): Promise<
+  BaselineReadiness & {
+    gte?: { id: string; bytes: number; warning?: never } | { id: string; warning: string };
+  }
+> {
   if (Object.keys(browser).length > 0) {
     await recordBrowserChoice(o.state ?? defaultStateDir(), browser);
   }

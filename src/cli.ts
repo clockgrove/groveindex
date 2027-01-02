@@ -1131,7 +1131,9 @@ export function build(io: Io, installBaseline = setup): Command {
         done,
         [
           ...Object.entries(done.pieces).map(([name, p]) => `${name}: ${pieceLine(p)}`),
-          ...(done.gte ? [`${done.gte.id}: installed (16-bit weights, 300 MB)`] : []),
+          ...(done.gte
+            ? [done.gte.warning ?? `${done.gte.id}: installed (16-bit weights, 300 MB)`]
+            : []),
           `ready: ${done.ready}`,
           ...(done.pieces.cuda?.warning ? [done.pieces.cuda.warning] : []),
         ].join("\n"),

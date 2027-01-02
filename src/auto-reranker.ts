@@ -4,6 +4,7 @@ import { GTE_RERANKER_MANIFEST, providerManifest } from "./model-manifest.ts";
 import { exists, installManifest, type SetupOptions } from "./setup.ts";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import type { LocalIndex } from "./local.ts";
 import type { SurfaceOptions } from "./surface.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { selectedProvider } from "./device.ts";
@@ -29,12 +30,20 @@ export async function setupAutoReranker(
   if (choice === true) await rm(path, { force: true });
   if (!cuda || (await exists(path))) return;
   options.onProgress?.(`${manifest.id}: 16-bit weights, 300 MB`);
-  await installManifest(options, manifest);
+  try {
+    await installManifest(options, manifest);
+  } catch (error) {
+    return {
+      id: manifest.id,
+      warning: `${manifest.id}: optional install failed (${error instanceof Error ? error.message : error}). Run gidx setup to retry.`,
+    };
+  }
   return { id: manifest.id, bytes: manifest.files.reduce((sum, f) => sum + f.bytes, 0) };
 }
 
 type Status = NonNullable<IndexStatus["reranker"]>;
 const none = (reason: string): Status => ({ name: "none", reason });
+const failedReason = "CUDA load or inference failed (check free card memory)";
 const record = (dir: string) => join(dir, ".mcp-reranker");
 
 /** An absent choice requests an automatic CUDA trial. */
@@ -62,15 +71,17 @@ export async function mcpChoice(o: SurfaceOptions): Promise<Status | undefined> 
 
 export async function lastMcpReranker(o: SurfaceOptions): Promise<Status> {
   const dir = o.models ?? defaultModelsDir();
-  if (o.reranker || o.rerankWith) return (await mcpChoice(o))!;
+  const choice = await mcpChoice(o);
+  if (choice) return choice;
   try {
     const { name, reason } = JSON.parse(await readFile(record(dir), "utf8"));
-    if (typeof name === "string" && (reason === undefined || typeof reason === "string"))
+    if (name === manifest.id && reason === undefined) return { name };
+    if (name === "none" && (reason === "loading" || reason === failedReason))
       return { name, reason };
   } catch {
     /* No observation yet or a read-only models folder. */
   }
-  return (await mcpChoice(o)) ?? none("MCP has not tried CUDA yet");
+  return none("MCP has not tried CUDA yet");
 }
 
 export type GteRequest = { id: number; query: string; texts: string[] };
@@ -129,12 +140,42 @@ function startGte(dir: string, failed: () => void) {
 
 export class McpReranker {
   status = none("loading");
-  current?: Reranker;
+  private current?: Reranker;
   private worker?: ReturnType<typeof startGte>;
   private closed = false;
   private writing = Promise.resolve();
 
-  async start(o: SurfaceOptions, launch = startGte) {
+  // A numeric cursor continues fusion order even if the child has since loaded.
+  // For a scored page preserve the relative scores (including ties) of at most
+  // 10 × 3 passages. Blending uses only their order. No index or query state is kept.
+  page(cursor?: string) {
+    if (cursor !== undefined) {
+      if (!this.worker) return { cursor };
+      const match = /^(\d+)~([0-9a-t]{1,30})$/.exec(cursor);
+      if (!match) return { cursor };
+      const scores = Array.from(match[2]!, (digit) => Number.parseInt(digit, 36));
+      return {
+        cursor: match[1]!,
+        model: rerankerOf(async () => scores, LOCAL_RERANK_SETTINGS),
+        suffix: () => "~" + match[2],
+      };
+    }
+    const model = this.current;
+    if (!model) return { cursor };
+    let order = "";
+    return {
+      cursor,
+      model: rerankerOf(async (query, texts) => {
+        const scores = await model(query, texts);
+        const sorted = scores.toSorted((a, b) => a - b);
+        order = "~" + scores.map((score) => sorted.indexOf(score).toString(36)).join("");
+        return scores;
+      }, model),
+      suffix: () => order,
+    };
+  }
+
+  async start(o: SurfaceOptions, index: Pick<LocalIndex, "warm" | "warmMedia">, launch = startGte) {
     const dir = o.models ?? defaultModelsDir();
     const report = (status: Status) => {
       if (this.closed) return;
@@ -156,13 +197,21 @@ export class McpReranker {
       if (stopped) return;
       stopped = true;
       this.current = undefined;
-      report(none("CUDA load or inference failed (check free card memory)"));
+      report(none(failedReason));
     };
     try {
       const choice = await mcpChoice(o);
       if (this.closed) return;
-      if (choice) return report(choice);
+      if (choice) {
+        this.status = choice;
+        return;
+      }
       report(this.status);
+      // Give the lazy encoders first use of the card, including in private sessions.
+      await index.warm();
+      if (this.closed) return;
+      await index.warmMedia();
+      if (this.closed) return;
       this.worker = launch(dir, failed);
       const model = await this.worker.ready;
       if (!this.closed && !stopped) {
