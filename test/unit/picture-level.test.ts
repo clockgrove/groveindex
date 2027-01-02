@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { withDeadline } from "../../src/deadline.ts";
 import { rankAcross } from "../../src/find.ts";
 import { LanceStore } from "../../src/lance-store.ts";
 import { MemoryStore } from "../../src/memory-store.ts";
@@ -124,3 +125,40 @@ for (const kind of ["memory", "disk"]) {
     assert.ok(many.some((v) => v[0]! < 0.25));
   });
 }
+
+test("aborting the first search leaves the shared disk sample available to another search", async (t) => {
+  const dir = await tempDir("picture-level");
+  const store = await LanceStore.open(dir, { embedders: [space], fields: {} });
+  t.after(async () => {
+    store.close();
+    await cleanup(dir);
+  });
+  await store.upsert([row("shot", "image", 1)]);
+  const table = (await store["table"](store.layout.rowsName, "read"))!;
+  const { samples } = await store["forVersion"](table);
+  const started = Promise.withResolvers<void>();
+  const joined = Promise.withResolvers<void>();
+  const read = store["readPictures"].bind(store);
+  store["readPictures"] = async (...args) => {
+    started.resolve();
+    await joined.promise;
+    return read(...args);
+  };
+  const controller = new AbortController();
+  const get = samples.get.bind(samples);
+  samples.get = (key) => {
+    const pending = get(key);
+    if (pending) {
+      controller.abort();
+      joined.resolve();
+    }
+    return pending;
+  };
+  const sample = () => store.pictureSample(space.id, "one");
+  const first = withDeadline({ signal: controller.signal }, sample);
+  await started.promise;
+  const second = sample();
+  await assert.rejects(first, { code: "deadline_exceeded" });
+  assert.deepEqual(await second, [Float32Array.of(1, 0)]);
+  assert.equal(await sample(), await second);
+});

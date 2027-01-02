@@ -254,14 +254,19 @@ export abstract class LanceSearch extends LanceCache {
     if (!t || !column) return [];
     const { samples } = await this.forVersion(t);
     const key = JSON.stringify([column, tree]);
-    const held = samples.get(key);
-    if (held) return held;
-    const reading = this.readPictures(t, column, tree).catch((error) => {
-      samples.delete(key);
-      throw error;
-    });
-    samples.set(key, reading);
-    return reading;
+    // The scan belongs to the table version. Only the wait belongs to this caller.
+    checkDeadline();
+    let reading = samples.get(key);
+    if (!reading) {
+      reading = this.readPictures(t, column, tree).catch((error) => {
+        samples.delete(key);
+        throw error;
+      });
+      samples.set(key, reading);
+    }
+    const sample = await reading;
+    checkDeadline();
+    return sample;
   }
 
   private async readPictures(t: Lance.Table, column: string, tree?: string) {
@@ -270,7 +275,6 @@ export abstract class LanceSearch extends LanceCache {
       (tree === undefined ? "" : ` AND tree = ${sqlString(tree)}`);
     const sample = new PictureSample();
     for await (const batch of t.query().where(where).select(["key"])) {
-      checkDeadline();
       for (const key of batch.getChild("key")!) sample.add(key);
     }
     const keys = sample.keys();
