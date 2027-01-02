@@ -776,3 +776,20 @@ test("Whisper keeps GroveConvert windowing on CPU fallback with made-up samples"
   await recorded;
   assert.equal((await readProviders(modelsDir)).whisper, "cpu");
 });
+
+test("setup remembers --no-rerank and installs only the CUDA graph when enabled", async (t) => {
+  const { modelsDir } = await fixture(t);
+  const folder = join(modelsDir, GTE_RERANKER_MANIFEST.id, "onnx");
+  for (const flag of ["--no-cuda", "--no-local-models", "--no-rerank", undefined]) {
+    await runSetup(modelsDir, ...(flag ? [flag] : []));
+    assert.equal(existsSync(folder), false);
+  }
+  assert.match(
+    await runSetup(modelsDir, "--rerank"),
+    /gte-reranker-modernbert-base: installed .*300 MB/,
+  );
+  assert.deepEqual(await readdir(folder), ["model_fp16.onnx"]);
+  await rm(folder, { recursive: true });
+  assert.match(await runSetup(modelsDir), /gte-reranker-modernbert-base: installed .*300 MB/);
+  assert.deepEqual(await readdir(folder), ["model_fp16.onnx"]);
+});

@@ -389,6 +389,7 @@ export function copyOptions(o: CopyFlags): ObjectStoreSettings | undefined {
 }
 
 interface SetupFlags {
+  rerank?: boolean;
   cuda: boolean;
   channel?: string;
   connect?: string;
@@ -1087,6 +1088,8 @@ export function build(io: Io, installBaseline = setup): Command {
     .option("--channel <name>", "capture web pages with an installed browser channel, e.g. chrome")
     .option("--connect <ws-endpoint>", "capture web pages with a remote Playwright browser server")
     .option("--cdp <url>", "capture web pages with a browser at this DevTools endpoint")
+    .option("--rerank", "resume installing ModernBERT with CUDA in this models folder")
+    .option("--no-rerank", "skip ModernBERT and remember this choice in the models folder")
     .option("--no-cuda", "skip NVIDIA downloads on Linux x64")
     .option("--no-local-models", "install FFmpeg and the browser alone")
     .action(async (o: SetupFlags, cmd: Command) => {
@@ -1114,14 +1117,20 @@ export function build(io: Io, installBaseline = setup): Command {
         print(g, result, `${g.reranker}: installed in ${result.dir}`);
         return;
       }
-      const done = await installBaseline({ ...g, cuda: o.cuda }, progress, choice, {
-        localModels: o.localModels,
-      });
+      const done = await installBaseline(
+        { ...g, cuda: o.cuda, rerank: o.rerank ?? "remembered" },
+        progress,
+        choice,
+        {
+          localModels: o.localModels,
+        },
+      );
       print(
         g,
         done,
         [
           ...Object.entries(done.pieces).map(([name, p]) => `${name}: ${pieceLine(p)}`),
+          ...(done.gte ? [`${done.gte.id}: installed (16-bit weights, 300 MB)`] : []),
           `ready: ${done.ready}`,
           ...(done.pieces.cuda?.warning ? [done.pieces.cuda.warning] : []),
         ].join("\n"),
