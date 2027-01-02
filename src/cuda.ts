@@ -281,6 +281,8 @@ async function installPlan(
   const lock = hold(join(dirname(dir), version + ".lock"));
   if (!lock) throw new GroveIndexError("store_locked", "CUDA installation already in progress");
   try {
+    const cache = (archive: typeof cudnnPackage) =>
+      join(dirname(dir), `.${version}-${archive.sha256}.parts`);
     // A killed installer releases its lock but cannot run its cleanup.
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       if (entry.isDirectory() && /^\.install-[a-zA-Z0-9]{6}$/.test(entry.name))
@@ -327,18 +329,22 @@ async function installPlan(
           if (media) onMissing?.("cuDNN");
           for (const archive of archives) {
             if (archive.files.some((f) => targets.has(f.name)))
-              await extractCuda(archive, targets, onProgress);
+              await extractCuda(archive, targets, onProgress, cache(archive));
           }
           for (const file of archives.flatMap((pkg) => pkg.files)) {
             if (missing.includes(file.name))
               await rename(join(stage, file.name), join(dir, file.name));
           }
+          for (const archive of archives)
+            await rm(cache(archive), { recursive: true, force: true });
           if (!media && missing.includes(runtime))
             await rename(join(stage, runtime), join(dir, runtime));
         }
       } finally {
         await rm(stage, { recursive: true, force: true });
       }
+    } else {
+      for (const archive of packages) await rm(cache(archive), { recursive: true, force: true });
     }
   } finally {
     lock.release();
