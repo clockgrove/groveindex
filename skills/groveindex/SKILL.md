@@ -24,7 +24,7 @@ gidx find red lantern
 - `gidx setup` runs once. It installs the models, FFmpeg and a browser, about 2.2 GB before NVIDIA files, and later runs download nothing.
 - **Speech.** Cohere Transcribe 2.0 Nano (`cohere-transcribe-2.0-nano`, 547 MB, Apache-2.0) is the default. It runs only on the CPU and covers Arabic, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese and Chinese. Setup keeps a recorded choice. For other European languages run `gidx setup --speech parakeet-tdt-0.6b-v3` (673 MB, CC BY 4.0 with MIT-licensed Silero VAD). For the rest run `gidx setup --speech whisper-large-v3-turbo` (3.0 GB, MIT). Then run `gidx index`.
 - On Linux x64 with a working NVIDIA card, `gidx setup` automatically downloads about 484 MB for text and 408 MB more for pictures and sounds. `npm install` brings ONNX Runtime's CUDA provider. Where install scripts are off, it comes from `api.nuget.org` (229 MB). The NVIDIA packages come from `files.pythonhosted.org` under `LicenseRef-NVIDIA-Proprietary`. Use `gidx setup --no-cuda` or pass `cuda: false` to MCP setup to skip these downloads. If they fail, continue on the CPU and retry setup later.
-- With a graphics card, `gidx setup --reranker gte-reranker-modernbert-base` and the same `--reranker` on a search put the right passage first more often. Without a card it takes seconds a search.
+- For questions about long conversations, on a computer with a graphics card, a local reranker puts the right passage first more often. Install it with `gidx setup --reranker gte-reranker-modernbert-base` and pass the same `--reranker` to `find`. Without a card each search takes seconds.
 - `gidx index` reads the current folder and keeps the index in `.gidx` inside it. Run it again after files change; it embeds only what is new or changed.
 - Every command takes `--json`, and `gidx <command> --help` lists its options.
 
@@ -183,6 +183,21 @@ gidx save-public hit.json
 ```
 
 `find-public` searches openly licensed images, sounds and videos over the network and ranks them here. `--dry-run` reports the requests it would make and makes none. Each hit carries its licence and an attribution line: show that line wherever the media is used. `save-public` takes one hit of the `--json` output, copies it into the folder with its licence and attribution, and indexes it. Providers that need a key are called only when named with `--provider`.
+
+## Less common tasks
+
+`gidx --help` lists every command. These are easy to miss:
+
+| To | Use |
+| --- | --- |
+| Leave pictures and sounds out of a search | `gidx find boats leave --where ext=md` |
+| List what the index holds, page by page | `gidx list --limit 50 --offset 50` |
+| Find the pictures or recordings that fit least with a set, of three or more | `gidx outliers a.png b.png c.png` |
+| Change a declared field without reading the document again | `gidx patch <id> --fields <json>` |
+| Delete every copy of removed documents now | `gidx erase` |
+| Use a text model from Ollama, LM Studio, vLLM or llama.cpp | `--text-url` and `--text-model` on `index` and on each `find`, as in [Local model servers](https://github.com/clockgrove/groveindex/blob/main/docs/hosted.md#local-model-servers) |
+| Change the embedder of an index in use | `gidx reindex --embedder <name>` shows the plan, and `--start` carries it out |
+| Load the models before the first search | `gidx warm` |
 
 ## Rules that prevent mistakes
 
