@@ -172,7 +172,7 @@ function cudaPlan(modelsDir: string, media: boolean) {
   }
   const dnn = media && (!!privateCudnn() || !cudaHost.cudnn());
   const packages = [...(base ? privatePackages() : []), ...(dnn ? [cudnnPackage] : [])];
-  return { pkg, dir, base, packages };
+  return { pkg, dir, base, packages, media };
 }
 
 // Approximate the pinned range downloads in proportion to missing unpacked bytes.
@@ -263,12 +263,51 @@ async function reuse(pkgDir: string, dir: string, stage: string, files: typeof c
   return downloads.filter((name) => name !== undefined);
 }
 
+async function stages(dir: string) {
+  const paths: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() && /^\.install-[a-zA-Z0-9]{6}$/.test(entry.name))
+      paths.push(join(dir, entry.name));
+  }
+  return paths;
+}
+
+// Never wait on another installer while cleaning other runtimes.
+async function cleanCuda({ dir, packages, media }: ReturnType<typeof cudaPlan>) {
+  const root = dirname(dir);
+  const heldVersion = packages.length ? version : undefined;
+  const entries = await readdir(root, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const cache = /^\.(\d+\.\d+\.\d+)-([a-f0-9]{64})\.parts$/.exec(entry.name);
+    if (!cache && !/^\d+\.\d+\.\d+$/.test(entry.name)) continue;
+    const runtimeVersion = cache?.[1] ?? entry.name;
+    if (!media && runtimeVersion === version && cache?.[2] === cudnnPackage.sha256) continue;
+    if (!cache && runtimeVersion === heldVersion) continue;
+    const path = join(root, entry.name);
+    const leftovers = cache ? [path] : await stages(path);
+    if (!leftovers.length) continue;
+    const lock =
+      runtimeVersion === heldVersion ? undefined : hold(join(root, runtimeVersion + ".lock"));
+    if (runtimeVersion !== heldVersion && !lock) continue;
+    try {
+      for (const leftover of leftovers) await rm(leftover, { recursive: true, force: true });
+    } finally {
+      lock?.release();
+    }
+  }
+}
+
 async function installPlan(
-  { pkg, dir, base, packages }: ReturnType<typeof cudaPlan>,
+  plan: ReturnType<typeof cudaPlan>,
   onProgress: (message: string) => void,
   onMissing?: (group: string) => void,
 ) {
-  if (!packages.length) return { dir };
+  const { pkg, dir, base, packages } = plan;
+  if (!packages.length) {
+    if (existsSync(dirname(dir))) await cleanCuda(plan);
+    return { dir };
+  }
   if (base && pkg.version !== version)
     throw new GroveIndexError(
       "version_unsupported",
@@ -281,11 +320,9 @@ async function installPlan(
   const lock = hold(join(dirname(dir), version + ".lock"));
   if (!lock) throw new GroveIndexError("store_locked", "CUDA installation already in progress");
   try {
-    // A killed installer releases its lock but cannot run its cleanup.
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory() && /^\.install-[a-zA-Z0-9]{6}$/.test(entry.name))
-        await rm(join(dir, entry.name), { recursive: true, force: true });
-    }
+    const cache = (archive: typeof cudnnPackage) =>
+      join(dirname(dir), `.${version}-${archive.sha256}.parts`);
+    for (const stage of await stages(dir)) await rm(stage, { recursive: true, force: true });
     const files = [
       ...packages.flatMap((p) => p.files),
       ...(digest ? [{ name: runtime, sha256: digest }] : []),
@@ -327,12 +364,14 @@ async function installPlan(
           if (media) onMissing?.("cuDNN");
           for (const archive of archives) {
             if (archive.files.some((f) => targets.has(f.name)))
-              await extractCuda(archive, targets, onProgress);
+              await extractCuda(archive, targets, onProgress, cache(archive));
           }
           for (const file of archives.flatMap((pkg) => pkg.files)) {
             if (missing.includes(file.name))
               await rename(join(stage, file.name), join(dir, file.name));
           }
+          for (const archive of archives)
+            await rm(cache(archive), { recursive: true, force: true });
           if (!media && missing.includes(runtime))
             await rename(join(stage, runtime), join(dir, runtime));
         }
@@ -340,6 +379,7 @@ async function installPlan(
         await rm(stage, { recursive: true, force: true });
       }
     }
+    await cleanCuda(plan);
   } finally {
     lock.release();
   }

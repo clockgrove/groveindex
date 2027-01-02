@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { type Download, type PinnedDownload, pinnedDownload } from "./download.ts";
+import { digestFile, type Download, type PinnedDownload, pinnedDownload } from "./download.ts";
+import { cleanupInstalled } from "./resume.ts";
 import { GroveIndexError } from "./errors.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { prepareCuda } from "./device.ts";
@@ -34,14 +33,7 @@ export function modelFolder(modelsDir: string, manifest: ModelManifest = MODEL_M
 }
 
 export async function sha256File(path: string): Promise<string | undefined> {
-  try {
-    // Streamed: a model file can pass 2 GiB, more than one read or one hash update takes.
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-    return hash.digest("hex");
-  } catch {
-    return undefined;
-  }
+  return digestFile(path).catch(() => undefined);
 }
 
 async function forSetup(modelsDir: string, manifest: ModelManifest) {
@@ -87,7 +79,11 @@ export async function installManifest(options: SetupOptions, manifest: ModelMani
   }
   const final = modelFolder(options.modelsDir, manifest);
   for (const file of manifest.files) {
-    if ((await sha256File(join(final, file.path))) === file.sha256) continue;
+    const target = join(final, file.path);
+    if ((await sha256File(target)) === file.sha256) {
+      await cleanupInstalled(options.modelsDir, target);
+      continue;
+    }
     say(file.path);
     await download({
       urls: fileUrls(manifest, file),

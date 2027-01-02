@@ -8,6 +8,7 @@ import { namedFfmpeg, resolveFfmpegWithFallback } from "./media.ts";
 import { cudaHost, cudaPiece } from "./cuda.ts";
 import type { BaselineReadiness } from "./contract/baseline.ts";
 import { type Download, pinnedDownload } from "./download.ts";
+import { cleanup, cleanupInstalled, withDownloadLock } from "./resume.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   CLAP_MANIFEST,
@@ -360,22 +361,41 @@ export async function setupFfmpeg(
     );
   }
   const target = installedFfmpegPath(modelsDir, platform, pins);
-  const current = await sha256File(target);
-  if (builds.some((build) => build.sha256 === current)) return;
-  for (const build of builds) {
-    try {
-      await installFfmpeg(target, pins.ffmpeg.release, build, download);
-      return;
-    } catch (error) {
-      if (!(error instanceof GroveIndexError && error.code === "download_failed")) throw error;
-      if (key === "darwin-arm64") {
-        throw new GroveIndexError(error.code, error.message, {
-          details: error.details,
-          cause: error,
-          hint: 'Install your own FFmpeg (for example, brew install ffmpeg), then run gidx setup --ffmpeg "$(command -v ffmpeg)".',
-        });
+  async function installed() {
+    const current = await sha256File(target);
+    return builds.some((build) => build.sha256 === current);
+  }
+  async function cleanupArchives() {
+    for (const build of builds) {
+      const archive = join(dirname(target), build.url.split("/").at(-1)!);
+      await cleanupInstalled(modelsDir, archive);
+    }
+  }
+  if (await installed()) {
+    await cleanupInstalled(modelsDir, target);
+    return cleanupArchives();
+  }
+  await withDownloadLock(modelsDir, target, async () => {
+    if (!(await installed())) await ensureFfmpeg();
+    await cleanup(target);
+    await cleanupArchives();
+  });
+  async function ensureFfmpeg() {
+    for (const build of builds) {
+      try {
+        await installFfmpeg(target, pins.ffmpeg.release, build, download);
+        return;
+      } catch (error) {
+        if (!(error instanceof GroveIndexError && error.code === "download_failed")) throw error;
+        if (key === "darwin-arm64") {
+          throw new GroveIndexError(error.code, error.message, {
+            details: error.details,
+            cause: error,
+            hint: 'Install your own FFmpeg (for example, brew install ffmpeg), then run gidx setup --ffmpeg "$(command -v ffmpeg)".',
+          });
+        }
+        if (build === builds.at(-1)) throw error;
       }
-      if (build === builds.at(-1)) throw error;
     }
   }
 }

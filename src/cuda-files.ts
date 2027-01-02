@@ -1,7 +1,11 @@
+import { mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { digestFile } from "./download.ts";
+import { receive, size } from "./resume.ts";
 import { GroveIndexError } from "./errors.ts";
 
 export interface CudaPackage {
@@ -125,44 +129,64 @@ export async function extractCuda(
   pkg: CudaPackage,
   targets: Map<string, string>,
   progress: (message: string) => void,
+  cache: string,
+  retry = true,
 ) {
-  const { Open } = await import("unzipper-esm");
-  const controller = new AbortController();
-  const { signal } = controller;
-  let whole: Buffer | undefined;
+  await mkdir(cache, { recursive: true });
+  const whole = join(cache, "whole.part");
+  let verified = false;
+  let reused = false;
   async function* range(start: number, length?: number) {
     const end = length === undefined ? pkg.bytes : Math.min(start + length, pkg.bytes);
-    if (!whole) {
-      const response = await fetch(pkg.url, {
-        headers: { Range: `bytes=${start}-${end - 1}`, "Accept-Encoding": "identity" },
-        signal,
+    const part = join(cache, `${start}-${end}.part`);
+    if (!verified) {
+      const full = (await size(whole)) > 0;
+      const transfer = await receive(pkg.url, full ? whole : part, {
+        interval: {
+          start: full ? 0 : start,
+          end: full ? pkg.bytes : end,
+          total: pkg.bytes,
+          whole,
+        },
       });
-      if (
-        response.status === 206 &&
-        response.headers.get("content-range") === `bytes ${start}-${end - 1}/${pkg.bytes}` &&
-        response.body
-      ) {
-        let left = end - start;
-        for await (const chunk of response.body) {
-          left -= chunk.length;
-          if (left < 0) throw Error("Oversized CUDA package range");
-          yield chunk;
-        }
-        if (left !== 0) throw Error("Incomplete CUDA package range");
-        return;
+      reused ||= transfer.resumed;
+      if (transfer.path === whole) {
+        if ((await digestFile(whole)) !== pkg.sha256)
+          throw new GroveIndexError("hash_mismatch", `Wrong SHA-256 for ${pkg.url}`);
+        verified = true;
       }
-      if (response.status !== 200)
-        throw Error(`Invalid CUDA package range from ${pkg.url} (HTTP ${response.status})`);
-      whole = Buffer.from(await response.arrayBuffer());
-      if (
-        whole.length !== pkg.bytes ||
-        createHash("sha256").update(whole).digest("hex") !== pkg.sha256
-      )
-        throw new GroveIndexError("hash_mismatch", `Wrong SHA-256 for ${pkg.url}`);
     }
-    yield whole.subarray(start, end);
+    yield* verified ? createReadStream(whole, { start, end: end - 1 }) : createReadStream(part);
   }
 
+  try {
+    await extract(pkg, targets, progress, range);
+  } catch (error) {
+    // Only a damaged ZIP or a failed pin warrants throwing away downloaded bytes.
+    const { ZipFileError } = await import("unzipper-esm");
+    const mismatch = error instanceof GroveIndexError && error.code === "hash_mismatch";
+    // unzipper wraps Z_DATA_ERROR in ZipFileError but passes through Z_BUF_ERROR on truncation.
+    const truncated = error instanceof Error && "code" in error && error.code === "Z_BUF_ERROR";
+    if (!mismatch && !truncated && !(error instanceof ZipFileError)) throw error;
+    await rm(cache, { recursive: true, force: true });
+    if (!reused || !retry) throw error;
+    for (const file of pkg.files) {
+      const path = targets.get(file.name);
+      if (path) await rm(path, { force: true });
+    }
+    await extractCuda(pkg, targets, progress, cache, false);
+  }
+}
+
+async function extract(
+  pkg: CudaPackage,
+  targets: Map<string, string>,
+  progress: (message: string) => void,
+  range: (start: number, length?: number) => AsyncIterable<Buffer>,
+) {
+  const { Open, ZipFileError } = await import("unzipper-esm");
+  const controller = new AbortController();
+  const { signal } = controller;
   // The ZIP reader pipes source streams internally. Propagate failures even before an entry opens.
   const failure = Promise.withResolvers<never>();
   try {
@@ -187,13 +211,14 @@ export async function extractCuda(
           : f.path === pkg.prefix + file.name,
       );
       if (!entry || entry.uncompressedSize !== file.bytes)
-        throw Error(`Missing or wrong size: ${file.name}`);
+        throw new ZipFileError("INVALID_MEMBER", `Missing or wrong size: ${file.name}`);
       const hash = createHash("sha256");
       let bytes = 0;
       const verify = new Transform({
         transform(chunk, _encoding, done) {
           bytes += chunk.length;
-          if (bytes > file.bytes) return done(Error(`Oversized ${file.name}`));
+          if (bytes > file.bytes)
+            return done(new ZipFileError("INVALID_MEMBER", `Oversized ${file.name}`));
           hash.update(chunk);
           done(null, chunk);
         },
