@@ -273,13 +273,17 @@ async function stages(dir: string) {
 }
 
 // Never wait on another installer while cleaning other runtimes.
-async function cleanCuda(root: string, heldVersion?: string) {
+async function cleanCuda(root: string, packages: typeof cudaPackages) {
+  const heldVersion = packages.length ? version : undefined;
+  const skipped = new Set([...cudaPackages, cudnnPackage].map((pkg) => pkg.sha256));
+  for (const pkg of packages) skipped.delete(pkg.sha256);
   const entries = await readdir(root, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const cache = /^\.(\d+\.\d+\.\d+)-[a-f0-9]{64}\.parts$/.exec(entry.name);
+    const cache = /^\.(\d+\.\d+\.\d+)-([a-f0-9]{64})\.parts$/.exec(entry.name);
     if (!cache && !/^\d+\.\d+\.\d+$/.test(entry.name)) continue;
     const runtimeVersion = cache?.[1] ?? entry.name;
+    if (cache && runtimeVersion === version && skipped.has(cache[2]!)) continue;
     if (!cache && runtimeVersion === heldVersion) continue;
     const path = join(root, entry.name);
     const leftovers = cache ? [path] : await stages(path);
@@ -301,7 +305,7 @@ async function installPlan(
   onMissing?: (group: string) => void,
 ) {
   if (!packages.length) {
-    if (existsSync(dirname(dir))) await cleanCuda(dirname(dir));
+    if (existsSync(dirname(dir))) await cleanCuda(dirname(dir), packages);
     return { dir };
   }
   if (base && pkg.version !== version)
@@ -375,7 +379,7 @@ async function installPlan(
         await rm(stage, { recursive: true, force: true });
       }
     }
-    await cleanCuda(dirname(dir), version);
+    await cleanCuda(dirname(dir), packages);
   } finally {
     lock.release();
   }

@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { zipSync } from "fflate";
 import { BASELINE_PINS, installedFfmpegPath, setupFfmpeg } from "../../src/baseline.ts";
 import { cudaHost, installCuda } from "../../src/cuda.ts";
-import { cudaPackages, extractCuda } from "../../src/cuda-files.ts";
+import { cudaPackages, cudnnPackage, extractCuda } from "../../src/cuda-files.ts";
 import { pinnedDownload } from "../../src/download.ts";
 import { hold } from "../../src/ledger-lock.ts";
 import { setupModel } from "../../src/setup.ts";
@@ -19,10 +19,16 @@ const binary = Buffer.alloc(32768, 17);
 const cut = 8192;
 const archive = Buffer.from(zipSync({ "bin/tool": binary }, { level: 0 }));
 
-async function fixture(t: TestContext, piece: string, mode: string) {
+async function fixture(
+  t: TestContext,
+  piece: string,
+  mode: string,
+  zip = archive,
+  member = binary,
+) {
   const root = await mkdtemp(join(tmpdir(), "setup-resume-"));
   const modelsDir = join(root, "models");
-  const data = piece === "model" ? binary : archive;
+  const data = piece === "model" ? binary : zip;
   const requests: {
     range: string | undefined;
     validator: string | string[] | undefined;
@@ -76,7 +82,7 @@ async function fixture(t: TestContext, piece: string, mode: string) {
     await rm(root, { force: true, recursive: true });
   });
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/tool.zip`;
-  const file = { sha256: hash(binary), bytes: binary.length };
+  const file = { sha256: hash(member), bytes: member.length };
   if (piece === "model") {
     const manifest = {
       id: "test",
@@ -345,4 +351,50 @@ test("CUDA keeps resumed bytes when the extraction destination fails", async (t)
     [archive.length - cut],
   );
   assert.deepEqual(await readFile(target), binary);
+});
+
+for (const system of [false, true]) {
+  test(`text-only CUDA setup preserves interrupted cuDNN (system provider: ${system})`, async (t) => {
+    const { modelsDir, requests, target, run } = await fixture(t, "cuda", "resume");
+    const original = { ...cudnnPackage };
+    t.after(() => {
+      Object.assign(cudnnPackage, original);
+    });
+    Object.assign(cudnnPackage, cudaPackages[0]);
+    cudaPackages[0] = { ...cudaPackages[0]!, sha256: hash(binary), files: [] };
+    cudaHost.cudnn = () => false;
+    if (system) cudaHost.checkProvider = () => {};
+    await assert.rejects(installCuda({ modelsDir }));
+    await run();
+    await installCuda({ modelsDir });
+    assert.deepEqual(requests, [
+      {
+        range: `bytes=${cut}-${archive.length - 1}`,
+        validator: '"old"',
+        bytes: archive.length - cut,
+      },
+    ]);
+    assert.deepEqual(await readFile(target), binary);
+    assert.ok(!(await readdir(join(modelsDir, "cuda"))).some((name) => name.endsWith(".parts")));
+  });
+}
+
+test("CUDA restarts an incomplete deflate stream after resuming", async (t) => {
+  // Incompressible bytes produce a single stored block inside the deflate stream.
+  const member = createHash("shake256", { outputLength: 16384 }).digest();
+  const zip = Buffer.from(zipSync({ "bin/tool": member }));
+  const { modelsDir, requests, target, run } = await fixture(t, "cuda", "resume", zip, member);
+  await assert.rejects(run());
+  const part = join(modelsDir, "cuda", `.1.31.1-${hash(zip)}.parts`, `0-${zip.length}.part`);
+  const prefix = await readFile(part);
+  const offset = 30 + prefix.readUInt16LE(26) + prefix.readUInt16LE(28);
+  assert.equal(prefix[offset], 1);
+  prefix[offset] = 0; // Clear BFINAL so zlib reaches EOF expecting another block.
+  await writeFile(part, prefix);
+  await run();
+  assert.deepEqual(
+    requests.filter((r) => r.bytes >= cut).map((r) => r.bytes),
+    [zip.length - cut, zip.length],
+  );
+  assert.deepEqual(await readFile(target), member);
 });
