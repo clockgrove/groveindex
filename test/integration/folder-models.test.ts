@@ -131,7 +131,9 @@ test("CLI stops before reading Word documents with embedded pictures", async (t)
   cleanupLast(t, folder);
   const parts = unzipSync(docx([["Summary", "lantern"]]));
   function insert(path: string, end: string, xml: string) {
-    parts[path] = strToU8(strFromU8(parts[path]).replace(end, xml + end));
+    const part = parts[path];
+    assert.ok(part);
+    parts[path] = strToU8(strFromU8(part).replace(end, xml + end));
   }
   const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const drawing = "http://schemas.openxmlformats.org/drawingml/2006";
@@ -150,7 +152,9 @@ test("CLI stops before reading Word documents with embedded pictures", async (t)
     <pic:pic xmlns:pic="${drawing}/picture"><pic:blipFill><a:blip xmlns:r="${rel}" r:embed="rId2"/></pic:blipFill></pic:pic>
     </a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
   );
-  parts["word/media/image.png"] = PNG.sync.write(new PNG({ width: 96, height: 96 }));
+  parts["word/media/image.png"] = new Uint8Array(
+    PNG.sync.write(new PNG({ width: 96, height: 96 })),
+  );
   const bytes = zipSync(parts);
   const converted = await convertFile(bytes, { name: "report.docx" });
   assert.equal(converted.assets.size, 1);
