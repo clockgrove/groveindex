@@ -29,7 +29,7 @@ async function setup(t: TestContext) {
     server.closeAllConnections();
     await server[Symbol.asyncDispose]();
   });
-  const next = async () => (await requests.next()).value[1] as ServerResponse;
+  const next = async () => (await requests.next()).value![1] as ServerResponse;
   t.mock.timers.enable({ apis: ["setTimeout"] });
   return { bucket, next, path: join(dir, "file") };
 }
