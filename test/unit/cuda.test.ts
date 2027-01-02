@@ -411,6 +411,36 @@ test("system CUDA distinguishes a missing library from the unbound provider host
   assert.deepEqual(await probeCuda(modelsDir), { available: true, source: "system", media: false });
 });
 
+test("words find keeps the automatic GTE graph unless the device is explicit", async (t) => {
+  const { cli, root } = await fixture(t);
+  cudaHost.checkProvider = () => {};
+  const original = process.env.GROVEINDEX_DEVICE;
+  delete process.env.GROVEINDEX_DEVICE;
+  t.after(() => {
+    if (original !== undefined) process.env.GROVEINDEX_DEVICE = original;
+  });
+  const graph = async (...options: string[]) => {
+    const { code, output } = await cli(
+      "--folder",
+      root,
+      "--state",
+      root,
+      "--json",
+      "find",
+      "lease",
+      "--reranker",
+      GTE_RERANKER_MANIFEST.id,
+      ...options,
+    );
+    assert.equal(code, 1, output);
+    const { error } = JSON.parse(output);
+    assert.equal(error.code, "model_missing");
+    return error.details.missing.filter((file: string) => file.endsWith(".onnx"));
+  };
+  assert.deepEqual(await graph(), ["onnx/model_fp16.onnx"]);
+  assert.deepEqual(await graph("--device", "cpu"), ["onnx/model.onnx"]);
+});
+
 test("GTE setup checks the graph the CUDA probe selects for inference", async (t) => {
   const { modelsDir } = await fixture(t);
   const data = Buffer.from("graph");

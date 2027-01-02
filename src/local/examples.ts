@@ -6,7 +6,8 @@ import { fromBase64 } from "../portable.ts";
 import { type Embedder, inputsOf } from "../embedder.ts";
 import { missingExample, skippedExample } from "../example-diagnostics.ts";
 import { validVector } from "../supplied-vector.ts";
-import { type ExampleVector, storedVector } from "../find.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST } from "../model-manifest.ts";
+import { type ExampleVector, NOTHING_HELD, storedVector } from "../find.ts";
 import { recordQueryTerms } from "../indexer.ts";
 import { sha256Hex } from "../source.ts";
 import type { FilterTerm } from "../store.ts";
@@ -121,6 +122,18 @@ export async function exampleVectors(
   const out: ExampleVector[] = [];
   for (const space of spaces) {
     checkDeadline();
+    // Keep the empty ranking (and its place in fusion) without loading a media tower.
+    if (
+      index.o.oneShot &&
+      (("image" in ex && space.id === MODEL_MANIFEST.id) ||
+        ("audio" in ex && space.id === CLAP_MANIFEST.id)) &&
+      !textImage() &&
+      !space.paid &&
+      (await index.store.mayHold?.(["image", "audio"], space.id)) === false
+    ) {
+      out.push({ space: space.id, value: NOTHING_HELD, example: position });
+      continue;
+    }
     const value = await vectorIn(index, ex, space, embedQuery, filter);
     if (value !== null) out.push({ space: space.id, value, example: position });
     else {

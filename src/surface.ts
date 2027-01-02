@@ -42,7 +42,7 @@ import {
   type ModelManifest,
 } from "./model-manifest.ts";
 import { cudaInstalled, knownCudaMedia, probeCuda } from "./cuda.ts";
-import { currentDevice, readProviders } from "./device.ts";
+import { currentDevice, type Device, readProviders, withDevice } from "./device.ts";
 import { loadClap } from "./clap.ts";
 import {
   chooseSpeech,
@@ -55,7 +55,7 @@ import {
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { lazyEmbedder, lazyQueries, lazySpeech } from "./lazy-model.ts";
-import { loadReranker, loadTextModel } from "./text-model.ts";
+import { loadReranker, loadTextModel, queryTextModel } from "./text-model.ts";
 import type { Reranker } from "./rerank.ts";
 import { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
@@ -279,7 +279,12 @@ function declaredFields(own: Fields): Fields {
   return { ...SURFACE_FIELDS, ...own };
 }
 
-export async function surfaceModels(o: SurfaceOptions, load = loadEmbedder, later = false) {
+export async function surfaceModels(
+  o: SurfaceOptions,
+  load = loadEmbedder,
+  later = false,
+  queryOnly = false,
+) {
   const localModels = o.embedder === undefined || o.embedder === "siglip2";
   const endpoint = o.textEndpoint && (await localTextEmbedder(o.textEndpoint));
   const embedder = await load(o);
@@ -296,9 +301,11 @@ export async function surfaceModels(o: SurfaceOptions, load = loadEmbedder, late
   const spaces = [
     ...(defaults && !endpoint && !o.spaces?.some((space) => space.passageModel)
       ? [
-          await loadTextModel(o.models ?? defaultModelsDir(), undefined, {
-            later,
-          }),
+          queryOnly
+            ? queryTextModel(o.models ?? defaultModelsDir())
+            : await loadTextModel(o.models ?? defaultModelsDir(), undefined, {
+                later,
+              }),
         ]
       : []),
     ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
@@ -337,9 +344,14 @@ export async function openSurfaceIndex(
     bodyLimit,
     load = loadEmbedder,
     sharedModels,
+    oneShot,
+    rerankerDevice,
     idle,
   }: {
     readOnly?: boolean;
+    oneShot?: "find" | "status";
+    /** A short query can use CPU while the reranker needs the graph selected at setup. */
+    rerankerDevice?: Device;
     /** It is not searched yet, so its models load on first use. */
     idle?: boolean;
     store?: StoreSpec;
@@ -381,12 +393,16 @@ export async function openSurfaceIndex(
       ...(o.embedWords === false && { embedWords: false }),
     });
   }
-  const models = sharedModels?.models ?? (await surfaceModels(o, load, store !== undefined));
+  const models =
+    sharedModels?.models ??
+    (await surfaceModels(o, load, store !== undefined, oneShot !== undefined));
   const reranker =
     o.rerankWith ??
     sharedModels?.reranker ??
-    (gte || o.reranker === "bundled"
-      ? await loadReranker(o.models ?? defaultModelsDir(), gte ? GTE_RERANKER_MANIFEST : undefined)
+    (oneShot !== "status" && (gte || o.reranker === "bundled")
+      ? await withDevice(rerankerDevice ?? currentDevice(), () =>
+          loadReranker(o.models ?? defaultModelsDir(), gte ? GTE_RERANKER_MANIFEST : undefined),
+        )
       : undefined);
   if (sharedModels) {
     sharedModels.models = models;
@@ -405,6 +421,7 @@ export async function openSurfaceIndex(
     store,
     collection,
     ...models,
+    ...(oneShot && { oneShot: true }),
     ...(reranker && { reranker }),
     ...folderIndexOptions(o),
     fields,
