@@ -2,16 +2,18 @@
  * Where files reach GroveConvert. It reads them, or refuses them; nothing here or beyond tries another
  * way. A server reads and cuts pushed files, Markdown and canonical documents in the sandbox, under
  * its limits; inline texts and canonical documents fall back to this process only where the sandbox cannot
- * start. Outside a server everything parses in this process.
+ * start. Outside a server only native OCR needs a separate process.
  */
 import { extname } from "node:path";
 import { processMemory } from "./memory.ts";
+import { convertOcr } from "./ocr.ts";
 import { sha256Hex } from "./source.ts";
 import {
   convert,
   ConvertError,
   defaultLimits,
   defaultRegistry,
+  liteparseConverter,
   detectMediaType,
   estimate,
   mistralOcrConverter,
@@ -452,6 +454,7 @@ export function convertFile(
   { name = "", hints, converter }: { name?: string; hints?: Hints; converter?: Converter } = {},
 ): Promise<DocumentWithAssets> {
   if (inServer()) return convertInSandbox(bytes, name, { converter, hints });
+  if (converter === liteparseConverter) return convertOcr({ bytes, name, hints });
   return convert(bytes, {
     name,
     assets: true,
