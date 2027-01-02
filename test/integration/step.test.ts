@@ -65,6 +65,14 @@ function mockClock(t: TestContext) {
     real(timer);
     mocked(timer);
   });
+  // LanceDB dates files on the real clock, and a busy machine can take long to write them. This
+  // moves the mocked clock on by the real time that has passed.
+  let followed = performance.now();
+  return () => {
+    const passed = Math.ceil(performance.now() - followed);
+    followed += passed;
+    t.mock.timers.tick(passed);
+  };
 }
 
 /** Another program on the folder, as test/helpers/saver.ts describes. */
@@ -734,14 +742,7 @@ test("a file that is replaced after the next look was set goes two minutes after
 }, async (t) => {
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
-  mockClock(t);
-  // LanceDB dates files on the real clock. The mocked one follows it, however slow the machine is.
-  let followed = performance.now();
-  const follow = () => {
-    const passed = Math.ceil(performance.now() - followed);
-    followed += passed;
-    t.mock.timers.tick(passed);
-  };
+  const follow = mockClock(t);
   const notes = Array.from({ length: 300 }, (_, i) => note(`n${i}`));
   await index.put(notes);
   await store.idle();
@@ -971,7 +972,7 @@ test("an upkeep that must run alone fails when the lock file cannot be used, and
 test("replaced files go also from a table with a very long history", { timeout }, async (t) => {
   const dir = await folder(t);
   const { index, store } = await program(t, dir);
-  mockClock(t);
+  const follow = mockClock(t);
   await index.put(Array.from({ length: 30 }, (_, i) => note(`n${i}`)));
   await store.optimize();
   const { rowsName } = store["layout"];
@@ -991,6 +992,7 @@ test("replaced files go also from a table with a very long history", { timeout }
     ...old,
     ...(await listVersions()).map((v) => ({ ...v, version: v.version + past })),
   ]);
+  follow();
   t.mock.timers.tick(125_000);
   await store.idle();
   store["lookDue"] = true;
