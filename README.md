@@ -70,11 +70,11 @@ An [Obsidian](https://obsidian.md) or [Tolaria](https://github.com/refactoringhq
 
 ```sh
 gidx index ~/vault               # after gidx setup; run it again after changes
-gidx find what did we decide about the harbour plan --folder ~/vault --where ext=md
+gidx find what did we decide about the harbour plan --folder ~/vault
 claude mcp add notes -- gidx mcp --folder ~/vault
 ```
 
-- **`ext=md` searches the notes alone.** Without it, screenshots and PDFs in the vault count too, and screenshots often come before the note you want. Tell your agent to use it as well.
+- **Search the whole folder** for answers in notes, screenshots and PDFs. Add `--where ext=md` when you want only Markdown notes.
 - **Your files stay as they are.** The index lives in `~/vault/.gidx/`. Git ignores its contents automatically.
 - Files and folders whose names start with a dot, such as `.obsidian` and `.trash`, are left out.
 
@@ -248,7 +248,7 @@ for (const hit of hits) console.log(hit.rank, hit.id, hit.score.toFixed(4));
 Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` as `embedder`; it then prints:
 
 ```text
-1 red-lantern 1.0000
+1 red-lantern 0.9758
 ```
 
 [Library](docs/library.md) describes every method, [Recipes](docs/recipes.md) has complete programs, and the [library reference](docs/reference.md) lists every export.
