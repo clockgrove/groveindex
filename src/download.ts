@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { cleanup, discard, receive, withDownloadLock } from "./resume.ts";
+import { cleanup, discard, downloadPrefix, receive, withDownloadLock } from "./resume.ts";
 import { GroveIndexError } from "./errors.ts";
 
 /** One file setup downloads, pinned to a version and a sha256 or sha512. */
@@ -37,7 +37,7 @@ async function fetchPinned(file: PinnedDownload, target: string, request: typeof
   const expected = file.sha512 ?? file.sha256;
   if ((await digest(file, target).catch(() => null)) === expected) return;
   await mkdir(dirname(target), { recursive: true });
-  const temp = target + ".part";
+  const temp = await downloadPrefix(target);
   for (const url of file.urls) {
     for (;;) {
       const hash = hasher(file);

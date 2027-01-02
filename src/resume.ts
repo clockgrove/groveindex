@@ -1,5 +1,5 @@
 import { createHash, type Hash } from "node:crypto";
-import { mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ASK_MS, hold } from "./ledger-lock.ts";
@@ -27,8 +27,7 @@ export async function discard(path: string) {
 }
 
 // Older installers don't take our lock. Only reclaim a PID's file if it has exited.
-export async function cleanup(target: string) {
-  await discard(target + ".part");
+async function* abandoned(target: string) {
   const prefix = basename(target) + ".";
   for (const name of await readdir(dirname(target)).catch((error) => {
     if (error.code === "ENOENT") return [];
@@ -42,10 +41,33 @@ export async function cleanup(target: string) {
     try {
       process.kill(pid, 0);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH")
-        await rm(join(dirname(target), name), { force: true });
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") yield join(dirname(target), name);
     }
   }
+}
+
+export async function cleanup(target: string) {
+  await discard(target + ".part");
+  for await (const path of abandoned(target)) await rm(path, { force: true });
+}
+
+export async function downloadPrefix(target: string) {
+  const part = target + ".part";
+  if (await size(part)) return part;
+  let longest = 0;
+  let prefix;
+  for await (const path of abandoned(target)) {
+    const bytes = await size(path);
+    if (bytes > longest) {
+      longest = bytes;
+      prefix = path;
+    }
+  }
+  if (prefix) {
+    await discard(part);
+    await rename(prefix, part);
+  }
+  return part;
 }
 
 export async function size(path: string) {
@@ -74,7 +96,7 @@ function validator(headers: Headers) {
 export async function receive(
   url: string,
   path: string,
-  options: { request?: typeof fetch; interval?: Interval; hash?: Hash },
+  options: { request?: typeof fetch; interval?: Interval; hash?: Hash; wholeSize?: number },
 ): Promise<{ path: string; resumed: boolean }> {
   const { request = fetch, interval, hash } = options;
   let offset = await size(path);
@@ -109,14 +131,16 @@ export async function receive(
   }
   if (res.status === 200) {
     offset = 0;
+    expected = options.wholeSize;
     if (interval) {
       path = interval.whole;
       expected = interval.total;
     }
   } else if (expected === undefined) {
     await res.body?.cancel();
-    if (offset && [206, 400, 412, 416, 501].includes(res.status)) {
+    if ((offset || interval) && [206, 400, 412, 416, 501].includes(res.status)) {
       await discard(path);
+      if (interval) return receive(url, interval.whole, { request, wholeSize: interval.total });
       return receive(url, path, options);
     }
     throw Error(`Invalid download from ${url} (HTTP ${res.status})`);

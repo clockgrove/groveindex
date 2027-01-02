@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -219,4 +219,29 @@ test("a rejected suffix starts a new full request", async (t) => {
     { range: undefined, validator: undefined, bytes: binary.length },
   ]);
   assert.deepEqual(await readFile(target), binary);
+});
+
+test("CUDA retries without Range when the server rejects the suffix", async (t) => {
+  const { requests, target, run } = await fixture(t, "cuda", "rejected");
+  await assert.rejects(run());
+  await run();
+  assert.deepEqual(requests, [
+    { range: `bytes=${cut}-${archive.length - 1}`, validator: '"old"', bytes: 0 },
+    { range: undefined, validator: undefined, bytes: archive.length },
+  ]);
+  assert.deepEqual(await readFile(target), binary);
+});
+
+test("a model resumes an abandoned legacy prefix without a validator", async (t) => {
+  const { requests, target, run } = await fixture(t, "model", "resume");
+  await assert.rejects(run());
+  const legacy = target + ".2147483647.123.part";
+  await rename(target + ".part", legacy);
+  await rm(target + ".part.validator");
+  await run();
+  assert.deepEqual(requests, [
+    { range: `bytes=${cut}-`, validator: undefined, bytes: binary.length - cut },
+  ]);
+  assert.deepEqual(await readFile(target), binary);
+  await assert.rejects(readFile(legacy), { code: "ENOENT" });
 });
