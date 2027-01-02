@@ -7,8 +7,8 @@
  * and the keyword ranking's first passage sets the keyword `weight`. A vector ranking's part `v`
  * runs from 1 at its first passage to 0 at its anchor, the `ANCHOR`th passage, and stays 0 below;
  * each kind averages across spaces after taking the best part in each space.
- * The vector rankings share the rest: pictures take the highest match probability among
- * their first passages, with odds multiplied by `pictureOdds`, and text the remainder. Sound,
+ * Each picture takes its own match probability, with odds multiplied by `pictureOdds`.
+ * Text takes the complement of the highest probability. The stronger part counts. Sound,
  * and a picture model without a match probability, has no share while a text ranking has
  * passages; without text it ranks as the vectors. A passage scores
  * `weight * k + (1 - weight) * v`. A document scores the same from the best of each part over its
@@ -127,13 +127,13 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
     }
     return parts;
   };
-  for (const list of cut) {
+  for (const [i, list] of cut.entries()) {
     if (list.kind === "keywords") {
       for (const p of list.passages) Object.assign(at(p), { k: part(p.score), keyword: p.score });
       continue;
     }
     const high = list.passages[0]?.score ?? 0;
-    const whole = (lists[cut.indexOf(list)] as MixList).passages;
+    const whole = (lists[i] as MixList).passages;
     const floor = (whole[ANCHOR - 1] ?? whole.at(-1))?.score ?? 0;
     for (const p of list.passages) {
       const v = high > floor ? Math.max(0, (p.score - floor) / (high - floor)) : 1;
@@ -142,7 +142,11 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
         const at = shares(list.kind) ? "raw" : "aside";
         parts[at] = Math.max(parts[at], (p.score - floor) / (high - floor));
       }
-      parts.each[cut.indexOf(list)] = v;
+      // A close neighbour of the best picture need not match the words itself.
+      parts.each[i] =
+        has.text && list.kind === "pictures" && list.match
+          ? matchProbability(p.score, list.match) * v
+          : v;
     }
   }
   // Image and video rankings in one space compete for the same part.
@@ -150,6 +154,7 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
     const spaces = new Map<string | number, number[]>();
     for (const [i, list] of cut.entries()) {
       if (list.kind !== kind || !list.passages.length) continue;
+      if (kind === "pictures" && has.text && !list.match) continue;
       const space = list.space ?? i;
       const group = spaces.get(space);
       if (group) group.push(i);
@@ -169,7 +174,7 @@ function order(lists: MixList[], ideal: number, depth?: number[], skip?: Set<str
   const text = meanFor("text");
   const audio = meanFor("sound");
   const vector = (x: Parts) =>
-    (1 - sound) * (picture * pictures(x) + (1 - picture) * text(x)) + sound * audio(x);
+    (1 - sound) * Math.max(pictures(x), (1 - picture) * text(x)) + sound * audio(x);
   const combined = (x: Parts, v: number) => (x.wordsOnly ? x.k : weight * x.k + (1 - weight) * v);
   // A document's parts are each the best of its passages; it is shown at its best single passage.
   const whole = new Map<string, Parts>();
