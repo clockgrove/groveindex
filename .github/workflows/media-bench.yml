@@ -5,10 +5,21 @@ name: Media bench
 # contract on a LanceDB store with the pinned SigLIP2 model, CLAP and the chosen speech model, then
 # measures the bars in docs/bench.md and fails the run when it misses a set bar. A slot reading
 # `not set` neither passes nor fails.
+# With baseline alone, diagnose the old ranking by omitting screenshot signals one at a time.
+# With baseline and a prepared manifest ref, compare both revisions on mixed search,
+# pictures, documents and the media matrix. See docs/bench.md for label preparation.
 run-name: "Media bench: ${{ inputs.speech }}"
 on:
   workflow_dispatch:
     inputs:
+      baseline:
+        description: Base commit to diagnose or compare (empty for media only)
+        type: string
+        default: ""
+      manifest:
+        description: Prepared bench/manifest.json ref for paired runs (empty to diagnose baseline only)
+        type: string
+        default: ""
       speech:
         description: The speech model that transcribes the clips
         type: choice
@@ -27,9 +38,10 @@ env:
 
 jobs:
   media-bench:
+    if: inputs.baseline == '' || inputs.manifest != ''
     name: ${{ matrix.name }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.baseline && 240 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -78,7 +90,36 @@ jobs:
           SPEECH: ${{ inputs.speech }}
         run: node bench/setup.ts --models "$RUNNER_TEMP/models" --clap "$CLAP_VARIANT" --speech "$SPEECH"
 
+      - name: Check out the baseline
+        if: inputs.baseline != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.baseline }}
+          path: before
+          persist-credentials: false
+      - name: Install baseline dependencies
+        if: inputs.baseline != ''
+        working-directory: before
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Run the baseline media bench
+        if: inputs.baseline != ''
+        working-directory: before
+        env:
+          CLAP_VARIANT: ${{ matrix.variant }}
+          CLAP_DTYPE: ${{ matrix.dtype }}
+          SCENE_THRESHOLD: ${{ matrix.threshold }}
+          SPEECH: ${{ inputs.speech }}
+          RUN_NAME: ${{ matrix.name }}
+        shell: bash
+        run: |
+          set -o pipefail
+          node bench/media/run.ts --embedder siglip2 --models "$RUNNER_TEMP/models" \
+            --clap "$CLAP_VARIANT" --clap-dtype "$CLAP_DTYPE" --speech "$SPEECH" \
+            --scene-threshold "$SCENE_THRESHOLD" --clips "$GITHUB_WORKSPACE/bench/.cache/media" --json "../before-media-$RUN_NAME.json"
+
       - name: Run the bench
+        if: ${{ success() || (!cancelled() && inputs.baseline != '') }}
         env:
           CLAP_VARIANT: ${{ matrix.variant }}
           CLAP_DTYPE: ${{ matrix.dtype }}
@@ -93,12 +134,116 @@ jobs:
             --scene-threshold "$SCENE_THRESHOLD" --json "media-bench-$RUN_NAME.json" \
             | tee "media-bench-$RUN_NAME.txt"
 
+      - name: Compare media quality
+        if: ${{ !cancelled() && inputs.baseline != '' }}
+        env:
+          RUN_NAME: ${{ matrix.name }}
+        run: |
+          node bench/search/compare-search.ts media "before-media-$RUN_NAME.json" "media-bench-$RUN_NAME.json" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload the bench report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: media-bench-${{ matrix.name }}
           path: |
+            before-media-${{ matrix.name }}.json
             media-bench-${{ matrix.name }}.json
             media-bench-${{ matrix.name }}.txt
           if-no-files-found: warn
+
+  search:
+    if: inputs.baseline != ''
+    name: ${{ matrix.suite }} search
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(inputs.manifest && '["mixed","pictures","documents"]' || '["diagnose"]') }}
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - run: corepack pnpm install --frozen-lockfile
+      - name: Check out the baseline
+        if: inputs.baseline != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.baseline }}
+          path: before
+          persist-credentials: false
+      - name: Install baseline dependencies
+        if: inputs.baseline != ''
+        working-directory: before
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Read the same prepared picture labels for both runs
+        if: matrix.suite == 'pictures'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.manifest }}
+          path: labels
+          sparse-checkout: bench/manifest.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install pinned models
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          export GROVEINDEX_MODELS="$RUNNER_TEMP/models"
+          if [[ "$SUITE" == pictures ]]; then
+            node bench/setup.ts --models "$GROVEINDEX_MODELS"
+          else
+            node src/cli.ts setup
+          fi
+          if [[ "$SUITE" == mixed || "$SUITE" == diagnose ]]; then
+            mkdir -p before/bench/search
+            cp bench/search/mixed.ts before/bench/search/
+          fi
+      - name: Diagnose baseline screenshot signals
+        if: matrix.suite == 'diagnose'
+        shell: bash
+        run: |
+          export GROVEINDEX_MODELS="$RUNNER_TEMP/models"
+          mkdir reports
+          cd before
+          node bench/search/mixed.ts --diagnose > ../reports/baseline.json
+      - name: Run both revisions and compare
+        if: matrix.suite != 'diagnose'
+        shell: bash
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          export GROVEINDEX_MODELS="$RUNNER_TEMP/models"
+          mkdir reports
+          status=0
+          for rev in before after; do
+            (
+              if [[ "$rev" == before ]]; then cd before || exit 1; fi
+              git rev-parse HEAD >&2
+              case "$SUITE" in
+                mixed) node bench/search/mixed.ts ;;
+                documents) node bench/documents/run.ts ;;
+                pictures)
+                  node bench/run.ts --embedder siglip2 --models "$GROVEINDEX_MODELS" --fail-on-miss \
+                    --manifest "$GITHUB_WORKSPACE/labels/bench/manifest.json" --images "$RUNNER_TEMP/images"
+                  ;;
+              esac
+            ) > "reports/$rev.txt" || status=1
+          done
+          node bench/search/compare-search.ts "$SUITE" reports/before.txt reports/after.txt >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Upload search reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paired-${{ matrix.suite }}
+          path: reports/
+          if-no-files-found: error
