@@ -2,7 +2,12 @@ import { type ChildProcess, fork } from "node:child_process";
 import { extname } from "node:path";
 import { ConvertError, type DocumentWithAssets, type Hints } from "@clockgrove/groveconvert";
 
-export type OcrInput = { bytes: Uint8Array; name: string; hints: Hints | undefined };
+export type OcrInput = {
+  converter: string | undefined;
+  bytes: Uint8Array;
+  name: string;
+  hints: Hints | undefined;
+};
 export type OcrReply =
   { result: DocumentWithAssets } | { error: Pick<ConvertError, "code" | "message" | "details"> };
 

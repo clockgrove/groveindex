@@ -13,6 +13,8 @@ import {
   ConvertError,
   defaultLimits,
   defaultRegistry,
+  archiveConverter,
+  emailConverter,
   liteparseConverter,
   detectMediaType,
   estimate,
@@ -278,6 +280,7 @@ async function parse<T>(bytes: Uint8Array, request: Request, tokenizer?: string)
   }
 }
 const builtins = defaultRegistry().list();
+const embeddedTypes = new Set([...emailConverter.accepts, ...archiveConverter.accepts]);
 // GroveConvert shares one accepts array per hosted factory, even for custom IDs.
 const mistral = mistralOcrConverter({ retention: "provider-terms", keyEnv: "UNUSED" });
 const vision = visionConverter({ keyEnv: "UNUSED", route: "openrouter", model: "unused" });
@@ -449,12 +452,19 @@ export function estimateFile(
 }
 
 /** A file's bytes as a canonical document, by `converter` or GroveConvert's own choice. */
-export function convertFile(
+export async function convertFile(
   bytes: Uint8Array,
   { name = "", hints, converter }: { name?: string; hints?: Hints; converter?: Converter } = {},
 ): Promise<DocumentWithAssets> {
   if (inServer()) return convertInSandbox(bytes, name, { converter, hints });
-  if (converter === liteparseConverter) return convertOcr({ bytes, name, hints });
+  // Mail and archives run the same OCR pipeline recursively on their children.
+  if (
+    (!converter && embeddedTypes.has(await detectMediaType(bytes, name, hints))) ||
+    converter === liteparseConverter ||
+    converter === emailConverter ||
+    converter === archiveConverter
+  )
+    return convertOcr({ bytes, name, hints, converter: converter?.id });
   return convert(bytes, {
     name,
     assets: true,

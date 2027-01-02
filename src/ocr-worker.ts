@@ -1,14 +1,14 @@
 import { convert, ConvertError } from "@clockgrove/groveconvert";
 import type { OcrInput, OcrReply } from "./ocr.ts";
 
-process.on("message", async ({ bytes, name, hints }: OcrInput) => {
+process.on("message", async ({ bytes, name, hints, converter }: OcrInput) => {
   let reply: OcrReply;
   try {
     reply = {
       result: await convert(bytes, {
         name,
         assets: true,
-        converter: "liteparse",
+        ...(converter && { converter }),
         ...(hints && { hints }),
       }),
     };

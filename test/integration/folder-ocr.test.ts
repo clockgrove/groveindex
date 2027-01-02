@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { zipSync } from "fflate";
 import { PNG } from "pngjs";
 import { cleanupLast, tempDir } from "../helpers/fixture.ts";
 
@@ -18,7 +19,33 @@ test("folder OCR keeps image diagnostics quiet and reports unread files", async 
       seed = (seed * 16807) % 2147483647;
       image.data[i] = i % 4 === 3 ? 255 : seed % 256;
     }
-    await writeFile(join(folder, size + ".png"), PNG.sync.write(image));
+    const bytes = PNG.sync.write(image);
+    await writeFile(join(folder, size + ".png"), bytes);
+    if (size === 12) {
+      await writeFile(join(folder, "icons.zip"), zipSync({ "icon.png": bytes }));
+      await writeFile(
+        join(folder, "message.eml"),
+        [
+          "From: sender@example.org",
+          "Subject: icon",
+          "MIME-Version: 1.0",
+          'Content-Type: multipart/mixed; boundary="part"',
+          "",
+          "--part",
+          "Content-Type: text/plain",
+          "",
+          "Icon attached",
+          "--part",
+          "Content-Type: image/png",
+          'Content-Disposition: attachment; filename="logo.png"',
+          "Content-Transfer-Encoding: base64",
+          "",
+          bytes.toString("base64"),
+          "--part--",
+          "",
+        ].join("\r\n"),
+      );
+    }
   }
   await writeFile(join(folder, "broken.pdf"), Buffer.from([0, 1, 2, 3, 4, 5]));
   const { stdout, stderr } = await promisify(execFile)(process.execPath, [
@@ -33,6 +60,6 @@ test("folder OCR keeps image diagnostics quiet and reports unread files", async 
   assert.equal(stderr, "");
   assert.match(
     stdout,
-    /^indexed: 3 written, 0 removed, 2 images, .*\n1 not fully read:\nnot fully read: broken\.pdf \(Unsupported media type application\/octet-stream\)\n$/,
+    /^indexed: 5 written, 0 removed, 2 images, .*\n1 not fully read:\nnot fully read: broken\.pdf \(Unsupported media type application\/octet-stream\)\n$/,
   );
 });
