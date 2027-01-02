@@ -42,7 +42,7 @@ import {
   type ModelManifest,
 } from "./model-manifest.ts";
 import { cudaInstalled, knownCudaMedia, probeCuda } from "./cuda.ts";
-import { currentDevice, readProviders } from "./device.ts";
+import { currentDevice, type Device, readProviders, withDevice } from "./device.ts";
 import { loadClap } from "./clap.ts";
 import {
   chooseSpeech,
@@ -345,10 +345,13 @@ export async function openSurfaceIndex(
     load = loadEmbedder,
     sharedModels,
     oneShot,
+    rerankerDevice,
     idle,
   }: {
     readOnly?: boolean;
     oneShot?: "find" | "status";
+    /** A short query can use CPU while the reranker needs the graph selected at setup. */
+    rerankerDevice?: Device;
     /** It is not searched yet, so its models load on first use. */
     idle?: boolean;
     store?: StoreSpec;
@@ -397,7 +400,9 @@ export async function openSurfaceIndex(
     o.rerankWith ??
     sharedModels?.reranker ??
     (oneShot !== "status" && (gte || o.reranker === "bundled")
-      ? await loadReranker(o.models ?? defaultModelsDir(), gte ? GTE_RERANKER_MANIFEST : undefined)
+      ? await withDevice(rerankerDevice ?? currentDevice(), () =>
+          loadReranker(o.models ?? defaultModelsDir(), gte ? GTE_RERANKER_MANIFEST : undefined),
+        )
       : undefined);
   if (sharedModels) {
     sharedModels.models = models;

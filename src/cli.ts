@@ -680,6 +680,8 @@ async function hitFromFile(file: string): Promise<PublicHit> {
 }
 
 class DeviceCommand extends Command {
+  requestedDevice?: Device;
+
   override createCommand(name?: string): Command {
     return new DeviceCommand(name);
   }
@@ -688,12 +690,11 @@ class DeviceCommand extends Command {
     return super.action((...args) => {
       const { device } = this.optsWithGlobals<{ device?: Device }>();
       if (device === "auto") askedForAccelerator();
+      this.requestedDevice = device ?? currentDevice();
       // A folder find never indexes files. Only --like needs a media encoder.
       const shortQuery =
         !device && this.name() === "find" && !this.opts().like && selectedProvider() === "cuda";
-      return withDevice(device ?? (shortQuery ? "cpu" : currentDevice()), () =>
-        fn.apply(this, args),
-      );
+      return withDevice(shortQuery ? "cpu" : this.requestedDevice, () => fn.apply(this, args));
     });
   }
 }
@@ -1603,7 +1604,7 @@ export function build(io: Io, installBaseline = setup): Command {
           context?: string;
           embedQuery?: boolean;
         },
-        cmd: Command,
+        cmd: DeviceCommand,
       ) => {
         const g = globals(cmd);
         const like: Example[] = [
@@ -1631,6 +1632,7 @@ export function build(io: Io, installBaseline = setup): Command {
         // a query sent under "provider-terms" is recorded in the index, so the index opens writable
         const index = await openSurfaceIndex(g, {
           oneShot: "find",
+          rerankerDevice: cmd.requestedDevice,
           readOnly: !(o.embedQuery !== false && g.allowRetention === true),
         });
         try {
