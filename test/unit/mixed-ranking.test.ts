@@ -79,3 +79,37 @@ test("picture-only rankings keep their relative scores without a text competitor
     [1, 0.5, 0],
   );
 });
+
+test("only the first uncalibrated picture joins shared results alongside calibrated pictures", () => {
+  const scores = (prefix: string) =>
+    Array.from({ length: 150 }, (_, i): [string, number] => [prefix + i, 150 - i]);
+  const words = list("text", scores("d"));
+  const pictures = list("pictures", [["target", 0.4]]);
+  const extra = { ...list("pictures", scores("u")), match: undefined };
+  const lists = [words, list("keywords", scores("d")), pictures, extra];
+  const shared = mixByScores(lists, [300], true);
+  assert.deepEqual(
+    shared.filter((h) => h.document.startsWith("u")).map((h) => h.document),
+    ["u0"],
+  );
+  const all = mixByScores(lists, [300]).map((h) => h.document);
+  assert.ok(all.indexOf("d149") < all.indexOf("u1"));
+});
+
+test("the strongest calibrated space keeps the visual weight that text gives up", () => {
+  const visual = (p: number) => list("pictures", [["target", Math.log(p / (1 - p))]]);
+  const strong = visual(0.6);
+  const weak = visual(0.05);
+  assert.deepEqual(mixByScores([text, weak, strong], []), mixByScores([text, strong], []));
+});
+
+test("a second matching view breaks a tie between equal winning parts", () => {
+  const tied = list("text", [
+    ["answer", 1],
+    ["screen", 1],
+  ]);
+  const pictures = list("pictures", [["screen", -1]]);
+  const results = mixByScores([tied, pictures], []);
+  assert.equal(results[0]?.document, "screen");
+  assert.equal(results[0]?.score, results[1]?.score);
+});
