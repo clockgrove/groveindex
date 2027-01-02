@@ -163,6 +163,10 @@ test("pending load leaves real searches in fusion order until ready and after a 
     );
     await warming.promise;
     assert.deepEqual(events, ["words", "media"]);
+    // A previous process scored b first, then a, before this worker launched.
+    const resumed = await index.find({ words: "garden", limit: 1, cursor: "1~021" });
+    assert.equal(resumed.hits[0]!.id, "a");
+    assert.equal(resumed.nextCursor, "2~021");
     assert.deepEqual(await find(), baseline);
     media.resolve();
     const fail = await launched.promise;

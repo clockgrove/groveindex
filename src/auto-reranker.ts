@@ -150,7 +150,6 @@ export class McpReranker {
   // 10 × 3 passages. Blending uses only their order. No index or query state is kept.
   page(cursor?: string) {
     if (cursor !== undefined) {
-      if (!this.worker) return { cursor };
       const match = /^(\d+)~([0-9a-t]{1,30})$/.exec(cursor);
       if (!match) return { cursor };
       const scores = Array.from(match[2]!, (digit) => Number.parseInt(digit, 36));
