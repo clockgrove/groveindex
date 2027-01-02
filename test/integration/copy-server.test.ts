@@ -305,6 +305,42 @@ test("a replaced server takes no more saves and says how many the copy lacks", {
   assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
 });
 
+test("stalled reads recover during server start, restore and a follower update", {
+  timeout,
+  skip: noBucket,
+}, async (t) => {
+  const { folder, serve, s3, current, restored } = await place(t);
+  const dir = await folder();
+  const writer = await serve(dir);
+  await writer.client.put(note("first"));
+  await writer.published();
+  const record = (await current())!;
+  const manifest = Object.values(record.tables)[0]!;
+  const reads = (key: string) =>
+    s3.requests.filter((line) => line.split("?")[0] === `GET /copy/${key}`).length;
+
+  const before = reads(manifest);
+  const start = s3.stall("GET", manifest, false);
+  const follower = await serve(await folder(), ["--follow"]);
+  await start.ended;
+  assert.equal(reads(manifest) - before, 2);
+  assert.deepEqual(await ids(follower.client), ["first"]);
+
+  const whole = reads(manifest);
+  const base = reads(record.ledger.base);
+  const partial = s3.stall("GET", record.ledger.base);
+  assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
+  await partial.ended;
+  assert.equal(reads(record.ledger.base) - base, 2);
+  assert.equal(reads(manifest) - whole, 1);
+
+  const update = s3.stall("GET", ".lance");
+  await writer.client.put(note("second"));
+  await writer.published();
+  await update.ended;
+  await until(async () => (await ids(follower.client)).join() === "first,second");
+});
+
 test("two servers on one folder publish in turn, and a follower answers searches from the copy", {
   timeout,
   skip: noBucket,
