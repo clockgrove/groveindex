@@ -165,7 +165,7 @@ export async function extractCuda(
     // Only a damaged ZIP or a failed pin warrants throwing away downloaded bytes.
     const { ZipFileError } = await import("unzipper-esm");
     const mismatch = error instanceof GroveIndexError && error.code === "hash_mismatch";
-    // unzipper passes through zlib's error for a missing final deflate block.
+    // unzipper wraps Z_DATA_ERROR in ZipFileError but passes through Z_BUF_ERROR on truncation.
     const truncated = error instanceof Error && "code" in error && error.code === "Z_BUF_ERROR";
     if (!mismatch && !truncated && !(error instanceof ZipFileError)) throw error;
     await rm(cache, { recursive: true, force: true });

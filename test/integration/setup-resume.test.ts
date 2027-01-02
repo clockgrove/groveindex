@@ -408,22 +408,27 @@ for (const system of [false, true]) {
   });
 }
 
-test("CUDA restarts an incomplete deflate stream after resuming", async (t) => {
-  // Incompressible bytes produce a single stored block inside the deflate stream.
-  const member = createHash("shake256", { outputLength: 16384 }).digest();
-  const zip = Buffer.from(zipSync({ "bin/tool": member }));
-  const { modelsDir, requests, target, run } = await fixture(t, "cuda", "resume", zip, member);
-  await assert.rejects(run());
-  const part = join(modelsDir, "cuda", `.1.31.1-${hash(zip)}.parts`, `0-${zip.length}.part`);
-  const prefix = await readFile(part);
-  const offset = 30 + prefix.readUInt16LE(26) + prefix.readUInt16LE(28);
-  assert.equal(prefix[offset], 1);
-  prefix[offset] = 0; // Clear BFINAL so zlib reaches EOF expecting another block.
-  await writeFile(part, prefix);
-  await run();
-  assert.deepEqual(
-    requests.filter((r) => r.bytes >= cut).map((r) => r.bytes),
-    [zip.length - cut, zip.length],
-  );
-  assert.deepEqual(await readFile(target), member);
-});
+for (const [damage, header] of [
+  ["incomplete", 0], // Clear BFINAL so zlib expects another block.
+  ["invalid", 7], // Set BTYPE to the reserved value 3.
+] as const) {
+  test(`CUDA restarts an ${damage} deflate stream after resuming`, async (t) => {
+    // Incompressible bytes produce a single stored block inside the deflate stream.
+    const member = createHash("shake256", { outputLength: 16384 }).digest();
+    const zip = Buffer.from(zipSync({ "bin/tool": member }));
+    const { modelsDir, requests, target, run } = await fixture(t, "cuda", "resume", zip, member);
+    await assert.rejects(run());
+    const part = join(modelsDir, "cuda", `.1.31.1-${hash(zip)}.parts`, `0-${zip.length}.part`);
+    const prefix = await readFile(part);
+    const offset = 30 + prefix.readUInt16LE(26) + prefix.readUInt16LE(28);
+    assert.equal(prefix[offset], 1);
+    prefix[offset] = header;
+    await writeFile(part, prefix);
+    await run();
+    assert.deepEqual(
+      requests.filter((r) => r.bytes >= cut).map((r) => r.bytes),
+      [zip.length - cut, zip.length],
+    );
+    assert.deepEqual(await readFile(target), member);
+  });
+}
