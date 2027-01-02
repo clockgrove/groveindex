@@ -161,6 +161,10 @@ Check what is installed, index the folder, search, then read on:
 { "name": "status", "arguments": {} }
 ```
 
+Local `gidx mcp` with default local models tries [ModernBERT](models.md#modernbert) on Linux x64 when installed by `gidx setup` and CUDA can run it. The MCP `setup` tool installs the baseline alone. Use `gidx setup --no-rerank` to remember an opt-out or `gidx mcp --reranker none` for one session. Any explicit reranker wins.
+
+`status` reports the live `reranker.name` and, for `none`, a `reranker.reason` such as `loading`. Searches proceed without reranking during loading and after CUDA failure. The automatic model never runs on the CPU.
+
 The result's `baseline.ready` says whether every required piece of the local baseline is installed, and `baseline.pieces` names each one (`siglip2`, `text`, `reranker`, `clap`, `speech`, `ffmpeg`, `browser`) with `installed`. On Linux x64 with an NVIDIA card, the optional `cuda` piece does not affect readiness. When a piece is missing, call `setup` once; later runs download nothing. `ready` also needs an FFmpeg the server can find and run; the static Linux build that setup installs works in the [sandbox](server.md#ffmpeg-sandbox).
 
 ```json
