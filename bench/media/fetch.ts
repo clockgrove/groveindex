@@ -2,13 +2,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { MediaClip } from "./manifest.ts";
-
-const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
-
-/** How long one clip's download may take before it fails, by default. */
-export const CLIP_TIMEOUT_MS = 5 * 60_000;
-
 import { fetchThrottled } from "../../scripts/fetch-throttled.ts";
 export {
   fetchThrottled,
@@ -16,6 +9,13 @@ export {
   THROTTLE_RETRIES,
   type ThrottleOptions,
 } from "../../scripts/fetch-throttled.ts";
+
+import type { MediaClip } from "./manifest.ts";
+
+const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
+
+/** How long one clip's download may take before it fails, by default. */
+export const CLIP_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * Fetches each clip once into `dir` as `clip.file`, waiting out 429 and 503 (fetchThrottled); reuses a cached file whose sha256 matches,

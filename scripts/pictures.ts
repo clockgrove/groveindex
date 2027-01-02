@@ -20,13 +20,23 @@ export const USER_AGENT =
 
 const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 
-export async function download(url: string): Promise<Uint8Array> {
+async function download(url: string): Promise<Uint8Array> {
   const res = await fetchThrottled(fetch, url, {
     timeoutMs: 300_000,
     headers: { "User-Agent": USER_AGENT },
   });
   if (!res.ok) throw new Error(`${url} answered ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
+}
+
+/** Space request starts at least a second apart, without delaying cache hits. */
+export function picturePacer(wait: (ms: number) => Promise<unknown> = sleep) {
+  let next = 0;
+  return async () => {
+    const delay = next - Date.now();
+    if (delay > 0) await wait(delay);
+    next = Date.now() + 1000;
+  };
 }
 
 /** Fetches each listed image once (a manifest, or any list of manifest images), by id. */
@@ -36,15 +46,14 @@ export async function fetchImages(
 ): Promise<ImageSource> {
   await mkdir(dir, { recursive: true });
   const seen = new Set<string>();
-  let next = 0;
+  const pace = picturePacer();
   for (const image of library.images) {
     if (seen.has(image.id)) continue;
     seen.add(image.id);
     const path = join(dir, `${image.id}.bin`);
     const cached = await readFile(path).catch(() => undefined);
     if (cached && sha256(cached) === image.sha256) continue;
-    if (Date.now() < next) await sleep(next - Date.now());
-    next = Date.now() + 1000;
+    await pace();
     const body = await download(image.url).catch((error) => {
       throw new Error(`${image.id}: ${error.message}`, { cause: error });
     });
@@ -57,11 +66,12 @@ export async function fetchImages(
       // Commons rendered SVGs and wide rasters at 500 px. Small rasters pass through.
       if (image.width !== 500 && !image.url.toLowerCase().endsWith(".svg"))
         return new Uint8Array(original);
+      const input = sharp(original);
+      const meta = await input.metadata();
+      if (meta.format !== "svg" && meta.width === image.width && meta.height === image.height)
+        return new Uint8Array(original);
       return new Uint8Array(
-        await sharp(original)
-          .autoOrient()
-          .resize(image.width, image.height, { fit: "fill" })
-          .toBuffer(),
+        await input.autoOrient().resize(image.width, image.height, { fit: "fill" }).toBuffer(),
       );
     },
   };

@@ -48,9 +48,10 @@ export interface ManifestImage {
   id: string;
   /** The image's file name on its source page; it never reaches the vision model. */
   file: string;
-  /** Pinned download address. */
+  /** Original download address and digest. */
   url: string;
   sha256: string;
+  /** Dimensions of the raster supplied to search. */
   width: number;
   height: number;
   license: MediaClip["license"];
@@ -322,7 +323,7 @@ export function attribution(m: Manifest): string {
   const lines = [
     "# Attribution",
     "",
-    "Images of the bench library and their licences. They are fetched by URL, checked by sha256 and never committed.",
+    "Images of the bench library and their licences. Originals are fetched by URL, checked by sha256 and never committed. SVGs and wide images are rendered locally at 500 pixels wide.",
     "",
   ];
   for (const i of m.images)

@@ -119,9 +119,11 @@ The paid steps (card texts and judgements) go through the bench's model client, 
 
 ## Sources and manifest
 
-`bench/sources.json` is the list of picks: for each image, its Commons file, kind and group. `bench/build-manifest.ts` resolves each file through the Commons API and downloads it. It keeps only files under CC0 or CC BY, and refuses any other licence, share-alike included. A CC BY file must name its creator. It writes `bench/manifest.json` and `bench/ATTRIBUTION.md`, which credits every image with its creator, licence and source page. Every request names the bench and the project's address in its User-Agent, as Wikimedia's robot policy asks; Wikimedia answers a generic one 429.
+`bench/sources.json` is the list of picks: for each image, its stable id, Commons file, kind and group. A new pick without an id gets one from the first ten hex digits of the original’s sha256, prefixed with `cm-`. Keep that id with the pick when updating a source. `bench/build-manifest.ts` resolves each file through the Commons API and downloads it. It keeps only files under CC0 or CC BY, and refuses any other licence, share-alike included. A CC BY file must name its creator. It writes `bench/manifest.json` and `bench/ATTRIBUTION.md`, which credits every image with its creator, licence and source page. Every request names the bench and the project's address in its User-Agent, as Wikimedia's robot policy asks; Wikimedia answers a generic one 429.
 
-An image is fetched from `upload.wikimedia.org`: the 500-px thumbnail for an SVG or a file wider than that, else the original. Its sha256 is checked on every fetch (`bench/fetch.ts`).
+`bench/fetch.ts` checks the sha256 of the original from `upload.wikimedia.org`, including on cache hits. It keeps originals as `<id>.bin` and requests one at a time, spacing starts at least a second apart and retrying 429 and 503 responses up to six times. A digest mismatch names the picture and stops the run.
+
+The manifest records the dimensions used for search. Sharp renders SVGs as PNGs and scales wide rasters locally to the recorded 500-pixel width and height. Smaller rasters pass through unchanged. Regenerating a Commons thumbnail cannot change the pinned bytes. Run `node scripts/prove-pictures.ts` to check every download and search size without models. Pass a cache directory to keep verified originals between runs.
 
 The manifest, `bench/manifest.json`, has the format `groveindex-bench/1`. It holds:
 
