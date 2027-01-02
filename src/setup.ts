@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { type Download, type PinnedDownload, pinnedDownload } from "./download.ts";
+import { cleanup, withDownloadLock } from "./resume.ts";
 import { GroveIndexError } from "./errors.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { prepareCuda } from "./device.ts";
@@ -87,7 +88,11 @@ export async function installManifest(options: SetupOptions, manifest: ModelMani
   }
   const final = modelFolder(options.modelsDir, manifest);
   for (const file of manifest.files) {
-    if ((await sha256File(join(final, file.path))) === file.sha256) continue;
+    const target = join(final, file.path);
+    if ((await sha256File(target)) === file.sha256) {
+      await withDownloadLock(options.modelsDir, target, () => cleanup(target));
+      continue;
+    }
     say(file.path);
     await download({
       urls: fileUrls(manifest, file),

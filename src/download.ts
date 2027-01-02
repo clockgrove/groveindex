@@ -1,9 +1,8 @@
-import { createHash, type Hash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { cleanup, discard, receive, withDownloadLock } from "./resume.ts";
 import { GroveIndexError } from "./errors.ts";
 
 /** One file setup downloads, pinned to a version and a sha256 or sha512. */
@@ -24,18 +23,40 @@ export interface PinnedDownload {
 export type Download = (file: PinnedDownload) => Promise<string>;
 
 // Hashes stream: a model file can pass 2 GiB, more than one hash update or one Buffer takes.
-function hasher(file: PinnedDownload): { hash: Hash; expected: string } {
-  const algorithm = file.sha512 === undefined ? "sha256" : "sha512";
-  return {
-    hash: createHash(algorithm),
-    expected: (algorithm === "sha512" ? file.sha512 : file.sha256) ?? "",
-  };
+function hasher(file: PinnedDownload) {
+  return createHash(file.sha512 === undefined ? "sha256" : "sha512");
 }
 
-async function presentMatches(file: PinnedDownload, path: string): Promise<boolean> {
-  const { hash, expected } = hasher(file);
+async function digest(file: PinnedDownload, path: string) {
+  const hash = hasher(file);
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  return hash.digest("hex") === expected;
+  return hash.digest("hex");
+}
+
+async function fetchPinned(file: PinnedDownload, target: string, request: typeof fetch) {
+  const expected = file.sha512 ?? file.sha256;
+  if ((await digest(file, target).catch(() => null)) === expected) return;
+  await mkdir(dirname(target), { recursive: true });
+  const temp = target + ".part";
+  for (const url of file.urls) {
+    for (;;) {
+      const hash = hasher(file);
+      const transfer = await receive(url, temp, { request, hash }).catch(() => undefined);
+      if (!transfer) break;
+      const actual = transfer.resumed ? await digest(file, temp) : hash.digest("hex");
+      if (actual === expected) return rename(temp, target);
+      await discard(temp);
+      if (transfer.resumed) continue;
+      throw new GroveIndexError(
+        "hash_mismatch",
+        `${file.path} from ${url} does not match its pinned hash (expected ${expected}, got ${actual}).`,
+        { details: { path: file.path, url, expected, actual } },
+      );
+    }
+  }
+  throw new GroveIndexError("download_failed", `Could not download ${file.path} from any host.`, {
+    details: { path: file.path, urls: file.urls },
+  });
 }
 
 /** GroveIndex's default downloader: verifies the pinned hash, falls back across `urls`, skips a present file. */
@@ -46,57 +67,10 @@ export function pinnedDownload(
   const doFetch = options.fetch ?? fetch;
   return async (file) => {
     const target = join(modelsDir, file.path);
-    try {
-      if (await presentMatches(file, target)) return target;
-    } catch {
-      // not there yet
-    }
-    for (const url of file.urls) {
-      let res: Response;
-      try {
-        res = await doFetch(url);
-      } catch {
-        continue;
-      }
-      if (!res.ok || res.body === null) continue;
-      await mkdir(dirname(target), { recursive: true });
-      const temp = `${target}.${process.pid}.${Date.now()}.part`;
-      const { hash, expected } = hasher(file);
-      try {
-        await pipeline(
-          Readable.fromWeb(res.body as import("node:stream/web").ReadableStream<Uint8Array>),
-          new Transform({
-            transform(chunk: Buffer, _encoding, done) {
-              hash.update(chunk);
-              done(null, chunk);
-            },
-          }),
-          createWriteStream(temp),
-        );
-      } catch {
-        // A host that fails mid-transfer is skipped like one that fails to answer.
-        await rm(temp, { force: true });
-        continue;
-      }
-      const actual = hash.digest("hex");
-      if (actual !== expected) {
-        await rm(temp, { force: true });
-        throw new GroveIndexError(
-          "hash_mismatch",
-          `${file.path} from ${url} does not match its pinned hash (expected ${expected}, got ${actual}).`,
-          { details: { path: file.path, url, expected, actual } },
-        );
-      }
-      try {
-        await rename(temp, target);
-      } catch (cause) {
-        await rm(temp, { force: true });
-        throw cause;
-      }
+    return withDownloadLock(modelsDir, target, async () => {
+      await fetchPinned(file, target, doFetch);
+      await cleanup(target);
       return target;
-    }
-    throw new GroveIndexError("download_failed", `Could not download ${file.path} from any host.`, {
-      details: { path: file.path, urls: file.urls },
     });
   };
 }
