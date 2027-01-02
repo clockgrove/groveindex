@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
+import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { main } from "../src/cli.ts";
 import { cudaHost } from "../src/cuda.ts";
 import { currentDevice, readProviders, withDevice } from "../src/device.ts";
@@ -97,6 +98,10 @@ test("explicit device selects cpu or probes for CUDA", async (t) => {
 });
 
 test("indexed vectors determine exactly which models run", async (t) => {
+  const empty = await fixture(t);
+  await empty.build();
+  assert.deepEqual(empty.run("find", "nothing").hits, []);
+  assert.deepEqual(await empty.loaded(), {});
   const f = await documents(t);
   f.run("find", "lantern");
   assert.deepEqual(await f.loaded(), { text: "cpu" });
@@ -142,7 +147,12 @@ test("status fields match folder status without loading any model", async (t) =>
   const expected = await withDevice("cpu", async () => {
     const index = await openSurfaceIndex(f, { readOnly: true });
     try {
-      return await folderStatus(index, f.folder, f);
+      return await folderStatus(index, f.folder, {
+        ...f,
+        converters: [
+          mistralOcrConverter({ retention: "provider-terms", keyEnv: "MISTRAL_API_KEY" }),
+        ],
+      });
     } finally {
       await closeIndex(index);
     }
